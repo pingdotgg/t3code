@@ -15,6 +15,7 @@ import {
   LucideIcon,
   Settings,
   inputClass,
+  RadioGroup,
 } from "../../ui/index.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
@@ -76,50 +77,58 @@ export const addInstanceIdOf = (model: ProvidersSettingsModel, environment: Agen
     : addDialogInstanceId(model.addDriver, label, driverLabelOf(model.addDriver), environment);
 };
 
-// apps/web's ProviderOptionGrid: a radio card per driver.
+// apps/web's ProviderOptionGrid: a radio card per driver. The kit RadioGroup owns the checked
+// state's ARIA, roving focus and arrow keys.
 const ProviderOptionGrid = (
   h: H,
   options: typeof WIZARD_DRIVERS,
   value: string,
   label: { readonly labelledBy?: string; readonly label?: string },
 ) =>
-  h.div
-    .attr("role", "radiogroup")
-    .attr("aria-labelledby", label.labelledBy)
-    .attr("aria-label", label.label)
-    .class("grid grid-cols-1 gap-3 sm:grid-cols-2")
-    .children(
-      options.map((option) => {
-        const checked = option.driverKind === value;
-        return h.button
-          .key(option.driverKind)
-          .attr("type", "button")
-          .attr("role", "radio")
-          .attr("aria-checked", checked ? "true" : "false")
-          .attr("data-checked", checked ? "" : undefined)
-          .class(
-            "relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15",
-          )
-          .on("click", () => Msg.ChangedAddDriver({ driver: option.driverKind }))
-          .children(
-            ProviderIcon(h, { driver: option.driverKind, displayName: option.label, size: 16 }),
-            h.span
-              .class("min-w-0 flex-1 truncate text-sm font-medium text-foreground")
-              .children(option.label),
-            checked
-              ? h.span
-                  .attr("aria-hidden", "true")
+  RadioGroup.Root(h, {
+    key: label.labelledBy ?? label.label ?? "provider-option-grid",
+    props: {
+      value: options.some((option) => option.driverKind === value) ? value : null,
+      items: options.map((option) => ({ value: option.driverKind })),
+    },
+    onEmit: ({ value: driver }) => Msg.ChangedAddDriver({ driver }),
+    view: (radioGroup) =>
+      radioGroup
+        .root(h.div.class("grid grid-cols-1 gap-3 sm:grid-cols-2"))
+        .attr("aria-labelledby", label.labelledBy)
+        .attr("aria-label", label.label)
+        .children(
+          options.map((option) => {
+            const checked = option.driverKind === value;
+            return radioGroup
+              .radio({
+                element: h.button
+                  .key(option.driverKind)
                   .class(
-                    "grid size-5 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground",
-                  )
-                  .children(LucideIcon(h, Check, { size: 14 }))
-              : null,
-            option.badgeLabel
-              ? Badge(h, { variant: "warning", size: "sm" }).children(option.badgeLabel)
-              : null,
-          );
-      }),
-    );
+                    "relative flex cursor-pointer items-center gap-3 rounded-lg bg-card px-3 py-3 text-left text-muted-foreground outline-none ring-1 ring-black/5 hover:bg-muted focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-checked:bg-primary/8 data-checked:text-foreground data-checked:ring-2 data-checked:ring-inset data-checked:ring-primary data-checked:hover:bg-primary/8 dark:bg-white/3 dark:ring-white/5 dark:hover:bg-white/5 dark:data-checked:bg-primary/15 dark:data-checked:ring-primary dark:data-checked:hover:bg-primary/15",
+                  ),
+                value: option.driverKind,
+              })
+              .children(
+                ProviderIcon(h, { driver: option.driverKind, displayName: option.label, size: 16 }),
+                h.span
+                  .class("min-w-0 flex-1 truncate text-sm font-medium text-foreground")
+                  .children(option.label),
+                checked
+                  ? h.span
+                      .attr("aria-hidden", "true")
+                      .class(
+                        "grid size-5 shrink-0 place-items-center rounded-full bg-primary text-primary-foreground",
+                      )
+                      .children(LucideIcon(h, Check, { size: 14 }))
+                  : null,
+                option.badgeLabel
+                  ? Badge(h, { variant: "warning", size: "sm" }).children(option.badgeLabel)
+                  : null,
+              );
+          }),
+        ),
+  });
 
 const MultipleAccountsNote = (h: H, m: M, driver: string, environment: AgentsEnvironment) => {
   const providerName = MULTIPLE_ACCOUNT_DRIVERS[driver];

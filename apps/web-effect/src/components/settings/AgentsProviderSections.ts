@@ -50,6 +50,7 @@ import {
   Settings,
   Switch,
   inputClass,
+  RadioGroup,
 } from "../../ui/index.ts";
 import { agentsResult } from "./agentsResult.ts";
 import * as SettingsAgentsApi from "../../services/SettingsAgentsApi.ts";
@@ -1091,41 +1092,49 @@ const GeneratorWizard = (
                     existing === undefined
                       ? h.div.class("grid gap-1.5").children(
                           h.span.class("text-sm font-medium").children(m(msg("Service"))),
-                          h.div
-                            .attr("role", "radiogroup")
-                            .attr("aria-label", m(msg("Service")))
-                            .class("grid grid-cols-2 gap-2 sm:grid-cols-4")
-                            .children(
-                              TEXT_GENERATOR_PRESETS.map((candidate) => {
-                                const selected = candidate.id === preset.id;
-                                const label =
-                                  candidate.id === "custom" ? m(msg("Custom")) : candidate.label;
-                                return h.button
-                                  .key(candidate.id)
-                                  .attr("type", "button")
-                                  .attr("role", "radio")
-                                  .attr("aria-checked", selected ? "true" : "false")
-                                  .attr("disabled", draft.checking ? "" : undefined)
-                                  .class(
-                                    selected
-                                      ? "flex flex-col items-center gap-2 rounded-lg border border-primary bg-primary/5 px-2 py-3 text-sm font-medium text-foreground ring-1 ring-primary ring-inset outline-none focus-visible:ring-2 focus-visible:ring-inset"
-                                      : "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-                                  )
-                                  .on("click", () =>
-                                    TextGeneratorsMessage.ChangedPreset({ preset: candidate.id }),
-                                  )
-                                  .children(
-                                    candidate.id === "custom"
-                                      ? LucideIcon(h, Server, { size: 20 })
-                                      : brandIcon(
-                                          h,
-                                          textGeneratorBrand(candidate),
-                                          candidate.label,
-                                        ),
-                                    label,
-                                  );
-                              }),
-                            ),
+                          RadioGroup.Root(h, {
+                            key: "text-generator-service",
+                            props: {
+                              value: preset.id,
+                              items: TEXT_GENERATOR_PRESETS.map((candidate) => ({
+                                value: candidate.id,
+                              })),
+                              disabled: draft.checking,
+                            },
+                            onEmit: ({ value }) =>
+                              TextGeneratorsMessage.ChangedPreset({ preset: value }),
+                            view: (radioGroup) =>
+                              radioGroup
+                                .root(h.div.class("grid grid-cols-2 gap-2 sm:grid-cols-4"))
+                                .attr("aria-label", m(msg("Service")))
+                                .children(
+                                  TEXT_GENERATOR_PRESETS.map((candidate) => {
+                                    const label =
+                                      candidate.id === "custom"
+                                        ? m(msg("Custom"))
+                                        : candidate.label;
+                                    return radioGroup
+                                      .radio({
+                                        element: h.button
+                                          .key(candidate.id)
+                                          .class(
+                                            "flex flex-col items-center gap-2 rounded-lg border bg-background px-2 py-3 text-sm text-muted-foreground outline-none hover:bg-accent/50 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset data-checked:border-primary data-checked:bg-primary/5 data-checked:font-medium data-checked:text-foreground data-checked:ring-1 data-checked:ring-primary data-checked:ring-inset data-checked:hover:bg-primary/5",
+                                          ),
+                                        value: candidate.id,
+                                      })
+                                      .children(
+                                        candidate.id === "custom"
+                                          ? LucideIcon(h, Server, { size: 20 })
+                                          : brandIcon(
+                                              h,
+                                              textGeneratorBrand(candidate),
+                                              candidate.label,
+                                            ),
+                                        label,
+                                      );
+                                  }),
+                                ),
+                          }),
                         )
                       : null,
                     showBaseUrl
