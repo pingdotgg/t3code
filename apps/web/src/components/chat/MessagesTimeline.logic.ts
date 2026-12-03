@@ -1,5 +1,6 @@
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part } from "gt-react";
+import { applyChatPresentationRows } from "../../fork/chatMode/chatPresentation";
 import {
   worktreeSetupAgentStarted,
   worktreeSetupSettledTurn,
@@ -668,6 +669,7 @@ type MessagesTimelineRowContent =
       groupedWithPrevious?: boolean;
       /** Set when the message above is a steer too, so the label shows once. */
       continuesSteer?: boolean;
+      followsAgentMessage?: boolean;
     }
   | {
       kind: "assistant-meta";
@@ -1568,9 +1570,11 @@ function timelineRowEntries(
     | "latestRun"
     | "runningRunId"
     | "pendingApprovalRequestIds"
+    | "chatPresentation"
   >,
 ) {
-  const visibility = input.toolCallVisibility ?? "showAll";
+  const visibility =
+    input.chatPresentation === true ? "showAll" : (input.toolCallVisibility ?? "showAll");
   const entries = input.timelineEntries;
   let shown = entries;
   if (visibility === "zen") {
@@ -1616,9 +1620,11 @@ function deriveTimelineTurnFolds(
     | "runningRunId"
     | "toolCallVisibility"
     | "revealedMessageId"
+    | "chatPresentation"
   >,
 ) {
-  if (input.toolCallVisibility === "zen") return new Map<string, TurnFold>();
+  if (input.toolCallVisibility === "zen" || input.chatPresentation === true)
+    return new Map<string, TurnFold>();
   const timelineEntries = timelineRowEntries(input);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
@@ -1662,6 +1668,7 @@ export function deriveMessagesTimelineRows(
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
+    chatPresentation?: boolean;
   },
   resolve: MessageResolver = m,
 ): MessagesTimelineRow[] {
@@ -1700,12 +1707,15 @@ export function deriveMessagesTimelineRows(
   );
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
   const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries);
-  const supersededFoldsByAnchorEntryId = deriveSupersededAttemptFolds(
-    timelineEntries,
-    failedRunIds,
-    liveSubagentEntryIds,
-    retainedAssistantReplyIds,
-  );
+  const supersededFoldsByAnchorEntryId =
+    input.chatPresentation === true
+      ? new Map<string, SupersededAttemptFold>()
+      : deriveSupersededAttemptFolds(
+          timelineEntries,
+          failedRunIds,
+          liveSubagentEntryIds,
+          retainedAssistantReplyIds,
+        );
   const supersededWorkItemIds = new Set(
     [...supersededFoldsByAnchorEntryId.values()].flatMap((fold) => fold.deferredWorkItemIds),
   );
@@ -1716,7 +1726,7 @@ export function deriveMessagesTimelineRows(
   });
   const runlessWorkActive = input.isWorking && input.runlessWorkActive === true;
   const foldsByAnchorEntryId =
-    input.toolCallVisibility === "zen"
+    input.toolCallVisibility === "zen" || input.chatPresentation === true
       ? new Map<string, TurnFold>()
       : deriveTurnFolds({
           timelineEntries: timelineEntries,
@@ -2361,8 +2371,10 @@ export function deriveMessagesTimelineRows(
 
     const showAssistantMeta =
       timelineEntry.message.role === "assistant" &&
-      terminalAssistantMessageIds.has(timelineEntry.message.id) &&
-      !assistantResponseStillInProgress;
+      (input.chatPresentation === true
+        ? !timelineEntry.message.streaming
+        : terminalAssistantMessageIds.has(timelineEntry.message.id) &&
+          !assistantResponseStillInProgress);
 
     nextRows.push({
       kind: "message",
@@ -2378,7 +2390,9 @@ export function deriveMessagesTimelineRows(
         timelineEntry.message.runId != null &&
         embeddedResultRunIds.has(timelineEntry.message.runId),
       showAssistantCopyButton: showAssistantMeta,
-      assistantCopyStreaming: timelineEntry.message.streaming || assistantResponseStillInProgress,
+      assistantCopyStreaming:
+        timelineEntry.message.streaming ||
+        (input.chatPresentation !== true && assistantResponseStillInProgress),
       revertTurnCount:
         timelineEntry.message.role === "user"
           ? revertTurnCountByUserMessageId.get(timelineEntry.message.id)
@@ -2496,8 +2510,11 @@ export function deriveMessagesTimelineRows(
     }
   }
 
-  const result = attachTrailingToolGroupsToAssistant(
-    attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
+  const result = applyChatPresentationRows(
+    attachTrailingToolGroupsToAssistant(
+      attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
+    ),
+    input.chatPresentation === true,
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
@@ -2611,6 +2628,7 @@ export function timelineTurnFoldRunIdsByEntryId(
     | "runningRunId"
     | "toolCallVisibility"
     | "revealedMessageId"
+    | "chatPresentation"
   >,
 ): ReadonlyMap<string, RunId> {
   const byEntryId = new Map<string, RunId>();
@@ -2992,7 +3010,8 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&
         a.groupedWithPrevious === bm.groupedWithPrevious &&
-        a.continuesSteer === bm.continuesSteer
+        a.continuesSteer === bm.continuesSteer &&
+        a.followsAgentMessage === bm.followsAgentMessage
       );
     }
   }

@@ -88,6 +88,7 @@ export interface ChatMessage {
   readonly idleCompaction?: import("@t3tools/contracts").OrchestrationV2IdleCompaction;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly editedAt?: string | undefined;
   readonly inputIntent?: OrchestrationV2UserMessageInputIntent | undefined;
 }
 

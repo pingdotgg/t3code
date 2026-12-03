@@ -432,6 +432,12 @@ import { useSplitRendered } from "../fork/rightPanelSplit/renderedSplit";
 import { unfocusedPaneSurface } from "../fork/rightPanelSplit/splitLayout.logic";
 import { useModeSurfaceActions } from "../fork/dashboard/dashboardSurface";
 import { timelineCitation } from "../fork/dashboard/dashboardCitation";
+import { isChatThread } from "@t3tools/contracts";
+import { ChatWorkingIndicator } from "../fork/chatMode/ChatWorkingIndicator";
+import {
+  chatWorkingReservePx,
+  scrollToEndBottom,
+} from "../fork/chatMode/chatWorkingIndicator.logic";
 import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
 import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
 import { ThreadNow, ThreadSyncStatus } from "./chat/ThreadNow";
@@ -2426,6 +2432,11 @@ export default function ChatView(props: ChatViewProps) {
     return result;
   };
 
+  const isChatMode =
+    isServerThread &&
+    (isChatThread(serverProjection?.thread) || isChatThread(activeThreadShell?.source));
+  const chatWorkingReserve = chatWorkingReservePx(isChatMode);
+
   const {
     showScrollToBottom,
     timelineLiveFollowEnabled,
@@ -2442,7 +2453,7 @@ export default function ChatView(props: ChatViewProps) {
     attachComposerOverlay: attachFollowComposerOverlay,
   } = useTimelineFollow({
     legendListRef,
-    composerTimelineInset,
+    composerTimelineInset: composerTimelineInset + chatWorkingReserve,
     routeThreadKey,
     activeThreadKey,
     isServerThread,
@@ -3866,6 +3877,7 @@ export default function ChatView(props: ChatViewProps) {
                     ? { onRunShellCommand: parentPanel?.runShellCommand ?? runShellCommandStable }
                     : {})}
                   isWorking={isWorking}
+                  chatPresentation={isChatMode}
                   runlessWorkActive={runlessWorkStartedAt !== null}
                   isCompacting={isCompacting}
                   awaitingUser={
@@ -3947,7 +3959,7 @@ export default function ChatView(props: ChatViewProps) {
                   anchorMessageId={timelineAnchorMessageId}
                   onAnchorReady={onTimelineAnchorReadyStable}
                   onAnchorSizeChanged={onTimelineAnchorSizeChangedStable}
-                  contentInsetEndAdjustment={composerTimelineInset}
+                  contentInsetEndAdjustment={composerTimelineInset + chatWorkingReserve}
                   liveFollowEnabled={timelineLiveFollowEnabled}
                   onIsAtEndChange={onIsAtEndChangeStable}
                   onViewportAttach={attachTimelineViewport}
@@ -3963,11 +3975,25 @@ export default function ChatView(props: ChatViewProps) {
 
               {showScrollToBottom && !isThreadFindActive && (
                 <ScrollToEndButton
-                  bottom={scrollToEndClearance + 4}
+                  bottom={scrollToEndBottom(
+                    scrollToEndClearance,
+                    composerTimelineInset,
+                    chatWorkingReserve,
+                  )}
                   summary={scrollToEndSummary}
                   onScrollToEnd={() => scrollToEnd(true)}
                 />
               )}
+              <ChatWorkingIndicator
+                chatMode={isChatMode}
+                environmentId={environmentId}
+                working={isWorking}
+                localSendPending={isSendBusy}
+                activityRun={activeActivityRun}
+                runtime={activeRuntime}
+                startedAt={activeWorkStartedAt}
+                composerInset={composerTimelineInset}
+              />
             </div>
 
             <div

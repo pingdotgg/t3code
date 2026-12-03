@@ -398,6 +398,7 @@ export interface ThreadFeedHistoryControls {
 
 export interface ThreadFeedProps {
   readonly toolCallVisibility?: ToolCallVisibility;
+  readonly chatPresentation?: boolean;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
@@ -2028,6 +2029,7 @@ function renderFeedEntry(
     | "workspaceRoot"
     | "fyiRuns"
     | "worktreeSetup"
+    | "chatPresentation"
   > & {
     /** The fold row of the turn the worktree setup handed off to. */
     readonly setupFoldRowId: string | null;
@@ -2347,7 +2349,7 @@ function renderFeedEntry(
     const showAssistantMeta =
       message.role === "assistant" &&
       props.terminalAssistantMessageIds.has(message.id) &&
-      !assistantTurnStillInProgress &&
+      (props.chatPresentation === true || !assistantTurnStillInProgress) &&
       !message.streaming;
 
     if (isUser && props.workflowOpening?.messageId === message.id) {
@@ -2806,8 +2808,13 @@ function renderFeedEntry(
               />
             ) : null}
             <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
-              {props.formatMessageTime(message.updatedAt)}
+              {props.formatMessageTime(message.editedAt ?? message.updatedAt)}
             </Text>
+            {message.editedAt !== undefined ? (
+              <Text className="font-t3-medium text-xs text-foreground-secondary">
+                {m(msg("Edited"))}
+              </Text>
+            ) : null}
           </View>
         ) : null}
       </Animated.View>
@@ -3093,7 +3100,11 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      { toolCallVisibility: props.toolCallVisibility ?? "showAll", revealedMessageId },
+      {
+        toolCallVisibility: props.toolCallVisibility ?? "showAll",
+        revealedMessageId,
+        chatPresentation: props.chatPresentation === true,
+      },
       messages,
       locale,
     ),
@@ -4050,6 +4061,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
   const terminalAssistantMessageIds = (() => {
+    if (props.chatPresentation === true) {
+      return new Set(
+        props.feed.flatMap((entry) =>
+          entry.type === "message" && entry.message.role === "assistant" ? [entry.message.id] : [],
+        ),
+      );
+    }
     const terminalIdsByTurn = new Map<RunId, string>();
     for (const entry of props.feed) {
       if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId) {
@@ -4369,6 +4387,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             userMessageGrouping: info.item.userMessageGrouping,
             formatMessageTime,
             environmentId: props.environmentId,
+            chatPresentation: props.chatPresentation,
             fyiRuns: props.fyiRuns,
             dispatchingMessageId: props.dispatchingMessageId,
             pendingFoldMessageId,

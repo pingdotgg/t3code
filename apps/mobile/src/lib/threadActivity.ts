@@ -159,6 +159,7 @@ export interface ThreadFeedMessage {
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly editedAt?: string;
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
 }
 
@@ -1611,6 +1612,7 @@ function presentationRestart(
     previous.runlessWorkActive !== runlessWorkActive ||
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
+    previous.display.chatPresentation !== display.chatPresentation ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
     !setsEqual(previous.expandedWorkGroupIds, expandedWorkGroupIds)
   ) {
@@ -1763,6 +1765,7 @@ function liveAnswerPreview(feed: ReadonlyArray<ThreadFeedEntry>): string | null 
 export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
+  readonly chatPresentation?: boolean;
 }
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
@@ -1817,7 +1820,8 @@ export function deriveThreadFeedPresentation(
   const { toolCallVisibility, revealedMessageId } = display;
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
-  const zen = toolCallVisibility === "zen";
+  const chatPresentation = display.chatPresentation === true;
+  const zen = toolCallVisibility === "zen" && !chatPresentation;
   const answering = isWorking && latestRun?.turnEnded !== true;
   const zenAnswerIds = zen
     ? zenAnswerMessageIds(feed, start, answering, answering ? activeRunId : null)
@@ -1877,15 +1881,16 @@ export function deriveThreadFeedPresentation(
       compactionItemRunIds.add(entry.runId);
     }
   }
-  const foldsByAnchorId = zen
-    ? new Map<string, ThreadFeedRunFold>()
-    : deriveThreadFeedRunFolds(
-        sourceFeed,
-        latestRun,
-        isWorking && runlessWorkActive,
-        failedRunIds,
-        resolve,
-      );
+  const foldsByAnchorId =
+    zen || chatPresentation
+      ? new Map<string, ThreadFeedRunFold>()
+      : deriveThreadFeedRunFolds(
+          sourceFeed,
+          latestRun,
+          isWorking && runlessWorkActive,
+          failedRunIds,
+          resolve,
+        );
   const collapsedEntryIds = new Set<string>();
   for (const fold of foldsByAnchorId.values()) {
     if (!expandedRunIds.has(fold.runId)) {
@@ -2754,6 +2759,9 @@ export function buildThreadFeed(
           sourceThreadId: row.sourceThreadId,
           createdAt,
           updatedAt,
+          ...(item.type === "assistant_message" && item.editedAt !== undefined
+            ? { editedAt: item.editedAt }
+            : {}),
           projectedItem: row,
         },
       };

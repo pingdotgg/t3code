@@ -31,6 +31,7 @@ import {
   AuthTerminalReadScope,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  isChatThread,
   isProviderNativeSubagentThread,
   MessageId,
   type RunId,
@@ -1220,6 +1221,7 @@ function ThreadRouteContent(
         worktreePath: null,
         startFromOrigin: false,
         worktreeBranchName: "",
+        chat: isChatThread(selectedThread.source),
       }),
     });
     localResendBusy.current = false;

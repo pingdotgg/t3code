@@ -1213,6 +1213,7 @@ export function createThreadOutboxDelivery(): {
           ? {}
           : { worktreeRepositories: workspace.repositories }),
         worktreeBranchName: buildTemporaryWorktreeBranchName(randomHex),
+        ...(creation.chat === undefined ? {} : { chat: creation.chat }),
       }),
     });
     if (AsyncResult.isFailure(deliveryResult) && !hasAccess()) return;
