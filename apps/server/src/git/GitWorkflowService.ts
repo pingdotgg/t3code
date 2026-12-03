@@ -94,6 +94,10 @@ export class GitWorkflowService extends Context.Service<
       input: VcsCreateWorktreeInput,
       options?: GitVcsDriver.CreateWorktreeOptions,
     ) => Effect.Effect<VcsCreateWorktreeResult, GitCommandError>;
+    readonly updateWorktreeSubmodules: (input: {
+      readonly cwd: string;
+      readonly worktreePath: string;
+    }) => Effect.Effect<void, GitCommandError>;
     readonly listLocalBranchNames: (cwd: string) => Effect.Effect<string[], GitCommandError>;
     readonly fetchRemote: (input: {
       readonly cwd: string;
@@ -469,6 +473,13 @@ export const make = Effect.gen(function* () {
         Effect.andThen(gitManager.createWorktree(input, options)),
       );
     }),
+    updateWorktreeSubmodules: Effect.fn("GitWorkflowService.updateWorktreeSubmodules")(
+      function (input) {
+        return ensureGitCommand("GitWorkflowService.updateWorktreeSubmodules", input.cwd).pipe(
+          Effect.andThen(gitManager.updateWorktreeSubmodules(input)),
+        );
+      },
+    ),
     listLocalBranchNames: Effect.fn("GitWorkflowService.listLocalBranchNames")(function (cwd) {
       return ensureGitCommand("GitWorkflowService.listLocalBranchNames", cwd).pipe(
         Effect.andThen(git.listLocalBranchNames(cwd)),
