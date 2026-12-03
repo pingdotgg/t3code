@@ -274,15 +274,137 @@ fn active_runs(db: &Path) -> Result<Vec<Value>> {
     }
     let runs: Vec<Value> = serde_json::from_str(&text)?;
     let held = held_threads(db);
+    let continuable = continuable_threads(db);
     Ok(runs
         .into_iter()
         .filter(|run| {
-            [&run["threadId"], &run["parentThreadId"]].iter().all(|id| {
-                !id.as_str()
+            let is_held = [&run["threadId"], &run["parentThreadId"]].iter().any(|id| {
+                id.as_str()
                     .is_some_and(|id| held.iter().any(|thread| thread == id))
-            })
+            });
+            if is_held {
+                return false;
+            }
+            if matches!(run["status"].as_str(), Some("running" | "queued"))
+                && run["threadId"]
+                    .as_str()
+                    .is_some_and(|id| continuable.iter().any(|thread| thread == id))
+            {
+                return false;
+            }
+            true
         })
         .collect())
+}
+fn continue_after_update_enabled(settings: &Value, project_id: Option<&str>) -> bool {
+    if let Some(project_id) = project_id
+        && let Some(override_value) = settings
+            .get("projectSettingsOverrides")
+            .and_then(|map| map.get(project_id))
+            .and_then(|entry| entry.get("continueThreadsAfterServerUpdate"))
+            .and_then(Value::as_bool)
+    {
+        return override_value;
+    }
+    settings
+        .get("continueThreadsAfterServerUpdate")
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+fn any_continue_after_update(settings: &Value) -> bool {
+    if continue_after_update_enabled(settings, None) {
+        return true;
+    }
+    settings
+        .get("projectSettingsOverrides")
+        .and_then(Value::as_object)
+        .is_some_and(|map| {
+            map.values().any(|entry| {
+                entry
+                    .get("continueThreadsAfterServerUpdate")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false)
+            })
+        })
+}
+/// Running turns with a strong native thread ref on hosts/projects with
+/// `continueThreadsAfterServerUpdate` enabled (the ServerSettings default is `true`, omitted from
+/// `settings.json` unless explicitly disabled) are recorded during graceful shutdown and
+/// automatically resumed on startup by `ProviderRuntimeRecoveryService`, so they do not block
+/// switching versions. Fails closed (returns empty) on malformed settings or older schemas.
+fn continuable_threads(db: &Path) -> Vec<String> {
+    let settings_path = db.with_file_name("settings.json");
+    let settings = match fs::read_to_string(&settings_path) {
+        Ok(text) => match serde_json::from_str::<Value>(&text) {
+            Ok(value) => value,
+            Err(_) => return Vec::new(),
+        },
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => json!({}),
+        Err(_) => return Vec::new(),
+    };
+    if !any_continue_after_update(&settings) {
+        return Vec::new();
+    }
+    let open = sqlite_read_args(db);
+    let query = "SELECT r.thread_id AS threadId, t.project_id AS projectId \
+         FROM orchestration_v2_projection_runs AS r \
+         JOIN orchestration_v2_projection_threads AS t ON t.thread_id = r.thread_id \
+         JOIN orchestration_v2_projection_provider_threads AS pt ON pt.provider_thread_id = r.provider_thread_id \
+         JOIN orchestration_v2_projection_provider_sessions AS ps ON ps.provider_session_id = pt.provider_session_id \
+         WHERE r.status = 'running' \
+         AND t.archived_at IS NULL AND t.deleted_at IS NULL \
+         AND COALESCE(json_extract(t.payload_json, '$.settledOverride'), '') != 'settled' \
+         AND (json_extract(t.payload_json, '$.snoozedUntil') IS NULL \
+              OR json_extract(t.payload_json, '$.snoozedUntil') <= strftime('%Y-%m-%dT%H:%M:%fZ', 'now')) \
+         AND t.provider_instance_id IS r.provider_instance_id \
+         AND pt.thread_id = t.thread_id \
+         AND pt.owner_node_id IS NULL \
+         AND pt.provider_instance_id IS r.provider_instance_id \
+         AND pt.status = 'active' \
+         AND json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') IS NOT NULL \
+         AND json_extract(pt.payload_json, '$.nativeThreadRef.strength') = 'strong' \
+         AND json_extract(pt.payload_json, '$.nativeThreadRef.driver') = pt.driver \
+         AND ps.provider_instance_id IS r.provider_instance_id \
+         AND ps.driver = pt.driver \
+         AND ps.status NOT IN ('stopped', 'error') \
+         AND EXISTS ( \
+           SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn \
+           WHERE turn.provider_thread_id = pt.provider_thread_id \
+             AND turn.run_attempt_id = json_extract(r.payload_json, '$.activeAttemptId') \
+             AND turn.status = 'running' \
+         ) \
+         AND NOT EXISTS ( \
+           SELECT 1 FROM orchestration_v2_projection_runtime_requests AS req \
+           WHERE req.thread_id = r.thread_id \
+             AND req.status = 'pending' \
+             AND req.kind NOT IN ('dynamic_tool_call', 'auth_refresh') \
+             AND COALESCE(json_extract(req.payload_json, '$.responseCapability.type'), '') != 'message' \
+         ) \
+         AND NOT EXISTS ( \
+           SELECT 1 FROM orchestration_v2_projection_turn_items AS ti \
+           WHERE ti.thread_id = r.thread_id \
+             AND ti.run_id = r.run_id \
+             AND ti.type = 'secret_request' \
+             AND json_extract(ti.payload_json, '$.secretStatus') = 'pending' \
+         )";
+    let Ok(text) = read_idle_count(|| {
+        output(
+            "sqlite3",
+            &["-json", open[0].as_str(), open[1].as_str(), query],
+        )
+    }) else {
+        return Vec::new();
+    };
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let Ok(rows) = serde_json::from_str::<Vec<Value>>(&text) else {
+        return Vec::new();
+    };
+    rows.into_iter()
+        .filter(|row| continue_after_update_enabled(&settings, row["projectId"].as_str()))
+        .filter_map(|row| row["threadId"].as_str().map(str::to_owned))
+        .collect()
 }
 /// Threads whose agents run in a live holder keep running through a restart, so they aren't busy.
 fn held_threads(db: &Path) -> Vec<String> {
@@ -1532,6 +1654,106 @@ mod tests {
         )
         .unwrap();
         idle_at(&db).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
+    fn continuable_running_turns_do_not_count_as_busy_when_enabled() {
+        let dir = temporary("continuable");
+        let db = dir.join("statev2.sqlite");
+        run(
+            "sqlite3",
+            &[
+                s(&db),
+                "CREATE TABLE orchestration_v2_projection_threads(thread_id TEXT, project_id TEXT, title TEXT, archived_at TEXT, deleted_at TEXT, payload_json TEXT, provider_instance_id TEXT); \
+                 CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, status TEXT, provider_thread_id TEXT, payload_json TEXT, provider_instance_id TEXT); \
+                 CREATE TABLE orchestration_v2_projection_provider_threads(provider_thread_id TEXT, thread_id TEXT, owner_node_id TEXT, provider_session_id TEXT, status TEXT, payload_json TEXT, driver TEXT, provider_instance_id TEXT); \
+                 CREATE TABLE orchestration_v2_projection_provider_sessions(provider_session_id TEXT, status TEXT, driver TEXT, provider_instance_id TEXT); \
+                 CREATE TABLE orchestration_v2_projection_provider_turns(provider_thread_id TEXT, run_attempt_id TEXT, status TEXT); \
+                 CREATE TABLE orchestration_v2_projection_runtime_requests(thread_id TEXT, kind TEXT, status TEXT, payload_json TEXT); \
+                 CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, run_id TEXT, type TEXT, payload_json TEXT); \
+                 INSERT INTO orchestration_v2_projection_threads VALUES ('t1', 'p1', 'Antigravity', NULL, NULL, '{}', 'antigravity'); \
+                 INSERT INTO orchestration_v2_projection_runs VALUES ('r1', 't1', 'running', 'pt1', '{\"activeAttemptId\":\"att1\"}', 'antigravity'); \
+                 INSERT INTO orchestration_v2_projection_runs VALUES ('r2', 't1', 'queued', NULL, '{}', 'antigravity'); \
+                 INSERT INTO orchestration_v2_projection_provider_threads VALUES ('pt1', 't1', NULL, 'ps1', 'active', '{\"nativeThreadRef\":{\"driver\":\"antigravity\",\"nativeId\":\"conv-1\",\"strength\":\"strong\"}}', 'antigravity', 'antigravity'); \
+                 INSERT INTO orchestration_v2_projection_provider_sessions VALUES ('ps1', 'ready', 'antigravity', 'antigravity'); \
+                 INSERT INTO orchestration_v2_projection_provider_turns VALUES ('pt1', 'att1', 'running');",
+            ],
+        )
+        .unwrap();
+        // Enabled by default when settings.json omits continueThreadsAfterServerUpdate (ServerSettings default is true).
+        idle_at(&db).unwrap();
+
+        // Malformed settings.json fails closed (counts as busy).
+        fs::write(dir.join("settings.json"), "{not-json").unwrap();
+        assert!(idle_at(&db).is_err());
+
+        // Explicitly disabled globally: counts as busy.
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"continueThreadsAfterServerUpdate":false}"#,
+        )
+        .unwrap();
+        assert!(idle_at(&db).is_err());
+
+        // Enabled globally (or omitted): both the running turn and its queued follow-up on t1 do not block.
+        fs::write(dir.join("settings.json"), r#"{}"#).unwrap();
+        idle_at(&db).unwrap();
+
+        // Project override disabling continuation blocks again.
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"continueThreadsAfterServerUpdate":true,"projectSettingsOverrides":{"p1":{"continueThreadsAfterServerUpdate":false}}}"#,
+        )
+        .unwrap();
+        assert!(idle_at(&db).is_err());
+
+        // Project override enabling continuation while global is false allows switch.
+        fs::write(
+            dir.join("settings.json"),
+            r#"{"continueThreadsAfterServerUpdate":false,"projectSettingsOverrides":{"p1":{"continueThreadsAfterServerUpdate":true}}}"#,
+        )
+        .unwrap();
+        idle_at(&db).unwrap();
+
+        // Pending blocking runtime request prevents continuation -> counts as busy.
+        run(
+            "sqlite3",
+            &[
+                s(&db),
+                "INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('t1', 'approval', 'pending', '{\"responseCapability\":{\"type\":\"not_resumable\"}}');",
+            ],
+        )
+        .unwrap();
+        assert!(idle_at(&db).is_err());
+        run(
+            "sqlite3",
+            &[s(&db), "DELETE FROM orchestration_v2_projection_runtime_requests;"],
+        )
+        .unwrap();
+        idle_at(&db).unwrap();
+
+        // Weak native ref cannot be safely resumed -> counts as busy.
+        run(
+            "sqlite3",
+            &[
+                s(&db),
+                "UPDATE orchestration_v2_projection_provider_threads SET payload_json = '{\"nativeThreadRef\":{\"driver\":\"antigravity\",\"nativeId\":\"conv-1\",\"strength\":\"weak\"}}';",
+            ],
+        )
+        .unwrap();
+        assert!(idle_at(&db).is_err());
+
+        // Restored strong ref, but a waiting turn still counts as busy (not hidden from waiting check).
+        run(
+            "sqlite3",
+            &[
+                s(&db),
+                "UPDATE orchestration_v2_projection_provider_threads SET payload_json = '{\"nativeThreadRef\":{\"driver\":\"antigravity\",\"nativeId\":\"conv-1\",\"strength\":\"strong\"}}'; \
+                 UPDATE orchestration_v2_projection_runs SET status = 'waiting' WHERE run_id = 'r1';",
+            ],
+        )
+        .unwrap();
+        assert!(idle_at(&db).is_err());
         fs::remove_dir_all(dir).unwrap();
     }
     #[test]
