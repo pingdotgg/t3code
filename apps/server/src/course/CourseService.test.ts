@@ -66,15 +66,28 @@ describe("CourseService", () => {
             title: "Mechanics",
             source: "https://ocw.mit.edu/courses/mechanics/",
             attribution: "MIT OpenCourseWare, Mechanics, CC BY-NC-SA 4.0",
-            units: [{ title: "Week 1", section: "Week 1" }],
+            units: [{ title: "Week 1", section: "Week 1" }, { title: "Integration" }],
             problemSets: [
-              { title: "Pset 1", section: "Week 1", text: "Problem", solution: "Solution" },
+              {
+                title: "Pset 1",
+                section: "Week 1",
+                text: "Problem",
+                solution: "Solution",
+                workedExampleUnits: [2],
+              },
             ],
           },
         });
         assert.isFalse(JSON.stringify(course).includes("Problem"));
+        yield* service.update({ courseId: course.id, position: { unit: 1 } });
         const before = yield* service.problems({ courseId: course.id, pset: 1 });
         assert.strictEqual(before.problemSets[0]?.text, "Problem");
+        assert.strictEqual(
+          before.problemSets[0]?.note,
+          "Units 2 (Integration) used by this set's worked examples come after the learner's position (unit 1). Before assigning a problem, name in one line which problems need a method from them, and teach that method first (briefly, from course_read) before the problem's card.",
+        );
+        const listed = yield* service.problems({ courseId: course.id });
+        assert.strictEqual(listed.problemSets[0]?.note, before.problemSets[0]?.note);
         assert.isUndefined(before.problemSets[0]?.solution);
         const reference = {
           label: "Posted solution",
@@ -85,7 +98,11 @@ describe("CourseService", () => {
         const plain = yield* service.problems({ courseId: course.id, pset: 1 });
         assert.deepStrictEqual(plain.problemSets[0]?.references, [reference]);
         assert.include(plain.problemSets[0]?.note ?? "", "a check, not the truth");
-        assert.strictEqual(plain.problemSets[0]?.cite, "Checked against Posted solution.");
+        assert.strictEqual(
+          plain.problemSets[0]?.cite,
+          "Checked against Posted solution (links once you finish the set, or ask).",
+        );
+        assert.isTrue(plain.problemSets[0]!.note!.startsWith(before.problemSets[0]!.note!));
         const revealed = yield* service.problems({ courseId: course.id, pset: 1, reveal: true });
         assert.strictEqual(revealed.problemSets[0]?.solution, "Solution");
         assert.strictEqual(revealed.attribution, "MIT OpenCourseWare, Mechanics, CC BY-NC-SA 4.0");
@@ -94,6 +111,9 @@ describe("CourseService", () => {
         assert.deepStrictEqual(skipped.problemSets[0]?.references, [reference]);
         assert.include(skipped.problemSets[0]?.note ?? "", "**Skipped, not graded.**");
         assert.notInclude(skipped.problemSets[0]?.note ?? "", "graded against");
+        yield* service.update({ courseId: course.id, position: { unit: 2 } });
+        const caughtUp = yield* service.problems({ courseId: course.id, pset: 1 });
+        assert.notInclude(caughtUp.problemSets[0]?.note ?? "", "come after");
       }),
     ),
   );
@@ -159,8 +179,13 @@ describe("CourseService", () => {
         yield* service.update({
           courseId: course.id,
           solutionSearchedAt: DateTime.formatIso(yield* DateTime.now),
+          solutionLeads: ["https://example.com/solution.pdf"],
         });
+        assert.deepStrictEqual((yield* service.get({ id: course.id })).solutionLeads, [
+          "https://example.com/solution.pdf",
+        ]);
         const loading = yield* service.problems({ courseId: course.id, pset: 1 });
+        assert.deepStrictEqual(loading.solutionLeads, ["https://example.com/solution.pdf"]);
         assert.strictEqual(loading.problemSets[0]?.cite, "Reference still loading.");
         assert.include(
           loading.problemSets[0]?.note ?? "",
@@ -186,6 +211,7 @@ describe("CourseService", () => {
         assert.isUndefined(stale.problemSets[0]?.cite);
         yield* service.update({ courseId: course.id, pset: 1, references: [] });
         const result = yield* service.problems({ courseId: course.id, pset: 1, reveal: true });
+        assert.isUndefined(result.solutionLeads);
         assert.include(result.problemSets[0]?.note ?? "", "No published solution was found online");
         assert.notInclude(result.problemSets[0]?.note ?? "", "still looking");
       }),

@@ -55,6 +55,7 @@ export const Course = Schema.Struct({
   units: Schema.Array(CourseUnit),
   problemSets: Schema.optional(Schema.Array(CourseProblemSet)),
   solutionSearchedAt: Schema.optional(Schema.String),
+  solutionLeads: Schema.optional(Schema.Array(Schema.String)),
   position: Schema.optional(CoursePosition),
   prepThreadIds: Schema.Array(ThreadId),
   /** Prep threads of courses this one replaced: still redacted, never reused for new prep. */

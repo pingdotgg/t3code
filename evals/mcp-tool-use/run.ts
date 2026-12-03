@@ -432,7 +432,7 @@ export const McpToolUseCase = Schema.Struct({
         pendingSolutionPsets: Schema.Array(
           Schema.Struct({ number: Schema.Number, title: Schema.String }),
         ),
-        solutionLeads: Schema.Array(Schema.String),
+        solutionSearch: Schema.Boolean,
       }),
     ),
     sideChatOpening: Schema.optional(

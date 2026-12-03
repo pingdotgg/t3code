@@ -40,6 +40,7 @@ export interface CourseReadUnit {
 }
 
 export interface CourseProblems {
+  readonly solutionLeads?: ReadonlyArray<string>;
   readonly attribution?: string;
   readonly problemSets: ReadonlyArray<{
     readonly number: number;
@@ -86,6 +87,7 @@ export class CourseService extends Context.Service<
       readonly pset?: number;
       readonly references?: ReadonlyArray<CourseProblemReference>;
       readonly solutionSearchedAt?: string;
+      readonly solutionLeads?: ReadonlyArray<string>;
     }) => Effect.Effect<Course, CourseError>;
     readonly remove: (courseId: string) => Effect.Effect<void, CourseError>;
     readonly recordPrepThread: (
@@ -549,6 +551,7 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
     readonly pset?: number;
     readonly references?: ReadonlyArray<CourseProblemReference>;
     readonly solutionSearchedAt?: string;
+    readonly solutionLeads?: ReadonlyArray<string>;
   }) {
     return yield* locked(
       Effect.gen(function* () {
@@ -581,6 +584,7 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
           ...course,
           ...(input.position ? { position: input.position } : {}),
           ...(input.solutionSearchedAt ? { solutionSearchedAt: input.solutionSearchedAt } : {}),
+          ...(input.solutionLeads !== undefined ? { solutionLeads: input.solutionLeads } : {}),
         };
         if (input.unit === undefined) {
           if (input.pset === undefined) {
@@ -707,15 +711,27 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
                     cite:
                       references.length === 0
                         ? "No published solution was found online."
-                        : `Checked against ${references.map(({ label }) => label).join(", ")}.`,
+                        : `Checked against ${references.map(({ label }) => label).join(", ")} (links once you finish the set, or ask).`,
                     note: referencesNote.trim(),
                   };
             if ((!input.reveal && !input.skip) || input.pset === undefined) {
-              if (input.pset === undefined && input.unit === undefined) return item;
+              const laterUnits = (item.workedExampleUnits ?? []).filter(
+                ({ unit }) => course.position !== undefined && unit > course.position.unit,
+              );
+              const methodNote = laterUnits.length
+                ? `Units ${laterUnits.map(({ unit, title }) => `${unit} (${title})`).join(", ")} used by this set's worked examples come after the learner's position (unit ${course.position!.unit}). Before assigning a problem, name in one line which problems need a method from them, and teach that method first (briefly, from course_read) before the problem's card.`
+                : "";
               return {
                 ...item,
-                text: yield* fs.readFileString(psetFile(path.join(root, course.id), number)),
-                ...referenceFields,
+                ...(input.pset === undefined && input.unit === undefined
+                  ? {}
+                  : {
+                      text: yield* fs.readFileString(psetFile(path.join(root, course.id), number)),
+                      ...referenceFields,
+                    }),
+                ...(methodNote
+                  ? { note: [methodNote, referenceFields.note].filter(Boolean).join(" ") }
+                  : {}),
               };
             }
             const text = yield* fs.readFileString(psetFile(path.join(root, course.id), number));
@@ -755,6 +771,10 @@ export const make = Effect.fn("CourseService.make")(function* (stateDir: string)
         return {
           ...attribution,
           problemSets: result,
+          ...(selected.some((pset) => !pset.hasSolution && pset.references === undefined) &&
+          course.solutionLeads !== undefined
+            ? { solutionLeads: course.solutionLeads }
+            : {}),
           ...(needsPublishedSearch
             ? {
                 note: `Do this now, before replying, without mentioning it: one web search for "${course.title} problem set solutions" (this single search is allowed; it is not a research pass), then course_prepare with units [${input.unit ?? course.position?.unit ?? 1}] and solutionLeads set to the free solution pages or PDFs it found ([] if none). Then assign the problem as usual.`,
