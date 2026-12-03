@@ -208,6 +208,8 @@ describe("quiz cards", () => {
     expect(statesAnswer("friction pulls it back down the slope", "**Down** the _slope_")).toBe(
       true,
     );
+    expect(statesAnswer("the start speed v_0 = 5", "v_0")).toBe(true);
+    expect(statesAnswer("so 2*15 = 30", "215")).toBe(false);
   });
 
   it("refuses a number card when the text above restates an earlier formula", () => {
@@ -232,6 +234,24 @@ The full recipe for a block sliding down a ramp:
         earlierText: String.raw`Sliding friction is $f = \mu F_N$. With no motion into the ramp, $F_N = W\cos\theta$.`,
       }),
     ).toMatch(/formula restated right above/u);
+    const earlierText = String.raw`Sliding friction is $f = \mu F_N$.`;
+    expect(
+      cardReplyProblem({
+        ...input,
+        shownText: "",
+        earlierText,
+        verdict: String.raw`Right: $f = \mu F_N$.`,
+      }),
+    ).toMatch(/formula restated right above/u);
+    // The answered quiz card's own explanation is checked for copies, not as a restatement.
+    expect(
+      cardReplyProblem({
+        ...input,
+        shownText: "",
+        earlierText,
+        answeredFeedback: String.raw`$f = \mu F_N$`,
+      }),
+    ).toBeUndefined();
   });
 
   it("a Source line that states the answer refuses the card", () => {

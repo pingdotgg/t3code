@@ -194,7 +194,8 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
     const problemInput = {
       ...input,
       shownBefore: shown.count,
-      shownText: `${shown.text}\n${feedback}`,
+      shownText: shown.text,
+      answeredFeedback: feedback,
       earlierText: shown.earlierText,
       previousText: shown.previousText,
       answeredCard: shown.answeredCard,
