@@ -20,9 +20,6 @@ const ALLOWED_URLS = [
   // LiteLLM's public model price table, for the local usage dashboard.
   "https://raw.githubusercontent.com/BerriAI/litellm/",
   "https://api.github.com/repos/BerriAI/litellm/",
-  // Muse provider's release-channel lookup (packages/provider-muse maintenance.ts). A plain GET with
-  // no identifiers, made whether or not Muse is installed.
-  "https://api.meta.ai/muse-code/channels/",
 ];
 
 // Hosts that child processes (not fetch) may resolve or connect to.

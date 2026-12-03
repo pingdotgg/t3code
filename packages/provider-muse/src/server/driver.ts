@@ -146,8 +146,9 @@ export const MuseDriver: ProviderDriver<
       const capabilities = yield* resolveInstallation(options);
       // The maintenance runner requests fresh capabilities around an explicit update
       // and needs the native target version to verify that the command actually upgraded.
+      // rocc fork: no Muse version lookup (api.meta.ai) unless this Muse instance is enabled.
       const latestVersion =
-        options?.fresh && !capabilities.lookupLatestVersion
+        enabled && options?.fresh && !capabilities.lookupLatestVersion
           ? yield* latestMuseVersion(processEnvironment, { fresh: true }).pipe(
               Effect.provideService(HttpClient.HttpClient, httpClient),
               Effect.provideService(ProviderLatestVersions.ProviderLatestVersions, latestVersions),
