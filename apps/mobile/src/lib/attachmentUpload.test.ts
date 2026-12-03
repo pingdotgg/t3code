@@ -5,6 +5,7 @@ import { beforeEach, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   canOperate: true,
+  checkHttpOrigin: Symbol("check-http-origin"),
   documentUri: "file:///documents",
   createAssetUrl: vi.fn(),
   createUploadUrl: Symbol("create-upload-url"),
@@ -43,6 +44,10 @@ vi.mock("@t3tools/client-runtime/state/runtime", async () => {
     squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
   };
 });
+
+vi.mock("../connection/catalog", () => ({
+  environmentCatalog: { checkHttpOrigin: mocks.checkHttpOrigin },
+}));
 
 vi.mock("../state/atom-registry", () => ({
   appAtomRegistry: { get: mocks.readAtom },
@@ -802,6 +807,43 @@ describe("prepareTurnAttachments", () => {
         (yield* Effect.flip(prepare({ environmentId, attachments: [file] }))).message,
       ).toContain("Upload failed for 'report.pdf' (500).");
       expect(removeCallsFor(MINTED_ID)).toBe(1);
+      expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
+        expect.anything(),
+        mocks.checkHttpOrigin,
+        expect.anything(),
+        expect.anything(),
+      );
+    }),
+  );
+
+  it.effect("checks the HTTP origin when the native upload fails at the transport layer", () =>
+    Effect.gen(function* () {
+      mocks.upload.mockRejectedValue(new Error("Could not resolve host"));
+
+      expect(
+        (yield* Effect.flip(prepare({ environmentId, attachments: [file] }))).message,
+      ).toContain("Could not resolve host");
+      expect(removeCallsFor(MINTED_ID)).toBe(1);
+      expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+        expect.anything(),
+        mocks.checkHttpOrigin,
+        environmentId,
+        { reportFailure: false, reportDefect: false },
+      );
+
+      mocks.runAtomCommand.mockClear();
+      mocks.upload.mockRejectedValue(
+        Object.assign(new Error("No such file or directory"), { code: "ENOENT" }),
+      );
+      expect(
+        (yield* Effect.flip(prepare({ environmentId, attachments: [file] }))).message,
+      ).toContain("No such file or directory");
+      expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
+        expect.anything(),
+        mocks.checkHttpOrigin,
+        expect.anything(),
+        expect.anything(),
+      );
     }),
   );
 

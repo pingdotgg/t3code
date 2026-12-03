@@ -20,6 +20,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../state/atom-registry";
 import { assetEnvironment } from "../state/assets";
 import { attachmentEnvironment } from "../state/attachments";
@@ -206,12 +207,26 @@ async function composerImageAttachmentDataUrl(
   }
 }
 
+function isLocalFileUploadError(cause: unknown, fileExists: boolean): boolean {
+  if (!fileExists) return true;
+  const code =
+    typeof cause === "object" && cause !== null && "code" in cause ? String(cause.code) : "";
+  const message = cause instanceof Error ? cause.message : String(cause);
+  return (
+    code === "ENOENT" ||
+    code === "EACCES" ||
+    code === "EPERM" ||
+    /no such file|does not exist|not found|permission denied|unreadable/i.test(message)
+  );
+}
+
 async function uploadFileBytes(
   environmentId: EnvironmentId,
   attachment: DraftComposerAttachment,
   url: string,
   signal: AbortSignal,
   onProgress?: (progress: number) => void,
+  onTransportFailure?: () => void,
 ): Promise<void> {
   const { File, Paths, UploadType } = await import("expo-file-system");
   if (signal.aborted) throw new Error("Upload cancelled.");
@@ -234,21 +249,29 @@ async function uploadFileBytes(
         encoding: "base64",
       });
     }
-    const result = await file.upload(url, {
-      httpMethod: "POST",
-      uploadType: UploadType.BINARY_CONTENT,
-      headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
-      signal,
-      ...(onProgress
-        ? {
-            // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
-            onProgress: ({ bytesSent, totalBytes }) => {
-              const total = Number(totalBytes);
-              if (total > 0) onProgress(Number(bytesSent) / total);
-            },
-          }
-        : {}),
-    });
+    let result: Awaited<ReturnType<typeof file.upload>>;
+    try {
+      result = await file.upload(url, {
+        httpMethod: "POST",
+        uploadType: UploadType.BINARY_CONTENT,
+        headers: { "Content-Type": composerAttachmentWireMimeType(attachment) },
+        signal,
+        ...(onProgress
+          ? {
+              // Native events carry Int64 counts, which expo-modules-jsi delivers as BigInt despite the `number` type.
+              onProgress: ({ bytesSent, totalBytes }) => {
+                const total = Number(totalBytes);
+                if (total > 0) onProgress(Number(bytesSent) / total);
+              },
+            }
+          : {}),
+      });
+    } catch (cause) {
+      if (!signal.aborted && !isLocalFileUploadError(cause, file.exists)) {
+        onTransportFailure?.();
+      }
+      throw cause;
+    }
     if (result.status < 200 || result.status >= 300) {
       throw new Error(
         m(
@@ -307,6 +330,7 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
   ) {
     return yield* attachmentUploadError(new Error(m(msg("The environment is not connected."))));
   }
+  let transportFailed = false;
   const result = yield* runAttachmentUploadCycle({
     registry: appAtomRegistry,
     createUploadUrl: attachmentEnvironment.createUploadUrl,
@@ -325,7 +349,10 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     },
     transport: (url) =>
       Effect.tryPromise({
-        try: (signal) => uploadFileBytes(environmentId, attachment, url, signal, onProgress),
+        try: (signal) =>
+          uploadFileBytes(environmentId, attachment, url, signal, onProgress, () => {
+            transportFailed = true;
+          }),
         catch: attachmentUploadError,
       }),
   });
@@ -334,6 +361,12 @@ export const uploadComposerAttachment = Effect.fn("uploadComposerAttachment")(fu
     yield* Effect.promise(() =>
       releaseCreatedUploadsQuietly(environmentId, [result.attachmentId!]),
     );
+  }
+  if (transportFailed) {
+    void runAtomCommand(appAtomRegistry, environmentCatalog.checkHttpOrigin, environmentId, {
+      reportFailure: false,
+      reportDefect: false,
+    });
   }
   return yield* attachmentUploadError(
     result.step === "resolve-url" &&
