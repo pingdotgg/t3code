@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   GitRefName,
   ForwardCompatibleOptional,
+  NonBlankString,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
@@ -89,12 +90,12 @@ export const VcsRef = Schema.Struct({
   upstreamRef: Schema.optional(GitRefName),
   current: Schema.Boolean,
   isDefault: Schema.Boolean,
-  worktreePath: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
+  worktreePath: NonBlankString.pipe(Schema.NullOr),
 });
 export type VcsRef = typeof VcsRef.Type;
 
 const VcsWorktree = Schema.Struct({
-  path: TrimmedNonEmptyStringSchema,
+  path: NonBlankString,
   refName: GitRefName,
 });
 const GitResolvedPullRequest = Schema.Struct({
@@ -108,7 +109,7 @@ const GitResolvedPullRequest = Schema.Struct({
 export type GitResolvedPullRequest = typeof GitResolvedPullRequest.Type;
 
 export const VcsStatusInput = Schema.Struct({
-  cwd: Schema.NonEmptyString,
+  cwd: NonBlankString,
 });
 export type VcsStatusInput = typeof VcsStatusInput.Type;
 
@@ -127,13 +128,13 @@ export const VcsStatusSubscriptionInput = Schema.Struct({
 export type VcsStatusSubscriptionInput = typeof VcsStatusSubscriptionInput.Type;
 
 export const VcsPullInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
 });
 export type VcsPullInput = typeof VcsPullInput.Type;
 
 export const GitRunStackedActionInput = Schema.Struct({
   actionId: TrimmedNonEmptyStringSchema,
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   action: GitStackedAction,
   commitMessage: Schema.optional(TrimmedNonEmptyStringSchema.check(Schema.isMaxLength(10_000))),
   featureBranch: Schema.optional(Schema.Boolean),
@@ -146,7 +147,7 @@ export const GitRunStackedActionInput = Schema.Struct({
 export type GitRunStackedActionInput = typeof GitRunStackedActionInput.Type;
 
 export const VcsListRefsInput = Schema.Struct({
-  cwd: Schema.NonEmptyString,
+  cwd: NonBlankString,
   requireRepositoryRoot: Schema.optional(Schema.Boolean),
   query: Schema.optional(GitRefName.check(Schema.isMaxLength(4_096))),
   cursor: Schema.optional(NonNegativeInt),
@@ -160,22 +161,22 @@ export const VcsListRefsInput = Schema.Struct({
 export type VcsListRefsInput = typeof VcsListRefsInput.Type;
 
 export const VcsCreateWorktreeInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   refName: GitRefName,
   newRefName: Schema.optional(GitRefName),
   baseRefName: Schema.optional(GitRefName),
-  path: Schema.NullOr(TrimmedNonEmptyStringSchema),
+  path: Schema.NullOr(NonBlankString),
 });
 export type VcsCreateWorktreeInput = typeof VcsCreateWorktreeInput.Type;
 
 export const GitPullRequestRefInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   reference: GitPullRequestReference,
 });
 export type GitPullRequestRefInput = typeof GitPullRequestRefInput.Type;
 
 export const GitPreparePullRequestThreadInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   reference: GitPullRequestReference,
   mode: GitPreparePullRequestThreadMode,
   threadId: Schema.optional(ThreadId),
@@ -183,14 +184,14 @@ export const GitPreparePullRequestThreadInput = Schema.Struct({
 export type GitPreparePullRequestThreadInput = typeof GitPreparePullRequestThreadInput.Type;
 
 export const VcsRemoveWorktreeInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
-  path: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
+  path: NonBlankString,
   force: Schema.optional(Schema.Boolean),
 });
 export type VcsRemoveWorktreeInput = typeof VcsRemoveWorktreeInput.Type;
 
 export const VcsCreateRefInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   refName: GitRefName,
   switchRef: Schema.optional(Schema.Boolean),
 });
@@ -202,13 +203,13 @@ export const VcsCreateRefResult = Schema.Struct({
 export type VcsCreateRefResult = typeof VcsCreateRefResult.Type;
 
 export const VcsSwitchRefInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   refName: GitRefName,
 });
 export type VcsSwitchRefInput = typeof VcsSwitchRefInput.Type;
 
 export const VcsInitInput = Schema.Struct({
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   kind: Schema.optional(VcsDriverKind),
 });
 export type VcsInitInput = typeof VcsInitInput.Type;
@@ -320,7 +321,7 @@ export type GitResolvePullRequestResult = typeof GitResolvePullRequestResult.Typ
 export const GitPreparePullRequestThreadResult = Schema.Struct({
   pullRequest: GitResolvedPullRequest,
   branch: GitRefName,
-  worktreePath: TrimmedNonEmptyStringSchema.pipe(Schema.NullOr),
+  worktreePath: NonBlankString.pipe(Schema.NullOr),
   /** False when local commits or edits prevented a reused worktree from reaching the PR head. */
   isOnPullRequestHead: Schema.Boolean.pipe(Schema.withDecodingDefaultKey(Effect.succeed(true))),
 });
@@ -433,7 +434,7 @@ export class GitManagerError extends Schema.TaggedError<GitManagerError>()("GitM
 export class GitPullRequestMaterializationError extends Schema.TaggedError<GitPullRequestMaterializationError>()(
   "GitPullRequestMaterializationError",
   {
-    cwd: TrimmedNonEmptyStringSchema,
+    cwd: NonBlankString,
     pullRequestNumber: PositiveInt,
     headRepository: Schema.NullOr(TrimmedNonEmptyStringSchema),
     headBranch: GitRefName,
@@ -457,7 +458,7 @@ export type GitManagerServiceError = typeof GitManagerServiceError.Type;
 
 const GitActionProgressBase = Schema.Struct({
   actionId: TrimmedNonEmptyStringSchema,
-  cwd: TrimmedNonEmptyStringSchema,
+  cwd: NonBlankString,
   action: GitStackedAction,
 });
 
