@@ -278,3 +278,26 @@ it("lets a slow link clicked after a slow commit link open when the commit resol
   expect(useDiffPanelStore.getState().byThreadKey).toEqual({});
   expect(isCurrent()).toBe(true);
 });
+
+it("drops a slow commit link once the user leaves its thread, even after returning", async () => {
+  setup();
+  const commitLookup = Promise.withResolvers<unknown>();
+  state.preview.mockReturnValue(commitLookup.promise);
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <CommitLink />
+    </AppAtomRegistryProvider>,
+    { router: "/local/thread" },
+  );
+  await screen.getByRole("link", { name: "Commit" }).click();
+  expect(state.preview).toHaveBeenCalledOnce();
+  await act(() => screen.router?.history.push("/local/another-thread"));
+  await act(() => screen.router?.history.push("/local/thread"));
+  await act(async () =>
+    commitLookup.resolve(
+      AsyncResult.success({ sources: [{ kind: "commit", headRef: "a".repeat(40) }] }),
+    ),
+  );
+  expect(useDiffPanelStore.getState().byThreadKey).toEqual({});
+  expect(useRightPanelStore.getState().byThreadKey).toEqual({});
+});
