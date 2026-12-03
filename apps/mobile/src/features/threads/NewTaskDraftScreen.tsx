@@ -1121,13 +1121,9 @@ export function NewTaskDraftScreen(props: {
         connectionStateLabel={connectionState}
         activeThreadBusy={false}
         canStopThread={false}
-        queuedRunEdit={null}
         composerDraftKey={flow.draftKey}
         followUpBehavior="queue"
         canSteerActiveTurn={false}
-        isSavingQueuedEdit={false}
-        onCancelQueuedRunEdit={() => {}}
-        onRemoveQueuedEditAttachment={() => {}}
         projectWorkspaceRoot={selectedProject.workspaceRoot}
         threadCwd={flow.workspaceCwd}
         selectedThreadQueueCount={0}

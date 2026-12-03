@@ -96,12 +96,10 @@ export function QueuedRunsControl({
   readonly optimisticMessages: ReadonlyArray<
     Pick<ChatMessage, "id" | "inputIntent" | "text" | "attachments">
   >;
-  readonly editingRunId: RunId | null;
   /** Set while something else holds the composer, such as an open question. */
   readonly workspaceMissing?: boolean;
   readonly editBlockedReason: string | null;
   readonly onEditQueuedRun: (request: EditQueuedRunRequest) => void;
-  readonly onCancelEdit: () => void;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly onImageExpand: (preview: ExpandedImagePreview) => void;
@@ -225,13 +223,11 @@ export function QueuedRunsControl({
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
-    // Leave the key to caret navigation while editing.
     editLatest(repeat) {
       const latest = queued.at(-1);
       if (
         !latest ||
         latest.context?.guest !== undefined ||
-        props.editingRunId !== null ||
         props.editBlockedReason !== null ||
         busyRunId !== null
       ) {
@@ -293,7 +289,6 @@ export function QueuedRunsControl({
             : composerFileLinksToPlainText(
                 replaceComposerContextReferences(item.text, (reference) => reference.label),
               ).trim();
-          const isEditing = item.runId !== null && item.runId === props.editingRunId;
           // The server decides on the agent's text, and a goal command can stop the turn.
           const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
           const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
@@ -303,7 +298,6 @@ export function QueuedRunsControl({
               aria-label={gt`Queued message ${{ position: position + 1 }} of ${{ total: items.length }}, not sent`}
               aria-posinset={position + 1}
               aria-setsize={items.length}
-              aria-current={isEditing ? "true" : undefined}
               className="group/queued flex w-full flex-col items-end gap-1"
             >
               <QueuedMessage
@@ -311,12 +305,11 @@ export function QueuedRunsControl({
                 message={item.message}
                 previewText={previewText}
                 thumbnails={item.thumbnails}
-                isEditing={isEditing}
                 timestampFormat={props.timestampFormat}
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
-                {canSendRun(item.freshContext, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(item.freshContext, item.stopBlocksPromotion) ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
@@ -360,78 +353,62 @@ export function QueuedRunsControl({
                     <T>Saving</T>
                   </span>
                 ) : null}
-                {isEditing ? (
-                  <>
-                    <span className="px-1 text-foreground">
-                      <T>Editing in the composer</T>
-                    </span>
+                <>
+                  {/* The span keeps the tooltip, and its reason, on a disabled button. */}
+                  <SharedTooltipTrigger
+                    render={<span className="flex shrink-0" />}
+                    label={
+                      props.editBlockedReason ??
+                      (item.serverIndex === queued.length - 1 && props.editShortcutLabel
+                        ? gt`Edit in the composer (${{ shortcut: props.editShortcutLabel }})`
+                        : gt`Edit in the composer`)
+                    }
+                  >
                     <Button
-                      size="xs"
-                      variant="ghost"
-                      aria-label={gt`Cancel editing queued message`}
-                      onClick={props.onCancelEdit}
-                    >
-                      <T>Cancel</T>
-                    </Button>
-                  </>
-                ) : (
-                  <>
-                    {/* The span keeps the tooltip, and its reason, on a disabled button. */}
-                    <SharedTooltipTrigger
-                      render={<span className="flex shrink-0" />}
-                      label={
-                        props.editBlockedReason ??
-                        (item.serverIndex === queued.length - 1 && props.editShortcutLabel
-                          ? gt`Edit in the composer (${{ shortcut: props.editShortcutLabel }})`
-                          : gt`Edit in the composer`)
+                      size="icon-xs"
+                      variant="ghost-muted"
+                      aria-label={gt`Edit queued message`}
+                      disabled={
+                        item.runId === null ||
+                        !item.editable ||
+                        busyRunId !== null ||
+                        props.editBlockedReason !== null
                       }
+                      onClick={() => {
+                        if (item.runId !== null && item.messageId !== null) {
+                          props.onEditQueuedRun({
+                            runId: item.runId,
+                            messageId: item.messageId,
+                            text: item.text,
+                            attachments: item.attachments,
+                          });
+                        }
+                      }}
                     >
+                      <PencilIcon />
+                    </Button>
+                  </SharedTooltipTrigger>
+                  <SharedTooltipTrigger
+                    render={
                       <Button
                         size="icon-xs"
                         variant="ghost-muted"
-                        aria-label={gt`Edit queued message`}
-                        disabled={
-                          item.runId === null ||
-                          !item.editable ||
-                          busyRunId !== null ||
-                          props.editBlockedReason !== null
-                        }
+                        aria-label={gt`Remove queued message`}
+                        disabled={item.runId === null || busyRunId !== null}
                         onClick={() => {
-                          if (item.runId !== null && item.messageId !== null) {
-                            props.onEditQueuedRun({
-                              runId: item.runId,
-                              messageId: item.messageId,
-                              text: item.text,
-                              attachments: item.attachments,
-                            });
-                          }
+                          if (item.runId !== null) void remove(item.runId);
                         }}
-                      >
-                        <PencilIcon />
-                      </Button>
-                    </SharedTooltipTrigger>
-                    <SharedTooltipTrigger
-                      render={
-                        <Button
-                          size="icon-xs"
-                          variant="ghost-muted"
-                          aria-label={gt`Remove queued message`}
-                          disabled={item.runId === null || busyRunId !== null}
-                          onClick={() => {
-                            if (item.runId !== null) void remove(item.runId);
-                          }}
-                        />
-                      }
-                      label={
-                        <>
-                          <T>Remove from queue</T>
-                        </>
-                      }
-                    >
-                      <XIcon />
-                    </SharedTooltipTrigger>
-                  </>
-                )}
+                      />
+                    }
+                    label={
+                      <>
+                        <T>Remove from queue</T>
+                      </>
+                    }
+                  >
+                    <XIcon />
+                  </SharedTooltipTrigger>
+                </>
               </QueuedMessage>
             </li>
           );
@@ -492,7 +469,6 @@ function QueuedMessage(props: {
   readonly message: QueuedRunMessage | undefined;
   readonly previewText: string;
   readonly thumbnails: ReadonlyArray<ChatImageAttachment>;
-  readonly isEditing: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly onOpenThread: (threadId: ThreadId, environmentId?: EnvironmentId) => void;
   readonly children: ReactNode;
@@ -552,11 +528,9 @@ function QueuedMessage(props: {
       <div
         className={cn(
           "flex min-w-0 max-w-[80%] flex-col rounded-2xl border border-dashed text-sm",
-          props.isEditing
-            ? "border-primary/60 text-foreground"
-            : attribution === "guest"
-              ? "border-guest/50 text-muted-foreground"
-              : "border-muted-foreground/40 text-muted-foreground",
+          attribution === "guest"
+            ? "border-guest/50 text-muted-foreground"
+            : "border-muted-foreground/40 text-muted-foreground",
           fold === null && "px-3 py-2",
           fold !== null && expanded && "w-full",
         )}

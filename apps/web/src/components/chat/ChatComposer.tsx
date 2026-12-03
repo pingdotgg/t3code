@@ -29,9 +29,7 @@ import {
 import type {
   KeybindingCommand,
   AssistantCitation,
-  ComposerContextId,
   ResponseContextRecord,
-  ChatAttachment as ContractChatAttachment,
   ChatFileAttachment,
   EnvironmentId,
   ModelSelection,
@@ -130,7 +128,6 @@ import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
-  type QueuedAttachmentContextBinding,
   reconcileAttachmentContextReferences,
   useRetainedContextPayloads,
 } from "./composerContextUndo";
@@ -196,7 +193,6 @@ import {
   inlineContextReferenceReplacement,
 } from "~/lib/composerContextReferences";
 import {
-  attachmentContextRecord,
   copyableAttachmentContextRecord,
   previewAnnotationContextId,
   previewAnnotationContextRecord,
@@ -232,7 +228,6 @@ import {
   ComposerAttachmentFileList,
   ComposerAttachmentMediaRow,
   ComposerFilePreviewDialog,
-  ComposerQueuedAttachmentRow,
   ComposerRestingImagePreviews,
 } from "./ComposerAttachmentStrip";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
@@ -316,10 +311,9 @@ import {
 } from "../../state/runtimeModeLimits";
 import { useComposerProviderModel } from "./useComposerProviderModel";
 import { useComposerImageGroups } from "./useComposerImageGroups";
-import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
+import { useComposerStash } from "./useComposerStash";
 import { useComposerContextImport } from "./useComposerContextImport";
 import { useComposerAttachmentIntake } from "./useComposerAttachmentIntake";
-import { isQueuedFileAttachment, isQueuedImageAttachment } from "./queuedMessageEdit";
 import {
   cancelHeldComposerSend,
   countPreparingComposerImages,
@@ -357,7 +351,12 @@ export interface ChatComposerHandle {
   hasPendingAttachments: () => boolean;
   insertTextAtEnd: (
     text: string,
-    options?: { ensureLeadingBoundary?: boolean; clipboardPaste?: PastedComposerClipboard },
+    options?: {
+      ensureLeadingBoundary?: boolean;
+      clipboardPaste?: PastedComposerClipboard;
+      /** Refuses while an open question owns the composer, whose answer would take the text. */
+      draftOnly?: boolean;
+    },
   ) => boolean;
   pasteTextAtEnd: (
     clipboardData: DataTransfer,
@@ -500,19 +499,6 @@ export interface ChatComposerProps {
   onPageScrollKeyUp: (key: string) => void;
   onPageScrollRelease: () => void;
 
-  editingQueuedAttachments: ReadonlyArray<{
-    readonly attachment: ContractChatAttachment;
-    readonly url: string | null;
-    readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
-  }> | null;
-  removedEditingQueuedAttachments?: ReadonlyArray<QueuedAttachmentContextBinding> | undefined;
-  onRemoveEditingQueuedAttachment: (attachmentId: string) => void;
-  onRestoreEditingQueuedAttachment?: ((attachment: ContractChatAttachment) => void) | undefined;
-  canMoveEditingQueuedMessageToStash?: boolean | undefined;
-  onMoveEditingQueuedMessageToStash?:
-    | ((move: QueuedMessageStashMove) => Promise<boolean>)
-    | undefined;
-
   onCompactContext: () => void;
   onSend: (
     e?: { preventDefault: () => void },
@@ -653,12 +639,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setThreadError,
     onExpandImage,
     onFileOpen,
-    editingQueuedAttachments,
-    removedEditingQueuedAttachments,
-    onRemoveEditingQueuedAttachment,
-    onRestoreEditingQueuedAttachment,
-    canMoveEditingQueuedMessageToStash,
-    onMoveEditingQueuedMessageToStash,
   } = props;
   const {
     activePendingProgress: incomingPendingProgress,
@@ -699,7 +679,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const activePendingProgress = holdingUserInput ? null : incomingPendingProgress;
   const activePendingIsResponding = !holdingUserInput && incomingPendingIsResponding;
   const isLiteralPendingAnswer = activePendingProgress?.activeQuestion?.initialAnswer !== undefined;
-  const isEditingQueuedMessage = editingQueuedAttachments !== null;
   const applyThreadModelPick = useApplyThreadModelPick();
   const composerDraft = useComposerThreadDraft(composerDraftTarget);
   const composerDraftTargetKeyRef = useRef("");
@@ -718,12 +697,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activePendingProgress.activeQuestion.id,
         )
       : null;
-  const queuedEditOwnsComposer =
-    questionAttachmentTarget === null && pendingUserInputs.length === 0;
-  const activeEditingQueuedAttachments = queuedEditOwnsComposer ? editingQueuedAttachments : null;
-  const activeRemovedEditingQueuedAttachments = queuedEditOwnsComposer
-    ? removedEditingQueuedAttachments
-    : undefined;
   const attachmentDraftTarget = questionAttachmentTarget ?? composerDraftTarget;
   const attachmentDraft = useComposerThreadDraft(attachmentDraftTarget);
   const questionTakesSnapShots =
@@ -824,30 +797,16 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     cwd: gitCwd ?? undefined,
     projectId: activeProjectId ?? undefined,
     expandImage: (imageId: string) => {
-      const preview =
-        buildExpandedImagePreview(
-          composerImages,
-          imageId,
-          copyComposerSnapshotStable,
-          saveComposerImageEditStable,
-        ) ??
-        buildExpandedImagePreview(
-          (activeEditingQueuedAttachments ?? []).flatMap(({ attachment, url }) =>
-            isQueuedImageAttachment(attachment) && url ? [{ ...attachment, previewUrl: url }] : [],
-          ),
-          imageId,
-        );
+      const preview = buildExpandedImagePreview(
+        composerImages,
+        imageId,
+        copyComposerSnapshotStable,
+        saveComposerImageEditStable,
+      );
       if (preview) onExpandImage(preview);
     },
     openFile: (fileId: string) => {
-      if (composerFiles.some((file) => file.id === fileId)) {
-        setPreviewFileId(fileId);
-        return;
-      }
-      const queuedFile = activeEditingQueuedAttachments?.find(
-        ({ attachment }) => isQueuedFileAttachment(attachment) && attachment.id === fileId,
-      )?.attachment;
-      if (queuedFile && isQueuedFileAttachment(queuedFile)) onFileOpen(queuedFile);
+      if (composerFiles.some((file) => file.id === fileId)) setPreviewFileId(fileId);
     },
     openMention: (path: string) => useRightPanelStore.getState().openFile(routeThreadRef, path),
     expandVideo: (fileId: string) => {
@@ -869,16 +828,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           sizeBytes: file.sizeBytes,
         });
         if (persistedPreview) onExpandImage(persistedPreview);
-        return;
       }
-      const queuedFile = activeEditingQueuedAttachments?.find(
-        ({ attachment }) => isQueuedFileAttachment(attachment) && attachment.id === fileId,
-      )?.attachment;
-      if (!queuedFile || !isQueuedFileAttachment(queuedFile) || !isVideoAttachment(queuedFile)) {
-        return;
-      }
-      const persistedPreview = buildAttachmentVideoPreview(environmentId, queuedFile);
-      if (persistedPreview) onExpandImage(persistedPreview);
     },
     openPullRequest: (event: React.MouseEvent<HTMLElement>, url: string) => {
       openPrLink(event, url);
@@ -892,8 +842,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     environmentContexts: composerEnvironmentContexts,
     images: composerImages,
     files: composerFiles,
-    existingAttachments: activeEditingQueuedAttachments ?? undefined,
-    environmentId,
     uploadsByImageId,
   });
   const needsReattachFileCount = composerFiles.filter(composerFileNeedsReattach).length;
@@ -1261,7 +1209,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerSendState = deriveComposerSendState({
     prompt,
     imageCount: composerImages.length + composerFiles.length,
-    existingAttachmentCount: editingQueuedAttachments?.length ?? 0,
     terminalContexts: composerTerminalContexts,
     elementContextCount:
       composerPreviewAnnotations.length +
@@ -1395,10 +1342,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : null;
   const hasMessageToSend = composerSendState.hasSendableContent || messageHasPreparingImages;
   const showResumeAction =
-    canResume &&
-    !composerDraftHasUserContent(composerDraft) &&
-    !messageHasPreparingImages &&
-    !isEditingQueuedMessage;
+    canResume && !composerDraftHasUserContent(composerDraft) && !messageHasPreparingImages;
   const collapsedComposerPrimaryActionDisabled =
     phase === "running" ||
     isSendBusy ||
@@ -1505,18 +1449,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           if (attachment.file) copiedFiles.set(record.attachmentId, attachment.file);
           return [record];
         }),
-      ...(activeEditingQueuedAttachments ?? []).flatMap(({ attachment, contextIds }) => {
-        if (!isQueuedImageAttachment(attachment) && !isQueuedFileAttachment(attachment)) return [];
-        return (contextIds ?? [])
-          .filter((contextId) => wanted.has(contextId))
-          .map((contextId) =>
-            attachmentContextRecord({
-              attachment,
-              attachmentId: attachment.id,
-              contextId,
-            }),
-          );
-      }),
     ];
     if (records.length === 0) return null;
     const fragment = encodeComposerContextFragment({
@@ -1579,8 +1511,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerImages,
     pendingThreadImportsRef,
     addComposerFilesToDraft,
-    removedQueuedAttachments: activeRemovedEditingQueuedAttachments,
-    onRestoreQueuedAttachment: onRestoreEditingQueuedAttachment,
   });
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps the shared prompt ref in step with the committed draft prompt for imperative handlers
@@ -1790,7 +1720,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     cursorAdjacentToMention: boolean,
     contextIds: string[],
     textChanged: boolean,
-    fromHistory = false,
   ) => {
     refreshWorkspaceSnapshotOnTyping();
     const trigger = cursorAdjacentToMention
@@ -1902,14 +1831,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     const attachmentChanges = reconcileAttachmentContextReferences({
       referencedContextIds: referenced,
       files: composerFiles,
-      queuedAttachments: (activeEditingQueuedAttachments ?? []).map(
-        ({ attachment, contextIds }) => ({
-          attachment,
-          contextIds: contextIds ?? [],
-        }),
-      ),
-      removedQueuedAttachments: activeRemovedEditingQueuedAttachments ?? [],
-      fromHistory,
       images: composerImages,
       previewAnnotations: composerPreviewAnnotations,
       retained: retainedContextPayloads,
@@ -1928,12 +1849,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
     if (attachmentChanges.filesToRestore.length > 0) {
       addComposerDraftFiles(attachmentDraftTarget, attachmentChanges.filesToRestore);
-    }
-    for (const attachmentId of attachmentChanges.queuedAttachmentIdsToRemove) {
-      onRemoveEditingQueuedAttachment(attachmentId);
-    }
-    for (const attachment of attachmentChanges.queuedAttachmentsToRestore) {
-      onRestoreEditingQueuedAttachment?.(attachment);
     }
     setComposerCursor(nextCursor);
     updateTrigger(trigger);
@@ -2491,7 +2406,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submissionIntent === "alternate" &&
       dispatchMode === "steer" &&
       !activePendingProgress &&
-      !isEditingQueuedMessage &&
       promptRef.current.trim().length === 0 &&
       !composerDraftHasUserContent(getComposerDraft(composerDraftTarget)) &&
       countPreparingComposerImages(attachmentTargetKey) === 0 &&
@@ -2773,13 +2687,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerTrigger,
     importContextRecords,
     expandMobileComposer: expandMobileComposerStable,
-    editingQueuedMessage:
-      activeEditingQueuedAttachments !== null && onMoveEditingQueuedMessageToStash
-        ? {
-            canMoveToStash: canMoveEditingQueuedMessageToStash === true,
-            onMovedToStash: onMoveEditingQueuedMessageToStash,
-          }
-        : null,
   });
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
   const composerControlsCollapsed = isComposerCollapsedMobile;
@@ -2981,11 +2888,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ensureLeadingBoundary?: boolean;
       citationCommentAnchor?: AssistantCitationSourceAnchor;
       clipboardPaste?: PastedComposerClipboard;
+      draftOnly?: boolean;
     },
   ): boolean => {
     if (
       text.length === 0 ||
       !canInsertComposerText ||
+      (options?.draftOnly && pendingUserInputs.length > 0) ||
       (options?.citationCommentAnchor && !composerEditorRef.current)
     ) {
       return false;
@@ -3600,7 +3509,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       },
       openModelPicker: openModelPickerStable,
       stepReasoningEffort: (direction) => {
-        if (noProviderAvailable || pendingUserInputs.length > 0 || isEditingQueuedMessage) {
+        if (noProviderAvailable || pendingUserInputs.length > 0) {
           return;
         }
         const change = getComposerReasoningStep({
@@ -3788,7 +3697,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       foldPastedText,
       composerDraftTarget,
       composerModelOptions,
-      isEditingQueuedMessage,
       composerCursor,
       activePendingProgress,
       pendingApprovals,
@@ -4043,7 +3951,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   canInterrupt={canInterrupt}
                   runId={activeThread?.runtime?.activeRunId ?? null}
                   hasSendableContent={hasMessageToSend}
-                  isEditingQueuedMessage={isEditingQueuedMessage}
                   onInterrupt={handleInterruptPrimaryActionStable}
                 >
                   <button
@@ -4150,15 +4057,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   onSelect={onSelectComposerItemStable}
                 />
               </DeferredComposerCommandMenuLayer>
-
-              {!isComposerCollapsedMobile &&
-                activeEditingQueuedAttachments !== null &&
-                activeEditingQueuedAttachments.length > 0 && (
-                  <ComposerQueuedAttachmentRow
-                    attachments={activeEditingQueuedAttachments}
-                    onRemove={onRemoveEditingQueuedAttachment}
-                  />
-                )}
 
               {composerAttachmentMediaRow}
 
@@ -4372,7 +4270,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     hasSendableContent={hasMessageToSend || voiceInputActive}
                     canResume={showResumeAction}
                     preserveComposerFocusOnPointerDown={isMobileViewport}
-                    isEditingQueuedMessage={isEditingQueuedMessage}
                     onSubmitMessage={handleSubmitMessageStable}
                     onResume={onResume}
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}

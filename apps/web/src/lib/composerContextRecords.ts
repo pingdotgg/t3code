@@ -568,7 +568,7 @@ export function copyableAttachmentContextRecord(
   );
 }
 
-export function attachmentContextRecord(
+function attachmentContextRecord(
   bound: BoundComposerAttachment,
 ): ImageContextRecord | FileContextRecord {
   const { attachment, attachmentId, contextId } = bound;

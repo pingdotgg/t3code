@@ -92,7 +92,6 @@ import {
 import {
   appendComposerDraftAttachments,
   insertComposerDraftContext,
-  clearComposerDraft,
   clearComposerDraftContent,
   composerContextImportsAtom,
   getComposerDraftSnapshot,
@@ -119,16 +118,6 @@ import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { DEFAULT_FOLLOW_UP_BEHAVIOR } from "../lib/followUpBehavior";
 import { mobilePreferencesAtom } from "./preferences";
 import { environmentThreadDetails } from "./threads";
-import {
-  endQueuedRunEdit,
-  getQueuedRunEdit,
-  keptQueuedEditAttachments,
-  queuedEditDraftKey,
-  removeQueuedRunEditAttachment,
-  resolveQueuedEditPayload,
-  startQueuedRunEditSave,
-  useQueuedRunEdit,
-} from "./queued-run-edit";
 import { msg, useLocale, useMessages, plural, part } from "gt-react-native";
 import { m } from "../i18n/messages";
 import { setPendingConnectionError } from "./use-remote-environment-registry";
@@ -198,16 +187,6 @@ export function appendReviewCommentToDraft(input: {
   }
 }
 
-/** Resolve per call so callbacks created before editing still target the current draft. */
-function activeComposerDraftKey(thread: {
-  readonly environmentId: EnvironmentId;
-  readonly id: ThreadId;
-}): string {
-  const threadKey = scopedThreadKey(thread.environmentId, thread.id);
-  const edit = getQueuedRunEdit(threadKey);
-  return edit === null ? threadKey : queuedEditDraftKey(threadKey, edit.runId);
-}
-
 export function useThreadDraftForThread(input: {
   readonly environmentId?: EnvironmentId;
   readonly threadId?: ThreadId;
@@ -253,12 +232,6 @@ export function useThreadComposerState(input: {
   const uploadThreadFeedback = useAtomCommand(threadEnvironment.uploadFeedback, {
     reportFailure: false,
   });
-  const editQueuedRun = useAtomCommand(threadEnvironment.editQueuedRun, {
-    label: "edit queued message",
-    reportFailure: false,
-  });
-  const [isSavingQueuedEdit, setIsSavingQueuedEdit] = useState(false);
-  const savingQueuedEditRef = useRef(false);
   const startingSideChatRef = useRef(false);
 
   const selectedThreadKey = selectedThreadShell
@@ -341,15 +314,8 @@ export function useThreadComposerState(input: {
       ? EMPTY_QUEUE_WORKFLOW_ATOM
       : environmentThreadDetails.queueWorkflowAtom(selectedThreadDetailRef),
   );
-  const queuedRunEdit = useQueuedRunEdit(selectedThreadKey);
-  const composerDraftKey =
-    selectedThreadKey === null
-      ? null
-      : queuedRunEdit === null
-        ? selectedThreadKey
-        : queuedEditDraftKey(selectedThreadKey, queuedRunEdit.runId);
-  const selectedDraft = useComposerDraftSettings(composerDraftKey);
-  const threadDraftSettings = useComposerDraftSettings(selectedThreadKey);
+  const composerDraftKey = selectedThreadKey;
+  const selectedDraft = useComposerDraftSettings(selectedThreadKey);
   const selectedThreadQueueCount = selectedThreadQueuedMessages.length;
   const selectedThread = selectedThreadShell;
   const modelSelection = selectedDraft.modelSelection ?? selectedThread?.modelSelection ?? null;
@@ -361,7 +327,7 @@ export function useThreadComposerState(input: {
       : modelSelection,
     serverConfig?.providers ?? [],
   );
-  const runtimeMode = threadDraftSettings.runtimeMode ?? selectedThread?.runtimeMode ?? null;
+  const runtimeMode = selectedDraft.runtimeMode ?? selectedThread?.runtimeMode ?? null;
   // Plan mode is not offered to users; every send runs in build mode.
   const interactionMode = selectedThread ? DEFAULT_PROVIDER_INTERACTION_MODE : null;
   const canSwitchThreadProvider = threadAllowsProviderSwitch({
@@ -495,123 +461,6 @@ export function useThreadComposerState(input: {
     ? (selectedThreadRuntime?.activeRunId ?? null)
     : null;
 
-  const cancelQueuedRunEdit = () => {
-    if (selectedThreadKey === null || savingQueuedEditRef.current) return;
-    endQueuedRunEdit(selectedThreadKey);
-  };
-
-  const onRemoveQueuedEditAttachment = (attachmentId: string) => {
-    if (selectedThreadKey === null) return;
-    removeQueuedRunEditAttachment(selectedThreadKey, attachmentId);
-  };
-
-  const saveQueuedRunEdit = async () => {
-    const thread = selectedThreadShell;
-    if (!thread || savingQueuedEditRef.current) return;
-    const threadKey = scopedThreadKey(thread.environmentId, thread.id);
-    const edit = getQueuedRunEdit(threadKey);
-    if (edit === null) return;
-    const draft = getComposerDraftSnapshot(queuedEditDraftKey(threadKey, edit.runId));
-    const text = draft.text.trim();
-    const keptAttachments = keptQueuedEditAttachments(edit, draft.context);
-    if (text.length === 0 && keptAttachments.length === 0 && draft.attachments.length === 0) {
-      Dialog.alert(m(msg("Add a message")), m(msg("A queued message cannot be left empty.")));
-      return;
-    }
-    if (keptAttachments.length + draft.attachments.length > PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
-      Dialog.alert(
-        m(msg("Too many attachments")),
-        m(
-          msg`Remove attachments until there are at most ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }}.`,
-        ),
-      );
-      return;
-    }
-    // A queued message stays in its thread, so saving `/side` would send it to main.
-    if (parseSideChatCommand(text)) {
-      Dialog.alert(
-        m(msg("Queued message not updated")),
-        m(
-          msg`A queued message can't move to a side chat. Remove ${{ side: "/side" }} or ${{ btw: "/btw" }} to save it.`,
-        ),
-      );
-      return;
-    }
-    const finishSave = startQueuedRunEditSave(threadKey);
-    if (finishSave === null) return;
-    savingQueuedEditRef.current = true;
-    setIsSavingQueuedEdit(true);
-    const capabilities = selectedEnvironmentRuntime?.serverConfig?.environment.capabilities;
-    const prepared = await settlePromise(() =>
-      Effect.runPromise(
-        prepareTurnAttachments({
-          environmentId: thread.environmentId,
-          attachments: draft.attachments,
-          supportsImageUploads: capabilities !== undefined,
-          uploadAttachment: (attachment) =>
-            uploadComposerAttachmentShared(thread.environmentId, attachment),
-        }),
-      ),
-    );
-    if (AsyncResult.isFailure(prepared)) {
-      savingQueuedEditRef.current = false;
-      setIsSavingQueuedEdit(false);
-      finishSave(false);
-      const error = squashAtomCommandFailure(prepared);
-      Dialog.alert(
-        m(msg("Could not save the queued message")),
-        errorDisplayMessage(error, m) ?? m(msg("Your edit is still in the composer.")),
-      );
-      return;
-    }
-    if (prepared.value.status !== "ready") {
-      savingQueuedEditRef.current = false;
-      setIsSavingQueuedEdit(false);
-      finishSave(false);
-      return;
-    }
-    const payload = resolveQueuedEditPayload({
-      edit,
-      draftContext: draft.context,
-      draftAttachments: draft.attachments,
-      uploaded: prepared.value.attachments,
-    });
-    const result = await editQueuedRun({
-      environmentId: thread.environmentId,
-      input: {
-        threadId: thread.id,
-        runId: edit.runId,
-        text: restoreAttachmentOnlyBootstrapPrompt(text, payload.attachments.length > 0),
-        ...(!edit.followsThreadSelection || draft.modelSelection
-          ? { modelSelection: draft.modelSelection ?? thread.modelSelection }
-          : {}),
-        edit: {
-          messageId: edit.messageId,
-          attachments: payload.attachments,
-          ...(payload.context ? { context: payload.context } : {}),
-        },
-      },
-    });
-    savingQueuedEditRef.current = false;
-    setIsSavingQueuedEdit(false);
-    if (result._tag !== "Success") {
-      // The run left the queue during the save; its exit already told the composer what happened.
-      if (!finishSave(false)) return;
-      Dialog.alert(
-        m(msg("Could not save the queued message")),
-        m(msg("It may have already started. Your edit is still in the composer.")),
-      );
-      return;
-    }
-    // False when the edit was cancelled or begun again meanwhile; its draft is the newer edit's.
-    if (finishSave(true)) {
-      clearComposerDraft(queuedEditDraftKey(threadKey, edit.runId), {
-        deferAttachmentCleanup: true,
-      });
-    }
-    scheduleUnusedComposerAttachmentCleanup(draft.attachments);
-  };
-
   const onSendMessage = async (
     followUpOverride?: ActiveTurnComposerAction,
     beforeDispatch?: (
@@ -634,11 +483,6 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    const editKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
-    if (getQueuedRunEdit(editKey) !== null) {
-      await saveQueuedRunEdit();
-      return null;
-    }
     if (input.workspaceMissing) return null;
 
     // Until a side chat start settles, its draft may be only partly back in the composer.
@@ -1018,13 +862,15 @@ export function useThreadComposerState(input: {
       return;
     }
 
-    const threadKey = activeComposerDraftKey(selectedThreadShell);
+    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     setComposerDraftText(threadKey, value);
   };
 
   const { onPickDraftMedia, onPickDraftFiles, onNativePasteImages, onNativePasteText } =
     useComposerAttachmentActions({
-      draftKey: selectedThreadShell ? activeComposerDraftKey(selectedThreadShell) : null,
+      draftKey: selectedThreadShell
+        ? scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id)
+        : null,
       serverConfig: selectedEnvironmentRuntime?.serverConfig,
     });
 
@@ -1033,7 +879,7 @@ export function useThreadComposerState(input: {
       return;
     }
 
-    const threadKey = activeComposerDraftKey(selectedThreadShell);
+    const threadKey = scopedThreadKey(selectedThreadShell.environmentId, selectedThreadShell.id);
     removeComposerDraftAttachment(threadKey, imageId);
   };
 
@@ -1068,10 +914,6 @@ export function useThreadComposerState(input: {
     queueHeld,
     resumableRunId,
     canResume,
-    queuedRunEdit,
-    isSavingQueuedEdit,
-    cancelQueuedRunEdit,
-    onRemoveQueuedEditAttachment,
     modelSelection,
     pendingHandoff,
     canSwitchThreadProvider,

@@ -2,10 +2,8 @@ import ChatMarkdown from "./ChatMarkdown";
 import { isSvgAttachment } from "@t3tools/shared/image";
 import { ReadOnlySourcePreview } from "./files/AttachmentFilePreview";
 import type {
-  ChatAttachment,
   ComposerContextId,
   EnvironmentContextRecord,
-  EnvironmentId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
 } from "@t3tools/contracts";
@@ -43,7 +41,6 @@ import {
 } from "~/lib/composerContextRecords";
 import type { TerminalContextDraft } from "~/lib/terminalContext";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
-import { isQueuedFileAttachment, isQueuedImageAttachment } from "./chat/queuedMessageEdit";
 import { ComposerPendingTerminalContextChip } from "./chat/ComposerPendingTerminalContexts";
 import { EnvironmentContextChip } from "./EnvironmentContextChip";
 import { ThreadContextChip } from "./ThreadContextChip";
@@ -118,44 +115,9 @@ export function composerContextRecordsFromDraft(input: {
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
-  existingAttachments?:
-    | ReadonlyArray<{
-        readonly attachment: ChatAttachment;
-        readonly url: string | null;
-        readonly contextIds?: ReadonlyArray<ComposerContextId> | undefined;
-      }>
-    | undefined;
-  environmentId?: EnvironmentId | undefined;
   uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>;
 }): ComposerDraftContextRecords {
   const records = new Map<string, ComposerDraftContextRecord>();
-  for (const entry of input.existingAttachments ?? []) {
-    for (const contextId of entry.contextIds ?? []) {
-      if (isQueuedImageAttachment(entry.attachment)) {
-        records.set(contextId, {
-          kind: "image",
-          contextId,
-          record: {
-            ...entry.attachment,
-            previewUrl: entry.url ?? "",
-            file: null,
-            uploadedAttachmentId: entry.attachment.id,
-          },
-        });
-      } else if (isQueuedFileAttachment(entry.attachment)) {
-        records.set(contextId, {
-          kind: "file",
-          contextId,
-          record: {
-            ...entry.attachment,
-            file: null,
-            uploadedAttachmentId: entry.attachment.id,
-            ...(input.environmentId ? { uploadEnvironmentId: input.environmentId } : {}),
-          },
-        });
-      }
-    }
-  }
   for (const record of input.images ?? []) {
     records.set(imageContextReference(record).contextId, {
       kind: "image",

@@ -57,6 +57,8 @@ Shortcuts while a turn is running:
 
 - **Edit most recently queued message**: `Option+Up` (macOS) or `Alt+Up` (Windows/Linux) at the start of the composer (`thread.editQueuedMessage`).
 
+Editing a queued message takes it out of the queue and puts it in the composer, so it can't be sent while you change it. Sending it again works like sending any new message, so during a running turn it is queued at the end or steers, depending on your follow-up setting.
+
 Slash commands (such as `/compact` or `/context`) wait for the current turn to finish rather than steering into it. [Goal](#goals) commands are the exception.
 
 ## Queue messages offline on mobile

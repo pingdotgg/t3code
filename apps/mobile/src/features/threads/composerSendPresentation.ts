@@ -10,12 +10,7 @@ import type { FollowUpBehavior } from "../../lib/followUpBehavior";
 
 export interface ComposerSendPresentation {
   readonly label: string;
-  readonly icon:
-    | "arrow.up"
-    | "tray.and.arrow.up"
-    | "checkmark"
-    | "list.number"
-    | "arrow.turn.left.up";
+  readonly icon: "arrow.up" | "tray.and.arrow.up" | "list.number" | "arrow.turn.left.up";
   readonly action: ActiveTurnComposerAction | null;
   readonly alternate: ActiveTurnComposerAction | null;
   readonly offersFollowUpChoice: boolean;
@@ -29,7 +24,6 @@ const ACTION_LABEL: Record<ActiveTurnComposerAction, string | Msg> = {
 
 export function resolveComposerSendPresentation(
   input: {
-    readonly editingQueuedMessage: boolean;
     readonly running: boolean;
     readonly canSteer: boolean;
     readonly followUpBehavior: FollowUpBehavior;
@@ -37,15 +31,6 @@ export function resolveComposerSendPresentation(
   },
   resolve: MessageResolver = m,
 ): ComposerSendPresentation {
-  if (input.editingQueuedMessage) {
-    return {
-      label: resolve(msg("Update queued message")),
-      icon: "checkmark",
-      action: null,
-      alternate: null,
-      offersFollowUpChoice: false,
-    };
-  }
   if (!input.running) {
     return {
       label: input.deliveryDeferred

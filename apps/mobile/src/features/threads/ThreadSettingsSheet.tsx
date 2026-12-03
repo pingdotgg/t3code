@@ -91,7 +91,6 @@ import {
   useComposerDraftSettings,
 } from "../../state/use-composer-drafts";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
-import { activeComposerDraftKey, useQueuedRunEdit } from "../../state/queued-run-edit";
 import { selectThreadModel } from "../../state/thread-model-selection";
 import { useThreadSelection } from "../../state/use-thread-selection";
 import { useSelectedThreadWorktree } from "../../state/use-selected-thread-worktree";
@@ -308,11 +307,9 @@ type ThreadSettingsSessionProps = {
   readonly onUpdateRuntimeMode: (mode: RuntimeMode) => void;
 };
 
-/** The composer draft the sheet edits: the thread's own, or a queued message being edited. */
 export type ExistingThreadSettingsRouteParams = {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
-  readonly draftKey: string;
 };
 
 type ThreadSettingsSessionValue = {
@@ -1584,12 +1581,8 @@ export function ExistingThreadSettingsRouteScreen({
   const structure = useQuietThreadStructure(selectedThreadDetailRef);
   const reportedModelSelection = useThreadReportedModelSelection(selectedThreadDetailRef);
   const threadKey = scopedThreadKey(route.params.environmentId, route.params.threadId);
-  const queuedRunEdit = useQueuedRunEdit(threadKey);
-  // A queued edit can end while the sheet is open; the prompt then belongs to the thread's draft.
-  const draftKey = activeComposerDraftKey(threadKey, route.params.draftKey, queuedRunEdit);
-  const draftSettings = useComposerDraftSettings(draftKey);
-  const threadDraftSettings = useComposerDraftSettings(threadKey);
-  const prompt = useComposerDraft(draftKey).text;
+  const draftSettings = useComposerDraftSettings(threadKey);
+  const prompt = useComposerDraft(threadKey).text;
 
   if (!selectedThread) {
     return <View className="flex-1 bg-sheet" />;
@@ -1631,7 +1624,7 @@ export function ExistingThreadSettingsRouteScreen({
       providerGroups={groupByProvider(modelOptions)}
       selectedModel={modelSelection}
       prompt={prompt}
-      onPromptChange={(text) => setComposerDraftText(draftKey, text)}
+      onPromptChange={(text) => setComposerDraftText(threadKey, text)}
       reportedModelSelection={reportedModelSelection}
       onSelectModel={(option) => {
         const selection = withStoredThreadModelOptions(
@@ -1650,7 +1643,7 @@ export function ExistingThreadSettingsRouteScreen({
         rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
         updateModelSelection({ ...modelSelection, options });
       }}
-      runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
+      runtimeMode={draftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
       onClose={() => navigation.goBack()}
     />

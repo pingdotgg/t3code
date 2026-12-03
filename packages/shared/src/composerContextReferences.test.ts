@@ -1,4 +1,5 @@
 import {
+  type ChatAttachment,
   ComposerContextId,
   type ComposerContextRecord,
   EnvironmentId,
@@ -18,6 +19,7 @@ import {
   parseComposerContextHref,
   projectComposerContextForProvider,
   restoreAttachmentOnlyBootstrapPrompt,
+  restoreMessageAttachmentReferences,
   stripAttachmentOnlyBootstrapPrompt,
   threadContextRecord,
   threadContextsOutsideEnvironment,
@@ -154,6 +156,82 @@ describe("attachment-only bootstrap prompts", () => {
     `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
   ])("keeps other text unchanged (%j)", (text) => {
     expect(restoreAttachmentOnlyBootstrapPrompt(text, true)).toBe(text);
+  });
+});
+
+describe("restoreMessageAttachmentReferences", () => {
+  const image = {
+    version: 1,
+    kind: "image",
+    contextId: ctx("ctx-image"),
+    label: "photo.png",
+    attachmentId: "server-image",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+  } as ComposerContextRecord;
+  const file = {
+    ...image,
+    kind: "file",
+    contextId: ctx("ctx-file"),
+    label: "notes.txt",
+  } as ComposerContextRecord;
+  const imageAttachment = {
+    type: "image",
+    id: "server-image",
+    name: "photo.png",
+    mimeType: "image/png",
+    sizeBytes: 10,
+  } as ChatAttachment;
+
+  it("puts the image chips of an images-only message back in its text", () => {
+    expect(
+      restoreMessageAttachmentReferences(
+        ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
+        [image, file],
+        [imageAttachment],
+      ).text,
+    ).toBe(formatComposerContextReference(image));
+  });
+
+  it("keeps the effort prefix", () => {
+    expect(
+      restoreMessageAttachmentReferences(
+        `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`,
+        [image],
+        [imageAttachment],
+      ).text,
+    ).toBe(`Ultrathink: ${formatComposerContextReference(image)}`);
+  });
+
+  it("leaves a message whose attachments all have records unchanged", () => {
+    expect(restoreMessageAttachmentReferences("Look at this", [image], [imageAttachment])).toEqual({
+      text: "Look at this",
+      records: [image],
+    });
+  });
+
+  it("adds chips and records for attachments sent without context, below the text", () => {
+    const sent = [
+      {
+        type: "file",
+        id: "agent-file",
+        name: "report.md",
+        mimeType: "text/markdown",
+        sizeBytes: 20,
+      },
+      { ...imageAttachment, id: "agent-shot", source: { appName: "Safari" } },
+    ] as ChatAttachment[];
+
+    const restored = restoreMessageAttachmentReferences("```\ncode\n```", [], sent);
+
+    expect(restored.records).toEqual([
+      expect.objectContaining({ kind: "file", attachmentId: "agent-file", label: "report.md" }),
+      expect.objectContaining({ kind: "image", source: { appName: "Safari" } }),
+    ]);
+    expect(restored.text).toBe(
+      `\`\`\`\ncode\n\`\`\`\n\n${restored.records.map(formatComposerContextReference).join(" ")}`,
+    );
   });
 });
 

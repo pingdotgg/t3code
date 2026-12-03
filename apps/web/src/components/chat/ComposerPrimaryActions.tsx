@@ -8,7 +8,6 @@ import {
 } from "react";
 import { msg, useGT, useMessages } from "gt-react";
 import {
-  CheckIcon,
   ChevronLeftIcon,
   Minimize2Icon,
   PlayIcon,
@@ -61,7 +60,6 @@ interface ComposerPrimaryActionsProps {
   hasSendableContent: boolean;
   canResume?: boolean;
   preserveComposerFocusOnPointerDown?: boolean;
-  isEditingQueuedMessage?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
@@ -195,7 +193,6 @@ export function CollapsedComposerStopAction({
   canInterrupt,
   runId,
   hasSendableContent,
-  isEditingQueuedMessage,
   onInterrupt,
 }: {
   children: ReactNode;
@@ -203,14 +200,12 @@ export function CollapsedComposerStopAction({
   canInterrupt: boolean;
   runId: string | null;
   hasSendableContent: boolean;
-  isEditingQueuedMessage: boolean;
   onInterrupt: () => void;
 }) {
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
-    hasSendableContent ||
-    isEditingQueuedMessage
+    hasSendableContent
   ) {
     return children;
   }
@@ -252,7 +247,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   hasSendableContent,
   canResume = false,
   preserveComposerFocusOnPointerDown = false,
-  isEditingQueuedMessage = false,
   onSubmitMessage,
   onResume,
   onPreviousPendingQuestion,
@@ -271,7 +265,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   const environmentIdentificationMode = useEnvironmentIdentificationMode();
   const shortcutModifiers = useShortcutModifierState();
   const isQueuing =
-    !isEditingQueuedMessage &&
     resolveComposerDispatchMode({
       running: isRunning,
       activeTurnDefault: followUpBehavior,
@@ -372,7 +365,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   if (
     (canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") &&
     !hasSendableContent &&
-    !isEditingQueuedMessage &&
     !isSendHeld
   ) {
     return (
@@ -383,25 +375,23 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     );
   }
 
-  const showResume = canResume && !hasSendableContent && !isEditingQueuedMessage;
+  const showResume = canResume && !hasSendableContent;
 
   const compactTokens =
-    compactBeforeSendTokens !== null && !showResume && !isEditingQueuedMessage
+    compactBeforeSendTokens !== null && !showResume
       ? formatContextWindowTokens(compactBeforeSendTokens)
       : null;
   const compactsBeforeSend = compactTokens !== null && !keepFullHistory;
 
   const submitLabel = showResume
     ? gt`Resume thread`
-    : isEditingQueuedMessage
-      ? gt`Update queued message`
-      : compactsBeforeSend
-        ? gt`Compact and send`
-        : isQueuing
-          ? gt`Queue message`
-          : isRunning
-            ? gt`Steer message`
-            : gt`Submit message`;
+    : compactsBeforeSend
+      ? gt`Compact and send`
+      : isQueuing
+        ? gt`Queue message`
+        : isRunning
+          ? gt`Steer message`
+          : gt`Submit message`;
   const submitStatus = isEnvironmentUnavailable
     ? gt`Environment disconnected`
     : isSendHeld
@@ -410,9 +400,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         (isPreparingWorktree
           ? gt`Preparing worktree`
           : isSendBusy
-            ? isEditingQueuedMessage
-              ? gt`Updating queued message`
-              : gt`Submitting message`
+            ? gt`Submitting message`
             : null));
   const modifier = isMacPlatform(navigator.platform) ? "⌘" : "Ctrl";
   const dispatchTooltip =
@@ -427,7 +415,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
     submitStatus ??
     (compactsBeforeSend
       ? gt`Summarize ${{ tokens: compactTokens }} tokens of history, then send`
-      : isRunning && !isEditingQueuedMessage && canSteer
+      : isRunning && canSteer
         ? dispatchTooltip
         : submitLabel);
 
@@ -468,8 +456,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         <Spinner size="sm" aria-hidden="true" />
       ) : showResume ? (
         <PlayIcon className="size-4 fill-current" aria-hidden="true" />
-      ) : isEditingQueuedMessage ? (
-        <CheckIcon className="size-4" aria-hidden="true" />
       ) : isRunning && isQueuing ? (
         <ListPlusIcon className="size-4" aria-hidden="true" />
       ) : isRunning ? (

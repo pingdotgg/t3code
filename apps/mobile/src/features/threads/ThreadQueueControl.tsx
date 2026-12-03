@@ -1,10 +1,7 @@
 import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
-import {
-  makeQueuedRunsAtom,
-  queuedRunEditBlockedReason,
-} from "@t3tools/client-runtime/queued-run-edit";
+import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -40,8 +37,8 @@ import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { assetImageSource } from "../../lib/assetImageSource";
-import { appAtomRegistry } from "../../state/atom-registry";
-import { beginQueuedRunEdit, useQueuedRunEdit } from "../../state/queued-run-edit";
+import { useLinkedEnvironments } from "../../state/peerLinks";
+import { restoreQueuedMessageToDraft } from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
@@ -138,7 +135,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const workflow = useThreadQueueWorkflow(target);
   const workspaceMissing = useMissingWorkspace(useQuietThreadShell(target)) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
-  const editing = useQueuedRunEdit(threadKey);
+  const linkedEnvironments = useLinkedEnvironments(target.environmentId);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const editBlockedReason = queuedRunEditBlockedReason(
     {
@@ -148,6 +145,10 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   );
   const promote = useAtomCommand(threadEnvironment.promoteQueuedRun, "promote queued message");
   const cancel = useAtomCommand(threadEnvironment.cancelQueuedRun, "remove queued message");
+  const cancelForEdit = useAtomCommand(threadEnvironment.cancelQueuedRun, {
+    label: "edit queued message",
+    reportFailure: false,
+  });
   const resume = useAtomCommand(threadEnvironment.resumeThreadQueue, "resume queue");
   const resumeHeldQueue = useAtomCommand(threadEnvironment.resumeThreadQueue, {
     label: "resume queue",
@@ -166,7 +167,8 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
       hadQueuedRuns.current = true;
       return;
     }
-    if (hadQueuedRuns.current) navigation.goBack();
+    // Edit closes the sheet itself; a second goBack would pop the thread under it.
+    if (hadQueuedRuns.current && navigation.isFocused()) navigation.goBack();
   }, [navigation, queuedRuns.length]);
 
   const act = async (runId: RunId, action: QueueAction) => {
@@ -174,33 +176,48 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
       const entry = queuedRuns[index]!;
+      // Without its message the queue only knows a placeholder, which must not replace the input.
+      if (editBlockedReason !== null || entry.message === undefined) return;
+      busyRef.current = true;
+      setBusyRunId(runId);
       void Haptics.selectionAsync();
-      beginQueuedRunEdit(
+      // Out of the queue first, so it cannot start while the user is still changing it.
+      const result = await cancelForEdit(buildCancelQueuedRunCommand({ ...target, runId }));
+      busyRef.current = false;
+      setBusyRunId(null);
+      if (result._tag === "Failure") {
+        Dialog.alert(
+          m(msg("Could not edit the queued message")),
+          m(msg("It may have already been sent.")),
+        );
+        return;
+      }
+      if (navigation.isFocused()) navigation.goBack();
+      const restored = await restoreQueuedMessageToDraft({
         threadKey,
-        {
-          runId,
-          messageId: entry.messageId,
-          originalText: entry.text,
-          modelSelection: entry.message?.followsThreadSelection
-            ? (appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection
-                .thread.modelSelection ?? entry.run.modelSelection)
-            : entry.run.modelSelection,
-          followsThreadSelection: entry.message?.followsThreadSelection === true,
-          existingAttachments: entry.attachments,
-          ...(entry.context ? { context: entry.context } : {}),
-        },
-        makeQueuedRunsAtom({
-          threadId: target.threadId,
-          snapshot: threadEnvironment.snapshotAtom(target.environmentId),
-          detailStatus: environmentThreadDetails.statusAtom(target),
-          runs: Atom.make(
-            (get) => get(environmentThreadDetails.quietThreadAtom(target))?.projection.runs ?? null,
-          ),
-        }),
-      );
-      navigation.goBack();
+        environmentId: target.environmentId,
+        messageId: entry.messageId,
+        text: entry.text,
+        context: entry.context,
+        attachments: entry.attachments,
+        modelSelection: entry.message?.followsThreadSelection
+          ? undefined
+          : entry.run.modelSelection,
+        linkedEnvironments,
+      });
+      if (restored.contextLost || restored.failedAttachments > 0) {
+        Dialog.alert(
+          m(msg("Some context is unavailable")),
+          restored.failedAttachments > 0
+            ? m(
+                msg(
+                  "Some attachments could not be copied. Reconnect to the source environment and copy them again.",
+                ),
+              )
+            : m(msg("Those references are marked unavailable.")),
+        );
+      }
       return;
     }
     if (action !== "steer" && action !== "remove") return;
@@ -292,7 +309,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
             (run.freshContext !== true || workflow?.promoteSkipsCompaction === true),
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
-          isEditing: editing?.runId === run.id,
           isGuestMessage: context?.guest !== undefined,
           text,
         });
@@ -358,14 +374,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       {message ? (
                         <QueuedRunSender environmentId={target.environmentId} message={message} />
                       ) : null}
-                      <Text
-                        className={
-                          controls.isEditing
-                            ? "text-sm text-foreground-muted"
-                            : "text-sm text-foreground"
-                        }
-                        numberOfLines={1}
-                      >
+                      <Text className="text-sm text-foreground" numberOfLines={1}>
                         {context?.guest === undefined ? null : (
                           <Text className="font-t3-medium text-adaptive-fuchsia-600-300">
                             {`${context.guest.name}  `}
@@ -374,13 +383,6 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                         {title}
                       </Text>
                     </View>
-                    {controls.isEditing ? (
-                      <Text className="shrink-0 text-2xs uppercase tracking-wide text-primary">
-                        {gt({
-                          context: "status badge on the queued message being edited",
-                        })`Editing`}
-                      </Text>
-                    ) : null}
                   </Pressable>
                 </Menu>
                 {workflow?.canPromoteToSteer || workflow?.canSendNow ? (

@@ -19,7 +19,6 @@ import { useAttachmentUploadStore } from "../../lib/attachmentUploadQueue";
 import { removeLocalStorageItem } from "../../hooks/useLocalStorage";
 import { isMacPlatform } from "../../lib/utils";
 import {
-  MAX_STASH_ENTRIES,
   PROMPT_STASH_STORAGE_KEY,
   usePromptStashStore,
   writePromptStashStorageForTest,
@@ -34,7 +33,7 @@ import { ComposerCodeBlockLanguagePicker } from "./ComposerCodeBlockLanguagePick
 import { useChatShortcuts } from "./useChatShortcuts";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { ToastProvider, toastManager } from "../ui/toast";
-import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
+import { useComposerStash } from "./useComposerStash";
 import { fileContextReference } from "../../lib/composerContextRecords";
 import {
   collectInlineContextIds,
@@ -339,7 +338,6 @@ it("stashes the side chat's prompt, not the main one, from a popup its composer 
 function queuedEditInput(
   target: ReturnType<typeof DraftId.make>,
   promptRef: { current: string },
-  editingQueuedMessage?: StashInput["editingQueuedMessage"],
 ): StashInput {
   const environmentId = EnvironmentId.make("stash-env");
   return {
@@ -367,7 +365,6 @@ function queuedEditInput(
     setComposerTrigger: vi.fn(),
     importContextRecords: () => new Map(),
     expandMobileComposer: vi.fn(),
-    ...(editingQueuedMessage ? { editingQueuedMessage } : {}),
   };
 }
 
@@ -377,140 +374,6 @@ function pressStashShortcut() {
     new KeyboardEvent("keydown", { key: "s", ...mod, bubbles: true, cancelable: true }),
   );
 }
-
-it("moves an edited queued message to the stash and ends the edit", async () => {
-  const target = DraftId.make("stash-queued-edit");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  const promptRef = { current: "Queued follow-up, edited" };
-  const onMovedToStash = vi.fn(async (move: QueuedMessageStashMove) => {
-    move.clearComposer();
-    return true;
-  });
-  await using _screen = await render(
-    <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash })}
-    />,
-  );
-
-  await act(pressStashShortcut);
-
-  await vi.waitFor(() => {
-    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
-      "Queued follow-up, edited",
-    ]);
-  });
-  await vi.waitFor(() => expect(promptRef.current).toBe(""));
-  expect(onMovedToStash).toHaveBeenCalledTimes(1);
-});
-
-it("leaves the thread on screen alone when a queued edit's cancel settles after switching", async () => {
-  const target = DraftId.make("stash-queued-edit-switched");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  useComposerDraftStore.getState().setPrompt(target, "Queued follow-up, edited");
-  const promptRef = { current: "Queued follow-up, edited" };
-  let targetOpen = true;
-  const onMovedToStash = vi.fn(async (move: QueuedMessageStashMove) => {
-    targetOpen = false;
-    promptRef.current = "Another thread's draft";
-    move.clearComposer();
-    return true;
-  });
-  await using _screen = await render(
-    <Harness
-      input={{
-        ...queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash }),
-        isComposerDraftTargetOpen: () => targetOpen,
-      }}
-    />,
-  );
-
-  await act(pressStashShortcut);
-
-  await vi.waitFor(() => expect(onMovedToStash).toHaveBeenCalledTimes(1));
-  expect(promptRef.current).toBe("Another thread's draft");
-  expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt ?? "").toBe("");
-});
-
-it("leaves an edited queued message alone when the stash cannot hold all of it", async () => {
-  const target = DraftId.make("stash-queued-edit-attachments");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  const promptRef = { current: "Queued follow-up with a screenshot" };
-  const onMovedToStash = vi.fn(async (move: QueuedMessageStashMove) => {
-    move.clearComposer();
-    return true;
-  });
-  await using _screen = await render(
-    <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: false, onMovedToStash })}
-    />,
-  );
-
-  await act(pressStashShortcut);
-
-  expect(usePromptStashStore.getState().entries).toEqual([]);
-  expect(onMovedToStash).not.toHaveBeenCalled();
-  expect(promptRef.current).toBe("Queued follow-up with a screenshot");
-});
-
-it("leaves an edited queued message queued when the stash is full", async () => {
-  const target = DraftId.make("stash-queued-edit-full");
-  using _draft = {
-    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
-  };
-  using _stash = {
-    [Symbol.dispose]: () => {
-      writePromptStashStorageForTest("");
-      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
-    },
-  };
-  for (let index = 0; index < MAX_STASH_ENTRIES; index++) {
-    usePromptStashStore.getState().stashEntry({
-      id: `full-${index}`,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      prompt: `Stashed ${index}`,
-      attachments: [],
-      droppedImageNames: [],
-      unreadableImageNames: [],
-      pendingImageCount: 0,
-    });
-  }
-  const promptRef = { current: "Queued follow-up, edited" };
-  const onMovedToStash = vi.fn(async () => true);
-  await using _screen = await render(
-    <Harness
-      input={queuedEditInput(target, promptRef, { canMoveToStash: true, onMovedToStash })}
-    />,
-  );
-
-  await act(pressStashShortcut);
-
-  expect(onMovedToStash).not.toHaveBeenCalled();
-  expect(promptRef.current).toBe("Queued follow-up, edited");
-});
 
 it("reports a failed file upload instead of asking to wait when stashing", async () => {
   const target = DraftId.make("stash-failed-upload");
