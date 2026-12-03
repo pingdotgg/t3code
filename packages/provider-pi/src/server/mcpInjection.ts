@@ -112,9 +112,7 @@ function trimUnescapedEdges(launchArgs: string): string {
 
 export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution {
   // Pi treats equals-form tokens as extension flags; split only known built-ins.
-  const args = normalizePiBuiltInEqualsArguments(
-    tokenizeCliArgs(trimUnescapedEdges(launchArgs)),
-  );
+  const args = normalizePiBuiltInEqualsArguments(tokenizeCliArgs(trimUnescapedEdges(launchArgs)));
   let hasProvider = false;
   let hasModel = false;
   for (let index = 0; index < args.length; index += 1) {
