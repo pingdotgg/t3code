@@ -491,6 +491,42 @@ describe("sidebar drag projection", () => {
     expect(result.get("s")?.y).toBe(13);
   });
 
+  it("keeps the Hidden shelf still under spare space and an unsortable Show more row", () => {
+    const items = [
+      pinnedHeader,
+      divider,
+      thread("a1", "active"),
+      thread("a2", "active"),
+      settledHeader,
+      thread("s", "settled"),
+      marker("hidden-header"),
+      thread("h", "hidden"),
+    ];
+    const strategy = createSidebarSortingStrategy({
+      items,
+      settledOrder: ["s", "more"],
+      settledExpanded: true,
+      settledVisibleCount: 1,
+    });
+    const args = layout(items, "a1", "a2");
+    const gaps = new Map([
+      [sidebarMarkerId("settled-header"), 200],
+      [sidebarMarkerId("hidden-header"), 37],
+    ]);
+    let shift = 0;
+    const rects = args.rects.map((rect, index) => {
+      shift += gaps.get(sidebarListItemId(items[index]!)) ?? 0;
+      return { ...rect, top: rect.top + shift, bottom: rect.bottom + shift };
+    });
+    const y = (id: string) =>
+      strategy({ ...args, rects, index: items.findIndex((item) => sidebarListItemId(item) === id) })
+        ?.y;
+    expect(y("a2")).toBe(-83);
+    expect(y(sidebarMarkerId("settled-header"))).toBe(0);
+    expect(y(sidebarMarkerId("hidden-header"))).toBe(0);
+    expect(y("h")).toBe(0);
+  });
+
   it("keeps a collapsed settled target without inserting a hidden row", () => {
     const items = [
       pinnedHeader,

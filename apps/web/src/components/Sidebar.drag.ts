@@ -214,6 +214,13 @@ export function createSidebarSortingStrategy(input: {
             ? fallback
             : (rect?.height ?? fallback);
     });
+    const hiddenHeader = items.findIndex(
+      (item) => item.kind === "marker" && item.marker === "hidden-header",
+    );
+    const hiddenRect = rects[hiddenHeader];
+    const beforeHidden = rects[hiddenHeader - 1];
+    const hiddenGap =
+      hiddenRect && beforeHidden ? Math.max(0, hiddenRect.top - beforeHidden.bottom - 1) : 0;
     const firstShelf = items.findIndex(isShelfHeader);
     const shelfRect = rects[firstShelf];
     const beforeShelf = rects[firstShelf - 1];
@@ -222,7 +229,10 @@ export function createSidebarSortingStrategy(input: {
       shelfRect && beforeShelf && lastRect && shelfRect.top > beforeShelf.bottom + 1
         ? Math.max(
             0,
-            lastRect.bottom - rects[0].top - heights.reduce((sum, height) => sum + height + 1, -1),
+            lastRect.bottom -
+              rects[0].top -
+              hiddenGap -
+              heights.reduce((sum, height) => sum + height + 1, -1),
           )
         : 0;
     const result = items.map(() => hidden);
@@ -232,12 +242,9 @@ export function createSidebarSortingStrategy(input: {
         top += shelfSpace;
         shelfSpace = 0;
       }
+      if (item.kind === "marker" && item.marker === "hidden-header") top += hiddenGap;
       const index = indices.get(sidebarListItemId(item));
       const rect = index === undefined ? undefined : rects[index];
-      const previousRect = index === undefined ? undefined : rects[index - 1];
-      if (item.kind === "marker" && item.marker === "hidden-header" && rect && previousRect) {
-        top += Math.max(0, rect.top - previousRect.bottom - 1);
-      }
       if (index !== undefined && rect) result[index] = { ...stationary, y: top - rect.top };
       top += heights[projectedIndex]! + 1;
     }
