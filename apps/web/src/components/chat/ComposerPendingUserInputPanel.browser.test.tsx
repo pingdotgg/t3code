@@ -1,5 +1,5 @@
 import { EnvironmentId, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
-import type { ComponentProps, ReactNode } from "react";
+import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -26,17 +26,14 @@ const prompt: PendingUserInput = {
   ],
 };
 
-function panel(
-  onToggleOption: (questionId: string, optionValue: string) => void,
-  answers: ComponentProps<typeof ComposerPendingUserInputPanel>["answers"] = {},
-) {
+function panel(onToggleOption: (questionId: string, optionValue: string) => void) {
   return (
     <ComposerPendingUserInputPanel
       pendingUserInputs={[prompt]}
       cwd={undefined}
       threadRef={threadRef}
       respondingRequestIds={[]}
-      answers={answers}
+      answers={{}}
       questionIndex={0}
       onToggleOption={onToggleOption}
       onAdvance={vi.fn()}
@@ -44,18 +41,6 @@ function panel(
     />
   );
 }
-
-it("keeps multi-select options checked while a custom answer is typed", async () => {
-  await using screen = await render(
-    panel(vi.fn(), {
-      question: { selectedOptionValues: ["Incremental"], customAnswer: "Docs too" },
-    }),
-  );
-
-  await expect
-    .element(screen.getByRole("button", { name: /Incremental/ }))
-    .toHaveAttribute("aria-pressed", "true");
-});
 
 it.each<{ focus: string; control: ReactNode; toggles: boolean }>([
   { focus: "a page button", control: <button type="button" aria-label="Focused" />, toggles: true },

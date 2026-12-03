@@ -587,7 +587,7 @@ export function usePendingThreadRequests(input: {
         ...existing,
         [activePendingRequestKey]: {
           ...existing[activePendingRequestKey],
-          // From the draft the user sees, so a multi-select keeps a suggested answer it shows.
+          // Start from the suggested answer the user sees, so a multi-select keeps it.
           [questionId]: togglePendingUserInputOptionSelection(
             question,
             seedUserInputDraftAnswers([question], existing[activePendingRequestKey] ?? {})[

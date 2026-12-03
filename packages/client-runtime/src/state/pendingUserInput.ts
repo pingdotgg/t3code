@@ -72,7 +72,7 @@ export function resolvePendingUserInputAnswer(
   const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   if (customAnswer !== null && customAnswer.length > 0) {
     if (!question.multiSelect) return customAnswer;
-    // Like Claude Code's "Other", typed text joins the checked options instead of replacing them.
+    // Typed text joins the checked options instead of replacing them.
     return selectedOptionValues.includes(customAnswer)
       ? selectedOptionValues
       : [...selectedOptionValues, customAnswer];
