@@ -115,9 +115,9 @@ export function versionGuards(version: string): ReadonlyArray<Guard> {
     {
       file: "apps/web/src/components/settings/EnvironmentsMapDetails.tsx",
       reason: "Only the host serving this copy shares its display version.",
-      pattern: 'import { $FIRST, $$$REST } from "gt-react";',
+      pattern: 'import { environmentCatalog } from "~/connection/catalog";',
       replace:
-        'import { $FIRST, $$$REST } from "gt-react";\nimport { APP_DISPLAY_VERSION } from "~/branding";',
+        'import { APP_DISPLAY_VERSION } from "~/branding";\nimport { environmentCatalog } from "~/connection/catalog";',
     },
     {
       file: "apps/web/src/components/settings/EnvironmentsMapDetails.tsx",

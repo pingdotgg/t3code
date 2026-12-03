@@ -90,6 +90,11 @@ describe("Avalon Flow version branding", () => {
           assert.include(branded(file), expected, file);
         }
 
+        const mapFile = "apps/web/src/components/settings/EnvironmentsMapDetails.tsx";
+        const gtImport = (yield* source(mapFile)).match(/^import .* from "gt-react";$/m)?.[0];
+        assert.isString(gtImport);
+        assert.include(branded(mapFile), gtImport!);
+
         const scratch = yield* fs.makeTempDirectoryScoped({ prefix: "kin-brand-version-" });
         const write = Effect.fn("writeFixture")(function* (file: string, content: string) {
           const dest = path.join(scratch, file);
