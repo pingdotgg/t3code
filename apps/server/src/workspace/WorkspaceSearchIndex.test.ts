@@ -358,7 +358,8 @@ it.live("answers content searches with git grep while a slow content index build
       ...finder,
       waitForIndexReady: vi.fn(async () => ({ ok: true as const, value: true })),
     } as unknown as FileFinder;
-    vi.spyOn(FileFinder, "create")
+    const createFinder = vi
+      .spyOn(FileFinder, "create")
       .mockReturnValueOnce({ ok: true, value: finder })
       .mockReturnValueOnce({ ok: true, value: noPcreFinder })
       .mockReturnValueOnce({ ok: true, value: noPcreFinder })
@@ -597,6 +598,33 @@ it.live("answers content searches with git grep while a slow content index build
         ]);
       }
       yield* fileSystem.remove(path.join(cwd, newlinePath));
+    }
+
+    if (!(yield* HostProcess.isWindows)) {
+      const directory = "dir\\";
+      const visibleFile = `src/${directory}`;
+      yield* fileSystem.writeFileString(path.join(cwd, ".ignore"), "out/\ndir\\\\/\n");
+      yield* fileSystem.makeDirectory(path.join(cwd, directory));
+      yield* fileSystem.writeFileString(path.join(cwd, directory, "f"), "scoutneedle\n");
+      yield* fileSystem.writeFileString(path.join(cwd, visibleFile), "scoutneedle\n");
+
+      const nativeIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
+      const nativeFinder = createFinder.mock.results.at(-1)?.value;
+      if (!nativeFinder?.ok) throw new Error("Could not create the native content index");
+      expect(yield* Effect.promise(() => nativeFinder.value.waitForIndexReady())).toEqual({
+        ok: true,
+        value: true,
+      });
+      const query = "scoutneedle";
+      const indexed = yield* nativeIndex.searchContents({
+        query,
+        limit: 10,
+        caseSensitive: false,
+        wholeWord: false,
+        useRegex: false,
+      });
+      expect(indexed.matches.map((match) => match.path)).toEqual([visibleFile]);
+      expect((yield* search({ query })).matches.map((match) => match.path)).toEqual([visibleFile]);
     }
 
     isWarmupComplete = true;
