@@ -619,14 +619,21 @@ const make = Effect.gen(function* () {
       resource: attempt.url,
       url: attempt.url,
     };
-    // Under the refresh lock: a refresh already running must not overwrite the new grant.
-    yield* refreshLock
-      .withLock(
-        key,
-        writeStored(server, grant).pipe(Effect.tap(() => Effect.sync(() => unsaved.delete(key)))),
-      )
-      .pipe(Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)));
-    pending.delete(key);
+    // Under the refresh lock: a refresh already running must not overwrite the new grant. The
+    // attempt must still be the current one, or a sign-out or a newer sign-in came meanwhile.
+    yield* refreshLock.withLock(
+      key,
+      Effect.gen(function* () {
+        if (pending.get(key) !== attempt) {
+          return yield* fail(server, `Start the sign-in to ${server.name} again.`);
+        }
+        yield* writeStored(server, grant).pipe(
+          Effect.mapError(() => fail(server, `Couldn't save the sign-in to ${server.name}.`)),
+        );
+        unsaved.delete(key);
+        pending.delete(key);
+      }),
+    );
   });
 
   /**
