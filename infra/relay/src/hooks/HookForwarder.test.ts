@@ -8,6 +8,7 @@ import { RelayApi, RelayHookDeliveryProofPayload } from "@t3tools/contracts/rela
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Tracer from "effect/Tracer";
 import * as HttpClient from "effect/http/HttpClient";
@@ -457,7 +458,7 @@ describe("HookForwarder", () => {
     }),
   );
 
-  it.effect("never records the token in the server span", () =>
+  it.effect("keeps webhook secrets and sender details out of request spans", () =>
     Effect.gen(function* () {
       const spans: Array<Tracer.NativeSpan> = [];
       const tracer = Tracer.make({
@@ -478,23 +479,32 @@ describe("HookForwarder", () => {
           HttpServerRequest.fromWeb(
             new Request(hookUrl("hook-1/super-secret-token", "?sig=also-secret"), {
               method: "POST",
-              headers: { "x-gitlab-token": "header-secret" },
+              headers: {
+                "x-gitlab-token": "header-secret",
+                "cf-connecting-ip": "198.51.100.7",
+                "user-agent": "Webhook test sender",
+              },
               body: "{}",
             }),
-          ),
+          ).modify({ remoteAddress: Option.some("198.51.100.8") }),
         ),
       );
       expect(response.status).toBe(200);
       expect(harness.sent[0]?.url).toContain("super-secret-token");
-      yield* Effect.yieldNow;
+      expect(harness.sent[0]?.headers["user-agent"]).toBe("Webhook test sender");
+      expect(harness.rateLimitKeys).toHaveLength(1);
       const serialized = spans
         .flatMap((span) => [span.name, ...Array.from(span.attributes.values(), String)])
         .join("\n");
       expect(serialized).not.toContain("super-secret-token");
       expect(serialized).not.toContain("also-secret");
       expect(serialized).not.toContain("header-secret");
+      expect(serialized).not.toContain("198.51.100.7");
+      expect(serialized).not.toContain("198.51.100.8");
+      expect(serialized).not.toContain("Webhook test sender");
       const server = spans.find((span) => span.kind === "server");
       expect(server?.attributes.get("url.path")).toBe(`/v1/hooks/${endpointKey}/hook-1/redacted`);
+      expect(server?.attributes.get("http.response.status_code")).toBe(200);
     }),
   );
 
