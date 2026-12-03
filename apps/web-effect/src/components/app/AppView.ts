@@ -148,8 +148,13 @@ export function AppView(
 
   if (model.route._tag === "ConnectCli")
     return ConnectCliAuthView(h, { fallback: pageFallback(h, m) });
-  if (model.route._tag === "ApproveAgent")
-    return ApproveAgentView(h, { fallback: pageFallback(h, m) });
+  if (model.route._tag === "ApproveAgent") {
+    const { environment, ...request } = model.route.search;
+    return ApproveAgentView(h, {
+      fallback: pageFallback(h, m),
+      props: { environmentId: environment ?? null, request },
+    });
+  }
 
   if (model.authState === "needs-pairing") {
     return PairingScreen(h, {

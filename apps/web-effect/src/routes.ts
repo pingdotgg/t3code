@@ -50,7 +50,19 @@ export const AppRoute = Route.union({
   Welcome: Route.make("/welcome"),
   ConnectAgent: Route.make("/connect-agent"),
   ConnectCli: Route.make("/connect"),
-  ApproveAgent: Route.make("/approve-agent"),
+  /** An agent's OAuth authorization request (`AuthMcpAuthorizationRequest`) for an environment. */
+  ApproveAgent: Route.make("/approve-agent", {
+    search: {
+      environment: Schema.optional(EnvironmentId),
+      response_type: Schema.optional(Schema.String),
+      client_id: Schema.optional(Schema.String),
+      redirect_uri: Schema.optional(Schema.String),
+      code_challenge: Schema.optional(Schema.String),
+      code_challenge_method: Schema.optional(Schema.String),
+      state: Schema.optional(Schema.String),
+      resource: Schema.optional(Schema.String),
+    },
+  }),
   ProjectLanding: Route.make("/projects/:projectKey", {
     params: { projectKey: Schema.String },
   }),

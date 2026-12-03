@@ -59,10 +59,29 @@ const Loaded = Schema.Union([
 
 const ApproveEnvironment = Schema.Struct({ url: Schema.String, label: Schema.String });
 
-const ApproveAgentModel = Schema.Struct({
+/** The page's route search: the environment, and the agent's OAuth request. */
+const ApproveAgentProps = Schema.Struct({
   environmentId: Schema.NullOr(EnvironmentId),
-  /** The agent's OAuth request: this page's query. */
-  query: Schema.Record(Schema.String, Schema.String),
+  request: Schema.Struct({
+    response_type: Schema.optional(Schema.String),
+    client_id: Schema.optional(Schema.String),
+    redirect_uri: Schema.optional(Schema.String),
+    code_challenge: Schema.optional(Schema.String),
+    code_challenge_method: Schema.optional(Schema.String),
+    state: Schema.optional(Schema.String),
+    resource: Schema.optional(Schema.String),
+  }),
+});
+
+/** The OAuth request as query fields, without the ones the URL did not carry. */
+const queryOf = (request: typeof ApproveAgentProps.Type.request): Record<string, string> =>
+  Object.fromEntries(
+    Object.entries(request).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    ),
+  );
+
+const ApproveAgentModel = Schema.Struct({
   framed: Schema.Boolean,
   auth: Schema.NullOr(CloudAuth.CloudAuthState),
   signInOpened: Schema.Boolean,
@@ -77,7 +96,7 @@ const ApproveAgentModel = Schema.Struct({
   error: Schema.NullOr(Schema.String),
 });
 
-const ApproveAgentMessage = UiSchema.TaggedEnum({
+export const ApproveAgentMessage = UiSchema.TaggedEnum({
   ReceivedCloudAuth: { auth: CloudAuth.CloudAuthState },
   PressedSignIn: {},
   PressedUseAnotherAccount: {},
@@ -153,7 +172,7 @@ const follow = (url: string) =>
     return true;
   });
 
-class LoadConnectApproval extends Command.Service<LoadConnectApproval>()(
+export class LoadConnectApproval extends Command.Service<LoadConnectApproval>()(
   "t3-connect/LoadConnectApproval",
   {
     args: { environmentId: EnvironmentId, query: Schema.Record(Schema.String, Schema.String) },
@@ -263,24 +282,15 @@ const chosenAccess = (model: typeof ApproveAgentModel.Type, details: AuthMcpAppr
     ? null
     : resolveMcpAccess(model.requestedAccess, details.runtimeModeCeiling, false);
 
-const readEnvironmentId = (): EnvironmentId | null => {
-  const value = new URL(window.location.href).searchParams.get("environment");
-  return value ? EnvironmentId.make(value) : null;
-};
-
 export const ApproveAgentView = Html.component({
   name: "ApproveAgentView",
+  props: ApproveAgentProps,
   model: ApproveAgentModel,
   message: ApproveAgentMessage,
   reads: { i18n: I18n },
 })
   .make({
     init: () => ({
-      environmentId: typeof window === "undefined" ? null : readEnvironmentId(),
-      query:
-        typeof window === "undefined"
-          ? {}
-          : Object.fromEntries(new URLSearchParams(window.location.search).entries()),
       // Another site could frame this page and steer a click onto Approve.
       framed: typeof window !== "undefined" && window.top !== window.self,
       auth: null,
@@ -308,7 +318,7 @@ export const ApproveAgentView = Html.component({
     update: {
       ReceivedCloudAuth: ($, { auth }) => {
         const step = $.evolve({ auth });
-        const { environmentId } = $.model;
+        const { environmentId } = $.props;
         if (auth.status === "signed-out" && !$.model.signInOpened && !$.model.framed) {
           return step.evolve({ signInOpened: true }).run(OpenCloudSignIn.make({}));
         }
@@ -317,7 +327,7 @@ export const ApproveAgentView = Html.component({
           ? step
           : step
               .evolve({ loadStarted: true })
-              .run(LoadConnectApproval.make({ environmentId, query: $.model.query }));
+              .run(LoadConnectApproval.make({ environmentId, query: queryOf($.props.request) }));
       },
       PressedSignIn: ($) => $.run(OpenCloudSignIn.make({})),
       PressedUseAnotherAccount: ($) => $.run(SignOutOfCloud.make({})),
@@ -340,7 +350,8 @@ export const ApproveAgentView = Html.component({
       },
       SelectedAccess: ($, { access }) => $.evolve({ requestedAccess: access }),
       SubmittedApproval: ($) => {
-        const { loaded, environmentId } = $.model;
+        const { loaded } = $.model;
+        const { environmentId } = $.props;
         if (loaded._tag !== "Ready" || environmentId === null) return $.model;
         if (!$.model.armed || $.model.pending !== null) return $.model;
         const access = chosenAccess($.model, loaded.details);
@@ -348,16 +359,20 @@ export const ApproveAgentView = Html.component({
         const decision = resolveApprovalDecision({ code: "", access, details: loaded.details });
         if (decision === null) return $.model;
         return $.evolve({ pending: "approve", error: null }).run(
-          DecideConnectApproval.make({ environmentId, query: $.model.query, decision }),
+          DecideConnectApproval.make({
+            environmentId,
+            query: queryOf($.props.request),
+            decision,
+          }),
         );
       },
       PressedDeny: ($) => {
-        const { environmentId } = $.model;
+        const { environmentId } = $.props;
         if (environmentId === null || $.model.pending !== null) return $.model;
         return $.evolve({ pending: "deny", error: null }).run(
           DecideConnectApproval.make({
             environmentId,
-            query: $.model.query,
+            query: queryOf($.props.request),
             decision: { _tag: "deny" },
           }),
         );
@@ -385,7 +400,7 @@ export const ApproveAgentView = Html.component({
           StandalonePageHeader(h, { context, title, description }),
           action === null ? null : signInButton(action),
         ]);
-      if (model.environmentId === null) {
+      if (h.props.environmentId === null) {
         return message(
           m(msg("This sign-in link is incomplete")),
           m(msg("Close this page and start the sign-in again from your agent.")),
@@ -423,8 +438,7 @@ export const ApproveAgentView = Html.component({
         );
       }
 
-      const search = new URLSearchParams(model.query);
-      search.delete("environment");
+      const search = new URLSearchParams(queryOf(h.props.request));
       const environment = model.environment;
       const footer = h.div.class("mt-6 flex flex-wrap gap-2").children(
         environment

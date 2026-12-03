@@ -1,4 +1,4 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { readConnectAuthorizeRequest } from "@t3tools/shared/connectAuth";
 import * as Effect from "effect/Effect";
@@ -23,16 +23,38 @@ const AuthorizeRequest = Schema.Struct({
 });
 
 const ConnectCliAuthModel = Schema.Struct({
+  /** The CLI's request from the link's `#hash`; null once read and missing. */
   request: Schema.NullOr(AuthorizeRequest),
+  requestRead: Schema.Boolean,
   auth: Schema.NullOr(CloudAuth.CloudAuthState),
   signInOpened: Schema.Boolean,
   redirecting: Schema.Boolean,
 });
 
-const ConnectCliAuthMessage = UiSchema.TaggedEnum({
+export const ConnectCliAuthMessage = UiSchema.TaggedEnum({
   ReceivedCloudAuth: { auth: CloudAuth.CloudAuthState },
+  ReadAuthorizeRequest: { request: Schema.NullOr(AuthorizeRequest) },
   PressedSignIn: {},
 });
+type ConnectCliAuthMessage = typeof ConnectCliAuthMessage.Type;
+
+/** The request `t3 connect` put in the link's hash, which no route field carries. */
+export class ReadCliAuthorizeRequest extends Command.Service<ReadCliAuthorizeRequest>()(
+  "t3-connect/ReadCliAuthorizeRequest",
+  { args: {}, success: ConnectCliAuthMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const router = yield* Router.Router;
+      return () =>
+        Effect.sync(() =>
+          ConnectCliAuthMessage.ReadAuthorizeRequest({
+            request: readConnectAuthorizeRequest(new URL(router.location().url, "http://local")),
+          }),
+        );
+    }),
+  );
+}
 
 /** Sends the window to Clerk's authorize URL for the CLI's loopback login. */
 class RedirectToCliAuthorize extends Command.Service<RedirectToCliAuthorize>()(
@@ -49,7 +71,7 @@ class RedirectToCliAuthorize extends Command.Service<RedirectToCliAuthorize>()(
  * connectCliSignInRedirectUrl): a new document, since hash revisits do not reload and Clerk
  * suppresses post-sign-in session updates.
  */
-class OpenCliSignIn extends Command.Service<OpenCliSignIn>()("t3-connect/OpenCliSignIn", {
+export class OpenCliSignIn extends Command.Service<OpenCliSignIn>()("t3-connect/OpenCliSignIn", {
   args: { request: AuthorizeRequest },
 }) {
   static readonly layer = this.toLayer(
@@ -61,6 +83,32 @@ class OpenCliSignIn extends Command.Service<OpenCliSignIn>()("t3-connect/OpenCli
   );
 }
 
+type ConnectCliStep = Component.Update<
+  typeof ConnectCliAuthModel.Type,
+  ConnectCliAuthMessage,
+  never,
+  {}
+>;
+
+/** Signs in, or once signed in sends the window to the CLI's authorize URL. */
+const proceed = (
+  step: ReturnType<ConnectCliStep["evolve"]>,
+  request: typeof AuthorizeRequest.Type | null,
+  auth: CloudAuth.CloudAuthState,
+) => {
+  if (request === null || step.model.redirecting) return step;
+  if (auth.status === "signed-out") {
+    return step.model.signInOpened
+      ? step
+      : step.evolve({ signInOpened: true }).run(OpenCliSignIn.make({ request }));
+  }
+  if (auth.status !== "signed-in") return step;
+  const url = buildConnectCliClerkAuthorizeUrl(request);
+  return url === null
+    ? step
+    : step.evolve({ redirecting: true }).run(RedirectToCliAuthorize.make({ url }));
+};
+
 export const ConnectCliAuthView = Html.component({
   name: "ConnectCliAuthView",
   model: ConnectCliAuthModel,
@@ -68,36 +116,25 @@ export const ConnectCliAuthView = Html.component({
   reads: { i18n: I18n },
 })
   .make({
-    init: () => ({
-      request:
-        typeof window === "undefined"
-          ? null
-          : readConnectAuthorizeRequest(new URL(window.location.href)),
-      auth: null,
-      signInOpened: false,
-      redirecting: false,
-    }),
+    init: ($) =>
+      $.set({
+        request: null,
+        requestRead: false,
+        auth: null,
+        signInOpened: false,
+        redirecting: false,
+      }).run(ReadCliAuthorizeRequest.make({})),
     subscriptions: () => [
       cloudAuthSubscription("connect-cli-auth", (auth) =>
         ConnectCliAuthMessage.ReceivedCloudAuth({ auth }),
       ),
     ],
     update: {
-      ReceivedCloudAuth: ($, { auth }) => {
-        const step = $.evolve({ auth });
-        const request = $.model.request;
-        if (request === null || $.model.redirecting) return step;
-        if (auth.status === "signed-out") {
-          return $.model.signInOpened
-            ? step
-            : step.evolve({ signInOpened: true }).run(OpenCliSignIn.make({ request }));
-        }
-        if (auth.status !== "signed-in") return step;
-        const url = buildConnectCliClerkAuthorizeUrl(request);
-        return url === null
-          ? step
-          : step.evolve({ redirecting: true }).run(RedirectToCliAuthorize.make({ url }));
-      },
+      ReceivedCloudAuth: ($, { auth }) => proceed($.evolve({ auth }), $.model.request, auth),
+      ReadAuthorizeRequest: ($, { request }) =>
+        $.model.auth === null
+          ? $.evolve({ request, requestRead: true })
+          : proceed($.evolve({ request, requestRead: true }), request, $.model.auth),
       PressedSignIn: ($) =>
         $.model.request === null
           ? $.model
@@ -105,7 +142,7 @@ export const ConnectCliAuthView = Html.component({
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
-      if (model.request === null) {
+      if (model.request === null && model.requestRead) {
         return StandalonePage(h, [
           StandalonePageHeader(h, {
             context: m(msg("Authorization request")),
@@ -142,4 +179,10 @@ export const ConnectCliAuthView = Html.component({
       ]);
     },
   })
-  .pipe(Component.provide([OpenCliSignIn.layer, RedirectToCliAuthorize.layer]));
+  .pipe(
+    Component.provide([
+      OpenCliSignIn.layer,
+      RedirectToCliAuthorize.layer,
+      ReadCliAuthorizeRequest.layer,
+    ]),
+  );
