@@ -5949,6 +5949,15 @@
   "e42d269c5e4530d6": "Impossible d’exécuter la commande",
   "9f8126ae246984b2": "La session de l’agent va redémarrer",
   "d9bbb9ad8b910a4f": "Votre prochain message redémarre l’agent. Cette conversation est conservée.",
+  "d475af445162f952": ["Port ", ["port"], " redirigé"],
+  "3546c3e46177f266": ["Les apps de cette machine l’atteignent sur localhost:", ["port"], "."],
+  "e92a5ec017519378": [
+    "Cet environnement tourne sur cet ordinateur, donc localhost:",
+    ["port"],
+    " l’atteint déjà."
+  ],
+  "c318521a16601632": "Cet environnement est injoignable pour le moment. Réessaie une fois qu’il est reconnecté.",
+  "261dc1d79b08bab9": ["Impossible de rediriger le port ", ["port"]],
   "58dcadb35e8e5fce": "Choisissez un dossier sur la machine de la conversation.",
   "3b8cc10f6d501f5b": "Échec du clonage",
   "8d74df14454ea6d5": "Choisissez un dossier dans l’environnement où le dépôt est cloné.",
@@ -5984,6 +5993,7 @@
   "80cd3498537b75c5": "Palette de commandes",
   "dacf5e91681c0bf1": "Retour",
   "d8203194a971517d": "Recherche dans la palette de commandes",
+  "302a342c960809a4": "Cette connexion ne peut pas parcourir les dossiers de l’hôte.",
   "f8ccd4e0379150e4": "Chargement des dossiers...",
   "265b5694c307f960": "Recherche dans les messages des fils…",
   "e51036642a853dac": "Impossible de rechercher dans les messages des fils.",
@@ -8598,11 +8608,17 @@
     ["provider"],
     " ne propose pas ici ; son modèle par défaut est donc utilisé."
   ],
+  "8087afe43059f793": "Impossible d’ouvrir un fil pour le checkout",
+  "8e37f2016e3db755": "Could not prepare the pull request checkout",
   "83ab911c96bdbe78": "Ouverture du lien...",
   "4b20f4873b1cf837": "Aucune de vos machines ne peut démarrer de fil sans projet pour le moment.",
   "fb8af8e37b486a3b": "Cette machine ne peut pas cloner depuis un lien. Mettez-y T3 Code à jour, ou clonez le dépôt depuis la palette de commandes.",
   "59be9c259fa76f57": ["Clonage de ", ["repository"]],
   "1fe57bd1a1dcff23": "Ouvrez à nouveau ce lien une fois le clonage terminé.",
+  "04481c193cb84b5b": ["Récupérer ", ["pullRequest"], " ?"],
+  "6ab05624c14e5ef9": "Cela place le code de la pull request dans un nouveau worktree et y exécute le script de configuration de votre projet.",
+  "80f4072d6a200117": "Récupération...",
+  "6d3317b4cf8f0db7": "Récupérer",
   "4f62bdd48ed8f5bd": ["Vous n’avez pas ", ["repository"]],
   "30517cfce6e466aa": "Clonez-le pour y travailler ici, ou commencez sans projet.",
   "3c52020b8cfcb384": ["Cloner ", ["repository"]],
@@ -9207,8 +9223,6 @@
   "8052c2981bcf08c8": "Mettre à jour avec un rebase",
   "594183b211bf509f": "Dans un worktree séparé",
   "0031327b61b11c26": "Dans ce dépôt",
-  "80f4072d6a200117": "Récupération...",
-  "6d3317b4cf8f0db7": "Récupérer",
   "d3e7281c3d7f33f1": "Fusion automatique",
   "234204b40d0639b7": "Fusion...",
   "4e4c2216dece760d": "Activation...",
@@ -13702,6 +13716,59 @@
   "3131137a32670f04": ["Ouvrir le brouillon non envoyé dans ", ["project"]],
   "074d568f514bd26f": "Ouvrir le brouillon non envoyé",
   "ab5f392a477e78d2": "Abandonner le brouillon",
+  "f6fa827ac8537e98": ["Mise à jour de ", ["provider"]],
+  "a32905165825492a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mise à jour de ", ["count"], " fournisseur"],
+        "other": ["Mise à jour de ", ["count"], " fournisseurs"]
+      }
+    ]
+  ],
+  "d46fa2743ebbb495": ["Mise à jour de ", ["providers"], " en cours."],
+  "9aa0f96c7dfa23e0": ["Mises à jour de ", ["providers"], " en cours."],
+  "b05986334730cc93": ["Échec de la mise à jour de ", ["provider"], " ", ["version"]],
+  "1482213d4e81a5b6": ["Échec de la mise à jour de ", ["provider"]],
+  "02ec80299165619d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Échec de ", ["count"], " mise à jour de fournisseur"],
+        "other": ["Échec de ", ["count"], " mises à jour de fournisseurs"]
+      }
+    ]
+  ],
+  "ba9fd08b4b063516": [
+    "Échec de la mise à jour de ",
+    ["providers"],
+    ". Consultez les paramètres des fournisseurs pour plus de détails."
+  ],
+  "f5e82c05eb031bff": [["provider"], " doit encore être mis à jour"],
+  "b3ed76a98fa8e927": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fournisseur doit encore être mis à jour"],
+        "other": [["count"], " fournisseurs doivent encore être mis à jour"]
+      }
+    ]
+  ],
+  "c7dc53543ebb1c74": [
+    ["providers"],
+    " semble toujours obsolète. Consultez les paramètres des fournisseurs pour plus de détails."
+  ],
+  "91bfb9996047cceb": [
+    ["providers"],
+    " semblent toujours obsolètes. Consultez les paramètres des fournisseurs pour plus de détails."
+  ],
+  "497de5948b2f22db": [["provider"], " mis à jour : ", ["version"]],
+  "85abacfc1b8d1398": [["provider"], " mis à jour"],
+  "65e22834b52099a7": "Dismiss until provider status changes",
+  "e2d530b6975f1016": "Ignorer l’avis de mise à jour du fournisseur",
   "35e3215e8ad8e268": ["Ticket ", ["key"], " : ", ["title"]],
   "231c9f85d96ddef0": ["Ticket ", ["key"], " : ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -13805,9 +13872,12 @@
   "9a9813c9ac981d18": "Trier un ticket",
   "e11e974339bb75ad": "Un agent examine un problème de T3 Code et vous aide à ouvrir un ticket",
   "f6386ab1adfc0f0a": "Rechercher dans le fil actuel",
+  "0a11016604287688": "Rechercher dans la page du navigateur",
+  "8fc2e7e1744aa5e2": "Ports redirigés",
   "8253bf01dd74b3f5": "Aller au fichier",
   "864582083b8105a8": "Rechercher dans le contenu du projet",
   "feb51d2aa0bc4416": "Nouveau projet",
+  "5e80a98bcdfca4b7": "Ouvrir un dossier WSL",
   "f24a9891c7178b0b": "Changer de thème",
   "26561a1523aa23d3": "Changer l’apparence",
   "5e351fc3c9f2c301": "Afficher/masquer l’éditeur de thème",
@@ -13828,6 +13898,14 @@
   "65c0e1f3e7dcdb5e": ["Cloner ", ["source"], " ", ["hint"]],
   "7de91e99c8908488": "Ouvrez Paramètres -> Gestion de versions et tickets pour configurer ce fournisseur.",
   "98192642bb3e48bc": "Sources",
+  "d70c1b3716e8c98f": ["Rediriger localhost:", ["port"]],
+  "39df5904d97aedb5": ["Rediriger le port ", ["port"], " depuis ", ["environment"]],
+  "e092f36585c645c5": "Saisis un numéro de port pour le rediriger",
+  "a0b4a113fd4995d4": "Redirigés",
+  "b4daeec78d3aa287": ["Port ", ["port"], " sur ", ["environment"]],
+  "68759d0de0b46dcf": "Rediriger un port",
+  "d654e5ddaaf7538b": "Copier l’adresse",
+  "a2dbec1bcda28556": "Arrêter la redirection",
   "a20baba0c6f9c47f": "Connecter un environnement",
   "5480cdeb9795f7a1": "Aucun environnement connecté ne peut ajouter de projet",
   "3ec25100b0f3be83": "Fils récents",
@@ -16288,13 +16366,6 @@
   "7972b771c0723991": "Pas un dépôt Git",
   "e1aa7836151aae97": ["Dépôt ", ["name"]],
   "a8820c942835b549": "Retirer de ce fil",
-  "e92a5ec017519378": [
-    "Cet environnement tourne sur cet ordinateur, donc localhost:",
-    ["port"],
-    " l’atteint déjà."
-  ],
-  "c318521a16601632": "Cet environnement est injoignable pour le moment. Réessaie une fois qu’il est reconnecté.",
-  "261dc1d79b08bab9": ["Impossible de rediriger le port ", ["port"]],
   "09592a930d28bb13": "Serveurs",
   "df16ec348abc57fe": ["Redirigé vers :", ["port"]],
   "7e061a21f32d4640": "Agent",

@@ -5978,6 +5978,15 @@
   "e42d269c5e4530d6": "Befehl kann nicht ausgeführt werden",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
   "d9bbb9ad8b910a4f": "Deine nächste Nachricht startet den Agenten neu. Diese Unterhaltung bleibt erhalten.",
+  "d475af445162f952": ["Port ", ["port"], " weitergeleitet"],
+  "3546c3e46177f266": ["Apps auf diesem Rechner erreichen ihn unter localhost:", ["port"], "."],
+  "e92a5ec017519378": [
+    "Diese Umgebung läuft auf diesem Computer, daher erreicht localhost:",
+    ["port"],
+    " sie bereits."
+  ],
+  "c318521a16601632": "Diese Umgebung ist gerade nicht erreichbar. Versuche es erneut, sobald sie wieder verbunden ist.",
+  "261dc1d79b08bab9": ["Port ", ["port"], " konnte nicht weitergeleitet werden"],
   "58dcadb35e8e5fce": "Wähle einen Ordner auf dem Rechner des Threads.",
   "3b8cc10f6d501f5b": "Klonen fehlgeschlagen",
   "8d74df14454ea6d5": "Wähle einen Ordner in der Umgebung, in die das Repository geklont wird.",
@@ -6013,6 +6022,7 @@
   "80cd3498537b75c5": "Befehlspalette",
   "dacf5e91681c0bf1": "Zurück",
   "d8203194a971517d": "Suche in der Befehlspalette",
+  "302a342c960809a4": "Diese Verbindung kann keine Host-Ordner durchsuchen.",
   "f8ccd4e0379150e4": "Ordner werden geladen...",
   "265b5694c307f960": "Thread-Nachrichten werden durchsucht…",
   "e51036642a853dac": "Thread-Nachrichten konnten nicht durchsucht werden.",
@@ -8621,11 +8631,17 @@
     ["provider"],
     " hier nicht anbietet, daher wird dessen Standardmodell verwendet."
   ],
+  "8087afe43059f793": "Für den Checkout konnte kein Thread geöffnet werden",
+  "8e37f2016e3db755": "Could not prepare the pull request checkout",
   "83ab911c96bdbe78": "Link wird geöffnet...",
   "4b20f4873b1cf837": "Keiner deiner Rechner kann gerade einen Thread ohne Projekt starten.",
   "fb8af8e37b486a3b": "Dieser Rechner kann nicht über einen Link klonen. Aktualisiere T3 Code darauf oder klone das Repository über die Befehlspalette.",
   "59be9c259fa76f57": [["repository"], " wird geklont"],
   "1fe57bd1a1dcff23": "Öffne diesen Link erneut, wenn das Klonen abgeschlossen ist.",
+  "04481c193cb84b5b": [["pullRequest"], " auschecken?"],
+  "6ab05624c14e5ef9": "Dadurch wird der Code des Pull Requests in einen neuen Worktree gelegt und das Setup-Skript deines Projekts darauf ausgeführt.",
+  "80f4072d6a200117": "Wird ausgecheckt...",
+  "6d3317b4cf8f0db7": "Auschecken",
   "4f62bdd48ed8f5bd": ["Du hast ", ["repository"], " nicht"],
   "30517cfce6e466aa": "Klone es, um hier daran zu arbeiten, oder starte ohne Projekt.",
   "3c52020b8cfcb384": [["repository"], " klonen"],
@@ -9209,8 +9225,6 @@
   "8052c2981bcf08c8": "Mit Rebase aktualisieren",
   "594183b211bf509f": "In einem separaten Worktree",
   "0031327b61b11c26": "In diesem Repository",
-  "80f4072d6a200117": "Wird ausgecheckt...",
-  "6d3317b4cf8f0db7": "Auschecken",
   "d3e7281c3d7f33f1": "Auto-Merge",
   "234204b40d0639b7": "Wird gemergt...",
   "4e4c2216dece760d": "Wird aktiviert...",
@@ -13687,6 +13701,58 @@
   "3131137a32670f04": ["Ungesendeten Entwurf in ", ["project"], " öffnen"],
   "074d568f514bd26f": "Ungesendeten Entwurf öffnen",
   "ab5f392a477e78d2": "Entwurf verwerfen",
+  "f6fa827ac8537e98": [["provider"], " wird aktualisiert"],
+  "a32905165825492a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Anbieter wird aktualisiert"],
+        "other": [["count"], " Anbieter werden aktualisiert"]
+      }
+    ]
+  ],
+  "d46fa2743ebbb495": ["Update von ", ["providers"], " läuft."],
+  "9aa0f96c7dfa23e0": ["Updates von ", ["providers"], " laufen."],
+  "b05986334730cc93": ["Update von ", ["provider"], " ", ["version"], " fehlgeschlagen"],
+  "1482213d4e81a5b6": ["Update von ", ["provider"], " fehlgeschlagen"],
+  "02ec80299165619d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Anbieter-Update fehlgeschlagen"],
+        "other": [["count"], " Anbieter-Updates fehlgeschlagen"]
+      }
+    ]
+  ],
+  "ba9fd08b4b063516": [
+    ["providers"],
+    " konnten nicht aktualisiert werden. Details findest du in den Anbietereinstellungen."
+  ],
+  "f5e82c05eb031bff": [["provider"], " braucht noch ein Update"],
+  "b3ed76a98fa8e927": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Anbieter braucht noch Updates"],
+        "other": [["count"], " Anbieter brauchen noch Updates"]
+      }
+    ]
+  ],
+  "c7dc53543ebb1c74": [
+    ["providers"],
+    " scheint noch veraltet zu sein. Details findest du in den Anbietereinstellungen."
+  ],
+  "91bfb9996047cceb": [
+    ["providers"],
+    " scheinen noch veraltet zu sein. Details findest du in den Anbietereinstellungen."
+  ],
+  "497de5948b2f22db": [["provider"], " aktualisiert: ", ["version"]],
+  "85abacfc1b8d1398": [["provider"], " aktualisiert"],
+  "65e22834b52099a7": "Dismiss until provider status changes",
+  "e2d530b6975f1016": "Hinweis zum Anbieter-Update schließen",
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -13790,9 +13856,12 @@
   "9a9813c9ac981d18": "Ein Issue einordnen",
   "e11e974339bb75ad": "Ein Agent untersucht ein Problem mit T3 Code und hilft beim Erstellen eines Issues",
   "f6386ab1adfc0f0a": "Im aktuellen Thread suchen",
+  "0a11016604287688": "Auf der Seite im Browser suchen",
+  "8fc2e7e1744aa5e2": "Weitergeleitete Ports",
   "8253bf01dd74b3f5": "Gehe zu Datei",
   "864582083b8105a8": "Projektinhalte durchsuchen",
   "feb51d2aa0bc4416": "Neues Projekt",
+  "5e80a98bcdfca4b7": "WSL-Ordner öffnen",
   "f24a9891c7178b0b": "Design ändern",
   "26561a1523aa23d3": "Darstellung ändern",
   "5e351fc3c9f2c301": "Design-Editor umschalten",
@@ -13813,6 +13882,14 @@
   "65c0e1f3e7dcdb5e": [["source"], " klonen ", ["hint"]],
   "7de91e99c8908488": "Öffne Einstellungen -> Versionskontrolle & Issues, um diesen Anbieter zu konfigurieren.",
   "98192642bb3e48bc": "Quellen",
+  "d70c1b3716e8c98f": ["localhost:", ["port"], " weiterleiten"],
+  "39df5904d97aedb5": ["Port ", ["port"], " von ", ["environment"], " weiterleiten"],
+  "e092f36585c645c5": "Gib eine Portnummer ein, um sie weiterzuleiten",
+  "a0b4a113fd4995d4": "Weitergeleitet",
+  "b4daeec78d3aa287": ["Port ", ["port"], " auf ", ["environment"]],
+  "68759d0de0b46dcf": "Port weiterleiten",
+  "d654e5ddaaf7538b": "Adresse kopieren",
+  "a2dbec1bcda28556": "Weiterleitung beenden",
   "a20baba0c6f9c47f": "Umgebung verbinden",
   "5480cdeb9795f7a1": "Keine verbundene Umgebung kann ein Projekt hinzufügen",
   "3ec25100b0f3be83": "Letzte Threads",
@@ -16289,13 +16366,6 @@
   "7972b771c0723991": "Kein Git-Repository",
   "e1aa7836151aae97": ["Repository ", ["name"]],
   "a8820c942835b549": "Aus diesem Thread entfernen",
-  "e92a5ec017519378": [
-    "Diese Umgebung läuft auf diesem Computer, daher erreicht localhost:",
-    ["port"],
-    " sie bereits."
-  ],
-  "c318521a16601632": "Diese Umgebung ist gerade nicht erreichbar. Versuche es erneut, sobald sie wieder verbunden ist.",
-  "261dc1d79b08bab9": ["Port ", ["port"], " konnte nicht weitergeleitet werden"],
   "09592a930d28bb13": "Server",
   "df16ec348abc57fe": ["Weitergeleitet an :", ["port"]],
   "7e061a21f32d4640": "Agent",

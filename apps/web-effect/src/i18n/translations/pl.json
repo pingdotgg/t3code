@@ -6589,6 +6589,19 @@
   "e42d269c5e4530d6": "Nie można uruchomić polecenia",
   "9f8126ae246984b2": "Sesja agenta zostanie uruchomiona ponownie",
   "d9bbb9ad8b910a4f": "Twoja następna wiadomość zrestartuje agenta. Ta rozmowa zostanie zachowana.",
+  "d475af445162f952": ["Przekierowany port ", ["port"]],
+  "3546c3e46177f266": [
+    "Aplikacje na tym komputerze osiągają go pod adresem localhost:",
+    ["port"],
+    "."
+  ],
+  "e92a5ec017519378": [
+    "To środowisko działa na tym komputerze, więc localhost:",
+    ["port"],
+    " już do niego dociera."
+  ],
+  "c318521a16601632": "Tego środowiska nie da się teraz osiągnąć. Spróbuj ponownie po jego ponownym połączeniu.",
+  "261dc1d79b08bab9": ["Nie udało się przekierować portu ", ["port"]],
   "58dcadb35e8e5fce": "Wybierz folder na komputerze, na którym działa wątek.",
   "3b8cc10f6d501f5b": "Klonowanie nie powiodło się",
   "8d74df14454ea6d5": "Wybierz folder w środowisku, do którego sklonowano repozytorium.",
@@ -6624,6 +6637,7 @@
   "80cd3498537b75c5": "Paleta poleceń",
   "dacf5e91681c0bf1": "Wstecz",
   "d8203194a971517d": "Wyszukiwanie w palecie poleceń",
+  "302a342c960809a4": "To połączenie nie może przeglądać folderów hosta.",
   "f8ccd4e0379150e4": "Wczytywanie folderów...",
   "265b5694c307f960": "Przeszukiwanie wiadomości wątku…",
   "e51036642a853dac": "Nie udało się przeszukać wiadomości wątku.",
@@ -9277,11 +9291,17 @@
     ["provider"],
     " tutaj nie oferuje, więc użyto jego domyślnego modelu."
   ],
+  "8087afe43059f793": "Nie udało się otworzyć wątku dla checkoutu",
+  "8e37f2016e3db755": "Could not prepare the pull request checkout",
   "83ab911c96bdbe78": "Otwieranie linku...",
   "4b20f4873b1cf837": "Żaden z Twoich komputerów nie może teraz rozpocząć wątku bez projektu.",
   "fb8af8e37b486a3b": "Ten komputer nie może klonować z linku. Zaktualizuj na nim T3 Code lub sklonuj repozytorium z palety poleceń.",
   "59be9c259fa76f57": ["Klonowanie ", ["repository"]],
   "1fe57bd1a1dcff23": "Otwórz ten link ponownie po zakończeniu klonowania.",
+  "04481c193cb84b5b": ["Checkout ", ["pullRequest"], "?"],
+  "6ab05624c14e5ef9": "To umieszcza kod pull requesta w nowym worktree i uruchamia na nim skrypt konfiguracyjny Twojego projektu.",
+  "80f4072d6a200117": "Wykonywanie checkoutu...",
+  "6d3317b4cf8f0db7": "Checkout",
   "4f62bdd48ed8f5bd": ["Nie masz repozytorium ", ["repository"]],
   "30517cfce6e466aa": "Sklonuj je, aby nad nim pracować tutaj, lub rozpocznij bez projektu.",
   "3c52020b8cfcb384": ["Sklonuj ", ["repository"]],
@@ -10043,8 +10063,6 @@
   "8052c2981bcf08c8": "Zaktualizuj przez rebase",
   "594183b211bf509f": "W osobnym worktree",
   "0031327b61b11c26": "W tym repozytorium",
-  "80f4072d6a200117": "Wykonywanie checkoutu...",
-  "6d3317b4cf8f0db7": "Checkout",
   "d3e7281c3d7f33f1": "Automatyczne scalanie",
   "234204b40d0639b7": "Scalanie...",
   "4e4c2216dece760d": "Włączanie...",
@@ -14674,6 +14692,65 @@
   "3131137a32670f04": ["Otwórz niewysłany szkic w ", ["project"]],
   "074d568f514bd26f": "Otwórz niewysłany szkic",
   "ab5f392a477e78d2": "Odrzuć szkic",
+  "f6fa827ac8537e98": ["Aktualizowanie ", ["provider"]],
+  "a32905165825492a": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Aktualizowanie ", ["count"], " dostawców"],
+        "many": ["Aktualizowanie ", ["count"], " dostawców"],
+        "one": ["Aktualizowanie ", ["count"], " dostawcy"],
+        "other": ["Aktualizowanie ", ["count"], " dostawców"]
+      }
+    ]
+  ],
+  "d46fa2743ebbb495": ["Aktualizacja ", ["providers"], " jest w toku."],
+  "9aa0f96c7dfa23e0": ["Aktualizacje ", ["providers"], " są w toku."],
+  "b05986334730cc93": ["Aktualizacja ", ["provider"], " ", ["version"], " nie powiodła się"],
+  "1482213d4e81a5b6": ["Aktualizacja ", ["provider"], " nie powiodła się"],
+  "02ec80299165619d": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " aktualizacje dostawców nie powiodły się"],
+        "many": [["count"], " aktualizacji dostawców nie powiodło się"],
+        "one": [["count"], " aktualizacja dostawcy nie powiodła się"],
+        "other": [["count"], " aktualizacji dostawców nie powiodło się"]
+      }
+    ]
+  ],
+  "ba9fd08b4b063516": [
+    "Nie udało się zaktualizować ",
+    ["providers"],
+    ". Sprawdź ustawienia dostawcy, aby uzyskać szczegóły."
+  ],
+  "f5e82c05eb031bff": [["provider"], " nadal wymaga aktualizacji"],
+  "b3ed76a98fa8e927": [
+    [
+      "count",
+      "plural",
+      {
+        "few": [["count"], " dostawcy nadal wymagają aktualizacji"],
+        "many": [["count"], " dostawców nadal wymaga aktualizacji"],
+        "one": [["count"], " dostawca nadal wymaga aktualizacji"],
+        "other": [["count"], " dostawców nadal wymaga aktualizacji"]
+      }
+    ]
+  ],
+  "c7dc53543ebb1c74": [
+    ["providers"],
+    " nadal wygląda na nieaktualny. Sprawdź ustawienia dostawcy, aby uzyskać szczegóły."
+  ],
+  "91bfb9996047cceb": [
+    ["providers"],
+    " nadal wyglądają na nieaktualne. Sprawdź ustawienia dostawcy, aby uzyskać szczegóły."
+  ],
+  "497de5948b2f22db": [["provider"], " zaktualizowany: ", ["version"]],
+  "85abacfc1b8d1398": [["provider"], " zaktualizowany"],
+  "65e22834b52099a7": "Dismiss until provider status changes",
+  "e2d530b6975f1016": "Ukryj powiadomienie o aktualizacji dostawcy",
   "35e3215e8ad8e268": ["Zgłoszenie ", ["key"], ": ", ["title"]],
   "231c9f85d96ddef0": ["Zgłoszenie ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -14825,9 +14902,12 @@
   "9a9813c9ac981d18": "Klasyfikuj zgłoszenie",
   "e11e974339bb75ad": "Agent bada problem z T3 Code i pomaga utworzyć zgłoszenie",
   "f6386ab1adfc0f0a": "Znajdź w bieżącym wątku",
+  "0a11016604287688": "Znajdź na stronie w przeglądarce",
+  "8fc2e7e1744aa5e2": "Przekierowane porty",
   "8253bf01dd74b3f5": "Przejdź do pliku",
   "864582083b8105a8": "Przeszukuj zawartość projektu",
   "feb51d2aa0bc4416": "Nowy projekt",
+  "5e80a98bcdfca4b7": "Otwórz folder WSL",
   "f24a9891c7178b0b": "Zmień motyw",
   "26561a1523aa23d3": "Zmień wygląd",
   "5e351fc3c9f2c301": "Przełącz edytor motywów",
@@ -14848,6 +14928,14 @@
   "65c0e1f3e7dcdb5e": ["Klonuj ", ["source"], " ", ["hint"]],
   "7de91e99c8908488": "Otwórz Ustawienia -> Kontrola wersji i zgłoszenia, aby skonfigurować tego dostawcę.",
   "98192642bb3e48bc": "Źródła",
+  "d70c1b3716e8c98f": ["Przekieruj localhost:", ["port"]],
+  "39df5904d97aedb5": ["Przekieruj port ", ["port"], " z ", ["environment"]],
+  "e092f36585c645c5": "Wpisz numer portu, aby go przekierować",
+  "a0b4a113fd4995d4": "Przekierowane",
+  "b4daeec78d3aa287": ["Port ", ["port"], " na ", ["environment"]],
+  "68759d0de0b46dcf": "Przekieruj port",
+  "d654e5ddaaf7538b": "Skopiuj adres",
+  "a2dbec1bcda28556": "Zatrzymaj przekierowanie",
   "a20baba0c6f9c47f": "Połącz środowisko",
   "5480cdeb9795f7a1": "Żadne połączone środowisko nie może dodać projektu",
   "3ec25100b0f3be83": "Ostatnie wątki",
@@ -17522,13 +17610,6 @@
   "7972b771c0723991": "To nie jest repozytorium Git",
   "e1aa7836151aae97": ["Repozytorium ", ["name"]],
   "a8820c942835b549": "Usuń z tego wątku",
-  "e92a5ec017519378": [
-    "To środowisko działa na tym komputerze, więc localhost:",
-    ["port"],
-    " już do niego dociera."
-  ],
-  "c318521a16601632": "Tego środowiska nie da się teraz osiągnąć. Spróbuj ponownie po jego ponownym połączeniu.",
-  "261dc1d79b08bab9": ["Nie udało się przekierować portu ", ["port"]],
   "09592a930d28bb13": "Serwery",
   "df16ec348abc57fe": ["Przekierowano na :", ["port"]],
   "7e061a21f32d4640": "Agent",

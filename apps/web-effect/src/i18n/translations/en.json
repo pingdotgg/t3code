@@ -5775,6 +5775,15 @@
   "e42d269c5e4530d6": "Unable to run command",
   "9f8126ae246984b2": "Agent session will restart",
   "d9bbb9ad8b910a4f": "Your next message restarts the agent. This conversation is kept.",
+  "d475af445162f952": ["Forwarded port ", ["port"]],
+  "3546c3e46177f266": ["Apps on this machine reach it at localhost:", ["port"], "."],
+  "e92a5ec017519378": [
+    "This environment runs on this computer, so localhost:",
+    ["port"],
+    " already reaches it."
+  ],
+  "c318521a16601632": "This environment can't be reached right now. Try again once it reconnects.",
+  "261dc1d79b08bab9": ["Could not forward port ", ["port"]],
   "58dcadb35e8e5fce": "Choose a folder on the thread's machine.",
   "3b8cc10f6d501f5b": "Clone failed",
   "8d74df14454ea6d5": "Choose a folder in the environment the repository is cloned into.",
@@ -5810,6 +5819,7 @@
   "80cd3498537b75c5": "Command palette",
   "dacf5e91681c0bf1": "Back",
   "d8203194a971517d": "Command palette search",
+  "302a342c960809a4": "This connection cannot browse host folders.",
   "f8ccd4e0379150e4": "Loading folders...",
   "265b5694c307f960": "Searching thread messages…",
   "e51036642a853dac": "Couldn't search thread messages.",
@@ -8342,11 +8352,17 @@
     ["provider"],
     " does not offer here, so its default model is used."
   ],
+  "8087afe43059f793": "Could not open a thread for the checkout",
+  "8e37f2016e3db755": "Could not prepare the pull request checkout",
   "83ab911c96bdbe78": "Opening the link...",
   "4b20f4873b1cf837": "None of your machines can start a thread without a project right now.",
   "fb8af8e37b486a3b": "This machine cannot clone from a link. Update T3 Code on it, or clone the repository from the command palette.",
   "59be9c259fa76f57": ["Cloning ", ["repository"]],
   "1fe57bd1a1dcff23": "Open this link again when the clone finishes.",
+  "04481c193cb84b5b": ["Check out ", ["pullRequest"], "?"],
+  "6ab05624c14e5ef9": "This puts the pull request's code in a new worktree and runs your project's setup script on it.",
+  "80f4072d6a200117": "Checking out...",
+  "6d3317b4cf8f0db7": "Check out",
   "4f62bdd48ed8f5bd": ["You don't have ", ["repository"]],
   "30517cfce6e466aa": "Clone it to work on it here, or start without a project.",
   "3c52020b8cfcb384": ["Clone ", ["repository"]],
@@ -8957,8 +8973,6 @@
   "8052c2981bcf08c8": "Update with rebase",
   "594183b211bf509f": "In a separate worktree",
   "0031327b61b11c26": "In this repository",
-  "80f4072d6a200117": "Checking out...",
-  "6d3317b4cf8f0db7": "Check out",
   "d3e7281c3d7f33f1": "Auto-merge",
   "234204b40d0639b7": "Merging...",
   "4e4c2216dece760d": "Enabling...",
@@ -13329,6 +13343,55 @@
   "3131137a32670f04": ["Open unsent draft in ", ["project"]],
   "074d568f514bd26f": "Open unsent draft",
   "ab5f392a477e78d2": "Discard draft",
+  "f6fa827ac8537e98": ["Updating ", ["provider"]],
+  "a32905165825492a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updating ", ["count"], " providers"],
+        "other": ["Updating ", ["count"], " providers"]
+      }
+    ]
+  ],
+  "d46fa2743ebbb495": [["providers"], " update in progress."],
+  "9aa0f96c7dfa23e0": [["providers"], " updates are in progress."],
+  "b05986334730cc93": [["provider"], " ", ["version"], " update failed"],
+  "1482213d4e81a5b6": [["provider"], " update failed"],
+  "02ec80299165619d": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " provider updates failed"],
+        "other": [["count"], " provider updates failed"]
+      }
+    ]
+  ],
+  "ba9fd08b4b063516": [["providers"], " failed to update. Check provider settings for details."],
+  "f5e82c05eb031bff": [["provider"], " still needs an update"],
+  "b3ed76a98fa8e927": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " providers still need updates"],
+        "other": [["count"], " providers still need updates"]
+      }
+    ]
+  ],
+  "c7dc53543ebb1c74": [
+    ["providers"],
+    " still appears outdated. Review provider settings for details."
+  ],
+  "91bfb9996047cceb": [
+    ["providers"],
+    " still appear outdated. Review provider settings for details."
+  ],
+  "497de5948b2f22db": [["provider"], " updated: ", ["version"]],
+  "85abacfc1b8d1398": [["provider"], " updated"],
+  "65e22834b52099a7": "Dismiss until provider status changes",
+  "e2d530b6975f1016": "Dismiss provider update notice",
   "35e3215e8ad8e268": ["Issue ", ["key"], ": ", ["title"]],
   "231c9f85d96ddef0": ["Issue ", ["key"], ": ", ["title"], ", ", ["state"]],
   "aa39617918698ec0": [
@@ -13431,9 +13494,12 @@
   "9a9813c9ac981d18": "Triage an issue",
   "e11e974339bb75ad": "An agent investigates a T3 Code problem and helps file an issue",
   "f6386ab1adfc0f0a": "Find in current thread",
+  "0a11016604287688": "Find on page in browser",
+  "8fc2e7e1744aa5e2": "Forwarded ports",
   "8253bf01dd74b3f5": "Go to file",
   "864582083b8105a8": "Search project contents",
   "feb51d2aa0bc4416": "New project",
+  "5e80a98bcdfca4b7": "Open WSL folder",
   "f24a9891c7178b0b": "Change theme",
   "26561a1523aa23d3": "Change appearance",
   "5e351fc3c9f2c301": "Toggle theme editor",
@@ -13454,6 +13520,14 @@
   "65c0e1f3e7dcdb5e": ["Clone ", ["source"], " ", ["hint"]],
   "7de91e99c8908488": "Open Settings -> Source control & issues to configure this provider.",
   "98192642bb3e48bc": "Sources",
+  "d70c1b3716e8c98f": ["Forward localhost:", ["port"]],
+  "39df5904d97aedb5": ["Forward port ", ["port"], " from ", ["environment"]],
+  "e092f36585c645c5": "Type a port number to forward it",
+  "a0b4a113fd4995d4": "Forwarded",
+  "b4daeec78d3aa287": ["Port ", ["port"], " on ", ["environment"]],
+  "68759d0de0b46dcf": "Forward a port",
+  "d654e5ddaaf7538b": "Copy address",
+  "a2dbec1bcda28556": "Stop forwarding",
   "a20baba0c6f9c47f": "Connect an environment",
   "5480cdeb9795f7a1": "No connected environment can add a project",
   "3ec25100b0f3be83": "Recent Threads",
@@ -15859,13 +15933,6 @@
   "7972b771c0723991": "Not a Git repository",
   "e1aa7836151aae97": ["Repository ", ["name"]],
   "a8820c942835b549": "Remove from this thread",
-  "e92a5ec017519378": [
-    "This environment runs on this computer, so localhost:",
-    ["port"],
-    " already reaches it."
-  ],
-  "c318521a16601632": "This environment can't be reached right now. Try again once it reconnects.",
-  "261dc1d79b08bab9": ["Could not forward port ", ["port"]],
   "09592a930d28bb13": "Servers",
   "df16ec348abc57fe": ["Forwarded to :", ["port"]],
   "7e061a21f32d4640": "Agent",
