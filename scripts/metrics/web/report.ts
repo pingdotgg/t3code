@@ -260,7 +260,8 @@ export function flatten(metrics: ClientMetrics): Map<string, number[]> {
       add(`memory.${entry.label}.domNodes`, entry.domNodes);
     }
     for (const entry of run.idle) {
-      add(`idle.${entry.label}.taskPct`, entry.taskPct);
+      // A counted window's CPU includes the probe, so it is not compared, least of all against an uncounted one.
+      if (entry.renders === undefined) add(`idle.${entry.label}.taskPct`, entry.taskPct);
       add(`idle.${entry.label}.renders`, entry.renders?.renders);
       add(`idle.${entry.label}.commits`, entry.renders?.commits);
     }
