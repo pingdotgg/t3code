@@ -257,7 +257,9 @@ apply)
   }
   recover() {
     code=$?
-    trap - EXIT HUP INT TERM
+    # A second signal must not stop it between its stop and its start.
+    trap - EXIT
+    trap '' HUP INT TERM
     [ $code -ne 0 ] || code=1
     # A move that failed halfway leaves nothing in place; the release before is in .prev.
     [ -e "$HOME/.t3-server" ] || mv "$HOME/.t3-server.prev" "$HOME/.t3-server" || true
@@ -298,14 +300,28 @@ apply)
         mv "$HOME/.t3-server" "$HOME/.t3-server.prev"
         mv "$staged" "$HOME/.t3-server"
         if ! host_start; then
+          trap '' HUP INT TERM
+          if [ ! -d "$HOME/.t3-server.prev" ]; then
+            # Nothing to roll back to, so the new release stays and gets a second try.
+            if restart_in_place; then
+              trap - EXIT
+              say "$t started on a second try"
+              echo "$t"
+              exit 0
+            fi
+            trap - EXIT
+            say "$t failed: could not start, and there is no earlier release to roll back to"
+            disarm
+            exit 1
+          fi
           old=$(cat "$HOME/.t3-server.prev/RELEASE" 2>/dev/null) || old=the previous release
           rm -rf "$HOME/.t3-server"
           mv "$HOME/.t3-server.prev" "$HOME/.t3-server"
           if restart_in_place; then
-            trap - EXIT HUP INT TERM
+            trap - EXIT
             say "$t failed: rolled back to $old"
           else
-            trap - EXIT HUP INT TERM
+            trap - EXIT
             say "$t failed: could not start, and $old did not start again"
           fi
           disarm

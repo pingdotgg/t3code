@@ -55,6 +55,7 @@ function host(input: { running: number; startedMinutesAgo: number; drains: boole
     `case "$*" in
   *"show t3code -p ActiveEnterTimestamp --value"*) echo "@$(cat '${started}')" ;;
   *"start t3code"*)
+    if [ -e '${home}/start-drops-prev' ]; then rm '${home}/start-drops-prev'; rm -rf '${home}/.t3-server.prev'; exit 1; fi
     if [ -e '${home}/start-fails-on' ] && [ "$(cat '${home}/.t3-server/RELEASE')" = "$(cat '${home}/start-fails-on')" ]; then exit 1; fi
     cp '${clock}' '${started}'
     echo "up $(cat '${home}/.t3-server/RELEASE')" >> '${home}/up.log' ;;
@@ -279,6 +280,17 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("t3-install.sh"
     );
     expect(box.read("t3-maint/deploy.log")).not.toContain("runtime-v2 started");
     expect(box.callLines().some((line) => line.startsWith("curl"))).toBe(false);
+  });
+
+  it("a start that fails with no earlier release keeps the new one and tries it again", () => {
+    const box = host({ running: 0, startedMinutesAgo: 600, drains: false });
+    box.touch("start-drops-prev", "");
+    const applied = box.run(["apply", "--now"]);
+
+    expect(applied.status, applied.stderr).toBe(0);
+    expect(box.read(".t3-server/RELEASE")).toBe("runtime-v2\n");
+    expect(box.read("up.log")).toBe("up runtime-v2\n");
+    expect(box.read("t3-maint/deploy.log")).toContain("runtime-v2 started on a second try");
   });
 
   it.each([".t3-server.prev", ".t3-server"])(
