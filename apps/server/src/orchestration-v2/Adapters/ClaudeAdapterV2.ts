@@ -3071,7 +3071,8 @@ function claudeWritesUpdatesAsThinking(model: string): boolean {
 
 // In SDK mode, /goal appears only in transcripts: command output names it and Stop hooks report unmet checks.
 const CLAUDE_GOAL_SET_PREFIX = "Goal set: ";
-const CLAUDE_GOAL_ACTIVE = /^Goal active: ([\s\S]+?) \((?:not yet evaluated|(\d+) turns?)\)/u;
+const CLAUDE_GOAL_ACTIVE =
+  /^Goal active: ([\s\S]+?) \((?:not yet evaluated|(\d+) turns?)\)(?:\nLast check: [\s\S]*)?$/u;
 
 function nextClaudeGoal(
   current: OrchestrationV2ProviderGoal | null,

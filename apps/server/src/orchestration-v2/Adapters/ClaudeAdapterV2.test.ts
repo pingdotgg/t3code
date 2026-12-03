@@ -28497,10 +28497,13 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       ),
     );
 
-    it.effect("keeps a goal active after a command turn with no model output", () =>
+    it.effect.each([
+      { footer: "", variant: "without a footer" },
+      { footer: "\nLast check: Waiting for review (7 turns)", variant: "with a footer" },
+    ])("keeps a goal active after a command turn with no model output ($variant)", ({ footer }) =>
       Effect.gen(function* () {
         const harness = yield* makeWakeHarness;
-        const condition = "the build is green";
+        const condition = "check (1 turn) before merging";
         yield* harness.runtime.startTurn(
           makeClaudeTestTurnInput({
             threadId: harness.threadId,
@@ -28516,7 +28519,7 @@ describe("ClaudeAdapterV2 background wake turns", () => {
         );
         yield* Queue.offer(
           harness.sdkMessages,
-          syntheticFrame("goal-show", `Goal active: ${condition} (2 turns)`),
+          syntheticFrame("goal-show", `Goal active: ${condition} (2 turns)${footer}`),
         );
         yield* Queue.offer(
           harness.sdkMessages,
