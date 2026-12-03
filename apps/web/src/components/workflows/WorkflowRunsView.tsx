@@ -331,11 +331,14 @@ export function WorkflowRunsView({
   const panelMode = selectedRunId === null || listBeside ? "inline" : "embedded";
   if (!live.data) {
     return (
-      <div className="flex min-h-0 min-w-0 flex-1">
+      <div role="status" className="flex min-h-0 min-w-0 flex-1">
+        <span className="sr-only">
+          <T>Loading workflow runs…</T>
+        </span>
         <div className={listColumn}>
           <WorkflowRunListSkeleton />
         </div>
-        {selectedRunId === null && !wide ? null : (
+        {panelOpen && surface?.kind === "workflow-run" ? (
           <WorkflowRunPanel
             environmentId={environmentId}
             mode={panelMode}
@@ -345,7 +348,18 @@ export function WorkflowRunsView({
               <WorkflowRunSkeleton />
             </ScrollArea>
           </WorkflowRunPanel>
-        )}
+        ) : wide && listBeside ? (
+          <div
+            aria-hidden
+            data-slot="workflow-run-placeholder"
+            className="flex min-h-0 shrink-0 flex-col border-l border-border/60"
+            style={{ width: readWorkflowRunPanelWidth() }}
+          >
+            <ScrollArea className="@container/feed min-h-0 min-w-0 flex-1">
+              <WorkflowRunSkeleton />
+            </ScrollArea>
+          </div>
+        ) : null}
       </div>
     );
   }
@@ -546,17 +560,31 @@ export function WorkflowRunsView({
 }
 
 const SKELETON_RUNS = ["w-3/5", "w-2/5", "w-1/2", "w-2/3"];
+const WORKFLOW_RUN_PANEL_WIDTH_KEY = "t3code:workflow-run-panel-width";
+
+function readWorkflowRunPanelWidth(): number {
+  const fallback = typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2);
+  if (typeof window === "undefined") return fallback;
+  try {
+    const raw = window.localStorage.getItem(WORKFLOW_RUN_PANEL_WIDTH_KEY);
+    if (!raw) return fallback;
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= 320 && parsed <= window.innerWidth - 200) {
+      return parsed;
+    }
+  } catch {
+    return fallback;
+  }
+  return fallback;
+}
 
 function WorkflowRunListSkeleton() {
   return (
-    <div role="status" className="flex min-h-0 flex-1 flex-col">
-      <span className="sr-only">
-        <T>Loading workflow runs…</T>
-      </span>
-      <div aria-hidden className="p-2 pb-1">
+    <div aria-hidden className="flex min-h-0 flex-1 flex-col">
+      <div className="p-2 pb-1">
         <Skeleton shape="card" className="h-7 w-full" />
       </div>
-      <ul aria-hidden className="space-y-0.5 p-2 pt-1">
+      <ul className="space-y-0.5 p-2 pt-1">
         {SKELETON_RUNS.map((width) => (
           <li key={width} className="flex flex-col gap-0.5 px-2 py-1.5">
             <span className="flex h-4 items-center gap-1.5">
@@ -606,7 +634,7 @@ function WorkflowRunPanel({
       restoreFocusOnUnmount={runRowFocusOrigin}
       keybindings={keybindings}
       getShortcutContext={getWorkflowsShortcutContext}
-      widthStorageKey="t3code:workflow-run-panel-width"
+      widthStorageKey={WORKFLOW_RUN_PANEL_WIDTH_KEY}
       defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
       surfaces={panel.surfaces}
       environmentId={environmentId}

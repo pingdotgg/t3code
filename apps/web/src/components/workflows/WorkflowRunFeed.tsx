@@ -10,7 +10,7 @@ import {
   ThreadId,
   type WorkflowQuestion,
   type WorkflowRun,
-  type WorkflowRunReference,
+  type WorkflowRunSubject,
 } from "@t3tools/contracts";
 import { formatModelSlugName } from "@t3tools/shared/model";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
@@ -238,7 +238,7 @@ export function WorkflowRunFeed({
   readonly shownTab: WorkflowPaneTab | null;
   readonly onSelect: (runId: string | null) => void;
   readonly onOpenThread: (thread: WorkflowThreadTarget) => void;
-  readonly onOpenReference: (reference: WorkflowRunReference, opener: HTMLButtonElement) => void;
+  readonly onOpenReference: (reference: WorkflowRunSubject, opener: HTMLButtonElement) => void;
 }) {
   const { run } = node;
   const gt = useGT();
@@ -296,9 +296,11 @@ export function WorkflowRunFeed({
     : wholeSeconds(nowMs - Date.parse(run.startedAt));
   const steps = detail.data?.steps;
   const references = detail.data?.references ?? [];
+  const headerReferences =
+    detail.data?.references ?? (run.subject === undefined ? [] : [run.subject]);
   // An open transcript is one thread in one environment; `env` is absent for the run's own.
   const openThread = shownTab !== null && "thread" in shownTab ? shownTab : null;
-  const chip = (reference: WorkflowRunReference, small = false) => (
+  const chip = (reference: WorkflowRunSubject, small = false) => (
     <WorkflowReferenceChip
       key={`${reference.kind}:${reference.key}`}
       reference={reference}
@@ -544,9 +546,9 @@ export function WorkflowRunFeed({
               </>
             ) : null}
           </p>
-          {references.length === 0 ? null : (
+          {headerReferences.length === 0 ? null : (
             <ul aria-label={gt`What the run touched`} className="flex flex-wrap gap-1.5 pt-1.5">
-              {references.map((reference) => (
+              {headerReferences.map((reference) => (
                 <li key={`${reference.kind}:${reference.key}`} className="min-w-0">
                   {chip(reference, reference.title !== "" && run.title.includes(reference.title))}
                 </li>

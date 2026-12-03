@@ -308,6 +308,7 @@ describe("WorkflowRunsView", () => {
   });
 
   it("holds the list's place while the runs load, then shows them", async () => {
+    useRightPanelStore.setState({ byThreadKey: {} });
     setup({ runs: [run({ runId: "ship", title: "Release 1.2" })], questions: [] });
     state.livePending = true;
     await using _desktop = await desktop();
@@ -315,6 +316,9 @@ describe("WorkflowRunsView", () => {
     await expect
       .element(screen.getByRole("status").filter({ hasText: "Loading workflow runs…" }))
       .toBeInTheDocument();
+    await vi.waitFor(() => {
+      expect(document.querySelector('[data-slot="workflow-run-placeholder"]')).not.toBeNull();
+    });
     await expect
       .element(screen.getByRole("navigation", { name: "Workflow runs" }))
       .not.toBeInTheDocument();
@@ -329,13 +333,23 @@ describe("WorkflowRunsView", () => {
       .not.toBeInTheDocument();
   });
 
-  it("keeps a waiting question and its focus above the steps while they load", async () => {
+  it("keeps a waiting question and its focus in place while the steps load", async () => {
+    const { steps: _steps, origin: _origin, state: _state, ...subject } = issue101;
     setup(
       {
-        runs: [run({ runId: "ship", title: "Release 1.2", status: "waiting", detail: "approve" })],
+        runs: [
+          run({
+            runId: "ship",
+            title: "Release 1.2",
+            status: "waiting",
+            detail: "approve",
+            subject,
+          }),
+        ],
         questions: [question],
       },
       { ship: [step({ name: "approve", kind: "ask", status: "running", endedAt: null })] },
+      { ship: [issue101] },
     );
     state.detailPending = true;
     await using _desktop = await desktop();
@@ -349,12 +363,14 @@ describe("WorkflowRunsView", () => {
     ).toBeTruthy();
     (hold.element() as HTMLElement).focus();
     const focused = document.activeElement;
+    const top = hold.element().getBoundingClientRect().top;
 
     state.detailPending = false;
     await screen.rerender(page("ship"));
     await expect.element(screen.getByRole("navigation", { name: "Steps so far" })).toBeVisible();
     await expect.element(pending).not.toBeInTheDocument();
     expect(document.activeElement).toBe(focused);
+    expect(hold.element().getBoundingClientRect().top).toBe(top);
   });
 
   it("answers a question whose steps did not load, and says a linked run is not here", async () => {
