@@ -13,6 +13,7 @@ import { KinSalesToolkit } from "../sales/mcp.ts";
 import { KinSocialToolkit } from "../social/mcp.ts";
 import { KinBillToolkit } from "../work/mcp/billTools.ts";
 import { KinDocsToolkit } from "../work/mcp/docTools.ts";
+import { withFixtureClock } from "../fixtureClock.testkit.ts";
 import { KinStatementToolkit } from "../work/mcp/statementTools.ts";
 import { KinWorkToolkit } from "../work/mcp/tools.ts";
 import { KinLeadToolkit } from "./mcp/tools.ts";
@@ -22,14 +23,16 @@ import { decodeHead, memory } from "./LeadPrompt.testkit.ts";
 import { commentIdFor } from "../work/recordComments.ts";
 import { renderSessionChanges } from "./LeadPrompt.ts";
 import { readCursor, sessionChanges } from "./sessionChanges.ts";
-import * as TestClock from "effect/testing/TestClock";
 
-const layer = KinPersistence.layer.pipe(Layer.provideMerge(Sqlite.layerMemory));
 const orgId = KinOrgId.make("tidewater");
 const agentId = KinAgentId.make("finance");
 const chatId = KinChatId.make("owner-chat");
 const wakeupId = KinWakeupId.make("owner-turn");
 const now = Date.UTC(2026, 10, 26, 14, 5);
+const layer = KinPersistence.layer.pipe(
+  Layer.provideMerge(Sqlite.layerMemory),
+  withFixtureClock(now),
+);
 const from = {
   changeSeq: 0,
   at: now - 3_600_000,
@@ -41,7 +44,6 @@ const from = {
 };
 const setup = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  yield* TestClock.setTime(now);
   yield* sql`INSERT INTO kin_orgs (org_id, name, created_at)
     VALUES (${orgId}, 'Tidewater Freight', '2026-11-26')`;
   yield* sql`INSERT INTO kin_people (org_id, person_id, handle, display_name, access, created_at)
