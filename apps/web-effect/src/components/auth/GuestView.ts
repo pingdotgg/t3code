@@ -11,8 +11,10 @@ import {
   type ThreadGuestMessage,
 } from "@t3tools/contracts";
 import { GuestShareId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
@@ -64,12 +66,16 @@ export const GuestModel = Schema.Struct({
   text: Schema.String,
   files: Schema.Array(StagedFile),
   sendError: Schema.NullOr(Schema.String),
+  /** A send is in flight; Enter in the composer sends nothing more until it settles. */
+  sending: Schema.Boolean,
+  /** The clock the expiry reads; null until it first ticks, when the view reads the time. */
+  nowMs: Schema.NullOr(Schema.Number),
   atBottom: Schema.Boolean,
   scrollRequest: Schema.Struct({ rowId: Schema.NullOr(Schema.String), nonce: Schema.Number }),
 });
 export type GuestModel = typeof GuestModel.Type;
 
-const GuestMessage = UiSchema.TaggedEnum({
+export const GuestMessage = UiSchema.TaggedEnum({
   CompletedReadEntry: {
     shareId: Schema.NullOr(GuestShareId),
     credential: Schema.NullOr(Schema.String),
@@ -92,6 +98,7 @@ const GuestMessage = UiSchema.TaggedEnum({
   FailedSend: { message: Schema.String },
   ChangedScrollPosition: { atBottom: Schema.Boolean },
   PressedScrollToBottom: {},
+  TickedClock: { nowMs: Schema.Number },
 });
 type GuestMessage = typeof GuestMessage.Type;
 
@@ -99,7 +106,7 @@ type GuestMessage = typeof GuestMessage.Type;
  * The invite travels in the URL hash so it never reaches a server log. It is read once and
  * removed from history; the share stays in the query, so a reload finds this browser's session.
  */
-class ReadGuestEntry extends Command.Service<ReadGuestEntry>()("guest/ReadGuestEntry", {
+export class ReadGuestEntry extends Command.Service<ReadGuestEntry>()("guest/ReadGuestEntry", {
   args: { entry: Schema.NullOr(GuestEntry) },
   success: GuestMessage,
 }) {
@@ -182,10 +189,13 @@ class LoadEarlierTurns extends Command.Service<LoadEarlierTurns>()("guest/LoadEa
   );
 }
 
-class SendGuestMessage extends Command.Service<SendGuestMessage>()("guest/SendGuestMessage", {
-  args: { shareId: GuestShareId, text: Schema.String, files: Schema.Array(StagedFile) },
-  success: GuestMessage,
-}) {
+export class SendGuestMessage extends Command.Service<SendGuestMessage>()(
+  "guest/SendGuestMessage",
+  {
+    args: { shareId: GuestShareId, text: Schema.String, files: Schema.Array(StagedFile) },
+    success: GuestMessage,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.map(
       OnboardingApi.OnboardingApi,
@@ -251,6 +261,8 @@ export const GuestView = Html.component({
         text: "",
         files: [],
         sendError: null,
+        sending: false,
+        nowMs: null,
         atBottom: true,
         scrollRequest: { rowId: null, nonce: 0 },
       }).run(ReadGuestEntry.make({ entry: $.props.entry ?? null })),
@@ -310,22 +322,25 @@ export const GuestView = Html.component({
       SubmittedMessage: ($) => {
         const text = $.model.text.trim();
         const shareId = $.model.shareId;
-        if (shareId === null || (text === "" && $.model.files.length === 0)) return $.model;
-        return $.evolve({ sendError: null }).run(
+        if (shareId === null || $.model.sending || (text === "" && $.model.files.length === 0))
+          return $.model;
+        return $.evolve({ sendError: null, sending: true }).run(
           SendGuestMessage.make({ shareId, text, files: $.model.files }),
         );
       },
       // Keep anything typed or attached while the request was in flight.
       SucceededSend: ($, { text, sent }) =>
         $.evolve({
+          sending: false,
           text: (current) => (current.trim() === text ? "" : current),
           files: (files) => files.slice(sent),
           scrollRequest: ({ nonce }) => ({ rowId: null, nonce: nonce + 1 }),
         }),
-      FailedSend: ($, { message }) => $.evolve({ sendError: message }),
+      FailedSend: ($, { message }) => $.evolve({ sendError: message, sending: false }),
       ChangedScrollPosition: ($, { atBottom }) => $.evolve({ atBottom }),
       PressedScrollToBottom: ($) =>
         $.evolve({ scrollRequest: ({ nonce }) => ({ rowId: null, nonce: nonce + 1 }) }),
+      TickedClock: ($, { nowMs }) => $.evolve({ nowMs }),
     },
     subscriptions: ({ model }) => [
       model.access === "session" &&
@@ -344,6 +359,21 @@ export const GuestView = Html.component({
                   ),
                 ),
             ),
+          ),
+        ),
+      // apps/web's ExpiryLabel: the time left moves each minute, and turns at the deadline.
+      model.stream.view !== null &&
+        Subscription.make("guest-clock", model.stream.view.expiresAt, (expiresAt) =>
+          Stream.merge(
+            Stream.fromSchedule(Schedule.spaced("1 minute")),
+            Stream.fromEffect(
+              Effect.flatMap(Clock.currentTimeMillis, (now) =>
+                Effect.sleep(Math.max(0, Date.parse(expiresAt) - now)),
+              ),
+            ),
+          ).pipe(
+            Stream.mapEffect(() => Clock.currentTimeMillis),
+            Stream.map((nowMs) => GuestMessage.TickedClock({ nowMs })),
           ),
         ),
     ],
@@ -425,8 +455,8 @@ export const GuestView = Html.component({
         stream.projection.visibleTurnItems,
         stream.awaitingRowIds,
       );
-      const sending = h.isRunning(SendGuestMessage);
-      const nowMs = Date.now();
+      const sending = model.sending;
+      const nowMs = model.nowMs ?? Date.now();
 
       const Bubble = (
         key: string,

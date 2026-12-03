@@ -586,7 +586,8 @@ const make = Effect.gen(function* () {
         ),
       ),
     );
-    // A refused session is a status the server sends; anything else is the network.
+    // A refused session is a status the server sends; anything else is the network. As an
+    // EventSource, a response that ends cleanly reconnects too, until a refusal or "ended".
     return connect.pipe(
       Stream.catch((error) =>
         error instanceof HttpClientError.HttpClientError && error.response !== undefined
@@ -594,6 +595,11 @@ const make = Effect.gen(function* () {
           : Stream.fail(error),
       ),
       Stream.retry(Schedule.spaced("3 seconds")),
+      Stream.repeat(Schedule.spaced("3 seconds")),
+      Stream.takeUntil(
+        (frame) =>
+          frame._tag === "rejected" || (frame._tag === "event" && frame.event.type === "ended"),
+      ),
       Stream.catch(() => Stream.succeed<GuestFrame>({ _tag: "rejected" })),
     );
   };
