@@ -50,6 +50,7 @@ import {
   getSessionMessages,
   getSubagentMessages,
   type HookCallback,
+  type HookCallbackMatcher,
   type McpServerStatus as ClaudeMcpServerStatus,
   query,
   resolveSettings as resolveClaudeSettings,
@@ -88,6 +89,8 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as ProviderProcesses from "../../process/providerProcesses.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
+import { makeThreadFactsCompactDelivery } from "../../threadFacts/claudeCompactDelivery.ts";
+import { THREAD_FACTS_APP_CONTEXT_KEY } from "../../threadFacts/threadFacts.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { applyClaudePromptEffortPrefix } from "@t3tools/shared/model";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
@@ -2641,6 +2644,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly sessionStart?: HookCallbackMatcher;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -2817,13 +2821,14 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || input.onStop !== undefined
+    ...(deviceInstructions || input.onStop !== undefined || input.sessionStart !== undefined
       ? {
           hooks: {
             ...(deviceInstructions
               ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] }
               : {}),
             ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
+            ...(input.sessionStart === undefined ? {} : { SessionStart: [input.sessionStart] }),
           },
         }
       : {}),
@@ -5954,6 +5959,7 @@ interface ActiveClaudeSubagent {
 
 interface ClaudeLiveQueryContext {
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
+  readonly compactDelivery: ReturnType<typeof makeThreadFactsCompactDelivery>;
   readonly nativeThreadId: string;
   readonly settingsCwd: string | null;
   readonly launchArgSettings: ClaudeSdkSettings | undefined;
@@ -6821,6 +6827,13 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
         // Digests of MCP app notes already in each native session's history, by key. Cleared when it
         // compacts; persisted in native metadata so a restarted server does not resend them.
         const deliveredAppContext = new Map<string, ReadonlyMap<string, string>>();
+        const mutableDeliveredAppContext = (nativeThreadId: string): Map<string, string> => {
+          const delivered = deliveredAppContext.get(nativeThreadId);
+          if (delivered instanceof Map) return delivered;
+          const current = new Map(delivered);
+          deliveredAppContext.set(nativeThreadId, current);
+          return current;
+        };
         const latestPlanByKind = yield* Ref.make(new Map<string, OrchestrationV2PlanArtifact>());
         // Claude 5 task tools edit one list per native session, across turns.
         const taskListsByNativeThread = yield* Ref.make(
@@ -10503,7 +10516,20 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             yield* cutOffStreamedText(input.context);
           }
           if (input.status === "completed" && input.context.appContextOffered !== undefined) {
+            // A steer can carry updated MCP notes without the thread facts already in history.
+            const threadFactsDigest = deliveredAppContext
+              .get(input.context.nativeThreadId)
+              ?.get(THREAD_FACTS_APP_CONTEXT_KEY);
             deliveredAppContext.set(input.context.nativeThreadId, input.context.appContextOffered);
+            if (
+              threadFactsDigest !== undefined &&
+              !input.context.appContextOffered.has(THREAD_FACTS_APP_CONTEXT_KEY)
+            ) {
+              mutableDeliveredAppContext(input.context.nativeThreadId).set(
+                THREAD_FACTS_APP_CONTEXT_KEY,
+                threadFactsDigest,
+              );
+            }
           }
           // A live Claude still runs a steer queued at a completed result, and Stop drops them unread
           // with a notice below. A steer whose process exited stays pending: nothing can read it now,
@@ -12448,6 +12474,9 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             }
             deliveredAppContext.set(context.nativeThreadId, new Map());
             context.appContextOffered = undefined;
+            liveQuery.compactDelivery.onCompactBoundary(
+              mutableDeliveredAppContext(context.nativeThreadId),
+            );
             if (context.streamUsage !== null) context.streamUsage.usage = null;
             const postTokens = message.compact_metadata.post_tokens;
             const afterTokenCount =
@@ -14618,6 +14647,22 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               : claudeSdkLaunchArgSettings(launchArgSettings),
             mcpOverrides.sdkSettings,
           );
+          const compactDelivery = makeThreadFactsCompactDelivery();
+          const sessionStart: HookCallbackMatcher = {
+            matcher: "compact",
+            hooks: [
+              (...args) => {
+                const { hooks } = compactDelivery.sessionStartHook(
+                  mutableDeliveredAppContext(nativeThreadId),
+                  (text) =>
+                    claudeAppContextDigests([{ key: THREAD_FACTS_APP_CONTEXT_KEY, text }]).get(
+                      THREAD_FACTS_APP_CONTEXT_KEY,
+                    )!,
+                );
+                return hooks[0]!(...args);
+              },
+            ],
+          };
           const queryOptions = makeClaudeQueryOptions({
             agentFeedback: turnInput.agentFeedback ?? "off",
             modelSelection: turnInput.modelSelection,
@@ -14669,6 +14714,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            sessionStart,
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),
@@ -14731,6 +14777,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           const closed = yield* Deferred.make<void, never>();
           const context: ClaudeLiveQueryContext = {
             queryPolicy,
+            compactDelivery,
             nativeThreadId,
             settingsCwd: turnInput.runtimePolicy.cwd,
             launchArgSettings,
@@ -15066,6 +15113,7 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
                       Effect.provideService(Path.Path, path),
                     );
             const querySession = yield* openQuery(turnInput, nativeThreadId, queryPolicy);
+            querySession.compactDelivery.onTurnStart(turnInput.appContext);
             yield* applySessionTitle(querySession.query, nativeThreadId, turnInput.appThread.title);
             const autoCompactWindow = yield* resolveAutoCompactWindow(
               querySession.settingsCwd,
