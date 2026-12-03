@@ -1,9 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- isolated CLI worker; no server runtime is loaded here.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeStreamConsumers from "node:stream/consumers";
 import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
-import { SaxesParser } from "saxes";
+import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
 
@@ -54,6 +55,7 @@ const PPTX_DRAWING_PROPERTIES = new Map([
   ["cxnSp", "nvCxnSpPr"],
 ]);
 const MARKUP_COMPATIBILITY_NS = "http://schemas.openxmlformats.org/markup-compatibility/2006";
+const EPUB_TEXT_MEDIA_TYPES = new Set(["application/xhtml+xml", "image/svg+xml"]);
 const MATHML_NS = "http://www.w3.org/1998/Math/MathML";
 const SVG_NS = "http://www.w3.org/2000/svg";
 const ODF_DRAW_NS = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
@@ -73,9 +75,9 @@ type TextPart =
   | { columnGap: number }
   | { imageDescription: string }
   | { fallback: string }
-  | { notebookOutput: Iterable<string> };
+  | { notebookCell: string; source: Iterable<string>; outputs: Iterable<string> };
 
-const NOTEBOOK_OUTPUT_HEADING = "\nOutput:\n";
+const NOTEBOOK_OUTPUT_HEADING = "Output:\n";
 const NOTEBOOK_OUTPUT_TEXT = /[^\s\0]/u;
 
 const TRUNCATED = "\n\n[Extracted text truncated at document extraction limits.]";
@@ -117,6 +119,8 @@ interface XmlNode {
   name: string;
   attrs: Record<string, string>;
   children: Array<XmlNode | string>;
+  /** Set on the root of a partial part that passed the node limit; the rest was not read. */
+  truncated?: boolean;
   imageDescription?: string;
   pptxHidden?: boolean;
   docxHidden?: boolean;
@@ -318,12 +322,28 @@ function hasImportantDisplayNone(style: string): boolean {
 
 type WordStyleRunHidden = (id: string | undefined, ancestors: readonly XmlNode[]) => boolean;
 
+const PARTIAL_DROPPED = new Set([
+  "p",
+  "h",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "si",
+  "row",
+  "tr",
+  "table-row",
+]);
+
 function xml(
   source: string,
   extension: string,
   wordStyles?: WordStyleRunHidden | "definitions",
   odfTextStyles?: OdfTextStyles,
   odfHiddenLayers?: Set<string>,
+  partial = false,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const xlsx = extension === ".xlsx";
@@ -332,10 +352,14 @@ function xml(
   const wordMergeTables = new WeakSet<XmlNode>();
   let rootTagName: string | undefined;
   let nodes = 0;
+  const openTags: SaxesTagPlain[] = [];
+  const nodeLimit = new Truncation("XML node limit");
   const parser = new SaxesParser();
   if (extension === ".epub") Object.assign(parser.ENTITIES, characterEntities);
   parser.on("opentag", (tag) => {
-    if (++nodes > 200_000 || stack.length > 128) throw new Truncation("XML structure limit");
+    if (stack.length > 128) throw new Truncation("XML structure limit");
+    if (++nodes > 200_000) throw nodeLimit;
+    openTags.push(tag);
     rootTagName ??= tag.name;
     const name = tag.name.split(":").at(-1)!;
     const node: XmlNode = {
@@ -468,9 +492,14 @@ function xml(
     )
       node.markupCompatibility = true;
   });
-  parser.on("closetag", (tag) => {
+  const closeTag = (tag: SaxesTagPlain) => {
+    openTags.pop();
     const node = stack.pop()!;
     const parent = stack.at(-1)!;
+    // SpreadsheetML cell values are simple text, even when CDATA splits the parser callbacks.
+    if (xlsx && node.name === "v" && node.children.length > 1) {
+      node.children = [node.children.filter((child) => typeof child === "string").join("")];
+    }
     const columnAlternateContent = parent.xlsxColumnAlternateContent;
     if (
       columnAlternateContent &&
@@ -598,6 +627,7 @@ function xml(
     if (odf && (node.name === "p" || node.name === "h")) collapseOdfWhitespace(node);
     // Keep compatibility fallbacks suppressed when a hidden drawing is omitted from a branch.
     if (node.docxHidden) parent.docxHiddenContent = true;
+    const epubRoot = extension === ".epub" ? (stack[1] ?? node).name : undefined;
     // Hidden spans may contain a nested style that explicitly makes its text visible.
     if (
       node.pptxHidden ||
@@ -611,11 +641,11 @@ function xml(
       (extension === ".epub" &&
         node.name === "metadata" &&
         namespaceOf(tag.name, [...stack, node]) === SVG_NS) ||
-      (extension === ".epub" &&
-        (stack[1] ?? node).name === "html" &&
-        ((Object.hasOwn(tag.attributes, "hidden") &&
-          !/^until-found$/i.test(String(tag.attributes.hidden))) ||
-          hasImportantDisplayNone(tag.attributes.style ?? ""))) ||
+      (epubRoot === "html" &&
+        Object.hasOwn(tag.attributes, "hidden") &&
+        !/^until-found$/i.test(String(tag.attributes.hidden))) ||
+      ((epubRoot === "html" || epubRoot === "svg") &&
+        hasImportantDisplayNone(tag.attributes.style ?? "")) ||
       (extension === ".docx" && node.name === "del") ||
       wordRunHidden ||
       (odf && node.name === "annotation" && parent.name !== "semantics") ||
@@ -742,16 +772,34 @@ function xml(
           !(child.name === "Choice" && child.markupCompatibility),
       );
     }
-  });
+  };
   const text = (value: string) => {
     const node = stack.at(-1)!;
     if (node.odfSpanHidden) return;
+    // WordprocessingML text lives in <w:t>; whitespace between other elements is only indentation.
+    if (extension === ".docx" && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
     if (value.trim() !== "") node.hasText = true;
   };
+  parser.on("closetag", closeTag);
   parser.on("text", text);
   parser.on("cdata", text);
-  parser.write(source).close();
+  try {
+    parser.write(source).close();
+  } catch (error) {
+    if (error !== nodeLimit || !partial) throw error;
+    // Keep the text read before the limit. An open paragraph, table row or shared string is
+    // dropped, not closed: it is incomplete, and a later child (such as an ODF hidden-paragraph
+    // field) could still have hidden it.
+    const cut = stack.findIndex((node) => PARTIAL_DROPPED.has(node.name));
+    if (cut > 0) {
+      stack[cut - 1]!.children.pop();
+      stack.length = cut;
+      openTags.length = cut - 1;
+    }
+    while (openTags.length) closeTag(openTags.at(-1)!);
+    root.truncated = true;
+  }
   return root;
 }
 
@@ -1003,6 +1051,16 @@ function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
   };
 }
 
+function hasXhtmlHeadingText(node: XmlNode): boolean {
+  const visible = /[^\s\p{Cc}\p{Default_Ignorable_Code_Point}]/u;
+  return text(node).some((part) => {
+    if (typeof part === "string") return visible.test(part);
+    return (
+      typeof part === "object" && "imageDescription" in part && visible.test(part.imageDescription)
+    );
+  });
+}
+
 function* paragraphs(node: XmlNode): Generator<TextPart, void> {
   if (HIDDEN.has(node.name)) return;
   if (node.imageDescription !== undefined) {
@@ -1021,15 +1079,17 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
     } else if (["p", "h"].includes(child.name) || /^h[1-6]$/.test(child.name)) {
       yield THEMATIC_BREAK;
       const style = all(child, "pStyle", ["pPrChange", "txbxContent"]).next().value;
+      const xhtmlHeading = /^h[1-6]$/.test(child.name);
       const level =
         child.name === "h"
           ? Number(child.attrs["outline-level"]) || 1
-          : /^h[1-6]$/.test(child.name)
+          : xhtmlHeading
             ? Number(child.name[1])
             : (child.wordOutlineHeadingLevel ??
               style?.wordOutlineHeadingLevel ??
               (Number(style?.attrs.val?.match(/^Heading([1-6])$/i)?.[1]) || 0));
-      if (level) yield `${"#".repeat(Math.min(6, level))} `;
+      if (level && (!xhtmlHeading || hasXhtmlHeadingText(child)))
+        yield `${"#".repeat(Math.min(6, level))} `;
       yield* text(child);
       yield "\n";
     } else if (
@@ -1289,82 +1349,41 @@ function* table(node: XmlNode): Generator<TextPart, void> {
   }
 }
 
-async function archive(path: string): Promise<Map<string, string>> {
-  const zip = await new Promise<Yauzl.ZipFile>((resolve, reject) =>
-    Yauzl.open(
-      path,
-      { lazyEntries: true, validateEntrySizes: true, strictFileNames: true },
-      (error, result) => (error || !result ? reject(error) : resolve(result)),
-    ),
-  );
+async function readArchiveParts(zip: Yauzl.ZipFile, extension: string) {
+  if (zip.entryCount > 2048) throw new Truncation("Archive limit");
   const files = new Map<string, string>();
+  const otherEntries = new Map<string, Yauzl.Entry>();
   let expanded = 0;
-  let count = 0;
-  try {
-    await new Promise<void>((resolve, reject) => {
-      zip.on("error", reject);
-      zip.on("end", resolve);
-      zip.on("entry", (entry: Yauzl.Entry) => {
-        if (++count > 2048 || zip.entryCount > 2048) {
-          reject(new Truncation("Archive limit"));
-          return;
-        }
-        if (entry.generalPurposeBitFlag & 1) {
-          reject(new Error("Encrypted archive"));
-          return;
-        }
-        if (!/\.(xml|rels|xhtml|html|htm|opf|svg)$/i.test(entry.fileName)) {
-          zip.readEntry();
-          return;
-        }
-        if (
-          entry.uncompressedSize > MAX_EXPANDED ||
-          entry.uncompressedSize > Math.max(1024, entry.compressedSize * 200)
-        ) {
-          reject(new Truncation("Archive limit"));
-          return;
-        }
-        expanded += entry.uncompressedSize;
-        if (expanded > MAX_EXPANDED) {
-          reject(new Truncation("Expanded byte limit"));
-          return;
-        }
-        zip.openReadStream(entry, (error, stream) => {
-          if (error || !stream) {
-            reject(error);
-            return;
-          }
-          const buffers: Buffer[] = [];
-          let size = 0;
-          stream.on("error", reject);
-          stream.on("data", (chunk: Buffer) => {
-            size += chunk.length;
-            if (size > entry.uncompressedSize || size > MAX_EXPANDED) {
-              stream.destroy(new Truncation("Entry byte limit"));
-              return;
-            }
-            buffers.push(chunk);
-          });
-          stream.on("end", () => {
-            const data = Buffer.concat(buffers);
-            // XML's BOM and initial '<' bytes distinguish both UTF-16 byte orders.
-            const encoding =
-              (data[0] === 0xff && data[1] === 0xfe) || (data[0] === 0x3c && data[1] === 0)
-                ? "utf-16le"
-                : (data[0] === 0xfe && data[1] === 0xff) || (data[0] === 0 && data[1] === 0x3c)
-                  ? "utf-16be"
-                  : "utf-8";
-            files.set(entry.fileName, new TextDecoder(encoding).decode(data));
-            zip.readEntry();
-          });
-        });
-      });
-      zip.readEntry();
-    });
-  } finally {
-    zip.close();
+  const load = async (entry: Yauzl.Entry) => {
+    if (entry.uncompressedSize > Math.max(1024, entry.compressedSize * 200))
+      throw new Truncation("Archive limit");
+    expanded += entry.uncompressedSize;
+    if (expanded > MAX_EXPANDED) throw new Truncation("Expanded byte limit");
+    const data = await NodeStreamConsumers.buffer(await zip.openReadStreamPromise(entry));
+    // XML's BOM and initial '<' bytes distinguish both UTF-16 byte orders.
+    const encoding =
+      (data[0] === 0xff && data[1] === 0xfe) || (data[0] === 0x3c && data[1] === 0)
+        ? "utf-16le"
+        : (data[0] === 0xfe && data[1] === 0xff) || (data[0] === 0 && data[1] === 0x3c)
+          ? "utf-16be"
+          : "utf-8";
+    files.set(entry.fileName, new TextDecoder(encoding).decode(data));
+  };
+  for await (const entry of zip.eachEntry()) {
+    if (entry.generalPurposeBitFlag & 1) throw new Error("Encrypted archive");
+    if (/\.(xml|rels|xhtml|xht|html|htm|opf|svg)$/i.test(entry.fileName)) await load(entry);
+    else if (extension === ".epub") otherEntries.set(entry.fileName, entry);
   }
-  return files;
+  return {
+    files,
+    async loadEpubTextPart(name: string) {
+      const entry = otherEntries.get(name);
+      if (entry) {
+        await load(entry);
+        otherEntries.delete(name);
+      }
+    },
+  };
 }
 
 const NOTEBOOK_CELL_TYPES = ["code", "markdown", "raw"];
@@ -1388,16 +1407,25 @@ function* notebook(source: string): Generator<TextPart, void> {
       : NodeUtil.stripVTControlCharacters(text);
   }
   function* cellOutputParts(outputs: readonly unknown[]): Generator<string, void> {
+    let needsLineBreak = false;
+    function* line(text: string, keepEmpty = false) {
+      if (keepEmpty || /[^\0]/u.test(text)) {
+        if (needsLineBreak) yield "\n";
+        needsLineBreak = !/\n\0*$/u.test(text);
+      }
+      yield text;
+    }
     for (const group of notebookOutputGroups(outputs, (value) => [...lines(value)].join(""))) {
       if (group.kind === "stream") {
-        yield outputText(group.text, true);
-        yield "\n";
+        yield* line(outputText(group.text, true));
         continue;
       }
       const output = group.output;
       if (!output || typeof output !== "object") continue;
       if ("text" in output)
-        yield outputText(output.text, "output_type" in output && output.output_type === "stream");
+        yield* line(
+          outputText(output.text, "output_type" in output && output.output_type === "stream"),
+        );
       else if (
         "data" in output &&
         output.data &&
@@ -1407,24 +1435,24 @@ function* notebook(source: string): Generator<TextPart, void> {
         const plain = outputText(
           "text/plain" in output.data ? output.data["text/plain"] : undefined,
         );
-        yield "text/markdown" in output.data && !NOTEBOOK_OUTPUT_TEXT.test(plain)
-          ? outputText(output.data["text/markdown"])
-          : plain;
+        yield* line(
+          "text/markdown" in output.data && !NOTEBOOK_OUTPUT_TEXT.test(plain)
+            ? outputText(output.data["text/markdown"])
+            : plain,
+        );
       } else if ("output_type" in output && output.output_type === "error") {
         const name = outputText("ename" in output ? output.ename : undefined);
         const value = outputText("evalue" in output ? output.evalue : undefined);
-        if (NOTEBOOK_OUTPUT_TEXT.test(name + value)) {
-          yield name;
-          if ("evalue" in output) yield ": " + value;
-        } else yield name + value;
-        yield "\n";
+        yield* line(
+          "evalue" in output && NOTEBOOK_OUTPUT_TEXT.test(name + value)
+            ? `${name}: ${value}`
+            : name + value,
+        );
         if ("traceback" in output)
-          for (const line of lines(output.traceback)) {
-            yield NodeUtil.stripVTControlCharacters(line);
-            yield "\n";
+          for (const frame of lines(output.traceback)) {
+            yield* line(NodeUtil.stripVTControlCharacters(frame), true);
           }
       }
-      yield "\n";
     }
   }
   for (const [index, cell] of book.cells.entries()) {
@@ -1432,12 +1460,11 @@ function* notebook(source: string): Generator<TextPart, void> {
     if (!cell || typeof cell !== "object") continue;
     const cellType = "cell_type" in cell ? cell.cell_type : undefined;
     const kind = NOTEBOOK_CELL_TYPES.find((type) => type === cellType) ?? "markdown";
-    yield `## Cell ${index + 1} (${kind})\n`;
-    if ("source" in cell) yield* lines(cell.source);
-    if ("outputs" in cell && Array.isArray(cell.outputs)) {
-      yield { notebookOutput: cellOutputParts(cell.outputs) };
-    }
-    yield "\n\n";
+    yield {
+      notebookCell: `## Cell ${index + 1} (${kind})`,
+      source: lines(cell.source),
+      outputs: cellOutputParts(Array.isArray(cell.outputs) ? cell.outputs : []),
+    };
   }
 }
 
@@ -1763,10 +1790,21 @@ function* rtfParts(
 
 async function* document(path: string, extension: string): AsyncGenerator<TextPart, void> {
   if ((await NodeFSP.stat(path)).size > MAX_INPUT) throw new Truncation("Input byte limit");
-  if (extension === ".ipynb") yield* notebook(await NodeFSP.readFile(path, "utf8"));
-  else if (extension === ".rtf") yield* rtf((await NodeFSP.readFile(path)).toString("latin1"));
-  else {
-    const files = await archive(path);
+  if (extension === ".ipynb") {
+    yield* notebook(await NodeFSP.readFile(path, "utf8"));
+    return;
+  }
+  if (extension === ".rtf") {
+    yield* rtf((await NodeFSP.readFile(path)).toString("latin1"));
+    return;
+  }
+  const zip = await Yauzl.openPromise(path, {
+    autoClose: false,
+    validateEntrySizes: true,
+    strictFileNames: true,
+  });
+  try {
+    const { files, loadEpubTextPart } = await readArchiveParts(zip, extension);
     // OPC part names compare case-insensitively for ASCII letters; exact names win.
     const foldAscii = (name: string) => name.replaceAll(/[A-Z]/gu, (char) => char.toLowerCase());
     const folded = new Map<string, string>();
@@ -1782,16 +1820,28 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       wordStyles?: WordStyleRunHidden | "definitions",
       odfTextStyles?: OdfTextStyles,
       odfHiddenLayers?: Set<string>,
+      partial?: boolean,
     ): XmlNode => {
       try {
         const data = files.get(part(name));
         if (!data) throw new Error("Missing document part");
-        return xml(data, extension, wordStyles, odfTextStyles, odfHiddenLayers);
+        return xml(data, extension, wordStyles, odfTextStyles, odfHiddenLayers, partial);
       } catch (error) {
         if (error instanceof Truncation) throw error;
         skip(name);
         return { name: "root", attrs: {}, children: [] };
       }
+    };
+    // Text parts past the node limit keep what was read before it, and the text ends after them.
+    // Parts that decide structure or visibility (relationships, styles) still fail whole.
+    const readText = (
+      name: string,
+      wordStyles?: WordStyleRunHidden,
+      odfTextStyles?: OdfTextStyles,
+      odfHiddenLayers?: Set<string>,
+    ) => read(name, wordStyles, odfTextStyles, odfHiddenLayers, true);
+    const endIfCut = (tree: XmlNode) => {
+      if (tree.truncated) throw new Truncation("XML node limit");
     };
     const partRels = (name: string) =>
       NodePath.posix.join(
@@ -1830,7 +1880,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         .slice(1);
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
       const styleRunHidden = styles && wordStyleVisibility(styles);
-      const doc = read(main, styleRunHidden);
+      const doc = readText(main, styleRunHidden);
       // Footnotes and endnotes live in their own parts; put each inline where it is referenced.
       for (const kind of ["footnote", "endnote"]) {
         const noteTarget = relationTarget(`${kind}s`);
@@ -1878,6 +1928,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           }
       }
       yield* paragraphs(doc);
+      endIfCut(doc);
     } else if ([".odt", ".ods", ".odp"].includes(extension)) {
       const odfFamily = (): OdfStyleFamily => ({ common: new Map(), automatic: new Map() });
       const odfTextStyles: OdfTextStyles | undefined =
@@ -1904,7 +1955,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfHiddenLayers.clear();
         }
       }
-      const content = read("content.xml", undefined, odfTextStyles, odfHiddenLayers);
+      const content = readText("content.xml", undefined, odfTextStyles, odfHiddenLayers);
       if (extension === ".odt")
         yield* paragraphs(
           children(children(content)[0]).find((child) => child.name === "body") ?? content,
@@ -1930,6 +1981,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           }
         }
       }
+      endIfCut(content);
     } else if (extension === ".xlsx") {
       const workbookPath = mainPart("xl/workbook.xml");
       const workbookDir = NodePath.posix.dirname(workbookPath);
@@ -1961,7 +2013,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         ? children(cellFormats).map((node) => normalizeNumberFormatId(node.attrs.numFmtId))
         : [];
       const sharedPath = workbookPartPath("sharedStrings");
-      const strings = has(sharedPath) ? [...all(read(sharedPath), "si")] : [];
+      const sharedStrings = has(sharedPath) ? readText(sharedPath) : undefined;
+      const strings = sharedStrings ? [...all(sharedStrings, "si")] : [];
       const populatedStrings = strings.map(hasXstringText);
       for (const sheet of all(workbook, "sheet")) {
         const sheetName = sheet.attrs.name && decodeXstring(sheet.attrs.name);
@@ -1971,7 +2024,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           skip(`sheet relationship ${sheetName}`);
           continue;
         }
-        const worksheet = read(resolveWorkbookPart(target));
+        const worksheet = readText(resolveWorkbookPart(target));
         const columnLimit = 512;
         const columnStyles: Array<string | undefined> = [];
         for (const group of worksheetColumnChildren(childNamed(worksheet, "worksheet"), "cols")) {
@@ -1989,6 +2042,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           const value = all(cell, "v").next().value;
           if (cell.attrs.t === "s") {
             const raw = value?.children.find((child) => typeof child === "string")?.trim();
+            // A string past the node limit of the shared string table was never read.
+            if (raw && sharedStrings?.truncated && Number(raw) >= strings.length)
+              throw new Truncation("XML node limit");
             return !!raw && !!populatedStrings[Number(raw)];
           }
           if (cell.attrs.t === "inlineStr") return hasXstringText(cell);
@@ -2048,6 +2104,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           yield "\n";
           if (columnsTruncated) throw new Truncation("Column limit");
         }
+        endIfCut(worksheet);
       }
     } else if (extension === ".pptx") {
       const presentationPath = mainPart("ppt/presentation.xml");
@@ -2065,7 +2122,9 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           continue;
         }
         const name = NodePath.posix.resolve(`/${presentationDir}`, target).slice(1);
-        yield* paragraphs(read(name));
+        const slidePart = readText(name);
+        yield* paragraphs(slidePart);
+        endIfCut(slidePart);
         const slideRels = partRels(name);
         if (!has(slideRels)) continue;
         for (const rel of all(read(slideRels), "Relationship")) {
@@ -2103,12 +2162,26 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       } catch {}
       const packageXml = read(rootfile);
       const items = new Map(
-        [...all(packageXml, "item")].map((item) => [item.attrs.id, item.attrs.href]),
+        [...all(packageXml, "item")].map((item) => [item.attrs.id, item.attrs]),
       );
       let index = 0;
       for (const item of all(packageXml, "itemref")) {
         yield `\n\n## Chapter ${++index}\n`;
-        const href = items.get(item.attrs.idref);
+        let source = items.get(item.attrs.idref);
+        const seen = new Set<string>();
+        let isTextDocument = false;
+        while (source) {
+          const mime = source["media-type"]?.trim().toLowerCase();
+          isTextDocument = EPUB_TEXT_MEDIA_TYPES.has(mime ?? "");
+          if (!source.fallback || (source.href && (!mime || isTextDocument))) break;
+          if (seen.has(source.fallback)) {
+            source = undefined;
+            break;
+          }
+          seen.add(source.fallback);
+          source = items.get(source.fallback);
+        }
+        const href = source?.href;
         if (!href) {
           skip(`chapter ${index}`);
           continue;
@@ -2123,10 +2196,15 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         const name = NodePath.posix.normalize(
           NodePath.posix.join(NodePath.posix.dirname(rootfile), decoded),
         );
-        yield* paragraphs(read(name));
+        if (isTextDocument) await loadEpubTextPart(name);
+        const chapter = readText(name);
+        yield* paragraphs(chapter);
+        endIfCut(chapter);
       }
     } else throw new Error("Unsupported document");
     yield* notes;
+  } finally {
+    zip.close();
   }
 }
 
@@ -2168,6 +2246,18 @@ export async function extractDocumentText(path: string, extension: string): Prom
     const value = raw.slice(0, remaining).replaceAll("\0", "");
     remaining -= Math.min(raw.length, remaining);
     return value;
+  };
+  let notebookTail = "\n\n";
+  const notebookPadding = (gap: "\n" | "\n\n") =>
+    gap.slice(/\n\r?\n$/u.test(notebookTail) ? 2 : notebookTail.endsWith("\n") ? 1 : 0);
+  const appendNotebook = (value: string) => {
+    if (!value) return;
+    result += value;
+    notebookTail = (notebookTail + value.slice(-3)).slice(-3);
+  };
+  const writeNotebook = (raw: string) => {
+    appendNotebook(takeRaw(raw));
+    if (remaining === 0) throw new Truncation("Output budget");
   };
   try {
     // Charge raw text before normalization so repeated whitespace also exhausts the budget.
@@ -2218,29 +2308,35 @@ export async function extractDocumentText(path: string, extension: string): Prom
       } else if ("imageDescription" in part) {
         raw = part.imageDescription;
         isImageDescription = true;
-      } else if ("notebookOutput" in part) {
+      } else if ("notebookCell" in part) {
+        writeNotebook(notebookPadding("\n\n") + part.notebookCell);
+        let firstSource = true;
+        for (const source of part.source) {
+          if (!source) continue;
+          if (firstSource && /[^\0]/u.test(source)) {
+            writeNotebook("\n");
+            firstSource = false;
+          }
+          writeNotebook(source);
+        }
+        const heading = notebookPadding("\n") + NOTEBOOK_OUTPUT_HEADING;
         // Charge leading whitespace as it arrives, but render it only with readable output.
         let pending: string | undefined = "";
-        for (const output of part.notebookOutput) {
-          if (pending !== undefined) {
-            if (NOTEBOOK_OUTPUT_TEXT.test(output.slice(0, remaining))) {
-              const roomAfterHeading = Math.max(0, remaining - NOTEBOOK_OUTPUT_HEADING.length);
-              const fittingOutput =
-                output.length < roomAfterHeading
-                  ? output
-                  : output.slice(0, roomAfterHeading).replace(TRAILING_HIGH_SURROGATE, "");
-              if (!NOTEBOOK_OUTPUT_TEXT.test(fittingOutput)) throw new Truncation("Output budget");
-              result += takeRaw(NOTEBOOK_OUTPUT_HEADING) + pending;
-              pending = undefined;
-              midLine = false;
-            }
+        for (const output of part.outputs) {
+          if (pending !== undefined && NOTEBOOK_OUTPUT_TEXT.test(output.slice(0, remaining))) {
+            const roomAfterHeading = Math.max(0, remaining - heading.length);
+            const fittingOutput =
+              output.length < roomAfterHeading
+                ? output
+                : output.slice(0, roomAfterHeading).replace(TRAILING_HIGH_SURROGATE, "");
+            if (!NOTEBOOK_OUTPUT_TEXT.test(fittingOutput)) throw new Truncation("Output budget");
+            writeNotebook(heading);
+            appendNotebook(pending);
+            pending = undefined;
           }
           const value = takeRaw(output);
           if (pending !== undefined) pending += value;
-          else {
-            result += value;
-            midLine = endsMidLine(value) ?? midLine;
-          }
+          else appendNotebook(value);
           if (remaining === 0) throw new Truncation("Output budget");
         }
         continue;
@@ -2329,7 +2425,10 @@ export async function extractDocumentText(path: string, extension: string): Prom
     truncated = true;
   }
   if (rtfNote !== undefined) result += rtfNote;
-  result = result.replaceAll(/\n(?:[ \t]*\n){2,}/g, "\n\n").trimEnd();
+  // Notebook blank lines can be part of a string literal or saved output.
+  if (extension !== ".ipynb") result = result.replaceAll(/\n(?:[ \t]*\n){2,}/g, "\n\n").trimEnd();
   if (!result && !truncated) throw new Error("No text extracted");
-  return truncated ? result.replace(TRAILING_HIGH_SURROGATE, "").trimEnd() + TRUNCATED : result;
+  if (!truncated) return result;
+  const prefix = result.replace(TRAILING_HIGH_SURROGATE, "");
+  return (extension === ".ipynb" ? prefix : prefix.trimEnd()) + TRUNCATED;
 }

@@ -2,6 +2,7 @@ import {
   type MilestoneEvent,
   MilestoneId,
   type WorkflowCounts,
+  WorkflowReferenceKind,
   WorkflowRun,
   type WorkflowRunReference,
   WorkflowRunStatus,
@@ -386,10 +387,12 @@ export class WorkflowStore extends Context.Service<
     readonly requests: Effect.Effect<ReadonlyArray<WaitRow>>;
     /** Open waits the engine ends by looking at something. */
     readonly watches: Effect.Effect<ReadonlyArray<WaitRow>>;
-    /** The thread of the run's latest agent step, if it has had one. */
-    readonly latestThread: (
-      runId: string,
-    ) => Effect.Effect<{ readonly threadId: string; readonly environmentId: string | null } | null>;
+    /** The thread of each run's latest agent step, for the runs that have had one. */
+    readonly latestThreads: (
+      runIds: ReadonlyArray<string>,
+    ) => Effect.Effect<
+      ReadonlyMap<string, { readonly threadId: string; readonly environmentId: string | null }>
+    >;
     readonly counts: Effect.Effect<WorkflowCounts>;
     /** Keep what a step produced for a person to read. A large value is kept as its start. */
     readonly stepResult: (
@@ -430,6 +433,10 @@ export class WorkflowStore extends Context.Service<
     readonly run: (runId: string) => Effect.Effect<RunRow | undefined>;
     /** The run a workflow was started as under `key`, of whichever version. */
     readonly runByKey: (workflow: string, key: string) => Effect.Effect<RunRow | undefined>;
+    /** Whether a run was started under `key`, including a skipped one the sweep has deleted. */
+    readonly runSeen: (workflow: string, key: string) => Effect.Effect<boolean>;
+    /** Whether the run started under `key` was a skipped one the sweep has deleted. */
+    readonly runPruned: (workflow: string, key: string) => Effect.Effect<boolean>;
     readonly runs: (
       status: WorkflowRunStatus | undefined,
     ) => Effect.Effect<ReadonlyArray<RunSummaryRow>>;
@@ -442,7 +449,7 @@ export class WorkflowStore extends Context.Service<
       readonly kind?: string | undefined;
       /** Runs tagged with this. */
       readonly tag?: string | undefined;
-      /** Runs about this: the subject's kind and key, or text that is its web address or key. */
+      /** Runs about this or that touched it as an issue or pull request: its kind and key, or text that is its web address or key. */
       readonly subject?: { readonly kind: string; readonly key: string } | string | undefined;
       /** Only skipped runs no other run invoked (true), or only the rest (false). */
       readonly skippedTopLevel?: boolean | undefined;
@@ -511,6 +518,18 @@ export const make = Effect.gen(function* () {
   const write = <A, E>(runId: string, effect: Effect.Effect<A, E>) =>
     effect.pipe(Effect.orDie, Effect.andThen(PubSub.publish(changes, runId)), Effect.asVoid);
   const waitColumns = sql`run_id, name, token, schema_json, request_json, watch_json, deadline, opened_at, woke_json`;
+  // A run is also about each issue and pull request it touched, such as one it opened.
+  const touchedKinds = [WorkflowReferenceKind.issue, WorkflowReferenceKind.pullRequest];
+  const subjectMatch = (subject: { readonly kind: string; readonly key: string } | string) =>
+    typeof subject === "string"
+      ? sql`(subject_url = ${subject} OR subject_key = ${subject} OR run_id IN (
+          SELECT run_id FROM workflow_run_references
+          WHERE ${sql.in("kind", touchedKinds)} AND (url = ${subject} OR key = ${subject})
+        ))`
+      : sql`((subject_kind = ${subject.kind} AND subject_key = ${subject.key}) OR run_id IN (
+          SELECT run_id FROM workflow_run_references
+          WHERE ${sql.in("kind", touchedKinds)} AND kind = ${subject.kind} AND key = ${subject.key}
+        ))`;
   const summaryColumns = sql`run_id, workflow, idempotency_key, version, engine_tag, title, status, detail, result_json, parent_run_id, parent_wait, pauses, held, tags_json, subject_json, started_at, updated_at, ended_at`;
 
   /**
@@ -1171,6 +1190,12 @@ export const make = Effect.gen(function* () {
           if (ids.length === 0) continue;
           yield* sql.withTransaction(
             Effect.gen(function* () {
+              yield* sql`
+                INSERT INTO workflow_opened_run_receipts (workflow, idempotency_key)
+                SELECT workflow, idempotency_key FROM workflow_runs
+                WHERE ${sql.in("run_id", ids)}
+                ON CONFLICT DO NOTHING
+              `;
               yield* sql`DELETE FROM workflow_steps WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_marks WHERE ${sql.in("run_id", ids)}`;
               yield* sql`DELETE FROM workflow_run_references WHERE ${sql.in("run_id", ids)}`;
@@ -1367,16 +1392,27 @@ export const make = Effect.gen(function* () {
         WHERE deadline IS NOT NULL AND deadline <= ${at} AND signalled_at IS NULL
       `.pipe(Effect.orDie),
     ),
-    latestThread: Effect.fn("WorkflowStore.latestThread")(function* (runId) {
-      const rows = yield* sql<{ thread_id: string; environment_id: string | null }>`
-        SELECT thread_id, environment_id FROM workflow_steps
-        WHERE run_id = ${runId} AND thread_id IS NOT NULL
-        ORDER BY started_at DESC, rowid DESC LIMIT 1
+    latestThreads: Effect.fn("WorkflowStore.latestThreads")(function* (runIds) {
+      if (runIds.length === 0) return new Map();
+      const rows = yield* sql<{
+        run_id: string;
+        thread_id: string;
+        environment_id: string | null;
+      }>`
+        SELECT wanted.value AS run_id, step.thread_id, step.environment_id
+        FROM json_each(${jsonText([...new Set(runIds)])}) AS wanted
+        JOIN workflow_steps AS step ON step.rowid = (
+          SELECT rowid FROM workflow_steps
+          WHERE run_id = wanted.value AND thread_id IS NOT NULL
+          ORDER BY started_at DESC, rowid DESC LIMIT 1
+        )
       `.pipe(Effect.orDie);
-      const row = rows[0];
-      return row === undefined
-        ? null
-        : { threadId: row.thread_id, environmentId: row.environment_id };
+      return new Map(
+        rows.map((row) => [
+          row.run_id,
+          { threadId: row.thread_id, environmentId: row.environment_id },
+        ]),
+      );
     }),
     counts: sql<{ questions: number; paused: number; active: number; total: number }>`
       SELECT
@@ -1483,6 +1519,23 @@ export const make = Effect.gen(function* () {
       );
       return rows[0];
     }),
+    runSeen: Effect.fn("WorkflowStore.runSeen")(function* (workflow, key) {
+      const rows = yield* sql`
+        SELECT 1 FROM workflow_runs WHERE workflow = ${workflow} AND idempotency_key = ${key}
+        UNION ALL
+        SELECT 1 FROM workflow_opened_run_receipts
+        WHERE workflow = ${workflow} AND idempotency_key = ${key}
+        LIMIT 1
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
+    runPruned: Effect.fn("WorkflowStore.runPruned")(function* (workflow, key) {
+      const rows = yield* sql`
+        SELECT 1 FROM workflow_opened_run_receipts
+        WHERE workflow = ${workflow} AND idempotency_key = ${key}
+      `.pipe(Effect.orDie);
+      return rows.length > 0;
+    }),
     runByKey: Effect.fn("WorkflowStore.runByKey")(function* (workflow, key) {
       const rows = yield* sql<RunRow>`
         SELECT * FROM workflow_runs WHERE workflow = ${workflow} AND idempotency_key = ${key}
@@ -1510,11 +1563,7 @@ export const make = Effect.gen(function* () {
           : [
               sql`EXISTS (SELECT 1 FROM json_each(r.tags_json) WHERE json_each.value = ${filter.tag})`,
             ]),
-        ...(filter.subject === undefined
-          ? []
-          : typeof filter.subject === "string"
-            ? [sql`(subject_url = ${filter.subject} OR subject_key = ${filter.subject})`]
-            : [sql`subject_kind = ${filter.subject.kind} AND subject_key = ${filter.subject.key}`]),
+        ...(filter.subject === undefined ? [] : [subjectMatch(filter.subject)]),
         ...(filter.kind === undefined
           ? []
           : [
@@ -1525,8 +1574,17 @@ export const make = Effect.gen(function* () {
               )`,
             ]),
       ]);
+      // SQLite picks workflow_runs_status_started, which reads every run of the status to get at
+      // its tags; this index holds the tags itself, so only tagged runs are read.
+      const index =
+        filter.status !== undefined &&
+        filter.tag !== undefined &&
+        filter.workflow === undefined &&
+        filter.subject === undefined
+          ? sql`INDEXED BY workflow_runs_status_tags`
+          : sql``;
       return yield* sql<RunSummaryRow>`
-        SELECT ${summaryColumns} FROM workflow_runs r
+        SELECT ${summaryColumns} FROM workflow_runs r ${index}
         WHERE ${where}
         ORDER BY started_at DESC, rowid DESC LIMIT 500
       `.pipe(Effect.orDie);
