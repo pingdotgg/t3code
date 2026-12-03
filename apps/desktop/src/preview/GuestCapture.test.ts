@@ -71,6 +71,58 @@ describe("captureGuestPage", () => {
     await result;
   });
 
+  it.each([
+    { settlement: "resolve", failure: "timeout" },
+    { settlement: "reject", failure: "timeout" },
+    { settlement: "resolve", failure: "paint" },
+    { settlement: "reject", failure: "paint" },
+  ] as const)(
+    "blocks native work after $failure until the warmup can $settlement",
+    async ({ settlement, failure }) => {
+      vi.useFakeTimers();
+      using _timers = { [Symbol.dispose]: () => vi.useRealTimers() };
+      const stalled = Promise.withResolvers<Electron.NativeImage>();
+      let captures = 0;
+      const image = {
+        toPNG: () => Buffer.from("fresh pixels"),
+      } as Electron.NativeImage;
+      const page = {
+        capturePage: () => {
+          captures += 1;
+          return captures === 1 ? stalled.promise : Promise.resolve(image);
+        },
+      } as unknown as Electron.WebContents;
+      const debuggee = {
+        sendCommand: async (method: string) =>
+          method === "Runtime.evaluate" && failure === "paint"
+            ? { result: { value: false } }
+            : unavailableDebugger.sendCommand(method),
+      } as unknown as Electron.Debugger;
+      const first = expect(captureGuestPage(page, debuggee, {})).rejects.toThrow(
+        failure === "timeout" ? "paint boundary timed out" : "paint boundary was not confirmed",
+      );
+      if (failure === "timeout") await vi.advanceTimersByTimeAsync(2500);
+      await first;
+
+      await expect(captureGuestPage(page, unavailableDebugger, {})).rejects.toThrow(
+        "native capture is still in progress",
+      );
+      await expect(captureGuestPage(page, unavailableDebugger, { format: "webp" })).rejects.toThrow(
+        "native capture is still in progress",
+      );
+      expect(captures).toBe(1);
+      // A stalled guest must not block another guest.
+      await expect(captureGuestPage(nativePage(), unavailableDebugger, {})).resolves.toBeDefined();
+
+      if (settlement === "resolve") stalled.resolve(image);
+      else stalled.reject(new Error("Renderer exited"));
+      await stalled.promise.catch(() => undefined);
+      await expect(captureGuestPage(page, unavailableDebugger, {})).resolves.toEqual({
+        data: Buffer.from("fresh pixels").toString("base64"),
+      });
+    },
+  );
+
   it("preserves CDP capture options that native viewport capture cannot represent", async () => {
     const params = { format: "png", clip: { x: 10, y: 20, width: 30, height: 40, scale: 2 } };
     const debuggee = {
