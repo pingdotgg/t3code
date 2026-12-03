@@ -1034,6 +1034,35 @@ impl Drop for RestoreFile {
         }
     }
 }
+fn build_linux_resource_monitor() -> Result<PathBuf> {
+    let crate_dir = root().join("native/resource-monitor");
+    let target_dir = crate_dir.join("target");
+    let target = "x86_64-unknown-linux-musl";
+    let host_lib = PathBuf::from(output("rustc", &["--print", "target-libdir"])?);
+    let linker = host_lib
+        .parent()
+        .ok_or("Missing Rust host tools")?
+        .join("bin/rust-lld");
+    let status = Command::new("cargo")
+        .args([
+            "build",
+            "--locked",
+            "--release",
+            "--target",
+            target,
+            "--manifest-path",
+        ])
+        .arg(crate_dir.join("Cargo.toml"))
+        .arg("--target-dir")
+        .arg(&target_dir)
+        .env("CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER", linker)
+        .status()?;
+    if !status.success() {
+        return Err(format!("Linux resource monitor build failed: {status}").into());
+    }
+    Ok(target_dir.join(target).join("release/t3-resource-monitor"))
+}
+
 fn build_fleet(ver: &str, upstream: &str) -> Result<PathBuf> {
     runtime(ver)?;
     let connect = connect_build_environment()?;
@@ -1070,6 +1099,7 @@ fn build_fleet(ver: &str, upstream: &str) -> Result<PathBuf> {
     }
     let builds = home()?.join(".t3/builds").join(ver);
     fs::create_dir(&builds)?;
+    let linux_monitor = build_linux_resource_monitor()?;
     let base_version = upstream.strip_prefix('v').unwrap_or(upstream);
     let names = [
         format!("t3-{base_version}-darwin-arm64.tar.gz"),
@@ -1176,6 +1206,14 @@ fn build_fleet(ver: &str, upstream: &str) -> Result<PathBuf> {
         run("tar", &["-xf", s(&builds.join(name)), "-C", s(&unpack)])?;
         let content = unpack.join(format!("t3-{base_version}-{platform}"));
         fs::copy(builds.join(format!("t3-{platform}")), content.join("t3"))?;
+        let monitor = if *platform == "darwin-arm64" {
+            app.join("Contents/Resources/resource-monitor/t3-resource-monitor")
+        } else {
+            linux_monitor.clone()
+        };
+        let monitor_dir = content.join("resource-monitor").join(platform);
+        fs::create_dir_all(&monitor_dir)?;
+        fs::copy(monitor, monitor_dir.join("t3-resource-monitor"))?;
         let client = content.join("client");
         if client.is_symlink() || !client.starts_with(&builds) {
             return Err("Unsafe client replacement path".into());

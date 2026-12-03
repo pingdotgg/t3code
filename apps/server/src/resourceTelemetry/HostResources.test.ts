@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { afterEach, assert, describe, expect, it } from "@effect/vitest";
+import { RESOURCE_MONITOR_PROTOCOL_VERSION } from "@t3tools/contracts";
 import type * as NodeOS from "node:os";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -91,6 +92,7 @@ const unlimitedCgroup = {
 const linuxHost = (
   files: Record<string, ReadonlyArray<string>>,
   reads = new Map<string, number>(),
+  readHostResources?: NativeTelemetryClient.NativeTelemetryClient["Service"]["readHostResources"],
 ) => {
   return HostResources.layer.pipe(
     Layer.provide(
@@ -114,7 +116,7 @@ const linuxHost = (
           },
         }),
         Layer.succeed(HostProcess.Platform, "linux"),
-        NativeTelemetryClient.layerTest(),
+        NativeTelemetryClient.layerTest(readHostResources ? { readHostResources } : {}),
         layerConfig,
         Layer.succeed(
           ChildProcessSpawner.ChildProcessSpawner,
@@ -171,6 +173,46 @@ describe("HostResources.layer", () => {
         ),
       ),
     );
+  });
+
+  it.effect("prefers native Linux memory and PSI, including the server cgroup cap", () => {
+    const reads = new Map<string, number>();
+    const nativeReading = {
+      version: RESOURCE_MONITOR_PROTOCOL_VERSION,
+      type: "memoryPressure" as const,
+      requestId: "test",
+      level: null,
+      linux: {
+        cpuSomeAvg60: 0.3,
+        memoryFullAvg60: 0.7,
+        memorySomeAvg10: 0.1,
+        memoryFullAvg10: 0.4,
+        ioFullAvg60: 0,
+        agentsMemoryFullAvg10: null,
+        memoryAvailableBytes: 2 * GiB,
+        memoryTotalBytes: 4 * GiB,
+        cgroupMemoryAvailableBytes: 500 * MiB,
+        cgroupMemoryTotalBytes: GiB,
+      },
+    };
+    return Effect.gen(function* () {
+      setup();
+      const hostResources = yield* HostResources.HostResources;
+      const request = yield* Effect.forkChild(hostResources.observe);
+      yield* TestClock.adjust("200 millis");
+      const observation = yield* Fiber.join(request);
+      expect(observation.resources.availableMemoryBytes).toBe(500 * MiB);
+      expect(observation.resources.totalMemoryBytes).toBe(GiB);
+      expect(observation.linux).toMatchObject({
+        cpuSomeAvg60: 0.3,
+        memoryFullAvg60: 0.7,
+        memoryAvailableBytes: 2 * GiB,
+        memoryTotalBytes: 4 * GiB,
+      });
+      for (const path of ["/proc/meminfo", "/proc/pressure/cpu", `${cgroup}/memory.max`]) {
+        expect(reads.has(path)).toBe(false);
+      }
+    }).pipe(Effect.provide(linuxHost(unlimitedCgroup, reads, () => Effect.succeed(nativeReading))));
   });
 
   it.effect("reports the CPU quota and usage of the server's cgroup", () =>
@@ -339,14 +381,6 @@ const levels = (overrides: Partial<HostResources.PressureLevels>) => ({
 });
 
 describe("pressure levels", () => {
-  it("reads PSI averages", () => {
-    const text =
-      "some avg10=12.50 avg60=3.10 avg300=0.80 total=1\nfull avg10=4.00 avg60=1.00 avg300=0.10 total=1\n";
-    expect(HostResources.psiAverage(text, "some", "avg10")).toBe(12.5);
-    expect(HostResources.psiAverage(text, "full", "avg60")).toBe(1);
-    expect(HostResources.psiAverage("", "full", "avg10")).toBeNull();
-  });
-
   it("keeps small agents listed while rounding large ones coarsely", () => {
     expect(HostResources.roundCoarsely(27_648_000)).toBe(28 * MiB);
     expect(HostResources.roundCoarsely(3_200 * MiB + 1)).toBe(3_328 * MiB);
@@ -740,17 +774,32 @@ const answersOnce = (level: number) => {
   });
 };
 
-const layerDarwin = (memoryPressureLevel: Effect.Effect<number | null>) =>
+const layerDarwin = (
+  memoryPressureLevel: Effect.Effect<number | null>,
+  availableMemoryBytes?: number,
+) =>
   HostResources.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        NativeTelemetryClient.layerTest({ memoryPressureLevel }),
+        NativeTelemetryClient.layerTest({
+          readHostResources: () =>
+            memoryPressureLevel.pipe(
+              Effect.map((level) => ({
+                type: "memoryPressure" as const,
+                version: RESOURCE_MONITOR_PROTOCOL_VERSION,
+                requestId: "test",
+                level,
+                ...(availableMemoryBytes === undefined ? {} : { availableMemoryBytes }),
+              })),
+            ),
+        }),
         Layer.succeed(HostProcess.Platform, "darwin"),
         FileSystem.layerNoop({}),
         layerConfig,
         Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, {
           ...ChildProcessSpawner.make(() => Effect.die("unexpected process")),
           string: (command) => {
+            expect(availableMemoryBytes).toBeUndefined();
             expect(command).toMatchObject({ command: "/usr/bin/vm_stat" });
             return Effect.succeed("");
           },
@@ -787,13 +836,15 @@ describe("HostResources pressure on macOS", () => {
       expect((yield* Fiber.join(start)).cpu).toBe("none");
       const reads = host.reads;
       expect((yield* hostResources.readPressure).cpu).toBe("none");
-      expect((yield* hostResources.read).cpuUtilization).toBeCloseTo(0.15);
+      const resources = yield* hostResources.read;
+      expect(resources.cpuUtilization).toBeCloseTo(0.15);
+      expect(resources.availableMemoryBytes).toBe(2 * GiB);
       expect(host.reads).toBe(reads);
       host.busy = 0.98;
       yield* TestClock.adjust("31 seconds");
       const next = yield* Effect.forkChild(hostResources.readPressure);
       yield* TestClock.adjust("200 millis");
       expect((yield* Fiber.join(next)).cpu).toBe("severe");
-    }).pipe(Effect.provide(layerDarwin(Effect.succeed(1)))),
+    }).pipe(Effect.provide(layerDarwin(Effect.succeed(1), 2 * GiB))),
   );
 });

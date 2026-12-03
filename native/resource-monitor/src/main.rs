@@ -1,3 +1,5 @@
+mod host_resources;
+
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, BufRead, BufWriter, Write};
@@ -86,6 +88,11 @@ enum Command {
     MemoryPressure {
         version: u32,
         request_id: String,
+        #[serde(default)]
+        sample_host: bool,
+        #[cfg(target_os = "linux")]
+        #[serde(default)]
+        agent_slice: Option<String>,
     },
     Shutdown {
         version: u32,
@@ -135,6 +142,12 @@ struct MemoryPressureEvent<'a> {
     request_id: &'a str,
     /// macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical.
     level: Option<u32>,
+    #[cfg(target_os = "linux")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    linux: Option<host_resources::LinuxHostResources>,
+    #[cfg(target_os = "macos")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    available_memory_bytes: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -1325,14 +1338,36 @@ fn main() -> io::Result<()> {
                             )?;
                         }
                     }
-                    Command::MemoryPressure { request_id, .. } => {
+                    Command::MemoryPressure {
+                        request_id,
+                        sample_host,
+                        #[cfg(target_os = "linux")]
+                        agent_slice,
+                        ..
+                    } => {
+                        let level = memory_pressure_level();
+                        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                        let _ = sample_host;
                         write_event(
                             &mut writer,
                             &MemoryPressureEvent {
                                 version: PROTOCOL_VERSION,
                                 event_type: "memoryPressure",
                                 request_id: &request_id,
-                                level: memory_pressure_level(),
+                                level,
+                                #[cfg(target_os = "linux")]
+                                linux: sample_host.then(|| {
+                                    host_resources::LinuxHostResources::read(
+                                        config.as_ref().map(|settings| settings.root_pid),
+                                        agent_slice.as_deref(),
+                                    )
+                                }),
+                                #[cfg(target_os = "macos")]
+                                available_memory_bytes: if sample_host && level.unwrap_or(0) < 4 {
+                                    host_resources::available_memory_bytes()
+                                } else {
+                                    None
+                                },
                             },
                         )?;
                     }

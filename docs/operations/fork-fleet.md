@@ -13,6 +13,10 @@ Delete `~/.t3/ui/<desktop-version>/client` and reload to return to the bundled U
 M5 runs the signed desktop app. M3, K, S and R run managed server services.
 The desktop's SSH runner needs the same private CLI version on each environment.
 
+Install the `x86_64-unknown-linux-musl` Rust target on M5 with
+`rustup target add x86_64-unknown-linux-musl`. Fleet builds package the resource
+monitor from the fork source for both macOS and Linux.
+
 From a clean, committed M5 checkout with dependencies installed:
 
 ```sh

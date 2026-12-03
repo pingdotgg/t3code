@@ -156,11 +156,7 @@ function darwinAvailableMemory(output: string): number | null {
 }
 
 /** A PSI file's `some` or `full` average over 10 or 60 s, in percent. */
-export function psiAverage(
-  text: string,
-  kind: "some" | "full",
-  window: "avg10" | "avg60",
-): number | null {
+function psiAverage(text: string, kind: "some" | "full", window: "avg10" | "avg60"): number | null {
   const value = new RegExp(`^${kind} .*\\b${window}=(\\d+(?:\\.\\d+)?)`, "m").exec(text)?.[1];
   return value === undefined ? null : Number(value);
 }
@@ -365,6 +361,17 @@ const make = Effect.fn("makeHostResources")(function* () {
   const linuxKernel = yield* Cache.make({
     capacity: 1,
     lookup: Effect.fn("HostResources.readLinuxKernel")(function* (_key: "host") {
+      const agents = yield* agentScope.controlGroups;
+      const native = yield* nativeTelemetry
+        .readHostResources(agents?.slice)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (native?.linux !== undefined) {
+        return {
+          ...native.linux,
+          sampledAt: yield* Clock.currentTimeMillis,
+          native: true as const,
+        };
+      }
       const [meminfo, cpu, memory, io] = yield* Effect.all(
         [
           readFile("/proc/meminfo"),
@@ -377,6 +384,7 @@ const make = Effect.fn("makeHostResources")(function* () {
       const available = cgroupNumber(meminfo, /^MemAvailable:\s+(\d+)\s+kB$/m);
       const total = cgroupNumber(meminfo, /^MemTotal:\s+(\d+)\s+kB$/m);
       return {
+        native: false as const,
         sampledAt: yield* Clock.currentTimeMillis,
         cpuSomeAvg60: psiAverage(cpu, "some", "avg60"),
         memoryFullAvg60: psiAverage(memory, "full", "avg60"),
@@ -525,12 +533,16 @@ const make = Effect.fn("makeHostResources")(function* () {
     // The running sidecar can still report pressure when a new process would stall.
     const kernel = platform === "linux" ? yield* readLinuxKernel : null;
     const root = kernel === null ? null : yield* readDiskSpace("/");
-    const darwinMemoryLevel =
+    const darwin =
       platform === "darwin"
-        ? yield* nativeTelemetry.memoryPressureLevel.pipe(Effect.orElseSucceed(() => null))
+        ? yield* nativeTelemetry.readHostResources().pipe(Effect.orElseSucceed(() => null))
         : null;
+    const darwinMemoryLevel = darwin?.level ?? null;
     if (kernel !== null) {
       availableMemoryBytes = kernel.memoryAvailableBytes ?? availableMemoryBytes;
+    } else if (darwin?.availableMemoryBytes !== undefined) {
+      darwinAvailableMemoryBytes = darwin.availableMemoryBytes;
+      availableMemoryBytes = darwinAvailableMemoryBytes;
     } else if (platform === "darwin" && (darwinMemoryLevel ?? 0) < 4) {
       const output = yield* spawner
         .string(ChildProcess.make("/usr/bin/vm_stat", [], { stdin: "ignore", stderr: "ignore" }))
@@ -541,23 +553,27 @@ const make = Effect.fn("makeHostResources")(function* () {
       darwinAvailableMemoryBytes = darwinAvailableMemory(output);
       availableMemoryBytes = darwinAvailableMemoryBytes ?? availableMemoryBytes;
     }
-    const memoryMax = cgroup
-      ? cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m)
-      : null;
-    const memoryCurrent =
-      memoryMax === null
-        ? null
-        : cgroupNumber(yield* readFile(`${cgroup}/memory.current`), /^(\d+)$/m);
-    // Without usage, a capped total would read as a near-empty cgroup; keep host values instead.
-    if (memoryMax !== null && memoryCurrent !== null) {
-      totalMemoryBytes = Math.min(totalMemoryBytes, memoryMax);
-      // inactive_file is page cache the kernel reclaims before hitting memory.max.
-      const stat = yield* readFile(`${cgroup}/memory.stat`);
-      const reclaimable = cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0;
-      availableMemoryBytes = Math.min(
-        availableMemoryBytes,
-        memoryMax - (memoryCurrent - reclaimable),
-      );
+    if (kernel?.native) {
+      if (kernel.cgroupMemoryTotalBytes !== null && kernel.cgroupMemoryAvailableBytes !== null) {
+        totalMemoryBytes = Math.min(totalMemoryBytes, kernel.cgroupMemoryTotalBytes);
+        availableMemoryBytes = Math.min(availableMemoryBytes, kernel.cgroupMemoryAvailableBytes);
+      }
+    } else if (cgroup !== null) {
+      const memoryMax = cgroupNumber(yield* readFile(`${cgroup}/memory.max`), /^(\d+)$/m);
+      const memoryCurrent =
+        memoryMax === null
+          ? null
+          : cgroupNumber(yield* readFile(`${cgroup}/memory.current`), /^(\d+)$/m);
+      // Without usage, a capped total would read as a near-empty cgroup; keep host values instead.
+      if (memoryMax !== null && memoryCurrent !== null) {
+        totalMemoryBytes = Math.min(totalMemoryBytes, memoryMax);
+        const stat = yield* readFile(`${cgroup}/memory.stat`);
+        const reclaimable = cgroupNumber(stat, /^inactive_file (\d+)$/m) ?? 0;
+        availableMemoryBytes = Math.min(
+          availableMemoryBytes,
+          memoryMax - (memoryCurrent - reclaimable),
+        );
+      }
     }
     const disk = yield* diskSpace;
     return {
@@ -608,8 +624,15 @@ const make = Effect.fn("makeHostResources")(function* () {
     const linux = platform === "linux";
     const agents = linux ? yield* agentScope.controlGroups : undefined;
     const kernel = linux ? yield* readLinuxKernel : null;
-    const agentsPsi =
-      agents === undefined ? "" : yield* readFile(`/sys/fs/cgroup${agents.slice}/memory.pressure`);
+    const agentsMemoryFull = kernel?.native
+      ? kernel.agentsMemoryFullAvg10
+      : agents === undefined
+        ? null
+        : psiAverage(
+            yield* readFile(`/sys/fs/cgroup${agents.slice}/memory.pressure`),
+            "full",
+            "avg10",
+          );
     const memoryAvailable = kernel?.memoryAvailableBytes;
     const memoryTotal = kernel?.memoryTotalBytes;
     const darwinMemoryLevel = observation?.darwinMemoryLevel ?? null;
@@ -663,7 +686,7 @@ const make = Effect.fn("makeHostResources")(function* () {
     const sample: PressureSample = {
       memorySome: kernel?.memorySomeAvg10 ?? null,
       memoryFull: kernel?.memoryFullAvg10 ?? null,
-      agentsMemoryFull: psiAverage(agentsPsi, "full", "avg10"),
+      agentsMemoryFull,
       memoryAvailableShare:
         agents === undefined || memoryAvailable == null || memoryTotal == null || memoryTotal === 0
           ? null

@@ -251,6 +251,8 @@ export const ResourceMonitorMemoryPressureCommand = Schema.Struct({
   version: Schema.Literal(RESOURCE_MONITOR_PROTOCOL_VERSION),
   type: Schema.Literal("memoryPressure"),
   requestId: TrimmedNonEmptyString,
+  sampleHost: Schema.optionalKey(Schema.Boolean),
+  agentSlice: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ResourceMonitorMemoryPressureCommand = typeof ResourceMonitorMemoryPressureCommand.Type;
 
@@ -331,6 +333,21 @@ export const ResourceMonitorMemoryPressureEvent = Schema.Struct({
   requestId: TrimmedNonEmptyString,
   /** macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning, 4 critical. */
   level: Schema.NullOr(PositiveInt),
+  availableMemoryBytes: Schema.optionalKey(NonNegativeInt),
+  linux: Schema.optionalKey(
+    Schema.Struct({
+      cpuSomeAvg60: Schema.NullOr(Schema.Number),
+      memoryFullAvg60: Schema.NullOr(Schema.Number),
+      memorySomeAvg10: Schema.NullOr(Schema.Number),
+      memoryFullAvg10: Schema.NullOr(Schema.Number),
+      ioFullAvg60: Schema.NullOr(Schema.Number),
+      agentsMemoryFullAvg10: Schema.NullOr(Schema.Number),
+      memoryAvailableBytes: Schema.NullOr(NonNegativeInt),
+      memoryTotalBytes: Schema.NullOr(NonNegativeInt),
+      cgroupMemoryAvailableBytes: Schema.NullOr(NonNegativeInt),
+      cgroupMemoryTotalBytes: Schema.NullOr(NonNegativeInt),
+    }),
+  ),
 });
 export type ResourceMonitorMemoryPressureEvent = typeof ResourceMonitorMemoryPressureEvent.Type;
 
