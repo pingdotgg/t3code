@@ -206,9 +206,13 @@ function TimelineListFooter({
   return (
     <div>
       <div ref={contentRef}>{children}</div>
-      {status}
-      <div aria-hidden style={{ height: composerInset }} />
-      <div aria-hidden className="h-3 sm:h-4" />
+      <div className="relative min-h-4 overflow-clip">
+        {status === null ? null : (
+          <div className="pointer-events-none absolute inset-x-0 top-0">{status}</div>
+        )}
+        <div aria-hidden style={{ height: composerInset }} />
+        <div aria-hidden className="h-3 sm:h-4" />
+      </div>
     </div>
   );
 }
@@ -274,7 +278,7 @@ interface MessagesTimelineProps {
   /** Which request is waiting, so a second one of the same kind is announced too. */
   awaitingRequestId?: string | null;
   footer?: ReactNode;
-  /** A transient line drawn in the gap after everything else, taking no height. */
+  /** A transient line in the timeline's existing end padding. */
   footerStatus?: ReactNode;
 
   listRef: React.RefObject<LegendListRef | null>;
@@ -756,8 +760,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !isWorking &&
     parentThreadLink === null &&
     historyControls === undefined &&
-    footer === null &&
-    footerStatus === null;
+    footer === null;
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !showsEmptyState, listIdentityKey),
   );
@@ -1399,24 +1402,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   if (showsEmptyState) {
-    if (hideEmptyPlaceholder) {
-      return (
-        <>
-          {activityAnnouncer}
-          <div className="h-full min-h-0" data-timeline-loading="true" />
-        </>
-      );
-    }
     return (
       <>
         {activityAnnouncer}
         <div
-          className="flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
-          style={{ paddingBottom: emptyPlaceholderInset }}
+          className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
+          style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
         >
-          <p className="text-sm text-muted-foreground">
-            <T>Send a message to start the conversation.</T>
-          </p>
+          {footerStatus === null ? null : (
+            <div className="chat-composer-lane pointer-events-none absolute inset-x-0 top-0">
+              {listHeaderLeadingContent}
+              {footerStatus}
+            </div>
+          )}
+          {hideEmptyPlaceholder ? null : (
+            <p className="text-sm text-muted-foreground">
+              <T>Send a message to start the conversation.</T>
+            </p>
+          )}
         </div>
       </>
     );

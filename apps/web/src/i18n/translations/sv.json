@@ -12155,6 +12155,7 @@
   "15c077af28a80771": "Endast cellvärden. Diagram, bilder och formatering visas inte. Förhandsvisningen är begränsad till 250 000 rader, 1 024 kolumner och begränsad celltext.",
   "05222a2449fdb67e": "Endast cellvärden. Diagram, bilder och formatering visas inte.",
   "9fd5e1a67eef8abb": "Text och bilder. Layout och inbäddade objekt kan skilja sig från originalet.",
+  "a50be788ea7f39dd": "Det här bladet har värden utanför kolumnerna i förhandsvisningen.",
   "4e847c438e6e8535": "Det här bladet är tomt.",
   "1b663256ff527feb": "Kunde inte rendera det här Office-dokumentet.",
   "5cf1904d8d2547e8": "Kunde inte läsa in Office-visaren.",
