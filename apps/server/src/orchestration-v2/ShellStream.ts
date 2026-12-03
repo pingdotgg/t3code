@@ -742,10 +742,14 @@ export function shellStreamItemFromEnrichmentRefresh(input: {
 export function shellStreamItemsFromInitialSnapshot(input: {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
+  readonly projectIdentities?: string;
 }): ReadonlyArray<Extract<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" }>> {
+  const identities =
+    input.projectIdentities === undefined ? {} : { projectIdentities: input.projectIdentities };
   const authoritative = {
     kind: "snapshot" as const,
     snapshot: input.snapshot,
+    ...identities,
   };
   if (input.resolvedRepositoryIdentityRoots.length === 0) {
     return [authoritative];
@@ -763,6 +767,7 @@ export function shellStreamItemsFromInitialSnapshot(input: {
         archivedThreads: [],
       },
       resolvedRepositoryIdentityRoots: [...new Set(input.resolvedRepositoryIdentityRoots)],
+      ...identities,
     },
   ];
 }
@@ -770,6 +775,7 @@ export function shellStreamItemsFromInitialSnapshot(input: {
 export function shellStreamItemsFromResumeSnapshot(input: {
   readonly snapshot: OrchestrationV2ShellSnapshot;
   readonly resolvedRepositoryIdentityRoots: ReadonlyArray<string>;
+  readonly projectIdentities?: string;
 }): ReadonlyArray<Extract<OrchestrationV2ShellStreamItem, { readonly kind: "snapshot" }>> {
   return shellStreamItemsFromInitialSnapshot(input).filter(
     (item) => item.resolvedRepositoryIdentityRoots !== undefined,

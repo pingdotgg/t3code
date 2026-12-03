@@ -61,7 +61,10 @@ import {
   isWorkspaceListPath,
   nativeInspectorColumnWidth,
 } from "../../lib/layout";
-import type { ThreadListFilters } from "../../persistence/mobile-preferences";
+import {
+  readInitialPreferencesSync,
+  type ThreadListFilters,
+} from "../../persistence/mobile-preferences";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useProjects } from "../../state/entities";
 import { environmentThreadShells } from "../../state/threads";
@@ -247,13 +250,25 @@ export function AdaptiveWorkspaceLayout(props: {
   readonly workspaceRouteName: string | undefined;
 }) {
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
+  const [bootPreferences] = useState(() => readInitialPreferencesSync());
   if (!AsyncResult.isSuccess(preferencesResult)) {
-    return AsyncResult.isFailure(preferencesResult) ? (
+    if (AsyncResult.isFailure(preferencesResult)) {
+      return (
+        <AdaptiveWorkspaceLayoutContent
+          {...props}
+          projectGroupingMode={DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode}
+        />
+      );
+    }
+    if (bootPreferences === null) return null;
+    const bootGroupingSettings = resolveMobileProjectGroupingSettings(bootPreferences);
+    return (
       <AdaptiveWorkspaceLayoutContent
         {...props}
-        projectGroupingMode={DEFAULT_MOBILE_PROJECT_GROUPING_SETTINGS.sidebarProjectGroupingMode}
+        projectGroupingMode={bootGroupingSettings.sidebarProjectGroupingMode}
+        savedThreadListFilters={bootPreferences.threadListFilters}
       />
-    ) : null;
+    );
   }
   const groupingSettings = resolveMobileProjectGroupingSettings(preferencesResult.value);
   return (

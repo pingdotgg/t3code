@@ -2,6 +2,7 @@ import type { getClerkInstance } from "@clerk/expo";
 import {
   createCloudAccountService,
   ManagedRelay,
+  managedRelaySessionAtom,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
 import {
@@ -26,12 +27,18 @@ import {
 import { removeCloudEnvironments } from "./cloud-drafts";
 import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
+import {
+  cancelRestoredRelaySessionHandoff,
+  forgetRelayAccount,
+  rememberRelayAccount,
+} from "./relaySessionRestore";
 
 type ClerkInstance = ReturnType<typeof getClerkInstance>;
 
 export function deactivateCloudRelayAccount(): void {
   setAgentAwarenessRelayTokenProvider(null);
   setManagedRelaySession(appAtomRegistry, null);
+  forgetRelayAccount();
 }
 
 export function activateCloudRelayAccount(
@@ -39,10 +46,12 @@ export function activateCloudRelayAccount(
   tokenProvider: () => Promise<string | null>,
 ): void {
   setAgentAwarenessRelayTokenProvider(tokenProvider, accountId);
+  // The same account keeps the session restored at launch, so its connects stay authorized.
   setManagedRelaySession(appAtomRegistry, {
     accountId,
     readClerkToken: tokenProvider,
   });
+  rememberRelayAccount(accountId, tokenProvider);
 }
 
 function clerkTokenReader(clerk: ClerkInstance): () => Promise<string | null> {
@@ -83,9 +92,11 @@ const cleanUpCloudAccount = async (
 
 export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   deactivate: deactivateCloudRelayAccount,
-  // Detaching is not a sign-out: the user is usually still signed in, so keep
-  // lock-screen activities and the persisted registration for the next attach.
+  // Detaching is not a sign-out: keep lock-screen activities and the saved relay account,
+  // but cancel any pending restored-session handoff so a later attach cannot leak another
+  // account's token to the detached account's in-flight reads.
   detach: () => {
+    cancelRestoredRelaySessionHandoff();
     releaseAgentAwarenessRelayTokenProvider();
     setManagedRelaySession(appAtomRegistry, null);
   },
@@ -93,6 +104,9 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
   onSignOutTransition: clearConnectOnboardingRequest,
   cleanUp: ({ source, accountId, wasActive }) => cleanUpCloudAccount(source, accountId, wasActive),
   prepare: async ({ source, accountId, isCurrent }) => {
+    // A session restored at launch for another account must not outlive Clerk naming this one.
+    const restored = appAtomRegistry.get(managedRelaySessionAtom);
+    if (restored !== null && restored.accountId !== accountId) deactivateCloudRelayAccount();
     const storedAccount = await getComposerCloudAccountId();
     if (storedAccount !== null && storedAccount !== accountId) {
       await cleanUpCloudAccount(source, storedAccount, false);

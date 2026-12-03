@@ -104,6 +104,7 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   };
   return {
     options: resolvedOptions,
+    requestedOptions: options,
     setSelectedEnvironmentId,
     setSelectedProjectKey,
     setProjectSortOrder,

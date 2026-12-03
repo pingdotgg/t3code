@@ -82,6 +82,7 @@ describe("mobile workspace projection", () => {
 
   it("waits for shell cache initialization and synchronization, but not completed reads", () => {
     expect(isEnvironmentShellPending(EMPTY_SHELL_STATE)).toBe(true);
+    expect(isEnvironmentShellPending({ ...EMPTY_SHELL_STATE, cacheHydrating: true })).toBe(true);
     expect(isEnvironmentShellPending({ ...EMPTY_SHELL_STATE, status: "synchronizing" })).toBe(true);
     expect(isEnvironmentShellPending({ ...EMPTY_SHELL_STATE, status: "cached" })).toBe(false);
     expect(

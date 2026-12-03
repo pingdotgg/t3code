@@ -4,6 +4,7 @@
  * backed by `fake-fx.ts`, so every reply is scripted. State lives under the run's `--out`.
  */
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
@@ -35,6 +36,10 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
+import { deviceRoute, freePort } from "./route.ts";
+
+export { freePort };
+
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
 export const EVAL_MODEL = "eval/scripted";
@@ -63,19 +68,65 @@ export const spawnLogged = Effect.fn("environment.spawnLogged")(function* (
   return handle;
 });
 
-export const freePort = () =>
-  Effect.callback<number>((resume) => {
-    const server = NodeNet.createServer();
-    server.listen(0, () => {
-      const address = server.address();
-      server.close(() =>
-        resume(Effect.succeed(typeof address === "object" && address ? address.port : 0)),
-      );
-    });
-  });
+const SEED_FULL_HASH_LIMIT = 16 * 1024 * 1024;
+const SEED_SLICE_BYTES = 64 * 1024;
 
-const waitForPort = Effect.fn("environment.waitForPort")(function* (port: number) {
+/**
+ * Deterministic, path-free, mtime-free content hash for a seeded `statev2.sqlite`.
+ * Hashes every byte up to 16 MiB, or size + head/interior/tail 64 KiB slices above that
+ * (the head slice includes SQLite's header change counter and `sqlite_master` schema).
+ */
+export function fingerprintSeedFile(filePath: string): string {
+  const stat = NodeFS.statSync(filePath);
+  const hash = NodeCrypto.createHash("sha256");
+  hash.update(`size:${stat.size}\n`);
+  const fd = NodeFS.openSync(filePath, "r");
+  try {
+    if (stat.size <= SEED_FULL_HASH_LIMIT) {
+      const buf = Buffer.allocUnsafe(Math.min(stat.size || 1, 256 * 1024));
+      let offset = 0;
+      while (offset < stat.size) {
+        const read = NodeFS.readSync(fd, buf, 0, Math.min(buf.length, stat.size - offset), offset);
+        if (read <= 0) break;
+        hash.update(buf.subarray(0, read));
+        offset += read;
+      }
+    } else {
+      const offsets = [
+        0,
+        Math.floor((stat.size - SEED_SLICE_BYTES) / 3),
+        Math.floor(((stat.size - SEED_SLICE_BYTES) * 2) / 3),
+        stat.size - SEED_SLICE_BYTES,
+      ];
+      const buf = Buffer.allocUnsafe(SEED_SLICE_BYTES);
+      for (const offset of offsets) {
+        const read = NodeFS.readSync(fd, buf, 0, SEED_SLICE_BYTES, offset);
+        hash.update(`@${offset}:${read}:`);
+        hash.update(buf.subarray(0, read));
+      }
+    }
+  } finally {
+    NodeFS.closeSync(fd);
+  }
+  return hash.digest("hex").slice(0, 16);
+}
+
+const waitForPort = Effect.fn("environment.waitForPort")(function* (
+  port: number,
+  child: ChildProcessSpawner.ChildProcessHandle,
+  logPath: string,
+) {
   for (let attempt = 0; attempt < 120; attempt++) {
+    const running = yield* child.isRunning.pipe(Effect.orElseSucceed(() => false));
+    if (!running) {
+      const exitCode = yield* child.exitCode.pipe(Effect.orElseSucceed(() => undefined));
+      const tail = NodeFS.existsSync(logPath)
+        ? NodeFS.readFileSync(logPath, "utf8").trim().slice(-400)
+        : "";
+      return yield* new EnvironmentError({
+        message: `The server exited early (${exitCode ?? "unknown"}) before listening on ${port}.${tail ? ` ${tail}` : ""}`,
+      });
+    }
     const open = yield* Effect.callback<boolean>((resume) => {
       const socket = NodeNet.connect(port, "127.0.0.1");
       socket.once("connect", () => (socket.destroy(), resume(Effect.succeed(true))));
@@ -87,12 +138,12 @@ const waitForPort = Effect.fn("environment.waitForPort")(function* (port: number
   return yield* new EnvironmentError({ message: `The server never listened on ${port}.` });
 });
 
-/** Runs a server CLI command and returns both output streams. */
-const runCli = (args: ReadonlyArray<string>) =>
+/** Runs a server CLI command from `serverCheckout` and returns both output streams. */
+const runCli = (args: ReadonlyArray<string>, serverCheckout = REPO_ROOT) =>
   Effect.try({
     try: () => {
       const result = NodeChildProcess.spawnSync("node", ["apps/server/src/bin.ts", ...args], {
-        cwd: REPO_ROOT,
+        cwd: serverCheckout,
         encoding: "utf8",
       });
       if (result.status !== 0) throw new Error(result.stderr);
@@ -150,6 +201,20 @@ export interface EnvironmentOptions {
     workspace: string,
   ) => Effect.Effect<void, { readonly message: string }>;
   readonly serverEnv?: Readonly<Record<string, string>>;
+  /** Checkout whose `apps/server` this environment runs; defaults to this repo's root. */
+  readonly serverCheckout?: string;
+  /**
+   * A `statev2.sqlite` the server starts on, copied in: a pruned snapshot from `migrate-dev-db`
+   * gives the app a thread list of a real size. Never the live database.
+   */
+  readonly seedDatabase?: string;
+  /** One-way delay, in ms, on the route the app pairs over. The harness's own calls skip it. */
+  readonly latencyMs?: number;
+  /**
+   * Pairs over `https://` with a leaf certificate signed by the root CA in this directory, made on
+   * first use. The device must trust that root (`trustCommand`) before it pairs.
+   */
+  readonly httpsCaDir?: string;
 }
 
 /** Starts the server in the caller's scope; the scope's end stops it. */
@@ -160,8 +225,15 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     readonly deviceHost: string;
   } & EnvironmentOptions,
 ) {
+  const serverCheckout = input.serverCheckout ?? REPO_ROOT;
   NodeFS.rmSync(input.baseDir, { recursive: true, force: true });
   const { workspace, control } = writeScratch(input.baseDir);
+  if (input.seedDatabase)
+    NodeFS.copyFileSync(
+      input.seedDatabase,
+      NodePath.join(input.baseDir, "userdata/statev2.sqlite"),
+      NodeFS.constants.COPYFILE_FICLONE,
+    );
   if (input.prepareWorkspace)
     yield* input
       .prepareWorkspace(workspace)
@@ -174,7 +246,8 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const home = NodePath.join(input.baseDir, "home");
   NodeFS.mkdirSync(home, { recursive: true });
   const port = yield* freePort();
-  yield* spawnLogged(
+  const serverLogPath = NodePath.join(input.baseDir, "server.log");
+  const server = yield* spawnLogged(
     ChildProcess.make(
       "node",
       [
@@ -193,29 +266,37 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       ],
       // A scratch HOME keeps the user's own skills and config out of the app under test.
       {
-        cwd: REPO_ROOT,
+        cwd: serverCheckout,
         stdin: "ignore",
         extendEnv: true,
         env: { ...input.serverEnv, HOME: home },
         forceKillAfter: "10 seconds",
       },
     ),
-    NodePath.join(input.baseDir, "server.log"),
+    serverLogPath,
   ).pipe(
     Effect.mapError(
       (cause) => new EnvironmentError({ message: "Starting the server failed.", cause }),
     ),
   );
-  yield* waitForPort(port);
+  yield* waitForPort(port, server, serverLogPath);
+  const route = yield* deviceRoute(port, {
+    ...(input.latencyMs ? { latencyMs: input.latencyMs } : {}),
+    ...(input.httpsCaDir
+      ? {
+          https: {
+            caDir: input.httpsCaDir,
+            certDir: NodePath.join(input.baseDir, "https"),
+            host: input.deviceHost,
+          },
+        }
+      : {}),
+  });
   const origin = `http://127.0.0.1:${port}`;
-  const issued = yield* runCli([
-    "auth",
-    "session",
-    "issue",
-    "--base-dir",
-    input.baseDir,
-    "--token-only",
-  ]);
+  const issued = yield* runCli(
+    ["auth", "session", "issue", "--base-dir", input.baseDir, "--token-only"],
+    serverCheckout,
+  );
   // The token is the last line of stdout; stderr is only a fallback.
   const lastLine = (text: string) =>
     text
@@ -441,6 +522,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
         value.subagents.length >= 2 ? value.subagents : undefined,
       ),
     origin,
+    route,
     environmentId,
     archive: (threadId: ThreadId) =>
       command.pipe(
@@ -484,19 +566,22 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     release: (key: string) =>
       Effect.sync(() => NodeFS.writeFileSync(NodePath.join(control, `release-${key}`), "")),
     pairingUrl: () =>
-      runCli([
-        "auth",
-        "pairing",
-        "create",
-        "--base-dir",
-        input.baseDir,
-        "--base-url",
-        `http://${input.deviceHost}:${port}`,
-        "--ttl",
-        "15m",
-        "--label",
-        "mobile-behavior-eval",
-      ]).pipe(
+      runCli(
+        [
+          "auth",
+          "pairing",
+          "create",
+          "--base-dir",
+          input.baseDir,
+          "--base-url",
+          `${route.scheme}://${input.deviceHost}:${route.port}`,
+          "--ttl",
+          "15m",
+          "--label",
+          "mobile-behavior-eval",
+        ],
+        serverCheckout,
+      ).pipe(
         Effect.flatMap((out) => {
           const url = /Pair URL:\s*(\S+)/.exec(`${out.stdout}\n${out.stderr}`)?.[1];
           return url

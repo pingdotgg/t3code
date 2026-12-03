@@ -1,0 +1,361 @@
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentId } from "@t3tools/contracts";
+
+import { scopedProjectKey } from "../../lib/scopedEntities";
+import {
+  readBootSnapshotSync,
+  type BootSnapshotHomeFirstScreen,
+  type BootSnapshotHomeRowPreview,
+} from "../../persistence/boot-snapshot";
+import type { ThreadListV2ListItem } from "../threads/threadListV2";
+
+const MAX_CAPTURED_SHELLS = 20;
+
+export interface HomeBootFirstScreenShelfCounts {
+  readonly working: number;
+  readonly snoozed: number;
+  readonly settled: number;
+}
+
+export interface HydratedHomeBootFirstScreen {
+  readonly filterKey: string;
+  readonly threads: ReadonlyArray<EnvironmentThreadShell>;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly shelfCounts: HomeBootFirstScreenShelfCounts;
+  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
+}
+
+/** Canonical filter key matching the active environment and project filter on Home. */
+export function homeFirstScreenFilterKey(
+  environmentId: string | null,
+  projectKey: string | null,
+): string {
+  return `${environmentId ?? "all"}:${projectKey ?? "all"}`;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function compactThreadShell(thread: EnvironmentThreadShell): EnvironmentThreadShell {
+  // Strip live connectionPhase (avoid stale "offline" on Frame 1) and heavy source payload.
+  const { connectionPhase: _connectionPhase, source: _source, ...rest } = thread;
+  return {
+    ...rest,
+    source: {} as EnvironmentThreadShell["source"],
+  };
+}
+
+function compactProject(project: EnvironmentProject): EnvironmentProject {
+  return {
+    ...project,
+    scripts: [],
+  };
+}
+
+function parseThreadShell(value: unknown): EnvironmentThreadShell | null {
+  if (!isRecord(value)) return null;
+  if (
+    typeof value.environmentId !== "string" ||
+    typeof value.id !== "string" ||
+    typeof value.projectId !== "string" ||
+    typeof value.title !== "string" ||
+    typeof value.createdAt !== "string" ||
+    typeof value.updatedAt !== "string" ||
+    !isRecord(value.modelSelection)
+  ) {
+    return null;
+  }
+  return {
+    ...(value as unknown as EnvironmentThreadShell),
+    connectionPhase: undefined,
+    pendingBackgroundTasks: Array.isArray(value.pendingBackgroundTasks)
+      ? (value.pendingBackgroundTasks as EnvironmentThreadShell["pendingBackgroundTasks"])
+      : [],
+    providerInstanceHistory: Array.isArray(value.providerInstanceHistory)
+      ? (value.providerInstanceHistory as EnvironmentThreadShell["providerInstanceHistory"])
+      : [],
+    pullRequests: Array.isArray(value.pullRequests)
+      ? (value.pullRequests as EnvironmentThreadShell["pullRequests"])
+      : [],
+    source: (isRecord(value.source) ? value.source : {}) as EnvironmentThreadShell["source"],
+  };
+}
+
+function parseProject(value: unknown): EnvironmentProject | null {
+  if (!isRecord(value)) return null;
+  if (
+    typeof value.environmentId !== "string" ||
+    typeof value.id !== "string" ||
+    typeof value.title !== "string" ||
+    typeof value.workspaceRoot !== "string"
+  ) {
+    return null;
+  }
+  return {
+    ...(value as unknown as EnvironmentProject),
+    scripts: Array.isArray(value.scripts) ? (value.scripts as EnvironmentProject["scripts"]) : [],
+  };
+}
+
+function readShelfCount(
+  counts: Readonly<Record<string, number>> | undefined,
+  key: "working" | "snoozed" | "settled",
+): number {
+  const value = counts?.[key];
+  return typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0;
+}
+
+/**
+ * Captures the compact top-20 visible Home thread shells, referenced projects, and shelf counts
+ * for persistence into `bootSnapshot.homeFirstScreen`.
+ */
+export function captureHomeFirstScreenSnapshot(input: {
+  readonly filterKey: string;
+  readonly items: ReadonlyArray<ThreadListV2ListItem>;
+  readonly layout: {
+    readonly workingCount: number;
+    readonly snoozedCount: number;
+    readonly settledCount: number;
+  };
+  readonly projectByKey: ReadonlyMap<string, EnvironmentProject>;
+  readonly settlementEnvironmentIds: ReadonlySet<EnvironmentId>;
+}): BootSnapshotHomeFirstScreen {
+  const shells: EnvironmentThreadShell[] = [];
+  const rows: BootSnapshotHomeRowPreview[] = [];
+  const projects: EnvironmentProject[] = [];
+  const seenProjectKeys = new Set<string>();
+  const capturedEnvironmentIds = new Set<EnvironmentId>();
+
+  for (const item of input.items) {
+    if (item.type !== "v2-thread") continue;
+    if (shells.length >= MAX_CAPTURED_SHELLS) break;
+    const thread = item.item.thread;
+    shells.push(compactThreadShell(thread));
+    capturedEnvironmentIds.add(thread.environmentId);
+
+    const projectKey = scopedProjectKey(thread.environmentId, thread.projectId);
+    const project = input.projectByKey.get(projectKey);
+    if (project && !seenProjectKeys.has(projectKey)) {
+      seenProjectKeys.add(projectKey);
+      projects.push(compactProject(project));
+    }
+
+    rows.push({
+      environmentId: thread.environmentId,
+      threadId: thread.id,
+      projectId: thread.projectId,
+      ...(project ? { projectLabel: project.title } : {}),
+      title: thread.title,
+      updatedAt: thread.updatedAt,
+      ...(item.item.pinned ? { pinned: true } : {}),
+      ...(thread.branch ? { branch: thread.branch } : {}),
+    });
+  }
+
+  const settlementEnvironmentIds: string[] = [];
+  for (const environmentId of capturedEnvironmentIds) {
+    if (input.settlementEnvironmentIds.has(environmentId)) {
+      settlementEnvironmentIds.push(environmentId);
+    }
+  }
+
+  return {
+    filterKey: input.filterKey,
+    rows,
+    shells,
+    projects,
+    settlementEnvironmentIds,
+    shelfCounts: {
+      working: input.layout.workingCount,
+      snoozed: input.layout.snoozedCount,
+      settled: input.layout.settledCount,
+    },
+  };
+}
+
+/** Stable lightweight signature used to skip redundant `updateBootSnapshot` writes. */
+export function homeFirstScreenSignature(snapshot: BootSnapshotHomeFirstScreen): string {
+  const counts = snapshot.shelfCounts;
+  const shells = Array.isArray(snapshot.shells) ? snapshot.shells : [];
+  const rowKeys = shells.map((raw) => {
+    if (!isRecord(raw)) return "";
+    const runtime = isRecord(raw.runtime) ? raw.runtime : null;
+    const latestRun = isRecord(raw.latestRun) ? raw.latestRun : null;
+    return [
+      raw.environmentId,
+      raw.id,
+      raw.title,
+      raw.updatedAt,
+      raw.pinnedAt ?? "",
+      raw.settledAt ?? "",
+      raw.snoozedUntil ?? "",
+      raw.branch ?? "",
+      runtime?.status ?? "",
+      latestRun?.status ?? "",
+    ].join(":");
+  });
+  return [
+    snapshot.filterKey ?? "all:all",
+    counts?.working ?? 0,
+    counts?.snoozed ?? 0,
+    counts?.settled ?? 0,
+    (snapshot.settlementEnvironmentIds ?? []).join(","),
+    rowKeys.join("|"),
+  ].join("#");
+}
+
+let lastSnapshotRef: BootSnapshotHomeFirstScreen | undefined;
+let lastFilterKey: string | null = null;
+let lastHydrated: HydratedHomeBootFirstScreen | null = null;
+
+/**
+ * Synchronously hydrates the persisted top-20 Home rows from `bootSnapshot.homeFirstScreen`
+ * when the saved `filterKey` matches and at least one valid thread shell is present.
+ */
+export function readHomeBootFirstScreenSync(filterKey: string): HydratedHomeBootFirstScreen | null {
+  const snapshot = readBootSnapshotSync()?.homeFirstScreen;
+  if (!snapshot) return null;
+  if (snapshot === lastSnapshotRef && filterKey === lastFilterKey) {
+    return lastHydrated;
+  }
+
+  const snapshotFilterKey = snapshot.filterKey ?? "all:all";
+  let result: HydratedHomeBootFirstScreen | null = null;
+  if (
+    snapshotFilterKey === filterKey &&
+    Array.isArray(snapshot.shells) &&
+    snapshot.shells.length > 0
+  ) {
+    const threads: EnvironmentThreadShell[] = [];
+    for (const raw of snapshot.shells) {
+      const parsed = parseThreadShell(raw);
+      if (parsed) threads.push(parsed);
+    }
+    if (threads.length > 0) {
+      const projects: EnvironmentProject[] = [];
+      if (Array.isArray(snapshot.projects)) {
+        for (const raw of snapshot.projects) {
+          const parsed = parseProject(raw);
+          if (parsed) projects.push(parsed);
+        }
+      }
+      const settlementEnvironmentIds = new Set<EnvironmentId>();
+      if (Array.isArray(snapshot.settlementEnvironmentIds)) {
+        for (const id of snapshot.settlementEnvironmentIds) {
+          if (typeof id === "string" && id.length > 0) {
+            settlementEnvironmentIds.add(id as EnvironmentId);
+          }
+        }
+      }
+      result = {
+        filterKey: snapshotFilterKey,
+        threads,
+        projects,
+        shelfCounts: {
+          working: readShelfCount(snapshot.shelfCounts, "working"),
+          snoozed: readShelfCount(snapshot.shelfCounts, "snoozed"),
+          settled: readShelfCount(snapshot.shelfCounts, "settled"),
+        },
+        settlementEnvironmentIds,
+      };
+    }
+  }
+
+  lastSnapshotRef = snapshot;
+  lastFilterKey = filterKey;
+  lastHydrated = result;
+  return result;
+}
+
+/**
+ * Overlays persisted shelf totals onto Frame-1 boot-snapshot list items so collapsed shelves
+ * (whose threads were not in the top-20 visible rows) still render with identical keys and counts.
+ */
+export function applyBootFirstScreenShelfCounts(
+  items: ReadonlyArray<ThreadListV2ListItem>,
+  shelfCounts: HomeBootFirstScreenShelfCounts,
+  shelfPrefs: {
+    readonly workingShelfEnabled: boolean;
+    readonly workingShelfExpanded: boolean;
+    readonly snoozedShelfExpanded: boolean;
+    readonly settledShelfExpanded: boolean;
+  },
+): ReadonlyArray<ThreadListV2ListItem> {
+  let hasWorking = false;
+  let hasSnoozed = false;
+  let hasSettled = false;
+  let changed = false;
+
+  const updated = items.map((item) => {
+    if (item.type === "v2-working-shelf") {
+      hasWorking = true;
+      const count = Math.max(item.count, shelfCounts.working);
+      if (count !== item.count) {
+        changed = true;
+        return { ...item, count };
+      }
+      return item;
+    }
+    if (item.type === "v2-snoozed-shelf") {
+      hasSnoozed = true;
+      const count = Math.max(item.count, shelfCounts.snoozed);
+      if (count !== item.count) {
+        changed = true;
+        return { ...item, count };
+      }
+      return item;
+    }
+    if (item.type === "v2-settled-shelf") {
+      hasSettled = true;
+      const count = Math.max(item.count, shelfCounts.settled);
+      if (count !== item.count) {
+        changed = true;
+        return { ...item, count };
+      }
+      return item;
+    }
+    return item;
+  });
+
+  const extra: ThreadListV2ListItem[] = [];
+  if (!hasWorking && shelfPrefs.workingShelfEnabled && shelfCounts.working > 0) {
+    extra.push({
+      type: "v2-working-shelf",
+      key: "v2-working-shelf",
+      count: shelfCounts.working,
+      expanded: shelfPrefs.workingShelfExpanded,
+      disabled: false,
+    });
+  }
+  if (!hasSnoozed && shelfCounts.snoozed > 0) {
+    extra.push({
+      type: "v2-snoozed-shelf",
+      key: "v2-snoozed-shelf",
+      count: shelfCounts.snoozed,
+      expanded: shelfPrefs.snoozedShelfExpanded,
+      disabled: false,
+    });
+  }
+  if (!hasSettled && shelfCounts.settled > 0) {
+    extra.push({
+      type: "v2-settled-shelf",
+      key: "v2-settled-shelf",
+      count: shelfCounts.settled,
+      expanded: shelfPrefs.settledShelfExpanded,
+      disabled: false,
+    });
+  }
+
+  if (!changed && extra.length === 0) return items;
+  return extra.length === 0 ? updated : [...updated, ...extra];
+}
+
+export function resetHomeBootFirstScreenCacheForTests(): void {
+  lastSnapshotRef = undefined;
+  lastFilterKey = null;
+  lastHydrated = null;
+}

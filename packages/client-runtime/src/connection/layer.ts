@@ -72,6 +72,8 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    /** Whether the platform WebSocket supports sending custom upgrade headers (e.g. mobile). */
+    readonly upgradeHeaders?: boolean;
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
@@ -104,13 +106,18 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
+  const authLayer = RemoteEnvironmentAuthorization.layerWithOptions(
+    options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
+  );
+  const providedAuthLayer =
+    options.upgradeHeaders === undefined
+      ? authLayer
+      : authLayer.pipe(
+          Layer.provide(Layer.succeed(RpcSession.WebSocketUpgradeHeaders, options.upgradeHeaders)),
+        );
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
-    Layer.provideMerge(
-      RemoteEnvironmentAuthorization.layerWithOptions(
-        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
-      ),
-    ),
+    Layer.provideMerge(providedAuthLayer),
   );
 }
 
