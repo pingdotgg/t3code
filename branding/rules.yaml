@@ -1070,10 +1070,6 @@ text:
     from: Start T3 Code there first.
     to: Start Avalon Flow there first.
   - files: [apps/web/src/components/HostedEmptyState.tsx]
-    from: "t3 pair"
-    to: "node ~/kin-current/apps/server/dist/bin.mjs pair"
-    exact: true
-  - files: [apps/web/src/components/HostedEmptyState.tsx]
     from: Or download the desktop app
     to: Open Avalon Flow's source
     exact: true

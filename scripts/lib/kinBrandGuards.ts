@@ -36,6 +36,13 @@ export const GUARDS: ReadonlyArray<Guard> = [
     replace: '["https://app.t3.codes", "https://app.avalonflow.app"].includes(url.origin)',
   },
   {
+    file: "apps/web/src/components/HostedEmptyState.tsx",
+    reason: "The settings page can mint a link for the server address the owner is using.",
+    pattern: '<RunOnComputer command="t3 pair" />',
+    replace:
+      "<p><T>On your Avalon Flow server, open Settings → Sharing &amp; access → Authorized clients and choose Create link.</T></p>",
+  },
+  {
     file: "apps/web/src/components/auth/ConnectAgentSurface.tsx",
     reason: "Pairing codes are created in Sharing & access, not with an unshipped command.",
     pattern:

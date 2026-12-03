@@ -577,7 +577,7 @@ describe("kin-brand", () => {
         );
         assert.include(
           yield* read("apps/web/src/components/HostedEmptyState.tsx"),
-          "node ~/kin-current/apps/server/dist/bin.mjs pair",
+          "Settings → Sharing &amp; access → Authorized clients and choose Create link.",
         );
         assert.notInclude(
           yield* read("apps/web/src/components/InstallT3Commands.tsx"),
