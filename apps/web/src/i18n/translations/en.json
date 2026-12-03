@@ -20780,7 +20780,6 @@
       }
     ]
   ],
-  "05c953d942199bee": "Update ready to download",
   "bf9b64067962d8fa": "What's changed",
   "bfb881c6040ecffa": [
     "Changes in ",
@@ -21483,6 +21482,7 @@
   "e9fa2a9e07bc739a": "Open on its own page",
   "8d190462c2dd9550": "Close the pane",
   "c39d3d15fe08b066": "This run no longer lists it.",
+  "cfb5a6c51e948b3f": "This link does not say which run this is from.",
   "115c69de3202f664": "Open",
   "a7cada74ffde72c4": [
     [
@@ -21946,5 +21946,19 @@
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
   "6837963e9a802a65": "Current folder",
   "cf13d3cec58613fb": "No project",
-  "dbdefddd97dbdbac": "Move thread"
+  "dbdefddd97dbdbac": "Move thread",
+  "1d45e88138b4a837": "Update ready to download",
+  "f44a122983fb1952": "Update ready to install",
+  "c8bac68c57d8335f": [
+    "Servers to",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ]
 }
