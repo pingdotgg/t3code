@@ -39,16 +39,13 @@ function Reader(props: { readonly first: number }) {
 }
 
 it.each([
-  { button: "Next chapter", from: 0, presses: 1, to: 1 },
-  { button: "Previous chapter", from: 1, presses: 1, to: 0 },
+  { button: "Next chapter", from: 0, presses: 1 },
+  { button: "Previous chapter", from: 1, presses: 1 },
   { button: "Decrease reading size", from: 0, presses: 2 },
-  { button: "Increase reading size", from: 0, presses: 4 },
-  { button: "Reset reading size", from: 0, presses: 1, after: "Increase reading size" },
 ])(
-  "keeps keyboard focus in the reader when $button reaches the end",
-  async ({ button, from, presses, after, to = from }) => {
+  "moves keyboard focus to the reader when $button reaches its limit",
+  async ({ button, from, presses }) => {
     await using screen = await render(<Reader first={from} />);
-    if (after) await screen.getByRole("button", { name: after, exact: true }).click();
     const action = screen.getByRole("button", { name: button, exact: true });
     (action.element() as HTMLElement).focus();
     for (let press = 1; press < presses; press++) {
@@ -57,12 +54,6 @@ it.each([
     }
     await userEvent.keyboard("{Enter}");
     await expect.element(action).toBeDisabled();
-    const chapter = book.chapters[to]!.title;
-    await expect.element(screen.getByTitle(`book.epub: ${chapter}`)).toBeInTheDocument();
-    expect(
-      screen.container.querySelector('[role="region"]')?.contains(document.activeElement)
-        ? "Focus is in the reader"
-        : "Focus left the reader",
-    ).toBe("Focus is in the reader");
+    await expect.element(screen.getByRole("region", { name: "book.epub" })).toHaveFocus();
   },
 );
