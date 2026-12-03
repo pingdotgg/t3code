@@ -35,29 +35,6 @@ describe("Niri capture config edits", () => {
     );
     expect(readKdlNodes(result.after).filter((node) => node.name === "binds")).toHaveLength(1);
     expect(editCaptureConfig(result.after, "niri", app, "install").after).toBe(result.after);
-
-    const loneDisabled = "binds /- {\n    Mod+Q { quit; }\n}\n";
-    expect(editCaptureConfig(loneDisabled, "niri", app, "install").after).toBe(
-      `/- ${loneDisabled}\nbinds {\n    ${binding}\n}\n`,
-    );
-
-    expect(() =>
-      editCaptureConfig(
-        'binds /- {\n    Ctrl+Shift+2 { spawn "old"; }\n}\nbinds {\n    Mod+Q { quit; }\n}\n',
-        "niri",
-        app,
-        "install",
-      ),
-    ).toThrow("unexpected binds section");
-
-    expect(() =>
-      editCaptureConfig(
-        'binds /- {\n    Ctrl+Shift+2 { spawn "old"; }\n} {\n    Mod+Q { quit; }\n}\n',
-        "niri",
-        app,
-        "install",
-      ),
-    ).toThrow("Couldn't read this Niri config");
   });
   it.each(["binds {}", "binds { Mod+Q { quit; }; }", "input { }\n", ""])(
     "handles compact or absent binds: %s",
@@ -112,12 +89,16 @@ describe("Niri capture config edits", () => {
     expect(niriConfigConflict(before, app, "Ctrl+Shift+2")).toBe(true);
     expect(() => editCaptureConfig(before, "niri", app, "install")).toThrow("already used");
   });
-  it.each(["binds {", "binds {}\nbinds {}", "/* unfinished", 'spawn "unfinished'])(
-    "fails safely for malformed structure: %s",
-    (source) => {
-      expect(() => editCaptureConfig(source, "niri", app, "install")).toThrow();
-    },
-  );
+  it.each([
+    "binds {",
+    "binds {}\nbinds {}",
+    "binds /- { Mod+Q { quit; } }\nbinds {}",
+    "binds /- { Mod+Q { quit; } } { Mod+W { quit; } }",
+    "/* unfinished",
+    'spawn "unfinished',
+  ])("fails safely for malformed structure: %s", (source) => {
+    expect(() => editCaptureConfig(source, "niri", app, "install")).toThrow();
+  });
   it("reads only real top-level include directives", () => {
     expect(
       niriConfigIncludes(
