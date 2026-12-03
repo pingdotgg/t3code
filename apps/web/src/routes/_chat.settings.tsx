@@ -38,7 +38,7 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
-  settingsNavGroups,
+  SETTINGS_SECTION_LABELS,
 } from "../components/settings/settingsSearch";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
@@ -167,11 +167,13 @@ function SettingsContentLayout() {
     navPathname.startsWith("/settings") &&
     !settingsSectionVisible(navPathname)
   ) {
-    // Only pages the nav offers: an unknown or unavailable page (secrets) would redirect forever.
+    // An unknown page, or Secrets without providers, redirects away again and would loop.
     const target =
-      settingsNavGroups(hasSecretProvidersEnvironment)
-        .flatMap((group) => group.paths)
-        .find((path) => allowedSections.includes(path)) ?? "/settings/general";
+      allowedSections.find(
+        (section) =>
+          Object.hasOwn(SETTINGS_SECTION_LABELS, section) &&
+          (section !== "/settings/secrets" || hasSecretProvidersEnvironment),
+      ) ?? "/settings/general";
     if (target !== navPathname) return <Navigate replace to={target} />;
   }
 
