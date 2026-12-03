@@ -362,8 +362,8 @@ export function readQuestionCard(value: unknown): QuestionCard | undefined {
     if ((question.match(/_{3,}/g) ?? []).length !== blanks.length) return undefined;
     const card = {
       ...reply,
-      question: question.replace(/\$([^$]+)\$/gu, (span, tex: string) =>
-        /[\\^_{=]/u.test(tex) ? `$${tex.trim()}$` : span,
+      question: question.replace(/(?<!\\)\$([^$]+)\$/gu, (span, tex: string) =>
+        /[\\^_{=]/u.test(tex) && !/_{3,}/u.test(tex) ? `$${tex.trim()}$` : span,
       ),
       blanks,
       ...(record.picturesChecked === true ? { picturesChecked: true as const } : {}),

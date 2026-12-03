@@ -126,6 +126,7 @@ export const make = Effect.gen(function* () {
         ["runs", "messages", "turnItems"],
         {
           turnItemRunIds: [completedRun.id],
+          turnItemTypes: ["dynamic_tool"],
         },
       );
       if (!shouldNudgeLessonCard({ ...records, completedRun })) return;

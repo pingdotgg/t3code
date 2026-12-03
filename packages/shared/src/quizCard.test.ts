@@ -723,6 +723,11 @@ describe("quiz cards", () => {
     expect(
       readQuestionCard({ question: "$5 and $10: ___", blanks: [{ answers: ["15"] }] })?.question,
     ).toBe("$5 and $10: ___");
+    for (const question of [
+      "It costs $5, so v_{0} = ___ for $x$",
+      String.raw`Pay \$5 = ___ then $x$`,
+    ])
+      expect(readQuestionCard({ question, blanks: [{ answers: ["1"] }] })?.question).toBe(question);
   });
 
   it("reads bounded question cards", () => {
