@@ -11350,6 +11350,16 @@
     ]
   ],
   "38b9653646d9f760": [["label"], ": ", ["summary"]],
+  "0ef775a17bd39cbc": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " execução de automação"],
+        "other": [["count"], " execuções de automação"]
+      }
+    ]
+  ],
   "759f5c1faab3ee07": [
     [
       "kind",
@@ -13114,6 +13124,7 @@
   "c721b2d1d3a71b6e": "As pré-visualizações de bancos de dados são limitadas a 100 tabelas.",
   "1dee3d6aebe912dd": "As pré-visualizações de texto suportam arquivos de até 256 MB.",
   "b32ba29fde7513d2": "Este arquivo contém dados binários.",
+  "1739c231b22644c5": "Este arquivo não é texto UTF-8. Abra-o em outro aplicativo para ver o conteúdo.",
   "6899ece6b5c96d88": "Uma linha ou registro excede o limite de pré-visualização de 1 MB.",
   "01747e7d54d77bcd": "As pré-visualizações de texto suportam até 5 milhões de linhas.",
   "ff20cd8ef9ef937b": "O download do arquivo ficou incompleto. Feche-o e tente novamente.",
@@ -16330,6 +16341,16 @@
   "739c6af9b23c2762": "Não foi possível desativar o merge automático",
   "4567f447ab644255": "O host recusou. Verifique se você tem acesso de gravação e se o branch base não divergiu de um jeito que o host não consegue mesclar.",
   "5aeab156de5a401f": "O host recusou. Verifique se o merge automático está ativado neste repositório e se você tem acesso de gravação.",
+  "7d63b633f9abbc41": [
+    [
+      "total",
+      "plural",
+      {
+        "one": [["closed"], " de ", ["total"], " pull request fechado"],
+        "other": [["closed"], " de ", ["total"], " pull requests fechados"]
+      }
+    ]
+  ],
   "57ea90f3b2eb4784": [
     [
       "closed",
@@ -23559,16 +23580,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "1739c231b22644c5": "Este arquivo não é texto UTF-8. Abra-o em outro aplicativo para ver o conteúdo.",
-  "7d63b633f9abbc41": [
-    [
-      "total",
-      "plural",
-      {
-        "one": [["closed"], " de ", ["total"], " pull request fechado"],
-        "other": [["closed"], " de ", ["total"], " pull requests fechados"]
-      }
-    ]
-  ]
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

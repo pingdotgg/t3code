@@ -78,8 +78,11 @@ import {
   RefreshCwIcon,
   ShieldQuestionMarkIcon,
   ArrowDownIcon,
+  CalendarClockIcon,
 } from "lucide-react";
 import { Button } from "../ui/button";
+import { useEnvironmentQuery } from "../../state/query";
+import { serverEnvironment } from "../../state/server";
 import { getVirtualizedScrollFadeClassName, ScrollArea } from "../ui/scroll-area";
 import {
   liveWorkEntryLabel,
@@ -96,6 +99,7 @@ import { RunningFor } from "./RunningFor";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { cn } from "~/lib/utils";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { markdownPlainText } from "./timelineMinimapItems";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import {
   SkillChipPopover,
@@ -866,10 +870,31 @@ export function BackgroundActivityTimelineRow({
           other: part`${{ count: row.updateCount }} wake-ups`,
         },
       )}`;
-  const summary = row.updates.map((update) => update.summary).join(", ");
+  const tasksQuery = useEnvironmentQuery(
+    row.automations.length > 0
+      ? serverEnvironment.scheduledTasksLive({
+          environmentId: ctx.activeThreadEnvironmentId,
+          input: {},
+        })
+      : null,
+  );
+  const taskTitles = [...new Set(row.automations)].map(
+    (taskId) => tasksQuery.data?.tasks.find((task) => task.id === taskId)?.title ?? gt`Automation`,
+  );
+  // Once something follows the fold, its first answer line says what the wake-ups came to.
+  const answer = row.foldedAnswer ? markdownPlainText(row.foldedAnswer) : "";
+  const tasks = taskTitles.join(", ");
+  const summary = answer
+    ? [answer, ...taskTitles].join(", ")
+    : [...row.updates.map((update) => update.summary), ...taskTitles].join(", ");
   const sources = new Map<string, number>();
   for (const update of row.updates) {
     sources.set(update.source.kind, (sources.get(update.source.kind) ?? 0) + 1);
+  }
+  // The inline calendar before the task names already marks scheduled runs.
+  const inlineTasks = !row.expanded && answer !== "" && tasks !== "";
+  if (row.automations.length > 0 && !inlineTasks) {
+    sources.set("automation", row.automations.length);
   }
   return (
     <WorkLogButton
@@ -881,7 +906,31 @@ export function BackgroundActivityTimelineRow({
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="shrink-0 text-label">{label}</span>
           {/* Open, the rows below say it; the bare count is what reads as unfolded. */}
-          {row.expanded ? null : (
+          {row.expanded ? null : answer ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5 text-body text-dim-foreground" />
+                }
+              >
+                <span className="min-w-0 truncate">{answer}</span>
+                {/* The task names give way first, then the answer; the calendar always stays.
+                    Names with under 12ch of room wrap to the clipped second line. */}
+                {tasks ? (
+                  <span className="flex h-lh min-w-3 grow basis-0 flex-wrap gap-x-1 overflow-hidden">
+                    <span className="flex h-lh shrink-0 items-center">
+                      <CalendarClockIcon aria-hidden className="size-3" />
+                    </span>
+                    <span className="min-w-0 grow basis-[12ch] truncate">{tasks}</span>
+                  </span>
+                ) : null}
+              </TooltipTrigger>
+              <TooltipPopup>
+                {answer}
+                {tasks ? <span className="block">{tasks}</span> : null}
+              </TooltipPopup>
+            </Tooltip>
+          ) : (
             <span className="min-w-0 flex-1 truncate text-body text-dim-foreground">{summary}</span>
           )}
         </span>
@@ -897,20 +946,32 @@ export function BackgroundActivityTimelineRow({
                     ? TerminalIcon
                     : kind === "subagent" || kind === "delegated_task"
                       ? UsersIcon
-                      : BellIcon;
+                      : kind === "automation"
+                        ? CalendarClockIcon
+                        : BellIcon;
               return (
                 <span
                   key={kind}
-                  aria-label={gt`${select(
-                    { kind },
-                    {
-                      monitor: part`${{ count }} monitor`,
-                      command: part`${{ count }} command`,
-                      subagent: part`${{ count }} subagent`,
-                      delegated_task: part`${{ count }} delegated task`,
-                      other: part`${{ count }} ${{ kind }}`,
-                    },
-                  )}`}
+                  aria-label={
+                    kind === "automation"
+                      ? gt`${plural(
+                          { count },
+                          {
+                            one: part`${{ count }} automation run`,
+                            other: part`${{ count }} automation runs`,
+                          },
+                        )}`
+                      : gt`${select(
+                          { kind },
+                          {
+                            monitor: part`${{ count }} monitor`,
+                            command: part`${{ count }} command`,
+                            subagent: part`${{ count }} subagent`,
+                            delegated_task: part`${{ count }} delegated task`,
+                            other: part`${{ count }} ${{ kind }}`,
+                          },
+                        )}`
+                  }
                   className="inline-flex shrink-0 items-center gap-1 text-dim-foreground"
                 >
                   <Icon aria-hidden className="size-3" />

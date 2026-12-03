@@ -761,6 +761,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     windowlessCitation,
     activeFindEntryId,
     turnWorkFold,
+    following: liveFollowEnabled,
   });
   const revealFoldRows = (opening: boolean) =>
     setFoldRevealBaseIds(
@@ -2160,8 +2161,11 @@ const TimelineRowContent = memo(function TimelineRowContent({ row }: { row: Time
         row.superseded && "ms-6",
         isWorkLogRow || isWorkLogEvent
           ? undefined
-          : row.kind === "background-activity" && row.precedesPrompt
-            ? "pb-4"
+          : row.endsTurn || (row.kind === "background-activity" && row.precedesPrompt)
+            ? // A turn ends here: the room a reply's footer and its pb-4 leave.
+              row.endsTurn
+              ? "pb-12"
+              : "pb-4"
             : row.kind === "turn-fold" ||
                 row.kind === "working" ||
                 row.kind === "background-activity"
