@@ -2343,6 +2343,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   it.effect.each([
     { name: "a sibling's open and later requests", decision: "acceptAlways", shared: true },
     { name: "a session grant", decision: "acceptForSession", shared: true },
+    {
+      name: "a nested subagent after its parent subagent unloads",
+      decision: "acceptAlways",
+      nested: true,
+      shared: true,
+    },
     { name: "not a one-time approval", decision: "accept", shared: false },
     { name: "not a decline", decision: "decline", shared: false },
     { name: "not another tool", decision: "acceptAlways", tool: "page_delete", shared: false },
@@ -2384,6 +2390,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     readonly parent?: string;
     readonly mode?: "approval-required";
     readonly cwd?: string;
+    readonly nested?: boolean;
     readonly shared: boolean;
   }>)("an MCP tool approval covers the subagents of one parent: $name", (testCase) =>
     Effect.gen(function* () {
@@ -2474,6 +2481,22 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               ? [
                   reply(101, "acceptForSession"),
                   reply(100, testCase.decision),
+                  ...(testCase.nested === true
+                    ? [
+                        {
+                          type: "expect_outbound",
+                          frame: {
+                            id: 6,
+                            method: "thread/unsubscribe",
+                            params: { threadId: first.nativeThreadId },
+                          },
+                        } as const,
+                        {
+                          type: "emit_inbound",
+                          frame: { id: 6, result: { status: "unsubscribed" } },
+                        } as const,
+                      ]
+                    : []),
                   elicitation(102, second, secondServer, tool),
                   reply(102, "acceptForSession"),
                 ]
@@ -2544,7 +2567,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         secondThreadId,
         secondProviderThread,
         testCase.lineage ?? "subagent",
-        ThreadId.make(testCase.parent ?? parentThreadId),
+        testCase.nested === true
+          ? harness.threadId
+          : ThreadId.make(testCase.parent ?? parentThreadId),
         {
           ...runtimePolicy,
           ...(testCase.mode === undefined ? {} : { runtimeMode: testCase.mode }),
@@ -2558,6 +2583,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         requestId: requestOn(first).id,
         decision: testCase.decision,
       });
+      if (testCase.nested === true) {
+        yield* harness.runtime.unloadThread!({ providerThread: harness.providerThread });
+      }
       if (!testCase.shared) {
         yield* harness.runtime.respondToRuntimeRequest({
           requestId: requestOn(second).id,

@@ -2632,6 +2632,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             mcpToolGrants.delete(topSubagentAncestor(appThread.id));
           }
         };
+        // A mode change or unload replaces the scope's set, which ends grants held by open cards.
+        const isMcpToolGranted = (grant: CodexMcpToolGrant) =>
+          mcpToolGrants.get(grant.scope) === grant.granted && grant.granted.has(grant.key);
         const mcpToolGrantFor = (
           context: ActiveCodexTurnContext,
           payload: CodexSchema.McpServerElicitationRequestParams,
@@ -6934,7 +6937,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
             }
 
             const grant = ownRequest === undefined ? mcpToolGrantFor(context, payload) : undefined;
-            if (grant?.granted.has(grant.key)) {
+            if (grant !== undefined && isMcpToolGranted(grant)) {
               return toMcpElicitationResponse(payload, "acceptForSession");
             }
 
@@ -6968,7 +6971,9 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               return updated;
             });
             // Granted from another card while this one was being built.
-            if (grant?.granted.has(grant.key)) yield* Deferred.succeed(given, undefined);
+            if (grant !== undefined && isMcpToolGranted(grant)) {
+              yield* Deferred.succeed(given, undefined);
+            }
             yield* emitProviderEvent({
               type: "node.updated",
               driver: CODEX_PROVIDER,
@@ -6988,7 +6993,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
 
             const answered = yield* Effect.raceFirst(
               Deferred.await(decision),
-              Deferred.await(given).pipe(Effect.as(undefined)),
+              Deferred.await(given).pipe(
+                Effect.andThen(() =>
+                  grant !== undefined && isMcpToolGranted(grant) ? Effect.undefined : Effect.never,
+                ),
+              ),
             ).pipe(
               Effect.ensuring(
                 Ref.update(pendingRuntimeRequests, (current) => {
@@ -9309,9 +9318,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const nativeThreadId = yield* getNativeThreadId(unloadInput.providerThread);
               sessionApprovals.delete(nativeThreadId);
               const unloadedThreadId = unloadInput.providerThread.appThreadId;
-              if (unloadedThreadId != null) {
+              // Only the top thread's unload ends the chain: a subagent's link and mode must
+              // outlive its own unload, or its children lose their scope and mode changes go unseen.
+              if (
+                unloadedThreadId != null &&
+                approvalThreads.get(unloadedThreadId)?.parentThreadId == null
+              ) {
                 mcpToolGrants.delete(unloadedThreadId);
-                approvalThreads.delete(unloadedThreadId);
+                const chain = [...approvalThreads.keys()].filter(
+                  (threadId) => topSubagentAncestor(threadId) === unloadedThreadId,
+                );
+                for (const threadId of chain) approvalThreads.delete(threadId);
               }
               // Archive also unloads, inline and without thread/closed; resumeNativeThread
               // unarchives it on the next turn.
