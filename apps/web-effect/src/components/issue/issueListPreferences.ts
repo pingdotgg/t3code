@@ -1,0 +1,109 @@
+import {
+  EnvironmentId,
+  ISSUE_LIST_MAX_EXCLUDED_PROJECTS,
+  IssueInvolvement,
+  IssueListState,
+  ProjectId,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+
+import { storedJson } from "../../lib/storage.ts";
+import type { ProjectItem } from "../../model.ts";
+import type { IssuesSearch } from "./issuesRoute.ts";
+
+const TEXT_MAX = 200;
+const LABELS_MAX = 20;
+const Bounded = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
+
+/**
+ * apps/web's IssueListPreferencesSchema: what the issues page remembers between visits and what a
+ * saved issue view holds. The same shape, so both apps share `t3.issues.*`.
+ */
+export const IssueListPreferences = Schema.Struct({
+  who: IssueInvolvement,
+  status: IssueListState,
+  hideProjects: Schema.optional(
+    Schema.Array(Schema.Tuple([EnvironmentId, ProjectId])).check(
+      Schema.isMaxLength(ISSUE_LIST_MAX_EXCLUDED_PROJECTS),
+    ),
+  ),
+  host: Schema.optional(Bounded),
+  q: Schema.optional(Bounded),
+  label: Schema.optional(Schema.Array(Bounded).check(Schema.isMaxLength(LABELS_MAX))),
+  assignee: Schema.optional(Bounded),
+  order: Schema.optional(Schema.Literal("created")),
+});
+export type IssueListPreferences = typeof IssueListPreferences.Type;
+
+export const issueListPreferencesStore = storedJson("t3.issues.preferences", IssueListPreferences);
+
+const bounded = (value: string) => [...value].slice(0, TEXT_MAX).join("");
+
+/**
+ * The search's list controls in apps/web's shape. This page filters by one label, so it stores a
+ * list of one; its hidden projects gain the environment each belongs to.
+ */
+export function preferencesOfIssueSearch(
+  search: IssuesSearch,
+  projects: ReadonlyArray<ProjectItem>,
+): IssueListPreferences {
+  const hidden = (search.hideProjects ?? []).flatMap((projectId) =>
+    projects
+      .filter((project) => project.id === projectId)
+      .map((project) => [project.environmentId, projectId] as const),
+  );
+  return {
+    who: search.who,
+    status: search.status,
+    ...(hidden.length > 0
+      ? { hideProjects: hidden.slice(0, ISSUE_LIST_MAX_EXCLUDED_PROJECTS) }
+      : {}),
+    ...(search.host ? { host: bounded(search.host) } : {}),
+    ...(search.q ? { q: bounded(search.q) } : {}),
+    ...(search.label ? { label: [bounded(search.label)] } : {}),
+    ...(search.assignee ? { assignee: bounded(search.assignee) } : {}),
+    ...(search.order === "created" ? { order: "created" as const } : {}),
+  };
+}
+
+/** apps/web's issueViewMatches: equal preferences, whatever order the lists are in. */
+export const issuePreferencesKey = (preferences: IssueListPreferences) =>
+  JSON.stringify({
+    ...preferences,
+    label: preferences.label?.toSorted(),
+    hideProjects: preferences.hideProjects?.map((pair) => JSON.stringify(pair)).toSorted(),
+  });
+
+/**
+ * The search patch that applies stored preferences. This page filters by one label, so a view
+ * saved with several in apps/web applies its first.
+ */
+export const issueSearchPatchOfPreferences = (preferences: IssueListPreferences) => ({
+  who: preferences.who,
+  status: preferences.status,
+  order: preferences.order ?? ("updated" as const),
+  q: preferences.q,
+  host: preferences.host,
+  label: preferences.label?.[0],
+  assignee: preferences.assignee,
+  hideProjects: preferences.hideProjects?.length
+    ? preferences.hideProjects.map(([, projectId]) => projectId)
+    : undefined,
+});
+
+/** The page's search for the stored filters; none stored opens the defaults. */
+export function storedIssueSearch(): IssuesSearch {
+  const stored = issueListPreferencesStore.read();
+  if (stored._tag === "None") return { status: "open", who: "all", order: "updated" };
+  const patch = issueSearchPatchOfPreferences(stored.value);
+  return {
+    status: patch.status,
+    who: patch.who,
+    order: patch.order,
+    ...(patch.q ? { q: patch.q } : {}),
+    ...(patch.host ? { host: patch.host } : {}),
+    ...(patch.label ? { label: patch.label } : {}),
+    ...(patch.assignee ? { assignee: patch.assignee } : {}),
+    ...(patch.hideProjects ? { hideProjects: patch.hideProjects } : {}),
+  };
+}

@@ -18,7 +18,7 @@ const Bounded = Schema.String.check(Schema.isMaxLength(TEXT_MAX));
  * apps/web's `t3.pullRequests.preferences`: the list's last filters, which opening the page from
  * the sidebar or the palette restores. The same key and shape, so both apps share them.
  */
-const PullRequestListPreferences = Schema.Struct({
+export const PullRequestListPreferences = Schema.Struct({
   involvement: PullRequestInvolvement,
   state: PullRequestListState,
   environmentId: Schema.optional(EnvironmentId),
@@ -32,7 +32,27 @@ const PullRequestListPreferences = Schema.Struct({
   labels: Schema.optional(Schema.Array(Bounded).check(Schema.isMaxLength(LABELS_MAX))),
   sort: Schema.optional(PullRequestListSort),
 });
-type PullRequestListPreferences = typeof PullRequestListPreferences.Type;
+export type PullRequestListPreferences = typeof PullRequestListPreferences.Type;
+
+/** apps/web's pullRequestViewMatches: the same preferences, whatever order the labels are in. */
+export const preferencesKey = (preferences: PullRequestListPreferences) =>
+  JSON.stringify({ ...preferences, labels: preferences.labels?.toSorted() });
+
+/** The search patch that applies stored preferences: every list control, the open row kept. */
+export const searchPatchOfPreferences = (preferences: PullRequestListPreferences) => ({
+  involvement: preferences.involvement,
+  state: preferences.state,
+  sort: preferences.sort ?? ("ready" as const),
+  draft: preferences.draft ?? ("all" as const),
+  review: preferences.review ?? ("all" as const),
+  checks: preferences.checks ?? ("all" as const),
+  environmentId: preferences.environmentId,
+  projectId: preferences.projectId,
+  host: preferences.host,
+  q: preferences.q,
+  author: preferences.author,
+  labels: preferences.labels?.length ? preferences.labels : undefined,
+});
 
 export const pullRequestListPreferencesStore = storedJson(
   "t3.pullRequests.preferences",

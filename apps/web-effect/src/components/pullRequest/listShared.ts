@@ -33,16 +33,45 @@ import {
 } from "../../ui/index.ts";
 import { ResizeHandle } from "../panel/resize.ts";
 import { AvatarMark, MUTED } from "./presentation.ts";
+import {
+  SAVED_VIEW_NAME_MAX_LENGTH,
+  SavedViewIdentity,
+  savedViewNameError,
+} from "@t3tools/client-runtime/saved-views";
 import { DEFAULT_RESOLVED_KEYBINDINGS, resolveHandledCommand } from "../../lib/keybindings.ts";
 import { isShortcutBlockedByOpenLayer } from "../composer/promptEditor/typeToFocus.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { nativeMenu } from "../desktop/menus/nativeMenu.ts";
 
 /** A named set of list filters, kept in this browser like the web app's saved views. */
-export const savedViewSchema = <F extends Schema.Top>(filters: F) =>
-  Schema.Struct({ id: Schema.String, name: Schema.String, filters });
+/** apps/web's stored saved view: its identity and the list preferences it applies. */
+export const savedViewSchema = <P extends Schema.Top>(preferences: P) =>
+  Schema.Struct({ ...SavedViewIdentity.fields, preferences });
 
-export const SAVED_VIEW_NAME_MAX = 80;
+/** The saved-view name being written: a new view's, or a rename's (`id`). */
+export const ViewEditor = Schema.Struct({ id: Schema.NullOr(Schema.String), name: Schema.String });
+export type ViewEditor = typeof ViewEditor.Type;
+
+/**
+ * apps/web's SavedViewsMenu selection: the view picked last, else the first that matches the list
+ * now; `modified` once the list has moved away from the picked view.
+ */
+export function savedViewSelection<V extends { readonly id: string }>(
+  views: ReadonlyArray<V>,
+  pickedId: string,
+  matches: (view: V) => boolean,
+) {
+  const selected = views.find((view) => view.id === pickedId) ?? views.find(matches);
+  return { selected, modified: selected !== undefined && !matches(selected) };
+}
+
+/** A new view's id: unused by any view yet. */
+export const newViewId = (views: ReadonlyArray<{ readonly id: string }>, name: string) => {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+  let index = views.length + 1;
+  while (views.some((view) => view.id === `view-${index}-${slug}`)) index += 1;
+  return `view-${index}-${slug}`;
+};
 
 export const OpenExternal = Command.make(
   "OpenExternal",
@@ -319,6 +348,8 @@ export function ChoiceMenu<M>(
 }
 
 const SAVE_VIEW = "__save__";
+const UPDATE_VIEW = "__update__";
+const RENAME_VIEW = "__rename__";
 const DELETE_VIEW = "__delete__";
 
 /** apps/web's saved-views menu: pick a view, save the current filters, or delete the picked one. */
@@ -328,18 +359,21 @@ export function SavedViewsMenu<M>(
     readonly key: string;
     readonly state: ListMenuState;
     readonly views: ReadonlyArray<{ readonly id: string; readonly name: string }>;
-    readonly activeId: string;
+    readonly selectedId: string | null;
+    readonly modified: boolean;
     readonly list: "pullRequest" | "issue";
     readonly onOpen: M;
     readonly onClose: M;
     readonly onPick: (id: string) => M;
     readonly onStartNaming: M;
+    readonly onUpdate: M;
+    readonly onRename: M;
     readonly onDelete: M;
     readonly m: Messages;
   },
 ) {
   const m = input.m;
-  const active = input.views.find((view) => view.id === input.activeId);
+  const active = input.views.find((view) => view.id === input.selectedId);
   const label = m(msg({ context: "saved filter views menu" })`Views`);
   const savedViewsLabel = m(
     msg`${select({ list: input.list }, { pullRequest: "Saved pull request views", other: "Saved issue views" })}`,
@@ -351,7 +385,15 @@ export function SavedViewsMenu<M>(
       items: [
         ...input.views.map((view) => ({ value: view.id, label: view.name })),
         { value: SAVE_VIEW, label: m(msg("Save current view…")) },
-        ...(active ? [{ value: DELETE_VIEW, label: m(msg("Delete view")) }] : []),
+        ...(active && input.modified
+          ? [{ value: UPDATE_VIEW, label: m(msg("Update saved view")) }]
+          : []),
+        ...(active
+          ? [
+              { value: RENAME_VIEW, label: m(msg("Rename view…")) },
+              { value: DELETE_VIEW, label: m(msg("Delete view")) },
+            ]
+          : []),
       ],
       side: "bottom",
       align: "end",
@@ -362,17 +404,25 @@ export function SavedViewsMenu<M>(
       onPick: (value) =>
         value === SAVE_VIEW
           ? input.onStartNaming
-          : value === DELETE_VIEW
-            ? input.onDelete
-            : input.onPick(value),
+          : value === UPDATE_VIEW
+            ? input.onUpdate
+            : value === RENAME_VIEW
+              ? input.onRename
+              : value === DELETE_VIEW
+                ? input.onDelete
+                : input.onPick(value),
     }),
     view: (menu) =>
       h.div.class("contents").children(
         Button(h, { variant: "outline", element: menu.trigger({ element: h.button }) })
           .attr("aria-label", savedViewsLabel)
+          .attr("title", active?.name ?? savedViewsLabel)
           .children(
             LucideIcon(h, Bookmark, { size: 16 }),
             h.span.class("max-w-40 truncate").children(active?.name ?? label),
+            input.modified
+              ? h.span.attr("aria-label", m(msg("Modified view"))).children("*")
+              : null,
             LucideIcon(h, ChevronDown, { size: 12 }),
           ),
         Menu.Popup(h, menu)
@@ -383,8 +433,11 @@ export function SavedViewsMenu<M>(
               Menu.Item(h, menu, { value: view.id })
                 .key(view.id)
                 .attr("aria-label", view.name)
+                .attr("title", view.name)
                 .children(
-                  LucideIcon(h, view.id === input.activeId ? Check : Bookmark, { size: 16 }),
+                  LucideIcon(h, view.id === active?.id && !input.modified ? Check : Bookmark, {
+                    size: 16,
+                  }),
                   h.span.class("min-w-0 flex-1 truncate").children(view.name),
                 ),
             ),
@@ -392,6 +445,16 @@ export function SavedViewsMenu<M>(
             Menu.Item(h, menu, { value: SAVE_VIEW })
               .attr("aria-label", m(msg("Save current view…")))
               .children(LucideIcon(h, Plus, { size: 16 }), m(msg("Save current view…"))),
+            active && input.modified
+              ? Menu.Item(h, menu, { value: UPDATE_VIEW })
+                  .attr("aria-label", m(msg("Update saved view")))
+                  .children(m(msg("Update saved view")))
+              : null,
+            active
+              ? Menu.Item(h, menu, { value: RENAME_VIEW })
+                  .attr("aria-label", m(msg("Rename view…")))
+                  .children(m(msg("Rename view…")))
+              : null,
             active
               ? Menu.Item(h, menu, { value: DELETE_VIEW, variant: "destructive" })
                   .attr("aria-label", m(msg("Delete view")))
@@ -402,12 +465,15 @@ export function SavedViewsMenu<M>(
   });
 }
 
-/** The dialog that names the current filters as a saved view. */
+/** apps/web's view-name dialog: names the current filters as a view, or renames one. */
 export function SaveViewDialog<M>(
   h: Html.H<M>,
   input: {
     readonly list: "pullRequest" | "issue";
-    readonly name: string;
+    readonly editor: ViewEditor;
+    readonly views: ReadonlyArray<{ readonly id: string; readonly name: string }>;
+    /** `msg()` text for the empty name field. */
+    readonly placeholder: string;
     readonly onUpdateName: (value: string) => M;
     readonly onSave: M;
     readonly onCancel: M;
@@ -415,40 +481,56 @@ export function SaveViewDialog<M>(
   },
 ) {
   const m = input.m;
+  const error = savedViewNameError(input.editor.name, input.views, input.editor.id ?? undefined, m);
+  const showError = error !== null && input.editor.name.length > 0;
   return Dialog.Root(h, {
     key: "save-view",
     props: { open: true },
     onEmit: Dialog.events(h, { onClose: () => input.onCancel }),
     view: (dialog) =>
       Dialog.Content(h, dialog, {
-        size: "sm",
+        resolve: m,
         children: [
-          Dialog.Header(h).children(
-            Dialog.Title(h, dialog).children(
-              m(
-                msg`${select({ list: input.list }, { pullRequest: "Save PR view", other: "Save issue view" })}`,
+          h.form
+            .class("flex min-h-0 flex-col")
+            .on("submit", () => (error === null ? input.onSave : undefined), {
+              preventDefault: true,
+            })
+            .children(
+              Dialog.Header(h).children(
+                Dialog.Title(h, dialog).children(
+                  input.editor.id !== null
+                    ? m(
+                        msg`${select({ list: input.list }, { pullRequest: "Rename PR view", other: "Rename issue view" })}`,
+                      )
+                    : m(
+                        msg`${select({ list: input.list }, { pullRequest: "Save PR view", other: "Save issue view" })}`,
+                      ),
+                ),
+                Dialog.Description(h, dialog).children(
+                  m(msg("Save your search, filters, and sort order on this device.")),
+                ),
+              ),
+              Dialog.Panel(h).children(
+                h.label.class("flex flex-col gap-2 text-sm font-medium").children(
+                  m(msg("View name")),
+                  Input(h, { value: input.editor.name, onUpdate: input.onUpdateName })
+                    .attr("maxlength", String(SAVED_VIEW_NAME_MAX_LENGTH))
+                    .attr("placeholder", m(input.placeholder))
+                    .attr("autofocus", "")
+                    .attr("aria-invalid", showError ? "true" : undefined),
+                  showError
+                    ? h.p.class("text-sm font-normal text-destructive-foreground").children(error)
+                    : null,
+                ),
+              ),
+              Dialog.Footer(h).children(
+                Button(h, { variant: "outline", onPress: input.onCancel }).children(
+                  m(msg("Cancel")),
+                ),
+                Button(h, { type: "submit", disabled: error !== null }).children(m(msg("Save"))),
               ),
             ),
-            Dialog.Description(h, dialog).children(
-              m(msg("Save your search, filters, and sort order on this device.")),
-            ),
-          ),
-          Dialog.Panel(h).children(
-            h.label.class("flex flex-col gap-1.5 text-sm font-medium").children(
-              m(msg("View name")),
-              Input(h, { value: input.name, onUpdate: input.onUpdateName })
-                .attr("maxlength", String(SAVED_VIEW_NAME_MAX))
-                .on("keydown", ({ key }) => (key === "Enter" ? input.onSave : undefined)),
-            ),
-          ),
-          Dialog.Footer(h).children(
-            Button(h, { variant: "ghost", onPress: input.onCancel }).children(m(msg("Cancel"))),
-            Button(h, {
-              variant: "default",
-              disabled: input.name.trim().length === 0,
-              onPress: input.onSave,
-            }).children(m(msg("Save"))),
-          ),
         ],
       }),
   });

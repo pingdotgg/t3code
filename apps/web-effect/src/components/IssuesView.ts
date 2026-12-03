@@ -2,11 +2,7 @@ import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import {
-  IssueInvolvement,
-  IssueListSort,
-  IssueListState,
   type IssueTrackerSummary,
-  ProjectId,
   ScopedProjectRef,
   ScopedThreadRef,
   ResolvedKeybindingsConfig,
@@ -70,6 +66,14 @@ import {
   type ListPage,
 } from "./issue/issueList.ts";
 import { IssueRefArgs, issueRefKey } from "./issue/issueRef.ts";
+import {
+  IssueListPreferences,
+  issueListPreferencesStore,
+  issuePreferencesKey,
+  issueSearchPatchOfPreferences,
+  preferencesOfIssueSearch,
+} from "./issue/issueListPreferences.ts";
+import { savedViewNameError } from "@t3tools/client-runtime/saved-views";
 import { IssuesRoutes, type IssuesRoute, type IssuesSearch } from "./issue/issuesRoute.ts";
 import {
   ChoiceMenu,
@@ -83,7 +87,10 @@ import {
   RowContextMenu,
   SavedViewsMenu,
   SaveViewDialog,
+  newViewId,
   savedViewSchema,
+  savedViewSelection,
+  ViewEditor,
   type FilterGroup,
   listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
@@ -101,34 +108,12 @@ import {
   TEXT_2XS,
 } from "./pullRequest/presentation.ts";
 
-const SavedFilters = Schema.Struct({
-  status: IssueListState,
-  who: IssueInvolvement,
-  order: IssueListSort,
-  q: Schema.optional(Schema.String),
-  host: Schema.optional(Schema.String),
-  label: Schema.optional(Schema.String),
-  assignee: Schema.optional(Schema.String),
-  projectId: Schema.optional(ProjectId),
-  hideProjects: Schema.optional(Schema.Array(ProjectId)),
-});
-const SavedView = savedViewSchema(SavedFilters);
+const SavedView = savedViewSchema(IssueListPreferences);
 type SavedView = typeof SavedView.Type;
-const savedViewsStore = storedJson("t3.webEffect.issues.savedViews", Schema.Array(SavedView));
+/** apps/web's ISSUE_SAVED_VIEWS: the same key and shape, so both apps list the same views. */
+const savedViewsStore = storedJson("t3.issues.savedViews", Schema.Array(SavedView));
 const panelWidthStore = storedJson("t3code:issue-panel-width", Schema.NullOr(Schema.Number));
 const persistViews = (views: ReadonlyArray<SavedView>) => savedViewsStore.save(views);
-
-const savedFiltersOf = (search: IssuesSearch): typeof SavedFilters.Type => ({
-  status: search.status,
-  who: search.who,
-  order: search.order,
-  ...(search.q === undefined ? {} : { q: search.q }),
-  ...(search.host === undefined ? {} : { host: search.host }),
-  ...(search.label === undefined ? {} : { label: search.label }),
-  ...(search.assignee === undefined ? {} : { assignee: search.assignee }),
-  ...(search.projectId === undefined ? {} : { projectId: search.projectId }),
-  ...(search.hideProjects === undefined ? {} : { hideProjects: search.hideProjects }),
-});
 
 export const IssuesProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
@@ -168,7 +153,7 @@ export const IssuesModel = Schema.Struct({
   overrides: Schema.Record(Schema.String, DetailOverride),
   savedViews: Schema.Array(SavedView),
   activeViewId: Schema.String,
-  namingView: Schema.NullOr(Schema.String),
+  viewEditor: Schema.NullOr(ViewEditor),
   rowMenu: Schema.NullOr(Schema.Struct({ key: Schema.String, x: Schema.Number, y: Schema.Number })),
   notice: Schema.NullOr(Schema.String),
 });
@@ -184,6 +169,8 @@ export const IssuesMessage = UiSchema.TaggedEnum({
   PressedSaveView: {},
   UpdatedViewName: { value: Schema.String },
   ConfirmedSaveView: {},
+  PressedUpdateView: {},
+  PressedRenameView: {},
   CancelledSaveView: {},
   PressedDeleteView: {},
   PickedFilter: { group: Schema.String, value: Schema.String },
@@ -251,24 +238,44 @@ type Current = { readonly props: IssuesProps; readonly model: IssuesModel };
 
 const routeOf = ($: Current): IssuesRoute => $.props.route ?? $.model.localRoute;
 
+const SAVED_VIEW_PLACEHOLDER = msg("Issues Assigned to Me");
+
+const currentPreferences = ($: Current) =>
+  preferencesOfIssueSearch(routeOf($).search, $.props.projects ?? []);
+
+/** The saved view the menu shows, and whether the list has moved away from it. */
+const viewSelection = ($: Current) => {
+  const current = issuePreferencesKey(currentPreferences($));
+  return savedViewSelection(
+    $.model.savedViews,
+    $.model.activeViewId,
+    (view) => issuePreferencesKey(view.preferences) === current,
+  );
+};
+
 /** Writes the search through the Router when the page has a route, else into the local route. */
 function navigate($: Current, patch: IssueSearchPatch) {
   const route = $.props.route;
-  if (route !== undefined) {
-    return {
-      localRoute: $.model.localRoute,
-      commands: [Router.patchSearch(IssuesRoutes, route, patch).pipe(Command.asNoop)],
-    };
-  }
-  const search: Record<string, unknown> = { ...$.model.localRoute.search };
+  const search: Record<string, unknown> = { ...(route ?? $.model.localRoute).search };
   for (const [key, value] of Object.entries(patch)) {
     if (value === undefined) delete search[key];
     else search[key] = value;
   }
-  return {
-    localRoute: IssuesRoutes.make({ _tag: "Issues", params: {}, search }),
-    commands: [],
-  };
+  const next = IssuesRoutes.make({ _tag: "Issues", params: {}, search });
+  // As apps/web, the list's controls (not the picked issue) are remembered for the next visit.
+  const projects = $.props.projects ?? [];
+  const preferences = preferencesOfIssueSearch(next.search, projects);
+  const remember =
+    JSON.stringify(preferences) === JSON.stringify(currentPreferences($))
+      ? []
+      : [issueListPreferencesStore.save(preferences)];
+  if (route !== undefined) {
+    return {
+      localRoute: $.model.localRoute,
+      commands: [Router.patchSearch(IssuesRoutes, route, patch).pipe(Command.asNoop), ...remember],
+    };
+  }
+  return { localRoute: next, commands: remember };
 }
 
 interface HeldList {
@@ -345,7 +352,7 @@ export const IssuesView = Html.component({
       overrides: {},
       savedViews: savedViewsStore.readOr([]),
       activeViewId: "",
-      namingView: null,
+      viewEditor: null,
       rowMenu: null,
       notice: null,
     }),
@@ -413,30 +420,64 @@ export const IssuesView = Html.component({
       PickedSavedView: ($, { id }) => {
         const view = $.model.savedViews.find((v) => v.id === id);
         if (!view) return $.evolve({ activeViewId: "" });
-        const { localRoute, commands } = navigate($, { ...CLEAR_FILTERS, ...view.filters });
+        const { localRoute, commands } = navigate(
+          $,
+          issueSearchPatchOfPreferences(view.preferences),
+        );
         return $.evolve({
           localRoute,
           activeViewId: id,
-          sentQuery: (view.filters.q ?? "").trim(),
+          sentQuery: (view.preferences.q ?? "").trim(),
         }).run(...commands);
       },
-      PressedSaveView: ($) => $.evolve({ namingView: "", menu: CLOSED_MENU }),
-      UpdatedViewName: ($, { value }) => $.evolve({ namingView: value }),
-      CancelledSaveView: ($) => $.evolve({ namingView: null }),
+      PressedSaveView: ($) => {
+        const suggested =
+          routeOf($).search.who === "assigned"
+            ? messagesFor($.reads.i18n.locale)(SAVED_VIEW_PLACEHOLDER)
+            : "";
+        return $.evolve({ viewEditor: { id: null, name: suggested }, menu: CLOSED_MENU });
+      },
+      PressedRenameView: ($) => {
+        const { selected } = viewSelection($);
+        return selected === undefined
+          ? $
+          : $.evolve({ viewEditor: { id: selected.id, name: selected.name }, menu: CLOSED_MENU });
+      },
+      UpdatedViewName: ($, { value }) =>
+        $.evolve({ viewEditor: (editor) => (editor === null ? null : { ...editor, name: value }) }),
+      CancelledSaveView: ($) => $.evolve({ viewEditor: null }),
       ConfirmedSaveView: ($) => {
-        const name = $.model.namingView?.trim() ?? "";
-        if (name.length === 0) return $;
-        const id = `view-${$.model.savedViews.length + 1}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
-        const views = [
-          ...$.model.savedViews.filter((view) => view.name !== name),
-          { id, name, filters: savedFiltersOf(routeOf($).search) },
-        ];
-        return $.evolve({ savedViews: views, activeViewId: id, namingView: null }).run(
+        const editor = $.model.viewEditor;
+        if (editor === null) return $;
+        if (savedViewNameError(editor.name, $.model.savedViews, editor.id ?? undefined) !== null)
+          return $;
+        const name = editor.name.trim();
+        if (editor.id !== null) {
+          const renamedId = editor.id;
+          const views = $.model.savedViews.map((view) =>
+            view.id === renamedId ? { ...view, name } : view,
+          );
+          return $.evolve({ savedViews: views, viewEditor: null }).run(persistViews(views));
+        }
+        const id = newViewId($.model.savedViews, name);
+        const views = [...$.model.savedViews, { id, name, preferences: currentPreferences($) }];
+        return $.evolve({ savedViews: views, activeViewId: id, viewEditor: null }).run(
           persistViews(views),
         );
       },
+      PressedUpdateView: ($) => {
+        const { selected } = viewSelection($);
+        if (selected === undefined) return $;
+        const preferences = currentPreferences($);
+        const views = $.model.savedViews.map((view) =>
+          view.id === selected.id ? { ...view, preferences } : view,
+        );
+        return $.evolve({ savedViews: views, menu: CLOSED_MENU }).run(persistViews(views));
+      },
       PressedDeleteView: ($) => {
-        const views = $.model.savedViews.filter((view) => view.id !== $.model.activeViewId);
+        const { selected } = viewSelection($);
+        if (selected === undefined) return $;
+        const views = $.model.savedViews.filter((view) => view.id !== selected.id);
         return $.evolve({ savedViews: views, activeViewId: "" }).run(persistViews(views));
       },
       PickedFilter: ($, { group, value }) => {
@@ -444,7 +485,7 @@ export const IssuesView = Html.component({
         const menu = group === "projects" ? $.model.menu : CLOSED_MENU;
         if (patch === null) return $.evolve({ menu });
         const { localRoute, commands } = navigate($, patch);
-        return $.evolve({ localRoute, menu, activeViewId: "" }).run(...commands);
+        return $.evolve({ localRoute, menu }).run(...commands);
       },
       RequestedOpenMenu: ($, { menu }) => $.evolve({ menu: { open: menu, submenu: null } }),
       RequestedCloseMenu: ($) => $.evolve({ menu: CLOSED_MENU }),
@@ -454,7 +495,7 @@ export const IssuesView = Html.component({
         $.evolve({ menu: (menu) => ({ open: menu.open, submenu: null }) }),
       PressedClearFilters: ($) => {
         const { localRoute, commands } = navigate($, CLEAR_FILTERS);
-        return $.evolve({ localRoute, activeViewId: "", sentQuery: "" }).run(...commands);
+        return $.evolve({ localRoute, sentQuery: "" }).run(...commands);
       },
       PressedShowAllProjects: ($) => {
         const { localRoute, commands } = navigate($, { hideProjects: undefined });
@@ -462,7 +503,7 @@ export const IssuesView = Html.component({
       },
       UpdatedQuery: ($, { query }) => {
         const { localRoute, commands } = navigate($, { q: query.length === 0 ? undefined : query });
-        return $.evolve({ localRoute, activeViewId: "" }).run(
+        return $.evolve({ localRoute }).run(
           ...commands,
           WaitBeforeSearch.make({ query: query.trim() }).pipe(
             Command.map(() => IssuesMessage.CompletedWaitBeforeSearch({ query: query.trim() })),
@@ -510,6 +551,7 @@ export const IssuesView = Html.component({
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
+      const views = viewSelection({ props: h.props, model });
       const listResult = h.queries.list;
       const held = AsyncResult.value(listResult);
       const current = { props: h.props, model };
@@ -1031,12 +1073,15 @@ export const IssuesView = Html.component({
                           key: "issue-views",
                           state: model.menu,
                           views: model.savedViews,
-                          activeId: model.activeViewId,
+                          selectedId: views.selected?.id ?? null,
+                          modified: views.modified,
                           list: "issue",
                           onOpen: IssuesMessage.RequestedOpenMenu({ menu: "views" }),
                           onClose: IssuesMessage.RequestedCloseMenu(),
                           onPick: (id) => IssuesMessage.PickedSavedView({ id }),
                           onStartNaming: IssuesMessage.PressedSaveView(),
+                          onUpdate: IssuesMessage.PressedUpdateView(),
+                          onRename: IssuesMessage.PressedRenameView(),
                           onDelete: IssuesMessage.PressedDeleteView(),
                           m,
                         }),
@@ -1152,10 +1197,12 @@ export const IssuesView = Html.component({
                   ),
                 ],
               }),
-          model.namingView !== null
+          model.viewEditor !== null
             ? SaveViewDialog(h, {
                 list: "issue",
-                name: model.namingView,
+                editor: model.viewEditor,
+                views: model.savedViews,
+                placeholder: SAVED_VIEW_PLACEHOLDER,
                 onUpdateName: (value) => IssuesMessage.UpdatedViewName({ value }),
                 onSave: IssuesMessage.ConfirmedSaveView(),
                 onCancel: IssuesMessage.CancelledSaveView(),

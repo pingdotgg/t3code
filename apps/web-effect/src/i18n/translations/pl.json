@@ -6744,6 +6744,7 @@
   "9271f6464e102e5a": "Rozpocznij wątek",
   "3e8600bbd366d3b6": "Kopiuj link",
   "1dba85ab5c18ecc0": "Kopiuj klucz zgłoszenia",
+  "5e187b57c02408b8": "Zgłoszenia przypisane do mnie",
   "f0f10661820bdfea": "Skopiowano",
   "b0f0eb1ac68d5dc8": "Clipboard API jest niedostępne.",
   "3300abccca3cab30": [
@@ -6886,6 +6887,7 @@
   "9bf7f9fb43165b8d": "Przejrzyj w wątku",
   "f26ab6a2e936b241": "Kopiuj numer",
   "620720c79310b6cc": "Skopiuj nazwę gałęzi",
+  "536afa69113b3cdc": "Pull requesty oczekujące na mój przegląd",
   "f02a7d2cb457ef60": "Skopiowano nazwę gałęzi",
   "7d63b633f9abbc41": [
     [
@@ -9846,7 +9848,20 @@
     ]
   ],
   "615a9ee126070fb6": "Zapisz bieżący widok…",
+  "42fe44dc8844d5bd": "Update saved view",
+  "ed59284b7fcf8dbc": "Rename view…",
   "3961708dd5257576": "Usuń widok",
+  "05ab80fdd16c028c": "Zmodyfikowany widok",
+  "9970a739c4907e43": [
+    [
+      "list",
+      "select",
+      {
+        "other": "Zmień nazwę widoku zgłoszenia",
+        "pullRequest": "Zmień nazwę widoku PR"
+      }
+    ]
+  ],
   "3ddb2a7139c59fb9": [
     [
       "list",

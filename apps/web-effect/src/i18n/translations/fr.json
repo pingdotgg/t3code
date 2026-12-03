@@ -6097,6 +6097,7 @@
   "9271f6464e102e5a": "Démarrer un fil",
   "3e8600bbd366d3b6": "Copier le lien",
   "1dba85ab5c18ecc0": "Copier la clé du ticket",
+  "5e187b57c02408b8": "Tickets qui me sont assignés",
   "f0f10661820bdfea": "Copié",
   "b0f0eb1ac68d5dc8": "API Presse-papiers indisponible.",
   "3300abccca3cab30": [
@@ -6235,6 +6236,7 @@
   "9bf7f9fb43165b8d": "Examiner dans le fil",
   "f26ab6a2e936b241": "Copier le numéro",
   "620720c79310b6cc": "Copier le nom de la branche",
+  "536afa69113b3cdc": "PR qui demandent ma revue",
   "f02a7d2cb457ef60": "Nom de la branche copié",
   "7d63b633f9abbc41": [
     [
@@ -8969,7 +8971,20 @@
     ]
   ],
   "615a9ee126070fb6": "Enregistrer la vue actuelle…",
+  "42fe44dc8844d5bd": "Update saved view",
+  "ed59284b7fcf8dbc": "Rename view…",
   "3961708dd5257576": "Supprimer la vue",
+  "05ab80fdd16c028c": "Vue modifiée",
+  "9970a739c4907e43": [
+    [
+      "list",
+      "select",
+      {
+        "other": "Renommer la vue de tickets",
+        "pullRequest": "Renommer la vue de PR"
+      }
+    ]
+  ],
   "3ddb2a7139c59fb9": [
     [
       "list",

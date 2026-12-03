@@ -6052,6 +6052,7 @@
   "9271f6464e102e5a": "Iniciar thread",
   "3e8600bbd366d3b6": "Copiar link",
   "1dba85ab5c18ecc0": "Copiar chave da issue",
+  "5e187b57c02408b8": "Issues atribuídas a mim",
   "f0f10661820bdfea": "Copiado",
   "b0f0eb1ac68d5dc8": "API da área de transferência indisponível.",
   "3300abccca3cab30": [
@@ -6190,6 +6191,7 @@
   "9bf7f9fb43165b8d": "Revisar na thread",
   "f26ab6a2e936b241": "Copiar número",
   "620720c79310b6cc": "Copiar nome do branch",
+  "536afa69113b3cdc": "PRs que pedem minha revisão",
   "f02a7d2cb457ef60": "Nome do branch copiado",
   "7d63b633f9abbc41": [
     [
@@ -8910,7 +8912,20 @@
     ]
   ],
   "615a9ee126070fb6": "Salvar visualização atual…",
+  "42fe44dc8844d5bd": "Update saved view",
+  "ed59284b7fcf8dbc": "Rename view…",
   "3961708dd5257576": "Excluir visualização",
+  "05ab80fdd16c028c": "Visualização modificada",
+  "9970a739c4907e43": [
+    [
+      "list",
+      "select",
+      {
+        "other": "Renomear visualização de issues",
+        "pullRequest": "Renomear visualização de PR"
+      }
+    ]
+  ],
   "3ddb2a7139c59fb9": [
     [
       "list",

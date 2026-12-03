@@ -2,8 +2,6 @@ import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import * as Stream from "effect/Stream";
 import {
-  PullRequestInvolvement,
-  PullRequestListState,
   ProjectId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -66,14 +64,21 @@ import {
   RowContextMenu,
   SavedViewsMenu,
   SaveViewDialog,
+  newViewId,
   savedViewSchema,
+  savedViewSelection,
+  ViewEditor,
   type FilterGroup,
   listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
 import {
+  preferencesKey,
   preferencesOfSearch,
+  PullRequestListPreferences,
   pullRequestListPreferencesStore,
+  searchPatchOfPreferences,
 } from "./pullRequest/pullRequestListPreferences.ts";
+import { savedViewNameError } from "@t3tools/client-runtime/saved-views";
 import { SORT_OPTIONS } from "./pullRequest/listSort.ts";
 import { PullRequestDetailPanel } from "./pullRequest/PullRequestDetailPanel.ts";
 import {
@@ -141,11 +146,8 @@ import {
   sweptRows,
 } from "./pullRequest/quickActions.ts";
 import {
-  ChecksFilter,
-  DraftFilter,
   PullRequestListSort,
   PullRequestsRoutes,
-  ReviewFilter,
   type PullRequestsRoute,
   type PullRequestsSearch,
 } from "./pullRequest/pullRequestsRoute.ts";
@@ -153,38 +155,10 @@ import { formatRelativeTimeLabel } from "../lib/time.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import { storedJson } from "../lib/storage.ts";
 
-const SavedFilters = Schema.Struct({
-  state: PullRequestListState,
-  involvement: PullRequestInvolvement,
-  sort: PullRequestListSort,
-  draft: DraftFilter,
-  review: ReviewFilter,
-  checks: ChecksFilter,
-  author: Schema.optional(Schema.String),
-  labels: Schema.optional(Schema.Array(Schema.String)),
-  q: Schema.optional(Schema.String),
-  projectId: Schema.optional(ProjectId),
-  host: Schema.optional(Schema.String),
-  environmentId: Schema.optional(EnvironmentId),
-});
-const SavedView = savedViewSchema(SavedFilters);
+const SavedView = savedViewSchema(PullRequestListPreferences);
 type SavedView = typeof SavedView.Type;
-const savedViewsStore = storedJson("t3.webEffect.pullRequests.savedViews", Schema.Array(SavedView));
-
-const savedFiltersOf = (search: PullRequestsSearch): typeof SavedFilters.Type => ({
-  state: search.state,
-  involvement: search.involvement,
-  sort: search.sort,
-  draft: search.draft,
-  review: search.review,
-  checks: search.checks,
-  ...(search.author === undefined ? {} : { author: search.author }),
-  ...(search.labels === undefined ? {} : { labels: search.labels }),
-  ...(search.q === undefined ? {} : { q: search.q }),
-  ...(search.projectId === undefined ? {} : { projectId: search.projectId }),
-  ...(search.host === undefined ? {} : { host: search.host }),
-  ...(search.environmentId === undefined ? {} : { environmentId: search.environmentId }),
-});
+/** apps/web's PULL_REQUEST_SAVED_VIEWS: the same key and shape, so both apps list the same views. */
+const savedViewsStore = storedJson("t3.pullRequests.savedViews", Schema.Array(SavedView));
 
 const RowMenu = Schema.Struct({ key: Schema.String, x: Schema.Number, y: Schema.Number });
 
@@ -237,8 +211,9 @@ export const PullRequestsModel = Schema.Struct({
   /** What the detail panel changed since the list was read, by row key. */
   overrides: Schema.Record(Schema.String, DetailOverride),
   savedViews: Schema.Array(SavedView),
+  /** The view picked last; with none, the menu shows the first view the list matches. */
   activeViewId: Schema.String,
-  namingView: Schema.NullOr(Schema.String),
+  viewEditor: Schema.NullOr(ViewEditor),
   rowMenu: Schema.NullOr(RowMenu),
   notice: Schema.NullOr(Schema.String),
   /** apps/web's speed mode: Shift alone is held, so each row shows its quick actions. */
@@ -279,6 +254,8 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   PressedSaveView: {},
   UpdatedViewName: { value: Schema.String },
   ConfirmedSaveView: {},
+  PressedUpdateView: {},
+  PressedRenameView: {},
   CancelledSaveView: {},
   PressedDeleteView: {},
   ChangedPullRequestDetail: {
@@ -451,6 +428,18 @@ type Current = {
 };
 
 const routeOf = ($: Current): PullRequestsRoute => $.props.route ?? $.model.localRoute;
+
+const SAVED_VIEW_PLACEHOLDER = msg("PRs Requesting My Review");
+
+/** The saved view the menu shows, and whether the list has moved away from it. */
+const viewSelection = ($: Current) => {
+  const current = preferencesKey(preferencesOfSearch(routeOf($).search));
+  return savedViewSelection(
+    $.model.savedViews,
+    $.model.activeViewId,
+    (view) => preferencesKey(view.preferences) === current,
+  );
+};
 
 /**
  * Writes the search: through the Router when the page has a route, else into the local route.
@@ -736,7 +725,7 @@ export const PullRequestsView = Html.component({
         overrides: {},
         savedViews: savedViewsStore.readOr([]),
         activeViewId: "",
-        namingView: null,
+        viewEditor: null,
         rowMenu: null,
         notice: null,
         speedMode: false,
@@ -750,12 +739,12 @@ export const PullRequestsView = Html.component({
         if (group === "labels") {
           // A label is a checkbox: the menu stays open for the next one.
           const { localRoute, commands } = navigate($, toggleLabel(routeOf($).search, value));
-          return $.evolve({ localRoute, activeViewId: "" }).run(...commands);
+          return $.evolve({ localRoute }).run(...commands);
         }
         const patch = pickFilter(group, value);
         if (patch === null) return $.evolve({ menu: CLOSED_MENU });
         const { localRoute, commands } = navigate($, patch);
-        return $.evolve({ localRoute, menu: CLOSED_MENU, activeViewId: "" }).run(...commands);
+        return $.evolve({ localRoute, menu: CLOSED_MENU }).run(...commands);
       },
       RequestedOpenMenu: ($, { menu }) => $.evolve({ menu: { open: menu, submenu: null } }),
       RequestedCloseMenu: ($) => $.evolve({ menu: CLOSED_MENU }),
@@ -764,11 +753,11 @@ export const PullRequestsView = Html.component({
         $.evolve({ menu: (menu) => ({ open: menu.open, submenu: null }) }),
       PressedClearFilters: ($) => {
         const { localRoute, commands } = navigate($, CLEAR_FILTERS);
-        return $.evolve({ localRoute, activeViewId: "", sentQuery: "" }).run(...commands);
+        return $.evolve({ localRoute, sentQuery: "" }).run(...commands);
       },
       UpdatedQuery: ($, { query }) => {
         const { localRoute, commands } = navigate($, { q: query.length === 0 ? undefined : query });
-        return $.evolve({ localRoute, activeViewId: "" }).run(
+        return $.evolve({ localRoute }).run(
           ...commands,
           WaitBeforeSearch.make({ query: query.trim() }).pipe(
             Command.map(() =>
@@ -874,33 +863,65 @@ export const PullRequestsView = Html.component({
       PickedSavedView: ($, { id }) => {
         const view = $.model.savedViews.find((v) => v.id === id);
         if (!view) return $.evolve({ activeViewId: "" });
-        const { localRoute, commands } = navigate($, {
-          ...CLEAR_FILTERS,
-          ...view.filters,
-        });
+        const { localRoute, commands } = navigate($, searchPatchOfPreferences(view.preferences));
         return $.evolve({
           localRoute,
           activeViewId: id,
-          sentQuery: (view.filters.q ?? "").trim(),
+          sentQuery: (view.preferences.q ?? "").trim(),
         }).run(...commands);
       },
-      PressedSaveView: ($) => $.evolve({ namingView: "", menu: CLOSED_MENU }),
-      UpdatedViewName: ($, { value }) => $.evolve({ namingView: value }),
-      CancelledSaveView: ($) => $.evolve({ namingView: null }),
+      PressedSaveView: ($) => {
+        const preferences = preferencesOfSearch(routeOf($).search);
+        const suggested =
+          preferences.involvement === "reviewing"
+            ? messagesFor($.reads.i18n.locale)(SAVED_VIEW_PLACEHOLDER)
+            : "";
+        return $.evolve({ viewEditor: { id: null, name: suggested }, menu: CLOSED_MENU });
+      },
+      PressedRenameView: ($) => {
+        const { selected } = viewSelection($);
+        return selected === undefined
+          ? $
+          : $.evolve({ viewEditor: { id: selected.id, name: selected.name }, menu: CLOSED_MENU });
+      },
+      UpdatedViewName: ($, { value }) =>
+        $.evolve({ viewEditor: (editor) => (editor === null ? null : { ...editor, name: value }) }),
+      CancelledSaveView: ($) => $.evolve({ viewEditor: null }),
       ConfirmedSaveView: ($) => {
-        const name = $.model.namingView?.trim() ?? "";
-        if (name.length === 0) return $;
-        const id = `view-${$.model.savedViews.length + 1}-${name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`;
+        const editor = $.model.viewEditor;
+        if (editor === null) return $;
+        if (savedViewNameError(editor.name, $.model.savedViews, editor.id ?? undefined) !== null)
+          return $;
+        const name = editor.name.trim();
+        if (editor.id !== null) {
+          const renamedId = editor.id;
+          const views = $.model.savedViews.map((view) =>
+            view.id === renamedId ? { ...view, name } : view,
+          );
+          return $.evolve({ savedViews: views, viewEditor: null }).run(persistViews(views));
+        }
+        const id = newViewId($.model.savedViews, name);
         const views = [
-          ...$.model.savedViews.filter((view) => view.name !== name),
-          { id, name, filters: savedFiltersOf(routeOf($).search) },
+          ...$.model.savedViews,
+          { id, name, preferences: preferencesOfSearch(routeOf($).search) },
         ];
-        return $.evolve({ savedViews: views, activeViewId: id, namingView: null }).run(
+        return $.evolve({ savedViews: views, activeViewId: id, viewEditor: null }).run(
           persistViews(views),
         );
       },
+      PressedUpdateView: ($) => {
+        const { selected } = viewSelection($);
+        if (selected === undefined) return $;
+        const preferences = preferencesOfSearch(routeOf($).search);
+        const views = $.model.savedViews.map((view) =>
+          view.id === selected.id ? { ...view, preferences } : view,
+        );
+        return $.evolve({ savedViews: views, menu: CLOSED_MENU }).run(persistViews(views));
+      },
       PressedDeleteView: ($) => {
-        const views = $.model.savedViews.filter((view) => view.id !== $.model.activeViewId);
+        const { selected } = viewSelection($);
+        if (selected === undefined) return $;
+        const views = $.model.savedViews.filter((view) => view.id !== selected.id);
         return $.evolve({ savedViews: views, activeViewId: "" }).run(persistViews(views));
       },
       ChangedPullRequestDetail: ($, { reference, state, isDraft, title }) =>
@@ -1338,6 +1359,7 @@ export const PullRequestsView = Html.component({
         },
       ];
 
+      const views = viewSelection({ props: h.props, model });
       const actionsOf = hostActionsOf(data.providers);
       const swept = new Set(
         model.sweep === null
@@ -1801,12 +1823,15 @@ export const PullRequestsView = Html.component({
                           key: "pr-views",
                           state: model.menu,
                           views: model.savedViews,
-                          activeId: model.activeViewId,
+                          selectedId: views.selected?.id ?? null,
+                          modified: views.modified,
                           list: "pullRequest",
                           onOpen: PullRequestsMessage.RequestedOpenMenu({ menu: "views" }),
                           onClose: PullRequestsMessage.RequestedCloseMenu(),
                           onPick: (id) => PullRequestsMessage.PickedSavedView({ id }),
                           onStartNaming: PullRequestsMessage.PressedSaveView(),
+                          onUpdate: PullRequestsMessage.PressedUpdateView(),
+                          onRename: PullRequestsMessage.PressedRenameView(),
                           onDelete: PullRequestsMessage.PressedDeleteView(),
                           m,
                         }),
@@ -1916,10 +1941,12 @@ export const PullRequestsView = Html.component({
                   ),
                 ],
               }),
-          model.namingView !== null
+          model.viewEditor !== null
             ? SaveViewDialog(h, {
                 list: "pullRequest",
-                name: model.namingView,
+                editor: model.viewEditor,
+                views: model.savedViews,
+                placeholder: SAVED_VIEW_PLACEHOLDER,
                 onUpdateName: (value) => PullRequestsMessage.UpdatedViewName({ value }),
                 onSave: PullRequestsMessage.ConfirmedSaveView(),
                 onCancel: PullRequestsMessage.CancelledSaveView(),

@@ -6003,6 +6003,7 @@
   "9271f6464e102e5a": "Starta tråd",
   "3e8600bbd366d3b6": "Kopiera länk",
   "1dba85ab5c18ecc0": "Kopiera ärendenyckel",
+  "5e187b57c02408b8": "Ärenden tilldelade till mig",
   "f0f10661820bdfea": "Kopierat",
   "b0f0eb1ac68d5dc8": "Urklipps-API:t är inte tillgängligt.",
   "3300abccca3cab30": [
@@ -6141,6 +6142,7 @@
   "9bf7f9fb43165b8d": "Granska i tråd",
   "f26ab6a2e936b241": "Kopiera nummer",
   "620720c79310b6cc": "Kopiera grennamn",
+  "536afa69113b3cdc": "PR:er som väntar på min granskning",
   "f02a7d2cb457ef60": "Grennamnet kopierades",
   "7d63b633f9abbc41": [
     [
@@ -8850,7 +8852,20 @@
     ]
   ],
   "615a9ee126070fb6": "Spara aktuell vy…",
+  "42fe44dc8844d5bd": "Update saved view",
+  "ed59284b7fcf8dbc": "Rename view…",
   "3961708dd5257576": "Ta bort vy",
+  "05ab80fdd16c028c": "Ändrad vy",
+  "9970a739c4907e43": [
+    [
+      "list",
+      "select",
+      {
+        "other": "Byt namn på ärendevy",
+        "pullRequest": "Byt namn på PR-vy"
+      }
+    ]
+  ],
   "3ddb2a7139c59fb9": [
     [
       "list",

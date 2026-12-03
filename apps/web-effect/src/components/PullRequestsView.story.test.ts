@@ -137,3 +137,43 @@ it.effect("a Close dragged across rows closes each open row it crossed, in one b
     assert.deepStrictEqual(s.model.rowActions, {});
   }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );
+
+it("saved views keep apps/web's shape, show as modified, and update or rename in place", () => {
+  const s = Story.start(PullRequestsView, { theme: "dark" });
+  s.resolve(HtmlCommand.Focus, { found: true }).keepPending("restored").keepPending("list");
+  const persisted = () => s.pending.filter((entry) => entry.command.name === "PersistStoredValue");
+  const settle = () => {
+    for (const _ of persisted()) s.resolve(PersistStoredValue, Component.noop);
+  };
+
+  s.send(PullRequestsMessage.PressedSaveView());
+  s.send(PullRequestsMessage.UpdatedViewName({ value: "Mine" }));
+  s.send(PullRequestsMessage.ConfirmedSaveView());
+  assert.deepStrictEqual(persisted()[0]?.command.args, {
+    key: "t3.pullRequests.savedViews",
+    value: JSON.stringify([
+      { id: "view-1-mine", name: "Mine", preferences: { involvement: "all", state: "open" } },
+    ]),
+  });
+  settle();
+
+  // A changed filter keeps the view picked, marked as modified, until it is updated.
+  s.send(PullRequestsMessage.PickedSort({ sort: "newest" }));
+  settle();
+  s.send(PullRequestsMessage.PressedUpdateView());
+  assert.deepStrictEqual(s.model.savedViews[0]?.preferences, {
+    involvement: "all",
+    state: "open",
+    sort: "newest",
+  });
+  settle();
+
+  s.send(PullRequestsMessage.PressedRenameView());
+  s.send(PullRequestsMessage.UpdatedViewName({ value: "Newest first" }));
+  s.send(PullRequestsMessage.ConfirmedSaveView());
+  assert.deepStrictEqual(
+    s.model.savedViews.map((view) => [view.id, view.name]),
+    [["view-1-mine", "Newest first"]],
+  );
+  settle();
+});

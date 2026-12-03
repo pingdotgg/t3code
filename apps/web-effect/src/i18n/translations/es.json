@@ -6052,6 +6052,7 @@
   "9271f6464e102e5a": "Iniciar hilo",
   "3e8600bbd366d3b6": "Copiar enlace",
   "1dba85ab5c18ecc0": "Copiar clave de la issue",
+  "5e187b57c02408b8": "Issues asignadas a mí",
   "f0f10661820bdfea": "Copiado",
   "b0f0eb1ac68d5dc8": "La API del portapapeles no está disponible.",
   "3300abccca3cab30": [
@@ -6190,6 +6191,7 @@
   "9bf7f9fb43165b8d": "Revisar en un hilo",
   "f26ab6a2e936b241": "Copiar número",
   "620720c79310b6cc": "Copiar nombre de la rama",
+  "536afa69113b3cdc": "PR que solicitan mi revisión",
   "f02a7d2cb457ef60": "Nombre de la rama copiado",
   "7d63b633f9abbc41": [
     [
@@ -8917,7 +8919,20 @@
     ]
   ],
   "615a9ee126070fb6": "Guardar vista actual…",
+  "42fe44dc8844d5bd": "Update saved view",
+  "ed59284b7fcf8dbc": "Rename view…",
   "3961708dd5257576": "Eliminar vista",
+  "05ab80fdd16c028c": "Vista modificada",
+  "9970a739c4907e43": [
+    [
+      "list",
+      "select",
+      {
+        "other": "Cambiar nombre de la vista de issues",
+        "pullRequest": "Cambiar nombre de la vista de PR"
+      }
+    ]
+  ],
   "3ddb2a7139c59fb9": [
     [
       "list",

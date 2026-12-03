@@ -86,6 +86,7 @@ import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { AsyncResult } from "effect/reactivity";
 import { storedListSearch } from "./pullRequest/pullRequestListPreferences.ts";
+import { storedIssueSearch } from "./issue/issueListPreferences.ts";
 import { shortcutOf } from "./app/appShortcuts.ts";
 
 import * as Option from "effect/Option";
@@ -1019,7 +1020,7 @@ export const AppNoDeps = Html.component({
           target === "pull-requests"
             ? AppRoute.PullRequests({ search: storedListSearch() })
             : target === "issues"
-              ? AppRoute.Issues()
+              ? AppRoute.Issues({ search: storedIssueSearch() })
               : target === "workflows"
                 ? AppRoute.Workflows()
                 : AppRoute.Usage();
