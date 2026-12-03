@@ -8,8 +8,11 @@ import {
   DesktopHostTelemetryMessage,
   type DesktopHostTelemetryMessage as DesktopHostTelemetryMessageValue,
   type DesktopHostTelemetrySnapshot,
+  type DesktopQuietRestartProbeRequest,
+  type DesktopQuietRestartReleaseRequest,
   type DesktopShellEnvironmentSnapshot,
   DesktopTelemetryControlMessage,
+  type DesktopTelemetryQuietRestartProbeResult,
   type DesktopUpdateChannel,
   type DesktopUpdateStatusReport,
   type ResourceTelemetrySourceStatus,
@@ -209,6 +212,14 @@ export class DesktopTelemetryReceiver extends Context.Service<
       never,
       Scope.Scope
     >;
+    readonly quietRestartProbes: Stream.Stream<DesktopQuietRestartProbeRequest>;
+    readonly quietRestartReleases: Stream.Stream<DesktopQuietRestartReleaseRequest>;
+    readonly sendQuietRestartProbeResult: (
+      result: Omit<DesktopTelemetryQuietRestartProbeResult, "version" | "type">,
+    ) => Effect.Effect<void, DesktopTelemetryControlError>;
+    readonly sendQuietRestartIdleTransition: (
+      idle: boolean,
+    ) => Effect.Effect<void, DesktopTelemetryControlError>;
   }
 >()("t3/resourceTelemetry/DesktopTelemetryReceiver") {}
 
@@ -443,6 +454,8 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
   const healthChanges = yield* PubSub.sliding<DesktopTelemetryReceiverHealth>(4);
   const latestUpdateReport = yield* Ref.make(Option.none<DesktopUpdateStatusReport>());
   const updateReportChanges = yield* PubSub.sliding<DesktopUpdateStatusReport>(16);
+  const quietRestartProbePubSub = yield* PubSub.unbounded<DesktopQuietRestartProbeRequest>();
+  const quietRestartReleasePubSub = yield* PubSub.unbounded<DesktopQuietRestartReleaseRequest>();
   const controlMutex = yield* Semaphore.make(1);
   const snapshotMutex = yield* Semaphore.make(1);
   const health = yield* Ref.make<DesktopTelemetryReceiverHealth>({
@@ -631,6 +644,20 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
           );
         }
 
+        if (message.type === "quietRestartProbe") {
+          return recordContact.pipe(
+            Effect.andThen(PubSub.publish(quietRestartProbePubSub, message)),
+            Effect.asVoid,
+          );
+        }
+
+        if (message.type === "quietRestartRelease") {
+          return recordContact.pipe(
+            Effect.andThen(PubSub.publish(quietRestartReleasePubSub, message)),
+            Effect.asVoid,
+          );
+        }
+
         const sampledAt = DateTime.makeUnsafe(message.sampledAtUnixMs);
         return snapshotMutex.withPermits(1)(
           recordContact.pipe(
@@ -772,6 +799,26 @@ export const make = Effect.fn("resourceTelemetry.desktopTelemetryReceiver.make")
         changes: Stream.fromSubscription(subscription),
       };
     }),
+    quietRestartProbes: Stream.fromPubSub(quietRestartProbePubSub),
+    quietRestartReleases: Stream.fromPubSub(quietRestartReleasePubSub),
+    sendQuietRestartProbeResult: Effect.fn("DesktopTelemetryReceiver.sendQuietRestartProbeResult")(
+      function (result) {
+        return sendControlMessage({
+          version: 1,
+          type: "quietRestartProbeResult",
+          ...result,
+        });
+      },
+    ),
+    sendQuietRestartIdleTransition: Effect.fn(
+      "DesktopTelemetryReceiver.sendQuietRestartIdleTransition",
+    )(function (idle) {
+      return sendControlMessage({
+        version: 1,
+        type: "quietRestartIdleChanged",
+        idle,
+      });
+    }),
   });
 });
 
@@ -830,6 +877,18 @@ export const layerTest = (
         Effect.succeed({
           latest: Option.none<DesktopUpdateStatusReport>(),
           changes: Stream.empty,
+        }),
+      quietRestartProbes: overrides.quietRestartProbes ?? Stream.empty,
+      quietRestartReleases: overrides.quietRestartReleases ?? Stream.empty,
+      sendQuietRestartProbeResult:
+        overrides.sendQuietRestartProbeResult ??
+        Effect.fn("DesktopTelemetryReceiver.sendQuietRestartProbeResult")(function () {
+          return Effect.void;
+        }),
+      sendQuietRestartIdleTransition:
+        overrides.sendQuietRestartIdleTransition ??
+        Effect.fn("DesktopTelemetryReceiver.sendQuietRestartIdleTransition")(function () {
+          return Effect.void;
         }),
       ...overrides,
     }),

@@ -5,6 +5,8 @@ import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 
 import * as NetService from "@t3tools/shared/Net";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -39,6 +41,11 @@ import * as DesktopStartupRecovery from "./DesktopStartupRecovery.ts";
 import * as DesktopState from "./DesktopState.ts";
 import * as DesktopRemoteUpdates from "../updates/DesktopRemoteUpdates.ts";
 import * as DesktopUpdates from "../updates/DesktopUpdates.ts";
+import * as QuietRelaunchObserver from "../updates/QuietRelaunchObserver.ts";
+import {
+  consumeDetachedBackendHandoff,
+  consumeQuietRelaunchMarker,
+} from "../updates/quietRelaunchMarker.ts";
 import * as DesktopSnapShot from "../snapShot/DesktopSnapShot.ts";
 import * as DesktopWslBackend from "../wsl/DesktopWslBackend.ts";
 import * as DesktopRendererHistory from "../telemetry/DesktopRendererHistory.ts";
@@ -234,6 +241,33 @@ const startLocalBackend = Effect.gen(function* () {
     return yield* new DesktopDevelopmentBackendPortRequiredError();
   }
 
+  const detachedHandoff = yield* Ref.get(state.detachedBackendHandoff);
+  if (
+    Option.isSome(detachedHandoff) &&
+    DesktopHomeOwner.isProcessAlive(detachedHandoff.value.pid)
+  ) {
+    yield* logBootstrapInfo("bootstrap adopting detached local backend from UI-only update swap", {
+      pid: detachedHandoff.value.pid,
+      port: detachedHandoff.value.port,
+      serverVersion: detachedHandoff.value.serverVersion,
+    });
+    yield* serverExposure.configureFromSettings({ port: detachedHandoff.value.port });
+    yield* desktopWindow.handleBackendReady(new URL(detachedHandoff.value.httpBaseUrl)).pipe(
+      Effect.catch((error) =>
+        logBootstrapWarning("failed to open main window for detached backend handoff", {
+          error: error.message,
+        }),
+      ),
+    );
+    yield* SubscriptionRef.set(state.primaryBackendStartup, { _tag: "Ready" });
+    yield* Effect.forkScoped(
+      (yield* DesktopLocalEnvironmentAuth.DesktopLocalEnvironmentAuth).getBearerToken.pipe(
+        Effect.ignore,
+      ),
+    );
+    return true;
+  }
+
   yield* DesktopBackendPool.recoverLocalBackend;
   // A backend started while another server holds this home's lock can only exit with code 78.
   if (
@@ -371,6 +405,7 @@ const startup = Effect.gen(function* () {
   const preReadyElectronOptions = yield* DesktopPreReadyPlatform.DesktopPreReadyElectronOptions;
   const safeStorage = yield* ElectronSafeStorage.ElectronSafeStorage;
   const updates = yield* DesktopUpdates.DesktopUpdates;
+  const state = yield* DesktopState.DesktopState;
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const previewPasskeys = yield* PreviewPasskeys.PreviewPasskeys;
 
@@ -429,9 +464,44 @@ const startup = Effect.gen(function* () {
     });
   }
   yield* appIdentity.configure;
+  const quietMarker = yield* consumeQuietRelaunchMarker(environment.baseDir).pipe(
+    Effect.catchCause(() => Effect.succeedNone),
+  );
+  if (Option.isSome(quietMarker)) {
+    yield* Ref.set(state.suppressInitialReveal, true);
+    if (environment.platform === "darwin") {
+      yield* electronApp.hide;
+    }
+    yield* logStartupInfo("suppressing initial window reveal after quiet relaunch", {
+      targetVersion: quietMarker.value.targetVersion,
+    });
+  }
+  const detachedHandoff = yield* consumeDetachedBackendHandoff(environment.baseDir).pipe(
+    Effect.catchCause(() => Effect.succeedNone),
+  );
+  if (
+    Option.isSome(detachedHandoff) &&
+    detachedHandoff.value.protocolVersion === ORCHESTRATION_PROTOCOL_VERSION &&
+    DesktopHomeOwner.isProcessAlive(detachedHandoff.value.pid)
+  ) {
+    const liveOwner = yield* DesktopHomeOwner.readLiveHomeOwner();
+    if (
+      Option.isSome(liveOwner) &&
+      liveOwner.value.pid === detachedHandoff.value.pid &&
+      liveOwner.value.port === detachedHandoff.value.port
+    ) {
+      yield* Ref.set(state.detachedBackendHandoff, detachedHandoff);
+      yield* logStartupInfo("verified detached local backend handoff", {
+        pid: detachedHandoff.value.pid,
+        port: detachedHandoff.value.port,
+        serverVersion: detachedHandoff.value.serverVersion,
+      });
+    }
+  }
   // Sets canInstallUpdates, which the backend bootstrap payload reads.
   yield* updates.configure;
   yield* DesktopRemoteUpdates.listen;
+  yield* QuietRelaunchObserver.listen;
   yield* DesktopStartupRecovery.listen;
   const backendStarted = yield* startLocalBackend.pipe(
     Effect.catchCause((cause) => fatalStartupCause("bootstrap", cause)),

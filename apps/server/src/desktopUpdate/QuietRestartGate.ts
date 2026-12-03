@@ -1,0 +1,363 @@
+import {
+  DESKTOP_BACKEND_IDLE_MARKER_FILE,
+  DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type AuthClientSession,
+  type DesktopQuietRestartBlocker,
+  type DesktopQuietRestartMode,
+  type DesktopQuietRestartProbeRequest,
+  type DesktopTelemetryQuietRestartProbeResult,
+} from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
+import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import packageJson from "../../package.json" with { type: "json" };
+import * as SessionStore from "../auth/SessionStore.ts";
+import { queryHasActiveRun } from "../background/KeepAwake.ts";
+import * as ServerConfig from "../config.ts";
+import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
+import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
+import * as DesktopUpdateMarker from "./DesktopUpdateMarker.ts";
+
+const encodeBackendIdleMarker = Schema.encodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      pid: Schema.Int,
+      idle: Schema.Boolean,
+      updatedAt: Schema.Number,
+    }),
+  ),
+);
+
+export type QuietRestartProbeDecision = Omit<
+  DesktopTelemetryQuietRestartProbeResult,
+  "version" | "type"
+>;
+
+export interface QuietRestartQuorumInputs {
+  readonly requestId: string;
+  readonly targetProtocolVersion: number;
+  readonly allowUiOnlyDetach: boolean;
+  readonly serverVersion: string;
+  readonly serverProtocolVersion: number;
+  readonly hasActiveRun: boolean;
+  readonly remoteClientCount: number;
+  readonly hasRunningTerminalSubprocess: boolean;
+}
+
+function isLoopbackAddress(address: string | undefined): boolean {
+  if (address === undefined) return false;
+  const normalized = address.trim().toLowerCase();
+  return (
+    normalized === "127.0.0.1" ||
+    normalized === "::1" ||
+    normalized === "::ffff:127.0.0.1" ||
+    normalized === "localhost"
+  );
+}
+
+/**
+ * Distinguishes connected remote devices (mobile/tablet, T3 Connect / DPoP, peer links,
+ * and non-loopback sessions) from the local desktop shell's loopback session.
+ */
+export function isRemoteConnectedClientSession(session: AuthClientSession): boolean {
+  if (!session.connected) return false;
+  if (session.client.deviceType === "mobile" || session.client.deviceType === "tablet") {
+    return true;
+  }
+  if (session.method === "dpop-access-token") {
+    return true;
+  }
+  if (session.client.ipAddress !== undefined && !isLoopbackAddress(session.client.ipAddress)) {
+    return true;
+  }
+  return false;
+}
+
+/** Pure decision logic for Phase 1 (full idle quorum) and Phase 2 (protocol-compatible UI-only detach). */
+export function evaluateQuietRestartQuorum(
+  input: QuietRestartQuorumInputs,
+): QuietRestartProbeDecision {
+  const blockers: DesktopQuietRestartBlocker[] = [];
+  if (input.hasActiveRun) blockers.push("active_run");
+  if (input.remoteClientCount > 0) blockers.push("remote_client");
+  if (input.hasRunningTerminalSubprocess) blockers.push("terminal_process");
+
+  if (blockers.length === 0) {
+    return {
+      requestId: input.requestId,
+      admitted: true,
+      mode: "full",
+      blockers: [],
+      serverVersion: input.serverVersion,
+      serverProtocolVersion: input.serverProtocolVersion,
+      pendingBackendRollover: false,
+    };
+  }
+
+  if (input.allowUiOnlyDetach) {
+    if (input.targetProtocolVersion === input.serverProtocolVersion) {
+      return {
+        requestId: input.requestId,
+        admitted: true,
+        mode: "ui-only",
+        blockers,
+        serverVersion: input.serverVersion,
+        serverProtocolVersion: input.serverProtocolVersion,
+        pendingBackendRollover: true,
+      };
+    }
+    blockers.push("protocol_incompatible");
+  }
+
+  return {
+    requestId: input.requestId,
+    admitted: false,
+    mode: null,
+    blockers,
+    serverVersion: input.serverVersion,
+    serverProtocolVersion: input.serverProtocolVersion,
+    pendingBackendRollover: false,
+  };
+}
+
+interface ActiveQuietRestartLease {
+  readonly requestId: string;
+  readonly mode: DesktopQuietRestartMode;
+}
+
+export class QuietRestartGate extends Context.Service<
+  QuietRestartGate,
+  {
+    readonly probe: (
+      request: DesktopQuietRestartProbeRequest,
+    ) => Effect.Effect<QuietRestartProbeDecision>;
+    readonly releaseLease: (requestId: string) => Effect.Effect<void>;
+    readonly isDraining: Effect.Effect<boolean>;
+    readonly pendingBackendRollover: Effect.Effect<boolean>;
+    readonly isServerIdle: Effect.Effect<boolean>;
+  }
+>()("t3/desktopUpdate/QuietRestartGate") {}
+
+export interface QuietRestartGateDeps {
+  readonly hasActiveRun: Effect.Effect<boolean>;
+  readonly remoteClientCount: Effect.Effect<number>;
+  readonly hasRunningTerminalSubprocess: Effect.Effect<boolean>;
+  readonly publishUpdateMarker: Effect.Effect<void>;
+  readonly serverVersion?: string;
+  readonly serverProtocolVersion?: number;
+}
+
+export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDeps")(function* (
+  deps: QuietRestartGateDeps,
+) {
+  const mutex = yield* Semaphore.make(1);
+  const activeLeaseRef = yield* Ref.make(Option.none<ActiveQuietRestartLease>());
+  const pendingBackendRolloverRef = yield* Ref.make(false);
+  const serverVersion = deps.serverVersion ?? packageJson.version;
+  const serverProtocolVersion = deps.serverProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION;
+
+  const isServerIdle = Effect.gen(function* () {
+    const [hasActiveRun, remoteClientCount, hasRunningTerminalSubprocess] = yield* Effect.all(
+      [deps.hasActiveRun, deps.remoteClientCount, deps.hasRunningTerminalSubprocess],
+      { concurrency: "unbounded" },
+    );
+    return !hasActiveRun && remoteClientCount === 0 && !hasRunningTerminalSubprocess;
+  });
+
+  const probe: QuietRestartGate["Service"]["probe"] = Effect.fn(
+    "desktopUpdate.quietRestartGate.probe",
+  )(function* (request) {
+    return yield* mutex.withPermits(1)(
+      Effect.gen(function* () {
+        const [hasActiveRun, remoteClientCount, hasRunningTerminalSubprocess] = yield* Effect.all(
+          [deps.hasActiveRun, deps.remoteClientCount, deps.hasRunningTerminalSubprocess],
+          { concurrency: "unbounded" },
+        );
+
+        const decision = evaluateQuietRestartQuorum({
+          requestId: request.requestId,
+          targetProtocolVersion: request.targetProtocolVersion,
+          allowUiOnlyDetach: request.allowUiOnlyDetach,
+          serverVersion,
+          serverProtocolVersion,
+          hasActiveRun,
+          remoteClientCount,
+          hasRunningTerminalSubprocess,
+        });
+
+        if (decision.admitted && decision.mode === "full") {
+          yield* Ref.set(
+            activeLeaseRef,
+            Option.some({ requestId: request.requestId, mode: "full" }),
+          );
+          yield* Ref.set(pendingBackendRolloverRef, false);
+          yield* deps.publishUpdateMarker.pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not publish update-in-progress marker for quiet restart", {
+                cause: String(cause),
+              }),
+            ),
+          );
+        } else if (decision.admitted && decision.mode === "ui-only") {
+          yield* Ref.set(pendingBackendRolloverRef, true);
+        }
+
+        return decision;
+      }),
+    );
+  });
+
+  const releaseLease: QuietRestartGate["Service"]["releaseLease"] = Effect.fn(
+    "desktopUpdate.quietRestartGate.releaseLease",
+  )(function* (requestId) {
+    yield* mutex.withPermits(1)(
+      Ref.update(activeLeaseRef, (current) =>
+        Option.isSome(current) && current.value.requestId === requestId ? Option.none() : current,
+      ),
+    );
+  });
+
+  return QuietRestartGate.of({
+    probe,
+    releaseLease,
+    isDraining: Ref.get(activeLeaseRef).pipe(
+      Effect.map((lease) => Option.isSome(lease) && lease.value.mode === "full"),
+    ),
+    pendingBackendRollover: Ref.get(pendingBackendRolloverRef),
+    isServerIdle,
+  });
+});
+
+export const layer = Layer.effect(
+  QuietRestartGate,
+  Effect.gen(function* () {
+    const config = yield* ServerConfig.ServerConfig;
+    const sql = yield* SqlClient.SqlClient;
+    const sessionStore = yield* SessionStore.SessionStore;
+    const terminalManager = yield* TerminalManager.TerminalManager;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+
+    const runtimeDir = path.join(config.baseDir, "runtime");
+    const markerFile = path.join(runtimeDir, DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE);
+    const idleMarkerFile = path.join(runtimeDir, DESKTOP_BACKEND_IDLE_MARKER_FILE);
+    const idleMarkerTempFile = `${idleMarkerFile}.tmp`;
+
+    const syncIdleMarker = Effect.fn("desktopUpdate.quietRestartGate.syncIdleMarker")(function* (
+      idle: boolean,
+    ) {
+      yield* Effect.gen(function* () {
+        const pendingRollover = yield* gate.pendingBackendRollover;
+        if (!pendingRollover || !idle) {
+          yield* fileSystem.remove(idleMarkerFile, { force: true }).pipe(Effect.ignore);
+          return;
+        }
+        const updatedAt = yield* Clock.currentTimeMillis;
+        const payload = yield* encodeBackendIdleMarker({
+          pid: process.pid,
+          idle: true,
+          updatedAt,
+        });
+        yield* fileSystem.makeDirectory(runtimeDir, { recursive: true });
+        yield* fileSystem.writeFileString(idleMarkerTempFile, payload);
+        yield* fileSystem.rename(idleMarkerTempFile, idleMarkerFile);
+      }).pipe(
+        Effect.ensuring(fileSystem.remove(idleMarkerTempFile, { force: true }).pipe(Effect.ignore)),
+        Effect.ignore,
+      );
+    });
+
+    yield* Effect.addFinalizer(() =>
+      fileSystem.remove(idleMarkerFile, { force: true }).pipe(Effect.ignore),
+    );
+
+    const gate = yield* makeWithDeps({
+      hasActiveRun: queryHasActiveRun(sql).pipe(Effect.orElseSucceed(() => true)),
+      remoteClientCount: sessionStore.listActive().pipe(
+        Effect.map((sessions) => sessions.filter(isRemoteConnectedClientSession).length),
+        Effect.orElseSucceed(() => 1),
+      ),
+      hasRunningTerminalSubprocess: terminalManager.listMetadata.pipe(
+        Effect.map((terminals) => terminals.some((terminal) => terminal.hasRunningSubprocess)),
+        Effect.orElseSucceed(() => true),
+      ),
+      publishUpdateMarker: fileSystem.makeDirectory(runtimeDir, { recursive: true }).pipe(
+        Effect.andThen(DesktopUpdateMarker.publish(markerFile)),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Could not publish update-in-progress marker for quiet restart", {
+            cause: String(cause),
+          }),
+        ),
+      ),
+    });
+
+    if (config.mode === "desktop" && config.desktopTelemetryControlFd !== undefined) {
+      yield* receiver.quietRestartProbes.pipe(
+        Stream.runForEach((probeRequest) =>
+          gate.probe(probeRequest).pipe(
+            Effect.flatMap((result) => receiver.sendQuietRestartProbeResult(result)),
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Failed to handle quiet restart probe", { cause: String(cause) }),
+            ),
+          ),
+        ),
+        Effect.forkScoped,
+      );
+
+      yield* receiver.quietRestartReleases.pipe(
+        Stream.runForEach((releaseRequest) => gate.releaseLease(releaseRequest.requestId)),
+        Effect.forkScoped,
+      );
+
+      // Push idle transitions whenever runs or connected sessions change so desktop avoids polling.
+      const runChanges = Stream.unwrap(
+        events.latestApplicationSequence.pipe(
+          Effect.map((afterSequence) =>
+            events.streamApplicationEvents({ afterSequence }).pipe(
+              Stream.filter(
+                (stored) =>
+                  "event" in stored &&
+                  (stored.event.type === "run.created" || stored.event.type === "run.updated"),
+              ),
+              Stream.as(undefined),
+            ),
+          ),
+          Effect.orElseSucceed(() => Stream.empty),
+        ),
+      );
+      const sessionChanges = sessionStore.streamChanges.pipe(Stream.as(undefined));
+
+      yield* Stream.merge(runChanges, sessionChanges).pipe(
+        Stream.mapEffect(() => gate.isServerIdle),
+        Stream.changes,
+        Stream.runForEach((idle) =>
+          Effect.all(
+            [
+              receiver.sendQuietRestartIdleTransition(idle).pipe(Effect.ignore),
+              syncIdleMarker(idle),
+            ],
+            { concurrency: "unbounded", discard: true },
+          ),
+        ),
+        Effect.forkScoped,
+      );
+    }
+
+    return gate;
+  }),
+);

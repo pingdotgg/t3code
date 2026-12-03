@@ -320,6 +320,19 @@ export const listen: Effect.Effect<
                 );
                 return true;
               }
+              if (request.installPolicy === "when-idle") {
+                const armedState = yield* updates.armQuietRelaunch;
+                yield* publishReport(
+                  armedState,
+                  { outcome: "ready-to-install" },
+                  request.requestId,
+                );
+                yield* logInfo("remote update armed for quiet relaunch when idle", {
+                  requestId: request.requestId,
+                  downloadedVersion: state.downloadedVersion,
+                });
+                return true;
+              }
               yield* Ref.set(
                 preparedUpdateRef,
                 Option.some({

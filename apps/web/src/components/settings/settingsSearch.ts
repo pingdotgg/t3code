@@ -1000,6 +1000,13 @@ export const SETTINGS_SEARCH_ITEMS = [
     releaseChannelOnly: true,
   },
   {
+    id: "update-automation",
+    title: msg("Update automation"),
+    to: "/settings/about",
+    searchTerms: [msg("auto download quiet relaunch idle automatic updates background")],
+    desktopOnly: true,
+  },
+  {
     id: "cli-command",
     title: msg("t3 command"),
     to: "/settings/about",

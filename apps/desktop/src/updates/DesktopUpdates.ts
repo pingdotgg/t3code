@@ -3,8 +3,12 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE,
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
   DesktopUpdateChannelSchema,
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type DesktopQuietRelaunchStatus,
+  type DesktopQuietRestartMode,
   type DesktopRuntimeInfo,
   type DesktopUpdateActionResult,
+  type DesktopUpdateAutomationMode,
   type DesktopUpdateChannel,
   type DesktopUpdateCheckResult,
   type DesktopUpdateState,
@@ -19,6 +23,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -30,6 +35,7 @@ import * as Stream from "effect/Stream";
 
 import * as DesktopBackendManager from "../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
 import * as DesktopConfig from "../app/DesktopConfig.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
@@ -41,6 +47,12 @@ import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
+import {
+  removeDetachedBackendHandoff,
+  removeQuietRelaunchMarker,
+  writeDetachedBackendHandoff,
+  writeQuietRelaunchMarker,
+} from "./quietRelaunchMarker.ts";
 import {
   normalizeDesktopUpdateReleaseNotes,
   releaseNotesOfOfferedVersion,
@@ -216,6 +228,12 @@ export class DesktopUpdates extends Context.Service<
       channel: DesktopUpdateChannel,
       options?: { readonly minimumVersion?: string | undefined },
     ) => Effect.Effect<DesktopUpdateState, DesktopUpdateSetChannelError>;
+    readonly setAutomationMode: (
+      mode: DesktopUpdateAutomationMode,
+    ) => Effect.Effect<DesktopUpdateState, DesktopAppSettings.DesktopSettingsWriteError>;
+    readonly armQuietRelaunch: Effect.Effect<DesktopUpdateState>;
+    readonly isQuietRelaunchArmed: Effect.Effect<boolean>;
+    readonly setQuietRelaunchStatus: (status: DesktopQuietRelaunchStatus) => Effect.Effect<void>;
     /** `allowDowngrade` is for a guarded track switch, which checked that older release. */
     readonly check: (
       reason: string,
@@ -226,6 +244,12 @@ export class DesktopUpdates extends Context.Service<
     readonly installPrepared: (
       expectedVersion: string,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
+    readonly installQuiet: (options: {
+      readonly mode: DesktopQuietRestartMode;
+      readonly expectedVersion?: string;
+      readonly serverVersion?: string;
+      readonly serverProtocolVersion?: number;
+    }) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
 
@@ -400,11 +424,23 @@ export const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
+  const markerServices = yield* Effect.context<
+    FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
+  >();
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
 
   const appUpdateYmlConfigRef = yield* Ref.make<Option.Option<AppUpdateYmlConfig>>(Option.none());
   const activeUpdateActionRef = yield* Ref.make<Option.Option<UpdateAction>>(Option.none());
+  const manualQuietRelaunchArmedRef = yield* Ref.make(false);
+  const quietRelaunchStatusRef = yield* Ref.make<DesktopQuietRelaunchStatus>({
+    automation: environment.defaultDesktopSettings.updateAutomation,
+    armed: false,
+    mode: null,
+    blockers: [],
+    detachedBackendVersion: null,
+    pendingBackendRollover: false,
+  });
   const installRunningBackendsRef = yield* Ref.make<
     ReadonlyArray<DesktopBackendPool.DesktopBackendInstance>
   >([]);
@@ -447,7 +483,17 @@ export const make = Effect.gen(function* () {
   const setState = (state: DesktopUpdateState): Effect.Effect<void> =>
     stateMutex
       .withPermits(1)(
-        Ref.set(updateStateRef, state).pipe(Effect.andThen(PubSub.publish(stateChanges, state))),
+        Ref.get(quietRelaunchStatusRef).pipe(
+          Effect.flatMap((quietRelaunch) => {
+            const nextState: DesktopUpdateState = {
+              ...state,
+              quietRelaunch: state.quietRelaunch ?? quietRelaunch,
+            };
+            return Ref.set(updateStateRef, nextState).pipe(
+              Effect.andThen(PubSub.publish(stateChanges, nextState)),
+            );
+          }),
+        ),
       )
       .pipe(Effect.andThen(emitState));
 
@@ -870,6 +916,8 @@ export const make = Effect.gen(function* () {
       Ref.set(installRunningBackendsRef, []),
       removeUpdateRestartMarker,
       removeUpdateInProgressMarker,
+      removeQuietRelaunchMarker(environment.baseDir).pipe(Effect.provideContext(markerServices)),
+      removeDetachedBackendHandoff(environment.baseDir).pipe(Effect.provideContext(markerServices)),
       removeInstallRecord,
     ],
     { discard: true },
@@ -888,6 +936,12 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(desktopState.quitting, false);
     yield* removeUpdateRestartMarker;
     yield* removeUpdateInProgressMarker;
+    yield* removeQuietRelaunchMarker(environment.baseDir).pipe(
+      Effect.provideContext(markerServices),
+    );
+    yield* removeDetachedBackendHandoff(environment.baseDir).pipe(
+      Effect.provideContext(markerServices),
+    );
     yield* removeInstallRecord;
     yield* Effect.gen(function* () {
       const runningInstances = yield* Ref.getAndSet(installRunningBackendsRef, []);
@@ -910,7 +964,14 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const installDownloadedUpdate = (expectedVersion?: string) =>
+  const installDownloadedUpdate = (
+    expectedVersion?: string,
+    quietOptions?: {
+      readonly mode: DesktopQuietRestartMode;
+      readonly serverVersion?: string;
+      readonly serverProtocolVersion?: number;
+    },
+  ) =>
     Effect.scoped(
       Effect.gen(function* () {
         const admission = yield* admitAfterCheck(
@@ -950,29 +1011,75 @@ export const make = Effect.gen(function* () {
         yield* Ref.set(installRunningBackendsRef, []);
 
         return yield* Effect.gen(function* () {
-          yield* writeUpdateRestartMarker;
-          yield* writeUpdateInProgressMarker;
           const { downloadedVersion } = yield* Ref.get(updateStateRef);
-          if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
-          // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
-          const instances = yield* pool.list;
-          // stop clears desiredRunning, so retain the recovery set beforehand.
-          const runningInstances = yield* Effect.filter(instances, (instance) =>
-            instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
-          );
-          yield* Ref.set(installRunningBackendsRef, runningInstances);
-          yield* Effect.all(
-            [
-              Effect.forEach(
-                instances,
-                (instance) =>
-                  instance.stop({ timeout: DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT }),
-                { concurrency: "unbounded" },
+          const isUiOnlySwap = quietOptions?.mode === "ui-only";
+
+          if (quietOptions !== undefined && downloadedVersion !== null) {
+            yield* writeQuietRelaunchMarker(environment.baseDir, downloadedVersion).pipe(
+              Effect.provideContext(markerServices),
+              Effect.catch((error) =>
+                logUpdaterWarning("Could not write the quiet relaunch marker.", {
+                  errorTag: error._tag,
+                }),
               ),
-              sshEnvironment.closeAllTunnels,
-            ],
-            { concurrency: "unbounded" },
-          );
+            );
+          }
+
+          if (isUiOnlySwap) {
+            // Phase 2: preserve the live local backend and SSH tunnels while swapping only the UI shell.
+            const liveOwner = yield* DesktopHomeOwner.readLiveHomeOwner().pipe(
+              Effect.provideContext(markerServices),
+            );
+            if (Option.isSome(liveOwner) && downloadedVersion !== null) {
+              yield* writeDetachedBackendHandoff(environment.baseDir, {
+                pid: liveOwner.value.pid,
+                port: liveOwner.value.port,
+                httpBaseUrl: `http://127.0.0.1:${liveOwner.value.port}`,
+                serverVersion:
+                  quietOptions.serverVersion ??
+                  liveOwner.value.serverVersion ??
+                  environment.appVersion,
+                protocolVersion:
+                  quietOptions.serverProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION,
+                targetVersion: downloadedVersion,
+              }).pipe(
+                Effect.provideContext(markerServices),
+                Effect.catch((error) =>
+                  logUpdaterWarning("Could not write the detached backend handoff record.", {
+                    errorTag: error._tag,
+                  }),
+                ),
+              );
+            }
+            if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
+            yield* logUpdaterInfo("swapping UI shell while preserving detached local backend", {
+              targetVersion: downloadedVersion,
+              detachedPid: Option.isSome(liveOwner) ? liveOwner.value.pid : null,
+            });
+          } else {
+            yield* writeUpdateRestartMarker;
+            yield* writeUpdateInProgressMarker;
+            if (downloadedVersion !== null) yield* writeInstallRecord(downloadedVersion);
+            // Stop pooled backends and SSH tunnels before quitAndInstall can outrun their scope finalizers.
+            const instances = yield* pool.list;
+            // stop clears desiredRunning, so retain the recovery set beforehand.
+            const runningInstances = yield* Effect.filter(instances, (instance) =>
+              instance.snapshot.pipe(Effect.map((snapshot) => snapshot.desiredRunning)),
+            );
+            yield* Ref.set(installRunningBackendsRef, runningInstances);
+            yield* Effect.all(
+              [
+                Effect.forEach(
+                  instances,
+                  (instance) =>
+                    instance.stop({ timeout: DesktopBackendManager.BACKEND_QUIT_STOP_TIMEOUT }),
+                  { concurrency: "unbounded" },
+                ),
+                sshEnvironment.closeAllTunnels,
+              ],
+              { concurrency: "unbounded" },
+            );
+          }
           yield* electronUpdater.quitAndInstall({
             isSilent: true,
             isForceRunAfter: true,
@@ -1029,6 +1136,11 @@ export const make = Effect.gen(function* () {
 
   const installWithExpectedVersion = Effect.fn("desktop.updates.install")(function* (
     expectedVersion?: string,
+    quietOptions?: {
+      readonly mode: DesktopQuietRestartMode;
+      readonly serverVersion?: string;
+      readonly serverProtocolVersion?: number;
+    },
   ) {
     if (yield* Ref.get(desktopState.quitting)) {
       return {
@@ -1063,6 +1175,8 @@ export const make = Effect.gen(function* () {
         installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
       }
     } else if (
+      // Quiet relaunch installs the already-verified download directly without re-polling the network.
+      quietOptions === undefined &&
       // A download can be hours old: a release published since replaces it before restarting.
       retainsExpectedDownload &&
       (yield* checkForUpdates(
@@ -1094,7 +1208,7 @@ export const make = Effect.gen(function* () {
         }
       }
     }
-    const result = yield* installDownloadedUpdate(installVersion);
+    const result = yield* installDownloadedUpdate(installVersion, quietOptions);
     return {
       accepted: result.accepted,
       completed: result.completed,
@@ -1195,6 +1309,13 @@ export const make = Effect.gen(function* () {
             releaseNoteGroups: releaseNotes.length,
             omittedReleaseCount,
           });
+          const settings = yield* desktopSettings.get;
+          if (
+            settings.updateAutomation === "download" ||
+            settings.updateAutomation === "install-when-idle"
+          ) {
+            yield* Effect.forkDetach(downloadAvailableUpdate(false).pipe(Effect.asVoid));
+          }
         }),
       ),
       Effect.catchCause((cause) => {
@@ -1384,6 +1505,17 @@ export const make = Effect.gen(function* () {
       }
 
       const settings = yield* desktopSettings.get;
+      const detachedHandoff = yield* Ref.get(desktopState.detachedBackendHandoff);
+      yield* Ref.set(quietRelaunchStatusRef, {
+        automation: settings.updateAutomation,
+        armed: false,
+        mode: null,
+        blockers: [],
+        detachedBackendVersion: Option.isSome(detachedHandoff)
+          ? detachedHandoff.value.serverVersion
+          : null,
+        pendingBackendRollover: Option.isSome(detachedHandoff),
+      });
       const disabledReason = yield* resolveDisabledReason;
       // A blocked nightly channel still lets the user switch back to stable, so it stays updatable.
       yield* Ref.set(desktopState.canInstallUpdates, Option.isNone(disabledReason));
@@ -1503,6 +1635,66 @@ export const make = Effect.gen(function* () {
         return yield* Ref.get(updateStateRef);
       }).pipe(Effect.ensuring(finishUpdateAction("channel")));
     }),
+    setAutomationMode: Effect.fn("desktop.updates.setAutomationMode")(function* (
+      mode: DesktopUpdateAutomationMode,
+    ) {
+      yield* desktopSettings.setUpdateAutomation(mode);
+      const currentStatus = yield* Ref.get(quietRelaunchStatusRef);
+      const currentState = yield* Ref.get(updateStateRef);
+      const manualArmed = yield* Ref.get(manualQuietRelaunchArmedRef);
+      const nextStatus: DesktopQuietRelaunchStatus = {
+        ...currentStatus,
+        automation: mode,
+        armed:
+          currentState.status === "downloaded" && (mode === "install-when-idle" || manualArmed),
+      };
+      yield* Ref.set(quietRelaunchStatusRef, nextStatus);
+      const nextState = yield* updateState((current) => ({
+        ...current,
+        quietRelaunch: nextStatus,
+      }));
+      if (
+        (mode === "download" || mode === "install-when-idle") &&
+        nextState.status === "available"
+      ) {
+        yield* Effect.forkDetach(downloadAvailableUpdate(false).pipe(Effect.asVoid));
+      }
+      return nextState;
+    }),
+    armQuietRelaunch: Effect.gen(function* () {
+      yield* Ref.set(manualQuietRelaunchArmedRef, true);
+      const currentStatus = yield* Ref.get(quietRelaunchStatusRef);
+      const currentState = yield* Ref.get(updateStateRef);
+      const nextStatus: DesktopQuietRelaunchStatus = {
+        ...currentStatus,
+        armed: currentState.status === "downloaded",
+      };
+      yield* Ref.set(quietRelaunchStatusRef, nextStatus);
+      return yield* updateState((current) => ({
+        ...current,
+        quietRelaunch: nextStatus,
+      }));
+    }).pipe(Effect.withSpan("desktop.updates.armQuietRelaunch")),
+    isQuietRelaunchArmed: Ref.get(manualQuietRelaunchArmedRef),
+    setQuietRelaunchStatus: Effect.fn("desktop.updates.setQuietRelaunchStatus")(function* (
+      status: DesktopQuietRelaunchStatus,
+    ) {
+      const previous = yield* Ref.get(quietRelaunchStatusRef);
+      const unchanged =
+        previous.automation === status.automation &&
+        previous.armed === status.armed &&
+        previous.mode === status.mode &&
+        previous.detachedBackendVersion === status.detachedBackendVersion &&
+        previous.pendingBackendRollover === status.pendingBackendRollover &&
+        previous.blockers.length === status.blockers.length &&
+        previous.blockers.every((blocker, index) => blocker === status.blockers[index]);
+      if (unchanged) return;
+      yield* Ref.set(quietRelaunchStatusRef, status);
+      yield* updateState((current) => ({
+        ...current,
+        quietRelaunch: status,
+      }));
+    }),
     check: Effect.fn("desktop.updates.check")(function* (
       reason: string,
       options?: { readonly allowDowngrade?: boolean },
@@ -1533,6 +1725,15 @@ export const make = Effect.gen(function* () {
     ),
     installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
       return installWithExpectedVersion(expectedVersion);
+    }),
+    installQuiet: Effect.fn("DesktopUpdates.installQuiet")(function (options) {
+      return installWithExpectedVersion(options.expectedVersion, {
+        mode: options.mode,
+        ...(options.serverVersion !== undefined ? { serverVersion: options.serverVersion } : {}),
+        ...(options.serverProtocolVersion !== undefined
+          ? { serverProtocolVersion: options.serverProtocolVersion }
+          : {}),
+      });
     }),
   });
 });

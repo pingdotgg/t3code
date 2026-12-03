@@ -1,0 +1,198 @@
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type DesktopQuietRelaunchStatus,
+  type DesktopQuietRestartMode,
+  type DesktopTelemetryQuietRestartProbeResult,
+  type DesktopUpdateAutomationMode,
+} from "@t3tools/contracts";
+import { assert, describe, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  makeQuietRelaunchController,
+  resolveDesktopQuietRelaunchPlan,
+} from "./QuietRelaunchObserver.ts";
+
+function makeServerDecision(
+  overrides: Partial<DesktopTelemetryQuietRestartProbeResult> = {},
+): DesktopTelemetryQuietRestartProbeResult {
+  return {
+    version: 1,
+    type: "quietRestartProbeResult",
+    requestId: "quiet-relaunch-1",
+    admitted: true,
+    mode: "full",
+    blockers: [],
+    serverVersion: "1.41.0",
+    serverProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    pendingBackendRollover: false,
+    ...overrides,
+  };
+}
+
+describe("resolveDesktopQuietRelaunchPlan", () => {
+  it("defers when any window is visible (such as a second monitor)", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: false,
+      activeTunnelCount: 0,
+      serverDecision: Option.some(makeServerDecision()),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    });
+    assert.deepEqual(plan, { kind: "defer", blockers: ["window_visible"] });
+  });
+
+  it("chooses Phase 1 full relaunch when occluded, server idle, and 0 SSH tunnels", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 0,
+      serverDecision: Option.some(makeServerDecision()),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    });
+    assert.deepEqual(plan, { kind: "install", mode: "full", blockers: [] });
+  });
+
+  it("chooses Phase 2 ui-only swap when remote phone is connected and protocol is compatible", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 0,
+      serverDecision: Option.some(
+        makeServerDecision({
+          admitted: true,
+          mode: "ui-only",
+          blockers: ["remote_client"],
+          pendingBackendRollover: true,
+        }),
+      ),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    });
+    assert.deepEqual(plan, { kind: "install", mode: "ui-only", blockers: ["remote_client"] });
+  });
+
+  it("downgrades full admission to Phase 2 ui-only swap when an SSH tunnel is open and protocol is compatible", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 1,
+      serverDecision: Option.some(makeServerDecision()),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    });
+    assert.deepEqual(plan, { kind: "install", mode: "ui-only", blockers: ["ssh_tunnel"] });
+  });
+
+  it("defers cleanly when protocol is incompatible and a remote client is connected", () => {
+    const plan = resolveDesktopQuietRelaunchPlan({
+      occluded: true,
+      activeTunnelCount: 0,
+      serverDecision: Option.some(
+        makeServerDecision({
+          admitted: false,
+          mode: null,
+          blockers: ["remote_client", "protocol_incompatible"],
+        }),
+      ),
+      hasLocalBackend: true,
+      allowUiOnlyDetach: true,
+      targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION + 1,
+    });
+    assert.deepEqual(plan, {
+      kind: "defer",
+      blockers: ["remote_client", "protocol_incompatible"],
+    });
+  });
+});
+
+describe("makeQuietRelaunchController", () => {
+  it.effect("cancels settle countdown when a window becomes visible before settle expires", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const occludedRef = yield* Ref.make(true);
+        const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+        const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
+
+        const controller = yield* makeQuietRelaunchController({
+          settleDelay: () => Duration.seconds(60),
+          isOccluded: Ref.get(occludedRef),
+          isScreenLocked: Effect.succeed(false),
+          getActiveTunnelCount: Effect.succeed(0),
+          hasLocalBackend: Effect.succeed(true),
+          getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+          getDownloadedVersion: Effect.succeed("1.42.0"),
+          isManualArmed: Effect.succeed(false),
+          probeServer: () => Effect.succeedSome(makeServerDecision()),
+          releaseServerLease: () => Effect.void,
+          executeQuietInstall: (mode) =>
+            Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+          publishStatus: (status) => Ref.update(statuses, (list) => [...list, status]),
+          getDetachedBackendVersion: Effect.succeed(null),
+          rolloverDetachedBackend: Effect.succeed(false),
+        });
+
+        yield* controller.scheduleCheck;
+        yield* TestClock.adjust("45 seconds");
+        // User switches back before 60s settles -> must cancel!
+        yield* Ref.set(occludedRef, false);
+        yield* controller.handleVisibilityChanged;
+        yield* TestClock.adjust("30 seconds");
+
+        assert.deepEqual(yield* Ref.get(installs), []);
+
+        // Now user hides again for full 60s -> installs quietly!
+        yield* Ref.set(occludedRef, true);
+        yield* controller.handleVisibilityChanged;
+        yield* TestClock.adjust("60 seconds");
+
+        assert.deepEqual(yield* Ref.get(installs), ["full"]);
+      }),
+    ),
+  );
+
+  it.effect(
+    "triggers Phase 2 detached backend rollover automatically when server becomes idle",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const detachedRef = yield* Ref.make<string | null>("1.41.0");
+          const rollovers = yield* Ref.make(0);
+
+          const controller = yield* makeQuietRelaunchController({
+            isOccluded: Effect.succeed(false),
+            isScreenLocked: Effect.succeed(false),
+            getActiveTunnelCount: Effect.succeed(0),
+            hasLocalBackend: Effect.succeed(true),
+            getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+            getDownloadedVersion: Effect.succeed(null),
+            isManualArmed: Effect.succeed(false),
+            probeServer: () => Effect.succeedNone,
+            releaseServerLease: () => Effect.void,
+            executeQuietInstall: () => Effect.succeed(false),
+            publishStatus: () => Effect.void,
+            getDetachedBackendVersion: Ref.get(detachedRef),
+            rolloverDetachedBackend: Ref.update(rollovers, (n) => n + 1).pipe(
+              Effect.andThen(Ref.set(detachedRef, null)),
+              Effect.as(true),
+            ),
+          });
+
+          // Busy signal does nothing.
+          yield* controller.handleServerIdleChanged(false);
+          assert.equal(yield* Ref.get(rollovers), 0);
+
+          // Idle transition rolls over the detached older backend cleanly.
+          yield* controller.handleServerIdleChanged(true);
+          assert.equal(yield* Ref.get(rollovers), 1);
+          assert.equal(yield* Ref.get(detachedRef), null);
+        }),
+      ),
+  );
+});

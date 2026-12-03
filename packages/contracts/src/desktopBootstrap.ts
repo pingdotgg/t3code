@@ -42,3 +42,14 @@ export const DESKTOP_UPDATE_RESTART_MARKER_FILE = "desktop-update-restart";
 
 export const DESKTOP_UPDATE_IN_PROGRESS_MARKER_FILE = "desktop-update-in-progress";
 export const DESKTOP_UPDATE_IN_PROGRESS_TTL_MS = 60_000;
+
+/** Written before an occluded quiet relaunch so the new Electron window boots hidden without stealing focus. */
+export const DESKTOP_QUIET_RELAUNCH_MARKER_FILE = "desktop-quiet-relaunch.json";
+export const DESKTOP_QUIET_RELAUNCH_TTL_MS = 60_000;
+
+/** Written before a protocol-compatible UI-only shell swap so the new Electron shell reattaches to the live local backend. */
+export const DESKTOP_DETACHED_BACKEND_HANDOFF_FILE = "desktop-detached-backend.json";
+export const DESKTOP_DETACHED_BACKEND_HANDOFF_TTL_MS = 120_000;
+
+/** Written by a detached local backend once it reaches idle with a pending rollover so the updated UI can roll it over cleanly. */
+export const DESKTOP_BACKEND_IDLE_MARKER_FILE = "desktop-backend-idle.json";

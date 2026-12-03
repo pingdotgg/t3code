@@ -1,0 +1,602 @@
+import {
+  ORCHESTRATION_PROTOCOL_VERSION,
+  type DesktopQuietRelaunchStatus,
+  type DesktopQuietRestartBlocker,
+  type DesktopQuietRestartMode,
+  type DesktopTelemetryQuietRestartProbeResult,
+  type DesktopUpdateAutomationMode,
+} from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FiberHandle from "effect/FiberHandle";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
+import * as Schedule from "effect/Schedule";
+import * as Scope from "effect/Scope";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Stream from "effect/Stream";
+
+import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as DesktopObservability from "../app/DesktopObservability.ts";
+import * as DesktopState from "../app/DesktopState.ts";
+import * as DesktopBackendPool from "../backend/DesktopBackendPool.ts";
+import * as DesktopHomeOwner from "../backend/DesktopHomeOwner.ts";
+import * as ElectronApp from "../electron/ElectronApp.ts";
+import * as ElectronPowerMonitor from "../electron/ElectronPowerMonitor.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
+import * as DesktopUpdates from "./DesktopUpdates.ts";
+import { readBackendIdleMarker, removeBackendIdleMarker } from "./quietRelaunchMarker.ts";
+
+const { logInfo, logWarning } = DesktopObservability.makeComponentLogger("quiet-relaunch");
+
+const OCCLUDED_SETTLE_DELAY = Duration.seconds(60);
+const LOCKED_SETTLE_DELAY = Duration.seconds(10);
+const PROBE_RESPONSE_TIMEOUT = Duration.seconds(5);
+
+export interface QuietRelaunchPlanInput {
+  readonly occluded: boolean;
+  readonly activeTunnelCount: number;
+  readonly serverDecision: Option.Option<DesktopTelemetryQuietRestartProbeResult>;
+  readonly hasLocalBackend: boolean;
+  readonly allowUiOnlyDetach: boolean;
+  readonly targetProtocolVersion: number;
+}
+
+export type QuietRelaunchPlan =
+  | {
+      readonly kind: "install";
+      readonly mode: DesktopQuietRestartMode;
+      readonly blockers: ReadonlyArray<DesktopQuietRestartBlocker>;
+    }
+  | {
+      readonly kind: "defer";
+      readonly blockers: ReadonlyArray<DesktopQuietRestartBlocker>;
+    };
+
+function settleDelayForState(screenLocked: boolean): Duration.Duration {
+  return screenLocked ? LOCKED_SETTLE_DELAY : OCCLUDED_SETTLE_DELAY;
+}
+
+/**
+ * Combines local window occlusion, local SSH tunnel activity, and the server's atomic
+ * QuietRestartGate verdict into a Phase 1 (full) or Phase 2 (ui-only) relaunch decision.
+ */
+export function resolveDesktopQuietRelaunchPlan(input: QuietRelaunchPlanInput): QuietRelaunchPlan {
+  if (!input.occluded) {
+    return { kind: "defer", blockers: ["window_visible"] };
+  }
+
+  const tunnelBlockers: DesktopQuietRestartBlocker[] =
+    input.activeTunnelCount > 0 ? ["ssh_tunnel"] : [];
+
+  if (!input.hasLocalBackend) {
+    if (tunnelBlockers.length === 0) {
+      return { kind: "install", mode: "full", blockers: [] };
+    }
+    return { kind: "defer", blockers: tunnelBlockers };
+  }
+
+  if (Option.isNone(input.serverDecision)) {
+    return {
+      kind: "defer",
+      blockers: tunnelBlockers.length > 0 ? tunnelBlockers : ["active_run"],
+    };
+  }
+
+  const server = input.serverDecision.value;
+  const combinedBlockers: DesktopQuietRestartBlocker[] = [
+    ...server.blockers,
+    ...tunnelBlockers.filter((b) => !server.blockers.includes(b)),
+  ];
+
+  // Phase 1: full restart only when both server and local tunnels are completely idle.
+  if (server.admitted && server.mode === "full" && tunnelBlockers.length === 0) {
+    return { kind: "install", mode: "full", blockers: [] };
+  }
+
+  // Phase 2: protocol-compatible UI-only shell swap keeps running backend, remote clients, and tunnels alive.
+  if (
+    input.allowUiOnlyDetach &&
+    server.serverProtocolVersion === input.targetProtocolVersion &&
+    (server.mode === "ui-only" || (server.admitted && tunnelBlockers.length > 0))
+  ) {
+    return {
+      kind: "install",
+      mode: "ui-only",
+      blockers: combinedBlockers,
+    };
+  }
+
+  return {
+    kind: "defer",
+    blockers: combinedBlockers,
+  };
+}
+
+export interface QuietRelaunchControllerDeps {
+  readonly settleDelay?: (screenLocked: boolean) => Duration.Duration;
+  readonly isOccluded: Effect.Effect<boolean>;
+  readonly isScreenLocked: Effect.Effect<boolean>;
+  readonly getActiveTunnelCount: Effect.Effect<number>;
+  readonly hasLocalBackend: Effect.Effect<boolean>;
+  readonly getAutomationMode: Effect.Effect<DesktopUpdateAutomationMode>;
+  readonly getDownloadedVersion: Effect.Effect<string | null>;
+  readonly isManualArmed: Effect.Effect<boolean>;
+  readonly probeServer: (input: {
+    readonly requestId: string;
+    readonly targetVersion: string;
+    readonly targetProtocolVersion: number;
+    readonly allowUiOnlyDetach: boolean;
+  }) => Effect.Effect<Option.Option<DesktopTelemetryQuietRestartProbeResult>>;
+  readonly releaseServerLease: (requestId: string) => Effect.Effect<void>;
+  readonly executeQuietInstall: (
+    mode: DesktopQuietRestartMode,
+    expectedVersion: string,
+    serverDecision: Option.Option<DesktopTelemetryQuietRestartProbeResult>,
+  ) => Effect.Effect<boolean>;
+  readonly publishStatus: (status: DesktopQuietRelaunchStatus) => Effect.Effect<void>;
+  readonly getDetachedBackendVersion: Effect.Effect<string | null>;
+  readonly rolloverDetachedBackend: Effect.Effect<boolean>;
+  readonly allowUiOnlyDetach?: boolean;
+  readonly targetProtocolVersion?: number;
+}
+
+export interface QuietRelaunchController {
+  readonly evaluate: Effect.Effect<void>;
+  readonly scheduleCheck: Effect.Effect<void>;
+  readonly handleVisibilityChanged: Effect.Effect<void>;
+  readonly handleServerIdleChanged: (idle: boolean) => Effect.Effect<void>;
+}
+
+/**
+ * Pure Effect controller for Phase 1 + Phase 2 quiet relaunch scheduling and detached backend rollover.
+ * Separated from Electron window wiring so every timing and multi-machine edge case is unit-tested with TestClock.
+ */
+export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.makeController")(
+  function* (
+    deps: QuietRelaunchControllerDeps,
+  ): Effect.fn.Return<QuietRelaunchController, never, Scope.Scope> {
+    const settleHandle = yield* FiberHandle.make<void>();
+    const settleDelay = deps.settleDelay ?? settleDelayForState;
+    const allowUiOnlyDetach = deps.allowUiOnlyDetach ?? true;
+    const targetProtocolVersion = deps.targetProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION;
+    const probeCounter = yield* Ref.make(0);
+
+    const publishState = (input: {
+      readonly automation: DesktopUpdateAutomationMode;
+      readonly armed: boolean;
+      readonly mode: DesktopQuietRestartMode | null;
+      readonly blockers: ReadonlyArray<DesktopQuietRestartBlocker>;
+      readonly detachedBackendVersion: string | null;
+    }) =>
+      deps.publishStatus({
+        automation: input.automation,
+        armed: input.armed,
+        mode: input.mode,
+        blockers: input.blockers,
+        detachedBackendVersion: input.detachedBackendVersion,
+        pendingBackendRollover: input.detachedBackendVersion !== null,
+      });
+
+    const evaluate: Effect.Effect<void> = Effect.gen(function* () {
+      const [automation, downloadedVersion, manualArmed, occluded, detachedBackendVersion] =
+        yield* Effect.all(
+          [
+            deps.getAutomationMode,
+            deps.getDownloadedVersion,
+            deps.isManualArmed,
+            deps.isOccluded,
+            deps.getDetachedBackendVersion,
+          ],
+          { concurrency: "unbounded" },
+        );
+
+      const armed =
+        downloadedVersion !== null && (automation === "install-when-idle" || manualArmed);
+
+      if (!armed || downloadedVersion === null) {
+        yield* publishState({
+          automation,
+          armed: false,
+          mode: null,
+          blockers: [],
+          detachedBackendVersion,
+        });
+        return;
+      }
+
+      if (!occluded) {
+        yield* publishState({
+          automation,
+          armed: true,
+          mode: null,
+          blockers: ["window_visible"],
+          detachedBackendVersion,
+        });
+        return;
+      }
+
+      const [activeTunnelCount, hasLocalBackend] = yield* Effect.all(
+        [deps.getActiveTunnelCount, deps.hasLocalBackend],
+        { concurrency: "unbounded" },
+      );
+
+      const seq = yield* Ref.updateAndGet(probeCounter, (n) => n + 1);
+      const requestId = `quiet-relaunch-${seq}`;
+
+      const serverDecision = hasLocalBackend
+        ? yield* deps.probeServer({
+            requestId,
+            targetVersion: downloadedVersion,
+            targetProtocolVersion,
+            allowUiOnlyDetach,
+          })
+        : Option.none<DesktopTelemetryQuietRestartProbeResult>();
+
+      // Re-verify occlusion right before executing in case a window appeared during the probe.
+      const stillOccluded = yield* deps.isOccluded;
+      const plan = resolveDesktopQuietRelaunchPlan({
+        occluded: stillOccluded,
+        activeTunnelCount,
+        serverDecision,
+        hasLocalBackend,
+        allowUiOnlyDetach,
+        targetProtocolVersion,
+      });
+
+      if (plan.kind === "defer") {
+        if (
+          Option.isSome(serverDecision) &&
+          serverDecision.value.admitted &&
+          serverDecision.value.mode === "full"
+        ) {
+          yield* deps.releaseServerLease(requestId);
+        }
+        yield* publishState({
+          automation,
+          armed: true,
+          mode: null,
+          blockers: plan.blockers,
+          detachedBackendVersion,
+        });
+        return;
+      }
+
+      yield* publishState({
+        automation,
+        armed: true,
+        mode: plan.mode,
+        blockers: plan.blockers,
+        detachedBackendVersion,
+      });
+
+      const started = yield* deps.executeQuietInstall(plan.mode, downloadedVersion, serverDecision);
+      if (!started && Option.isSome(serverDecision) && serverDecision.value.mode === "full") {
+        yield* deps.releaseServerLease(requestId);
+      }
+    });
+
+    const scheduleCheck: Effect.Effect<void> = Effect.gen(function* () {
+      const [automation, downloadedVersion, manualArmed, occluded, screenLocked, detachedVersion] =
+        yield* Effect.all(
+          [
+            deps.getAutomationMode,
+            deps.getDownloadedVersion,
+            deps.isManualArmed,
+            deps.isOccluded,
+            deps.isScreenLocked,
+            deps.getDetachedBackendVersion,
+          ],
+          { concurrency: "unbounded" },
+        );
+
+      const armed =
+        downloadedVersion !== null && (automation === "install-when-idle" || manualArmed);
+
+      if (!armed) {
+        yield* FiberHandle.clear(settleHandle);
+        yield* publishState({
+          automation,
+          armed: false,
+          mode: null,
+          blockers: [],
+          detachedBackendVersion: detachedVersion,
+        });
+        return;
+      }
+
+      if (!occluded) {
+        // Any window becoming visible cancels an in-flight settle countdown immediately.
+        yield* FiberHandle.clear(settleHandle);
+        yield* publishState({
+          automation,
+          armed: true,
+          mode: null,
+          blockers: ["window_visible"],
+          detachedBackendVersion: detachedVersion,
+        });
+        return;
+      }
+
+      const delay = settleDelay(screenLocked);
+      yield* FiberHandle.run(settleHandle, Effect.sleep(delay).pipe(Effect.andThen(evaluate)));
+    });
+
+    const handleServerIdleChanged = Effect.fn("desktop.quietRelaunch.handleServerIdleChanged")(
+      function* (idle: boolean) {
+        if (!idle) return;
+        // Phase 2: roll over a detached older backend the moment it becomes idle with no tunnels.
+        const detachedVersion = yield* deps.getDetachedBackendVersion;
+        if (detachedVersion !== null) {
+          const activeTunnels = yield* deps.getActiveTunnelCount;
+          if (activeTunnels === 0) {
+            const rolledOver = yield* deps.rolloverDetachedBackend;
+            if (rolledOver) {
+              const [automation, downloadedVersion, manualArmed] = yield* Effect.all(
+                [deps.getAutomationMode, deps.getDownloadedVersion, deps.isManualArmed],
+                { concurrency: "unbounded" },
+              );
+              yield* publishState({
+                automation,
+                armed:
+                  downloadedVersion !== null && (automation === "install-when-idle" || manualArmed),
+                mode: null,
+                blockers: [],
+                detachedBackendVersion: null,
+              });
+            }
+          }
+        }
+
+        // Also re-evaluate any pending Phase 1 quiet relaunch waiting on server idle.
+        if (yield* deps.isOccluded) {
+          yield* evaluate;
+        }
+      },
+    );
+
+    return {
+      evaluate,
+      scheduleCheck,
+      handleVisibilityChanged: scheduleCheck,
+      handleServerIdleChanged,
+    };
+  },
+);
+
+export const listen: Effect.Effect<
+  void,
+  never,
+  | DesktopEnvironment.DesktopEnvironment
+  | DesktopState.DesktopState
+  | DesktopAppSettings.DesktopAppSettings
+  | DesktopBackendPool.DesktopBackendPool
+  | DesktopSshEnvironment.DesktopSshEnvironment
+  | DesktopTelemetryPublisher.DesktopTelemetryPublisher
+  | DesktopUpdates.DesktopUpdates
+  | ElectronApp.ElectronApp
+  | ElectronPowerMonitor.ElectronPowerMonitor
+  | ElectronWindow.ElectronWindow
+  | FileSystem.FileSystem
+  | Path.Path
+  | SecureRandom.SecureRandom
+  | Scope.Scope
+> = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const desktopState = yield* DesktopState.DesktopState;
+  const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
+  const pool = yield* DesktopBackendPool.DesktopBackendPool;
+  const sshEnvironment = yield* DesktopSshEnvironment.DesktopSshEnvironment;
+  const telemetry = yield* DesktopTelemetryPublisher.DesktopTelemetryPublisher;
+  const updates = yield* DesktopUpdates.DesktopUpdates;
+  const electronApp = yield* ElectronApp.ElectronApp;
+  const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
+  const electronWindow = yield* ElectronWindow.ElectronWindow;
+  const random = yield* SecureRandom.SecureRandom;
+  const rolloverContext = yield* Effect.context<
+    DesktopEnvironment.DesktopEnvironment | FileSystem.FileSystem | Path.Path
+  >();
+
+  let screenLocked = false;
+  const visibilityEvents = yield* Queue.sliding<void>(1);
+  const notifyVisibility = () => {
+    Queue.offerUnsafe(visibilityEvents, undefined);
+  };
+
+  yield* Effect.all(
+    [
+      powerMonitor.onSimpleEvent("lock-screen", () => {
+        screenLocked = true;
+        notifyVisibility();
+      }),
+      powerMonitor.onSimpleEvent("unlock-screen", () => {
+        screenLocked = false;
+        notifyVisibility();
+      }),
+      powerMonitor.onSimpleEvent("suspend", () => {
+        screenLocked = true;
+        notifyVisibility();
+      }),
+      powerMonitor.onSimpleEvent("resume", () => {
+        screenLocked = false;
+        notifyVisibility();
+      }),
+    ],
+    { concurrency: "unbounded" },
+  );
+
+  const isOccluded = Effect.gen(function* () {
+    if (screenLocked) return true;
+    const windows = yield* electronWindow.list;
+    return windows.every((win) => win.isDestroyed() || !win.isVisible() || win.isMinimized());
+  });
+
+  const probeServer: QuietRelaunchControllerDeps["probeServer"] = (input) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const requestId = `${input.requestId}-${(yield* random.uuidV4()).slice(0, 8)}`;
+        const resultFiber = yield* telemetry.quietRestartProbeResults.pipe(
+          Stream.filter((result) => result.requestId === requestId),
+          Stream.runHead,
+          Effect.timeoutOption(PROBE_RESPONSE_TIMEOUT),
+          Effect.map(Option.flatten),
+          Effect.forkScoped,
+        );
+        yield* telemetry.publishQuietRestartProbe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId,
+          targetVersion: input.targetVersion,
+          targetProtocolVersion: input.targetProtocolVersion,
+          allowUiOnlyDetach: input.allowUiOnlyDetach,
+        });
+        return yield* Fiber.join(resultFiber);
+      }),
+    ).pipe(Effect.orElseSucceed(() => Option.none<DesktopTelemetryQuietRestartProbeResult>()));
+
+  const rolloverDetachedBackend = Effect.gen(function* () {
+    const handoff = yield* Ref.getAndSet(desktopState.detachedBackendHandoff, Option.none());
+    if (Option.isNone(handoff)) return false;
+    yield* logInfo("rolling over detached local backend onto updated build", {
+      fromServerVersion: handoff.value.serverVersion,
+      toAppVersion: environment.appVersion,
+      pid: handoff.value.pid,
+    });
+    if (DesktopHomeOwner.isProcessAlive(handoff.value.pid)) {
+      yield* Effect.sync(() => {
+        try {
+          process.kill(handoff.value.pid, "SIGTERM");
+        } catch {}
+      });
+      yield* DesktopHomeOwner.awaitHomeOwnershipRelease();
+    }
+    yield* removeBackendIdleMarker(environment.baseDir);
+    const primary = yield* pool.primary;
+    yield* primary.stop();
+    yield* primary.start;
+    return true;
+  }).pipe(
+    Effect.provideContext(rolloverContext),
+    Effect.catchCause((cause) =>
+      logWarning("detached backend rollover failed; will retry on next idle", {
+        cause: String(cause),
+      }).pipe(Effect.as(false)),
+    ),
+  );
+
+  const controller = yield* makeQuietRelaunchController({
+    isOccluded,
+    isScreenLocked: Effect.sync(() => screenLocked),
+    getActiveTunnelCount: sshEnvironment.activeTunnelCount,
+    hasLocalBackend: desktopSettings.get.pipe(
+      Effect.map((settings) => settings.localEnvironmentEnabled),
+    ),
+    getAutomationMode: desktopSettings.get.pipe(
+      Effect.map((settings) => settings.updateAutomation),
+    ),
+    getDownloadedVersion: updates.getState.pipe(
+      Effect.map((state) => (state.status === "downloaded" ? state.downloadedVersion : null)),
+    ),
+    isManualArmed: updates.isQuietRelaunchArmed,
+    probeServer,
+    releaseServerLease: (requestId) =>
+      telemetry.publishQuietRestartRelease({
+        version: 1,
+        type: "quietRestartRelease",
+        requestId,
+      }),
+    executeQuietInstall: Effect.fn("desktop.quietRelaunch.executeQuietInstall")(
+      function* (mode, expectedVersion, serverDecision) {
+        yield* logInfo("starting quiet relaunch", { mode, expectedVersion });
+        const result = yield* updates.installQuiet({
+          mode,
+          expectedVersion,
+          ...(Option.isSome(serverDecision)
+            ? {
+                serverVersion: serverDecision.value.serverVersion,
+                serverProtocolVersion: serverDecision.value.serverProtocolVersion,
+              }
+            : {}),
+        });
+        return result.accepted && !result.failed;
+      },
+    ),
+    publishStatus: updates.setQuietRelaunchStatus,
+    getDetachedBackendVersion: Ref.get(desktopState.detachedBackendHandoff).pipe(
+      Effect.map(Option.map((handoff) => handoff.serverVersion)),
+      Effect.map(Option.getOrNull),
+    ),
+    rolloverDetachedBackend,
+    allowUiOnlyDetach: environment.platform !== "win32",
+    targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+  });
+
+  // Attach visibility listeners to existing and future Electron BrowserWindows.
+  const attachWindowListeners = (win: Electron.BrowserWindow) => {
+    if (win.isDestroyed()) return;
+    win.on("show", notifyVisibility);
+    win.on("hide", notifyVisibility);
+    win.on("minimize", notifyVisibility);
+    win.on("restore", notifyVisibility);
+    win.on("closed", notifyVisibility);
+  };
+  const initialWindows = yield* electronWindow.list;
+  for (const win of initialWindows) {
+    attachWindowListeners(win);
+  }
+  yield* electronApp.onBrowserWindowCreated((win) => {
+    attachWindowListeners(win);
+    notifyVisibility();
+  });
+
+  yield* Queue.take(visibilityEvents).pipe(
+    Effect.andThen(controller.handleVisibilityChanged),
+    Effect.forever,
+    Effect.forkScoped,
+  );
+
+  yield* Effect.scoped(
+    Effect.gen(function* () {
+      const { changes } = yield* updates.subscribe;
+      yield* Stream.runForEach(changes, () => controller.scheduleCheck);
+    }),
+  ).pipe(Effect.forkScoped);
+
+  yield* telemetry.quietRestartIdleTransitions.pipe(
+    Stream.runForEach((transition) => controller.handleServerIdleChanged(transition.idle)),
+    Effect.forkScoped,
+  );
+
+  // When running attached to a Phase 2 detached backend whose telemetry pipe belonged to the
+  // prior Electron process, poll its runtime idle marker (and liveness) until rollover completes.
+  yield* Effect.gen(function* () {
+    const handoff = yield* Ref.get(desktopState.detachedBackendHandoff);
+    if (Option.isNone(handoff)) return false;
+    if (!DesktopHomeOwner.isProcessAlive(handoff.value.pid)) {
+      yield* controller.handleServerIdleChanged(true);
+      return false;
+    }
+    const marker = yield* readBackendIdleMarker(environment.baseDir);
+    if (Option.isSome(marker) && marker.value.pid === handoff.value.pid && marker.value.idle) {
+      yield* controller.handleServerIdleChanged(true);
+      return Option.isSome(yield* Ref.get(desktopState.detachedBackendHandoff));
+    }
+    return true;
+  }).pipe(
+    Effect.repeat({
+      while: (keepWatching) => keepWatching,
+      schedule: Schedule.spaced(Duration.seconds(2)),
+    }),
+    Effect.asVoid,
+    Effect.forkScoped,
+  );
+
+  yield* controller.scheduleCheck;
+});
