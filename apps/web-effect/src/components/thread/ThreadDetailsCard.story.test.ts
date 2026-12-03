@@ -49,6 +49,8 @@ const story = (vcs: VcsStatusResult) =>
     const s = yield* Story.make(ThreadDetailsCard, props);
     s.keepPending("access")
       .keepPending("config")
+      .keepPending("remoteOpen")
+      .keepPending("remoteEditors")
       .keepPending("settings")
       .keepPending("relations")
       .keepPending("facts")

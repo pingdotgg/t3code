@@ -18,6 +18,7 @@ import {
   VcsStatusResult,
   ThreadId,
 } from "@t3tools/contracts";
+import { buildRemoteOpenUrl } from "@t3tools/contracts";
 import { deriveLocalBranchNameFromRemoteRef } from "@t3tools/shared/git";
 import { resolveProjectScripts } from "@t3tools/shared/projectScripts";
 import { projectScriptMenuLabel } from "@t3tools/shared/projectScriptsCopy";
@@ -164,6 +165,13 @@ import {
   type GitRun,
 } from "./gitRun.ts";
 import { resolveChanges, VcsChanges } from "./vcs.ts";
+import {
+  GetRemoteCapableEditors,
+  LiveRemoteOpen,
+  OpenRemoteEditorUrl,
+  type RemoteOpenState,
+  storedRemoteOpenHintSeen,
+} from "../files/remoteOpen.ts";
 
 // Opened only from the git actions; each loads on first use.
 const CommitDialog = Component.lazy("CommitDialog", () =>
@@ -177,6 +185,7 @@ const PublishRepositoryDialog = Component.lazy("PublishRepositoryDialog", () =>
 // ThreadDetailsThreadPrRows, GitActionsControl and ThreadRelationshipsPanel, drawn as one card.
 
 // apps/web's preferred editor key, shared with Settings and the file preview.
+
 const lastEditor = storedJson("t3code:last-editor", EditorId);
 const OpenMenu = Schema.NullOr(Schema.Literals(["editor", "scripts", "branch", "git", "lineage"]));
 const GitMenuAction = Schema.Literals(["commit", "push", "create_pr"]);
@@ -228,6 +237,7 @@ export const ThreadDetailsCardMessage = UiSchema.TaggedEnum({
   RequestedMenu: { menu: OpenMenu },
   PickedEditor: { editor: EditorId },
   PressedOpenInEditor: {},
+  OpenedRemoteEditor: { editor: EditorId, opened: Schema.Boolean },
   PressedRunScript: { id: Schema.String },
   PressedAddScript: {},
   ClosedScriptEditor: {},
@@ -619,6 +629,8 @@ const ThreadDetailsCardModel = Schema.Struct({
   menu: OpenMenu,
   /** The editor picked last; the server's config lists the ones it detected. */
   editor: Schema.NullOr(EditorId),
+  /** apps/web's one-time "Opens over SSH" hint was seen: a remote link opened once. */
+  remoteHintSeen: Schema.Boolean,
   pullRequestsExpanded: Schema.Boolean,
   /** Per lineage group: whether it is open (the previous agents start closed) and rows shown. */
   lineageOpen: Schema.Record(Schema.String, Schema.Boolean),
@@ -652,6 +664,8 @@ interface Fetched {
   /** The status stream failed; `status` is still what it showed last. */
   readonly statusFailed: boolean;
   readonly editors: ReadonlyArray<EditorId>;
+  /** apps/web's remote open state: how an editor here reaches the thread's machine. */
+  readonly remote: typeof LiveRemoteOpen.success.Type;
   /** The user's keymap; the defaults until the config answers. */
   readonly keybindings: ResolvedKeybindingsConfig;
   readonly relations: ThreadRelations | null;
@@ -670,6 +684,8 @@ interface CardQueries {
   readonly settings: AsyncResult.AsyncResult<ClientSettings, never>;
   readonly relations: AsyncResult.AsyncResult<ThreadRelations, ClientError>;
   readonly facts: AsyncResult.AsyncResult<ThreadFacts, ClientError>;
+  readonly remoteOpen: AsyncResult.AsyncResult<typeof LiveRemoteOpen.success.Type, never>;
+  readonly remoteEditors: AsyncResult.AsyncResult<ReadonlyArray<EditorId>, never>;
 }
 
 type CardStep = Component.Update<
@@ -706,11 +722,25 @@ const itemSettingsFrom = (settings: ClientSettings | null): ThreadDetailsItemSet
 const valueOf = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   Option.getOrNull(AsyncResult.value(result));
 
+/** apps/web's useRemoteOpenState: editors run on the server until the environment resolves. */
+const remoteOf = (queries: Pick<CardQueries, "remoteOpen">) =>
+  valueOf(queries.remoteOpen) ?? {
+    state: { mode: "local-exec" } satisfies RemoteOpenState,
+    label: null,
+  };
+
+/** Remote editors run on this device, so they are its own, not the server's. */
+const editorsOf = (queries: Pick<CardQueries, "remoteOpen" | "remoteEditors" | "config">) =>
+  remoteOf(queries).state.mode === "local-exec"
+    ? (valueOf(queries.config)?.availableEditors ?? [])
+    : (valueOf(queries.remoteEditors) ?? []);
+
 const shownOf = (model: Model, queries: CardQueries): Shown => ({
   ...model,
   status: valueOf(queries.vcs),
   statusFailed: AsyncResult.isFailure(queries.vcs),
-  editors: valueOf(queries.config)?.availableEditors ?? [],
+  editors: editorsOf(queries),
+  remote: remoteOf(queries),
   keybindings: keybindingsOf(queries.config),
   relations: valueOf(queries.relations),
   facts: valueOf(queries.facts),
@@ -766,6 +796,15 @@ export const ThreadDetailsCard = Html.component({
       args: ({ props }) => ({ environmentId: props.environmentId }),
       restore: false,
     },
+    remoteOpen: {
+      query: LiveRemoteOpen,
+      args: ({ props, queries }) => ({
+        environmentId: props.environmentId,
+        remoteOpenTargets: valueOf(queries.config)?.remoteOpenTargets ?? [],
+      }),
+      restore: false,
+    },
+    remoteEditors: { query: GetRemoteCapableEditors, args: () => ({}), restore: false },
     settings: { query: LiveClientSettings, args: () => ({}), restore: false },
     relations: {
       query: LiveThreadRelations,
@@ -822,6 +861,7 @@ export const ThreadDetailsCard = Html.component({
         scriptSettings: null,
         menu: null,
         editor: Option.getOrNull(lastEditor.read()),
+        remoteHintSeen: storedRemoteOpenHintSeen.readOr(false),
         pullRequestsExpanded: false,
         lineageOpen: {},
         lineageShown: {},
@@ -863,10 +903,26 @@ export const ThreadDetailsCard = Html.component({
       PickedEditor: ($, { editor }) =>
         $.evolve({ editor, menu: null }).run(lastEditor.save(editor)),
       PressedOpenInEditor: ($) => {
-        const editor = preferredEditor(
-          valueOf($.queries.config)?.availableEditors ?? [],
-          $.model.editor,
-        );
+        const { state } = remoteOf($.queries);
+        if (state.mode === "remote-unavailable") return $;
+        const editor = preferredEditor(editorsOf($.queries), $.model.editor);
+        if (editor !== null && state.mode === "remote-links") {
+          const url = buildRemoteOpenUrl({
+            editor,
+            ...state.host,
+            absolutePath: $.props.cwd,
+            isFile: false,
+          });
+          return url === undefined
+            ? $
+            : $.run(
+                OpenRemoteEditorUrl.make({ url }).pipe(
+                  Command.map((opened) =>
+                    ThreadDetailsCardMessage.OpenedRemoteEditor({ editor, opened }),
+                  ),
+                ),
+              );
+        }
         return editor === null
           ? $.evolve({ menu: "editor" })
           : $.evolve({ editor }).run(
@@ -878,6 +934,14 @@ export const ThreadDetailsCard = Html.component({
               }),
             );
       },
+      // apps/web records the hint and the editor only once the shell accepted the link.
+      OpenedRemoteEditor: ($, { editor, opened }) =>
+        opened
+          ? $.evolve({ editor, remoteHintSeen: true }).run(
+              lastEditor.save(editor),
+              storedRemoteOpenHintSeen.save(true),
+            )
+          : $,
       PressedRunScript: ($, { id }) => {
         const script = projectScripts(shownOf($.model, $.queries), $.props).find(
           (entry) => entry.id === id,
@@ -1499,6 +1563,7 @@ export const ThreadDetailsCard = Html.component({
   .pipe(
     Component.provide(LoadBranchChanges.layer.pipe(Layer.provide(DiffQueries.GitDiffQuery.layer))),
     Component.provide(RunVcsAction.layer),
+    Component.provide(OpenRemoteEditorUrl.layer),
     Component.provide(RunGitAction.layer),
     Component.provide(OpenChangedFile.layer),
     Component.provide(ExpireGitSuccess.layer),
@@ -1514,6 +1579,8 @@ export const ThreadDetailsCard = Html.component({
       Layer.mergeAll(
         LiveVcsStatus.layer,
         LiveServerConfig.layer,
+        LiveRemoteOpen.layer,
+        GetRemoteCapableEditors.layer,
         LiveClientSettings.layer,
         LiveThreadRelations.layer,
         LiveThreadFacts.layer,
@@ -1829,14 +1896,42 @@ function editorRow(h: H, m: M, model: Shown) {
   });
   const choose = m(msg("Choose editor"));
   const empty = model.editors.length === 0;
+  const { state, label: machine } = model.remote;
+  // apps/web's reasons an editor here cannot reach the thread's machine.
+  const unavailable =
+    state.mode === "remote-unavailable"
+      ? machine !== null
+        ? m(msg`No SSH route to ${{ environment: machine }}`)
+        : m(msg("No SSH route to this machine"))
+      : state.mode === "remote-links" && empty
+        ? machine !== null
+          ? m(msg`Open from a computer to edit on ${{ environment: machine }}`)
+          : m(msg("Open from a computer to edit on this machine"))
+        : null;
+  const hint =
+    state.mode === "remote-links" && !model.remoteHintSeen
+      ? machine !== null
+        ? m(msg`Opens over SSH. Needs your key on ${{ environment: machine }}`)
+        : m(msg("Opens over SSH. Needs your key on this machine"))
+      : null;
+  const disabledItem = (text: string) => ({ value: "", label: text, disabled: true });
   return Menu.Root(h, {
     key: "editor",
     props: {
       open: model.menu === "editor",
       align: "end",
-      items: empty
-        ? [{ value: "", label: m(msg("No installed editors found")), disabled: true }]
-        : model.editors.map((editor) => ({ value: editor, label: editorLabel(editor, m) })),
+      items:
+        unavailable !== null
+          ? [disabledItem(unavailable)]
+          : [
+              ...(empty
+                ? [disabledItem(m(msg("No installed editors found")))]
+                : model.editors.map((editor) => ({
+                    value: editor,
+                    label: editorLabel(editor, m),
+                  }))),
+              ...(hint === null ? [] : [{ value: "hint", label: hint, disabled: true }]),
+            ],
     },
     onEmit: Menu.events(h, {
       onOpen: () => ThreadDetailsCardMessage.RequestedMenu({ menu: "editor" }),
@@ -1859,6 +1954,10 @@ function editorRow(h: H, m: M, model: Shown) {
               PlainButton(h, {
                 element: trigger(h.button),
                 onPress: ThreadDetailsCardMessage.PressedOpenInEditor(),
+                props: {
+                  disabled: preferred === null || state.mode === "remote-unavailable",
+                  focusableWhenDisabled: true,
+                },
               })
                 .attr("aria-label", label)
                 .class(SPLIT_PRIMARY)
@@ -1886,19 +1985,24 @@ function editorRow(h: H, m: M, model: Shown) {
             .attr("aria-label", choose)
             .class("w-[262px]")
             .children(
-              empty
-                ? Menu.Item(h, menu, { value: "" }).children(m(msg("No installed editors found")))
-                : model.editors.map((editor) =>
-                    Menu.Item(h, menu, { value: editor })
-                      .key(editor)
-                      .children(
-                        EditorIcon(h, editor, MENU_EDITOR_ICON),
-                        h.span.class("min-w-0 flex-1 truncate").children(editorLabel(editor, m)),
-                        editor === preferred &&
-                          shortcut !== null &&
-                          Menu.Shortcut(h).children(shortcut),
-                      ),
-                  ),
+              unavailable !== null
+                ? Menu.Item(h, menu, { value: "" }).children(unavailable)
+                : empty
+                  ? Menu.Item(h, menu, { value: "" }).children(m(msg("No installed editors found")))
+                  : model.editors.map((editor) =>
+                      Menu.Item(h, menu, { value: editor })
+                        .key(editor)
+                        .children(
+                          EditorIcon(h, editor, MENU_EDITOR_ICON),
+                          h.span.class("min-w-0 flex-1 truncate").children(editorLabel(editor, m)),
+                          editor === preferred &&
+                            shortcut !== null &&
+                            Menu.Shortcut(h).children(shortcut),
+                        ),
+                    ),
+              unavailable === null && hint !== null
+                ? Menu.Item(h, menu, { value: "hint" }).children(hint)
+                : null,
             ),
         ),
   });

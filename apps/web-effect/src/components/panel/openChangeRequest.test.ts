@@ -98,6 +98,8 @@ describe("ThreadDetailsCard issue rows", () => {
         worktreePath: null,
       });
       s.keepPending("config")
+        .keepPending("remoteOpen")
+        .keepPending("remoteEditors")
         .keepPending("settings")
         .keepPending("relations")
         .keepPending("facts")

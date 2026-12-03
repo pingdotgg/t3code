@@ -45,6 +45,8 @@ it.effect("draws blocks in the saved order and saves a dropped or arrow-key move
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")
+      .keepPending("remoteOpen")
+      .keepPending("remoteEditors")
       .keepPending("relations")
       .keepPending("facts")
       .loaded("settings", {
@@ -89,6 +91,8 @@ it.effect(
       s.shared(I18n, { locale: "en" })
         .keepPending("access")
         .keepPending("config")
+        .keepPending("remoteOpen")
+        .keepPending("remoteEditors")
         .keepPending("settings")
         .loaded("vcs", {
           isRepo: false,
@@ -119,6 +123,8 @@ it.effect("draws the agent tasks block only when it is turned on and the agent h
       .keepPending("vcs")
       .keepPending("access")
       .keepPending("config")
+      .keepPending("remoteOpen")
+      .keepPending("remoteEditors")
       .keepPending("relations")
       .keepPending("facts")
       .loaded("settings", DEFAULT_CLIENT_SETTINGS)
