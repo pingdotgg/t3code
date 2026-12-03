@@ -10131,19 +10131,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ) AS may_be_live,
           -- The list skips threads without childless tasks from column values alone. Payloads are
           -- parsed only up to a thread's first remote task, since automations keep thousands.
-          (
-            t.thread_id IN (
+          -- CASE, not AND, for the same reason as above. Pinned: through child_thread_idx, every
+          -- probe would walk every childless task in the database.
+          CASE WHEN t.thread_id IN (
               SELECT subagent.thread_id FROM orchestration_v2_projection_subagents subagent
               WHERE subagent.origin = 'app_owned' AND subagent.child_thread_id IS NULL
             )
-            AND EXISTS (
+            THEN EXISTS (
               SELECT 1 FROM orchestration_v2_projection_subagents subagent
+                INDEXED BY orchestration_v2_projection_subagents_thread_idx
               WHERE subagent.thread_id = t.thread_id
                 AND subagent.origin = 'app_owned'
                 AND subagent.child_thread_id IS NULL
                 AND json_type(subagent.payload_json, '$.remoteChild') = 'object'
             )
-          ) AS has_remote_tasks
+            ELSE 0 END AS has_remote_tasks
         FROM orchestration_v2_projection_threads t
         WHERE t.deleted_at IS NULL
           AND t.archived_at IS NULL
