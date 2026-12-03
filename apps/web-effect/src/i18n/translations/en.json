@@ -6324,6 +6324,16 @@
   "4963c6955bddfb92": "Loading the thread…",
   "357c7867ce2cd6fd": "Send a message to start the conversation.",
   "17b875b68b15c9d7": "Scroll to end",
+  "a4207f6bc2774754": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " queued"],
+        "other": [["count"], " queued"]
+      }
+    ]
+  ],
   "c2c58c0234355f79": "Subagent",
   "4cf9f622f256004d": "Workspace folder missing",
   "1d71de619ed453a1": "Preparing worktree",
@@ -8385,7 +8395,6 @@
   "b820d1850204d197": "Confirm close?",
   "2fe52a7e71cfd348": "Close with comment",
   "0757781b553d5bb3": "Reopening...",
-  "9f25feb90583ab95": "Reopen",
   "6d4506b6f3c8fade": "Reopen with comment",
   "446f0c6ecafe2aef": [
     [
@@ -8744,6 +8753,7 @@
       }
     ]
   ],
+  "9f25feb90583ab95": "Reopen",
   "d284c59c31acbf22": "Revert changes",
   "24894c6827082fb9": "Delete branch",
   "3acbd8f94b6b0560": "Checkout command copied",
@@ -12635,6 +12645,7 @@
       }
     ]
   ],
+  "4eee0e126aaba815": "Dismiss Woke notification",
   "b57c98da94af259e": "Unpin thread",
   "c44f94c59e5d5430": [
     [
@@ -13079,8 +13090,6 @@
   "e9f110a3794d1578": "Done",
   "70b94b2c15eca675": "Publishing...",
   "e16e5520f7b38153": "Publish",
-  "7de91e99c8908488": "Open Settings -> Source control & issues to configure this provider.",
-  "38a3388bcded2356": "Setup Required",
   "e0b62c22a23eb272": "Only invited people",
   "02c77a172072fe25": "Public",
   "a0dc27c18dc306af": "Anyone on the web",
