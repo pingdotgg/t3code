@@ -402,7 +402,8 @@ describe("workflowRunRefreshKey", () => {
     expect(workflowRunRefreshKey(before, "other")).not.toBe(
       workflowRunRefreshKey(otherMoved, "other"),
     );
-    expect(workflowRunRefreshKey(before, "missing")).toBe(
+    // An active run outside the live list falls back to the snapshot so updates still refresh it.
+    expect(workflowRunRefreshKey(before, "missing")).not.toBe(
       workflowRunRefreshKey(otherMoved, "missing"),
     );
 
@@ -432,7 +433,7 @@ describe("workflowRunRefreshKey", () => {
       workflowRunRefreshKey(sameMsEnd, "busy"),
     );
 
-    // A run that appears in a later update moves off undefined.
+    // A run that appears in a later update moves off the snapshot fallback onto its own key.
     const appeared = applyWorkflowRunsUpdate(sameMsEnd, {
       _tag: "changed",
       runs: [run("missing", { updatedAt: at(9) })],
@@ -445,7 +446,7 @@ describe("workflowRunRefreshKey", () => {
     );
   });
 
-  it("tracks live snapshots for paused runs so sibling step writes still refresh detail", () => {
+  it("tracks live snapshots for paused and absent runs while keeping other runs isolated", () => {
     const paused = run("paused", { status: "paused", updatedAt: at(5) });
     const waiting = run("waiting", { status: "waiting", detail: "queue p", updatedAt: at(5) });
     const ended = run("ended", { status: "completed", updatedAt: at(5), endedAt: at(5) });
@@ -466,10 +467,14 @@ describe("workflowRunRefreshKey", () => {
     expect(workflowRunRefreshKey(before, "paused")).not.toBe(
       workflowRunRefreshKey(emptyDiff, "paused"),
     );
+    expect(workflowRunRefreshKey(before, "absent")).not.toBe(
+      workflowRunRefreshKey(emptyDiff, "absent"),
+    );
     expect(workflowRunRefreshKey(before, "waiting")).toBe(
       workflowRunRefreshKey(emptyDiff, "waiting"),
     );
     expect(workflowRunRefreshKey(before, "ended")).toBe(workflowRunRefreshKey(emptyDiff, "ended"));
+    expect(workflowRunRefreshKey(undefined, "absent")).toBeUndefined();
   });
 });
 
