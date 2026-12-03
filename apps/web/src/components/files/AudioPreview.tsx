@@ -7,6 +7,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { ContextChip, ContextChipAction, ContextChipLabel } from "../ContextChip";
 import { middleTruncateAttachmentName } from "../composerInlineChip";
 import { Spinner } from "../ui/spinner";
+import { ForkAudioSeek } from "./ForkAudioSeek";
 
 export const AudioPreviewUnmountContext = createContext<((audio: HTMLAudioElement) => void) | null>(
   null,
@@ -129,11 +130,6 @@ function AudioChip(props: AudioPreviewProps) {
       className="relative isolate overflow-hidden"
       title={props.failed ? gt`Audio unavailable. Open the file or retry playback.` : props.name}
     >
-      <span
-        aria-hidden
-        className="pointer-events-none absolute inset-y-0 left-0 -z-10 bg-(--context-chip-accent)/17"
-        style={{ width: `${duration > 0 ? Math.min(100, (elapsed / duration) * 100) : 0}%` }}
-      />
       <ContextChipAction
         className="ml-0 [&_svg]:size-[1em]"
         aria-label={actionLabel}
@@ -173,6 +169,18 @@ function AudioChip(props: AudioPreviewProps) {
           middleTruncateAttachmentName(props.name)
         )}
       </ContextChipLabel>
+      {/* fork: audio-seek, which also replaces the progress fill behind the chip */}
+      {props.failed ? null : (
+        <ForkAudioSeek
+          name={props.name}
+          duration={duration}
+          elapsed={elapsed}
+          onSeek={(seconds) => {
+            if (audio.current) audio.current.currentTime = seconds;
+            setElapsed(seconds);
+          }}
+        />
+      )}
       <span dir="ltr" className="shrink-0 self-baseline text-3xs text-current">
         {props.failed
           ? gt`Unavailable`
