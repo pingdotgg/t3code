@@ -768,6 +768,11 @@ Third}`;
       [{ language_info: { name: "" }, kernelspec }, "python"],
       [{ language_info: { name: "python" }, kernelspec: { language: "r" } }, "python"],
       [{ kernelspec: { name: "Python3" } }, "python"],
+      [{ kernelspec: { name: "julia-1.11", display_name: "Julia 1.11" } }, "julia"],
+      [{ kernelspec: { name: "Julia-1.9-threads" } }, "julia"],
+      [{ language_info: { name: "python" }, kernelspec: { name: "julia-1.11" } }, "python"],
+      [{ kernelspec: { name: "julia" } }, "text"],
+      [{ kernelspec: { name: "juliaish-1.0" } }, "text"],
       [{ kernelspec: { name: { toString: null } } }, "text"],
       [{ language_info: { name: { toString: null } }, kernelspec: { language: "r" } }, "r"],
     ] as const) {
