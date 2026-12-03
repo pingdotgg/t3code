@@ -61,10 +61,11 @@ const withGitProxy = Effect.fn("GitHubHttpClient.withGitProxy")(function* (
     const existing = agents.get(url.href);
     if (existing !== undefined) return existing.fetch;
     const undici = requireUndici("undici") as typeof Undici;
+    // h2 through the tunnel would bring back the idle-timeout crash outboundHttp.ts avoids.
     const agent =
-      url.protocol === "socks5:" || url.protocol === "socks:"
+      url.protocol === "socks5:"
         ? new undici.Socks5ProxyAgent(url)
-        : new undici.ProxyAgent(url.href);
+        : new undici.ProxyAgent({ uri: url.href, allowH2: false });
     const proxied = ((input: Undici.RequestInfo, init?: Undici.RequestInit) =>
       undici.fetch(input, { ...init, dispatcher: agent })) as unknown as typeof fetch;
     agents.set(url.href, { agent, fetch: proxied });
