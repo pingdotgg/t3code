@@ -273,7 +273,7 @@ export function createKinGitHubActions(options: {
 export const KIN_GITHUB_WATCH_COPY = {
   reposTitle: "Repos Avalon Flow watches",
   reposHint:
-    "An agent starts on its own when a teammate opens a pull request here, writes /kin or an agent's name at the start of a comment, or adds the kin label to an issue. It also comments once on each new issue, from anyone: what it found in the code and what it suggests, without starting work. Turn a repo off to leave it alone.",
+    "An agent starts on its own when a teammate opens a pull request here, starts a comment with /avalon or an agent's name, or adds the avalon label to an issue or pull request. It also comments once on each new issue, from anyone: what it found in the code and what it suggests, without starting work. Turn a repo off to leave it alone.",
   watchEverything: "Watch every repo",
   noRepos: "No repos yet. Avalon Flow lists yours and your organisations' after its first look.",
   mentions: "Your @-mention calls an agent",
