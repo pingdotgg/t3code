@@ -1143,6 +1143,22 @@ describe("chunked Markdown footnotes", () => {
       "| a | b |\n| --- | --- |\n| $x|y,$. | [^1] |",
       ["1"],
     ],
+    [
+      "math consuming HTML tag start before second math span",
+      '| a | b |\n| --- | --- |\n| $<span title="$ $x|y$"> | [^1] |',
+      ["1"],
+    ],
+    ["triple-dollar math pipes in body", "| a | b |\n| --- | --- |\n| $$$x|y$$$ | [^1] |", ["1"]],
+    [
+      "triple-dollar math with matching spaces",
+      "| a | b |\n| --- | --- |\n| $$$ x|y $$$ | [^1] |",
+      ["1"],
+    ],
+    [
+      "triple-dollar math with mismatched spaces",
+      "| a | b |\n| --- | --- |\n| $$$ x|y$$$ | [^1] |",
+      [],
+    ],
   ])("matches table-math footnote boundaries: %s", (_name, table, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${table}\n\n${filler}[^1]: note\n`;

@@ -444,10 +444,77 @@ function tableLinkResourceEnd(text: string, parenStart: number, lastCloseParen: 
   return text[j] === ")" ? j : -1;
 }
 
+interface TableMathScanState {
+  readonly unclosedDollarRuns: Set<number>;
+  parenFailedUntil: number;
+  bracketFailedUntil: number;
+}
+
+function matchTableTexMathEnd(
+  text: string,
+  start: number,
+  next: "(" | "[",
+  state: TableMathScanState,
+): number {
+  if (next === "(" ? start < state.parenFailedUntil : start < state.bracketFailedUntil) {
+    return -1;
+  }
+  const closeChar = next === "(" ? ")" : "]";
+  let j = start + 2;
+  for (; j < text.length; j++) {
+    if (text[j] === "`") break;
+    if (text[j] === "\\") {
+      if (text[j + 1] === closeChar) return j + 1;
+      if (text[j + 1] === "\\") j++;
+    }
+  }
+  if (next === "(") state.parenFailedUntil = j;
+  else state.bracketFailedUntil = j;
+  return -1;
+}
+
+function matchTableDollarMathEnd(
+  text: string,
+  start: number,
+  run: number,
+  state: TableMathScanState,
+): number {
+  if (state.unclosedDollarRuns.has(run)) return -1;
+  const next = text[start + run];
+  if (next === undefined) return -1;
+  const openWhitespace = next === " " || next === "\t" || next === ",";
+  if (run === 1 && openWhitespace) return -1;
+  let j = start + run;
+  for (; j < text.length; j++) {
+    if (text[j] === "`" || text.startsWith("://", j)) return -1;
+    if (text[j] === "\\" && (text[j + 1] === "\\" || text[j + 1] === "$")) {
+      j++;
+      continue;
+    }
+    if (text[j] === "$") {
+      let endRun = 1;
+      while (text[j + endRun] === "$") endRun++;
+      if (endRun === run) {
+        return isDollarMathCloser(text[j - 1], text[j + endRun], openWhitespace)
+          ? j + endRun - 1
+          : -1;
+      }
+      j += endRun - 1;
+    }
+  }
+  state.unclosedDollarRuns.add(run);
+  return -1;
+}
+
 /** Ranges on a table row where inline parsing (`codeText`, `resource`, `autolink`, `htmlText`) suppresses math. */
 function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number, number]> {
   const ranges: Array<readonly [number, number]> = [];
   const unclosedBackticks = new Set<number>();
+  const mathState: TableMathScanState = {
+    unclosedDollarRuns: new Set(),
+    parenFailedUntil: 0,
+    bracketFailedUntil: 0,
+  };
   const lastCloseParen = text.lastIndexOf(")");
   const lastCloseAngle = text.lastIndexOf(">");
   let openBrackets = 0;
@@ -457,7 +524,22 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
+      const next = text[i + 1];
+      if (next === "(" || next === "[") {
+        const closed = matchTableTexMathEnd(text, i, next, mathState);
+        if (closed !== -1) {
+          i = closed;
+          continue;
+        }
+      }
       i++;
+      continue;
+    }
+    if (ch === "$") {
+      let run = 1;
+      while (text[i + run] === "$") run++;
+      const closed = matchTableDollarMathEnd(text, i, run, mathState);
+      i = closed !== -1 ? closed : i + run - 1;
       continue;
     }
     if (ch === "`") {
@@ -543,10 +625,11 @@ function splitTableCells(line: string): string[] {
   const trimmed = line.trim();
   const cells: string[] = [];
   let cellStart = 0;
-  let singleMathUnclosed = false;
-  let doubleMathUnclosed = false;
-  let parenMathFailedUntil = 0;
-  let bracketMathFailedUntil = 0;
+  const mathState: TableMathScanState = {
+    unclosedDollarRuns: new Set(),
+    parenFailedUntil: 0,
+    bracketFailedUntil: 0,
+  };
   let literalRanges: ReadonlyArray<readonly [number, number]> | undefined;
   let literalCursor = 0;
   const isInLiteralRange = (pos: number) => {
@@ -560,30 +643,12 @@ function splitTableCells(line: string): string[] {
     const ch = trimmed[i];
     if (ch === "\\") {
       const next = trimmed[i + 1];
-      if (
-        ((next === "(" && i >= parenMathFailedUntil) ||
-          (next === "[" && i >= bracketMathFailedUntil)) &&
-        !isInLiteralRange(i)
-      ) {
-        const closeChar = next === "(" ? ")" : "]";
-        let closed = -1;
-        let j = i + 2;
-        for (; j < trimmed.length; j++) {
-          if (trimmed[j] === "`") break;
-          if (trimmed[j] === "\\") {
-            if (trimmed[j + 1] === closeChar) {
-              closed = j + 1;
-              break;
-            }
-            if (trimmed[j + 1] === "\\") j++;
-          }
-        }
+      if ((next === "(" || next === "[") && !isInLiteralRange(i)) {
+        const closed = matchTableTexMathEnd(trimmed, i, next, mathState);
         if (closed !== -1) {
           i = closed;
           continue;
         }
-        if (next === "(") parenMathFailedUntil = j;
-        else bracketMathFailedUntil = j;
       }
       i++;
       continue;
@@ -592,63 +657,10 @@ function splitTableCells(line: string): string[] {
       let run = 1;
       while (trimmed[i + run] === "$") run++;
       if (!isInLiteralRange(i)) {
-        if (run === 1 && !singleMathUnclosed) {
-          const next = trimmed[i + 1];
-          if (next !== undefined && next !== " " && next !== "\t" && next !== ",") {
-            let closed = -1;
-            let j = i + 1;
-            for (; j < trimmed.length; j++) {
-              if (trimmed[j] === "`" || trimmed.startsWith("://", j)) break;
-              if (trimmed[j] === "\\" && (trimmed[j + 1] === "\\" || trimmed[j + 1] === "$")) {
-                j++;
-                continue;
-              }
-              if (trimmed[j] === "$") {
-                let endRun = 1;
-                while (trimmed[j + endRun] === "$") endRun++;
-                if (endRun === 1) {
-                  if (isDollarMathCloser(trimmed[j - 1], trimmed[j + 1], false)) {
-                    closed = j;
-                  }
-                  break;
-                }
-                j += endRun - 1;
-              }
-            }
-            if (closed !== -1) {
-              i = closed;
-              continue;
-            }
-            if (j >= trimmed.length) singleMathUnclosed = true;
-          }
-        } else if (run === 2 && !doubleMathUnclosed) {
-          const next = trimmed[i + 2];
-          const openWhitespace = next === " " || next === "\t" || next === ",";
-          let closed = -1;
-          let j = i + 2;
-          for (; j < trimmed.length; j++) {
-            if (trimmed[j] === "`" || trimmed.startsWith("://", j)) break;
-            if (trimmed[j] === "\\" && (trimmed[j + 1] === "\\" || trimmed[j + 1] === "$")) {
-              j++;
-              continue;
-            }
-            if (trimmed[j] === "$") {
-              let endRun = 1;
-              while (trimmed[j + endRun] === "$") endRun++;
-              if (endRun === 2) {
-                if (isDollarMathCloser(trimmed[j - 1], trimmed[j + 2], openWhitespace)) {
-                  closed = j + 1;
-                }
-                break;
-              }
-              j += endRun - 1;
-            }
-          }
-          if (closed !== -1) {
-            i = closed;
-            continue;
-          }
-          if (j >= trimmed.length) doubleMathUnclosed = true;
+        const closed = matchTableDollarMathEnd(trimmed, i, run, mathState);
+        if (closed !== -1) {
+          i = closed;
+          continue;
         }
       }
       i += run - 1;
