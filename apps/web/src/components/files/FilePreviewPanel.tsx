@@ -2088,7 +2088,10 @@ function LargeFileActions(props: {
         label={isCopied ? gt`Copied` : gt`Copy contents`}
         onPress={() => {
           const copy = props.copyContents.current;
-          if (!copy) return;
+          if (!copy) {
+            showError(new Error(gt`The file is still loading. Try again in a moment.`));
+            return;
+          }
           const path = props.absolutePath;
           void copy()
             .then((text) => copyToClipboard(text, path))
