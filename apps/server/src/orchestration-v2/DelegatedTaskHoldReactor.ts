@@ -31,6 +31,24 @@ const make = Effect.gen(function* () {
   const engine = yield* Orchestrator.OrchestratorV2;
   const projections = yield* ProjectionStore.ProjectionStoreV2;
 
+  // One notice per held run, whatever else updates the task (a replayed command is a no-op).
+  // The orchestrator cancels a queued notice once its run is released, so a cancelled notice
+  // means this is a later hold of the same run, which gets a notice of its own.
+  const noticeKey = Effect.fnUntraced(function* (ownerThreadId: ThreadId, base: string) {
+    for (let hold = 1; ; hold++) {
+      const key = hold === 1 ? base : `${base}:${hold}`;
+      const { messages } = yield* projections.getThreadRecords(ownerThreadId, ["messages"], {
+        messageIds: [MessageId.make(`message:delegated-task-held:${key}`)],
+      });
+      const runId = messages[0]?.runId;
+      if (runId === undefined || runId === null) return key;
+      const { runs } = yield* projections.getThreadRecords(ownerThreadId, ["runs"], {
+        runIds: [runId],
+      });
+      if (runs[0]?.status !== "cancelled") return key;
+    }
+  });
+
   const wakeOwner = Effect.fn("DelegatedTaskHoldReactor.wakeOwner")(function* (
     task: OrchestrationV2Subagent,
   ) {
@@ -43,9 +61,7 @@ const make = Effect.gen(function* () {
     if (held === undefined) return;
     const owner = yield* projections.getThread(task.threadId);
     if (owner.archivedAt !== null || owner.deletedAt !== null) return;
-    // One notice per held run, whatever else updates the task (a replayed command is a no-op).
-    // The orchestrator drops it as stale once the run is no longer held.
-    const key = `${task.id}:${held.id}`;
+    const key = yield* noticeKey(task.threadId, `${task.id}:${held.id}`);
     const label = reportLabel(task.title?.trim() || task.prompt);
     yield* engine.dispatch({
       type: "message.dispatch",
@@ -95,8 +111,10 @@ const make = Effect.gen(function* () {
   )(function* () {
     // Keyed by owner, so a busy owner's lock delays only its own wakes.
     const ownerReactions = yield* KeyedLock.makeRunner<ThreadId>();
+    // Read from before activation: startup recovery can hold a delegated run before then.
+    const events = yield* engine.domainEventsFromNow.pipe(Effect.orDie);
     yield* forkParked(
-      Stream.runForEach(engine.streamDomainEvents, (event) =>
+      Stream.runForEach(events, (event) =>
         event.type === "subagent.updated"
           ? ownerReactions.run(event.payload.threadId, handle(event))
           : Effect.void,

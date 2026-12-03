@@ -59,6 +59,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
+import * as ServerActivation from "../serverActivation.ts";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { limitRecoveryCommand } from "./UsageLimitRecoveryWorker.ts";
 import * as ProviderTurnStartServiceTestkit from "./ProviderTurnStartService.testkit.ts";
@@ -6938,6 +6939,125 @@ it.layer(Layer.merge(layerTest, ProviderContinuationRequests.layer))(
         yield* reactor.handle((yield* waitForTask(sendSequence, taskId, "idle")).event);
         const parent = yield* orchestrator.getThreadProjection(parentThreadId);
         assert.equal(heldWakes(parent, taskId).length, 1);
+      }).pipe(
+        Effect.provide(
+          DelegatedTaskHoldReactor.layer.pipe(
+            Layer.provide(ProjectionStore.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        ),
+      ),
+    );
+
+    it.effect("a hold made before server activation still wakes its owner", () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const eventSink = yield* EventSink.EventSinkV2;
+          const reactor = yield* DelegatedTaskHoldReactor.DelegatedTaskHoldReactor;
+          const activation = yield* Deferred.make<void>();
+          // As at startup: the reactor starts, recovery holds a run, then the server activates.
+          yield* reactor
+            .start()
+            .pipe(
+              Effect.provideService(ServerActivation.ServerActivation, Deferred.await(activation)),
+            );
+          const { parentThreadId, taskId } = yield* holdClientFollowUp("held-before-activation", {
+            parentBusy: true,
+          });
+          const activatedSequence = yield* eventSink.latestSequence();
+          yield* Deferred.succeed(activation, undefined);
+          yield* eventSink
+            .stream({ afterSequence: activatedSequence, eventType: "message.updated" })
+            .pipe(
+              Stream.filter(
+                (stored) =>
+                  stored.event.type === "message.updated" &&
+                  stored.event.threadId === parentThreadId &&
+                  stored.event.payload.notification?.source.kind === "delegated_task",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+            );
+          const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+          assert.equal(heldWakes(parent, taskId).length, 1);
+        }),
+      ).pipe(
+        Effect.provide(
+          DelegatedTaskHoldReactor.layer.pipe(
+            Layer.provide(ProjectionStore.layer),
+            Layer.provide(NodeCrypto.layer),
+          ),
+        ),
+      ),
+    );
+
+    it.effect("a run held again after its notice was dropped gets a new notice", () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const reactor = yield* DelegatedTaskHoldReactor.DelegatedTaskHoldReactor;
+        const { parentThreadId, childThreadId, taskId, held } = yield* holdClientFollowUp(
+          "held-again",
+          { parentBusy: true },
+        );
+        yield* reactor.handle(held.event);
+        const first = heldWakes(yield* orchestrator.getThreadProjection(parentThreadId), taskId);
+        assert.equal(first.length, 1);
+        // A person's message releases the hold and runs ahead of the follow-up.
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:held-again:person"),
+          threadId: childThreadId,
+          messageId: MessageId.make("message:held-again:person"),
+          text: "person",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        // The owner's turn ends, so its queued notice is dropped as stale.
+        const parent = yield* orchestrator.getThreadProjection(parentThreadId);
+        const ownerRun = parent.runs.find((run) => run.status === "running")!;
+        const firstRunId = parent.runs.find((run) => run.userMessageId === first[0]!.id)!.id;
+        const now = yield* DateTime.now;
+        const endedSequence = yield* eventSink.latestSequence();
+        yield* eventSink.write({
+          events: [
+            {
+              id: EventId.make("event:held-again-owner-ended"),
+              type: "run.updated",
+              threadId: parentThreadId,
+              runId: ownerRun.id,
+              occurredAt: now,
+              payload: { ...ownerRun, status: "completed", completedAt: now },
+            },
+          ],
+        });
+        yield* eventSink.stream({ afterSequence: endedSequence, eventType: "run.updated" }).pipe(
+          Stream.filter(
+            (stored) =>
+              stored.event.type === "run.updated" &&
+              stored.event.payload.id === firstRunId &&
+              stored.event.payload.status === "cancelled",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
+        // Stopped again before the follow-up started, the same run is held again.
+        const stopSequence = yield* eventSink.latestSequence();
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          threadId: childThreadId,
+          commandId: CommandId.make("command:held-again:stop-again"),
+        });
+        const heldAgain = yield* waitForTask(stopSequence, taskId, "idle");
+        yield* reactor.handle(heldAgain.event);
+        const after = yield* orchestrator.getThreadProjection(parentThreadId);
+        const wakes = heldWakes(after, taskId);
+        assert.equal(wakes.length, 2);
+        const latest = after.runs.find((run) => run.userMessageId === wakes[1]!.id)!;
+        assert.notEqual(latest.status, "cancelled");
       }).pipe(
         Effect.provide(
           DelegatedTaskHoldReactor.layer.pipe(
