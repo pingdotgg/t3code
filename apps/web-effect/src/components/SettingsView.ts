@@ -21,9 +21,10 @@ import { messagesFor } from "../i18n/messages.ts";
 import { ThemePaletteId } from "../lib/theme.ts";
 import { ProjectItem, projectRefOf, ServerSummary } from "../model.ts";
 import { AppRoute } from "../routes.ts";
-import { renderRegisteredSettingsSection } from "./settings/registry.ts";
+import { renderSettingsSection } from "./settings/registry.ts";
 import {
   REGISTERED_SETTINGS_SECTION_LABELS,
+  WELCOME_SECTION,
   settingsScopeSpacing,
   settingsSectionWidth,
 } from "./settings/sections.ts";
@@ -33,9 +34,6 @@ import { LiveTheme } from "../queries/LiveTheme.ts";
 import { GetManagedTunnel } from "../queries/settings/GetManagedTunnel.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import { Icons } from "./Icons.ts";
-import { AboutSettings, WELCOME_SECTION } from "./settings/AboutSettings.ts";
-import { AppearanceSettings } from "./settings/AppearanceSettings.ts";
-import { ChatSettings } from "./settings/ChatSettings.ts";
 import {
   resolveCopy,
   type CoreFormEvents,
@@ -60,13 +58,6 @@ import {
   settingsNavGroups,
 } from "./settings/CoreSettingsSearch.ts";
 import { PrefetchSettingsSection } from "./settings/PrefetchSettingsSection.ts";
-import { ProvidersSettingsLayers } from "./settings/ProvidersSettings.ts";
-import { DiffsSettings } from "./settings/DiffsSettings.ts";
-import { GeneralSettings } from "./settings/GeneralSettings.ts";
-import { KeybindingsSettings } from "./settings/KeybindingsSettings.ts";
-import { LabsSettings } from "./settings/LabsSettings.ts";
-import { OpenSourceLicensesSettings } from "./settings/OpenSourceLicensesSettings.ts";
-import { VoiceSettings } from "./settings/VoiceSettings.ts";
 import { Alert, Breadcrumb, Button, Dialog, Kbd, PlainButton, Settings } from "../ui/index.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as SettingsDataAcrossEnvironments from "../services/SettingsDataAcrossEnvironments.ts";
@@ -676,36 +667,19 @@ const SettingsViewBase = SettingsDef.make({
       palette: h.props.palette,
       inAppNotifications: h.props.inAppNotifications,
     };
-    const coreSection = (() => {
-      switch (activeSection) {
-        case "general":
-          return GeneralSettings(h, { props: formProps, onEmit: coreFormEventMessage });
-        case "appearance":
-          return AppearanceSettings(h, { props: formProps, onEmit: coreFormEventMessage });
-        case "chat":
-          return ChatSettings(h, { props: formProps, onEmit: coreFormEventMessage });
-        case "diffs":
-          return DiffsSettings(h, { props: formProps, onEmit: coreFormEventMessage });
-        case "voice":
-          return VoiceSettings(h, { props: formProps, onEmit: coreFormEventMessage });
-        case "labs":
-          return LabsSettings(h, { props: formProps, onEmit: coreFormEventMessage });
-        case "about":
-          return AboutSettings(h, { props: formProps, onEmit: coreFormEventMessage });
-        case "keybindings":
-          return KeybindingsSettings(h, {});
-        case "open-source-licenses":
-          return OpenSourceLicensesSettings(h, {
-            props: {
-              serverSummary: summary,
-              projects: h.props.projects,
-              environmentId: scopedEnvironmentOf(h.props),
-            },
-          });
-        default:
-          return null;
-      }
-    })();
+    const section = renderSettingsSection(h, activeSection, {
+      props: {
+        serverSummary: summary,
+        projects: h.props.projects,
+        projectScope: h.props.projectScope ?? null,
+        checkoutScope: model.checkoutScope,
+        searchTarget: model.scrollTarget,
+        machine,
+        environmentId: scopedEnvironmentOf(h.props),
+      },
+      formProps,
+      onCoreEvent: coreFormEventMessage,
+    });
 
     const body = h.div.class("relative flex min-h-0 flex-1").children(
       // Section rail and search, as apps/web's SettingsSidebarNav draws them.
@@ -990,7 +964,7 @@ const SettingsViewBase = SettingsDef.make({
                         : null,
                     )
                 : null,
-              coreSection,
+              section,
               model.restoreConfirmOpen
                 ? Dialog.AlertRoot(h, {
                     key: "restore-defaults",
@@ -1024,31 +998,13 @@ const SettingsViewBase = SettingsDef.make({
                       }),
                   })
                 : null,
-
-              coreSection === null
-                ? renderRegisteredSettingsSection(h, activeSection, {
-                    serverSummary: summary,
-                    projects: h.props.projects,
-                    projectScope: h.props.projectScope ?? null,
-                    checkoutScope: model.checkoutScope,
-                    searchTarget: model.scrollTarget,
-                    machine,
-                    environmentId: scopedEnvironmentOf(h.props),
-                  })
-                : null,
             ),
           ),
       ),
     );
     return body;
   },
-}).pipe(
-  Component.provide([
-    RestoreDeviceDefaults.layer,
-    PrefetchSettingsSection.layer,
-    ...ProvidersSettingsLayers,
-  ]),
-);
+}).pipe(Component.provide([RestoreDeviceDefaults.layer, PrefetchSettingsSection.layer]));
 
 /**
  * The server's settings pages read and write the chosen environment. Sections that act on one

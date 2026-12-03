@@ -5,6 +5,9 @@ import type { SettingsPageWidth } from "../../ui/Settings.ts";
 // Section metadata the app shell and palette need, apart from registry.ts so importing it does
 // not pull every settings page into the main bundle.
 
+/** The About page's link to the welcome screen, which leaves settings. */
+export const WELCOME_SECTION = "welcome";
+
 /** Settings sections that live in their own file, keyed by route section id. */
 export const REGISTERED_SETTINGS_SECTION_LABELS: Readonly<Record<string, string>> = {
   chat: msg("Chat"),

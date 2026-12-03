@@ -10,13 +10,13 @@ import {
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
 import { SettingsRow } from "./CoreSettingsUi.ts";
+import { WELCOME_SECTION } from "./sections.ts";
 import { DesktopCliCommandRow } from "./DesktopCliCommandRow.ts";
 import { DesktopUpdateSettingsRows } from "../desktop/updates/DesktopUpdateSettingsRows.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { Button, LinkButton, Popover, QrCode, Settings, Tooltip } from "../../ui/index.ts";
 
 /** Not a settings page: the shell leaves settings for the /welcome route. */
-export const WELCOME_SECTION = "welcome";
 
 // Port of AboutSettingsPanel in apps/web/src/components/settings/SettingsPanels.tsx. The desktop
 // app swaps the version row for its updater's rows and adds the `t3` command row.
