@@ -709,6 +709,12 @@ describe("hosted thread links", () => {
       [`[Example](https://example.com/?next=${hosted})`],
       [`[ ${hosted} ](https://example.com)`],
       [`[${hosted}](<https://example.com/a b> "Title")`],
+      [`[${hosted}]( https://example.com "Example")`],
+      [`[${hosted}](\n<https://example.com>)`],
+      [
+        `[${hosted}]( https://example.com) ${hosted}`,
+        `[${hosted}]( https://example.com) ${relabeled}`,
+      ],
       [`[${hosted}](t3-thread://v2/local/id "Title")`],
       [`[a](https://example.com/x_(y)) ${hosted}`, `[a](https://example.com/x_(y)) ${relabeled}`],
       [`(${hosted}) **${hosted}**`, `(${relabeled}) **${relabeled}**`],
