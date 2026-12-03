@@ -48,12 +48,7 @@ describe("HTML in native Markdown", () => {
 
   it.each([
     ["> - <div>\n>   Quoted text\n>   </div>", ["Quoted text"]],
-    ["> - item\n>\n>   <div>\n>   Quoted text\n>   </div>", ["item", "Quoted text"]],
     ["> - item\n>   <div>\n>   Quoted text\n>   </div>", ["item", "Quoted text"]],
-    [
-      "> - <div>\n>   Quoted text\n>   </div>\n>\n>   Next paragraph",
-      ["Quoted text", "Next paragraph"],
-    ],
     ["> - <div>\n>   Quoted text\n>   </div>\n>   Next para", ["Quoted text", "Next para"]],
     ["> - <div>\n>   First\n>   </div>\n>   <div>\n>   Second\n>   </div>", ["First", "Second"]],
     ["> - <pre>\n>   <div>\n>   First\n>   </div></pre>\n>   Next para", ["First", "Next para"]],

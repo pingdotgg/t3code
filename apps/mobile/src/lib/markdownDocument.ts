@@ -335,6 +335,8 @@ export function markdownWithHtml(markdown: string): string {
       // Text before an outermost link is never edited, so this edit cannot overlap another.
       if (content.startsWith("[") && !linkLabel && bangBefore(source, start))
         edits.push({ start: start - 1, end: start, content: "\\!" });
+      // An html node's value has its container's "> " prefixes stripped, but the edit replaces
+      // the source span, so every line break the replacement keeps must restore that prefix.
       if (child.position && quoted) {
         let prefix = sourcePrefix.replace(/[^> \t]/g, " ");
         if (node.type === "blockquote") prefix = prefix.replace(/>\t$/, "> ");
