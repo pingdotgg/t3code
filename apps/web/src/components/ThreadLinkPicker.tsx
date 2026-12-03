@@ -5,11 +5,12 @@ import { T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
-import { useEnvironment } from "~/state/environments";
+import { useConnectedEnvironmentIds, useEnvironment } from "~/state/environments";
 import { useThreadSearch } from "~/state/queries";
 
 import { threadLinkCandidates, threadLinkMatcher } from "./ThreadLinkPicker.logic";
 import { Command, CommandInput, CommandItem, CommandList } from "./ui/command";
+import { PickerRowContent } from "./ui/picker-row-content";
 
 type ThreadShell = ReturnType<typeof useVisibleThreadShells>[number];
 
@@ -28,21 +29,25 @@ export function ThreadLinkPicker({
   const gt = useGT();
   const threads = useVisibleThreadShells();
   const projects = useProjects();
+  const connectedEnvironmentIds = useConnectedEnvironmentIds();
+  const searchEnvironmentIds = connectedEnvironmentIds.includes(environmentId)
+    ? connectedEnvironmentIds
+    : [environmentId, ...connectedEnvironmentIds];
   const environmentLabel = useEnvironment(environmentId)?.label ?? gt`this environment`;
   const [query, setQuery] = useState("");
   // Mounts older settled threads matching the query, which shells may leave out.
-  useThreadSearch([environmentId], query, { titlesOnly: true });
+  useThreadSearch(searchEnvironmentIds, query, { titlesOnly: true });
   const projectNames = new Map(
     projects.map((project) => [
       scopedProjectKey(scopeProjectRef(project.environmentId, project.id)),
       project.title,
     ]),
   );
-  const projectName = (thread: ThreadShell) =>
+  const projectNameFor = (thread: ThreadShell) =>
     projectNames.get(scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)));
   const matches = threadLinkMatcher(query);
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
-    matches(`${thread.title} ${projectName(thread) ?? ""}`),
+    matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
   );
   return (
     <Command mode="none" value={query} onValueChange={setQuery} aria-label={gt`Choose a thread`}>
@@ -52,8 +57,8 @@ export function ThreadLinkPicker({
           <div className="px-3 py-6 text-center text-sm text-muted-foreground">
             {matchesElsewhere ? (
               <T>
-                No active threads on <Var>{environmentLabel}</Var>. Threads on other environments
-                can't be linked here.
+                No matching active threads on <Var>{environmentLabel}</Var>. Threads on other
+                environments can't be linked here.
               </T>
             ) : (
               <T>No active threads found.</T>
@@ -62,6 +67,7 @@ export function ThreadLinkPicker({
         ) : (
           candidates.map((thread) => {
             const linked = isLinked(thread);
+            const projectName = projectNameFor(thread);
             return (
               <CommandItem
                 key={thread.id}
@@ -69,13 +75,15 @@ export function ThreadLinkPicker({
                 disabled={pending || linked}
                 onClick={() => onSelect(thread.id)}
               >
-                <MessageSquareIcon aria-hidden className="size-4 shrink-0" />
-                <span className="flex min-w-0 flex-1 flex-col">
-                  <span className="truncate">{thread.title || gt`Untitled thread`}</span>
-                  <span className="truncate text-xs text-muted-foreground">
-                    {projectName(thread)}
-                  </span>
-                </span>
+                <PickerRowContent
+                  icon={<MessageSquareIcon aria-hidden className="size-4 shrink-0" />}
+                  title={<span className="truncate">{thread.title || gt`Untitled thread`}</span>}
+                  description={
+                    projectName ? (
+                      <span className="truncate text-xs text-muted-foreground">{projectName}</span>
+                    ) : null
+                  }
+                />
                 {linked ? (
                   <>
                     <CheckIcon aria-hidden className="size-3.5" />

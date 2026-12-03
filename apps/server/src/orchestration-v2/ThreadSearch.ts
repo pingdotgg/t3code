@@ -25,6 +25,7 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
+  PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
   rankMessageMatches,
@@ -184,7 +185,7 @@ function buildMessageSearch(
   // close. The distance covers the widest phrase the matcher accepts, so it never drops a match.
   const near =
     exact && long.length > 1
-      ? words.join(" ").length + (words.length - 1) * EXACT_PHRASE_GAP
+      ? words.join(" ").length + (words.length - 1) * (EXACT_PHRASE_GAP + PHRASE_WORD_ACCENTS)
       : null;
   return {
     match: !indexed ? null : near === null ? phrases : `NEAR(${phrases}, ${near})`,
@@ -208,9 +209,10 @@ const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
 const ATTACHED = /^[\p{Mark}\p{Emoji_Modifier}\u200d]/u;
 
-const isSimpleGrapheme = (code: number) => code < 0x80 || (code >= 0x4e00 && code <= 0x9fff);
+// ASCII, the Katakana block, and basic Han break between one another, except for CRLF.
+const isSimpleGrapheme = (code: number) =>
+  code < 0x80 || (code >= 0x30a0 && code <= 0x30ff) || (code >= 0x4e00 && code <= 0x9fff);
 
-// ASCII and basic Han ideographs break between one another, except for CRLF.
 function hasSimpleGraphemesAround(text: string, index: number): boolean {
   return isSimpleGrapheme(text.charCodeAt(index - 1)) && isSimpleGrapheme(text.charCodeAt(index));
 }

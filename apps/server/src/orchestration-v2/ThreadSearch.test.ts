@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
@@ -25,7 +25,7 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
-import { EXACT_PHRASE_GAP } from "@t3tools/shared/paletteSearch";
+import { EXACT_PHRASE_GAP, PHRASE_WORD_ACCENTS } from "@t3tools/shared/paletteSearch";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { rebuildMessageSearch } from "./messageSearchIndex.ts";
@@ -763,9 +763,10 @@ it.layer(layerTest)("ThreadSearch filters before it ranks", (it) => {
       const wrapped = ThreadId.make("thread:exact-wrapped");
       const apart = ThreadId.make("thread:exact-apart");
       const apartText = `missing notes. ${"Other words. ".repeat(8)}The osprey files`;
-      // Wrapped as far apart as the matcher accepts: the index must still read it.
+      // Wrapped as far apart as the matcher accepts, with marks the index keeps: it must
+      // still read it.
       const wrappedText = ["still missing", "osprey", "files"].join(
-        `\n${" ".repeat(EXACT_PHRASE_GAP - 1)}`,
+        `${"\u0338".repeat(PHRASE_WORD_ACCENTS)}\n${" ".repeat(EXACT_PHRASE_GAP - 1)}`,
       );
       yield* createProject(project);
       yield* Effect.forEach(
@@ -1847,6 +1848,24 @@ it("starts snippets near the match after a long run of Han text", () => {
     ThreadSearch.buildSearchSnippet(text, text.indexOf("needle")),
     `…${"🇦🇧".repeat(5)}--needle`,
   );
+});
+
+it("segments only nearby text for a snippet after a long run of Katakana", () => {
+  const prefix = "カ".repeat(10_000);
+  const text = `${prefix}${"🇦🇧".repeat(7)}--needle`;
+  using segment = vi.spyOn(Intl.Segmenter.prototype, "segment");
+
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(text, text.indexOf("needle")),
+    `…${"🇦🇧".repeat(5)}--needle`,
+  );
+  const longestSegmentInput = Math.max(0, ...segment.mock.calls.map(([input]) => input.length));
+  assert.isAtMost(longestSegmentInput, 100);
+});
+
+it("keeps a Katakana letter with its combining voice mark at the snippet end", () => {
+  const prefix = `needle${"カ".repeat(231)}`;
+  assert.equal(ThreadSearch.buildSearchSnippet(`${prefix}カ\u3099 tail`, 0), `${prefix}…`);
 });
 
 it.effect("searches on the reader worker while the writer is busy", () =>
