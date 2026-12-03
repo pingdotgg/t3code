@@ -1088,7 +1088,7 @@ function listItemFromShell(
     ...threadPullRequests(shell.pullRequests),
     ...threadSettlement(shell),
     ...threadSnooze(shell, nowMs),
-    hiddenAt: shell.hiddenAt == null ? null : DateTime.formatIso(shell.hiddenAt),
+    hidden: shell.hiddenAt != null,
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
     parentThreadId: shell.lineage.parentThreadId,
@@ -1169,7 +1169,7 @@ function threadDetail(
     archived: projection.thread.archivedAt !== null,
     ...threadSettlement(projection.thread),
     ...threadSnooze(shell, nowMs),
-    hiddenAt: shell.hiddenAt == null ? null : DateTime.formatIso(shell.hiddenAt),
+    hidden: shell.hiddenAt != null,
     pinned: shell.pinnedAt != null,
     ...threadBackgroundWork(shell),
     createdAt: DateTime.formatIso(projection.thread.createdAt),
@@ -3733,6 +3733,9 @@ const make = Effect.gen(function* () {
         .filter(
           (thread) =>
             titleContains === undefined || thread.title.toLocaleLowerCase().includes(titleContains),
+        )
+        .filter(
+          (thread) => input.hidden === undefined || (thread.hiddenAt != null) === input.hidden,
         )
         // Only a snooze that ends later can hold, so the rest skip building a shell.
         .filter(

@@ -6121,6 +6121,10 @@ describe("OrchestratorMcpService thread list", () => {
         { taskId: "sleep-600", kind: "command" as const, awaited: true as const },
       ],
     },
+    {
+      ...shell("thread:c-hidden", "project:c", false),
+      hiddenAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
+    },
   ];
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorService.pipe(
@@ -6260,6 +6264,26 @@ describe("OrchestratorMcpService thread list", () => {
         ["thread:c-awaiting-command"],
       );
       assert.notInclude(shellRequests.flat(), ThreadId.make("thread:c-settled"));
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("filters hidden threads and reports which are hidden", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const projectId = ProjectId.make("project:c");
+      const hidden = yield* mcp.listThreads(client, { projectId, hidden: true });
+      const shown = yield* mcp.listThreads(client, { projectId, hidden: false });
+      assert.deepStrictEqual(
+        hidden.threads.map((thread) => [thread.threadId, thread.hidden]),
+        [[ThreadId.make("thread:c-hidden"), true]],
+      );
+      assert.deepStrictEqual(
+        shown.threads.map((thread) => [thread.threadId, thread.hidden]),
+        [
+          [ThreadId.make("thread:c-settled"), false],
+          [ThreadId.make("thread:c-awaiting-command"), false],
+        ],
+      );
     }).pipe(Effect.provide(service)),
   );
 
