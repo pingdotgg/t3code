@@ -8,17 +8,39 @@ import {
   type ServerSettings,
   type UnifiedSettings,
 } from "@t3tools/contracts";
+import {
+  isDefaultSidebarRowLayout,
+  resolveSidebarRowLayout,
+} from "@t3tools/client-runtime/thread-row-layout";
 import * as Equal from "effect/Equal";
 
 import type { CoreThemeState, CoreThemeStatePatch } from "../../domain/settings/CoreThemes.ts";
+import {
+  isDefaultThreadDetailsOrder,
+  isDefaultThreadDetailsVisibility,
+  resolveThreadDetailsOrder,
+  resolveThreadDetailsVisibility,
+} from "../thread/details/items.ts";
 
 // apps/web's "Restore device defaults" (useSettingsRestore in SettingsPanels.tsx): the theme, the
 // device's client settings and the primary environment's server settings it lists, in its order.
 
 type Key = keyof UnifiedSettings;
 
-/** Each label and the settings it covers; a label shows when any of them differs. */
-const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>]> = [
+/** Whether a client setting, resolved as it shows, differs from its default. */
+type ShownDiffers = (client: ClientSettings) => boolean;
+
+const sidebarRowsDiffer: ShownDiffers = (client) =>
+  !isDefaultSidebarRowLayout(resolveSidebarRowLayout(client.sidebarRowLayout));
+const threadDetailsDiffer: ShownDiffers = (client) =>
+  !isDefaultThreadDetailsVisibility(resolveThreadDetailsVisibility(client)) ||
+  !isDefaultThreadDetailsOrder(resolveThreadDetailsOrder(client));
+
+/**
+ * Each label and the settings it covers; a label shows when any of them differs, or, for a
+ * client setting with its own comparison, when that says so.
+ */
+const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>, ShownDiffers?]> = [
   [msg("Contrast"), ["appearanceContrast"]],
   [msg("Glass opacity"), ["glassOpacity"]],
   [msg("Diff colors"), ["diffColorScheme"]],
@@ -47,6 +69,12 @@ const RESTORABLE: ReadonlyArray<readonly [string, ReadonlyArray<Key>]> = [
   [msg("Prompt font"), ["fontFamilyComposer", "fontSizePrompt"]],
   [msg("Code font"), ["fontFamilyCode", "fontSizeCode"]],
   [msg("Terminal font"), ["fontFamilyTerminal", "fontSizeTerminal"]],
+  [msg("Sidebar thread rows"), ["sidebarRowLayout"], sidebarRowsDiffer],
+  [
+    msg("Thread details"),
+    ["threadDetailsItems", "threadDetailsOrder", "threadDetailsUsageEnabled"],
+    threadDetailsDiffer,
+  ],
   [msg("Default diff file state"), ["diffFilesCollapsed"]],
   [msg("Diff whitespace changes"), ["diffIgnoreWhitespace"]],
   [msg("Diff layout"), ["diffLayout"]],
@@ -113,7 +141,8 @@ const current = (sources: RestoreSources, key: Key): unknown => {
 
 const differs = (sources: RestoreSources, key: Key) => {
   const value = current(sources, key);
-  return value !== undefined && !Equal.equals(value ?? null, DEFAULT_UNIFIED_SETTINGS[key] ?? null);
+  if (value === undefined) return false;
+  return !Equal.equals(value ?? null, DEFAULT_UNIFIED_SETTINGS[key] ?? null);
 };
 
 /** The labels of what a restore would reset, as apps/web lists them. */
@@ -125,9 +154,11 @@ export function changedDeviceSettingLabels(sources: RestoreSources): ReadonlyArr
     ...(theme !== null && (theme.halves.light !== null || theme.halves.dark !== null)
       ? [msg("Theme mix")]
       : []),
-    ...RESTORABLE.filter(([, keys]) => keys.some((key) => differs(sources, key))).map(
-      ([label]) => label,
-    ),
+    ...RESTORABLE.filter(([, keys, shownDiffers]) =>
+      shownDiffers === undefined
+        ? keys.some((key) => differs(sources, key))
+        : sources.client !== null && shownDiffers(sources.client),
+    ).map(([label]) => label),
   ];
 }
 
