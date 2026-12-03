@@ -147,12 +147,21 @@ export type PromptEditorEvent =
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
   | { readonly _tag: "PressedMention"; readonly path: string }
   | { readonly _tag: "PressedAttachment"; readonly contextId: string }
-  | { readonly _tag: "AnchoredCitation"; readonly start: number | null };
+  | { readonly _tag: "AnchoredCitation"; readonly start: number | null }
+  /** The answer to a send: the text to send, after every edit reported before it. */
+  | {
+      readonly _tag: "SubmitRequested";
+      readonly seq: number;
+      readonly value: string;
+      readonly cursor: number;
+    };
 
 export interface PromptEditorController {
   readonly update: (state: PromptEditorState) => void;
   /** Focuses the editor with the caret at `cursor` in the shown value, or where it was. */
   readonly focusAt: (cursor: number | null) => void;
+  /** The text and caret the editor shows now, which reports may not have delivered yet. */
+  readonly current: () => { readonly value: string; readonly cursor: number };
   readonly destroy: () => void;
 }
 
@@ -1257,6 +1266,7 @@ export function createPromptEditor(
 
   return {
     update,
+    current: () => snapshot,
     focusAt: (cursor) => {
       // view.focus() writes the selection at once; bare DOM focus waits and can misplace a caret.
       editor.view.focus();

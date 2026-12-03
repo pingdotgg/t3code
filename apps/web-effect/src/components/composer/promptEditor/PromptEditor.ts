@@ -42,6 +42,11 @@ const PromptEditorArgs = {
   attributes: Schema.Record(Schema.String, Schema.String),
   /** The largest pasted text the draft can attach as a file; null when it can attach none. */
   pasteAttachLimit: Schema.NullOr(Schema.Number),
+  /**
+   * Raised to ask for the text to send. Edits reach the composer through this mount's events, so
+   * under load a key press can arrive before the last edits do; the answer follows them all.
+   */
+  submitRequest: Schema.Number,
 };
 
 type Args = Schema.Struct.Type<typeof PromptEditorArgs>;
@@ -165,12 +170,26 @@ export const MountPromptEditor = Mount.makeStream(
 
         yield* Stream.runForEach(changes, (args) =>
           Effect.sync(() => {
+            const asked = args.submitRequest > latest.submitRequest;
             latest = args;
             if (controller === null) {
+              if (asked) {
+                // Until the editor loads, what was typed into the host is the prompt.
+                const typed = host.textContent ?? "";
+                const value = typed.length === 0 ? args.value : args.value + typed;
+                emit({
+                  _tag: "SubmitRequested",
+                  seq: args.submitRequest,
+                  value,
+                  cursor: value.length,
+                });
+              }
               if (args.value.length > 0) start();
               return;
             }
             controller.update(stateOf(args));
+            if (asked)
+              emit({ _tag: "SubmitRequested", seq: args.submitRequest, ...controller.current() });
           }),
         ).pipe(Effect.forkScoped);
       }),

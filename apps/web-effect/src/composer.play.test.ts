@@ -79,6 +79,14 @@ const edited = (value: string): PromptEditorEvent => ({
   textChanged: true,
 });
 
+// The editor's answer to a send key: the text it shows once every earlier edit is reported.
+const submitRequested = (seq: number, value: string): PromptEditorEvent => ({
+  _tag: "SubmitRequested",
+  seq,
+  value,
+  cursor: value.length,
+});
+
 /** The draft the composer saved for thread-1, as the prompt editor shows it, once it settles. */
 const expectDraft = <E>(
   play: {
@@ -229,6 +237,24 @@ it.effect("terminal Add to chat cites the selection at the caret and sends it as
     assert.deepStrictEqual(sent[0]?.annotations, [record]);
     assert.strictEqual(record.label, "Terminal 1 lines 3-4");
     assert.strictEqual(record.text, "npm ERR! missing script: lint");
+  }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
+});
+
+it.effect("Enter sends what the editor shows, even when its last edits arrive late", () => {
+  const sent: Array<SendPromptInput> = [];
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.mounted(MountPromptEditor, edited("Ship"));
+    // Under load the key press is handled before the editor's later edits are delivered.
+    yield* play.keydown(HtmlLocator.label("Message"), "Enter");
+    assert.strictEqual(sent.length, 0);
+    yield* play.mounted(MountPromptEditor, edited("Ship the whole"));
+    yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship the whole thing"));
+    assert.deepStrictEqual(
+      sent.map((input) => input.text),
+      ["Ship the whole thing"],
+    );
+    yield* expectDraft(play, "");
   }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
 });
 
@@ -450,6 +476,7 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     yield* play.click(HtmlLocator.role("menuitemradio", { name: "Supervised" }));
     yield* play.mounted(MountPromptEditor, edited("Ship the composer"));
     yield* play.keydown(HtmlLocator.label("Message"), "Enter");
+    yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship the composer"));
 
     assert.deepStrictEqual(
       launched.map((input) => [input.model, input.workspace.type]),

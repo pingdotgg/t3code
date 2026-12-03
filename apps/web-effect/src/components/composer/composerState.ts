@@ -234,6 +234,16 @@ export const ComposerModel = Schema.Struct({
   /** Names given to long pastes this session, so two quick ones never share one. */
   pastedNames: Schema.Array(Schema.String),
   uploadError: Schema.NullOr(Schema.String),
+  /** A send key waiting for the editor to answer with the text it shows (`seq` matches). */
+  pendingSend: Schema.NullOr(
+    Schema.Struct({
+      seq: Schema.Number,
+      alternate: Schema.Boolean,
+      variant: Schema.optional(Schema.Literals(["background", "newThread"])),
+    }),
+  ),
+  /** The last answered send's `seq`, so the next request is always new to the editor. */
+  lastSendSeq: Schema.Number,
   /**
    * Desktop captures flying into the attachment row: each tile is the flight's destination, and
    * shows the capture once it arrives, until its upload settles.
@@ -393,6 +403,7 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   PressedMention: { path: Schema.String },
   /** The prompt editor marked the open quote's chip, or none, for its comment editor. */
   AnchoredCitation: { start: Schema.NullOr(Schema.Number) },
+  ReceivedPromptToSend: { seq: Schema.Number, value: Schema.String, cursor: Schema.Number },
   PressedSendKey: {
     alternate: Schema.Boolean,
     /** `composer.sendBackground` (draft) or `composer.sendAndNewThread` (thread). */

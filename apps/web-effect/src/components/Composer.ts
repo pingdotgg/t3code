@@ -964,6 +964,12 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.PressedAttachmentChip({ contextId: event.contextId });
     case "AnchoredCitation":
       return ComposerMessage.AnchoredCitation({ start: event.start });
+    case "SubmitRequested":
+      return ComposerMessage.ReceivedPromptToSend({
+        seq: event.seq,
+        value: event.value,
+        cursor: event.cursor,
+      });
   }
 };
 
@@ -1251,6 +1257,7 @@ const promptEditorArgs = (
   locale: locale ?? null,
   attributes,
   pasteAttachLimit: pasteAttachLimit(model),
+  submitRequest: model.pendingSend?.seq ?? 0,
 });
 
 const activeElementMatches = (selector: string) =>
@@ -3531,6 +3538,8 @@ export const ComposerNoDeps = ComposerDef.make({
       pastedNames: [],
       uploadError: null,
       snapShotLandings: [],
+      pendingSend: null,
+      lastSendSeq: 0,
       previewing: null,
       folderPickable: false,
       dismissedTrigger: null,
@@ -3712,8 +3721,24 @@ export const ComposerNoDeps = ComposerDef.make({
         ? step
         : step.run(HtmlCommand.select(CitationCommentRef, silent, { start: open.draft.length }));
     },
+    // The key can beat the editor's last edits here, so the editor answers with what it shows.
     PressedSendKey: ($, { alternate, variant }) =>
-      sendOrWarn($, alternate, messagesFor($.reads.i18n.locale), variant),
+      $.evolve({
+        pendingSend: {
+          seq: ($.model.pendingSend?.seq ?? $.model.lastSendSeq) + 1,
+          alternate,
+          ...(variant === undefined ? {} : { variant }),
+        },
+      }),
+    ReceivedPromptToSend: ($, { seq, value, cursor }) => {
+      const pending = $.model.pendingSend;
+      if (pending === null || pending.seq !== seq) return $.model;
+      return $.combine(
+        ($) => $.evolve({ pendingSend: null, lastSendSeq: seq }),
+        ($) => (value === $.model.draft ? $.model : writeDraft($, value, cursor)),
+        ($) => sendOrWarn($, pending.alternate, messagesFor($.reads.i18n.locale), pending.variant),
+      );
+    },
     PressedShortcut: ($, { command }) => runShortcut($, command),
     // apps/web: the action that took Stop's place ignores clicks for a moment.
     PressedSend: ($, { alternate }) =>

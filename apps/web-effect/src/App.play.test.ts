@@ -613,6 +613,12 @@ it.effect(
         edited("Ship it remotely"),
       );
       yield* play.keydown(HtmlLocator.role("textbox", { name: "Message" }), "Enter");
+      yield* play.mounted(HtmlLocator.role("textbox", { name: "Message" }), MountPromptEditor, {
+        _tag: "SubmitRequested",
+        seq: 1,
+        value: "Ship it remotely",
+        cursor: 16,
+      });
       assert.match(router.location().url, /^\/remote-env\//);
     }).pipe(Effect.provide(twoEnvironmentLayer("/remote-env/thread-1"))),
 );
