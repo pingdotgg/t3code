@@ -593,12 +593,12 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
   yield* Activity.make({
     name: `wait/${name}/open`,
     execute: Effect.gen(function* () {
+      const timeout =
+        options.timeout === undefined ? undefined : Duration.fromInputUnsafe(options.timeout);
       const deadline =
-        options.timeout === undefined
+        timeout === undefined || !Duration.isFinite(timeout)
           ? null
-          : DateTime.formatIso(
-              DateTime.addDuration(yield* DateTime.now, Duration.fromInputUnsafe(options.timeout)),
-            );
+          : DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, timeout));
       yield* run.store.stepStarted(run.runId, name, kind);
       yield* run.store.waitOpened({
         runId: run.runId,

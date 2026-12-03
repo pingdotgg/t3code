@@ -643,6 +643,67 @@ describe("AcpSessionRuntime", () => {
     );
   });
 
+  // agy 1.5.22 advertises no mcpCapabilities, yet Antigravity threads must still reach the
+  // user's HTTP MCP servers. Agents that did not opt in keep the strict ACP filter.
+  it.effect.each([
+    { verb: "keeps", acceptsUnadvertisedHttpMcp: true },
+    { verb: "drops", acceptsUnadvertisedHttpMcp: undefined },
+  ])(
+    "$verb a user's HTTP MCP server for an agent that advertises no MCP transports",
+    ({ acceptsUnadvertisedHttpMcp }) => {
+      const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
+      return Effect.gen(function* () {
+        const runtime = yield* AcpSessionRuntime.AcpSessionRuntime;
+        yield* runtime.start();
+
+        const created = requestEvents.find(
+          (event) => event.method === "session/new" && event.status === "started",
+        );
+        const names = (
+          (created?.payload as { mcpServers?: ReadonlyArray<{ name: string }> } | undefined)
+            ?.mcpServers ?? []
+        ).map((server) => server.name);
+        expect(names).toEqual(
+          acceptsUnadvertisedHttpMcp ? ["t3-code", "better-auth"] : ["t3-code"],
+        );
+      }).pipe(
+        Effect.provide(
+          AcpSessionRuntime.layer({
+            spawn: { command: mockAgentCommand, args: mockAgentArgs },
+            cwd: process.cwd(),
+            clientInfo: { name: "t3-test", version: "0.0.0" },
+            authMethodId: "test",
+            ...(acceptsUnadvertisedHttpMcp ? { acceptsUnadvertisedHttpMcp } : {}),
+            mcpServers: [
+              { name: "t3-code", command: "/usr/bin/node", args: [], env: [] },
+              {
+                type: "http",
+                name: "better-auth",
+                url: "https://mcp.better-auth.com/mcp",
+                headers: [],
+              },
+            ],
+            httpMcpServers: [
+              { type: "http", name: "t3-code", url: "http://127.0.0.1:1/mcp", headers: [] },
+              {
+                type: "http",
+                name: "better-auth",
+                url: "https://mcp.better-auth.com/mcp",
+                headers: [],
+              },
+            ],
+            requestLogger: (event) =>
+              Effect.sync(() => {
+                requestEvents.push(event);
+              }),
+          }),
+        ),
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      );
+    },
+  );
+
   it.effect("supports v2 session deletion and secret-safe provider management", () => {
     const requestEvents: Array<AcpSessionRuntime.AcpSessionRequestLogEvent> = [];
     return Effect.gen(function* () {
