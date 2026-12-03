@@ -316,8 +316,7 @@ function normalizeRawTables(node: Root | Element) {
   if (first < 0) return;
   const children = node.children.slice(0, first);
   let rows: ElementContent[] | undefined;
-  for (let index = first; index < node.children.length; index++) {
-    const child = node.children[index]!;
+  for (const child of node.children.slice(first)) {
     if (isElement(child, "tr")) {
       if (!rows) {
         rows = [];
