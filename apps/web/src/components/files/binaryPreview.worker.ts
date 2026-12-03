@@ -324,7 +324,9 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       if (/\.(tar\.gz|tgz)$/i.test(input.name)) entries = tarEntries(bytes);
       else {
         const path = input.name.replace(/\.gz$/i, "") || "contents";
-        if (/\.tar$/i.test(path)) entries = tarEntries(bytes);
+        // A .tar.gz saved as plain .gz is still a TAR; ustar and GNU headers carry this magic.
+        const ustar = new TextDecoder().decode(bytes.subarray(257, 262)) === "ustar";
+        if (/\.tar$/i.test(path) || ustar) entries = tarEntries(bytes);
         else {
           files.set(path, bytes);
           entries = [{ path, size: bytes.length, directory: false, modified: null }];
