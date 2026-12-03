@@ -166,6 +166,13 @@ describe("commandProgramName", () => {
     ["sudo --prompt='' --command-timeout=30 vp test run", "vp"],
     ["sudo -Sp '' vp test run", "vp"],
     ["sudo --non-interactive --stdin --login vp test run", "vp"],
+    ["exec -ca myname git status", "git"],
+    ["exec -cla myname git status", "git"],
+    ["exec -camyname git status", "git"],
+    ["exec -ca >out myname git status", "git"],
+    ["exec -ca <<<'first\nsecond' myname git status", "git"],
+    ["exec >out -ca myname git status", "git"],
+    ["exec -ca '>out' git status", "git"],
   ])("unwraps process-launch wrappers: %s", (command, program) => {
     expect(commandProgramName(command)).toBe(program);
   });
@@ -180,6 +187,9 @@ describe("commandProgramName", () => {
   it.each([
     "command -v git",
     "exec > output.log",
+    "exec -ca",
+    "exec -ca myname",
+    "exec -ca >out myname",
     "env CI=1 cd /tmp && npm test",
     "$PY scripts/check.py",
     "& { Get-Process }",
