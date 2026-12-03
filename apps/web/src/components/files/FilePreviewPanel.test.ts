@@ -724,6 +724,11 @@ Third}`;
                 { output_type: "stream", name: "stdout", text: "Keep this" },
                 { output_type: "display_data", data: { "text/plain": "Saved result" } },
                 { output_type: "stream", name: "stdout", text: "\rNext" },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": "\u001b]0;Analysis\u0007Finished\u001b]2;x\u001b\\" },
+                },
+                { output_type: "stream", name: "stdout", text: "\u001b]0;Run\u0007Streamed" },
               ],
             },
           ],
@@ -754,6 +759,8 @@ Third}`;
             { kind: "text", text: "Keep this" },
             { kind: "text", text: "Saved result" },
             { kind: "text", text: "Next" },
+            { kind: "text", text: "Finished" },
+            { kind: "text", text: "Streamed" },
           ],
         },
       ],
@@ -820,7 +827,7 @@ Third}`;
                 },
                 {
                   output_type: "error",
-                  evalue: "\u001b[31mbad input\u001b[0m",
+                  evalue: "\u001b]0;title\u0007\u001b[31mbad input\u001b[0m",
                   traceback: [],
                 },
                 {
