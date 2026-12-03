@@ -89,7 +89,7 @@ export function parsePullRequestQuery(raw: string): {
         continue;
       }
       case "author": {
-        if (negated) break;
+        if (negated) continue;
         const login = boundedText(value, MAX_QUALIFIER_LENGTH);
         if (author === undefined) author = login;
         else if (author === null || authorKey(author) !== authorKey(login)) author = null;
@@ -101,6 +101,7 @@ export function parsePullRequestQuery(raw: string): {
         continue;
       case "review": {
         const key = value.toLowerCase();
+        if (negated && Object.hasOwn(REVIEW_VALUES, key)) continue;
         const decision =
           !negated && Object.hasOwn(REVIEW_VALUES, key) ? REVIEW_VALUES[key] : undefined;
         if (decision === undefined) break;
@@ -110,6 +111,7 @@ export function parsePullRequestQuery(raw: string): {
       case "status":
       case "checks": {
         const key = value.toLowerCase();
+        if (negated && Object.hasOwn(CHECKS_VALUES, key)) continue;
         const state =
           !negated && Object.hasOwn(CHECKS_VALUES, key) ? CHECKS_VALUES[key] : undefined;
         if (state === undefined) break;
