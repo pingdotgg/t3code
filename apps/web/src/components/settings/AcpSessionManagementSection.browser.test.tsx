@@ -272,6 +272,61 @@ it.each(["Save", "Disable"])("keeps other provider edits through a %s refetch", 
   expect(input("other write-only headers JSON").value).toBe("");
 });
 
+it("keeps a provider edit made while a refresh is pending", async () => {
+  setup();
+  await using screen = await renderSection();
+  await screen.click("List providers");
+  const url = () =>
+    screen.container.querySelector<HTMLInputElement>('[aria-label="google base URL"]')!;
+  const response = await commands.listProviders.getMockImplementation()!();
+  let resolveReload!: (value: typeof response) => void;
+  commands.listProviders.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveReload = resolve;
+    }),
+  );
+  await screen.click("Refresh");
+  await userEvent.fill(url(), "https://next.example.test/v1");
+  await act(async () => resolveReload(response));
+
+  expect(url().value).toBe("https://next.example.test/v1");
+  await screen.click("Save");
+  expect(commands.setProvider).toHaveBeenLastCalledWith({
+    environmentId,
+    input: {
+      instanceId,
+      projectId,
+      providerId: "google",
+      apiType: "openai",
+      baseUrl: "https://next.example.test/v1",
+    },
+  });
+  await screen.click("Refresh");
+  expect(url().value).toBe("https://api.example.test/v1");
+});
+
+it("clears saved headers when the URL is edited during the Save refetch", async () => {
+  setup();
+  await using screen = await renderSection();
+  await screen.click("List providers");
+  const input = (label: string) =>
+    screen.container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+  await userEvent.fill(input("google write-only headers JSON"), '{"X-Test":"saved"}');
+  const response = await commands.listProviders.getMockImplementation()!();
+  let resolveReload!: (value: typeof response) => void;
+  commands.listProviders.mockReturnValueOnce(
+    new Promise((resolve) => {
+      resolveReload = resolve;
+    }),
+  );
+  await screen.click("Save");
+  await userEvent.fill(input("google base URL"), "https://next.example.test/v1");
+  await act(async () => resolveReload(response));
+
+  expect(input("google base URL").value).toBe("https://next.example.test/v1");
+  expect(input("google write-only headers JSON").value).toBe("");
+});
+
 it.each([true, false])(
   "enables project actions after projects arrive (sessions: %s)",
   async (canList) => {
