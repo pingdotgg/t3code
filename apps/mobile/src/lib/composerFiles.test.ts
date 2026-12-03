@@ -9,6 +9,9 @@ const mocks = vi.hoisted(() => ({
   documentUri: "file:///documents",
   pickFile: vi.fn(),
   pickMedia: vi.fn(),
+  launchCamera: vi.fn(),
+  getCameraPermissions: vi.fn(),
+  requestCameraPermissions: vi.fn(),
   copy: vi.fn(),
   delete: vi.fn(),
   open: vi.fn(),
@@ -85,7 +88,12 @@ vi.mock("expo-file-system", () => {
   };
 });
 
-vi.mock("expo-image-picker", () => ({ launchImageLibraryAsync: mocks.pickMedia }));
+vi.mock("expo-image-picker", () => ({
+  launchImageLibraryAsync: mocks.pickMedia,
+  launchCameraAsync: mocks.launchCamera,
+  getCameraPermissionsAsync: mocks.getCameraPermissions,
+  requestCameraPermissionsAsync: mocks.requestCameraPermissions,
+}));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: mocks.pickFile }));
 vi.mock("expo-image-manipulator", () => ({
   SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
@@ -100,6 +108,7 @@ import {
   pickComposerImages,
   pickComposerMedia,
   removePersistedComposerAttachmentFile,
+  takeComposerPhoto,
 } from "./composerImages";
 import { isForegroundHandoffActive } from "./foreground-handoff";
 import { retainComposerAttachmentFile } from "./composerAttachmentFiles";
@@ -119,6 +128,9 @@ describe("composer file attachments", () => {
     mocks.documentUri = "file:///documents";
     mocks.pickFile.mockReset();
     mocks.pickMedia.mockReset();
+    mocks.launchCamera.mockReset();
+    mocks.getCameraPermissions.mockReset();
+    mocks.requestCameraPermissions.mockReset();
     mocks.copy.mockReset();
     mocks.delete.mockReset();
     mocks.open.mockReset();
@@ -1042,5 +1054,296 @@ describe("composer file attachments", () => {
       `${mocks.documentUri}/t3-composer-attachments/attachment-id-report.pdf`,
     );
     expect(mocks.delete).not.toHaveBeenCalled();
+  });
+
+  describe("camera photo capture", () => {
+    const rendered = { uri: "file:///cache/ImageManipulator/captured.jpg", base64: "/9j/2Q==" };
+    const capturedAsset: ImagePickerAsset = {
+      uri: "file:///cache/ImagePicker/8F3A1C9E.jpg",
+      type: "image",
+      fileName: null,
+      mimeType: "image/jpeg",
+      fileSize: 2 * 1024 * 1024,
+      width: 4032,
+      height: 3024,
+    };
+
+    beforeEach(() => {
+      mocks.getCameraPermissions.mockResolvedValue({ granted: true, canAskAgain: true });
+      mocks.requestCameraPermissions.mockResolvedValue({ granted: true, canAskAgain: true });
+      mocks.manipulate.mockImplementation(() => {
+        const context = {
+          resize: () => context,
+          renderAsync: async () => ({
+            width: 4032,
+            height: 3024,
+            release: mocks.release,
+            saveAsync: async () => {
+              imageFiles.set(rendered.uri, rendered.base64);
+              return rendered;
+            },
+          }),
+        };
+        return context;
+      });
+    });
+
+    it("captures a still photo, renders it, falls back to photo.jpg, and removes temporary cache files", async () => {
+      mocks.launchCamera.mockImplementation(async () => {
+        expect(isForegroundHandoffActive()).toBe(true);
+        return { canceled: false, assets: [capturedAsset] };
+      });
+
+      const result = await takeComposerPhoto({ existingCount: 0 });
+
+      expect(mocks.requestCameraPermissions).not.toHaveBeenCalled();
+      expect(mocks.launchCamera).toHaveBeenCalledWith({
+        mediaTypes: ["images"],
+        base64: false,
+        quality: 1,
+      });
+      expect(mocks.manipulate).toHaveBeenCalledWith(capturedAsset.uri);
+      expect(mocks.readBase64).not.toHaveBeenCalled();
+      expect(isForegroundHandoffActive()).toBe(false);
+      expect(result).toEqual({
+        attachments: [
+          {
+            id: "attachment-id",
+            type: "image",
+            name: "photo.jpg",
+            mimeType: "image/jpeg",
+            sizeBytes: 4,
+            fileUri: `${STORED}-photo.jpg`,
+            previewUri: `${STORED}-photo.jpg`,
+          },
+        ],
+        error: null,
+      });
+      expect(mocks.delete).toHaveBeenCalledWith(capturedAsset.uri);
+      expect(mocks.delete).toHaveBeenCalledWith(rendered.uri);
+    });
+
+    it("rejects immediately when no attachment slots remain before touching camera permissions", async () => {
+      await expect(takeComposerPhoto({ existingCount: 100 })).resolves.toEqual({
+        attachments: [],
+        error: "You can attach up to 100 attachments per message.",
+      });
+
+      expect(mocks.getCameraPermissions).not.toHaveBeenCalled();
+      expect(mocks.requestCameraPermissions).not.toHaveBeenCalled();
+      expect(mocks.launchCamera).not.toHaveBeenCalled();
+      expect(isForegroundHandoffActive()).toBe(false);
+    });
+
+    it("ignores overlapping camera launches during the native handoff but allows launches once rendering begins", async () => {
+      const cameraOpen = Promise.withResolvers<void>();
+      const cameraDone = Promise.withResolvers<{
+        canceled: false;
+        assets: ImagePickerAsset[];
+      }>();
+      const renderStarted = Promise.withResolvers<void>();
+      const renderDone = Promise.withResolvers<typeof rendered>();
+
+      mocks.launchCamera
+        .mockImplementationOnce(() => {
+          cameraOpen.resolve();
+          return cameraDone.promise;
+        })
+        .mockResolvedValueOnce({ canceled: true, assets: null });
+      mocks.manipulate.mockImplementationOnce(() => {
+        const context = {
+          resize: () => context,
+          renderAsync: async () => ({
+            width: 100,
+            height: 100,
+            release: mocks.release,
+            saveAsync: async () => {
+              renderStarted.resolve();
+              const saved = await renderDone.promise;
+              imageFiles.set(saved.uri, saved.base64);
+              return saved;
+            },
+          }),
+        };
+        return context;
+      });
+
+      const first = takeComposerPhoto({ existingCount: 0 });
+      await cameraOpen.promise;
+
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: null,
+      });
+      expect(mocks.launchCamera).toHaveBeenCalledTimes(1);
+
+      cameraDone.resolve({ canceled: false, assets: [capturedAsset] });
+      await renderStarted.promise;
+
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: null,
+      });
+      expect(mocks.launchCamera).toHaveBeenCalledTimes(2);
+
+      renderDone.resolve(rendered);
+      const firstResult = await first;
+      expect(firstResult.attachments).toHaveLength(1);
+      expect(isForegroundHandoffActive()).toBe(false);
+    });
+
+    it("returns silently when the user declines the OS camera prompt even if iOS sets canAskAgain to false", async () => {
+      mocks.getCameraPermissions.mockResolvedValue({ granted: false, canAskAgain: true });
+      mocks.requestCameraPermissions.mockImplementation(async () => {
+        expect(isForegroundHandoffActive()).toBe(true);
+        return { granted: false, canAskAgain: false };
+      });
+
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: null,
+      });
+
+      expect(mocks.requestCameraPermissions).toHaveBeenCalledOnce();
+      expect(mocks.launchCamera).not.toHaveBeenCalled();
+      expect(isForegroundHandoffActive()).toBe(false);
+    });
+
+    it("signals permissionDenied without re-requesting when camera access was already permanently denied", async () => {
+      mocks.getCameraPermissions.mockResolvedValue({ granted: false, canAskAgain: false });
+
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: null,
+        permissionDenied: true,
+      });
+
+      expect(mocks.requestCameraPermissions).not.toHaveBeenCalled();
+      expect(mocks.launchCamera).not.toHaveBeenCalled();
+      expect(isForegroundHandoffActive()).toBe(false);
+    });
+
+    it.each([
+      {
+        label: "camera is canceled",
+        response: { canceled: true, assets: null },
+        acceptSelection: () => true,
+        deletesRaw: false,
+      },
+      {
+        label: "camera returns empty assets",
+        response: { canceled: false, assets: [] },
+        acceptSelection: () => true,
+        deletesRaw: false,
+      },
+      {
+        label: "selection is aborted mid-capture",
+        response: { canceled: false, assets: [capturedAsset] },
+        acceptSelection: () => false,
+        deletesRaw: true,
+      },
+    ])(
+      "discards without rendering when $label",
+      async ({ response, acceptSelection, deletesRaw }) => {
+        mocks.launchCamera.mockResolvedValue(response);
+
+        await expect(takeComposerPhoto({ existingCount: 0, acceptSelection })).resolves.toEqual({
+          attachments: [],
+          error: null,
+        });
+
+        expect(mocks.manipulate).not.toHaveBeenCalled();
+        expect(mocks.copy).not.toHaveBeenCalled();
+        expect(isForegroundHandoffActive()).toBe(false);
+        if (deletesRaw) {
+          expect(mocks.delete).toHaveBeenCalledWith(capturedAsset.uri);
+        } else {
+          expect(mocks.delete).not.toHaveBeenCalled();
+        }
+      },
+    );
+
+    it("returns a localized error and releases handoff when checking camera permissions throws", async () => {
+      mocks.getCameraPermissions.mockRejectedValue(new Error("native permission bridge failed"));
+
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: "Could not open the camera.",
+      });
+
+      expect(isForegroundHandoffActive()).toBe(false);
+    });
+
+    it.each([
+      {
+        message:
+          "Calling the 'launchCameraAsync' function has failed -> Caused by: Camera not available on simulator",
+        expected: "Camera is unavailable on this device.",
+      },
+      {
+        message: "Failed to resolve the Camera activity",
+        expected: "Camera is unavailable on this device.",
+      },
+      {
+        message: "Unexpected native camera failure",
+        expected: "Could not open the camera.",
+      },
+    ])("localizes native camera error ($message)", async ({ message, expected }) => {
+      mocks.launchCamera.mockRejectedValue(new Error(message));
+
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: expected,
+      });
+
+      expect(isForegroundHandoffActive()).toBe(false);
+    });
+
+    it("cleans up temporary files and reports localized errors when rendering fails or exceeds 10 MB", async () => {
+      mocks.launchCamera.mockResolvedValue({ canceled: false, assets: [capturedAsset] });
+      mocks.manipulate.mockImplementationOnce(() => ({
+        resize: () => {
+          throw new Error("unreachable");
+        },
+        renderAsync: () => Promise.reject(new Error("decode failed")),
+      }));
+
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: "Could not read 'photo.jpg'.",
+      });
+      expect(mocks.delete).toHaveBeenCalledWith(capturedAsset.uri);
+
+      mocks.delete.mockReset();
+      const huge = {
+        uri: rendered.uri,
+        base64:
+          rendered.base64.slice(0, 4) +
+          "A".repeat(Math.ceil(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES / 3) * 4),
+      };
+      mocks.manipulate.mockImplementation(() => {
+        const context = {
+          resize: () => context,
+          renderAsync: async () => ({
+            width: 100,
+            height: 100,
+            release: mocks.release,
+            saveAsync: async () => {
+              imageFiles.set(huge.uri, huge.base64);
+              return huge;
+            },
+          }),
+        };
+        return context;
+      });
+
+      await expect(takeComposerPhoto({ existingCount: 0 })).resolves.toEqual({
+        attachments: [],
+        error: "'photo.jpg' exceeds the 10 MB attachment limit.",
+      });
+      expect(mocks.copy).not.toHaveBeenCalled();
+      expect(mocks.delete).toHaveBeenCalledWith(capturedAsset.uri);
+      expect(mocks.delete).toHaveBeenCalledWith(rendered.uri);
+    });
   });
 });
