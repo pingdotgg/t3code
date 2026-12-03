@@ -48,6 +48,8 @@
         // rocc: run by rocc-telemetry-guard.sh --runtime, which preloads the hook by path.
         "rocc-egress-check.mjs",
         "rocc-egress-hook.mjs",
+        // rocc: the generated rebrand, run by hand and by the fork sync (node scripts/rocc-rebrand.ts).
+        "rocc-rebrand.ts",
         "smoke-desktop-app.ts",
         "verify-windows-desktop-artifact.ts",
       ],

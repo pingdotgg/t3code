@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="864" viewBox="0 0 640 432">
+  <defs>
+    <linearGradient id="veil" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#B7B7B7" stop-opacity="0"/>
+      <stop offset=".55" stop-color="#A5A5A5" stop-opacity=".24"/>
+      <stop offset="1" stop-color="#D1D1D1" stop-opacity=".4"/>
+    </linearGradient>
+    <linearGradient id="silk" x1="0" y1="0" x2="1" y2="0">
+      <stop stop-color="#C8C8C8"/>
+      <stop offset=".5" stop-color="#DBDBDB"/>
+      <stop offset="1" stop-color="#B5B5B5"/>
+    </linearGradient>
+  </defs>
+  <rect width="640" height="432" fill="#E9E9EB"/>
+  <path d="M-60 293C95 220 214 304 362 256S559 191 707 257" stroke="url(#veil)" stroke-width="146" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M-60 306C113 252 223 298 367 272S553 242 707 280" stroke="url(#silk)" stroke-width="86" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M-60 266C113 212 223 258 367 232S553 202 707 240" stroke="#F5F5F5" stroke-width="0.8" fill="none" opacity="0.42" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- rocc wordmark, matching apps/web/src/components/T3Wordmark.tsx. -->
+  <svg x="32" y="23" width="66" height="18" viewBox="135 -1086 4079 1110" fill="#303034">
+    <path d="M416 0H135V-1062H396V-911Q463 -1018 516.5 -1052Q570 -1086 638 -1086Q734 -1086 823 -1033L736 -788Q665 -834 604 -834Q545 -834 504 -801.5Q463 -769 439.5 -684Q416 -599 416 -328ZM859 -546Q859 -686 928 -817Q997 -948 1123.5 -1017Q1250 -1086 1406 -1086Q1647 -1086 1801 -929.5Q1955 -773 1955 -534Q1955 -293 1799.5 -134.5Q1644 24 1408 24Q1262 24 1129.5 -42Q997 -108 928 -235.5Q859 -363 859 -546ZM1147 -531Q1147 -373 1222 -289Q1297 -205 1407 -205Q1517 -205 1591.5 -289Q1666 -373 1666 -533Q1666 -689 1591.5 -773Q1517 -857 1407 -857Q1297 -857 1222 -773Q1147 -689 1147 -531ZM3081 -748 2804 -698Q2790 -781 2740.5 -823Q2691 -865 2612 -865Q2507 -865 2444.5 -792.5Q2382 -720 2382 -550Q2382 -361 2445.5 -283Q2509 -205 2616 -205Q2696 -205 2747 -250.5Q2798 -296 2819 -407L3095 -360Q3052 -170 2930 -73Q2808 24 2603 24Q2370 24 2231.5 -123Q2093 -270 2093 -530Q2093 -793 2232 -939.5Q2371 -1086 2608 -1086Q2802 -1086 2916.5 -1002.5Q3031 -919 3081 -748ZM4200 -748 3923 -698Q3909 -781 3859.5 -823Q3810 -865 3731 -865Q3626 -865 3563.5 -792.5Q3501 -720 3501 -550Q3501 -361 3564.5 -283Q3628 -205 3735 -205Q3815 -205 3866 -250.5Q3917 -296 3938 -407L4214 -360Q4171 -170 4049 -73Q3927 24 3722 24Q3489 24 3350.5 -123Q3212 -270 3212 -530Q3212 -793 3351 -939.5Q3490 -1086 3727 -1086Q3921 -1086 4035.5 -1002.5Q4150 -919 4200 -748Z"/>
+  </svg>
+  <text x="320" y="104" fill="#303034" font-family="Helvetica" font-size="23" font-weight="700" text-anchor="middle">Drag rocc into Applications.</text>
+  <path d="M270 204Q320 179 370 204M358 190L370 204L351 209" stroke="#505057" stroke-width="2.2" fill="none" opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+  <text x="320" y="367" fill="#626269" font-family="Helvetica" font-size="12" font-weight="400" text-anchor="middle">Once copied, open it from Applications.</text>
+</svg>

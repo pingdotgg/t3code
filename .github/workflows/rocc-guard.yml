@@ -12,4 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # The rebrand check is a TypeScript script; Node 26 runs it without a build step.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
       - run: scripts/rocc-telemetry-guard.sh

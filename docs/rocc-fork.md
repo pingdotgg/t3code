@@ -33,7 +33,8 @@ node scripts/rocc-rebrand.ts --check   # list file:line for every upstream brand
 
 `--apply` is idempotent. When an expected anchor is missing because upstream moved something, it
 exits with 2, writes nothing and names the rule and file, so the sync can stop. Fix the rule in
-`scripts/rocc-rebrand.json`, never the generated commit.
+`scripts/rocc-rebrand.json`, never the generated commit. A listed `*.test.*` file that upstream deleted
+or rewrote is not a problem (upstream prunes tests in bulk); `--check` still reports any brand string left.
 
 `--check` runs inside `scripts/rocc-telemetry-guard.sh` (static checks, so CI too). It scans only
 the user-visible surfaces listed in the mapping, which catches strings that upstream adds later. A
@@ -45,7 +46,7 @@ reference that should stay (attribution, an upstream installer URL) goes in that
 | -------------- | ----------------------------------------------------------------------------------------------------------- |
 | `vars`         | Strings that rules reference as `{{name}}`: the GitHub URL and the wordmark path.                           |
 | `jsonFields`   | Identity values at a JSON path (`productName`, the `bin` key).                                              |
-| `replacements` | Literal or regex replacements scoped to exact files or globs. Exact files must contain the anchor.          |
+| `replacements` | Literal or regex replacements scoped to exact files or globs. Exact non-test files must contain the anchor. |
 | `assets`       | Files copied from `branding/rocc/` to their targets (placeholder icons, wordmark SVGs) and files to delete. |
 | `check`        | The `--check` patterns, their file scopes and what they allow.                                              |
 

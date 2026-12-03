@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # rocc telemetry guard: fails (exit 1) if a phone-home endpoint or the expo-observe package
 # reappears after a rebase onto upstream, if the analytics stub marker is gone, if a third-party
-# analytics SDK becomes a dependency, or if telemetry code starts reading provider sign-in files.
+# analytics SDK becomes a dependency, if telemetry code starts reading provider sign-in files, or if
+# an upstream brand string survives the generated rebrand (`node scripts/rocc-rebrand.ts --check`).
 #
 #   bash scripts/rocc-telemetry-guard.sh              static checks (CI and fork-rebase.sh run these)
 #   bash scripts/rocc-telemetry-guard.sh --runtime    also the idle-launch egress check
@@ -86,6 +87,14 @@ if [ -n "$hits" ]; then
   echo "rocc-telemetry-guard: telemetry code references provider credential files:"
   echo "$hits" | sed 's/^/  /'
   fail=1
+fi
+
+# The generated rebrand must leave no upstream brand string behind in the targeted user-visible
+# surfaces (see scripts/rocc-rebrand.json): a silent upstream addition fails here. Needs Node 26.
+if [ -f scripts/rocc-rebrand.ts ]; then
+  if ! node scripts/rocc-rebrand.ts --check; then
+    fail=1
+  fi
 fi
 
 if [ "$fail" -ne 0 ]; then
