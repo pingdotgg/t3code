@@ -87,6 +87,10 @@ try {
         T3CODE_HOME: t3Home,
         T3CODE_TELEMETRY_ENABLED: "false",
         T3CODE_DISABLE_AUTO_UPDATE: "true",
+        // The fork's build reads its own names for these (FORK.md).
+        INVAPP_HOME: t3Home,
+        INVAPP_TELEMETRY_ENABLED: "false",
+        INVAPP_DISABLE_AUTO_UPDATE: "true",
       },
     },
   );

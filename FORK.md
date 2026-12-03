@@ -69,7 +69,7 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 
 ## Upstream files edited
 
-35 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
+36 files, one row each; `fork/upstream-merge.sh` fails where this table and the edits differ.
 
 | File                                                  | Why                                                                                                                                                                                         |
 | ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -107,6 +107,7 @@ Names and ids are set in `fork/ids.ts`; `node --test fork/rebrand.test.ts` holds
 | `packages/shared/src/git.ts`                          | New worktree branches under `inv/`                                                                                                                                                          |
 | `packages/shared/src/managedPolicyFile.ts`            | Managed policy at `/etc/invincible-app` and the like                                                                                                                                        |
 | `scripts/dev-runner.ts`                               | Dev ports 17480/5733; the dev runner's home and the live database it seeds from are the fork's                                                                                              |
+| `scripts/smoke-desktop-app.ts`                        | CI's launch check runs the fork's built app, which reads `INVAPP_*` for its home, usage data and updates                                                                                    |
 | `vite.config.ts`                                      | The test names in the tests that run under it (packages, scripts, the server)                                                                                                               |
 
 ## The fork's own files
