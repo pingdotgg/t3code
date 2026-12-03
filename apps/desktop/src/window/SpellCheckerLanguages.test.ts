@@ -43,4 +43,9 @@ describe("resolveSpellCheckerLanguages", () => {
     expect(resolveSpellCheckerLanguages(["en-US"], ["tlh"], AVAILABLE)).toBeUndefined();
     expect(resolveSpellCheckerLanguages(["en-US"], [], AVAILABLE)).toBeUndefined();
   });
+
+  it("keeps English spellcheck when the OS lists only a non-English language", () => {
+    // Windows set to Swedish only with the app in English; Chromium has en-US and sv.
+    expect(resolveSpellCheckerLanguages(["en-US"], ["sv-SE"], ["en-US", "sv"])).toContain("en-US");
+  });
 });
