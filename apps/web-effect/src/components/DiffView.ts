@@ -2327,7 +2327,7 @@ export const DiffViewNoDeps = Html.component({
     return h.div.class("contents").children(
       (asSheet ? panel.modal(open) : panel.open(true))
         .class(
-          "relative m-0 flex h-full max-h-none min-h-0 min-w-0 shrink-0 flex-col self-stretch overflow-visible border-0 border-l border-border bg-background p-0 text-foreground",
+          "relative m-0 flex h-full max-h-none min-h-0 min-w-0 shrink-0 flex-col self-stretch overflow-visible border-0 border-l border-border bg-background p-0 text-foreground outline-none",
           sheet,
           // apps/web PreviewPanelShell: the width eases open and shut while panel animations are
           // on; a drag follows the pointer without it.
