@@ -37,11 +37,13 @@ export function deriveReviewAskView(input: {
   const ask = record?.ask;
   if (!ask) {
     if (record?.dismissed) return { kind: "dismissed" };
-    return checksState === "passing" ? { kind: "offered", prefill: null } : { kind: "hidden" };
+    return checksState === "passing" && reviewDecision !== "approved"
+      ? { kind: "offered", prefill: null }
+      : { kind: "hidden" };
   }
 
+  if (reviewDecision === "approved") return { kind: "approved", ask };
   if (ask.state === "waiting") {
-    if (reviewDecision === "approved") return { kind: "approved", ask };
     if (reviewDecision === "changes-requested" && checksState === "passing") {
       const head = currentHeadOf(link);
       if (head !== null && head !== ask.askedHeadSha) {

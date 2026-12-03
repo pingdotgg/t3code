@@ -12,7 +12,7 @@ import { useOpenPrLink } from "~/lib/openPullRequestLink";
 import { reviewAskAtomFamily, reviewAskCommands, reviewAskQueries } from "~/rpc/reviewAsk";
 import { useEnvironmentQuerySelector } from "~/state/query";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { formatElapsedDurationLabel, formatRelativeTimeLabel } from "~/timestampFormat";
+import { formatRelativeTimeLabel } from "~/timestampFormat";
 import type { ComposerBannerStackItem } from "../chat/ComposerBannerStack";
 import { ComposerBanner } from "../chat/ComposerBanner";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
@@ -151,7 +151,6 @@ export function useReviewAskBanner(
   links: ReadonlyArray<ThreadPullRequestLink> | undefined,
 ): ComposerBannerStackItem | null {
   const gt = useGT();
-  const messages = useMessages();
   const state = useReviewAsk(threadRef, links);
   const { link, view } = state;
   const offeredWithoutPrefill = view.kind === "offered" && view.prefill === null;
@@ -249,7 +248,6 @@ export function useReviewAskBanner(
         actions: watchingActions(view.ask),
       };
     case "approved": {
-      const approvedAt = Date.parse(link.snapshot.updatedAt ?? link.snapshot.syncedAt);
       const dismissLabel = gt("Dismiss", { $context: "hides the approved review ask" });
       return {
         id: "review-ask",
@@ -257,13 +255,6 @@ export function useReviewAskBanner(
         group: "attention",
         icon: <CircleCheckIcon className="text-success" />,
         title: gt("{ref} approved", { ref }),
-        description: gt("{duration} after you asked", {
-          duration: formatElapsedDurationLabel(
-            view.ask.sentAt ?? view.ask.askedAt,
-            approvedAt,
-            messages,
-          ),
-        }),
         actions: (
           <>
             <Button variant="ghost" size="xs" onClick={(event) => openPrLink(event, link.url)}>

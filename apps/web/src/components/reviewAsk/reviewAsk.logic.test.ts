@@ -195,20 +195,32 @@ describe("deriveReviewAskView", () => {
     });
   });
 
-  it.each(["approved", "changes-requested"] as const)(
-    "preserves a saved draft when review is %s on a new passing head",
-    (reviewDecision) => {
-      const link = {
-        ...openLink,
-        snapshot: { ...openSnapshot, reviewDecision },
-        watch: watch("new-head"),
-      };
-      expect(view({ link, record: draftRecord })).toStrictEqual({
-        kind: "draft-saved",
-        ask: draftAsk,
-      });
-    },
-  );
+  it("preserves a saved draft when changes are requested on a new passing head", () => {
+    const link = { ...openLink, snapshot: changesRequested, watch: watch("new-head") };
+    expect(view({ link, record: draftRecord })).toStrictEqual({
+      kind: "draft-saved",
+      ask: draftAsk,
+    });
+  });
+
+  it("shows approval for a saved draft", () => {
+    const link = {
+      ...openLink,
+      snapshot: { ...openSnapshot, reviewDecision: "approved" as const },
+    };
+    expect(view({ link, record: draftRecord })).toStrictEqual({ kind: "approved", ask: draftAsk });
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["empty", emptyRecord],
+  ] as const)("offers nothing on an approved merge request with a %s record", (_name, record) => {
+    const link = {
+      ...openLink,
+      snapshot: { ...openSnapshot, reviewDecision: "approved" as const },
+    };
+    expect(view({ link, record })).toStrictEqual({ kind: "hidden" });
+  });
 
   it.each([
     ["active", { watch: watch("new-head"), endedWatch: watch("old-head") }],
