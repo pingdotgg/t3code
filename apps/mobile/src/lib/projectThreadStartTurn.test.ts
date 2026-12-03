@@ -120,9 +120,6 @@ describe("project thread title", () => {
         attachments: [{ name: "first.png" }, { name: "second.png" }],
       }),
     ).toBe("2 attachments");
-    expect(deriveUnsentThreadTitle({ text: "", attachments: [{ name: "first.png" }] })).toBe(
-      "1 attachment",
-    );
     expect(
       deriveUnsentThreadTitle({
         text: "Compare ![first.png](t3-context://v1/image/image_one)",

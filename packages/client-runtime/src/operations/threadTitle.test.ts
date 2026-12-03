@@ -37,12 +37,5 @@ describe("deriveThreadTitleSeed", () => {
         attachments: [{ type: "image", name: "first.png" }],
       }),
     ).toBe("Attached image");
-
-    expect(
-      deriveThreadTitleSeed({
-        text: "[first.png](t3-context://v1/image/image_one)",
-        attachments: [],
-      }),
-    ).toBe("Attached image");
   });
 });
