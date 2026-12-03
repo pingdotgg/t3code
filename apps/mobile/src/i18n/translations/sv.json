@@ -12711,5 +12711,7 @@
   ],
   "d1f318553ce62566": "Tråden kunde inte döljas.",
   "c05ce0e4ca4a36fb": "Fäller ut de dolda trådarna.",
-  "6f0142fed67cd509": "Tråden kunde inte visas."
+  "6f0142fed67cd509": "Tråden kunde inte visas.",
+  "bb0466f9f0d75ee2": ["Visa ", ["title"]],
+  "0f622958cbc4fa89": "Öppnar tråden. Svep åt vänster för att visa."
 }

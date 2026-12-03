@@ -12846,5 +12846,7 @@
   ],
   "d1f318553ce62566": "No se pudo ocultar el hilo.",
   "c05ce0e4ca4a36fb": "Expande los hilos ocultos.",
-  "6f0142fed67cd509": "No se pudo mostrar el hilo."
+  "6f0142fed67cd509": "No se pudo mostrar el hilo.",
+  "bb0466f9f0d75ee2": ["Mostrar ", ["title"]],
+  "0f622958cbc4fa89": "Abre el hilo. Desliza a la izquierda para mostrarlo."
 }

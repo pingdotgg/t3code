@@ -278,6 +278,7 @@ export function useThreadListActions(): {
   const pinMutation = useAtomCommand(threadEnvironment.pin, { reportFailure: false });
   const unpinMutation = useAtomCommand(threadEnvironment.unpin, { reportFailure: false });
   const hideMutation = useAtomCommand(threadEnvironment.hide, { reportFailure: false });
+  const settleMutation = useAtomCommand(threadEnvironment.settle, { reportFailure: false });
   const unhideMutation = useAtomCommand(threadEnvironment.unhide, { reportFailure: false });
   const setAutoSettleMutation = useAtomCommand(threadEnvironment.setAutoSettle, {
     reportFailure: false,
@@ -330,6 +331,15 @@ export function useThreadListActions(): {
                   return unsnoozeThread(thread);
                 case "unhide":
                   return unhideThread(thread);
+                case "hide":
+                case "settle": {
+                  const result = await (step.action === "hide" ? hideMutation : settleMutation)({
+                    environmentId: thread.environmentId,
+                    input: { threadId: thread.id },
+                  });
+                  if (result._tag === "Failure") throw Cause.squash(result.cause);
+                  return true;
+                }
                 case "pin":
                   return pinThread(thread, step.orderKey);
                 case "reorderActive": {
@@ -454,7 +464,7 @@ export function useThreadListActions(): {
         );
         return false;
       }
-      offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze"));
+      offerUndo(thread, "Snoozed", claim, ThreadUndo.planThreadUndo("snooze", thread));
       return true;
     })();
     snoozeInFlightThreadKeys.current.delete(key);

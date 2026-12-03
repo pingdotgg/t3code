@@ -12891,5 +12891,7 @@
   ],
   "d1f318553ce62566": "Le fil n’a pas pu être masqué.",
   "c05ce0e4ca4a36fb": "Développe les fils masqués.",
-  "6f0142fed67cd509": "Le fil n’a pas pu être affiché."
+  "6f0142fed67cd509": "Le fil n’a pas pu être affiché.",
+  "bb0466f9f0d75ee2": ["Afficher ", ["title"]],
+  "0f622958cbc4fa89": "Ouvre le fil. Balayez vers la gauche pour l’afficher."
 }

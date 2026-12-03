@@ -12883,5 +12883,7 @@
   ],
   "d1f318553ce62566": "Der Thread konnte nicht ausgeblendet werden.",
   "c05ce0e4ca4a36fb": "Klappt die ausgeblendeten Threads aus.",
-  "6f0142fed67cd509": "Der Thread konnte nicht eingeblendet werden."
+  "6f0142fed67cd509": "Der Thread konnte nicht eingeblendet werden.",
+  "bb0466f9f0d75ee2": [["title"], " einblenden"],
+  "0f622958cbc4fa89": "Öffnet den Thread. Nach links wischen zum Einblenden."
 }

@@ -13884,5 +13884,7 @@
   ],
   "d1f318553ce62566": "Nie udało się ukryć wątku.",
   "c05ce0e4ca4a36fb": "Rozwija ukryte wątki.",
-  "6f0142fed67cd509": "Nie udało się pokazać wątku."
+  "6f0142fed67cd509": "Nie udało się pokazać wątku.",
+  "bb0466f9f0d75ee2": ["Pokaż ", ["title"]],
+  "0f622958cbc4fa89": "Otwiera wątek. Przesuń w lewo, aby pokazać."
 }

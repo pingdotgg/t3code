@@ -12638,5 +12638,7 @@
   ],
   "d1f318553ce62566": "The thread could not be hidden.",
   "c05ce0e4ca4a36fb": "Expands the hidden threads.",
-  "6f0142fed67cd509": "The thread could not be unhidden."
+  "6f0142fed67cd509": "The thread could not be unhidden.",
+  "bb0466f9f0d75ee2": ["Unhide ", ["title"]],
+  "0f622958cbc4fa89": "Opens the thread. Swipe left to unhide."
 }

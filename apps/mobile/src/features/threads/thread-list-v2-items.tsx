@@ -28,7 +28,11 @@ import {
 import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
-import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  hasUnseenCompletion,
+  type SnoozePreset,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { useNavigation } from "@react-navigation/native";
@@ -84,7 +88,6 @@ import {
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2SnoozeMenuSelection,
   resolveThreadListV2SnoozePresets,
-  threadHasUnseenCompletion,
   resolveThreadListV2RowStatus,
   resolveThreadListV2Status,
   resolveThreadListV2ProviderStack,
@@ -1040,7 +1043,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
 
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
-  const isUnread = status === "ready" && threadHasUnseenCompletion(thread);
+  const isUnread = status === "ready" && hasUnseenCompletion(thread);
   const showsWoke = status === "ready" && props.wokeAt !== null;
   const statusEntry = threadRowStatusLabel(status, {
     goalActive: thread.goal?.status === "active",
@@ -1160,13 +1163,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     snoozeSupported: props.snoozeSupported,
     snoozable: canSnooze(thread, { now: snoozeGateNow }),
     snoozed: snoozedRow,
+    hidden: hiddenRow,
+    hideSupported: props.hideSupported,
   });
+  const offersSnooze =
+    swipeActions.secondary === "snooze" ||
+    (hiddenRow && props.snoozeSupported && canSnooze(thread, { now: snoozeGateNow }));
   const snoozePresets =
-    swipeActions.secondary === "snooze" && props.snoozePresetMinute && props.resolvedSnoozePresets
+    offersSnooze && props.snoozePresetMinute && props.resolvedSnoozePresets
       ? props.resolvedSnoozePresets
       : resolveThreadListV2SnoozePresets(
           {
-            secondary: swipeActions.secondary,
+            secondary: offersSnooze ? "snooze" : null,
             now: props.snoozePresetMinute ?? snoozeGateNow,
             presets: props.snoozePresets,
           },
@@ -1333,11 +1341,25 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           ]
         : []),
     ];
+    const snoozeMenuItems: MenuAction[] = offersSnooze
+      ? [
+          {
+            id: "snooze",
+            title: gt({ context: "verb, thread action" })`Snooze`,
+            image: "clock",
+            subactions: snoozePresetActions,
+          },
+        ]
+      : [];
     if (hiddenRow) {
       return layoutThreadListV2RowMenuActions(
         {
           nested,
-          direct: [...direct, localized(HIDDEN_MENU_ACTIONS[0]!)],
+          direct: [
+            ...direct,
+            ...(props.hideSupported ? [localized(HIDDEN_MENU_ACTIONS[0]!)] : []),
+            ...snoozeMenuItems,
+          ],
           reorder: [],
           pin: pinMenuItems,
           secondary: [
@@ -1403,20 +1425,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     return layoutThreadListV2RowMenuActions(
       {
         nested,
-        direct: [
-          ...direct,
-          localized(CARD_MENU_ACTIONS[0]!),
-          ...(swipeActions.secondary === "snooze"
-            ? [
-                {
-                  id: "snooze",
-                  title: gt({ context: "verb, thread action" })`Snooze`,
-                  image: "clock",
-                  subactions: snoozePresetActions,
-                },
-              ]
-            : []),
-        ],
+        direct: [...direct, localized(CARD_MENU_ACTIONS[0]!), ...snoozeMenuItems],
         reorder: reorderMenuItems,
         pin: pinMenuItems,
         secondary: [
@@ -1438,14 +1447,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     canUnsettle,
     hiddenRow,
     hideMenuItems,
+    offersSnooze,
     pinMenuItems,
+    props.hideSupported,
     props.settlementSupported,
     reorderMenuItems,
     snoozePresetActions,
     snoozedRow,
     gt,
     m,
-    swipeActions.secondary,
     thread.branch,
     titleMenuItems,
   ]);
@@ -1565,6 +1575,16 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         onPress: handleArchive,
       };
     }
+    if (swipeActions.primary === "unhide") {
+      return {
+        accessibilityLabel: gt`Unhide ${{ title: thread.title }}`,
+        icon: "eye" as const,
+        label: gt({ context: "verb, thread action" })`Unhide`,
+        swipeHint: gt`Opens the thread. Swipe left to unhide.`,
+        swipeSnoozeHint: gt`Opens the thread. Swipe left to unhide.`,
+        onPress: handleUnhide,
+      };
+    }
     if (swipeActions.primary === "unsnooze") {
       return {
         accessibilityLabel: gt`Wake ${{ title: thread.title }} now`,
@@ -1596,6 +1616,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     gt,
     handleArchive,
     handleSettle,
+    handleUnhide,
     handleUnsettle,
     handleUnsnooze,
     swipeActions.primary,

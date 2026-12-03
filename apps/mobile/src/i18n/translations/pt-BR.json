@@ -12838,5 +12838,7 @@
   ],
   "d1f318553ce62566": "Não foi possível ocultar a thread.",
   "c05ce0e4ca4a36fb": "Expande as threads ocultas.",
-  "6f0142fed67cd509": "Não foi possível reexibir a thread."
+  "6f0142fed67cd509": "Não foi possível reexibir a thread.",
+  "bb0466f9f0d75ee2": ["Reexibir ", ["title"]],
+  "0f622958cbc4fa89": "Abre a thread. Deslize para a esquerda para reexibir."
 }

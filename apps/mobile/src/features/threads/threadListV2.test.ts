@@ -14,7 +14,11 @@ import {
   type ThreadMoveAvailability,
 } from "./threadOrder";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import { canSnooze, resolveSnoozePresets } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  hasUnseenCompletion,
+  resolveSnoozePresets,
+} from "@t3tools/client-runtime/state/thread-settled";
 import {
   CommandId,
   EnvironmentId,
@@ -48,7 +52,6 @@ import {
   threadListV2ListItemsAreEqual,
   threadListV2RowAccessibilityLabel,
   threadListV2ShowMoreAccessibilityLabel,
-  threadHasUnseenCompletion,
   type ThreadListV2ListItem,
 } from "./threadListV2";
 
@@ -205,7 +208,7 @@ describe("resolveThreadListV2Status", () => {
       expect(resolveThreadListV2Status(disconnected)).toBe(
         status === "failed" ? "failed" : "ready",
       );
-      expect(threadHasUnseenCompletion(disconnected)).toBe(threadHasUnseenCompletion(thread));
+      expect(hasUnseenCompletion(disconnected)).toBe(hasUnseenCompletion(thread));
     },
   );
 
@@ -311,7 +314,7 @@ describe("resolveThreadListV2Status", () => {
       );
 
       expect(resolveThreadListV2Status(thread)).toBe(status);
-      expect(threadHasUnseenCompletion(thread)).toBe(true);
+      expect(hasUnseenCompletion(thread)).toBe(true);
     },
   );
 
@@ -328,9 +331,24 @@ describe("resolveThreadListV2Status", () => {
         }),
       );
 
-      expect(threadHasUnseenCompletion(thread)).toBe(false);
+      expect(hasUnseenCompletion(thread)).toBe(false);
     },
   );
+
+  it("does not present a hidden thread's completion as unseen", () => {
+    const shell = makeRawThreadShell({
+      latestRunId: RunId.make("run-hidden"),
+      status: "completed",
+      latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+      lastVisitedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
+    });
+    expect(hasUnseenCompletion(presentThreadShell(environmentId, shell))).toBe(true);
+    expect(
+      hasUnseenCompletion(
+        presentThreadShell(environmentId, { ...shell, hiddenAt: DateTime.makeUnsafe(NOW) }),
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("threadListV2ShowMoreAccessibilityLabel", () => {
