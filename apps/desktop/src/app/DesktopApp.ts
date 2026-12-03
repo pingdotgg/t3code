@@ -47,6 +47,7 @@ import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
 
 const DEFAULT_DESKTOP_BACKEND_PORT = 7480;
+const FORK_FIRST_LAUNCH_COMMAND: boolean = false;
 const MAX_TCP_PORT = 65_535;
 const DESKTOP_BACKEND_PORT_PROBE_HOSTS = ["127.0.0.1", "0.0.0.0", "::"] as const;
 
@@ -324,7 +325,10 @@ const bootstrap = Effect.fn("desktop.bootstrap")(function* (backendStarted: bool
   yield* snapShot.initialize;
   // Only the user's own login shell PATH shows every t3 a new terminal runs; a fresh install has
   // no cached one. Without it, the command is left to Settings.
-  const installCli = (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch;
+  // This fork writes nothing outside its own home on first launch (FORK.md): the command is Settings' to install.
+  const installCli = FORK_FIRST_LAUNCH_COMMAND
+    ? (yield* DesktopCliCommand.DesktopCliCommand).installOnFirstLaunch
+    : Effect.void;
   yield* Effect.forkScoped(
     (yield* DesktopShellEnvironment.DesktopShellEnvironment).awaitUserShellDiscovery.pipe(
       Effect.flatMap((found) =>

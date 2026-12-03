@@ -298,9 +298,8 @@ const HOLDS: ReadonlyArray<readonly [string, string]> = [
   ["packages/shared/src/providerAuthReturnUrl.ts", `"${SCHEME}:"`],
   ["apps/desktop/src/app/DesktopEnvironment.ts", `"${DESKTOP_ID}"`],
   ["apps/desktop/src/app/DesktopEnvironment.ts", 'APP_BASE_NAME = "Invincible";'],
-  ["apps/desktop/src/app/DesktopUserData.ts", '{ current: "invincible-app", legacy: "invincible-app" }'],
-  ["apps/desktop/src/app/DesktopLegacyLocalStorage.ts", "V1_PROFILE_NAMES: ReadonlyArray<string> = [];"],
-  ["apps/desktop/src/app/DesktopCliCommand.ts", "FORK_NO_FIRST_LAUNCH_COMMAND: boolean = true;"],
+  ["apps/desktop/src/app/DesktopUserData.ts", '{ current: "invincible-app", legacy: "T3 Code (Alpha)" }'],
+  ["apps/desktop/src/app/DesktopApp.ts", "FORK_FIRST_LAUNCH_COMMAND: boolean = false;"],
   ["apps/desktop/src/app/DesktopCliShim.ts", '"invapp.cmd" : "invapp"'],
   ["apps/desktop/package.json", '"productName": "Invincible"'],
   ["apps/server/src/cloud/bootService.ts", `"${DESKTOP_ID}.service"`],
@@ -406,4 +405,14 @@ NodeTest.test("no triage, release lookup, feedback or hosted approval is offered
   );
   for (const capability of ["triage", "npmReleaseLookup", "agentFeedback", "mcpHostedApproval"])
     NodeAssert.doesNotMatch(source, new RegExp(`^\\s+${capability}: true,$`, "m"), capability);
+});
+
+NodeTest.test("no T3 Code profile is taken over by what is built: its names are the fork's own there", () => {
+  const read = (file: string) =>
+    NodeFS.readFileSync(NodePath.join(import.meta.dirname, "..", file), "utf8");
+  for (const file of [
+    "apps/desktop/src/app/DesktopUserData.ts",
+    "apps/desktop/src/app/DesktopLegacyLocalStorage.ts",
+  ])
+    NodeAssert.doesNotMatch(rebrand(read(file), file), /T3 Code|"t3code"/, file);
 });

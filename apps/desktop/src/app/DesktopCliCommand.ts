@@ -64,8 +64,6 @@ if ($env:T3_SET -eq '1') {
 }
 `;
 
-const FORK_NO_FIRST_LAUNCH_COMMAND: boolean = true;
-
 export class DesktopCliCommand extends Context.Service<
   DesktopCliCommand,
   {
@@ -420,9 +418,7 @@ export const make = Effect.gen(function* () {
 
   const installOnFirstLaunch: DesktopCliCommand["Service"]["installOnFirstLaunch"] = Effect.gen(
     function* () {
-      // This fork writes nothing outside its own home on first launch (FORK.md).
-      if (FORK_NO_FIRST_LAUNCH_COMMAND || !environment.isPackaged) return;
-      if (yield* exists(firstLaunchMarker)) return;
+      if (!environment.isPackaged || (yield* exists(firstLaunchMarker))) return;
       // Mark first so a failed or removed install is never retried behind the user's back.
       yield* fs.writeFileString(firstLaunchMarker, "");
       if (!freshInstall) {
