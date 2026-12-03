@@ -153,6 +153,7 @@ it.effect(
                   yield* Deferred.succeed(firstSnapshotStarted, undefined);
                   yield* Effect.sleep("10 seconds");
                   yield* Ref.update(refs, (current) => new Set([...current, checkpointRef]));
+                  return null;
                 }),
             }),
           ),
@@ -201,6 +202,58 @@ it.effect(
         assert.strictEqual((yield* Ref.get(refs)).size, 1);
       }).pipe(Effect.provide(layerTest));
     }),
+);
+
+it.effect.each([
+  { label: "a reused checkpoint", source: 2, copy: true, calls: ["copy"] },
+  { label: "a declined copy", source: 2, copy: false, calls: ["copy", "snapshot"] },
+  { label: "a copy slower than its budget", source: 2, calls: ["copy", "snapshot"] },
+])("baselines a turn after steered queued messages with $label", (row) =>
+  Effect.gen(function* () {
+    const scope: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:queue-gap"),
+      threadId: ThreadId.make("thread:queue-gap"),
+      runId: RunId.make("run:queue-gap:1"),
+      nodeId: NodeId.make("node:queue-gap:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:queue-gap"),
+      kind: "root_run",
+      ordinalWithinParent: 0,
+      advancesAppRunCount: true,
+      cwd: "/repo/queue-gap",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: () => Effect.succeed(false),
+            copyCheckpointRef: () =>
+              record("copy").pipe(
+                Effect.andThen(row.copy === undefined ? Effect.never : Effect.succeed(row.copy)),
+              ),
+            captureCheckpoint: () => record("snapshot").pipe(Effect.as(null)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const baseline = yield* checkpoints
+        .captureBaseline({ scope, ordinalWithinScope: 4, sourceOrdinalWithinScope: row.source })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("5 seconds");
+      yield* Fiber.join(baseline);
+      assert.deepEqual(yield* Ref.get(calls), row.calls);
+    }).pipe(Effect.provide(layerTest));
+  }),
 );
 
 it.effect(
@@ -482,7 +535,9 @@ it.effect("backs off only baseline retries after repeated workspace capture time
             captureCheckpoint: () =>
               Effect.suspend(() => {
                 attempts++;
-                return healthy ? Effect.void : Effect.fail(nonTimeoutFailure ? failure : timeout);
+                return healthy
+                  ? Effect.succeed(null)
+                  : Effect.fail(nonTimeoutFailure ? failure : timeout);
               }),
           }),
         ),
@@ -551,6 +606,74 @@ it.effect("backs off only baseline retries after repeated workspace capture time
   }),
 );
 
+// A project can hold dozens of repositories with work in progress that a turn never touches.
+it.effect("copies the baseline of a repository whose uncommitted work a turn left alone", () =>
+  Effect.gen(function* () {
+    const repository: OrchestrationV2CheckpointScope = {
+      id: CheckpointScopeId.make("checkpoint-scope:untouched"),
+      threadId: ThreadId.make("thread:untouched"),
+      runId: RunId.make("run:untouched:1"),
+      nodeId: NodeId.make("node:untouched:1"),
+      parentScopeId: null,
+      providerThreadId: ProviderThreadId.make("provider-thread:untouched"),
+      kind: "manual",
+      ordinalWithinParent: 1,
+      advancesAppRunCount: false,
+      cwd: "/wrapper/untouched",
+      createdAt: DateTime.makeUnsafe("2026-07-28T00:00:00.000Z"),
+    };
+    const untouched = yield* Ref.make(true);
+    const calls = yield* Ref.make<ReadonlyArray<string>>([]);
+    const record = (call: string) => Ref.update(calls, (current) => [...current, call]);
+    const ordinal = (checkpointRef: string) => checkpointRef.slice(checkpointRef.lastIndexOf("/"));
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          Layer.mock(CheckpointStore.CheckpointStore)({
+            isGitRepository: () => Effect.succeed(true),
+            resolveCleanHead: () => Effect.succeed(null),
+            hasCheckpointRef: () => Effect.succeed(true),
+            copyCheckpointRefIfUnchanged: ({ fromCheckpointRef, toCheckpointRef, excludePaths }) =>
+              record(
+                `copy ${ordinal(fromCheckpointRef)} to ${ordinal(toCheckpointRef)} without ${excludePaths?.join()}`,
+              ).pipe(Effect.andThen(Ref.get(untouched))),
+            captureCheckpoint: () => record("snapshot").pipe(Effect.as(null)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const captureTurn = (ordinalWithinScope: number) =>
+        checkpoints.captureRepository({
+          scope: repository,
+          runId: repository.runId!,
+          nodeId: repository.nodeId!,
+          ordinalWithinScope,
+          capturedAt: repository.createdAt,
+          baselineCapturedAt: repository.createdAt,
+          baselineRecorded: true,
+          excludePaths: ["nested"],
+        });
+
+      assert.isTrue(Option.isNone(yield* captureTurn(1)));
+      assert.deepEqual(yield* Ref.get(calls), ["copy /0 to /1 without nested"]);
+
+      // Once a turn changes it, the repository is snapshotted as before.
+      yield* Ref.set(untouched, false);
+      yield* captureTurn(2);
+      assert.deepEqual((yield* Ref.get(calls)).slice(1), [
+        "copy /1 to /2 without nested",
+        "snapshot",
+      ]);
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
 it.effect("skips post-turn captures that waited out another capture's timeout in the folder", () =>
   Effect.gen(function* () {
     const scopeFor = (name: string): OrchestrationV2CheckpointScope => ({
@@ -579,6 +702,7 @@ it.effect("skips post-turn captures that waited out another capture's timeout in
             isGitRepository: () => Effect.succeed(true),
             hasCheckpointRef: () => Effect.succeed(false),
             resolveCleanHead: () => Effect.succeed(null),
+            copyCheckpointRefIfUnchanged: () => Effect.succeed(false),
             captureCheckpoint: ({ cwd }) =>
               Effect.gen(function* () {
                 yield* Ref.update(attempts, (count) => count + 1);
@@ -586,7 +710,7 @@ it.effect("skips post-turn captures that waited out another capture's timeout in
                 yield* Effect.sleep("30 seconds");
                 const [next = "timeout", ...rest] = yield* Ref.get(script);
                 yield* Ref.set(script, rest);
-                if (next === "ready") return;
+                if (next === "ready") return null;
                 return yield* new VcsProcessTimeoutError({
                   operation: "GitVcsDriver.checkpoints.captureCheckpoint",
                   command: "git",
@@ -627,6 +751,9 @@ it.effect("skips post-turn captures that waited out another capture's timeout in
 
       const first = yield* captureTurn(scopeFor("first"));
       yield* Queue.take(started);
+      // After repeated timeouts a new thread's baseline skips without waiting on that capture.
+      yield* checkpoints.captureBaseline({ scope: scopeFor("new-thread"), ordinalWithinScope: 0 });
+      assert.strictEqual(yield* Ref.get(attempts), 3);
       // Other threads in the same folder finish their turns while the first capture hangs.
       const waiting = [
         yield* captureTurn(scopeFor("second")),
@@ -737,6 +864,7 @@ it.effect("keeps the pre-rewind snapshot of a folder a failed rewind could not p
               captured.push(input.cwd);
               existing.add(input.checkpointRef);
               preRewindRefs.set(input.cwd, input.checkpointRef);
+              return null;
             }),
           // The second folder's rewind fails, and then so does putting the first one back.
           restoreCheckpoint: (input) =>

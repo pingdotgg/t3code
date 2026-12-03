@@ -19,7 +19,9 @@ import * as Effect from "effect/Effect";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 
+import { OrchestratorCommandRejectedError } from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadLaunch from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
@@ -36,13 +38,26 @@ import {
 } from "./WorkflowAgents.ts";
 import { noteReference } from "./runReferences.ts";
 import { type IssueAddress, linkedPullRequestReferences, WorkflowForge } from "./WorkflowForge.ts";
+import { withoutRoutineSpans } from "@t3tools/shared/observability";
 
 // A turn can run for hours. Each look is bounded so a wait that lost its event is asked again.
 const WAIT_SLICE = Duration.minutes(10);
 
+// A message refused before it was stored says why (such as its length), so the script can fix it.
+const isRejected = Schema.is(OrchestratorCommandRejectedError);
+const isLaunchError = Schema.is(ThreadLaunch.ThreadLaunchError);
+const refusalOf = (cause: unknown): string | undefined =>
+  isRejected(cause)
+    ? typeof cause.cause === "string"
+      ? cause.cause
+      : undefined
+    : isLaunchError(cause)
+      ? refusalOf(cause.cause)
+      : undefined;
+
 const failed = (reason: string) => (cause: unknown) =>
   new WorkflowAgentError({
-    reason: `${reason}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    reason: `${reason}: ${refusalOf(cause) ?? (cause instanceof Error ? cause.message : String(cause))}`,
   });
 
 const make = Effect.gen(function* () {
@@ -79,7 +94,7 @@ const make = Effect.gen(function* () {
           Effect.catch((error) =>
             Effect.logWarning("Could not link a workflow agent's thread to its issue", {
               threadId,
-              reason: error.message,
+              cause: error,
             }),
           ),
         );
@@ -139,7 +154,7 @@ const make = Effect.gen(function* () {
     return found.value.id;
   });
 
-  return WorkflowAgents.of({
+  const agents = WorkflowAgents.of({
     start: Effect.fn("WorkflowAgentThreads.start")(function* (input) {
       const id = yield* idOf(input.key);
       const environment = elsewhere(input.environment);
@@ -211,6 +226,7 @@ const make = Effect.gen(function* () {
           threadId: ThreadId.make(id),
           projectId,
           title: input.title,
+          titleRenamed: true,
           modelSelection,
           runtimeMode: input.launch?.runtimeMode ?? defaults.defaultRuntimeMode,
           interactionMode: input.launch?.interactionMode ?? "default",
@@ -306,10 +322,10 @@ const make = Effect.gen(function* () {
         };
       }
     }),
-    interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target) {
+    interrupt: Effect.fn("WorkflowAgentThreads.interrupt")(function* (target, options) {
       const environment = elsewhere(target.environment);
       if (environment !== undefined)
-        return yield* linked.interrupt(target.threadId, environment, target.turnId);
+        return yield* linked.interrupt(target.threadId, environment, target.turnId, options);
       const thread = target.threadId;
       const threadId = ThreadId.make(thread);
       const shell = yield* threads
@@ -324,10 +340,24 @@ const make = Effect.gen(function* () {
             `workflow:interrupt:${thread}:${target.turnId ?? ""}:${yield* Clock.currentTimeMillis}`,
           ),
           reason: "Its workflow run was cancelled",
-          ...(target.turnId === undefined ? {} : { runId: target.turnId as RunId }),
+          ...(target.turnId === undefined
+            ? {}
+            : { runId: target.turnId as RunId, followRestart: true }),
         })
         .pipe(Effect.mapError(failed("Could not stop the thread")));
       return stopped.type === "interrupt_requested" ? ("stopped" as const) : ("ended" as const);
+    }),
+  });
+  // Thread launches and sends are user work, not engine bookkeeping, so they are never sampled.
+  return WorkflowAgents.of({
+    start: Effect.fnUntraced(function* (input) {
+      return yield* withoutRoutineSpans(agents.start(input));
+    }),
+    result: Effect.fnUntraced(function* (turn, options) {
+      return yield* withoutRoutineSpans(agents.result(turn, options));
+    }),
+    interrupt: Effect.fnUntraced(function* (target, options) {
+      return yield* withoutRoutineSpans(agents.interrupt(target, options));
     }),
   });
 });
