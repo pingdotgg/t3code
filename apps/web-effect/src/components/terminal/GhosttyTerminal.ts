@@ -1,7 +1,8 @@
-import { ContextMenuSource, ThreadId } from "@t3tools/contracts";
+import { ContextMenuSource, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { Mount, UiSchema } from "effect/ui";
 import { TERMINAL_PALETTES } from "@t3tools/shared/terminalOutput";
 import type { GhosttyColor, GhosttyTheme } from "@t3tools/terminal-ghostty/core";
+import { isTerminalUrl } from "@t3tools/terminal-ghostty/links";
 import { GhosttyTerminalSurface } from "@t3tools/terminal-ghostty/surface";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -11,8 +12,17 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import { messagesFor } from "../../i18n/messages.ts";
+import { currentPlatform } from "../../lib/keybindings.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
+import * as T3Rpc from "../../services/T3Rpc.ts";
 import { makeTerminalHost } from "./terminalHost.ts";
+import {
+  isTerminalClearShortcut,
+  TERMINAL_CLEAR,
+  terminalDeleteShortcutData,
+  terminalNavigationShortcutData,
+} from "./terminalKeys.ts";
+import { terminalPathTarget } from "./workspacePath.ts";
 
 /** What a mounted terminal reports to its drawer; output itself never leaves the mount. */
 export const GhosttyTerminalEvent = UiSchema.TaggedEnum({
@@ -21,7 +31,10 @@ export const GhosttyTerminalEvent = UiSchema.TaggedEnum({
     exitCode: Schema.NullOr(Schema.Number),
   },
   ChangedActivity: { label: Schema.String },
+  /** An existing file or folder clicked in output: its host path and line (0 for none). */
   ActivatedPath: { path: Schema.String, line: Schema.Number },
+  /** A web link clicked in output, for the in-app browser (`linksInApp`, without Cmd/Ctrl). */
+  ActivatedUrl: { url: Schema.String },
   FailedTerminal: { message: Schema.String },
   /** A right-click or the menu key; the drawer shows the menu and answers with `menuAction`. */
   RequestedContextMenu: {
@@ -87,7 +100,11 @@ function themeFor(node: HTMLElement, scheme: "dark" | "light"): GhosttyTheme {
   };
 }
 
-const URL_LINK = /^https?:\/\//u;
+/** Whether a link's target exists, settled by a stat the mount's fiber makes. */
+interface PathCheck {
+  readonly path: string;
+  readonly settle: (exists: boolean) => void;
+}
 
 /**
  * Hosts apps/web's Ghostty surface on the element. The mount attaches to the PTY itself and
@@ -106,6 +123,14 @@ export const MountGhosttyTerminal = Mount.makeStream(
       locale: Schema.String,
       fontFamily: Schema.String,
       fontSize: Schema.Number,
+      /** Hidden with its drawer: the surface stops drawing but keeps its session. */
+      visible: Schema.Boolean,
+      /** Without terminal-operate permission the terminal shows output but takes no input. */
+      readOnly: Schema.Boolean,
+      /** Whether paths in output may become links, which needs a stat on the host. */
+      canOpenPaths: Schema.Boolean,
+      /** Web links open in the in-app browser; otherwise, or with Cmd/Ctrl, in the system's. */
+      linksInApp: Schema.Boolean,
       /** A picked menu item the mount has not reported handled; it runs once per `seq`. */
       menuAction: Schema.NullOr(Schema.Struct({ action: TerminalMenuAction, seq: Schema.Number })),
     },
@@ -114,6 +139,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
     Stream.unwrap(
       Effect.gen(function* () {
         const files = yield* FilesApi.FilesApi;
+        const rpc = yield* T3Rpc.T3Rpc;
         return Stream.callback<GhosttyTerminalEvent>((events) =>
           Effect.gen(function* () {
             if (typeof window === "undefined") return;
@@ -123,6 +149,14 @@ export const MountGhosttyTerminal = Mount.makeStream(
             const resizes = yield* Queue.sliding<{ readonly cols: number; readonly rows: number }>(
               1,
             );
+            const pathChecks = yield* Queue.unbounded<PathCheck>();
+            let readOnly = initial.readOnly;
+            let canOpenPaths = initial.canOpenPaths;
+            let linksInApp = initial.linksInApp;
+            // What earlier stats found, so a link hovered once activates without asking again.
+            const knownPaths = new Map<string, boolean>();
+            // apps/web handles a session's end once: the surface says why, the drawer closes it.
+            let ended = false;
             const report = (event: GhosttyTerminalEvent) => Queue.offerUnsafe(events, event);
             // A session that failed to start has no PTY, so keystrokes into it fail with a
             // lookup error that would hide why it failed (a missing folder, say).
@@ -155,6 +189,40 @@ export const MountGhosttyTerminal = Mount.makeStream(
               ),
               Effect.forkScoped,
             );
+            yield* Stream.fromQueue(pathChecks).pipe(
+              Stream.runForEach(({ path, settle }) =>
+                rpc.client.pipe(
+                  Effect.flatMap((client) =>
+                    client[WS_METHODS.filesystemGetMetadata]({ paths: [path] }),
+                  ),
+                  Effect.map(({ entries }) => {
+                    const kind = entries[0]?.kind;
+                    return kind === "file" || kind === "directory";
+                  }),
+                  Effect.orElseSucceed(() => false),
+                  Effect.map((exists) => {
+                    knownPaths.set(path, exists);
+                    settle(exists);
+                  }),
+                ),
+              ),
+              Effect.forkScoped,
+            );
+            const pathExists = (text: string): Promise<boolean> => {
+              const target = canOpenPaths ? terminalPathTarget(text, cwd) : null;
+              if (target === null) return Promise.resolve(false);
+              const known = knownPaths.get(target.path);
+              if (known !== undefined) return Promise.resolve(known);
+              return new Promise((settle) =>
+                Queue.offerUnsafe(pathChecks, { path: target.path, settle }),
+              );
+            };
+            const sendKeys = (event: KeyboardEvent, data: string) => {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!readOnly) Queue.offerUnsafe(input, data);
+              return false;
+            };
             yield* Stream.fromQueue(resizes).pipe(
               Stream.runForEach(({ cols, rows }) =>
                 files.terminalResize({ threadId, terminalId, cols, rows }).pipe(Effect.ignore),
@@ -168,8 +236,13 @@ export const MountGhosttyTerminal = Mount.makeStream(
                   host: terminalHost.host,
                   theme: themeFor(node, initial.theme),
                   font: { family: initial.fontFamily, size: initial.fontSize },
-                  onData: (data) => Queue.offerUnsafe(input, data),
-                  onBinary: (data) => Queue.offerUnsafe(input, data),
+                  visible: initial.visible,
+                  onData: (data) => {
+                    if (!readOnly) Queue.offerUnsafe(input, data);
+                  },
+                  onBinary: (data) => {
+                    if (!readOnly) Queue.offerUnsafe(input, data);
+                  },
                   onReply: (data) => Queue.offerUnsafe(input, data),
                   onResize: (cols, rows) => Queue.offerUnsafe(resizes, { cols, rows }),
                   onSelectionChange: () => {},
@@ -189,25 +262,63 @@ export const MountGhosttyTerminal = Mount.makeStream(
                       }),
                     );
                   },
-                  // A key the app took in the capture phase (F6, Back) isn't the shell's too.
-                  beforeKey: (event) => !event.defaultPrevented,
-                  onLinkActivate: (text) => {
-                    if (URL_LINK.test(text)) {
+                  beforeKey: (event) => {
+                    // A key the app took in the capture phase (F6, Back) isn't the shell's too.
+                    if (event.defaultPrevented) return false;
+                    const platform = currentPlatform();
+                    // Full-screen apps such as vim read their own modified arrows.
+                    const navigation =
+                      ready === null || ready.isAlternateScreen()
+                        ? null
+                        : terminalNavigationShortcutData(event, platform);
+                    if (navigation !== null) return sendKeys(event, navigation);
+                    const deletion = terminalDeleteShortcutData(event, platform);
+                    if (deletion !== null) return sendKeys(event, deletion);
+                    if (isTerminalClearShortcut(event, platform)) {
+                      return sendKeys(event, TERMINAL_CLEAR);
+                    }
+                    return true;
+                  },
+                  // A path is a link only once the host says it exists, as apps/web.
+                  canActivateLink: (text) => {
+                    if (isTerminalUrl(text)) return true;
+                    const target = canOpenPaths ? terminalPathTarget(text, cwd) : null;
+                    return target !== null && knownPaths.get(target.path) === true;
+                  },
+                  validateLink: (text) =>
+                    isTerminalUrl(text) ? Promise.resolve(true) : pathExists(text),
+                  onLinkHover: (text, fallback) => {
+                    if (text !== null && !isTerminalUrl(text)) void pathExists(text);
+                    if (fallback !== undefined) void pathExists(fallback);
+                  },
+                  onLinkActivate: (text, event) => {
+                    if (isTerminalUrl(text)) {
+                      if (linksInApp && !event.metaKey && !event.ctrlKey) {
+                        report(GhosttyTerminalEvent.ActivatedUrl({ url: text }));
+                        return;
+                      }
+                      // Opened in the click itself: a popup after an awaited request is blocked.
                       window.open(text, "_blank", "noopener,noreferrer");
                       return;
                     }
-                    const position = /^(.*?)(?::(\d+))?(?::\d+)?$/u.exec(text);
-                    report(
-                      GhosttyTerminalEvent.ActivatedPath({
-                        path: position?.[1] ?? text,
-                        line: position?.[2] ? Number(position[2]) : 0,
-                      }),
-                    );
+                    const target = canOpenPaths ? terminalPathTarget(text, cwd) : null;
+                    if (target !== null) report(GhosttyTerminalEvent.ActivatedPath(target));
                   },
                 }),
               ),
               (created) => Effect.sync(() => created.dispose()),
             );
+
+            const end = (exitCode: number | null, closed: boolean) => {
+              if (ended) return;
+              ended = true;
+              const m = messagesFor(terminalHost.locale());
+              writeSystemMessage(
+                surface,
+                closed ? m(msg("Terminal closed")) : m(msg("Process exited")),
+              );
+              report(GhosttyTerminalEvent.ChangedStatus({ status: "exited", exitCode }));
+            };
 
             const attach = Effect.suspend(() => {
               attachFailed = false;
@@ -225,25 +336,20 @@ export const MountGhosttyTerminal = Mount.makeStream(
                       FilesApi.TerminalStreamEvent.match(event, {
                         Reset: ({ history, running }) => {
                           surface.resetAndWrite(history);
+                          // The attach restarts a stopped shell, so a stopped snapshot is
+                          // followed by a restart rather than meaning the session ended.
+                          if (!running) return;
+                          ended = false;
                           report(
                             GhosttyTerminalEvent.ChangedStatus({
-                              status: running ? "running" : "exited",
+                              status: "running",
                               exitCode: null,
                             }),
                           );
                         },
                         Output: ({ data }) => surface.write(data),
-                        Exited: ({ exitCode }) =>
-                          report(
-                            GhosttyTerminalEvent.ChangedStatus({ status: "exited", exitCode }),
-                          ),
-                        Closed: () =>
-                          report(
-                            GhosttyTerminalEvent.ChangedStatus({
-                              status: "exited",
-                              exitCode: null,
-                            }),
-                          ),
+                        Exited: ({ exitCode }) => end(exitCode, false),
+                        Closed: () => end(null, true),
                         Failed: ({ message }) => {
                           attachFailed = true;
                           surface.write(`\r\n[terminal] ${message}\r\n`);
@@ -275,6 +381,7 @@ export const MountGhosttyTerminal = Mount.makeStream(
             });
 
             ready = surface;
+            surface.input.readOnly = readOnly;
 
             const runMenuAction = (action: TerminalMenuAction, generation: number) => {
               const current = () => generation === menuGeneration;
@@ -389,10 +496,18 @@ export const MountGhosttyTerminal = Mount.makeStream(
             if (initial.menuAction !== null) {
               report(GhosttyTerminalEvent.HandledMenuAction({ seq: initial.menuAction.seq }));
             }
-            surface.focus();
+            if (initial.visible) surface.focus();
             yield* Stream.runForEach(changes, (next) =>
               Effect.gen(function* () {
                 terminalHost.setLocale(next.locale);
+                surface.setVisible(next.visible);
+                readOnly = next.readOnly;
+                linksInApp = next.linksInApp;
+                surface.input.readOnly = readOnly;
+                if (next.canOpenPaths !== canOpenPaths) {
+                  canOpenPaths = next.canOpenPaths;
+                  knownPaths.clear();
+                }
                 if (next.theme !== scheme) {
                   scheme = next.theme;
                   surface.setTheme(themeFor(node, scheme));

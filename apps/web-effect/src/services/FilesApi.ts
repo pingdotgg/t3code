@@ -4,6 +4,7 @@ import {
   ReviewDiffChangeType,
   ThreadId,
   WS_METHODS,
+  type TerminalMetadataStreamEvent,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -105,6 +106,7 @@ export class FilesRequestError extends Schema.TaggedError<FilesRequestError>()(
       "terminalClose",
       "terminalClear",
       "terminalResize",
+      "terminalMetadata",
     ]),
     /** The workspace path, or the thread or terminal, the request was for. */
     target: Schema.String,
@@ -265,6 +267,8 @@ export class FilesApi extends Context.Service<
       readonly cols: number;
       readonly rows: number;
     }) => Effect.Effect<void, FilesRequestError>;
+    /** Every terminal the server knows, as apps/web's metadata feed; it reconnects with the socket. */
+    readonly terminalMetadata: Stream.Stream<TerminalMetadataStreamEvent, FilesRequestError>;
   }
 >()("@t3tools/web-effect/services/FilesApi") {}
 
@@ -629,6 +633,14 @@ const make = Effect.gen(function* () {
     );
   });
 
+  const terminalMetadata: FilesApi["Service"]["terminalMetadata"] = rpc
+    .follow((c) => c[WS_METHODS.subscribeTerminalMetadata]({}))
+    .pipe(
+      Stream.mapError(
+        (cause) => new FilesRequestError({ operation: "terminalMetadata", target: "", cause }),
+      ),
+    );
+
   return {
     listEntries,
     searchEntries,
@@ -646,6 +658,7 @@ const make = Effect.gen(function* () {
     terminalClose,
     terminalClear,
     terminalResize,
+    terminalMetadata,
   };
 });
 

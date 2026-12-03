@@ -146,5 +146,10 @@ export const layerMemory = Layer.sync(FilesApi, () => {
     terminalClose: Effect.fn("FilesApiMemory.terminalClose")(() => Effect.void),
     terminalClear: Effect.fn("FilesApiMemory.terminalClear")(() => Effect.void),
     terminalResize: Effect.fn("FilesApiMemory.terminalResize")(() => Effect.void),
+    // No terminals beyond the ones a test opens, and the feed stays open as the server's does.
+    terminalMetadata: Stream.concat(
+      Stream.make({ type: "snapshot" as const, terminals: [], managerId: "memory" }),
+      Stream.never,
+    ),
   };
 });

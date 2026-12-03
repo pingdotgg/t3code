@@ -7,11 +7,14 @@ import {
   ContextMenuSource,
   DEFAULT_CODE_FONT_SIZE,
   DEFAULT_TERMINAL_ID,
+  EnvironmentId,
   ResolvedKeybindingsConfig,
+  type ServerConfig,
+  type TerminalSummary,
   ThreadId,
 } from "@t3tools/contracts";
 import { nextTerminalId } from "@t3tools/shared/terminalLabels";
-import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
+import { getTerminalLabel, resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -34,9 +37,18 @@ import { messagesFor } from "../i18n/messages.ts";
 import * as FilesApi from "../services/FilesApi.ts";
 import { LiveClientSettings } from "../queries/LiveClientSettings.ts";
 import { LiveDevicePreferences } from "../queries/LiveDevicePreferences.ts";
+import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
+import { PreviewApi, previewErrorText } from "../services/PreviewApi.ts";
 import type { CoreDevicePreferences } from "../domain/settings/CoreSettingsDomain.ts";
 import { isElectron } from "../lib/desktop.ts";
-import { Button, ConfirmDialog, LucideIcon, type LucideIconNode, Menu } from "../ui/index.ts";
+import {
+  Button,
+  ConfirmDialog,
+  LucideIcon,
+  type LucideIconNode,
+  Menu,
+  Toast,
+} from "../ui/index.ts";
 import { nativeMenu, ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
 import { closedTooltip, OpenTooltip, type Tips, WithTooltip } from "./panel/chrome.ts";
 import { ResizeHandle } from "./panel/resize.ts";
@@ -47,6 +59,8 @@ import {
   MountGhosttyTerminal,
   TerminalMenuAction,
 } from "./terminal/GhosttyTerminal.ts";
+import { GetTerminalAccess, type TerminalAccess } from "./terminal/GetTerminalAccess.ts";
+import { LiveTerminalSessions, type TerminalSessions } from "./terminal/LiveTerminalSessions.ts";
 import { terminalContextRecord } from "./terminal/terminalContext.ts";
 import { workspacePathFor } from "./terminal/workspacePath.ts";
 import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
@@ -61,16 +75,18 @@ export const TerminalDrawerProps = Schema.Struct({
   keybindings: ResolvedKeybindingsConfig,
   /** A terminal to show, such as the worktree setup script's; opened and focused if missing. */
   revealTerminalId: Schema.optional(Schema.NullOr(Schema.String)),
+  /** The thread's environment: keys the server's terminal list and reads its preview support. */
+  environmentId: Schema.optional(EnvironmentId),
+  /**
+   * A closed drawer stays mounted, as apps/web's, so its shells and scrollback survive; it
+   * collapses (animated with panel animations) and its surfaces stop drawing.
+   */
+  hidden: Schema.optional(Schema.Boolean),
 });
 export type TerminalDrawerProps = typeof TerminalDrawerProps.Type;
 
-const SessionState = Schema.Struct({
-  status: Schema.Literals(["connecting", "running", "exited", "error"]),
-  exitCode: Schema.NullOr(Schema.Number),
-  label: Schema.String,
-  /** Bumped by Restart, which keys the pane's surface anew and so starts a stopped shell again. */
-  attempt: Schema.Number,
-});
+/** What the attached session last said: the running process, before the server's list has it. */
+const SessionState = Schema.Struct({ label: Schema.String });
 type SessionState = typeof SessionState.Type;
 
 const SplitDirection = Schema.Literals(["horizontal", "vertical"]);
@@ -145,6 +161,12 @@ export const TerminalDrawerModel = Schema.Struct({
   menuSeq: Schema.Number,
   /** apps/web's terminalCloseConfirm: the terminal waiting on its close question. */
   confirmingClose: ConfirmDialog.State(Schema.String),
+  /** The server's last listing of this thread's terminals, which reconciling compares against. */
+  observed: Schema.NullOr(
+    Schema.Struct({ ids: Schema.Array(Schema.String), snapshotId: Schema.String }),
+  ),
+  /** Terminals closed here that the server still lists; they don't come back as new ones. */
+  closing: Schema.Array(Schema.String),
 });
 export type TerminalDrawerModel = typeof TerminalDrawerModel.Type;
 
@@ -157,9 +179,11 @@ export const TerminalDrawerMessage = UiSchema.TaggedEnum({
   PressedCloseTerminal: { terminalId: Schema.String },
   ConfirmedCloseTerminal: {},
   CancelledCloseTerminal: {},
-  PressedRestart: { terminalId: Schema.String },
   ResizedDrawer: { height: Schema.Number },
   FailedTerminalCommand: { message: Schema.String },
+  ReceivedServerTerminals: { ids: Schema.Array(Schema.String), snapshotId: Schema.String },
+  OpenedLinkInPreview: { tabId: Schema.String },
+  FailedOpenLink: { message: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
   PickedMenuItem: { value: Schema.String },
@@ -173,10 +197,14 @@ export const TerminalDrawerEvents = UiSchema.TaggedEnum({
   RequestedClose: {},
   /** A file path activated in output; `path` is workspace-relative when inside the cwd. */
   RequestedOpenFile: { path: Schema.String, line: Schema.Number },
+  /** A link opened in the in-app browser: show its preview tab. */
+  RequestedOpenPreview: { tabId: Schema.String },
 });
 export type TerminalDrawerEvents = typeof TerminalDrawerEvents.Type;
 
-const storedHeight = storedJson("t3code.effect.terminal.height", Schema.Number);
+// apps/web keeps the drawer's height per thread.
+const storedHeight = (threadId: ThreadId) =>
+  storedJson(`t3code.effect.terminal.height.${threadId}`, Schema.Number);
 const storedGroups = (threadId: ThreadId) =>
   storedJson(
     `t3code.effect.terminal.groups.${threadId}`,
@@ -185,14 +213,11 @@ const storedGroups = (threadId: ThreadId) =>
 const DEFAULT_HEIGHT = 280;
 const MIN_HEIGHT = 180;
 const MAX_HEIGHT = 900;
+/** apps/web's MAX_DRAWER_HEIGHT_RATIO: the drawer never takes more than this of the window. */
+const MAX_HEIGHT_FRACTION = 0.75;
 const MAX_TERMINALS_PER_GROUP = 4;
 
-const connecting = (attempt: number): SessionState => ({
-  status: "connecting",
-  exitCode: null,
-  label: "",
-  attempt,
-});
+const fresh: SessionState = { label: "" };
 
 export class ControlTerminal extends Command.Service<ControlTerminal>()(
   "t3/terminal/ControlTerminal",
@@ -213,6 +238,30 @@ export class ControlTerminal extends Command.Service<ControlTerminal>()(
               TerminalDrawerMessage.FailedTerminalCommand({
                 message: FilesApi.filesErrorText(error),
               }),
+          }),
+        );
+    }),
+  );
+}
+
+/** apps/web's openTerminalLinkInPreview: the server opens the page in a browser tab. */
+export class OpenLinkInPreview extends Command.Service<OpenLinkInPreview>()(
+  "t3/terminal/OpenLinkInPreview",
+  {
+    args: { threadId: ThreadId, url: Schema.String },
+    success: TerminalDrawerMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const preview = yield* PreviewApi;
+      return ({ threadId, url }) =>
+        preview.open({ threadId, url }).pipe(
+          Effect.match({
+            onSuccess: (snapshot) =>
+              TerminalDrawerMessage.OpenedLinkInPreview({ tabId: snapshot.tabId }),
+            onFailure: (error) =>
+              TerminalDrawerMessage.FailedOpenLink({ message: previewErrorText(error) }),
           }),
         );
     }),
@@ -243,39 +292,124 @@ const DeliverTerminalContext = Command.make(
     }),
 );
 
+// Helpers take the update's `$` and read the query results through it.
 type TerminalDrawerUpdate = Component.Update<
   TerminalDrawerModel,
   TerminalDrawerMessage,
   TerminalDrawerEvents,
   TerminalDrawerProps
->;
+> & {
+  readonly queries: {
+    readonly access: AsyncResult.AsyncResult<TerminalAccess, unknown>;
+    readonly terminals: AsyncResult.AsyncResult<TerminalSessions, unknown>;
+  };
+};
 
-const closeTerminal = ($: TerminalDrawerUpdate, terminalId: string) => {
-  const close = ControlTerminal.make({ threadId: $.props.threadId, terminalId });
-  const order = $.model.groups.flatMap((group) => group.terminalIds);
-  const groups = $.model.groups
+const layoutOf = (model: TerminalDrawerModel) => ({
+  groups: model.groups,
+  activeId: model.activeId,
+});
+
+/** apps/web's closeThreadTerminal: the active one passes to its group's neighbour first. */
+const withoutTerminal = (
+  layout: { readonly groups: ReadonlyArray<TerminalGroup>; readonly activeId: string },
+  terminalId: string,
+) => {
+  const order = layout.groups.flatMap((group) => group.terminalIds);
+  if (!order.includes(terminalId)) return layout;
+  const groups = layout.groups
     .map((group) => ({
       ...group,
       terminalIds: group.terminalIds.filter((id) => id !== terminalId),
     }))
     .filter((group) => group.terminalIds.length > 0);
-  // Closing the last terminal closes the drawer; it reopens with a fresh shell.
-  if (groups.length === 0) {
-    return $.run(
-      close,
-      persistGroups($.props.threadId, [single(DEFAULT_TERMINAL_ID)], DEFAULT_TERMINAL_ID),
-    ).emit(TerminalDrawerEvents.RequestedClose());
-  }
   const remaining = groups.flatMap((group) => group.terminalIds);
+  if (layout.activeId !== terminalId) return { groups, activeId: layout.activeId };
+  const siblings = groupOf(layout.groups, terminalId)?.terminalIds ?? [];
+  const index = siblings.indexOf(terminalId);
   const activeId =
-    $.model.activeId === terminalId
-      ? remaining[Math.min(order.indexOf(terminalId), remaining.length - 1)]!
-      : $.model.activeId;
-  return $.evolve({ groups, activeId }).run(
-    close,
-    persistGroups($.props.threadId, groups, activeId),
-  );
+    siblings[index + 1] ??
+    siblings[index - 1] ??
+    remaining[Math.min(order.indexOf(terminalId), remaining.length - 1)] ??
+    "";
+  return { groups, activeId };
 };
+
+/** Closing the last terminal closes the drawer; it reopens with a fresh shell. */
+const applyLayout = (
+  $: TerminalDrawerUpdate,
+  layout: { readonly groups: ReadonlyArray<TerminalGroup>; readonly activeId: string },
+  patch: Parameters<TerminalDrawerUpdate["evolve"]>[0] = {},
+) =>
+  layout.groups.length === 0
+    ? $.evolve(patch)
+        .run(persistGroups($.props.threadId, [single(DEFAULT_TERMINAL_ID)], DEFAULT_TERMINAL_ID))
+        .emit(TerminalDrawerEvents.RequestedClose())
+    : $.evolve({ ...patch, ...layout }).run(
+        persistGroups($.props.threadId, layout.groups, layout.activeId),
+      );
+
+const closeTerminal = (
+  $: TerminalDrawerUpdate,
+  terminalId: string,
+  patch: Parameters<TerminalDrawerUpdate["evolve"]>[0] = {},
+) =>
+  applyLayout($, withoutTerminal(layoutOf($.model), terminalId), {
+    ...patch,
+    closing: $.model.closing.includes(terminalId)
+      ? $.model.closing
+      : [...$.model.closing, terminalId],
+  }).run(ControlTerminal.make({ threadId: $.props.threadId, terminalId }));
+
+/**
+ * apps/web's reconcileThreadTerminalSessionIds: terminals the server gained (started by the agent
+ * or another client) join as their own groups, and ones it dropped since its last listing close.
+ */
+const reconcileLayout = (
+  layout: { readonly groups: ReadonlyArray<TerminalGroup>; readonly activeId: string },
+  serverIds: ReadonlyArray<string>,
+  previousIds: ReadonlyArray<string>,
+) => {
+  const local = new Set(layout.groups.flatMap((group) => group.terminalIds));
+  const added = serverIds.filter((id) => !local.has(id));
+  let next =
+    added.length === 0 ? layout : { ...layout, groups: [...layout.groups, ...added.map(single)] };
+  const dropped = previousIds.filter((id) => !serverIds.includes(id));
+  for (const id of dropped) if (id !== layout.activeId) next = withoutTerminal(next, id);
+  if (dropped.includes(layout.activeId)) next = withoutTerminal(next, layout.activeId);
+  return next;
+};
+
+/** The terminal-operate grant; assumed while it loads, as the server decides anyway. */
+const accessOf = (result: AsyncResult.AsyncResult<TerminalAccess, unknown>): TerminalAccess =>
+  AsyncResult.isFailure(result)
+    ? { operate: false, preview: false, openPaths: false }
+    : Option.getOrElse(AsyncResult.value(result), () => ({
+        operate: true,
+        preview: true,
+        openPaths: true,
+      }));
+
+const serverTerminalsOf = (
+  result: AsyncResult.AsyncResult<TerminalSessions, unknown>,
+): ReadonlyArray<TerminalSummary> =>
+  Option.match(AsyncResult.value(result), {
+    onNone: () => [],
+    onSome: (sessions) => sessions.terminals,
+  });
+
+/** apps/web's next terminal id: clear of every id this thread's server knows, too. */
+const newTerminalId = ($: TerminalDrawerUpdate) =>
+  nextTerminalId([
+    ...$.model.groups.flatMap((group) => group.terminalIds),
+    ...serverTerminalsOf($.queries.terminals).map((terminal) => terminal.terminalId),
+  ]);
+
+/** A listing from before this client placed `id` was about an earlier terminal of that id. */
+const forget = (observed: TerminalDrawerModel["observed"], id: string) =>
+  observed === null || !observed.ids.includes(id)
+    ? observed
+    : { ...observed, ids: observed.ids.filter((entry) => entry !== id) };
 
 const persistGroups = (
   threadId: ThreadId,
@@ -292,21 +426,33 @@ const withTerminal = (groups: ReadonlyArray<TerminalGroup>, terminalId: string) 
 const groupOf = (groups: ReadonlyArray<TerminalGroup>, terminalId: string) =>
   groups.find((group) => group.terminalIds.includes(terminalId)) ?? null;
 
-const terminalLabel = (terminalId: string, session: SessionState | undefined, m: M) => {
-  const base = getTerminalLabel(terminalId === "default" ? DEFAULT_TERMINAL_ID : terminalId, m);
-  return session && session.label.length > 0 ? `${base} · ${session.label}` : base;
-};
+/** apps/web's resolveTerminalSessionLabel: the running process's name replaces "Terminal N". */
+const terminalLabel = (
+  terminalId: string,
+  summary: TerminalSummary | undefined,
+  session: SessionState | undefined,
+  m: M,
+) =>
+  resolveTerminalSessionLabel(
+    terminalId === "default" ? DEFAULT_TERMINAL_ID : terminalId,
+    summary ??
+      (session && session.label.length > 0
+        ? { label: session.label, hasRunningSubprocess: true }
+        : null),
+    m,
+  );
 
 const isMenuAction = Schema.is(TerminalMenuAction);
 
 /** apps/web's terminalContextMenuItems. */
 const terminalMenuItems = (
   hasSelection: boolean,
+  readOnly: boolean,
   m: M,
 ): ReadonlyArray<ContextMenuItem<TerminalMenuAction>> => [
   { id: "add-to-chat", label: m(msg("Add to chat")), disabled: !hasSelection },
   { id: "copy", label: m(msg("Copy")), disabled: !hasSelection },
-  { id: "paste", label: m(msg("Paste")) },
+  { id: "paste", label: m(msg("Paste")), ...(readOnly ? { disabled: true } : {}) },
   { id: "select-all", label: m(msg({ context: "select all terminal text" })`Select all`) },
   { id: "scroll-to-bottom", label: m(msg("Jump to latest")) },
 ];
@@ -347,6 +493,38 @@ export const TerminalDrawer = Html.component({
   queries: {
     client: { query: LiveClientSettings, args: () => ({}), restore: false },
     device: { query: LiveDevicePreferences, args: () => ({}), restore: false },
+    access: {
+      query: GetTerminalAccess,
+      args: ({ props }) => ({
+        environmentId: props.environmentId ?? null,
+        threadId: props.threadId,
+      }),
+      restore: false,
+    },
+    terminals: {
+      query: LiveTerminalSessions,
+      args: ({ props }) => ({
+        environmentId: props.environmentId ?? null,
+        threadId: props.threadId,
+      }),
+      restore: false,
+      onChange: (result) =>
+        Option.match(AsyncResult.value(result), {
+          onNone: () => undefined,
+          onSome: ({ terminals, snapshotId }) =>
+            TerminalDrawerMessage.ReceivedServerTerminals({
+              ids: terminals.map((terminal) => terminal.terminalId),
+              snapshotId,
+            }),
+        }),
+    },
+    // Whether this environment's server hosts browser tabs, which terminal links open in.
+    config: {
+      query: LiveServerConfig,
+      args: ({ props }) =>
+        props.environmentId === undefined ? undefined : { environmentId: props.environmentId },
+      restore: false,
+    },
   },
   restore: false,
 })
@@ -364,14 +542,16 @@ export const TerminalDrawer = Html.component({
       return {
         groups,
         activeId,
-        sessions: Object.fromEntries(terminalIds.map((id) => [id, connecting(0)])),
-        height: storedHeight.readOr(DEFAULT_HEIGHT),
+        sessions: Object.fromEntries(terminalIds.map((id) => [id, fresh])),
+        height: storedHeight($.props.threadId).readOr(DEFAULT_HEIGHT),
         error: null,
         tooltip: null,
         menu: null,
         menuAction: null,
         menuSeq: 0,
         confirmingClose: null,
+        observed: null,
+        closing: [],
       };
     },
     update: {
@@ -379,15 +559,18 @@ export const TerminalDrawer = Html.component({
       RequestedCloseTooltip: ($, { id }) =>
         $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
       ReportedTerminal: ($, { terminalId, event }) => {
-        const session = $.model.sessions[terminalId] ?? connecting(0);
+        const session = $.model.sessions[terminalId] ?? fresh;
         return GhosttyTerminalEvent.match(event, {
           HandledMenuAction: ({ seq }) =>
             $.model.menuAction?.seq === seq ? $.evolve({ menuAction: null }) : $,
-          ChangedStatus: ({ status, exitCode }) =>
-            $.evolve({
-              sessions: (prev) => ({ ...prev, [terminalId]: { ...session, status, exitCode } }),
-              ...(status === "running" ? { error: null } : {}),
-            }),
+          ChangedStatus: ({ status }) => {
+            if (status === "running") return $.evolve({ error: null });
+            // apps/web: the terminal has said why it ended; now its tab closes, unasked.
+            if (status === "exited" && accessOf($.queries.access).operate) {
+              return closeTerminal($, terminalId);
+            }
+            return $;
+          },
           ChangedActivity: ({ label }) =>
             $.evolve({ sessions: (prev) => ({ ...prev, [terminalId]: { ...session, label } }) }),
           ActivatedPath: ({ path, line }) =>
@@ -397,6 +580,8 @@ export const TerminalDrawer = Html.component({
                 line,
               }),
             ),
+          ActivatedUrl: ({ url }) =>
+            $.run(OpenLinkInPreview.make({ threadId: $.props.threadId, url })),
           FailedTerminal: ({ message }) => $.evolve({ error: message }),
           AddedSelectionToChat: ({ lineStart, lineEnd, text }) =>
             $.run(
@@ -415,7 +600,11 @@ export const TerminalDrawer = Html.component({
           RequestedContextMenu: ({ x, y, source, hasSelection }) =>
             $.evolve({ menu: { terminalId, x, y, source, hasSelection } }).run(
               ...nativeMenu(
-                terminalMenuItems(hasSelection, messagesFor($.reads.i18n.locale)),
+                terminalMenuItems(
+                  hasSelection,
+                  !accessOf($.queries.access).operate,
+                  messagesFor($.reads.i18n.locale),
+                ),
                 { x, y, source },
                 (value) =>
                   value === null
@@ -438,18 +627,21 @@ export const TerminalDrawer = Html.component({
       FocusedPane: ($, { terminalId }) =>
         terminalId === $.model.activeId ? $.model : $.evolve({ activeId: terminalId }),
       PressedNewTerminal: ($) => {
-        const id = nextTerminalId($.model.groups.flatMap((group) => group.terminalIds));
+        if (!accessOf($.queries.access).operate) return $;
+        const id = newTerminalId($);
         const groups = [...$.model.groups, single(id)];
         return $.evolve({
           groups,
           activeId: id,
-          sessions: (prev) => ({ ...prev, [id]: connecting(0) }),
+          sessions: (prev) => ({ ...prev, [id]: fresh }),
+          observed: forget($.model.observed, id),
         }).run(persistGroups($.props.threadId, groups, id));
       },
       PressedSplit: ($, { direction }) => {
+        if (!accessOf($.queries.access).operate) return $;
         const group = groupOf($.model.groups, $.model.activeId);
         if (group === null || group.terminalIds.length >= MAX_TERMINALS_PER_GROUP) return $;
-        const id = nextTerminalId($.model.groups.flatMap((entry) => entry.terminalIds));
+        const id = newTerminalId($);
         const groups = $.model.groups.map((entry) =>
           entry === group
             ? { terminalIds: [...entry.terminalIds, id], splitDirection: direction }
@@ -458,7 +650,8 @@ export const TerminalDrawer = Html.component({
         return $.evolve({
           groups,
           activeId: id,
-          sessions: (prev) => ({ ...prev, [id]: connecting(0) }),
+          sessions: (prev) => ({ ...prev, [id]: fresh }),
+          observed: forget($.model.observed, id),
         }).run(persistGroups($.props.threadId, groups, id));
       },
       ChangedRevealTerminal: ($, { terminalId }) => {
@@ -475,9 +668,15 @@ export const TerminalDrawer = Html.component({
           persistGroups($.props.threadId, $.model.groups, terminalId),
         ),
       PressedCloseTerminal: ($, { terminalId }) => {
+        if (!accessOf($.queries.access).operate) return $;
         if (!terminalSettingsOf($.queries).confirmClose) return closeTerminal($, terminalId);
         const m = messagesFor($.reads.i18n.locale);
-        const label = terminalLabel(terminalId, $.model.sessions[terminalId], m);
+        const label = terminalLabel(
+          terminalId,
+          serverTerminalsOf($.queries.terminals).find((t) => t.terminalId === terminalId),
+          $.model.sessions[terminalId],
+          m,
+        );
         return $.evolve({
           confirmingClose: ConfirmDialog.opened(
             {
@@ -493,21 +692,43 @@ export const TerminalDrawer = Html.component({
       ConfirmedCloseTerminal: ($) => {
         const confirming = $.model.confirmingClose;
         if (confirming === null || !confirming.open) return $.model;
-        return closeTerminal($, confirming.subject).evolve({
-          confirmingClose: ConfirmDialog.closed,
-        });
+        // The grant can lapse while the question is open.
+        return accessOf($.queries.access).operate
+          ? closeTerminal($, confirming.subject, { confirmingClose: ConfirmDialog.closed })
+          : $.evolve({ confirmingClose: ConfirmDialog.closed });
       },
       CancelledCloseTerminal: ($) => $.evolve({ confirmingClose: ConfirmDialog.closed }),
-      PressedRestart: ($, { terminalId }) => {
-        const session = $.model.sessions[terminalId] ?? connecting(0);
-        return $.evolve({
-          sessions: (prev) => ({ ...prev, [terminalId]: connecting(session.attempt + 1) }),
-          error: null,
-          activeId: terminalId,
-        });
-      },
-      ResizedDrawer: ($, { height }) => $.evolve({ height }).run(storedHeight.save(height)),
+      ResizedDrawer: ($, { height }) =>
+        $.evolve({ height }).run(storedHeight($.props.threadId).save(height)),
       FailedTerminalCommand: ($, { message }) => $.evolve({ error: message }),
+      ReceivedServerTerminals: ($, { ids, snapshotId }) => {
+        // The right panel's terminals are its own; only the drawer follows the server's list.
+        if ($.props.placement === "panel") return $;
+        const previous = $.model.observed;
+        // A different manager can start empty before old sessions reattach.
+        const previousIds = previous?.snapshotId === snapshotId ? previous.ids : [];
+        const closing = $.model.closing.filter((id) => ids.includes(id));
+        const serverIds = ids.filter((id) => !closing.includes(id));
+        const layout = reconcileLayout(layoutOf($.model), serverIds, previousIds);
+        const patch = { observed: { ids: [...ids].sort(), snapshotId }, closing };
+        return layout.groups === $.model.groups && layout.activeId === $.model.activeId
+          ? $.evolve(patch)
+          : applyLayout($, layout, patch);
+      },
+      OpenedLinkInPreview: ($, { tabId }) =>
+        $.emit(TerminalDrawerEvents.RequestedOpenPreview({ tabId })),
+      FailedOpenLink: ($, { message }) => {
+        const m = messagesFor($.reads.i18n.locale);
+        return $.send(
+          Toast.Owner,
+          Toast.add({
+            id: `terminal-link:${$.props.threadId}`,
+            variant: "error",
+            title: m(msg("Unable to open link")),
+            description: message.length > 0 ? message : m(msg("An error occurred.")),
+          }),
+        );
+      },
     },
     subscriptions: ({ props }) => [
       // Showing the named terminal is idempotent, so a remount that delivers it again is harmless.
@@ -521,15 +742,37 @@ export const TerminalDrawer = Html.component({
       const settings = terminalSettingsOf(h.queries);
       const m = messagesFor(h.reads.i18n.locale);
       const isPanel = props.placement === "panel";
-      const activeId = model.activeId;
-      const activeGroup = groupOf(model.groups, activeId) ?? single(activeId);
+      const visible = props.hidden !== true;
+      const access = accessOf(h.queries.access);
+      const canOperate = access.operate;
+      const serverTerminals = serverTerminalsOf(h.queries.terminals);
+      // apps/web: without the operate grant the drawer shows the server's terminals as they are.
+      const groups = canOperate ? model.groups : serverTerminals.map((t) => single(t.terminalId));
+      const terminalIds = groups.flatMap((group) => group.terminalIds);
+      const activeId = terminalIds.includes(model.activeId)
+        ? model.activeId
+        : (terminalIds[0] ?? "");
+      const activeGroup = groupOf(groups, activeId) ?? single(activeId);
       const theme = props.theme ?? "dark";
-      const terminalCount = model.groups.reduce((sum, group) => sum + group.terminalIds.length, 0);
-      const hasSidebar = terminalCount > 1;
+      const hasSidebar = terminalIds.length > 1;
       const showGroupHeaders =
-        model.groups.length > 1 || model.groups.some((group) => group.terminalIds.length > 1);
+        groups.length > 1 || groups.some((group) => group.terminalIds.length > 1);
       const atSplitLimit = activeGroup.terminalIds.length >= MAX_TERMINALS_PER_GROUP;
-      const labelOf = (id: string) => terminalLabel(id, model.sessions[id], m);
+      const labelOf = (id: string) =>
+        terminalLabel(
+          id,
+          serverTerminals.find((terminal) => terminal.terminalId === id),
+          model.sessions[id],
+          m,
+        );
+      // apps/web's canOpenLinksInApp: preview granted and a server that hosts browser tabs.
+      const linksInApp =
+        access.preview &&
+        Option.getOrNull(AsyncResult.value(h.queries.client))?.browserLinkTarget === "app" &&
+        Option.match(AsyncResult.value(h.queries.config), {
+          onNone: () => false,
+          onSome: (config: ServerConfig) => config.environment.capabilities.serverBrowser === true,
+        });
       const icon = (node: LucideIconNode, className: string) =>
         LucideIcon(h, node, { size: 13 }).attr("class", `pointer-events-none ${className}`);
 
@@ -544,6 +787,9 @@ export const TerminalDrawer = Html.component({
         : shortcuts.splitVertical
           ? m(msg`Split Terminal Vertically (${{ shortcut: shortcuts.splitVertical }})`)
           : m(msg("Split Terminal Vertically"));
+      const newLabel = shortcuts.new
+        ? m(msg`New Terminal (${{ shortcut: shortcuts.new }})`)
+        : m(msg("New Terminal"));
       const actions: ReadonlyArray<{
         readonly key: string;
         readonly label: string;
@@ -554,25 +800,25 @@ export const TerminalDrawer = Html.component({
           key: "split",
           label: splitLabel,
           node: SquareSplitHorizontal,
-          onPress: atSplitLimit
-            ? undefined
-            : TerminalDrawerMessage.PressedSplit({ direction: "horizontal" }),
+          onPress:
+            atSplitLimit || !canOperate
+              ? undefined
+              : TerminalDrawerMessage.PressedSplit({ direction: "horizontal" }),
         },
         {
           key: "split-vertical",
           label: splitVerticalLabel,
           node: SquareSplitVertical,
-          onPress: atSplitLimit
-            ? undefined
-            : TerminalDrawerMessage.PressedSplit({ direction: "vertical" }),
+          onPress:
+            atSplitLimit || !canOperate
+              ? undefined
+              : TerminalDrawerMessage.PressedSplit({ direction: "vertical" }),
         },
         {
           key: "new",
-          label: shortcuts.new
-            ? m(msg`New Terminal (${{ shortcut: shortcuts.new }})`)
-            : m(msg("New Terminal")),
+          label: newLabel,
           node: Plus,
-          onPress: TerminalDrawerMessage.PressedNewTerminal(),
+          onPress: canOperate ? TerminalDrawerMessage.PressedNewTerminal() : undefined,
         },
         {
           key: "close",
@@ -580,7 +826,9 @@ export const TerminalDrawer = Html.component({
             ? m(msg`Close Terminal (${{ shortcut: shortcuts.close }})`)
             : m(msg("Close Terminal")),
           node: Trash2,
-          onPress: TerminalDrawerMessage.PressedCloseTerminal({ terminalId: activeId }),
+          onPress: canOperate
+            ? TerminalDrawerMessage.PressedCloseTerminal({ terminalId: activeId })
+            : undefined,
         },
       ];
       const tips: Tips<TerminalDrawerMessage> = {
@@ -671,7 +919,10 @@ export const TerminalDrawer = Html.component({
               group.terminalIds.map((terminalId) => {
                 const isActive = terminalId === activeId;
                 const label = labelOf(terminalId);
-                const closeLabel = m(msg`Close ${{ terminal: label }}`);
+                const closeLabel =
+                  isActive && shortcuts.close
+                    ? m(msg`Close ${{ terminal: label }} (${{ shortcut: shortcuts.close }})`)
+                    : m(msg`Close ${{ terminal: label }}`);
                 return h.div
                   .key(terminalId)
                   .class(
@@ -681,32 +932,34 @@ export const TerminalDrawer = Html.component({
                       : "text-muted-foreground hover:bg-accent/60 hover:text-foreground",
                   )
                   .children(
-                    WithTooltip(h, tips, {
-                      id: `close:${terminalId}`,
-                      label: closeLabel,
-                      trigger: (tooltip) =>
-                        tooltip
-                          .trigger(h.button)
-                          .attr("type", "button")
-                          .attr("aria-label", closeLabel)
-                          .class(
-                            "group/close relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-muted",
-                          )
-                          .on("click", () =>
-                            TerminalDrawerMessage.PressedCloseTerminal({ terminalId }),
-                          )
-                          .children(
-                            h.span
+                    !canOperate
+                      ? icon(TerminalSquare, "size-3 shrink-0")
+                      : WithTooltip(h, tips, {
+                          id: `close:${terminalId}`,
+                          label: closeLabel,
+                          trigger: (tooltip) =>
+                            tooltip
+                              .trigger(h.button)
+                              .attr("type", "button")
+                              .attr("aria-label", closeLabel)
                               .class(
-                                "relative flex size-3 items-center justify-center group-hover/tab:hidden group-focus-visible/close:hidden",
+                                "group/close relative flex size-4 shrink-0 cursor-pointer items-center justify-center rounded-sm hover:bg-muted",
                               )
-                              .children(icon(TerminalSquare, "size-3 shrink-0")),
-                            icon(
-                              X,
-                              "hidden size-3 group-hover/tab:block group-focus-visible/close:block",
-                            ),
-                          ),
-                    }),
+                              .on("click", () =>
+                                TerminalDrawerMessage.PressedCloseTerminal({ terminalId }),
+                              )
+                              .children(
+                                h.span
+                                  .class(
+                                    "relative flex size-3 items-center justify-center group-hover/tab:hidden group-focus-visible/close:hidden",
+                                  )
+                                  .children(icon(TerminalSquare, "size-3 shrink-0")),
+                                icon(
+                                  X,
+                                  "hidden size-3 group-hover/tab:block group-focus-visible/close:block",
+                                ),
+                              ),
+                        }),
                     h.button
                       .attr("type", "button")
                       .attr("role", "tab")
@@ -744,12 +997,11 @@ export const TerminalDrawer = Html.component({
             .attr("aria-label", m(msg("Terminals")))
             .attr("aria-orientation", "vertical")
             .class("min-h-0 flex-1 overflow-y-auto px-1 py-1")
-            .children(model.groups.map(sidebarGroup)),
+            .children(groups.map(sidebarGroup)),
         );
 
       const vertical = activeGroup.splitDirection === "vertical";
       const pane = (terminalId: string) => {
-        const session = model.sessions[terminalId];
         return (
           h.div
             .key(`pane:${terminalId}`)
@@ -783,7 +1035,7 @@ export const TerminalDrawer = Html.component({
                   case "terminal.previous":
                   case "terminal.next": {
                     const next = adjacentTerminal(
-                      model.groups,
+                      groups,
                       terminalId,
                       command === "terminal.next" ? "next" : "previous",
                     );
@@ -800,9 +1052,8 @@ export const TerminalDrawer = Html.component({
             .children(
               // The surface owns this element's children: canvas, hidden input and scrollbar.
               h.div
-                // Restart keys a new surface, whose mount attaches again.
-                .key(`surface:${terminalId}:${session?.attempt ?? 0}`)
-                .class("relative min-h-0 min-w-0 flex-1 overflow-hidden bg-background")
+                .key(`surface:${terminalId}`)
+                .class("relative min-h-0 min-w-0 flex-1 overflow-hidden bg-(--terminal-background)")
                 .onMount(
                   MountGhosttyTerminal({
                     threadId: props.threadId,
@@ -812,6 +1063,10 @@ export const TerminalDrawer = Html.component({
                     locale: h.reads.i18n.locale,
                     fontFamily: settings.fontFamily,
                     fontSize: settings.fontSize,
+                    visible,
+                    readOnly: !canOperate,
+                    canOpenPaths: access.openPaths,
+                    linksInApp,
                     menuAction:
                       model.menuAction?.terminalId === terminalId
                         ? { action: model.menuAction.action, seq: model.menuAction.seq }
@@ -822,24 +1077,6 @@ export const TerminalDrawer = Html.component({
                     ),
                   ),
                 ),
-              session?.status === "exited" || session?.status === "error"
-                ? h.div
-                    .class(
-                      "absolute right-3 bottom-2 z-10 flex items-center gap-2 rounded-md border border-border bg-popover px-2 py-1 text-[11px] text-muted-foreground shadow",
-                    )
-                    .children(
-                      h.span.children(
-                        session.status === "error"
-                          ? m(msg("Terminal disconnected"))
-                          : m(msg("Process exited")),
-                      ),
-                      Button(h, {
-                        variant: "ghost",
-                        size: "micro",
-                        onPress: TerminalDrawerMessage.PressedRestart({ terminalId }),
-                      }).children(m(msg({ context: "restart a stopped terminal" })`Restart`)),
-                    )
-                : null,
             )
         );
       };
@@ -847,7 +1084,7 @@ export const TerminalDrawer = Html.component({
       const count = activeGroup.terminalIds.length;
       // apps/web's DOM fallback menu on the web; the desktop app shows the OS menu instead.
       const menu = model.menu;
-      const menuItems = menu === null ? [] : terminalMenuItems(menu.hasSelection, m);
+      const menuItems = menu === null ? [] : terminalMenuItems(menu.hasSelection, !canOperate, m);
       const contextMenu =
         menu === null || isElectron
           ? null
@@ -875,64 +1112,101 @@ export const TerminalDrawer = Html.component({
                   ),
                 ),
             });
-      return (
-        h.aside
-          .attr("role", "region")
-          .attr("aria-label", m(msg("Terminal")))
-          .attr("data-terminal-owner", isPanel ? "right-panel" : "drawer")
-          // apps/web's F6 stop; inside the right panel the panel's own area holds it.
-          .attr("data-workspace-area", isPanel ? undefined : "terminal")
-          .attr("data-workspace-order", isPanel ? undefined : "5")
-          .attr("tabindex", isPanel ? undefined : "-1")
-          .class(
-            "relative flex min-w-0 flex-col overflow-hidden bg-background text-foreground",
-            isPanel ? "h-full flex-1" : "z-45 max-h-[80vh] shrink-0 border-t border-border/80",
-          )
-          .style(isPanel ? {} : { height: `${model.height}px` })
-          .children(
-            isPanel
-              ? null
-              : ResizeHandle(h, {
-                  edge: "top",
-                  label: m(msg("Resize terminal")),
-                  value: model.height,
-                  min: MIN_HEIGHT,
-                  max: MAX_HEIGHT,
-                  onResize: (height) => TerminalDrawerMessage.ResizedDrawer({ height }),
-                }),
-            hasSidebar ? null : floatingToolbar,
-            model.error
-              ? h.div
-                  .attr("role", "alert")
-                  .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
-                  .children(model.error)
-              : null,
-            h.div.class("min-h-0 w-full flex-1").children(
+      // apps/web's taller touch target; the sidebar's buttons sit above it.
+      const resizeHandle = isPanel
+        ? null
+        : ResizeHandle(h, {
+            edge: "top",
+            label: m(msg("Resize terminal")),
+            value: model.height,
+            min: MIN_HEIGHT,
+            max: MAX_HEIGHT,
+            maxFraction: MAX_HEIGHT_FRACTION,
+            onResize: (height) => TerminalDrawerMessage.ResizedDrawer({ height }),
+          }).class("any-pointer-coarse:h-4");
+      const drawer = h.aside
+        .attr("role", "region")
+        .attr("aria-label", m(msg("Terminal")))
+        .attr("data-thread-terminal-drawer", "")
+        .attr("data-terminal-owner", isPanel ? "right-panel" : "drawer")
+        // apps/web's F6 stop; inside the right panel the panel's own area holds it.
+        .attr("data-workspace-area", isPanel || !visible ? undefined : "terminal")
+        .attr("data-workspace-order", isPanel || !visible ? undefined : "5")
+        .attr("tabindex", isPanel || !visible ? undefined : "-1")
+        .class(
+          "relative flex min-w-0 flex-col overflow-hidden bg-background text-foreground",
+          isPanel ? "h-full flex-1" : "z-45 max-h-[75vh] shrink-0 border-t border-border/80",
+        )
+        .style(isPanel ? {} : { height: `${model.height}px` });
+      // apps/web's empty drawer: a read-only client with no server terminals to show.
+      const view =
+        terminalIds.length === 0
+          ? drawer.children(
+              resizeHandle,
               h.div
-                .class("flex h-full min-h-0 bg-background", hasSidebar ? "gap-1.5" : "")
+                .class(
+                  "flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-4 py-6 text-center text-sm text-muted-foreground",
+                )
                 .children(
-                  h.div.class("min-w-0 flex-1").children(
-                    h.div
-                      .class("grid h-full w-full min-w-0 gap-0 overflow-hidden")
-                      .style(
-                        vertical
-                          ? { gridTemplateRows: `repeat(${count}, minmax(0, 1fr))` }
-                          : { gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` },
-                      )
-                      .children(activeGroup.terminalIds.map(pane)),
-                  ),
-                  hasSidebar ? sidebar : null,
+                  h.p.children(m(msg("No terminal sessions for this thread yet."))),
+                  Button(h, {
+                    size: "xs",
+                    variant: "outline",
+                    disabled: !canOperate,
+                    onPress: TerminalDrawerMessage.PressedNewTerminal(),
+                  }).children(newLabel),
                 ),
-            ),
-            contextMenu,
-            ConfirmDialog.Root(h, {
-              m,
-              state: model.confirmingClose,
-              onConfirm: TerminalDrawerMessage.ConfirmedCloseTerminal(),
-              onCancel: TerminalDrawerMessage.CancelledCloseTerminal(),
-            }),
-          )
-      );
+            )
+          : drawer.children(
+              resizeHandle,
+              hasSidebar ? null : floatingToolbar,
+              model.error
+                ? h.div
+                    .attr("role", "alert")
+                    .class("bg-error-surface px-3 py-1.5 text-[11px] text-error")
+                    .children(model.error)
+                : null,
+              h.div.class("min-h-0 w-full flex-1").children(
+                h.div
+                  .class(
+                    "flex h-full min-h-0 bg-(--terminal-background)",
+                    hasSidebar ? "gap-1.5" : "",
+                  )
+                  .children(
+                    h.div.class("min-w-0 flex-1").children(
+                      h.div
+                        .class("grid h-full w-full min-w-0 gap-0 overflow-hidden")
+                        .style(
+                          vertical
+                            ? { gridTemplateRows: `repeat(${count}, minmax(0, 1fr))` }
+                            : { gridTemplateColumns: `repeat(${count}, minmax(0, 1fr))` },
+                        )
+                        .children(activeGroup.terminalIds.map(pane)),
+                    ),
+                    hasSidebar ? sidebar : null,
+                  ),
+              ),
+              contextMenu,
+              ConfirmDialog.Root(h, {
+                m,
+                state: model.confirmingClose,
+                onConfirm: TerminalDrawerMessage.ConfirmedCloseTerminal(),
+                onCancel: TerminalDrawerMessage.CancelledCloseTerminal(),
+              }),
+            );
+      if (isPanel) return view;
+      // apps/web's PersistentThreadTerminalDrawer: a closed drawer collapses rather than unmounts,
+      // and the row height animates only while panel animations are on.
+      return h.div
+        .attr("aria-hidden", visible ? undefined : "true")
+        .attr("inert", visible ? undefined : "")
+        .class(
+          "grid shrink-0 overflow-clip",
+          visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]",
+          "[[data-panel-animations=true]_&]:transition-[grid-template-rows] [[data-panel-animations=true]_&]:duration-(--panel-animation-duration) [[data-panel-animations=true]_&]:ease-out",
+          visible ? "[[data-panel-animations=true]_&]:starting:grid-rows-[0fr]!" : "",
+        )
+        .children(h.div.class("min-h-0 overflow-clip").children(view));
     },
   })
   .pipe(
@@ -941,5 +1215,9 @@ export const TerminalDrawer = Html.component({
       ShowNativeMenu.layer,
       LiveClientSettings.layer,
       LiveDevicePreferences.layer,
+      // Built under the thread's environment, whose client and grants they read.
+      LiveTerminalSessions.layer,
+      GetTerminalAccess.layer,
+      OpenLinkInPreview.layer,
     ]),
   );
