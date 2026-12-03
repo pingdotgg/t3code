@@ -69,39 +69,39 @@ const annotation: PreviewAnnotationPayload = {
   createdAt: "2026-11-30T00:00:00.000Z",
 };
 
-const pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefined> = [];
-
-// The desktop bridge's preview calls, for a tab this window draws in a webview.
-const fakeHost = Layer.succeed(
-  DesktopPreviewHost.DesktopPreviewHost,
-  DesktopPreviewHost.DesktopPreviewHost.of({
-    hostsEnvironment: () => Effect.succeed(true),
-    hosting: () => Effect.succeed(true),
-    ensure: () => Effect.void,
-    present: () => Effect.void,
-    run: () => Effect.void,
-    openDevTools: () => Effect.void,
-    pickElement: (_threadId, _tabId, _sendEnabled, voice) =>
-      Effect.sync(() => {
-        pickVoices.push(voice);
-        return { annotation, submission: "attach" } as const;
-      }),
-    captureScreenshot: (_threadId, tabId) =>
-      Effect.succeed({
-        id: "shot-1",
-        tabId,
-        path: "/captures/shot-1.png",
-        mimeType: "image/png",
-        sizeBytes: 3,
-        createdAt: "2026-11-30T00:00:00.000Z",
-      }),
-    revealArtifact: () => Effect.void,
-    readArtifact: () => Effect.succeed(new Uint8Array([1, 2, 3])),
-    startRecording: () => Effect.void,
-    stopRecording: () => Effect.succeed(null),
-    recording: () => Stream.make(false),
-  }),
-);
+// The desktop bridge's preview calls, for a tab this window draws in a webview. `pickVoices`
+// keeps the dictation each element pick was handed.
+const fakeHost = (pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefined> = []) =>
+  Layer.succeed(
+    DesktopPreviewHost.DesktopPreviewHost,
+    DesktopPreviewHost.DesktopPreviewHost.of({
+      hostsEnvironment: () => Effect.succeed(true),
+      hosting: () => Effect.succeed(true),
+      ensure: () => Effect.void,
+      present: () => Effect.void,
+      run: () => Effect.void,
+      openDevTools: () => Effect.void,
+      pickElement: (_threadId, _tabId, _sendEnabled, voice) =>
+        Effect.sync(() => {
+          pickVoices.push(voice);
+          return { annotation, submission: "attach" } as const;
+        }),
+      captureScreenshot: (_threadId, tabId) =>
+        Effect.succeed({
+          id: "shot-1",
+          tabId,
+          path: "/captures/shot-1.png",
+          mimeType: "image/png",
+          sizeBytes: 3,
+          createdAt: "2026-11-30T00:00:00.000Z",
+        }),
+      revealArtifact: () => Effect.void,
+      readArtifact: () => Effect.succeed(new Uint8Array([1, 2, 3])),
+      startRecording: () => Effect.void,
+      stopRecording: () => Effect.succeed(null),
+      recording: () => Stream.make(false),
+    }),
+  );
 
 const HostedPreview = Html.component({
   name: "HostedPreview",
@@ -133,8 +133,9 @@ const HostedComposer = Html.component({
     }),
 });
 
-it.effect("annotating and capturing a desktop preview hand both to that thread's composer", () =>
-  Effect.gen(function* () {
+it.effect("annotating and capturing a desktop preview hand both to that thread's composer", () => {
+  const pickVoices: Array<DesktopPreviewHost.AnnotationVoice | undefined> = [];
+  return Effect.gen(function* () {
     const inbox = yield* PreviewComposerInbox;
     const deliveries: Array<PreviewDelivery> = [];
     // Stands in for the thread's composer.
@@ -176,8 +177,8 @@ it.effect("annotating and capturing a desktop preview hand both to that thread's
     assert.strictEqual(deliveries.length, 2);
     assert.strictEqual(deliveries[1]?.files[0]?.name, "shot-1.png");
     assert.strictEqual(deliveries[1]?.files[0]?.type, "image/png");
-  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, fakeHost))),
-);
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, fakeHost(pickVoices))));
+});
 
 it.effect("a preview annotation's Send cites it in the draft and sends its record", () => {
   const sent: Array<SendPromptInput> = [];
@@ -235,5 +236,5 @@ it.effect("Mod+F opens find in a desktop-drawn preview, and Escape closes it", (
     yield* play.expect(HtmlLocator.role("search", { name: "Find in page" })).toExist();
     yield* play.keydown(find, "Escape");
     yield* play.expect(HtmlLocator.role("search", { name: "Find in page" })).toBeAbsent();
-  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, fakeHost))),
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, fakeHost()))),
 );
