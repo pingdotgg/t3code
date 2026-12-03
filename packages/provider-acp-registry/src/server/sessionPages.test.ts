@@ -139,6 +139,9 @@ it.effect("asks to list again when the rest of a large page expired or names ano
     yield* TestClock.adjust("11 minutes");
     const expired = yield* pages.list({ cwd, cursor }, agent.fetch).pipe(Effect.flip);
     assert.strictEqual(expired.message, "The ACP session list expired. List sessions again.");
+    const evicted = yield* makeAcpRegistrySessionPages;
+    const forgotten = yield* evicted.list({ cwd, cursor }, agent.fetch).pipe(Effect.flip);
+    assert.strictEqual(forgotten.message, "The ACP session list expired. List sessions again.");
     assert.deepStrictEqual(agent.requested, [undefined]);
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );

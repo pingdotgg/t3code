@@ -7,6 +7,7 @@ import * as Ref from "effect/Ref";
 const MAX_LISTED_SESSIONS = 256;
 const MAX_CONTINUATIONS = 16;
 const CONTINUATION_TTL_MS = 10 * 60_000;
+const CONTINUATION_PREFIX = "t3-sessions-";
 
 interface Continuation {
   readonly cwd: string;
@@ -28,9 +29,13 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
     fetch: (cursor: string | undefined) => Effect.Effect<AcpRegistryListSessionsResult, E, R>,
   ) {
     const now = yield* Clock.currentTimeMillis;
+    const isContinuation = input.cursor?.startsWith(CONTINUATION_PREFIX) === true;
     const stored =
       input.cursor === undefined ? undefined : (yield* Ref.get(continuations)).get(input.cursor);
-    if (stored !== undefined && (stored.cwd !== input.cwd || stored.expiresAt <= now)) {
+    if (
+      isContinuation &&
+      (stored === undefined || stored.cwd !== input.cwd || stored.expiresAt <= now)
+    ) {
       return yield* new AcpRegistryOperationError({
         reason: "probe_failed",
         message: "The ACP session list expired. List sessions again.",
@@ -39,7 +44,7 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
     const listed = stored?.listed ?? (yield* fetch(input.cursor));
     if (listed.sessions.length <= MAX_LISTED_SESSIONS) return listed;
 
-    const token = `t3-sessions-${yield* random.uuidV4()}`;
+    const token = `${CONTINUATION_PREFIX}${yield* random.uuidV4()}`;
     const continuation: Continuation = {
       cwd: input.cwd,
       listed: { ...listed, sessions: listed.sessions.slice(MAX_LISTED_SESSIONS) },
