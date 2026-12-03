@@ -679,8 +679,9 @@ export function cardAnswerDisplayText(text: string) {
 }
 
 // The card shows its own grade, so the tutor's reply gives only the why (APP-173).
+// One lazy scan, no repeated group: a typed "Blanks answer: …" must not backtrack.
 const CARD_GRADE =
-  /^(?:(?:Quiz|Number) answer: ".*?", (?:right|wrong)\.|Blanks answer: \d+\. ".*?", (?:right|wrong)(?:; \d+\. ".*?", (?:right|wrong))*\.)/su;
+  /^(?:(?:Quiz|Number) answer: ".*?", (?:right|wrong)\.|Blanks answer: \d+\. [^\n]*?, (?:right|wrong)\.)/su;
 
 export function withCardGradeNote(text: string) {
   return text.replace(
