@@ -4938,9 +4938,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     };
   });
 
-  // Holding index.lock keeps git switch, merge and reset from starting, so HEAD keeps naming the
-  // branch checked under it. Git run with GIT_INDEX_FILE set to the lock edits it in place, and
-  // closing the scope installs it as the index.
+  // Holding index.lock keeps git switch, merge and reset from starting. A switch that already
+  // committed its index can still write HEAD afterwards. Git run with GIT_INDEX_FILE set to the
+  // lock edits it in place, and closing the scope installs it as the index.
   const lockIndex = Effect.fn("lockIndex")(function* (cwd: string, operation: string) {
     const lockFailed = (cause: unknown) =>
       new GitCommandError({
@@ -5174,8 +5174,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       if (result.exitCode !== 0) return yield* pullFailed(args, result);
     }
-    // `git merge` fast-forwards whatever is checked out when it starts, so the lock keeps a
-    // concurrent switch from swapping in another branch after the check below.
+    // `git merge` fast-forwards whatever is checked out when it starts. The lock keeps a new
+    // switch from starting after the check below; one already past its index write is not covered.
     const { lockPath, unlock } = yield* lockIndex(cwd, "GitVcsDriver.pullCurrentBranch.lockIndex");
     const headRef = yield* runGitStdout(
       "GitVcsDriver.pullCurrentBranch.headRef",
