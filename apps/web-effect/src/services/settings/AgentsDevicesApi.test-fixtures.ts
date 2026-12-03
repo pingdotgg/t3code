@@ -32,14 +32,27 @@ export const makeMemory = Effect.gen(function* () {
               cause: new Error("ssh: connect to host timed out"),
             }),
           )
-        : Effect.succeed({ hubInstalled: true, detail: null }),
+        : Effect.succeed({
+            kind: host.target.includes("localhost") ? "local" : "ssh",
+            platforms: [
+              { platform: "ios", available: true },
+              { platform: "android", available: false, reason: "No Android SDK" },
+            ],
+            hubInstalled: true,
+            detail: null,
+          }),
     checkEasAccount: () =>
       Effect.succeed({
         signedInAs: "expo-dev",
         credentialSource: "settings",
         apps: [{ id: "app-1", fullName: "@expo-dev/demo" }],
       }),
-    checkSimlockIdentity: () => Effect.succeed({ signedInAs: "agent", tokenSource: "entered" }),
+    checkSimlockIdentity: (input) =>
+      Effect.succeed({
+        gatewayUrl: input.gatewayUrl ?? "https://gateway.example.ts.net:4700",
+        signedInAs: "agent",
+        tokenSource: input.agentToken === undefined ? "env" : "entered",
+      }),
     retryDeviceHost: () => Effect.void,
     copyText: (text) => Ref.update(copiedRef, (copied) => [...copied, text]),
   };

@@ -2,6 +2,7 @@ import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
@@ -73,7 +74,7 @@ it.effect("devices: the SSH editor saves only a complete host and reports its ch
     yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
     yield* play.click(HtmlLocator.role("menuitem", { name: "Machine over SSH" }));
     yield* play
-      .expect(Locator.text("Connect from Build Mac. Hosts on the same machine are skipped."))
+      .expect(Locator.text("Connect from Local. Hosts on the same machine are skipped."))
       .toExist();
     yield* play.expect(saveHost).toHaveAttribute("disabled");
     yield* play.expect(Locator.text("Check access before saving")).toExist();
@@ -87,6 +88,8 @@ it.effect("devices: the SSH editor saves only a complete host and reports its ch
     yield* play.expect(Locator.text("Check access before saving")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Test connection" }));
     yield* play.expect(Locator.text("Connection checks passed")).toExist();
+    yield* play.expect(Locator.text("iOS available")).toExist();
+    yield* play.expect(Locator.text("Android unavailable")).toExist();
 
     yield* play.expect(saveHost).toHaveAttribute("disabled");
     yield* play.type(HtmlLocator.label("Name"), "Mac mini");
@@ -94,6 +97,48 @@ it.effect("devices: the SSH editor saves only a complete host and reports its ch
     const saved = yield* api.deviceHosts;
     assert.strictEqual(saved.ssh[0]?.target, "me@mac-mini");
   }).pipe(Effect.provide(testLayer())),
+);
+
+const environment = (id: string, label: string, phase: string) => ({
+  environmentId: EnvironmentId.make(id),
+  label,
+  primary: false,
+  phase,
+  error: null,
+  address: null,
+});
+
+it.effect("devices: an SSH host is tested from every selected environment", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("devices");
+    yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Machine over SSH" }));
+    yield* play
+      .expect(
+        Locator.text(
+          "Connect from 2 selected environments. Hosts on the same machine are skipped.",
+        ),
+      )
+      .toExist();
+    yield* play.type(HtmlLocator.label("SSH target"), "me@localhost");
+    yield* play.click(HtmlLocator.role("button", { name: "Test connection" }));
+    // The offline environment fails at once; the open per-machine list names why.
+    yield* play.expect(Locator.text("1 of 2 failed")).toExist();
+    yield* play.expect(Locator.text("Already available locally")).toExist();
+    yield* play.expect(Locator.text("Environment disconnected")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          environments: [
+            LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+            environment("env-laptop", "Laptop", "offline"),
+          ],
+        },
+        SettingsAgentsApiFixtures.makeMemory(),
+      ),
+    ),
+  ),
 );
 
 it.effect("devices: the Expo editor checks the account as it opens", () =>
@@ -107,6 +152,21 @@ it.effect("devices: the Expo editor checks the account as it opens", () =>
     yield* play.expect(Locator.text("No token saved.")).toHaveCount(0);
     yield* play.type(HtmlLocator.label("Expo access token"), "fake-token-123");
     yield* play.expect(Locator.text("Check the Expo account before choosing a project.")).toExist();
+  }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("devices: a new Simlock host starts at the machine's gateway and checks its token", () =>
+  Effect.gen(function* () {
+    const play = yield* mount("devices");
+    yield* play.click(HtmlLocator.role("button", { name: "Add source" }));
+    yield* play.click(HtmlLocator.role("menuitem", { name: "Simlock pool (alpha)" }));
+    yield* play
+      .expect(HtmlLocator.label("Gateway URL"))
+      .toHaveValue("https://gateway.example.ts.net:4700");
+    yield* play.expect(Locator.text("Using this machine's agent-device token (agent).")).toExist();
+    yield* play.type(HtmlLocator.label("Agent token"), "fake-token-123");
+    yield* play.expect(Locator.text("Accepted as agent.")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Clear agent token" })).toExist();
   }).pipe(Effect.provide(testLayer())),
 );
 

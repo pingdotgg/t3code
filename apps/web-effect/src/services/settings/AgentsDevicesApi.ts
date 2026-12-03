@@ -1,4 +1,11 @@
-import { WS_METHODS, type SshDeviceHostConfig } from "@t3tools/contracts";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  DevicePlatformAvailability,
+  WS_METHODS,
+  type SecretReference,
+  type SshDeviceHostConfig,
+} from "@t3tools/contracts";
+import { mFallback } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -60,9 +67,25 @@ type AgentsDevicesError =
   | AgentsConnectionError
   | AgentsSettingsUnavailableError;
 
-/** What the device host editors show for a failed request: `label: detail`, as before. */
+/**
+ * What the device host editors show for a failed request: `label: detail`, except a connection
+ * test, which shows the server's own message ("<target> is unavailable: …") as apps/web does.
+ */
 export const agentsDevicesRequestErrorText = (error: AgentsDevicesRequestError) =>
+  (error.operation === "testSshDeviceHost" ? thrownErrorMessage(error.cause, mFallback) : null) ??
   agentsErrorText(DEVICES_REQUEST_LABELS[error.operation])(error.cause);
+
+const secretValue = (value: Redacted.Redacted<string> | SecretReference) =>
+  Redacted.isRedacted(value) ? Redacted.value(value) : value;
+
+/** What a connection test found: the same machine, or a reachable host and its platforms. */
+export const AgentsSshHostCheck = Schema.Struct({
+  kind: Schema.Literals(["local", "ssh"]),
+  platforms: Schema.Array(DevicePlatformAvailability),
+  hubInstalled: Schema.Boolean,
+  detail: Schema.NullOr(Schema.String),
+});
+export type AgentsSshHostCheck = typeof AgentsSshHostCheck.Type;
 
 /** The device host editors' half of SettingsAgentsApi. */
 export interface AgentsDevicesApi {
@@ -76,18 +99,17 @@ export interface AgentsDevicesApi {
   /** Resolves with what the host reported; fails with why it could not be reached. */
   readonly testSshDeviceHost: (
     host: SshDeviceHostConfig,
-  ) => Effect.Effect<
-    { readonly hubInstalled: boolean; readonly detail: string | null },
-    AgentsDevicesRequestError | AgentsConnectionError
-  >;
+  ) => Effect.Effect<AgentsSshHostCheck, AgentsDevicesRequestError | AgentsConnectionError>;
   readonly checkEasAccount: (input: {
     readonly hostId?: string;
-    readonly accessToken?: Redacted.Redacted<string>;
+    /** A token typed in the editor, or a secret provider reference picked there. */
+    readonly accessToken?: Redacted.Redacted<string> | SecretReference;
   }) => Effect.Effect<AgentsEasAccount, AgentsDevicesRequestError | AgentsConnectionError>;
   readonly checkSimlockIdentity: (input: {
-    readonly gatewayUrl: string;
+    /** Without one, the gateway this machine's agent-device points at. */
+    readonly gatewayUrl?: string;
     readonly hostId?: string;
-    readonly agentToken?: Redacted.Redacted<string>;
+    readonly agentToken?: Redacted.Redacted<string> | SecretReference;
   }) => Effect.Effect<AgentsSimlockIdentity, AgentsDevicesRequestError | AgentsConnectionError>;
   readonly retryDeviceHost: (
     hostId: string,
@@ -144,14 +166,19 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      return { hubInstalled: summary.hubInstalled, detail: summary.toolInspectionError ?? null };
+      return {
+        kind: summary.kind === "local" ? "local" : "ssh",
+        platforms: summary.platforms,
+        hubInstalled: summary.hubInstalled,
+        detail: summary.toolInspectionError ?? null,
+      } satisfies AgentsSshHostCheck;
     }),
     checkEasAccount: Effect.fn("SettingsAgentsApi.checkEasAccount")(function* (input) {
       const client = yield* getClient;
       const { accessToken, ...rest } = input;
       return yield* client[WS_METHODS.deviceEasAccount]({
         ...rest,
-        ...(accessToken === undefined ? {} : { accessToken: Redacted.value(accessToken) }),
+        ...(accessToken === undefined ? {} : { accessToken: secretValue(accessToken) }),
       }).pipe(
         Effect.mapError(
           (cause) =>
@@ -168,7 +195,7 @@ export const make = Effect.gen(function* () {
       const { agentToken, ...rest } = input;
       return yield* client[WS_METHODS.deviceSimlockIdentity]({
         ...rest,
-        ...(agentToken === undefined ? {} : { agentToken: Redacted.value(agentToken) }),
+        ...(agentToken === undefined ? {} : { agentToken: secretValue(agentToken) }),
       }).pipe(
         Effect.mapError(
           (cause) =>

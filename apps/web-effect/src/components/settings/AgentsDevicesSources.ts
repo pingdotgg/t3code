@@ -5,8 +5,10 @@ import {
   SimlockDeviceHostConfig,
   SshDeviceHostConfig,
   isSecretReference,
+  SecretReference,
   type SettingsSecretValue,
   EnvironmentId,
+  DevicePlatformAvailability,
 } from "@t3tools/contracts";
 import { msg, plural, part as gtPart } from "gt-i18n";
 import { asText } from "../../i18n/messages.ts";
@@ -26,10 +28,18 @@ import {
   AgentsSimlockIdentity,
   type AgentsDeviceHosts,
 } from "../../domain/settings/AgentsDevicesModel.ts";
-import type { AgentsDeviceState } from "../../domain/settings/AgentsModel.ts";
+import type { AgentsDeviceState, AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import { GetAgentsDevices } from "../../queries/settings/GetAgentsDevices.ts";
+import { GetAgentsEnvironment } from "../../queries/settings/GetAgentsEnvironment.ts";
+import { SecretSourceInput } from "./SecretSourceInput.ts";
 import { AgentsBanner } from "./AgentsSettingsUi.ts";
-import { Check as CheckMark, ChevronDown, EllipsisVertical, Plus, X } from "lucide";
+import { Check as CheckMark, ChevronDown, EllipsisVertical, Minus, Monitor, Plus, X } from "lucide";
+import { environmentRouter } from "../../queries/environment.ts";
+import {
+  LiveDeviceCheckTargets,
+  type DeviceCheckTarget,
+} from "../../queries/settings/LiveDeviceCheckTargets.ts";
+import { AgentsSshHostCheck } from "../../services/settings/AgentsDevicesApi.ts";
 
 import {
   Button,
@@ -40,6 +50,8 @@ import {
   Menu,
   Settings,
   Spinner,
+  Toast,
+  Tooltip,
 } from "../../ui/index.ts";
 import { SettingsSelect } from "./DataSelect.ts";
 import { agentsResult } from "./agentsResult.ts";
@@ -61,6 +73,10 @@ const Draft = Schema.Struct({
   appId: Schema.String,
   /** `Redacted`, so the Router never writes this section's state into history. */
   token: Schema.Redacted(Schema.String),
+  /** A secret provider reference picked in place of a typed token (apps/web's SecretSourceInput). */
+  tokenSecret: Schema.NullOr(SecretReference),
+  /** False while the token field holds a reference that can't be saved yet. */
+  tokenValid: Schema.Boolean,
   clearToken: Schema.Boolean,
   gatewayUrl: Schema.String,
   maxConcurrentSessions: Schema.String,
@@ -68,6 +84,8 @@ const Draft = Schema.Struct({
   idleMinutes: Schema.String,
   maxLeases: Schema.String,
   maxLeaseMinutes: Schema.String,
+  /** The gateway URL was typed, so the one this machine already uses no longer fills it. */
+  gatewayEdited: Schema.Boolean,
 });
 type Draft = typeof Draft.Type;
 
@@ -94,6 +112,16 @@ const Check = Schema.Struct({
   detail: Schema.NullOr(Schema.String),
 });
 type Check = typeof Check.Type;
+
+/** apps/web's DeviceHostCheck for one environment. */
+const SshTargetCheck = Schema.Struct({
+  status: Schema.Literals(["pending", "local", "connected", "failed"]),
+  platforms: Schema.Array(DevicePlatformAvailability),
+  error: Schema.NullOr(Schema.String),
+});
+type SshTargetCheck = typeof SshTargetCheck.Type;
+
+const checkKey = (scope: string, environmentId: string) => `${scope}\u0000${environmentId}`;
 
 class SaveDeviceHosts extends Command.Service<SaveDeviceHosts>()(
   "settings/AgentsDevicesSources/SaveDeviceHosts",
@@ -130,26 +158,25 @@ class RetryDeviceHost extends Command.Service<RetryDeviceHost>()(
   );
 }
 
-const SshHostCheck = Schema.Struct({
-  hubInstalled: Schema.Boolean,
-  detail: Schema.NullOr(Schema.String),
-});
-
+/** Tests an SSH host from one environment, as apps/web tests it from each selected one. */
 class TestSshDeviceHost extends Command.Service<TestSshDeviceHost>()(
   "settings/AgentsDevicesSources/TestSshDeviceHost",
   {
-    args: { host: SshDeviceHostConfig },
-    success: SshHostCheck,
+    args: { host: SshDeviceHostConfig, environmentId: EnvironmentId },
+    success: AgentsSshHostCheck,
     error: SettingsAgentsApi.SettingsAgentsError,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const api = yield* SettingsAgentsApi.SettingsAgentsApi;
-      return ({ host }) =>
-        api
-          .testSshDeviceHost(host)
-          .pipe(Effect.map(({ hubInstalled, detail }) => ({ hubInstalled, detail })));
+      const route = yield* environmentRouter<SettingsAgentsApi.SettingsAgentsApi>();
+      return ({ host, environmentId }) =>
+        route.effect(
+          environmentId,
+          Effect.flatMap(Effect.service(SettingsAgentsApi.SettingsAgentsApi), (api) =>
+            api.testSshDeviceHost(host),
+          ),
+        );
     }),
   );
 }
@@ -159,7 +186,7 @@ class CheckEasAccount extends Command.Service<CheckEasAccount>()(
   {
     args: {
       hostId: Schema.NullOr(Schema.String),
-      accessToken: Schema.NullOr(Schema.Redacted(Schema.String)),
+      accessToken: Schema.NullOr(Schema.Union([Schema.Redacted(Schema.String), SecretReference])),
     },
     success: AgentsEasAccount,
     error: SettingsAgentsApi.SettingsAgentsError,
@@ -181,9 +208,10 @@ class CheckSimlockIdentity extends Command.Service<CheckSimlockIdentity>()(
   "settings/AgentsDevicesSources/CheckSimlockIdentity",
   {
     args: {
-      gatewayUrl: Schema.String,
+      /** Null asks about the gateway this machine's agent-device already uses. */
+      gatewayUrl: Schema.NullOr(Schema.String),
       hostId: Schema.NullOr(Schema.String),
-      agentToken: Schema.NullOr(Schema.Redacted(Schema.String)),
+      agentToken: Schema.NullOr(Schema.Union([Schema.Redacted(Schema.String), SecretReference])),
     },
     success: AgentsSimlockIdentity,
     error: SettingsAgentsApi.SettingsAgentsError,
@@ -194,7 +222,7 @@ class CheckSimlockIdentity extends Command.Service<CheckSimlockIdentity>()(
       const api = yield* SettingsAgentsApi.SettingsAgentsApi;
       return ({ gatewayUrl, hostId, agentToken }) =>
         api.checkSimlockIdentity({
-          gatewayUrl,
+          ...(gatewayUrl === null ? {} : { gatewayUrl }),
           ...(hostId === null ? {} : { hostId }),
           ...(agentToken === null ? {} : { agentToken }),
         });
@@ -207,6 +235,8 @@ const DeviceSourcesMessage = UiSchema.TaggedEnum({
   PressedEditHost: { kind: HostKind, id: Schema.String },
   ChangedDraftField: { field: DraftField, value: Schema.String },
   ChangedDraftToken: { value: Schema.Redacted(Schema.String) },
+  ChangedDraftSecret: { secret: Schema.NullOr(SecretReference) },
+  ChangedTokenValidity: { valid: Schema.Boolean },
   PressedClearToken: {},
   PressedCancelDraft: {},
   PressedSaveDraft: {},
@@ -216,19 +246,16 @@ const DeviceSourcesMessage = UiSchema.TaggedEnum({
   PressedConfirmRemove: {},
   PressedTestDraft: {},
   PressedTestHost: { id: Schema.String },
-  CompletedTest: {
-    key: Schema.String,
-    ok: Schema.Boolean,
-    hubInstalled: Schema.Boolean,
-    detail: Schema.NullOr(Schema.String),
-  },
+  CompletedSshCheck: { scope: Schema.String, environmentId: EnvironmentId, check: SshTargetCheck },
+  ToggledSshChecks: { key: Schema.String, open: Schema.Boolean },
   PressedCheckEasAccount: {},
   CompletedCheckEasAccount: {
     account: Schema.NullOr(AgentsEasAccount),
     error: Schema.NullOr(Schema.String),
   },
-  PressedCheckSimlockToken: {},
+  DetectedSimlockGateway: { gatewayUrl: Schema.NullOr(Schema.String) },
   CompletedCheckSimlockToken: {
+    key: Schema.String,
     ok: Schema.Boolean,
     message: Schema.String,
     detail: Schema.NullOr(Schema.String),
@@ -241,17 +268,27 @@ const DeviceSourcesMessage = UiSchema.TaggedEnum({
   DismissedError: {},
 });
 
-/** Reports a host test as the row's check: passed with what it found, or why it failed. */
-const testResult = (key: string) =>
+/** One environment's answer to a connection test, as `scope` (the editor's or a row's) keeps it. */
+const sshCheckResult = (scope: string, environmentId: EnvironmentId) =>
   Command.match({
-    onSuccess: ({ hubInstalled, detail }: typeof SshHostCheck.Type) =>
-      DeviceSourcesMessage.CompletedTest({ key, ok: true, hubInstalled, detail }),
+    onSuccess: (found: AgentsSshHostCheck) =>
+      DeviceSourcesMessage.CompletedSshCheck({
+        scope,
+        environmentId,
+        check:
+          found.kind === "local"
+            ? { status: "local", platforms: [], error: null }
+            : { status: "connected", platforms: found.platforms, error: null },
+      }),
     onFailure: (error: SettingsAgentsApi.SettingsAgentsError) =>
-      DeviceSourcesMessage.CompletedTest({
-        key,
-        ok: false,
-        hubInstalled: false,
-        detail: SettingsAgentsApi.settingsAgentsErrorText(error),
+      DeviceSourcesMessage.CompletedSshCheck({
+        scope,
+        environmentId,
+        check: {
+          status: "failed",
+          platforms: [],
+          error: SettingsAgentsApi.settingsAgentsErrorText(error),
+        },
       }),
   });
 type Msg = typeof DeviceSourcesMessage.Type;
@@ -263,6 +300,12 @@ const DeviceSourcesModel = Schema.Struct({
   draft: Schema.NullOr(Draft),
   removing: Schema.NullOr(Schema.Struct({ kind: HostKind, id: Schema.String })),
   checks: Schema.Record(Schema.String, Check),
+  /** Connection tests by `scope\u0000environmentId`: the editor's draft, or `row:<host id>`. */
+  sshChecks: Schema.Record(Schema.String, SshTargetCheck),
+  /** The editor's per-machine results, opened or closed for the connection they describe. */
+  sshChecksOpen: Schema.NullOr(Schema.Struct({ key: Schema.String, open: Schema.Boolean })),
+  /** What the Simlock token check in flight or shown was asked; null while the draft can't ask. */
+  simlockCheckKey: Schema.NullOr(Schema.String),
   easApps: Schema.NullOr(AgentsEasAccount),
   busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
@@ -285,6 +328,8 @@ const EMPTY_DRAFT: Omit<Draft, "kind"> = {
   port: "",
   appId: "",
   token: emptyToken,
+  tokenSecret: null,
+  tokenValid: true,
   clearToken: false,
   gatewayUrl: "",
   maxConcurrentSessions: "2",
@@ -292,6 +337,7 @@ const EMPTY_DRAFT: Omit<Draft, "kind"> = {
   idleMinutes: "10",
   maxLeases: "2",
   maxLeaseMinutes: "60",
+  gatewayEdited: false,
 };
 
 const decodeSsh = Schema.decodeUnknownOption(SshDeviceHostConfig);
@@ -318,13 +364,23 @@ function newHostId(kind: HostKind, label: string, existing: ReadonlySet<string>)
 
 const int = (value: string) => (/^\d+$/.test(value.trim()) ? Number(value.trim()) : Number.NaN);
 
-/** The token to save: a new literal, a cleared one, or the value the host already holds. */
+/** What the token field holds: a typed token, a picked secret reference, or nothing. */
+function draftCredential(draft: Draft): Redacted.Redacted<string> | SecretReference | null {
+  return typedToken(draft) ?? draft.tokenSecret;
+}
+
+/** The token to save: a new literal or reference, a cleared one, or the value already held. */
 function nextToken(draft: Draft, existing: SettingsSecretValue | undefined): SettingsSecretValue {
   const typed = typedToken(draft);
   if (typed !== null) return Redacted.value(typed);
+  if (draft.tokenSecret !== null) return draft.tokenSecret;
   if (draft.clearToken) return "";
   return existing ?? "";
 }
+
+/** A saved reference shows in the field; a saved literal only counts as "configured". */
+const savedSecret = (value: SettingsSecretValue | undefined) =>
+  value !== undefined && isSecretReference(value) ? value : null;
 
 function buildSsh(draft: Draft, id: string) {
   return decodeSsh({
@@ -445,6 +501,7 @@ function draftFromHost(kind: HostKind, id: string, hosts: AgentsDeviceHosts): Dr
           originalId: id,
           label: host.label,
           appId: host.appId ?? "",
+          tokenSecret: savedSecret(host.accessToken),
           maxConcurrentSessions: String(host.maxConcurrentSessions),
           maxSessionMinutes: String(host.maxSessionMinutes),
           idleMinutes: String(host.idleMinutes),
@@ -459,6 +516,7 @@ function draftFromHost(kind: HostKind, id: string, hosts: AgentsDeviceHosts): Dr
         originalId: id,
         label: host.label,
         gatewayUrl: host.gatewayUrl,
+        tokenSecret: savedSecret(host.agentToken),
         maxLeases: String(host.maxLeases),
         maxLeaseMinutes: String(host.maxLeaseMinutes),
       }
@@ -468,15 +526,6 @@ function draftFromHost(kind: HostKind, id: string, hosts: AgentsDeviceHosts): Dr
 const hostsOf = (model: {
   readonly hosts: AsyncResult.AsyncResult<AgentsDeviceHosts, SettingsAgentsApi.SettingsAgentsError>;
 }) => (AsyncResult.isSuccess(model.hosts) ? model.hosts.value : null);
-
-/** What the saved token is; apps/web shows nothing when there is none. */
-function tokenDescription(value: SettingsSecretValue | undefined, m: M): string | null {
-  if (value === undefined || value === "") return null;
-  if (isSecretReference(value)) {
-    return m(msg`Reads from secret provider ${{ provider: value.provider }}.`);
-  }
-  return m(msg("A token is saved. Leave this blank to keep it."));
-}
 
 // apps/web's editors label each field with a plain wrapping label, not a Field.
 const DraftInput = (
@@ -511,65 +560,68 @@ const DraftInput = (
         .attr("autofocus", options.autofocus ? "" : undefined),
     );
 
+/** apps/web's token field: SecretSourceInput, with a clear button while a token is set. */
 const TokenField = (
   h: H,
   options: {
     readonly label: string;
-    readonly value: Redacted.Redacted<string>;
+    readonly draft: Draft;
+    /** The host's saved token: a literal arrives redacted, a reference as it is. */
+    readonly saved: SettingsSecretValue | undefined;
+    readonly environment: AgentsEnvironment | null;
     readonly placeholder: string;
     readonly disabled: boolean;
-    /** apps/web's clear button beside the field, shown while a token is saved. */
-    readonly clearLabel: string | null;
+    readonly clearLabel: string;
   },
-) =>
-  h.div
+) => {
+  const { draft, saved } = options;
+  const typed = typedToken(draft);
+  const savedLiteral = typeof saved === "string" && saved !== "";
+  const set = typed !== null || draft.tokenSecret !== null || (savedLiteral && !draft.clearToken);
+  return h.div
     .key("token")
     .class("space-y-1.5 text-sm")
     .children(
-      h.span.attr("aria-hidden", "true").children(options.label),
+      h.label.attr("for", "device-host-token").class("block").children(options.label),
       h.div.class("flex items-center gap-2").children(
-        Input(h, {
-          value: Redacted.value(options.value),
-          disabled: options.disabled,
-          onUpdate: (value) =>
-            DeviceSourcesMessage.ChangedDraftToken({ value: Redacted.make(value) }),
-        })
-          .attr("type", "password")
-          .attr("spellcheck", "false")
-          .attr("aria-label", options.label)
-          .attr("placeholder", options.placeholder)
-          .class("min-w-0 flex-1"),
-        options.clearLabel === null
-          ? null
-          : Button(h, {
+        h.div.class("min-w-0 flex-1").children(
+          SecretSourceInput(h, {
+            // Clearing starts the field over, as apps/web remounts it.
+            key: draft.clearToken ? "token-cleared" : "token",
+            props: {
+              id: "device-host-token",
+              label: options.label,
+              value: draft.tokenSecret ?? (typed === null ? "" : Redacted.value(typed)),
+              sources: options.environment?.secretSources ?? [],
+              canCheck: options.environment?.secretSourceCheck ?? false,
+              configured:
+                savedLiteral && !draft.clearToken && typed === null && draft.tokenSecret === null,
+              placeholder: options.placeholder,
+              disabled: options.disabled,
+            },
+            onEmit: {
+              ChangedValue: ({ value }) =>
+                DeviceSourcesMessage.ChangedDraftToken({ value: Redacted.make(value) }),
+              CommittedValue: ({ value }) =>
+                DeviceSourcesMessage.ChangedDraftToken({ value: Redacted.make(value) }),
+              ChangedSecret: ({ secret }) => DeviceSourcesMessage.ChangedDraftSecret({ secret }),
+              ChangedValidity: ({ valid }) => DeviceSourcesMessage.ChangedTokenValidity({ valid }),
+            },
+          }),
+        ),
+        set
+          ? Button(h, {
               variant: "ghost-destructive",
               size: "icon-sm",
               disabled: options.disabled,
               onPress: DeviceSourcesMessage.PressedClearToken(),
             })
               .attr("aria-label", options.clearLabel)
-              .children(LucideIcon(h, X, { size: 14 })),
+              .children(LucideIcon(h, X, { size: 14 }))
+          : null,
       ),
     );
-
-const CheckLine = (h: H, check: Check | undefined, m: M) =>
-  check === undefined
-    ? null
-    : h.p
-        .attr("role", check.ok || check.pending ? "status" : "alert")
-        .class(
-          "text-xs [overflow-wrap:anywhere]",
-          check.pending
-            ? "text-muted-foreground"
-            : check.ok
-              ? "text-success-foreground"
-              : "text-destructive",
-        )
-        .children(
-          [check.message === "" ? null : m(check.message), check.detail]
-            .filter((part) => part !== null && part !== "")
-            .join(" · "),
-        );
+};
 
 /** The SSH draft as apps/web tests it: a blank name falls back to the target. */
 const sshTestHost = (draft: Draft) =>
@@ -579,83 +631,179 @@ const sshTestHost = (draft: Draft) =>
 const sshCheckKey = (draft: Draft) =>
   `draft:${JSON.stringify([draft.target.trim(), draft.port.trim(), draft.identityFile.trim()])}`;
 
-/** apps/web's connection check box: a summary, Test connection, and this environment's result. */
+const platformName = (platform: string) => (platform === "ios" ? "iOS" : "Android");
+
+/** apps/web's DeviceHostAvailability: each platform the host offers, with why one is missing. */
+const PlatformAvailability = (
+  h: H,
+  scope: string,
+  platforms: ReadonlyArray<DevicePlatformAvailability>,
+  m: M,
+) =>
+  h.div.class("flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground").children(
+    platforms.map((platform) => {
+      const available = m(msg`${{ platform: platformName(platform.platform) }} available`);
+      return Tooltip.Trigger(h, {
+        key: `${scope}-${platform.platform}`,
+        label: platform.reason ?? available,
+        render: (trigger) =>
+          trigger(
+            // The kit's tooltip needs a button; apps/web's focusable span reads the same.
+            h.button
+              .attr("type", "button")
+              .class(
+                "inline-flex cursor-default items-center gap-1 outline-none focus-visible:underline",
+              )
+              .children(
+                LucideIcon(h, platform.available ? CheckMark : Minus, { size: 12 }),
+                platform.available
+                  ? available
+                  : m(msg`${{ platform: platformName(platform.platform) }} unavailable`),
+              ),
+          ),
+      });
+    }),
+  );
+
+const resultsFor = (
+  model: DeviceSourcesModel,
+  scope: string,
+  targets: ReadonlyArray<DeviceCheckTarget>,
+) =>
+  targets.flatMap((target) => {
+    const check = model.sshChecks[checkKey(scope, target.environmentId)];
+    return check === undefined ? [] : [{ target, check }];
+  });
+
+/** apps/web's connection check box: a summary, Test connection, and each environment's result. */
 const SshCheckPanel = (
   h: H,
   options: {
-    readonly check: Check | undefined;
-    readonly environment: string | null;
-    readonly busy: boolean;
+    readonly scope: string;
+    readonly targets: ReadonlyArray<DeviceCheckTarget>;
+    readonly model: DeviceSourcesModel;
     readonly testable: boolean;
     readonly m: M;
   },
 ) => {
-  const { check, m } = options;
-  const summary =
-    check === undefined
-      ? m(msg("Check access before saving"))
-      : check.pending
-        ? m(msg("Checking environments…"))
-        : check.ok
-          ? m(msg("Connection checks passed"))
-          : m(msg`${{ failed: 1 }} of ${{ total: 1 }} failed`);
+  const { m, model, targets, scope } = options;
+  const results = resultsFor(model, scope, targets);
+  const checking = results.some(({ check }) => check.status === "pending");
+  const failed = results.filter(({ check }) => check.status === "failed").length;
+  const summary = checking
+    ? m(msg("Checking environments…"))
+    : results.length > 0
+      ? failed > 0
+        ? m(msg`${{ failed }} of ${{ total: targets.length }} failed`)
+        : m(msg("Connection checks passed"))
+      : m(msg("Check access before saving"));
+  const single = targets.length === 1;
+  const open =
+    single || (model.sshChecksOpen?.key === scope ? model.sshChecksOpen.open : failed > 0);
   return h.div.class("rounded-lg border border-border/60").children(
     h.div.class("flex items-center justify-between gap-3 px-3 py-2.5").children(
-      h.p.attr("role", "status").class("text-xs text-muted-foreground").children(summary),
+      single
+        ? h.p.attr("role", "status").class("text-xs text-muted-foreground").children(summary)
+        : h.div.class("min-w-0 text-xs").children(
+            h.button
+              .attr("type", "button")
+              .attr("aria-expanded", open ? "true" : "false")
+              .attr("aria-label", m(msg`${{ summary }}. Per-machine results`))
+              .attr("disabled", results.length === 0 ? "" : undefined)
+              .class(inlineButtonClass({ tone: "muted" }), "whitespace-normal")
+              .on("click", DeviceSourcesMessage.ToggledSshChecks({ key: scope, open: !open }))
+              .children(
+                h.span.attr("role", "status").class("text-left").children(summary),
+                results.length > 0
+                  ? LucideIcon(h, ChevronDown, { size: 12 }).attr(
+                      "class",
+                      open ? "size-3 shrink-0 rotate-180" : "size-3 shrink-0",
+                    )
+                  : null,
+              ),
+          ),
       Button(h, {
         variant: "outline",
         size: "sm",
-        disabled: options.busy || check?.pending === true || !options.testable,
+        disabled: model.busy || checking || !options.testable,
         onPress: DeviceSourcesMessage.PressedTestDraft(),
       }).children(
-        check?.pending === true ? Spinner(h, { size: 12, resolve: m }) : null,
+        checking ? Spinner(h, { size: 12, resolve: m }) : null,
         m(msg("Test connection")),
       ),
     ),
-    check === undefined
+    results.length === 0 || !open
       ? null
-      : h.ul
-          .class("divide-y divide-border/40 border-t border-border/60")
-          .children(
+      : h.ul.class("divide-y divide-border/40 border-t border-border/60").children(
+          results.map(({ target, check }) =>
             h.li
+              .key(target.environmentId)
               .class("px-3 py-2.5 text-xs")
               .children(
                 h.div
                   .class("flex items-center justify-between gap-3")
                   .children(
-                    h.span.class("truncate font-medium").children(options.environment ?? ""),
+                    h.span.class("truncate font-medium").children(target.label),
                     h.span
                       .class(
                         "flex shrink-0 items-center gap-1.5",
-                        !check.pending && !check.ok ? "text-destructive" : "text-muted-foreground",
+                        check.status === "failed" ? "text-destructive" : "text-muted-foreground",
                       )
                       .children(
-                        check.pending
+                        check.status === "pending"
                           ? [Spinner(h, { size: 12, resolve: m }), m(msg("Checking…"))]
-                          : check.ok
-                            ? [LucideIcon(h, CheckMark, { size: 12 }), m(msg("Connected"))]
-                            : [
-                                LucideIcon(h, X, { size: 12 }),
-                                m(msg({ context: "connection check status" })`Failed`),
-                              ],
+                          : check.status === "local"
+                            ? [
+                                LucideIcon(h, Monitor, { size: 12 }),
+                                m(msg("Already available locally")),
+                              ]
+                            : check.status === "failed"
+                              ? [
+                                  LucideIcon(h, X, { size: 12 }),
+                                  m(msg({ context: "connection check status" })`Failed`),
+                                ]
+                              : [LucideIcon(h, CheckMark, { size: 12 }), m(msg("Connected"))],
                       ),
                   ),
-                !check.pending && !check.ok
+                check.status === "connected"
+                  ? h.div
+                      .class("mt-1.5")
+                      .children(
+                        PlatformAvailability(
+                          h,
+                          `${scope}-${target.environmentId}`,
+                          check.platforms,
+                          m,
+                        ),
+                      )
+                  : null,
+                check.status === "failed"
                   ? h.details
                       .class("mt-1.5 text-muted-foreground")
                       .children(
                         h.summary.class("cursor-pointer").children(m(msg("Show error"))),
                         h.p
                           .class("mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words")
-                          .children(check.detail ?? m(msg("Can't connect"))),
+                          .children(check.error ?? ""),
                       )
-                  : check.ok && check.detail !== null
-                    ? h.p.class("mt-1.5 text-muted-foreground").children(check.detail)
-                    : null,
+                  : null,
               ),
           ),
+        ),
   );
 };
+
+/** apps/web's SimlockTokenField status: checking, who the gateway took the token for, or why not. */
+const SimlockTokenStatus = (h: H, check: Check | undefined, blank: boolean, m: M) =>
+  check === undefined
+    ? null
+    : h.p
+        .attr("role", "status")
+        .class(
+          "text-xs [overflow-wrap:anywhere]",
+          check.pending || check.ok || blank ? "text-muted-foreground" : "text-destructive",
+        )
+        .children(check.pending ? m(msg("Checking…")) : check.ok ? m(check.message) : check.detail);
 
 /** apps/web's Expo account box: who the check signed in as, or why it couldn't. */
 const EasAccountPanel = (h: H, check: Check | undefined, busy: boolean, m: M) =>
@@ -688,7 +836,8 @@ const DraftEditor = (
   draft: Draft,
   hosts: AgentsDeviceHosts,
   model: DeviceSourcesModel,
-  environmentLabel: string | null,
+  targets: ReadonlyArray<DeviceCheckTarget>,
+  environment: AgentsEnvironment | null,
   m: M,
 ) => {
   const isNew = draft.originalId === null;
@@ -708,9 +857,18 @@ const DraftEditor = (
   );
   const description =
     draft.kind === "ssh"
-      ? environmentLabel === null
-        ? m(msg("Connect from this environment. Hosts on the same machine are skipped."))
-        : `${m(msg`Connect from ${{ environment: environmentLabel }}.`)} ${m(msg("Hosts on the same machine are skipped."))}`
+      ? `${
+          targets.length === 1
+            ? m(msg`Connect from ${{ environment: targets[0]?.label }}.`)
+            : m(
+                msg`${plural(
+                  { count: targets.length },
+                  {
+                    other: gtPart`Connect from ${{ count: targets.length }} selected environments.`,
+                  },
+                )}`,
+              )
+        } ${m(msg("Hosts on the same machine are skipped."))}`
       : draft.kind === "eas"
         ? m(
             msg(
@@ -722,22 +880,23 @@ const DraftEditor = (
               "The environment's server leases devices from your Simlock gateway and releases them when they close.",
             ),
           );
-  const valid = Option.isSome(draftPatch(draft, hosts));
-  const sshCheck = draft.kind === "ssh" ? model.checks[sshCheckKey(draft)] : undefined;
-  const checking = sshCheck?.pending === true;
+  const valid = draft.tokenValid && Option.isSome(draftPatch(draft, hosts));
+  const checking =
+    draft.kind === "ssh" &&
+    resultsFor(model, sshCheckKey(draft), targets).some(({ check }) => check.status === "pending");
   // apps/web: Expo names what is wrong whenever Save is off; Simlock once a gateway is typed.
   const problem =
     valid || draft.kind === "ssh" || (draft.kind === "simlock" && draft.gatewayUrl.trim() === "")
       ? null
-      : draftProblem(draft);
+      : draft.tokenValid
+        ? draftProblem(draft)
+        : msg("Enter a valid secret reference.");
   const savedEas =
     draft.kind === "eas" ? hosts.eas.find((host) => host.id === draft.originalId) : undefined;
   const savedSimlock =
     draft.kind === "simlock"
       ? hosts.simlock.find((host) => host.id === draft.originalId)
       : undefined;
-  const tokenState = (saved: SettingsSecretValue | undefined) =>
-    draft.clearToken ? m(msg("The saved token will be cleared.")) : tokenDescription(saved, m);
   const nameInput = (placeholder?: string) =>
     DraftInput(h, {
       field: "label",
@@ -788,9 +947,9 @@ const DraftEditor = (
                 .children(m(msg("Optional. Resolved separately on each environment."))),
             ),
           SshCheckPanel(h, {
-            check: sshCheck,
-            environment: environmentLabel,
-            busy,
+            scope: sshCheckKey(draft),
+            targets,
+            model,
             testable: Option.isSome(sshTestHost(draft)),
             m,
           }),
@@ -800,19 +959,13 @@ const DraftEditor = (
             nameInput(),
             TokenField(h, {
               label: m(msg("Expo access token")),
-              value: draft.token,
+              draft,
+              saved: savedEas?.accessToken,
+              environment,
               placeholder: m(msg("Optional")),
               disabled: busy,
-              clearLabel:
-                savedEas && savedEas.accessToken !== "" && !draft.clearToken
-                  ? m(msg("Clear access token"))
-                  : null,
+              clearLabel: m(msg("Clear access token")),
             }),
-            tokenState(savedEas?.accessToken) === null
-              ? null
-              : h.p
-                  .class("text-xs text-muted-foreground")
-                  .children(tokenState(savedEas?.accessToken)),
             EasAccountPanel(h, model.checks["draft"], busy, m),
             h.div.class("space-y-1.5 text-sm").children(
               h.span.children(m(msg("Expo project"))),
@@ -902,31 +1055,23 @@ const DraftEditor = (
             h.div.class("space-y-3").children(
               TokenField(h, {
                 label: m(msg("Agent token")),
-                value: draft.token,
+                draft,
+                saved: savedSimlock?.agentToken,
+                environment,
                 placeholder: m(msg("Optional")),
                 disabled: busy,
-                clearLabel:
-                  savedSimlock && savedSimlock.agentToken !== "" && !draft.clearToken
-                    ? m(msg("Clear agent token"))
-                    : null,
+                clearLabel: m(msg("Clear agent token")),
               }),
-              h.div
-                .class("flex flex-wrap items-center gap-2 text-xs text-muted-foreground")
-                .children(
-                  h.span
-                    .class("min-w-0 flex-1")
-                    .children(tokenState(savedSimlock?.agentToken) ?? ""),
-                  Button(h, {
-                    variant: "outline",
-                    size: "sm",
-                    disabled:
-                      busy ||
-                      model.checks["draft"]?.pending === true ||
-                      draft.gatewayUrl.trim() === "",
-                    onPress: DeviceSourcesMessage.PressedCheckSimlockToken(),
-                  }).children(m(msg("Check token"))),
-                ),
-              CheckLine(h, model.checks["draft"], m),
+              SimlockTokenStatus(
+                h,
+                model.checks["draft"],
+                // A failed check without any token is what the field falls back to, not an error.
+                draftCredential(draft) === null &&
+                  (draft.clearToken ||
+                    savedSimlock === undefined ||
+                    savedSimlock.agentToken === ""),
+                m,
+              ),
               h.p
                 .class("text-xs text-muted-foreground")
                 .children(
@@ -1189,8 +1334,15 @@ const HostRow = (
   m: M,
 ) => {
   const host = state?.hosts.find((entry) => entry.id === row.id);
-  const status = devicesEnabled ? rowStatus(host, state, m) : null;
-  const check = model.checks[row.id];
+  const testing = Object.entries(model.sshChecks).some(
+    ([key, check]) => key.startsWith(`row:${row.id}\u0000`) && check.status === "pending",
+  );
+  // apps/web shows a row's test as its status; the result arrives as a toast.
+  const status = testing
+    ? ({ tone: "pending", label: m(msg("Testing connection")), detail: null } as const)
+    : devicesEnabled
+      ? rowStatus(host, state, m)
+      : null;
   return h.div
     .key(row.key)
     .class("flex items-center gap-3 border-t border-border/60 px-3 py-3 first:border-t-0 sm:px-4")
@@ -1228,23 +1380,6 @@ const HostRow = (
                       .children(m(msg("Retry"))),
               )
           : null,
-        check === undefined
-          ? null
-          : h.p
-              .attr("role", check.ok || check.pending ? "status" : "alert")
-              .class(
-                "mt-1 text-xs [overflow-wrap:anywhere]",
-                check.pending
-                  ? "text-muted-foreground"
-                  : check.ok
-                    ? "text-success-foreground"
-                    : "text-destructive",
-              )
-              .children(
-                [check.message === "" ? null : m(check.message), check.detail]
-                  .filter((part) => part !== null && part !== "")
-                  .join(" · "),
-              ),
       ),
       status?.tone === "pending"
         ? h.span
@@ -1270,6 +1405,133 @@ const save = (patch: Parameters<typeof SaveDeviceHosts.make>[0]["patch"]) =>
 const withoutDraftCheck = (checks: { readonly [key: string]: Check }) =>
   Object.fromEntries(Object.entries(checks).filter(([key]) => !key.startsWith("draft")));
 
+/**
+ * Starts a connection test from every target, as apps/web's useHostConnectionChecks does: a
+ * disconnected environment fails at once, the rest are pending until they answer.
+ */
+const startSshChecks = (
+  scope: string,
+  host: SshDeviceHostConfig,
+  targets: ReadonlyArray<DeviceCheckTarget>,
+  m: M,
+) => ({
+  checks: (checks: DeviceSourcesModel["sshChecks"]) => ({
+    ...Object.fromEntries(
+      Object.entries(checks).filter(([key]) => !key.startsWith(`${scope}\u0000`)),
+    ),
+    ...Object.fromEntries(
+      targets.map((target): [string, SshTargetCheck] => [
+        checkKey(scope, target.environmentId),
+        target.connected
+          ? { status: "pending", platforms: [], error: null }
+          : { status: "failed", platforms: [], error: m(msg("Environment disconnected")) },
+      ]),
+    ),
+  }),
+  commands: targets
+    .filter((target) => target.connected)
+    .map((target) =>
+      TestSshDeviceHost.make({ host, environmentId: target.environmentId }).pipe(
+        sshCheckResult(scope, target.environmentId),
+      ),
+    ),
+});
+
+const targetsOf = (queries: {
+  readonly targets: AsyncResult.AsyncResult<ReadonlyArray<DeviceCheckTarget>, never>;
+}) => (AsyncResult.isSuccess(queries.targets) ? queries.targets.value : []);
+
+const SIMLOCK_CHECKING: Check = {
+  ok: false,
+  pending: true,
+  message: msg("Checking…"),
+  detail: null,
+};
+
+/**
+ * apps/web checks the agent token as soon as the shared fields are valid, and again whenever
+ * the gateway or the token changes: a typed token, else the saved one, else the machine's own.
+ */
+const simlockCheck = (draft: Draft | null) => {
+  if (draft === null || draft.kind !== "simlock") return null;
+  const shared = buildSimlock(
+    { ...draft, token: Redacted.make("token"), clearToken: false },
+    draft.originalId ?? "draft",
+    undefined,
+  );
+  if (Option.isNone(shared)) return null;
+  const credential = draftCredential(draft);
+  const hostId = credential === null && !draft.clearToken ? draft.originalId : null;
+  const gatewayUrl = shared.value.gatewayUrl;
+  const key = JSON.stringify([
+    gatewayUrl,
+    credential === null || !Redacted.isRedacted(credential)
+      ? credential
+      : Redacted.value(credential),
+    hostId,
+  ]);
+  return {
+    key,
+    command: CheckSimlockIdentity.make({ gatewayUrl, hostId, agentToken: credential }).pipe(
+      Command.match({
+        onSuccess: (identity) =>
+          DeviceSourcesMessage.CompletedCheckSimlockToken({
+            key,
+            ok: true,
+            detail: null,
+            message:
+              identity.tokenSource === "env"
+                ? asText(
+                    msg`Using this machine's agent-device token (${{ signedInAs: identity.signedInAs }}).`,
+                  )
+                : asText(msg`Accepted as ${{ signedInAs: identity.signedInAs }}.`),
+          }),
+        onFailure: (error) =>
+          DeviceSourcesMessage.CompletedCheckSimlockToken({
+            key,
+            ok: false,
+            message: "",
+            detail: SettingsAgentsApi.settingsAgentsErrorText(error),
+          }),
+      }),
+    ),
+  };
+};
+
+/** The model fields and command that keep the Simlock token check in step with `draft`. */
+const followSimlockCheck = (model: DeviceSourcesModel, draft: Draft | null) => {
+  const check = simlockCheck(draft);
+  if (check === null)
+    return {
+      fields: {
+        simlockCheckKey: null,
+        checks: draft?.kind === "simlock" ? withoutDraftCheck(model.checks) : model.checks,
+      },
+      command: null,
+    };
+  if (check.key === model.simlockCheckKey) return { fields: {}, command: null };
+  return {
+    fields: {
+      simlockCheckKey: check.key,
+      checks: { ...withoutDraftCheck(model.checks), draft: SIMLOCK_CHECKING },
+    },
+    command: check.command,
+  };
+};
+
+/** Asks the machine which gateway its agent-device uses, to start a new host there. */
+const detectSimlockGateway = CheckSimlockIdentity.make({
+  gatewayUrl: null,
+  hostId: null,
+  agentToken: null,
+}).pipe(
+  Command.match({
+    onSuccess: (identity) =>
+      DeviceSourcesMessage.DetectedSimlockGateway({ gatewayUrl: identity.gatewayUrl ?? null }),
+    onFailure: () => DeviceSourcesMessage.DetectedSimlockGateway({ gatewayUrl: null }),
+  }),
+);
+
 const evolveDraft = (draft: Draft | null, update: Partial<Draft>) =>
   draft === null ? null : { ...draft, ...update };
 
@@ -1277,7 +1539,7 @@ const NEW_DRAFT = (kind: HostKind): Draft => ({
   ...EMPTY_DRAFT,
   kind,
   // oxlint-disable-next-line t3code/no-untranslated-copy -- the product name seeds the host name
-  label: kind === "eas" ? "Expo Simulators" : "",
+  label: kind === "eas" ? "Expo Simulators" : kind === "simlock" ? "Simlock" : "",
 });
 
 // An empty select value draws as a placeholder, so "From the thread's project" gets a stand-in.
@@ -1295,12 +1557,12 @@ const EAS_CHECKING: Check = {
  * one, else none at all (sent empty, so the server doesn't fall back to a token Save drops).
  */
 const checkEasAccount = (draft: Draft, hosts: AgentsDeviceHosts | null) => {
-  const typed = typedToken(draft);
+  const credential = draftCredential(draft);
   const saved = hosts?.eas.find((host) => host.id === draft.originalId)?.accessToken;
-  const useSaved = typed === null && !draft.clearToken && saved !== undefined && saved !== "";
+  const useSaved = credential === null && !draft.clearToken && saved !== undefined && saved !== "";
   return CheckEasAccount.make({
     hostId: useSaved ? draft.originalId : null,
-    accessToken: typed ?? (useSaved ? null : emptyToken),
+    accessToken: credential ?? (useSaved ? null : emptyToken),
   }).pipe(
     Command.match({
       onSuccess: (account) =>
@@ -1319,8 +1581,6 @@ export const AgentsDeviceSources = Html.component({
   name: "AgentsDeviceSources",
   props: Schema.Struct({
     environmentId: Schema.NullOr(EnvironmentId),
-    /** The environment the SSH test runs from, named as apps/web's editor names it. */
-    environmentLabel: Schema.NullOr(Schema.String),
     devicesEnabled: Schema.Boolean,
   }),
   model: DeviceSourcesModel,
@@ -1335,6 +1595,14 @@ export const AgentsDeviceSources = Html.component({
       query: GetAgentsDevices,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    environment: {
+      query: GetAgentsEnvironment,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
+    targets: {
+      query: LiveDeviceCheckTargets,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
   },
 })
   .make({
@@ -1343,6 +1611,9 @@ export const AgentsDeviceSources = Html.component({
       draft: null,
       removing: null,
       checks: {},
+      sshChecks: {},
+      sshChecksOpen: null,
+      simlockCheckKey: null,
       easApps: null,
       busy: false,
       error: null,
@@ -1365,8 +1636,13 @@ export const AgentsDeviceSources = Html.component({
                 ? { ...withoutDraftCheck(checks), draft: EAS_CHECKING }
                 : withoutDraftCheck(checks),
           });
-          // apps/web checks the Expo account as the editor opens.
-          return kind === "eas" ? opened.run(checkEasAccount(draft, hostsOf($.queries))) : opened;
+          // apps/web checks the Expo account as the editor opens, and starts a Simlock host at
+          // the gateway this machine already uses.
+          return kind === "eas"
+            ? opened.run(checkEasAccount(draft, hostsOf($.queries)))
+            : kind === "simlock"
+              ? opened.evolve({ simlockCheckKey: null }).run(detectSimlockGateway)
+              : opened;
         }
         const hosts = hostsOf($.queries);
         const [kindText, ...idParts] = menu.split(":");
@@ -1375,21 +1651,14 @@ export const AgentsDeviceSources = Html.component({
         if (hosts === null || kind === undefined) return closed;
         if (value === "test") {
           const host = hosts.ssh.find((entry) => entry.id === id);
-          return host
-            ? closed
-                .evolve({
-                  checks: (checks) => ({
-                    ...checks,
-                    [id]: {
-                      ok: false,
-                      pending: true,
-                      message: msg("Testing connection"),
-                      detail: null,
-                    },
-                  }),
-                })
-                .run(TestSshDeviceHost.make({ host }).pipe(testResult(id)))
-            : closed;
+          if (host === undefined) return closed;
+          const started = startSshChecks(
+            `row:${id}`,
+            host,
+            targetsOf($.queries),
+            messagesFor($.reads.i18n.locale),
+          );
+          return closed.evolve({ sshChecks: started.checks }).run(...started.commands);
         }
         const keep = <T extends { readonly id: string }>(list: ReadonlyArray<T>) =>
           list.filter((host) => host.id !== id);
@@ -1416,7 +1685,11 @@ export const AgentsDeviceSources = Html.component({
               ? { ...withoutDraftCheck(checks), draft: EAS_CHECKING }
               : withoutDraftCheck(checks),
         });
-        return kind === "eas" ? opened.run(checkEasAccount(draft, hostsOf($.queries))) : opened;
+        return kind === "eas"
+          ? opened.run(checkEasAccount(draft, hostsOf($.queries)))
+          : kind === "simlock"
+            ? opened.evolve({ simlockCheckKey: null }).run(detectSimlockGateway)
+            : opened;
       },
       PressedEditHost: ($, { kind, id }) => {
         const hosts = hostsOf($.queries);
@@ -1431,23 +1704,97 @@ export const AgentsDeviceSources = Html.component({
               ? { ...withoutDraftCheck(checks), draft: EAS_CHECKING }
               : withoutDraftCheck(checks),
         });
-        return kind === "eas" ? opened.run(checkEasAccount(draft, hosts)) : opened;
+        if (kind === "eas") return opened.run(checkEasAccount(draft, hosts));
+        const follow = followSimlockCheck({ ...$.model, simlockCheckKey: null }, draft);
+        const next = opened.evolve({ simlockCheckKey: null, ...follow.fields });
+        return follow.command === null ? next : next.run(follow.command);
       },
-      ChangedDraftField: ($, { field, value }) =>
-        $.evolve({ draft: (draft) => evolveDraft(draft, { [field]: value }) }),
+      ChangedDraftField: ($, { field, value }) => {
+        const draft = evolveDraft($.model.draft, {
+          [field]: value,
+          ...(field === "gatewayUrl" ? { gatewayEdited: true } : {}),
+        });
+        const follow = followSimlockCheck($.model, draft);
+        const next = $.evolve({ draft, ...follow.fields });
+        return follow.command === null ? next : next.run(follow.command);
+      },
       // A check answers for the token it was asked about, so editing the token drops it.
-      ChangedDraftToken: ($, { value }) =>
-        $.evolve({
-          draft: (draft) => evolveDraft(draft, { token: value }),
+      ChangedDraftToken: ($, { value }) => {
+        const draft = evolveDraft($.model.draft, { token: value });
+        const follow = followSimlockCheck(
+          { ...$.model, checks: withoutDraftCheck($.model.checks) },
+          draft,
+        );
+        const next = $.evolve({
+          draft,
           checks: withoutDraftCheck,
           easApps: null,
-        }),
-      PressedClearToken: ($) =>
-        $.evolve({
-          draft: (draft) => evolveDraft(draft, { clearToken: true, token: emptyToken }),
+          ...follow.fields,
+        });
+        return follow.command === null ? next : next.run(follow.command);
+      },
+      PressedClearToken: ($) => {
+        const draft = evolveDraft($.model.draft, {
+          clearToken: true,
+          token: emptyToken,
+          tokenSecret: null,
+          tokenValid: true,
+        });
+        const follow = followSimlockCheck(
+          { ...$.model, checks: withoutDraftCheck($.model.checks) },
+          draft,
+        );
+        const next = $.evolve({
+          draft,
           checks: withoutDraftCheck,
           easApps: null,
-        }),
+          ...follow.fields,
+        });
+        return follow.command === null ? next : next.run(follow.command);
+      },
+      // Leaving a saved reference clears it; a saved literal comes back, as apps/web does.
+      ChangedDraftSecret: ($, { secret }) => {
+        const current = $.model.draft;
+        if (current === null) return $.model;
+        const hosts = hostsOf($.queries);
+        const saved =
+          current.kind === "eas"
+            ? hosts?.eas.find((host) => host.id === current.originalId)?.accessToken
+            : hosts?.simlock.find((host) => host.id === current.originalId)?.agentToken;
+        const draft = {
+          ...current,
+          tokenSecret: secret,
+          clearToken: secret === null ? savedSecret(saved) !== null || current.clearToken : false,
+        };
+        const follow = followSimlockCheck(
+          { ...$.model, checks: withoutDraftCheck($.model.checks) },
+          draft,
+        );
+        const next = $.evolve({
+          draft,
+          checks: withoutDraftCheck,
+          easApps: null,
+          ...follow.fields,
+        });
+        return follow.command === null ? next : next.run(follow.command);
+      },
+      ChangedTokenValidity: ($, { valid }) =>
+        $.evolve({ draft: (draft) => evolveDraft(draft, { tokenValid: valid }) }),
+      DetectedSimlockGateway: ($, { gatewayUrl }) => {
+        const current = $.model.draft;
+        if (
+          gatewayUrl === null ||
+          current === null ||
+          current.kind !== "simlock" ||
+          current.gatewayEdited ||
+          current.gatewayUrl !== ""
+        )
+          return $.model;
+        const draft = { ...current, gatewayUrl };
+        const follow = followSimlockCheck($.model, draft);
+        const next = $.evolve({ draft, ...follow.fields });
+        return follow.command === null ? next : next.run(follow.command);
+      },
       PressedCancelDraft: ($) => $.evolve({ draft: null }),
       PressedSaveDraft: ($) => {
         const draft = $.model.draft;
@@ -1484,50 +1831,86 @@ export const AgentsDeviceSources = Html.component({
         const draft = $.model.draft;
         if (draft === null) return $.model;
         const host = sshTestHost(draft);
-        const key = sshCheckKey(draft);
-        return Option.isNone(host) || $.model.checks[key]?.pending === true
-          ? $.model
-          : $.evolve({
-              checks: (checks) => ({
-                ...checks,
-                [key]: { ok: false, pending: true, message: msg("Checking…"), detail: null },
-              }),
-            }).run(TestSshDeviceHost.make({ host: host.value }).pipe(testResult(key)));
+        const scope = sshCheckKey(draft);
+        const targets = targetsOf($.queries);
+        if (
+          Option.isNone(host) ||
+          resultsFor($.model, scope, targets).some(({ check }) => check.status === "pending")
+        )
+          return $.model;
+        const started = startSshChecks(
+          scope,
+          host.value,
+          targets,
+          messagesFor($.reads.i18n.locale),
+        );
+        return $.evolve({ sshChecks: started.checks }).run(...started.commands);
       },
       PressedTestHost: ($, { id }) => {
         const host = hostsOf($.queries)?.ssh.find((entry) => entry.id === id);
-        return host
-          ? $.evolve({
-              checks: (checks) => ({
-                ...checks,
-                [id]: {
-                  ok: false,
-                  pending: true,
-                  message: msg("Testing connection"),
-                  detail: null,
-                },
-              }),
-            }).run(TestSshDeviceHost.make({ host }).pipe(testResult(id)))
-          : $.model;
+        if (host === undefined) return $.model;
+        const started = startSshChecks(
+          `row:${id}`,
+          host,
+          targetsOf($.queries),
+          messagesFor($.reads.i18n.locale),
+        );
+        return $.evolve({ sshChecks: started.checks }).run(...started.commands);
       },
-      CompletedTest: ($, { key, ok, hubInstalled, detail }) =>
-        $.evolve({
-          checks: (checks) => ({
-            ...checks,
-            [key]: {
-              ok,
-              pending: false,
-              message: !ok
-                ? detail === null
-                  ? msg("Can't connect")
-                  : ""
-                : hubInstalled || detail !== null
-                  ? msg("Connected")
-                  : msg("Connected · the device hub installs on first use"),
-              detail,
-            },
-          }),
-        }),
+      ToggledSshChecks: ($, { key, open }) => $.evolve({ sshChecksOpen: { key, open } }),
+      CompletedSshCheck: ($, { scope, environmentId, check }) => {
+        const key = checkKey(scope, environmentId);
+        // A newer test of the same scope replaced this one's pending entry.
+        if ($.model.sshChecks[key]?.status !== "pending") return $.model;
+        const sshChecks = { ...$.model.sshChecks, [key]: check };
+        const next = $.evolve({ sshChecks });
+        if (!scope.startsWith("row:")) return next;
+        // apps/web reports a row's test as one toast once every environment answered.
+        const targets = targetsOf($.queries);
+        const results = targets.map((target) => ({
+          target,
+          check: sshChecks[checkKey(scope, target.environmentId)],
+        }));
+        if (results.some((result) => result.check?.status === "pending")) return next;
+        const m = messagesFor($.reads.i18n.locale);
+        const hostId = scope.slice("row:".length);
+        const label = hostsOf($.queries)?.ssh.find((host) => host.id === hostId)?.label ?? hostId;
+        const failed = results.filter((result) => result.check?.status === "failed");
+        return next
+          .evolve({
+            sshChecks: Object.fromEntries(
+              Object.entries(sshChecks).filter(([entry]) => !entry.startsWith(`${scope}\u0000`)),
+            ),
+          })
+          .send(
+            Toast.Owner,
+            Toast.add({
+              id: `device-host-test-${hostId}`,
+              variant: failed.length > 0 ? "error" : "success",
+              title:
+                failed.length > 0
+                  ? m(
+                      msg`${plural(
+                        { count: failed.length },
+                        {
+                          one: gtPart`${{ host: label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed`,
+                          other: gtPart`${{ host: label }}: ${{ count: failed.length }} of ${{ total: targets.length }} environments failed`,
+                        },
+                      )}`,
+                    )
+                  : m(msg`${{ host: label }}: connection checks passed`),
+              description:
+                failed.length > 0
+                  ? failed
+                      .map(
+                        ({ target, check }) =>
+                          `${target.label}: ${check?.error ?? m(msg({ context: "connection check result" })`failed`)}`,
+                      )
+                      .join("\n")
+                  : m(msg("Connected or already available locally on each selected environment.")),
+            }),
+          );
+      },
       PressedCheckEasAccount: ($) => {
         const draft = $.model.draft;
         if (draft === null) return $.model;
@@ -1567,47 +1950,12 @@ export const AgentsDeviceSources = Html.component({
                       },
               }),
             }),
-      PressedCheckSimlockToken: ($) => {
-        const draft = $.model.draft;
-        if (draft === null) return $.model;
-        const token = typedToken(draft);
-        return $.evolve({
-          checks: (checks) => ({
-            ...checks,
-            draft: { ok: false, pending: true, message: msg("Checking…"), detail: null },
-          }),
-        }).run(
-          CheckSimlockIdentity.make({
-            gatewayUrl: draft.gatewayUrl.trim(),
-            hostId: token === null && !draft.clearToken ? draft.originalId : null,
-            agentToken: token,
-          }).pipe(
-            Command.match({
-              onSuccess: (identity) =>
-                DeviceSourcesMessage.CompletedCheckSimlockToken({
-                  ok: true,
-                  detail: null,
-                  message:
-                    identity.tokenSource === "env"
-                      ? asText(
-                          msg`Using this machine's agent-device token (${{ signedInAs: identity.signedInAs }}).`,
-                        )
-                      : asText(msg`Accepted as ${{ signedInAs: identity.signedInAs }}.`),
-                }),
-              onFailure: (error) =>
-                DeviceSourcesMessage.CompletedCheckSimlockToken({
-                  ok: false,
-                  message: "",
-                  detail: SettingsAgentsApi.settingsAgentsErrorText(error),
-                }),
+      CompletedCheckSimlockToken: ($, { key, ok, message, detail }) =>
+        key !== $.model.simlockCheckKey
+          ? $.model
+          : $.evolve({
+              checks: (checks) => ({ ...checks, draft: { ok, pending: false, message, detail } }),
             }),
-          ),
-        );
-      },
-      CompletedCheckSimlockToken: ($, { ok, message, detail }) =>
-        $.evolve({
-          checks: (checks) => ({ ...checks, draft: { ok, pending: false, message, detail } }),
-        }),
       PressedRetryHost: ($, { id }) =>
         $.run(
           RetryDeviceHost.make({ hostId: id }).pipe(
@@ -1686,7 +2034,15 @@ export const AgentsDeviceSources = Html.component({
             }),
             model.draft === null
               ? null
-              : DraftEditor(h, model.draft, hosts, model, h.props.environmentLabel, m),
+              : DraftEditor(
+                  h,
+                  model.draft,
+                  hosts,
+                  model,
+                  targetsOf(h.queries),
+                  AsyncResult.isSuccess(h.queries.environment) ? h.queries.environment.value : null,
+                  m,
+                ),
             model.error === null
               ? null
               : AgentsBanner(h, {
@@ -1708,5 +2064,7 @@ export const AgentsDeviceSources = Html.component({
       CheckEasAccount.layer,
       CheckSimlockIdentity.layer,
       RetryDeviceHost.layer,
+      LiveDeviceCheckTargets.layer,
+      GetAgentsEnvironment.layer,
     ]),
   );

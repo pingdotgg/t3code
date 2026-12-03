@@ -35,6 +35,8 @@ export const AgentsEasAccount = Schema.Struct({
 export type AgentsEasAccount = typeof AgentsEasAccount.Type;
 
 export const AgentsSimlockIdentity = Schema.Struct({
+  /** The gateway checked: the one asked about, or the machine's own when none was given. */
+  gatewayUrl: Schema.optional(Schema.String),
   signedInAs: Schema.String,
   tokenSource: Schema.String,
 });

@@ -129,7 +129,7 @@ it.effect("threads settings toggle, reset and commit server settings", () =>
     yield* play.expect(Locator.text("Days of inactivity before auto-settle")).toBeAbsent();
 
     yield* play.change(HtmlLocator.label("Add project base directory"), "~/code");
-    yield* play.click(HtmlLocator.role("button", { name: "Default model" }));
+    yield* play.click(HtmlLocator.role("button", { name: "GPT-5.5" }));
     yield* play.type(HtmlLocator.label("Search models"), "haiku");
     yield* play.click(Locator.text("Claude Haiku"));
     yield* play.click(HtmlLocator.role("button", { name: "Remove snooze option 1" }));
@@ -147,7 +147,7 @@ it.effect("threads settings toggle, reset and commit server settings", () =>
 it.effect("text generation settings skip a provider the project turned off (#46632)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(ThreadsSettings), projectProps);
-    const picker = HtmlLocator.role("button", { name: "Text generation model" });
+    const picker = HtmlLocator.role("button", { name: "Claude Haiku" });
 
     yield* play.expect(picker).toHaveText("Claude Haiku");
     yield* play.click(picker);
@@ -296,14 +296,16 @@ it.effect("worktrees: a project's reset clears its override instead of pinning t
     const play = yield* HtmlPlay.make(underI18n(WorktreesSettings), projectProps);
 
     yield* play.expect(HtmlLocator.role("textbox", { name: "Worktree location" })).toBeAbsent();
-    yield* play.click(HtmlLocator.role("button", { name: "Reset branch naming to default" }));
+    yield* play.click(
+      HtmlLocator.role("button", { name: "Reset Worktree branch naming to default" }),
+    );
 
     const settings = yield* currentSettings;
     const overrides = settings.projectSettingsOverrides[ProjectId.make("proj-1")] ?? {};
     assert.isFalse(Object.hasOwn(overrides, "branchNamingMode"));
     assert.isTrue(overrides.newWorktreesStartFromOrigin);
     yield* play
-      .expect(HtmlLocator.role("button", { name: "Reset branch naming to default" }))
+      .expect(HtmlLocator.role("button", { name: "Reset Worktree branch naming to default" }))
       .toBeAbsent();
   }).pipe(
     Effect.provide(
@@ -353,7 +355,11 @@ it.effect("maintenance turns on a cleanup rule, runs cleanup and opens diagnosti
     yield* play.expect(Locator.text("Turn on a cleanup rule to use this.")).toExist();
     yield* play.click(HtmlLocator.role("switch", { name: "Delete old rotated logs" }));
     yield* play.expect(Locator.text("Turn on a cleanup rule to use this.")).toExist();
-    yield* play.keydown(HtmlLocator.label("Delete old rotated logs in days"), "ArrowUp");
+    // A rule being switched on holds its stepped age until focus leaves the row, as apps/web does.
+    const age = HtmlLocator.label("Delete old rotated logs in days");
+    yield* play.keydown(age, "ArrowUp");
+    yield* play.expect(Locator.text("Turn on a cleanup rule to use this.")).toExist();
+    yield* play.blur(age);
     yield* play.click(HtmlLocator.role("button", { name: "Delete now" }));
     yield* play.expect(Locator.text("0 removed, 0 kept")).toExist();
 
@@ -409,7 +415,7 @@ it.effect(
       yield* play.click(Locator.text("Add filter"));
       yield* play.type(HtmlLocator.label("Filter 1 path"), "headers.x-github-event");
       yield* play.type(HtmlLocator.label("Filter 1 value"), "pull_request");
-      yield* play.type(HtmlLocator.label("Coalesce key"), "{{body.number}}");
+      yield* play.type(HtmlLocator.label("Coalesce key template, optional"), "{{body.number}}");
       yield* play.click(HtmlLocator.label("Require signature"));
       yield* play.type(HtmlLocator.label("Secret"), "s3cret-value");
       yield* play.click(Locator.text("Create task"));

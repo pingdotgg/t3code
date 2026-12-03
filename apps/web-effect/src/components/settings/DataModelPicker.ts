@@ -49,7 +49,31 @@ export const DataModelPickerProps = Schema.Struct({
   optionValues: Schema.Array(DataModelOptionValue),
   showOptions: Schema.Boolean,
   optionsLabel: Schema.String,
+  /**
+   * apps/web's `getModelDisabledReason`: models listed but not pickable here, such as a text
+   * generator where a coding agent is required. The reason is the row's tooltip.
+   */
+  disabledModels: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        instanceId: ProviderInstanceId,
+        model: Schema.String,
+        reason: Schema.String,
+      }),
+    ),
+  ),
 });
+
+const disabledReason = (
+  disabled: ReadonlyArray<{
+    readonly instanceId: string;
+    readonly model: string;
+    readonly reason: string;
+  }>,
+  row: DataModelOption,
+) =>
+  disabled.find((entry) => entry.instanceId === row.provider && entry.model === row.model)
+    ?.reason ?? null;
 
 const Favorite = Schema.Struct({ provider: ProviderInstanceId, model: Schema.String });
 type Favorite = typeof Favorite.Type;
@@ -308,6 +332,11 @@ const ModelListPopup = (
     readonly models: ReadonlyArray<DataModelOption>;
     readonly providers: ReadonlyArray<DataModelOption>;
     readonly current: { readonly instanceId: ProviderInstanceId; readonly model: string } | null;
+    readonly disabled: ReadonlyArray<{
+      readonly instanceId: string;
+      readonly model: string;
+      readonly reason: string;
+    }>;
   },
 ) => {
   const { m, model } = options;
@@ -324,8 +353,11 @@ const ModelListPopup = (
   const highlighted =
     rowCount === 0 || model.highlight < 0 ? -1 : Math.min(model.highlight, rowCount - 1);
   const toggleLegacy = Message.ToggledLegacy({ instanceId: model.tab });
+  // A disabled model is listed but never picked, as apps/web's handleModelSelect refuses it.
   const pick = (row: DataModelOption) =>
-    Message.PickedModel({ instanceId: row.provider, model: row.model });
+    disabledReason(options.disabled, row) === null
+      ? Message.PickedModel({ instanceId: row.provider, model: row.model })
+      : undefined;
   const enterRow = rows[Math.max(highlighted, 0)];
   const enter =
     visible.legacy !== null && highlighted === rows.length
@@ -415,70 +447,80 @@ const ModelListPopup = (
                           const favorite = model.favorites.some((fav) =>
                             sameModel(fav, { provider: row.provider, model: row.model }),
                           );
-                          return h.div
-                            .key(key)
-                            .attr("data-highlighted", index === highlighted ? "" : undefined)
-                            .class(ROW)
-                            .on("pointerenter", Message.HoveredRow({ index }))
-                            .children(
-                              // The star sits beside the option, so starring never picks.
-                              h.div
-                                .attr("role", "option")
-                                .attr("aria-selected", selected ? "true" : "false")
-                                .attr("aria-label", `${row.modelLabel}, ${row.providerLabel}`)
-                                .class("flex min-w-0 flex-1 items-center gap-2 self-stretch")
-                                .on("click", pick(row))
-                                .children(
-                                  ProviderIcon(h, {
-                                    driver: row.driver ?? row.provider,
-                                    displayName: row.providerLabel,
-                                    size: 16,
-                                  }),
-                                  h.div
-                                    .class("flex min-w-0 flex-1 items-center gap-2 text-left")
-                                    .children(
-                                      h.div
-                                        .class("min-w-0 truncate text-sm font-normal leading-snug")
-                                        .children(row.modelLabel),
-                                      selected
-                                        ? LucideIcon(h, Check, { size: 14 }).attr(
-                                            "class",
-                                            "pointer-events-none size-3.5 shrink-0 text-muted-foreground",
+                          const reason = disabledReason(options.disabled, row);
+                          return (
+                            h.div
+                              .key(key)
+                              .attr("data-highlighted", index === highlighted ? "" : undefined)
+                              .attr("data-disabled", reason === null ? undefined : "")
+                              // apps/web's tooltip on a disabled row says why it can't be picked.
+                              .attr("title", reason ?? undefined)
+                              .class(ROW, reason === null ? "" : "cursor-not-allowed opacity-64")
+                              .on("pointerenter", Message.HoveredRow({ index }))
+                              .children(
+                                // The star sits beside the option, so starring never picks.
+                                h.div
+                                  .attr("role", "option")
+                                  .attr("aria-selected", selected ? "true" : "false")
+                                  .attr("aria-label", `${row.modelLabel}, ${row.providerLabel}`)
+                                  .attr("aria-disabled", reason === null ? undefined : "true")
+                                  .attr("aria-description", reason ?? undefined)
+                                  .class("flex min-w-0 flex-1 items-center gap-2 self-stretch")
+                                  .on("click", () => pick(row))
+                                  .children(
+                                    ProviderIcon(h, {
+                                      driver: row.driver ?? row.provider,
+                                      displayName: row.providerLabel,
+                                      size: 16,
+                                    }),
+                                    h.div
+                                      .class("flex min-w-0 flex-1 items-center gap-2 text-left")
+                                      .children(
+                                        h.div
+                                          .class(
+                                            "min-w-0 truncate text-sm font-normal leading-snug",
                                           )
-                                        : null,
-                                    ),
-                                ),
-                              h.button
-                                .attr("type", "button")
-                                .attr(
-                                  "aria-label",
-                                  favorite
-                                    ? m(msg("Remove from favorites"))
-                                    : m(msg("Add to favorites")),
-                                )
-                                .attr("aria-pressed", favorite ? "true" : "false")
-                                .class(
-                                  "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground hover:bg-accent hover:text-foreground",
-                                  favorite
-                                    ? ""
-                                    : "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 focus-visible:opacity-100",
-                                )
-                                .on(
-                                  "click",
-                                  Message.ToggledFavorite({
-                                    provider: row.provider,
-                                    model: row.model,
-                                  }),
-                                )
-                                .children(
-                                  LucideIcon(h, Star, { size: 12 }).attr(
-                                    "class",
-                                    favorite
-                                      ? "pointer-events-none size-3 fill-current"
-                                      : "pointer-events-none size-3",
+                                          .children(row.modelLabel),
+                                        selected
+                                          ? LucideIcon(h, Check, { size: 14 }).attr(
+                                              "class",
+                                              "pointer-events-none size-3.5 shrink-0 text-muted-foreground",
+                                            )
+                                          : null,
+                                      ),
                                   ),
-                                ),
-                            );
+                                h.button
+                                  .attr("type", "button")
+                                  .attr(
+                                    "aria-label",
+                                    favorite
+                                      ? m(msg("Remove from favorites"))
+                                      : m(msg("Add to favorites")),
+                                  )
+                                  .attr("aria-pressed", favorite ? "true" : "false")
+                                  .class(
+                                    "inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-(--control-radius) text-muted-foreground hover:bg-accent hover:text-foreground",
+                                    favorite
+                                      ? ""
+                                      : "opacity-0 group-hover:opacity-100 group-data-highlighted:opacity-100 focus-visible:opacity-100",
+                                  )
+                                  .on(
+                                    "click",
+                                    Message.ToggledFavorite({
+                                      provider: row.provider,
+                                      model: row.model,
+                                    }),
+                                  )
+                                  .children(
+                                    LucideIcon(h, Star, { size: 12 }).attr(
+                                      "class",
+                                      favorite
+                                        ? "pointer-events-none size-3 fill-current"
+                                        : "pointer-events-none size-3",
+                                    ),
+                                  ),
+                              )
+                          );
                         }),
                     visible.legacy === null
                       ? null
@@ -664,7 +706,13 @@ export const DataModelPicker = Html.component({
           h.span.class("inline-flex min-w-0").children(
             popover
               .trigger({ element: h.button.attr("type", "button") })
-              .attr("aria-label", props.label)
+              // apps/web names the trigger after the model it shows; the row label otherwise.
+              .attr(
+                "aria-label",
+                props.triggerLabel === undefined
+                  ? (active?.modelLabel ?? props.label)
+                  : props.label,
+              )
               .class(SETTINGS_PICKER_TRIGGER, "justify-between sm:max-w-56")
               .children(
                 h.span.class("flex min-w-0 flex-1 items-center gap-1.5").children(
@@ -688,7 +736,14 @@ export const DataModelPicker = Html.component({
               ),
             // A closed picker skips its list, so the page never ranks models it doesn't show.
             popover.portal(h.div) !== undefined &&
-              ModelListPopup(h, popover, { m, model, models: props.models, providers, current }),
+              ModelListPopup(h, popover, {
+                m,
+                model,
+                models: props.models,
+                providers,
+                current,
+                disabled: props.disabledModels ?? [],
+              }),
           ),
       });
 
@@ -733,7 +788,8 @@ export const DataModelPicker = Html.component({
                 h.span.class("inline-flex min-w-0").children(
                   menu
                     .trigger({ element: h.button.attr("type", "button") })
-                    .attr("aria-label", props.optionsLabel)
+                    // apps/web names it after the choices it shows, such as "Medium Fast · Standard".
+                    .attr("aria-label", optionsLabel(descriptors))
                     .class(SETTINGS_PICKER_TRIGGER, "justify-start overflow-hidden sm:max-w-48")
                     .children(
                       h.span

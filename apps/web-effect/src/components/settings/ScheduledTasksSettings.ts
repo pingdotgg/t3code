@@ -68,6 +68,7 @@ import { formatScheduledRelative } from "./DataFormat.ts";
 import { DataBranchPicker } from "./DataBranchPicker.ts";
 import { DataModelOptionValue, DataModelPicker } from "./DataModelPicker.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
+import { ScheduledTaskEnvironmentSelect } from "./ScheduledTaskEnvironmentSelect.ts";
 import { WebhookDeliveryMode } from "./WebhookDeliveryMode.ts";
 import { hasCloudPublicConfig } from "../../cloud/publicConfig.ts";
 import { msg, plural } from "gt-i18n";
@@ -1048,11 +1049,13 @@ export const ScheduledTasksSettings = Html.component({
             readonly type?: string;
             readonly width?: string;
             readonly range?: readonly [number, number];
+            /** apps/web's field label wraps its hint, so the hint is part of the name. */
+            readonly hint?: string;
           } = {},
         ) =>
           Input(h, { value: draft[field], width: options.width, onUpdate: text(field) })
             .attr("type", options.type ?? "text")
-            .attr("aria-label", label)
+            .attr("aria-label", options.hint ? `${label} ${options.hint}` : label)
             .attr("min", options.range ? String(options.range[0]) : undefined)
             .attr("max", options.range ? String(options.range[1]) : undefined)
             .attr("placeholder", options.placeholder);
@@ -1234,6 +1237,7 @@ export const ScheduledTasksSettings = Html.component({
             m(msg("Skip requests older than")),
             [
               field("maxDeliveryAgeMinutes", m(msg("Skip requests older than")), {
+                hint: m(msg("minutes, optional")),
                 type: "number",
                 placeholder: m(msg("Run every request")),
                 range: [1, MAX_WEBHOOK_DELIVERY_AGE_MINUTES],
@@ -1321,6 +1325,7 @@ export const ScheduledTasksSettings = Html.component({
             m(msg("Duplicate request key")),
             [
               field("replayKey", m(msg("Duplicate request key")), {
+                hint: m(msg("template, optional")),
                 placeholder: "{{headers.delivery-id}}",
               }),
             ],
@@ -1334,6 +1339,7 @@ export const ScheduledTasksSettings = Html.component({
             m(msg("Coalesce key")),
             [
               field("coalesceKey", m(msg("Coalesce key")), {
+                hint: m(msg("template, optional")),
                 placeholder: "{{body.id}}",
               }),
             ],
@@ -1344,6 +1350,7 @@ export const ScheduledTasksSettings = Html.component({
             m(msg("Coalesce window")),
             [
               field("coalesceWindowSeconds", m(msg("Coalesce window")), {
+                hint: m(msg("seconds, 10–3600")),
                 type: "number",
                 placeholder: "120",
                 range: [10, 3600],
@@ -1521,18 +1528,29 @@ export const ScheduledTasksSettings = Html.component({
                             .children(m(msg("This scheduled task no longer exists.")))
                         : null,
                       FormField(h, m(msg("Runs on")), [
-                        SettingsSelect(h, {
+                        ScheduledTaskEnvironmentSelect(h, {
                           key: "draft-environment",
-                          width: "w-full",
-                          label: m(msg("Runs on")),
-                          value: draftEnvironment,
-                          disabled: draft.editingId !== null || model.saving,
-                          iconSet: "environment",
-                          options: environments,
-                          onChange: (environmentId) =>
-                            ScheduledTasksSettingsMessage.SelectedDraftEnvironment({
-                              environmentId,
-                            }),
+                          props: {
+                            label: m(msg("Runs on")),
+                            value: draftEnvironment,
+                            disabled: draft.editingId !== null || model.saving,
+                            choices: environments.map((environment) => ({
+                              ...environment,
+                              // The section knows the machine kind of the environment in scope;
+                              // others read as servers, as the settings environment list does.
+                              machine:
+                                environment.value ===
+                                (h.props.environmentId ?? h.props.serverSummary?.environmentId)
+                                  ? (h.props.machine ?? "server")
+                                  : "server",
+                            })),
+                          },
+                          onEmit: {
+                            Picked: ({ environmentId }) =>
+                              ScheduledTasksSettingsMessage.SelectedDraftEnvironment({
+                                environmentId,
+                              }),
+                          },
                         }),
                         SelectFieldEnd(h),
                       ]),

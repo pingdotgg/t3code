@@ -153,6 +153,8 @@ export const DataBranchPicker = Html.component({
               disabled: h.props.disabled === true || h.props.cwd === null,
               element: menu.trigger({ element: h.button }),
             })
+              // apps/web's ref picker is a combobox: a trigger that opens a searchable list.
+              .attr("role", "combobox")
               .attr("aria-label", h.props.label)
               .class("w-full")
               .children(
