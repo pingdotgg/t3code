@@ -114,6 +114,10 @@ it.effect("a bare key on the empty panel opens its surface, as the launcher list
     yield* play.press("d");
     yield* play.expectIgnored();
     yield* play.expect(HtmlLocator.role("tab", { name: "Diff" })).toBeAbsent();
+    // The "+" menu opens a surface with the letter it shows, as apps/web's.
+    yield* play.click(HtmlLocator.role("button", { name: "Add panel surface" }));
+    yield* play.press("d");
+    yield* play.expect(HtmlLocator.role("tab", { name: "Diff" })).toExist();
   }).pipe(Effect.provide(testLayer)),
 );
 
@@ -164,6 +168,34 @@ it.effect("keeps a requested test file shown while test files are hidden", () =>
     yield* play.click(HtmlLocator.role("button", { name: "Hide test files" }));
     yield* play.expect(HtmlLocator.role("region", { name: "src/math.test.ts" })).toExist();
   }).pipe(Effect.provide(testLayer)),
+);
+
+// The wire schema refuses a blank cwd, which a thread has until its workspace loads.
+const BlankCwdDies = Layer.effect(
+  FilesApi.FilesApi,
+  Effect.gen(function* () {
+    const api = yield* FilesApi.FilesApi;
+    return {
+      ...api,
+      readFile: (input: Parameters<typeof api.readFile>[0]) =>
+        input.cwd.trim() === ""
+          ? Effect.die(new Error("cwd must be non-blank"))
+          : api.readFile(input),
+    };
+  }),
+);
+
+it.effect("a file tab opened before the thread's workspace loads waits for it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedDiffView, {
+      ...panelProps,
+      cwd: "",
+      request: { seq: 1, ask: PanelAsk.OpenFile({ path: "src/math.ts", line: 0 }) },
+    });
+
+    yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toExist();
+    yield* play.expect(Locator.text("export function clamp")).toBeAbsent();
+  }).pipe(Effect.provide(BlankCwdDies.pipe(Layer.provideMerge(testLayer)))),
 );
 
 // A branch too big to send whole lists its files and reads each patch when it's opened.

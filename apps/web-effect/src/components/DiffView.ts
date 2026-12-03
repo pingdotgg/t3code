@@ -791,8 +791,8 @@ const LAUNCHER_ORDER = [
 ] as const;
 
 /** What the empty panel's launcher opens with a bare key; nothing while a tab shows. */
-const launcherKinds = (props: DiffViewProps, model: DiffViewModel): ReadonlyArray<SurfaceKind> => {
-  if (shownSurfaces(props, model).length > 0) return [];
+/** The surfaces the launcher and the "+" menu can open now. */
+const addableKinds = (props: DiffViewProps, model: DiffViewModel): ReadonlyArray<SurfaceKind> => {
   const available = surfaceAvailability(props, model);
   const kinds = LAUNCHER_ORDER.filter((kind) => available[kind]);
   const sideChat =
@@ -801,6 +801,10 @@ const launcherKinds = (props: DiffViewProps, model: DiffViewModel): ReadonlyArra
     props.sideChats?.hasMessages === true;
   return sideChat ? [...kinds, "sideChat"] : kinds;
 };
+
+/** What the empty panel's launcher opens with a bare key: nothing once a surface shows. */
+const launcherKinds = (props: DiffViewProps, model: DiffViewModel): ReadonlyArray<SurfaceKind> =>
+  shownSurfaces(props, model).length > 0 ? [] : addableKinds(props, model);
 
 /** The message that acts on the thread's pending ask. */
 const requestMessage = (ask: PanelAsk): DiffViewMessage =>
@@ -1340,6 +1344,17 @@ export const DiffViewNoDeps = Html.component({
         },
         { preventDefault: true },
       ),
+      // apps/web's "+" menu opens a surface with the letter it shows. The kit menu's typeahead
+      // takes letters in its own listener, so this listens in the capture phase, before it.
+      model.addMenuOpen &&
+        HtmlSubscription.onDocument(
+          "keydown",
+          (press) => {
+            const kind = launcherShortcut({ ...press, modal: false }, addableKinds(props, model));
+            return kind === null ? undefined : DiffViewMessage.PickedAddSurface({ kind });
+          },
+          { capture: true, preventDefault: true },
+        ),
       props.request != null &&
         Subscription.make(
           `request:${props.request.seq}`,
@@ -1745,6 +1760,9 @@ export const DiffViewNoDeps = Html.component({
                 : DiffViewMessage.RequestedMentionFromPanel({ path: event.path }),
           });
         case "file":
+          // A tab restored on load opens before the thread's workspace is known; reading a file
+          // with no workspace fails, so the tab waits for it.
+          if (props.cwd.length === 0) return Spinner(h, { size: 14 });
           return FilePreview(h, {
             key: surface.id,
             props: {
