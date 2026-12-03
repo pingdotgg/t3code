@@ -141,6 +141,7 @@ const readShownTutor = readThread(undefined, ["messages"]).pipe(
 
 const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: {
   readonly reply: string;
+  readonly source: string;
   readonly purpose: CardPurpose | undefined;
   readonly answers: ReadonlyArray<string>;
   readonly blankAnswers?: ReadonlyArray<string>;
@@ -153,11 +154,12 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
     if (shown === undefined) return { shown, problem: undefined };
     let unknownNumber: { answer: number; tolerance: number } | undefined;
     let checksExplainBack = false;
+    let feedback = "";
     const skipped =
       shown.answeredCardText !== undefined &&
       parseCardAnswer(shown.answeredCardText)?.kind === "skipped";
     const unkeyed = input.purpose === undefined && input.answers.length === 0;
-    if (shown.answeredCardId !== undefined && (skipped || unkeyed)) {
+    if (shown.answeredCardId !== undefined) {
       const { caller, threads } = yield* loadCaller();
       if (caller !== undefined) {
         const result = yield* threads.getTurnItem({
@@ -166,10 +168,14 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
         });
         const item = result.item?.type === "dynamic_tool" ? result.item : undefined;
         const card = item === undefined ? undefined : lessonCardFromToolItem(item);
+        if (card !== undefined && "explanation" in card)
+          feedback = [card.explanation, ...card.wrongOptions.map((wrong) => wrong.wrongIdea)].join(
+            "\n",
+          );
         if (skipped && card !== undefined && "number" in card && card.number !== undefined)
           unknownNumber = { answer: card.number.answer, tolerance: card.number.tolerance };
         const purpose = (item?.input as { readonly purpose?: unknown } | null)?.purpose;
-        if (!skipped && purpose === "explain-back" && caller.activeRunId) {
+        if (unkeyed && !skipped && purpose === "explain-back" && caller.activeRunId) {
           const records = yield* threads.getProjectThreadRecords(
             { projectId: caller.projectId, threadId: caller.id },
             ["turnItems"],
@@ -188,7 +194,7 @@ const refuseCardProblem = Effect.fn("quiz.refuseCardProblem")(function* (input: 
     const problemInput = {
       ...input,
       shownBefore: shown.count,
-      shownText: shown.text,
+      shownText: `${shown.text}\n${feedback}`,
       earlierText: shown.earlierText,
       previousText: shown.previousText,
       answeredCard: shown.answeredCard,
@@ -315,17 +321,23 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
   const pictures = records.turnItems.flatMap((item) => {
     if (item.type !== "dynamic_tool") return [];
     const tool = resolveT3McpToolId(item.toolName);
-    if (tool === "animation_render") return [undefined];
-    if (tool !== "html_render") return [];
-    if (item.status !== "completed") return [undefined];
+    if (tool !== "html_render" && tool !== "animation_render") return [];
     const reference = htmlRenderFromToolItem(item);
-    return reference?.forCard === undefined ? [reference] : [];
+    const tagged =
+      reference?.forCard !== undefined ||
+      (item.input as { readonly forCard?: unknown } | null)?.forCard !== undefined;
+    return [
+      {
+        reference: tool === "html_render" && item.status === "completed" ? reference : undefined,
+        tagged,
+      },
+    ];
   });
   if (pictures.length === 0) return true;
   let checked = true;
-  for (const picture of pictures) {
+  for (const { reference: picture, tagged } of pictures) {
     if (picture === undefined) {
-      checked = false;
+      if (!tagged) checked = false;
       continue;
     }
     const html = yield* htmlRender
@@ -337,7 +349,7 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
       html === undefined ||
       UNREADABLE_PICTURE_CONTENT.test(html.replace(THEME_BOOTSTRAP_SCRIPT, ""))
     ) {
-      checked = false;
+      if (!tagged) checked = false;
       continue;
     }
     const text = stripHtmlText(html);
@@ -352,7 +364,7 @@ const checkEarlierPictures = Effect.fn("quiz.checkEarlierPictures")(function* (
       answer === undefined &&
       lessonCardAnswers(card).some((candidate) => statesShortAnswer(text, candidate))
     ) {
-      checked = false;
+      if (!tagged) checked = false;
       continue;
     }
     if (answer !== undefined) {
@@ -383,6 +395,7 @@ const handlers = {
       }
       const shown = yield* refuseCardProblem({
         reply: input.reply,
+        source: input.source,
         purpose: input.purpose,
         verdict: input.verdict,
         answers: lessonCardAnswers(card),
@@ -415,6 +428,7 @@ const handlers = {
       }
       const shown = yield* refuseCardProblem({
         reply: input.reply,
+        source: input.source,
         purpose: input.purpose,
         verdict: input.verdict,
         answers: lessonCardAnswers(card),

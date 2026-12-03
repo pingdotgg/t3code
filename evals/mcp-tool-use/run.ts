@@ -2668,6 +2668,7 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
       if (problem !== undefined) return failed(problem);
       const replyProblem = cardReplyProblem({
         reply,
+        source: input.source,
         purpose: CARD_PURPOSES.find((purpose) => isRecord(input) && input.purpose === purpose),
         shownBefore: sample.shownSinceLastUser,
         shownText: sample.shownTextSinceLastUser,

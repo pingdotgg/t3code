@@ -203,6 +203,80 @@ describe("quiz cards", () => {
     expect(replies.has("new")).toBe(false);
   });
 
+  it("statesAnswer reads through Markdown emphasis", () => {
+    expect(statesAnswer("friction pulls it back *down* the slope", "Down the slope")).toBe(true);
+    expect(statesAnswer("friction pulls it back down the slope", "**Down** the _slope_")).toBe(
+      true,
+    );
+  });
+
+  it("refuses a number card when the text above restates an earlier formula", () => {
+    const shownText = String.raw`Correct, and your working is the full method: find $F_N = W\cos\theta$ first, then $f=\mu F_N$.
+
+The full recipe for a block sliding down a ramp:
+1. Split the weight into $W\sin\theta$ and $W\cos\theta$.
+2. Perpendicular to the slope the forces balance, so $F_N = W\cos\theta$, and then $f=\mu F_N$.
+3. Along the slope, $F_{net} = W\sin\theta - f$, and then $a = F_{net}/m$.`;
+    const input = {
+      reply:
+        "A crate weighing 50 N slides down a 37° ramp with coefficient of friction 0.5. Use g = 10 m/s², sin 37° = 0.6 and cos 37° = 0.8.",
+      shownBefore: shownText.length,
+      shownText,
+      numberCard: true,
+      answers: ["2"],
+    };
+    expect(cardReplyProblem(input)).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        ...input,
+        earlierText: String.raw`Sliding friction is $f = \mu F_N$. With no motion into the ramp, $F_N = W\cos\theta$.`,
+      }),
+    ).toMatch(/formula restated right above/u);
+  });
+
+  it("a Source line that states the answer refuses the card", () => {
+    const input = { reply: "Try a new case.", shownBefore: 250, answers: ["Down the slope"] };
+    expect(cardReplyProblem(input)).toBeUndefined();
+    expect(
+      cardReplyProblem({ ...input, source: "Diagram: friction points down the slope" }),
+    ).toMatch(/answer is stated/u);
+  });
+
+  it("refuses a two-case pair quiz whose outcomes the text above states", () => {
+    const input = {
+      reply:
+        "Same task, two runs: A saves a readable board with no tracks; B saves a file cut off mid-write.",
+      shownBefore: 250,
+      answers: ["A is 0.01 or more; B is exactly 0"],
+      quiz: {
+        question: "Which pair of rewards do runs A and B record?",
+        wrongOptions: [
+          "Both are exactly 0",
+          "Both are 0.01 or more",
+          "A is exactly 0; B is 0.01 or more",
+        ],
+      },
+    };
+    expect(cardReplyProblem(input)).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        ...input,
+        shownText:
+          "The gate asks whether KiCad can read the board file. If yes, even if every check fails, the dead band's formula still gives at least 0.01. If no, nothing is graded and the reward is exactly 0.",
+      }),
+    ).toMatch(/which case gets which outcome/u);
+    expect(
+      cardReplyProblem({ ...input, shownText: "There are 0 tracks and 0.01 mm gaps." }),
+    ).toBeUndefined();
+    expect(
+      cardReplyProblem({
+        ...input,
+        previousText: "The floor is 0.01.",
+        shownText: "An unreadable board's reward equals 0.",
+      }),
+    ).toMatch(/which case gets which outcome/u);
+  });
+
   it("requires teaching in the visible reply unless a purpose permits framing", () => {
     expect(MIN_CARD_REPLY_CHARS).toBe(250);
     expect(cardReplyProblem({ reply: "Short.", shownBefore: 0 })).toBeDefined();
