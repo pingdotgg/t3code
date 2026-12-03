@@ -92,7 +92,7 @@ import {
   pasteDecision,
   shouldHandleComposerAttachmentPaste,
 } from "../attachmentFiles.ts";
-import { citationCommentAnchorId } from "./citationAnchor.ts";
+import { citationBeforeCaret, citationCommentAnchorId } from "./citationAnchor.ts";
 import { reconcileControlledValue, type PromptSnapshot } from "./controlledValue.ts";
 import { markdownMathRanges } from "../../../lib/wordsMarkdown.ts";
 import {
@@ -1110,10 +1110,9 @@ export function createPromptEditor(
       !event.ctrlKey &&
       view.state.selection.empty
     ) {
-      const { $from } = view.state.selection;
-      const citation = $from.nodeBefore;
-      if (citation?.type.name === "composer-citation") {
-        const chip = view.nodeDOM($from.pos - citation.nodeSize);
+      const citationStart = citationBeforeCaret(view.state.selection.$from);
+      if (citationStart !== null) {
+        const chip = view.nodeDOM(citationStart);
         const commentButton =
           chip instanceof HTMLElement
             ? chip.querySelector<HTMLElement>("[data-citation-comment-trigger]")
