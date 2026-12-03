@@ -1,6 +1,7 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
+import { usePrimaryPlanaCapabilities } from "../plana/capabilities";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -1983,7 +1984,23 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  const rootGroups = buildRootGroups({ actionItems, recentThreadItems }, messages);
+  const planaCapabilities = usePrimaryPlanaCapabilities();
+  const visibleActionItems = planaCapabilities.devCommands
+    ? actionItems
+    : actionItems.filter(
+        (item) =>
+          item.value === "action:new-thread" ||
+          item.value === "action:new-thread-in" ||
+          item.value === "action:settings" ||
+          item.value === changeThemeItem.value ||
+          item.value === changeAppearanceItem.value ||
+          item.value.startsWith("action:workspace-focus:"),
+      );
+
+  const rootGroups = buildRootGroups(
+    { actionItems: visibleActionItems, recentThreadItems },
+    messages,
+  );
   const sourceSelectionViewValue =
     addProjectEnvironmentId === null ? null : `sources:${addProjectEnvironmentId}`;
   const activeGroups =
@@ -2024,7 +2041,7 @@ function OpenCommandPaletteDialog(props: {
         ? {
             allOptions: {
               rootGroups,
-              nestedItems: buildNestedSearchItems(actionItems, deferredQuery),
+              nestedItems: buildNestedSearchItems(visibleActionItems, deferredQuery),
             },
           }
         : {}),

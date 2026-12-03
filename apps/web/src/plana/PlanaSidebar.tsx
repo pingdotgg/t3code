@@ -1,0 +1,362 @@
+import {
+  scopeProjectRef,
+  scopedProjectKey,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { isThreadWorking } from "@t3tools/client-runtime/state/thread-inbox";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
+import { useGT } from "gt-react";
+import {
+  ArrowLeftIcon,
+  Building2Icon,
+  ChevronsUpDownIcon,
+  LayoutDashboardIcon,
+  MessageSquareIcon,
+  PlusIcon,
+  SettingsIcon,
+  SquarePenIcon,
+} from "lucide-react";
+import type { ReactNode } from "react";
+
+import { Badge } from "../components/ui/badge";
+import { Button } from "../components/ui/button";
+import {
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarTrigger,
+  useSidebarMobile,
+} from "../components/ui/sidebar";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useScratchProject } from "../hooks/useScratchProject";
+import { useVisibleThreadShells } from "../state/entities";
+import { usePrimaryEnvironmentId } from "../state/environments";
+import { buildThreadRouteParams, isThreadRoutePathname } from "../threadRoutes";
+import { PlanaLogo } from "./PlanaLogo";
+import { useActiveProperty } from "./useActiveProperty";
+
+function SectionHeader({
+  title,
+  addLabel,
+  onAdd,
+}: {
+  title: string;
+  addLabel?: string;
+  onAdd?: () => void;
+}): ReactNode {
+  return (
+    <div className="flex items-center justify-between px-2 py-1">
+      <h2 className="text-xs font-medium text-muted-foreground">{title}</h2>
+      {onAdd && addLabel ? (
+        <Button aria-label={addLabel} onClick={onAdd} size="icon-xs" type="button" variant="ghost">
+          <PlusIcon className="size-3.5" />
+        </Button>
+      ) : null}
+    </div>
+  );
+}
+
+export const USE_PLANA_SIDEBAR: boolean = true;
+
+/* oxlint-disable t3code/no-untranslated-copy -- Plana Swedish domain labels */
+export function PlanaSidebar(): ReactNode {
+  const gt = useGT();
+  const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const { activeProperty, activePropertyRef, isPropertyOverview, properties, scratchProjectKeys } =
+    useActiveProperty();
+  const threads = useVisibleThreadShells();
+  const handleNewThread = useNewThreadHandler();
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { scratchEnvironmentId, startScratchThread } = useScratchProject();
+  const scratchTargetEnvironmentId = scratchEnvironmentId(primaryEnvironmentId);
+
+  const closeMobileSidebar = () => {
+    if (isMobile) setOpenMobile(false);
+  };
+
+  const openPortfolio = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/" });
+  };
+
+  const openPropertyOverview = (project: EnvironmentProject) => {
+    closeMobileSidebar();
+    void handleNewThread(scopeProjectRef(project.environmentId, project.id));
+  };
+
+  const startNewPropertyThread = () => {
+    closeMobileSidebar();
+    if (activePropertyRef) {
+      void handleNewThread(activePropertyRef);
+    } else {
+      void navigate({ to: "/" });
+    }
+  };
+
+  const startGeneralConversation = () => {
+    closeMobileSidebar();
+    if (scratchTargetEnvironmentId !== null) {
+      void startScratchThread(scratchTargetEnvironmentId);
+    }
+  };
+
+  const propertyThreads = activeProperty
+    ? threads
+        .filter(
+          (thread) =>
+            thread.environmentId === activeProperty.environmentId &&
+            thread.projectId === activeProperty.id,
+        )
+        .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+    : [];
+
+  const generalThreads =
+    activeProperty === null
+      ? threads
+          .filter((thread) =>
+            scratchProjectKeys.has(
+              scopedProjectKey(scopeProjectRef(thread.environmentId, thread.projectId)),
+            ),
+          )
+          .toSorted((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt))
+      : [];
+
+  const isPortfolioHome = pathname === "/";
+
+  return (
+    <>
+      <div className="relative flex h-[var(--workspace-topbar-height)] shrink-0 flex-row items-center gap-2 pr-3">
+        <div className="relative top-[calc(var(--workspace-controls-top)-env(safe-area-inset-top))] z-10 ml-[calc(var(--workspace-controls-left)+1px-env(safe-area-inset-left))] flex shrink-0 items-center md:hidden">
+          <SidebarTrigger
+            variant="ghost"
+            className="relative top-auto translate-y-0"
+            aria-label={gt`Toggle main sidebar`}
+          />
+        </div>
+        <div className="relative z-10 flex h-8 min-w-0 flex-1 items-center md:ml-[var(--workspace-titlebar-content-left)]">
+          <button
+            aria-label="Plana, alla fastigheter"
+            className="flex cursor-pointer items-center rounded-md px-1 py-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            onClick={openPortfolio}
+            type="button"
+          >
+            <PlanaLogo className="h-4 w-auto shrink-0 text-foreground" />
+          </button>
+        </div>
+      </div>
+
+      {activeProperty ? (
+        <>
+          <div className="flex flex-col gap-1 px-2 pb-2">
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton onClick={openPortfolio}>
+                  <ArrowLeftIcon className="size-4" />
+                  <span className="flex-1 truncate">Alla fastigheter</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+
+            <label className="relative grid min-w-0 rounded-lg px-2.5 py-2 hover:bg-accent focus-within:ring-2 focus-within:ring-ring focus-within:ring-inset">
+              <span className="truncate pr-5 text-sm font-medium text-foreground">
+                {activeProperty.title}
+              </span>
+              <span className="truncate pr-5 text-xs text-muted-foreground">
+                {activeProperty.workspaceRoot}
+              </span>
+              <ChevronsUpDownIcon
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <select
+                aria-label="Byt fastighet"
+                className="absolute inset-0 cursor-pointer opacity-0"
+                onChange={(event) => {
+                  const next = properties.find(
+                    (project) =>
+                      scopedProjectKey(scopeProjectRef(project.environmentId, project.id)) ===
+                      event.target.value,
+                  );
+                  if (next) openPropertyOverview(next);
+                }}
+                value={scopedProjectKey(
+                  scopeProjectRef(activeProperty.environmentId, activeProperty.id),
+                )}
+              >
+                {properties.map((project) => {
+                  const key = scopedProjectKey(scopeProjectRef(project.environmentId, project.id));
+                  return (
+                    <option key={key} value={key}>
+                      {project.title}
+                    </option>
+                  );
+                })}
+              </select>
+            </label>
+
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton isActive={isPropertyOverview} onClick={startNewPropertyThread}>
+                  <LayoutDashboardIcon className="size-4" />
+                  <span className="flex-1 truncate">Översikt</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </div>
+
+          <hr className="mx-2 border-border" />
+
+          <SidebarContent>
+            <SidebarGroup>
+              <SectionHeader addLabel="Nytt samtal" onAdd={startNewPropertyThread} title="Samtal" />
+              <SidebarMenu>
+                {propertyThreads.length === 0 ? (
+                  <p className="px-2 py-1 text-xs text-muted-foreground">Inga samtal ännu</p>
+                ) : (
+                  propertyThreads.slice(0, 20).map((thread) => {
+                    const ref = scopeThreadRef(thread.environmentId, thread.id);
+                    const active = isThreadRoutePathname(pathname, ref);
+                    const working = isThreadWorking(thread);
+                    return (
+                      <SidebarMenuItem key={`${thread.environmentId}:${thread.id}`}>
+                        <SidebarMenuButton
+                          isActive={active}
+                          onClick={() => {
+                            closeMobileSidebar();
+                            void navigate({
+                              to: "/$environmentId/$threadId",
+                              params: buildThreadRouteParams(ref),
+                            });
+                          }}
+                        >
+                          <MessageSquareIcon className="size-4" />
+                          <span className="flex-1 truncate">{thread.title || "Nytt samtal"}</span>
+                          {working ? (
+                            <Badge size="sm" variant="info">
+                              Pågår
+                            </Badge>
+                          ) : null}
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    );
+                  })
+                )}
+              </SidebarMenu>
+            </SidebarGroup>
+          </SidebarContent>
+        </>
+      ) : (
+        <>
+          <div className="flex flex-col gap-1 px-2 pb-2">
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton isActive={isPortfolioHome} onClick={openPortfolio}>
+                  <Building2Icon className="size-4" />
+                  <span className="flex-1 truncate">Fastigheter</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+              {scratchTargetEnvironmentId !== null ? (
+                <SidebarMenuItem>
+                  <SidebarMenuButton
+                    isActive={pathname.startsWith("/draft/")}
+                    onClick={startGeneralConversation}
+                  >
+                    <SquarePenIcon className="size-4" />
+                    <span className="flex-1 truncate">Ny konversation</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ) : null}
+            </SidebarMenu>
+          </div>
+
+          <hr className="mx-2 border-border" />
+
+          <SidebarContent>
+            {properties.length > 0 ? (
+              <SidebarGroup>
+                <SectionHeader title="Fastigheter" />
+                <SidebarMenu>
+                  {properties.map((project) => {
+                    const key = scopedProjectKey(
+                      scopeProjectRef(project.environmentId, project.id),
+                    );
+                    return (
+                      <SidebarMenuItem key={key}>
+                        <SidebarMenuButton onClick={() => openPropertyOverview(project)}>
+                          <Building2Icon className="size-4" />
+                          <span className="flex-1 truncate">{project.title}</span>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    );
+                  })}
+                </SidebarMenu>
+              </SidebarGroup>
+            ) : null}
+
+            {generalThreads.length > 0 ? (
+              <SidebarGroup>
+                <SectionHeader
+                  {...(scratchTargetEnvironmentId !== null
+                    ? { addLabel: "Ny konversation", onAdd: startGeneralConversation }
+                    : {})}
+                  title="Konversationer"
+                />
+                <SidebarMenu>
+                  {generalThreads.slice(0, 20).map((thread) => {
+                    const ref = scopeThreadRef(thread.environmentId, thread.id);
+                    const active = isThreadRoutePathname(pathname, ref);
+                    const working = isThreadWorking(thread);
+                    return (
+                      <SidebarMenuItem key={`${thread.environmentId}:${thread.id}`}>
+                        <SidebarMenuButton
+                          isActive={active}
+                          onClick={() => {
+                            closeMobileSidebar();
+                            void navigate({
+                              to: "/$environmentId/$threadId",
+                              params: buildThreadRouteParams(ref),
+                            });
+                          }}
+                        >
+                          <MessageSquareIcon className="size-4" />
+                          <span className="flex-1 truncate">{thread.title || "Nytt samtal"}</span>
+                          {working ? (
+                            <Badge size="sm" variant="info">
+                              Pågår
+                            </Badge>
+                          ) : null}
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    );
+                  })}
+                </SidebarMenu>
+              </SidebarGroup>
+            ) : null}
+          </SidebarContent>
+        </>
+      )}
+
+      <SidebarFooter>
+        <SidebarMenu>
+          <SidebarMenuItem>
+            <SidebarMenuButton
+              isActive={pathname.startsWith("/settings")}
+              onClick={closeMobileSidebar}
+              render={<Link to="/settings/general" />}
+            >
+              <SettingsIcon className="size-4" />
+              <span>Inställningar</span>
+            </SidebarMenuButton>
+          </SidebarMenuItem>
+        </SidebarMenu>
+      </SidebarFooter>
+    </>
+  );
+}
+/* oxlint-enable t3code/no-untranslated-copy */

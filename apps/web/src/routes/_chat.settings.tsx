@@ -1,5 +1,13 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, redirect, useLocation, useRouter } from "@tanstack/react-router";
+import {
+  Navigate,
+  Outlet,
+  createFileRoute,
+  redirect,
+  useLocation,
+  useRouter,
+} from "@tanstack/react-router";
+import { isSettingsSectionAllowed, usePrimaryPlanaCapabilities } from "../plana/capabilities";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { RotateCcwIcon } from "lucide-react";
@@ -147,6 +155,15 @@ function SettingsContentLayout() {
       ? environment?.environmentId
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
+  const { allowedSettingsSections } = usePrimaryPlanaCapabilities();
+  const firstAllowedSection = allowedSettingsSections?.[0];
+  if (
+    firstAllowedSection &&
+    navPathname.startsWith("/settings") &&
+    !isSettingsSectionAllowed(allowedSettingsSections, navPathname)
+  ) {
+    return <Navigate replace to={firstAllowedSection} />;
+  }
 
   return (
     <AppRouteModal label={gt`Settings`}>

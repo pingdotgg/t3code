@@ -66,6 +66,7 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { isSettingsSectionAllowed, usePrimaryPlanaCapabilities } from "../../plana/capabilities";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -147,8 +148,14 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   // Below md the nav is an icon rail; searching expands it over the page.
   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
   const [activeResultIndex, setActiveResultIndex] = useState(0);
+  const { allowedSettingsSections } = usePrimaryPlanaCapabilities();
   const searchableItems = useAvailableSettingsSearchItems();
-  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment());
+  const navGroups = settingsNavGroups(useHasSecretProvidersEnvironment())
+    .map((group) => ({
+      ...group,
+      paths: group.paths.filter((to) => isSettingsSectionAllowed(allowedSettingsSections, to)),
+    }))
+    .filter((group) => group.paths.length > 0);
   const results = searchSettings(query, searchableItems, m);
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;

@@ -2793,7 +2793,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     : composerControlsCollapsed
       ? 0
       : expandedControlsIconOnlyBlockCount;
-  const composerControls = (
+  const showComposerControls =
+    managedPolicy?.limits?.modelPicker !== false || managedPolicy?.limits?.accessControls !== false;
+  const composerControls = !showComposerControls ? null : (
     <RuntimeModeLimitsTargetContext value={runtimeModeLimitsFor}>
       <ComposerControlsBar
         environmentId={environmentId}

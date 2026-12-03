@@ -85,6 +85,20 @@ export const ManagedPolicyLimits = Schema.Struct({
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   /** `false` turns a project's `worktreeLayout` commands off: none runs, approved or not. */
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  /** `false` hides the model & provider picker in the composer. */
+  modelPicker: Schema.optionalKey(Schema.Boolean),
+  /** `false` hides Git/GitHub branch, checkout, and PR controls. */
+  gitControls: Schema.optionalKey(Schema.Boolean),
+  /** `false` hides the thread access/permission mode selector in the composer. */
+  accessControls: Schema.optionalKey(Schema.Boolean),
+  /** `false` hides the floating top-right workspace/Git details card. */
+  workspaceDetails: Schema.optionalKey(Schema.Boolean),
+  /** `false` hides developer side-panel toggles and the terminal drawer. */
+  devPanels: Schema.optionalKey(Schema.Boolean),
+  /** `false` hides developer/admin commands (restart, git, MCP, add project, usage) in Cmd+K. */
+  devCommands: Schema.optionalKey(Schema.Boolean),
+  /** When set, only these Settings paths (e.g. `"/settings/appearance"`) are shown and reachable. */
+  allowedSettingsSections: Schema.optionalKey(Schema.NonEmptyArray(TrimmedNonEmptyString)),
   providers: Schema.optionalKey(ManagedProviderLimits),
   updates: Schema.optionalKey(ManagedUpdatesPolicy),
 });
@@ -101,6 +115,13 @@ export const ManagedPolicySummaryLimits = Schema.Struct({
   browserCookieImport: Schema.optionalKey(Schema.Boolean),
   previewTunnel: Schema.optionalKey(Schema.Boolean),
   worktreeLayoutCommands: Schema.optionalKey(Schema.Boolean),
+  modelPicker: Schema.optionalKey(Schema.Boolean),
+  gitControls: Schema.optionalKey(Schema.Boolean),
+  accessControls: Schema.optionalKey(Schema.Boolean),
+  workspaceDetails: Schema.optionalKey(Schema.Boolean),
+  devPanels: Schema.optionalKey(Schema.Boolean),
+  devCommands: Schema.optionalKey(Schema.Boolean),
+  allowedSettingsSections: Schema.optionalKey(Schema.NonEmptyArray(TrimmedNonEmptyString)),
   providers: Schema.optionalKey(
     Schema.Struct({
       /** Absent means every driver is allowed. */

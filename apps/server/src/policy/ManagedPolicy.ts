@@ -137,6 +137,13 @@ function summarizeLimits(
     browserCookieImport,
     previewTunnel,
     worktreeLayoutCommands,
+    modelPicker,
+    gitControls,
+    accessControls,
+    workspaceDetails,
+    devPanels,
+    devCommands,
+    allowedSettingsSections,
     providers,
     updates,
   } = document.limits ?? {};
@@ -150,6 +157,13 @@ function summarizeLimits(
     ...(browserCookieImport === undefined ? {} : { browserCookieImport }),
     ...(previewTunnel === undefined ? {} : { previewTunnel }),
     ...(worktreeLayoutCommands === undefined ? {} : { worktreeLayoutCommands }),
+    ...(modelPicker === undefined ? {} : { modelPicker }),
+    ...(gitControls === undefined ? {} : { gitControls }),
+    ...(accessControls === undefined ? {} : { accessControls }),
+    ...(workspaceDetails === undefined ? {} : { workspaceDetails }),
+    ...(devPanels === undefined ? {} : { devPanels }),
+    ...(devCommands === undefined ? {} : { devCommands }),
+    ...(allowedSettingsSections === undefined ? {} : { allowedSettingsSections }),
     ...(providers?.allowedDrivers === undefined && Object.keys(lockedInstanceFields).length === 0
       ? {}
       : {
