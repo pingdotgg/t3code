@@ -869,6 +869,78 @@ describe("chunked Markdown footnotes", () => {
     expect(findFootnoteRefChunkIndex(footnotes!, 1, 3)).toBeNull();
   });
 
+  it("keeps footnote look-alikes in quoted fenced code literal", () => {
+    const text = [
+      "> ~~~",
+      "> [^fake]",
+      "> ~~~",
+      "",
+      "lead ".repeat(900).trimEnd(),
+      "",
+      "# Real[^real]",
+      "",
+      "[^fake]: Fake note",
+      "[^real]: Real note",
+    ].join("\n");
+
+    expect(splitMarkdown(text).footnotes?.chunkRefs).toEqual([[], ["real"]]);
+  });
+
+  it("keeps footnote look-alikes literal until the nested fence or quote ends", () => {
+    const text = [
+      "> > ~~~~",
+      "> > > ~~~~",
+      "> > [^fake]",
+      "> > ~~~~",
+      "> > Quoted prose[^real]",
+      "> > ~~~",
+      "> > [^fake]",
+      "> Outer prose[^real]",
+      "",
+      "lead ".repeat(900).trimEnd(),
+      "",
+      "# Real[^real]",
+      "",
+      "[^fake]: Fake note",
+      "[^real]: Real note",
+    ].join("\n");
+
+    expect(splitMarkdown(text).footnotes?.chunkRefs).toEqual([["real", "real"], ["real"]]);
+  });
+
+  it.each([
+    ["a list item ends", ["> - item", ">", ">   ~~~", ">   [^fake]", "> Outside[^real]"]],
+    [
+      "a fence after nested list markers closes",
+      ["> - - ~~~", ">     [^fake]", ">     ~~~", "> Outside[^real]"],
+    ],
+    [
+      "an ordered sibling item opens a fence",
+      ["> 1. item", "> 2. ~~~", ">    [^fake]", ">    ~~~", "> After[^real]"],
+    ],
+    [
+      "a setext heading precedes an ordered item with a fence",
+      ["> Heading", "> ===", "> 2. ~~~", ">    [^fake]", ">    ~~~", "> After[^real]"],
+    ],
+    [
+      "an HTML comment ends",
+      ["> <!--", "> ~~~", "> -->", "> Quoted prose[^real]", "> ~~~", "> [^fake]", "> ~~~"],
+    ],
+  ])("keeps a real quoted reference when %s", (_name, quote) => {
+    const text = [
+      ...quote,
+      "",
+      "lead ".repeat(900).trimEnd(),
+      "",
+      "# Real[^real]",
+      "",
+      "[^fake]: Fake note",
+      "[^real]: Real note",
+    ].join("\n");
+
+    expect(splitMarkdown(text).footnotes?.chunkRefs).toEqual([["real"], ["real"]]);
+  });
+
   it.each([" \t", "  \t", "   \t"])(
     "keeps a footnote paragraph indented with %j as a continuation",
     (indent) => {

@@ -21,13 +21,14 @@ const BLOCK_START = /^[\p{L}\p{N}`[!|>]/u;
 const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 // Further markers on an item's first line open nested items that start on the same line.
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
-const BLOCK_QUOTE = /^ {0,3}>/;
+const BLOCK_QUOTE = /^ {0,3}>[ \t]?/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
+const HTML_COMMENT_OPEN = /^ {0,3}<!(?=--)/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
   [/^ {0,3}<(?:script|pre|style|textarea)(?=[ \t>]|\r?$)/i, /<\/(?:script|pre|style|textarea)>/i],
   // "<!-->" and "<!--->" close themselves, so the closer is searched from just after "<!".
-  [/^ {0,3}<!(?=--)/, /-->/],
+  [HTML_COMMENT_OPEN, /-->/],
   [/^ {0,3}<\?/, /\?>/],
   [/^ {0,3}<!\[CDATA\[/, /\]\]>/],
   [/^ {0,3}<![A-Za-z]/, />/],
@@ -932,6 +933,9 @@ function splitMarkdownBlocks(
 
   // 0 not prose, 1 paragraph text, 2 heading or break, 3 list item or quote opener, 4 table row.
   const isBodyLine = mayHaveFootnotes ? new Uint8Array(sourceLines.length) : null;
+  let quotedBlock: { depth: number; indent: number; closes: (line: string) => boolean } | undefined;
+  const quotedListIndents: number[][] = [];
+  let quotedParagraphDepth = 0;
 
   let flowStart = 0;
   let parsedThrough = 0;
@@ -1345,6 +1349,94 @@ function splitMarkdownBlocks(
       }
     }
 
+    if (isBodyLine) {
+      let content = line;
+      let depth = 0;
+      let column = 0;
+      const maxQuoteDepth = quotedBlock?.depth ?? (isBodyLine[lineIndex] ? Infinity : 0);
+      while (depth < maxQuoteDepth) {
+        const prefix = BLOCK_QUOTE.exec(content)?.[0];
+        if (!prefix) break;
+        column += prefix.length;
+        const padding = prefix.endsWith("\t") ? " ".repeat((4 - (column % 4)) % 4) : "";
+        content = padding + content.slice(prefix.length);
+        depth++;
+      }
+      if (quotedListIndents.length > depth) quotedListIndents.length = depth;
+      if (depth === 0) {
+        quotedBlock = undefined;
+        quotedParagraphDepth = 0;
+      } else {
+        const leading = /^[ \t]*/.exec(content)![0];
+        const indent = indentationColumn(leading, column) - column;
+        const quoteBlank = BLANK_LINE.test(content);
+        const itemIndents = quotedListIndents[depth - 1];
+        if (
+          quotedBlock &&
+          (depth !== quotedBlock.depth || (!quoteBlank && indent < quotedBlock.indent))
+        ) {
+          quotedBlock = undefined;
+        }
+        if (quotedBlock) {
+          isBodyLine[lineIndex] = 0;
+          const relative =
+            " ".repeat(Math.min(4, Math.max(0, indent - quotedBlock.indent))) +
+            content.slice(leading.length);
+          if (quotedBlock.closes(relative)) quotedBlock = undefined;
+        } else if (isBodyLine[lineIndex]) {
+          if (!quoteBlank && itemIndents?.length && itemIndents.at(-1)! > indent) {
+            while (itemIndents.length && itemIndents.at(-1)! > indent) itemIndents.pop();
+            // Leaving an item ends its paragraph, so a sibling item numbered 2 is not an interruption.
+            quotedParagraphDepth = 0;
+          }
+          let itemIndent = itemIndents?.at(-1) ?? 0;
+          let relative =
+            " ".repeat(Math.min(4, Math.max(0, indent - itemIndent))) +
+            content.slice(leading.length);
+          const item = THEMATIC_BREAK.test(relative) ? null : LIST_ITEM.exec(relative);
+          if (item) {
+            const itemContent = relative.slice(item[0].length);
+            const itemIsEmpty = BLANK_LINE.test(itemContent);
+            const marker = item[1]!;
+            if (
+              quotedParagraphDepth !== depth ||
+              (!itemIsEmpty && (!/\d/.test(marker) || /(?:^| )1[.)]$/.test(marker)))
+            ) {
+              const markerEnd = itemIndent + item[1]!.length;
+              const padded = indentationColumn(item[2]!, column + markerEnd) - column;
+              const startsIndentedCode = padded - markerEnd > 4;
+              itemIndent = itemIsEmpty || startsIndentedCode ? markerEnd + 1 : padded;
+              const indents = (quotedListIndents[depth - 1] ??= []);
+              indents.push(itemIndent);
+              relative = startsIndentedCode ? "" : itemContent;
+              if (!startsIndentedCode && !itemIsEmpty) {
+                for (const [matched, nested, padding] of itemContent.matchAll(NESTED_LIST_MARKER)) {
+                  const nestedEnd = itemIndent + nested!.length;
+                  relative = relative.slice(matched.length);
+                  itemIndent = BLANK_LINE.test(relative)
+                    ? nestedEnd + 1
+                    : indentationColumn(padding!, column + nestedEnd) - column;
+                  indents.push(itemIndent);
+                }
+              }
+            }
+          }
+          if (FENCE_OPEN.test(relative) || HTML_COMMENT_OPEN.test(relative)) {
+            const closer = blockCloser(relative);
+            if (closer) quotedBlock = { depth, indent: itemIndent, closes: closer };
+            isBodyLine[lineIndex] = 0;
+            quotedParagraphDepth = 0;
+          } else {
+            const endsSetextHeading =
+              quotedParagraphDepth === depth && SETEXT_UNDERLINE.test(relative);
+            quotedParagraphDepth =
+              !BLANK_LINE.test(relative) && !opensNonParagraph(relative) && !endsSetextHeading
+                ? depth
+                : 0;
+          }
+        }
+      }
+    }
     if (closes === closesAtBlankLine)
       openWrappers = Math.max(0, openWrappers + openedWrappers(line));
     first = false;
