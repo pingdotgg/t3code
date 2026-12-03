@@ -27,10 +27,13 @@ function validate(rules: string) {
 
 for (const [why, rule] of [
   ["a user's uid", "    meta skuid 1010 goto confined"],
-  ["a user's uid, negated", "    meta skuid != 1011 accept"],
   [
     "a unit's cgroup, two levels deep",
-    '    socket cgroupv2 level 2 != "system.slice/invz-inv2a.service" reject',
+    '    socket cgroupv2 level 2 "system.slice/invz-inv2a.service" accept',
+  ],
+  [
+    "everything outside a unit's cgroup, bounded by its user's ct mark",
+    '    iifname "lo" ct mark 0x7a0003f2 ct direction original socket cgroupv2 level 2 != "system.slice/invz-inv2a.service" reject',
   ],
   ["no user or cgroup match at all", '    oifname "lo" accept'],
 ] as const)
@@ -58,6 +61,26 @@ for (const [why, rule, said] of [
     "a set of users",
     "    meta skuid { 1007, 1008 } goto confined",
     /name each user in a rule of its own/,
+  ],
+  [
+    "a negated user (everyone else, root among them)",
+    "    meta skuid != 1010 drop",
+    /a negated user or group match/,
+  ],
+  [
+    "a negated user, even with accept",
+    "    meta skuid != 1010 accept",
+    /a negated user or group match/,
+  ],
+  [
+    "everything outside a cgroup, unbounded",
+    '    socket cgroupv2 level 2 != "system.slice/invz-inv2a.service" reject',
+    /no ct mark match: it holds every other process/,
+  ],
+  [
+    "a cgroup bounded only by setting a mark, not matching one",
+    '    ct mark set 0x1 socket cgroupv2 level 2 != "system.slice/invz-inv2a.service" reject',
+    /no ct mark match/,
   ],
   [
     "a whole slice",
@@ -93,6 +116,13 @@ NodeTest.test("a zone's rules load through the guard alone", () => {
   );
   const setup = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "setup.sh"), "utf8");
   NodeAssert.match(setup, /invz-nft-load --validate/);
+  // A rule file is checked before it takes the place of the one the units load.
+  const checked = setup.indexOf('invz-nft-load --validate "$ZONE_ETC/.$rules.nft"');
+  const placed = setup.indexOf('mv "$ZONE_ETC/.$rules.nft" "$ZONE_ETC/$rules.nft"');
+  NodeAssert.ok(
+    checked >= 0 && placed > checked,
+    "setup.sh checks each rule before moving it into place",
+  );
 });
 
 NodeTest.test(
@@ -125,6 +155,28 @@ NodeTest.test(
     NodeAssert.match(
       unit,
       /^ExecStartPre=\+\/usr\/local\/sbin\/invz-nft-load \/etc\/invz-@ZONE@\/loopback\.nft$/m,
+    );
+  },
+);
+
+NodeTest.test(
+  "a file that includes another is refused: the rules checked are the rules loaded",
+  () => {
+    const inner = NodePath.join(dir, "inner.nft");
+    NodeFS.writeFileSync(
+      inner,
+      "table inet t { chain out { type filter hook output priority 0; meta skuid 0 drop; } }\n",
+    );
+    const outer = NodePath.join(dir, "outer.nft");
+    NodeFS.writeFileSync(outer, `include "${inner}"\n`);
+    const run = NodeChildProcess.spawnSync("bash", [GUARD, "--validate", outer], {
+      encoding: "utf8",
+      env: { PATH: "/usr/bin:/bin" },
+    });
+    NodeAssert.equal(run.status, 1);
+    NodeAssert.match(
+      run.stderr,
+      /it includes .*inner\.nft.*: every rule must be in the file checked/,
     );
   },
 );
