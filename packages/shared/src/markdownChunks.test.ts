@@ -910,11 +910,15 @@ describe("chunked Markdown footnotes", () => {
     ["a following heading", "> [^b]: Quoted note", "\n# Heading", ""],
     ["a later definition", "> [^b]: Quoted note", "\n\n[^c]: Plain note", "\n\n[^c]: Plain note"],
     ["a quoted second paragraph", "> [^b]: Quoted\n>\n>     note", "", ""],
+    ["a list item in a quote", "> - [^b]: Quoted note", "", ""],
+    ["a quote in a list item", "- > [^b]: Quoted note", "", ""],
+    ["a quote before a long heading", "> [^b]: Quoted note", `\n# ${"h".repeat(66_000)}`, ""],
   ])("collects a footnote definition from %s", (_name, definition, after, collectedAfter) => {
     const source = `Real[^b] and[^c]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${definition}${after}`;
     const { chunks, definitions, footnotes } = splitMarkdown(source);
-    expect(chunks).toHaveLength(2);
-    expect(footnotes?.chunkRefs).toEqual([collectedAfter ? ["b", "c"] : ["b"], []]);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs[0]).toEqual(collectedAfter ? ["b", "c"] : ["b"]);
+    expect(footnotes?.chunkRefs.flat()).toEqual(footnotes?.chunkRefs[0]);
     const section = buildMarkdownFootnotesSection(definitions, footnotes);
     expect(section?.text).toBe(
       `${collectedAfter ? "[^b] [^c]" : "[^b]"}\n\n${definition}${collectedAfter}`,
@@ -929,10 +933,25 @@ describe("chunked Markdown footnotes", () => {
     ["a fence", "> ```\n> [^b]: fake\n> ```"],
     ["indented code", ">     [^b]: fake"],
     ["an HTML block", "> <div>\n> [^b]: fake\n> </div>"],
+    ["display math block", "> $$\n> [^b]: fake\n> $$"],
   ])("ignores a footnote-like definition in a quoted %s", (_name, quote) => {
     const { footnotes } = splitMarkdown(
       `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${quote}`,
     );
+    expect(footnotes).toBeUndefined();
+  });
+
+  it("keeps a real footnote definition after quoted display math that looks like one", () => {
+    const { definitions, footnotes } = splitMarkdown(
+      `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n> $$\n> [^b]: fake\n> $$\n\n[^b]: real`,
+    );
+    expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toBe("[^b]\n\n[^b]: real");
+  });
+
+  it("keeps every byte when a quoted definition is nested too deeply to parse", () => {
+    const source = `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${"> ".repeat(8000)}[^b]: note`;
+    const { chunks, footnotes } = splitMarkdown(source);
+    expect(joinMarkdownChunks(chunks)).toBe(source);
     expect(footnotes).toBeUndefined();
   });
 
