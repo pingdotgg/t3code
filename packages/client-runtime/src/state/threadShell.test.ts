@@ -750,6 +750,13 @@ describe("v2 thread shell lists", () => {
       setThread({ ...stopped, title: "Renamed", updatedAt: at(4) }, 5);
       expect(harness.registry.get(quietAtom)?.updatedAt).toBe(DateTime.formatIso(at(4)));
       expect(harness.registry.get(quietAtom)).not.toBe(completed);
+
+      // A visit's open echo changes only the search ranking.
+      const visited = harness.registry.get(quietAtom);
+      const opens = { openedAt: 5_000, score: 1, picks: [] };
+      setThread({ ...stopped, title: "Renamed", updatedAt: at(4), opens }, 6);
+      expect(harness.registry.get(quietAtom)).toBe(visited);
+      expect(harness.registry.get(harness.threads.threadShellAtom(ref))?.opens).toEqual(opens);
     } finally {
       dispose();
       harness.registry.dispose();

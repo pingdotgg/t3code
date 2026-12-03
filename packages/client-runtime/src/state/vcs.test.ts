@@ -264,6 +264,18 @@ describe("status subscriptions", () => {
       expect(yield* revisionAfter(remote(1, 1))).toBe(1);
       expect(yield* revisionAfter(remote(1, 2))).toBe(1);
       expect(yield* revisionAfter(remote(2, 2))).toBe(2);
+
+      // A refresh that repeats the status passes nothing on.
+      let updates = 0;
+      const unsubscribe = registry.subscribe(
+        atoms.status({ environmentId: TARGET.environmentId, input: { cwd: "/repo" } }),
+        () => updates++,
+      );
+      yield* Queue.offer(events, remote(2, 2));
+      yield* Queue.offer(events, remote(2, 3));
+      yield* statuses;
+      unsubscribe();
+      expect(updates).toBe(1);
     }),
   );
 });

@@ -51,6 +51,7 @@ vi.mock("~/state/query", () => ({
       ),
     },
   }),
+  useEnvironmentQuerySelector: () => null,
 }));
 
 vi.mock("~/state/sourceControlActions", () => ({

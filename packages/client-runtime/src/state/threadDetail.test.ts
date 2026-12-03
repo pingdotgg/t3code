@@ -124,6 +124,12 @@ describe("sameThreadStructure", () => {
     expect(sameThreadStructure(before, { ...before, thread })).toBe(true);
   });
 
+  it("holds through a visit's open record", () => {
+    const opened = { ...before, thread: { ...before.thread, opens: null } };
+    const thread = { ...before.thread, opens: { openedAt: 1, score: 1, picks: [] } };
+    expect(sameThreadStructure(opened, { ...before, thread })).toBe(true);
+  });
+
   it("sees other thread changes", () => {
     const thread = { ...before.thread, title: "Renamed" };
     expect(sameThreadStructure(before, { ...before, thread })).toBe(false);

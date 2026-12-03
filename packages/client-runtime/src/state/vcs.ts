@@ -3,7 +3,7 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
   type VcsRefreshStatusResult,
-  type VcsStatusResult,
+  VcsStatusResult,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { applyGitStatusStreamEvent } from "@t3tools/shared/git";
@@ -13,6 +13,7 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -286,6 +287,8 @@ const reloadRefsWhenRevisionMoves =
       }),
     );
 
+const sameVcsStatus = Schema.toEquivalence(VcsStatusResult);
+
 export function createVcsEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | Persistence.EnvironmentCacheStore | R, E>,
 ) {
@@ -377,7 +380,10 @@ export function createVcsEnvironmentAtoms<R, E>(
             () => null as VcsStatusResult | null,
             (current, event) => {
               const next = applyGitStatusStreamEvent(current, event);
-              return [next, [next]] as const;
+              // A refresh repeats an unchanged status; passing it on re-renders every reader.
+              return current !== null && sameVcsStatus(current, next)
+                ? ([current, []] as const)
+                : ([next, [next]] as const);
             },
           ),
           reloadRefsWhenRevisionMoves(input.cwd),

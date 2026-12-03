@@ -147,7 +147,12 @@ export function isCompleteTurnItemRow(row: ThreadStructureVisibleTurnItem): row 
 // state is read from the shell, or from lastVisitedAtAtom while the thread is
 // not in the shell index yet, so a mark is not structure.
 function toThreadStructureThread(thread: AppThread): ThreadStructureThread {
-  const { updatedAt: _updatedAt, lastVisitedAt: _lastVisitedAt, ...structure } = thread;
+  const {
+    updatedAt: _updatedAt,
+    lastVisitedAt: _lastVisitedAt,
+    opens: _opens,
+    ...structure
+  } = thread;
   return structure;
 }
 
