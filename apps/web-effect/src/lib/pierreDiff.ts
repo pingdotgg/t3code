@@ -73,7 +73,7 @@ let diffsModule: Promise<Diffs> | undefined;
 
 // Pierre is a third of the startup bundle and a thread paints without it, so each view loads it
 // on mount.
-const loadDiffs = Effect.promise(
+export const loadDiffs = Effect.promise(
   () =>
     (diffsModule ??= import("@pierre/diffs").then((diffs) => {
       diffs.registerCustomTheme(
@@ -92,13 +92,13 @@ const loadDiffs = Effect.promise(
 );
 
 /** Pierre's palettes, with the applied theme's syntax colors for `appearance` once they load. */
-function diffThemesFor(diffs: Diffs, appearance: "dark" | "light") {
+export function diffThemesFor(diffs: Diffs, appearance: "dark" | "light") {
   const name = resolveSyntaxThemeName(diffs, appearance, DIFF_THEMES[appearance]);
   return { name, themes: { ...DIFF_THEMES, [appearance]: name } };
 }
 
 /** Runs `redraw` on each syntax color change for the rest of the scope. */
-const onThemeSyntaxChange = (redraw: () => void) =>
+export const onThemeSyntaxChange = (redraw: () => void) =>
   Stream.runForEach(themeSyntaxChanges, () => Effect.sync(redraw)).pipe(Effect.forkScoped);
 
 function normalizePatch(fileName: string, rawDiff: string): string {
@@ -428,12 +428,12 @@ export const DIFF_SURFACE_CSS = `
 }
 `;
 
-const FIND_CSS = `
+export const FIND_CSS = `
   ::highlight(t3-find) { background-color: color-mix(in srgb, #facc15 35%, transparent); }
   ::highlight(t3-find-active) { background-color: color-mix(in srgb, #f97316 60%, transparent); }
 `;
 
-const toLineRange = (range: {
+export const toLineRange = (range: {
   readonly start: number;
   readonly end: number;
   readonly side?: "additions" | "deletions" | undefined;
@@ -635,7 +635,7 @@ export const RenderExpandableReviewDiff = Mount.makeStream(
     ),
 );
 
-function collectLineMatches(
+export function collectLineMatches(
   root: ParentNode,
   query: string,
 ): ReadonlyArray<{ readonly range: Range; readonly line: Element }> {

@@ -1,238 +1,91 @@
-import { Mount } from "effect/ui";
-import type { Html } from "effect/ui/html";
-import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
+import { Mount, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { isWorkspaceFontPreviewPath } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
 import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+
+import { I18n } from "../../i18n/I18n.ts";
+import { messagesFor } from "../../i18n/messages.ts";
+import { storedJson } from "../../lib/storage.ts";
 
 // apps/web's table, notebook and font previews, for the file kinds their shared parsers cover.
 
-/** A file shown rendered by default, with a source toggle, as apps/web's preview modes. */
-export type RenderedKind = "markdown" | "table" | "notebook";
+/** A file with a rendered view and a source toggle, as apps/web's preview modes. */
+export type RenderedKind = "markdown" | "table" | "notebook" | "html" | "mermaid";
+
+export const isHtmlPath = (path: string) => /\.html?$/i.test(path);
+export const isMermaidPath = (path: string) => /\.(mmd|mermaid)$/i.test(path);
 
 export const renderedKindOf = (path: string, markdown: boolean): RenderedKind | null =>
-  markdown
-    ? "markdown"
-    : filePreviewDelimiter({ name: path }) !== null
-      ? "table"
-      : /\.ipynb$/i.test(path)
-        ? "notebook"
-        : null;
+  isMermaidPath(path)
+    ? "mermaid"
+    : markdown
+      ? "markdown"
+      : filePreviewDelimiter({ name: path }) !== null
+        ? "table"
+        : /\.ipynb$/i.test(path)
+          ? "notebook"
+          : isHtmlPath(path)
+            ? "html"
+            : null;
 
 export const isFontPath = (path: string) => isWorkspaceFontPreviewPath(path.toLowerCase());
 
-/** apps/web's preview-mode toggle labels. */
-export const renderedToggleLabel = (m: Messages, kind: RenderedKind, rendered: boolean) =>
-  kind === "table"
-    ? rendered
-      ? m(msg("Show source"))
-      : m(msg("Show table"))
-    : kind === "notebook"
-      ? rendered
-        ? m(msg("Show source"))
-        : m(msg("Show notebook"))
-      : rendered
-        ? m(msg("Show markdown source"))
-        : m(msg("Show rendered markdown"));
+// apps/web remembers each mode's choice for every file: Markdown starts as source, the rest
+// rendered. A notebook is always rendered, as apps/web's notebook document preview.
+const renderedStores = {
+  markdown: { store: storedJson("t3code.renderMarkdown", Schema.Boolean), initial: false },
+  table: { store: storedJson("t3code.renderTable", Schema.Boolean), initial: true },
+  html: { store: storedJson("t3code.renderBrowserFile", Schema.Boolean), initial: true },
+  mermaid: { store: storedJson("t3code.renderMermaid", Schema.Boolean), initial: true },
+} as const;
 
-const TABLE_LIMITS = { maxRows: 1000, maxColumns: 50, maxCellLength: 2000 };
-
-let lastTable: {
-  readonly key: string;
-  readonly result: ReturnType<typeof parseDelimitedPreview>;
-} | null = null;
-const parseTable = (path: string, text: string) => {
-  const key = `${path}\0${text}`;
-  if (lastTable?.key === key) return lastTable.result;
-  const delimiter = filePreviewDelimiter({ name: path }) ?? ",";
-  const result = parseDelimitedPreview(text, delimiter, TABLE_LIMITS);
-  lastTable = { key, result };
-  return result;
+/** Whether a file of `kind` opens rendered, from the reader's last choice. */
+export const prefersRendered = (kind: RenderedKind | null): boolean => {
+  if (kind === null) return false;
+  if (kind === "notebook") return true;
+  const { store, initial } = renderedStores[kind];
+  return store.readOr(initial);
 };
 
-/** A CSV or TSV file as a table: its first row as the header, as apps/web's table preview. */
-export function DelimitedTable<M>(h: Html.H<M>, m: Messages, path: string, text: string) {
-  const { rows, truncated } = parseTable(path, text);
-  const [head = [], ...body] = rows;
-  const columns = Math.max(head.length, ...body.map((row) => row.length));
-  const cells = (row: ReadonlyArray<string>) =>
-    Array.from({ length: columns }, (_, index) => row[index] ?? "");
-  return h.div
-    .attr("aria-label", m(msg("Table preview")))
-    .class("min-h-0 flex-1 overflow-auto bg-background")
-    .children(
-      h.table.class("min-w-full border-collapse text-xs").children(
-        h.thead
-          .class("sticky top-0 z-10 bg-muted")
-          .children(
-            h.tr.children(
-              cells(head).map((cell, index) =>
-                h.th
-                  .key(`h${index}`)
-                  .attr("scope", "col")
-                  .class(
-                    "max-w-80 truncate border-b border-r border-border px-2 py-1.5 text-left font-medium text-foreground",
-                  )
-                  .children(cell),
-              ),
-            ),
-          ),
-        h.tbody.children(
-          body.map((row, rowIndex) =>
-            h.tr.key(`r${rowIndex}`).children(
-              cells(row).map((cell, index) =>
-                h.td
-                  .key(`c${index}`)
-                  .class(
-                    "max-w-80 truncate border-b border-r border-border/60 px-2 py-1 font-mono text-foreground",
-                  )
-                  .attr("title", cell.length > 40 ? cell : undefined)
-                  .children(cell),
-              ),
-            ),
-          ),
-        ),
-      ),
-      truncated
-        ? h.p
-            .class("px-3 py-2 text-xs text-muted-foreground")
-            .children(
-              m(
-                msg`Showing the first ${{ rows: TABLE_LIMITS.maxRows }} rows and ${{ columns: TABLE_LIMITS.maxColumns }} columns.`,
-              ),
-            )
-        : null,
-    );
-}
+/** The silent Command that remembers the choice, or null for a kind that has no toggle. */
+export const saveRendered = (kind: RenderedKind | null, rendered: boolean) =>
+  kind === null || kind === "notebook" ? null : renderedStores[kind].store.save(rendered);
 
-type NotebookOutput =
-  | { readonly kind: "text"; readonly text: string; readonly error: boolean }
-  | { readonly kind: "image"; readonly src: string };
-
-interface NotebookCell {
-  readonly type: "markdown" | "code" | "raw";
-  readonly source: string;
-  readonly outputs: ReadonlyArray<NotebookOutput>;
-}
-
-const textOf = (value: unknown): string =>
-  typeof value === "string"
-    ? value
-    : Array.isArray(value)
-      ? value.filter((part): part is string => typeof part === "string").join("")
-      : "";
-
-const record = (value: unknown): Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value)
-    ? Object.fromEntries(Object.entries(value))
-    : {};
-
-const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif"] as const;
-
-function notebookOutput(raw: unknown): NotebookOutput | null {
-  const output = record(raw);
-  if (output.output_type === "stream") {
-    return { kind: "text", text: textOf(output.text), error: output.name === "stderr" };
+/** apps/web's preview-mode toggle labels. */
+export const renderedToggleLabel = (m: Messages, kind: RenderedKind, rendered: boolean) => {
+  switch (kind) {
+    case "mermaid":
+      return rendered ? m(msg("Show Mermaid source")) : m(msg("Show rendered diagram"));
+    case "markdown":
+      return rendered ? m(msg("Show markdown source")) : m(msg("Show rendered markdown"));
+    case "html":
+      return rendered ? m(msg("Show HTML source")) : m(msg("Show rendered page"));
+    case "table":
+    case "notebook":
+      return rendered ? m(msg("Show source")) : m(msg("Show table"));
   }
-  if (output.output_type === "error") {
-    const trace = textOf(output.traceback).replace(/\u001b\[[0-9;]*m/g, "");
-    return {
-      kind: "text",
-      text: trace || `${textOf(output.ename)}: ${textOf(output.evalue)}`,
-      error: true,
-    };
+};
+
+const contentKeys = new WeakMap<object, string>();
+
+/** A short digest of a read's text, cached per read, so a view keyed on it remounts on edits. */
+export const contentKey = (read: { readonly contents: string }): string => {
+  const cached = contentKeys.get(read);
+  if (cached !== undefined) return cached;
+  let hash = 0x811c9dc5;
+  for (let index = 0; index < read.contents.length; index += 1) {
+    hash = Math.imul(hash ^ read.contents.charCodeAt(index), 0x01000193);
   }
-  const data = record(output.data);
-  for (const type of IMAGE_TYPES) {
-    const image = textOf(data[type]).replace(/\s/g, "");
-    if (image !== "") return { kind: "image", src: `data:${type};base64,${image}` };
-  }
-  const plain = textOf(data["text/plain"]);
-  return plain === "" ? null : { kind: "text", text: plain, error: false };
-}
-
-let lastNotebook: {
-  readonly text: string;
-  readonly cells: ReadonlyArray<NotebookCell> | null;
-} | null = null;
-
-/** A Jupyter notebook's cells, or null when the file is not one; the last parse is reused. */
-export function parseNotebook(text: string): ReadonlyArray<NotebookCell> | null {
-  if (lastNotebook?.text === text) return lastNotebook.cells;
-  const cells = readNotebook(text);
-  lastNotebook = { text, cells };
-  return cells;
-}
-
-function readNotebook(text: string): ReadonlyArray<NotebookCell> | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    return null;
-  }
-  const cells = record(parsed).cells;
-  if (!Array.isArray(cells)) return null;
-  return cells.map((raw) => {
-    const cell = record(raw);
-    const type =
-      cell.cell_type === "markdown" || cell.cell_type === "raw" ? cell.cell_type : "code";
-    return {
-      type,
-      source: textOf(cell.source),
-      outputs: Array.isArray(cell.outputs)
-        ? cell.outputs.flatMap((output) => notebookOutput(output) ?? [])
-        : [],
-    };
-  });
-}
-
-/**
- * A notebook's cells in order: Markdown and code as their source, then each code cell's text
- * and image outputs. A saved notebook never loads URLs or runs its HTML outputs here.
- */
-export function NotebookView<M>(h: Html.H<M>, m: Messages, cells: ReadonlyArray<NotebookCell>) {
-  return h.div
-    .attr("aria-label", m(msg("Notebook preview")))
-    .class(
-      "scrollbar-gutter-both flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-background p-4",
-    )
-    .children(
-      cells.length === 0
-        ? h.p.class("text-xs text-muted-foreground").children(m(msg("This notebook is empty.")))
-        : cells.map((cell, index) =>
-            h.div
-              .key(`cell${index}`)
-              .class("flex flex-col gap-1.5")
-              .children(
-                h.pre
-                  .class(
-                    cell.type === "markdown"
-                      ? "whitespace-pre-wrap text-sm leading-relaxed text-foreground"
-                      : "overflow-x-auto rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-[12px] leading-[18px] text-foreground",
-                  )
-                  .children(cell.source),
-                cell.outputs.map((output, outputIndex) =>
-                  output.kind === "image"
-                    ? h.img
-                        .key(`out${outputIndex}`)
-                        .attr("src", output.src)
-                        .attr("alt", m(msg`Cell ${{ number: String(index + 1) }} output`))
-                        .class("max-w-full self-start rounded-sm bg-white")
-                    : h.pre
-                        .key(`out${outputIndex}`)
-                        .class(
-                          "max-h-80 overflow-auto px-3 font-mono text-[12px] leading-[18px] whitespace-pre-wrap",
-                          output.error ? "text-error" : "text-muted-foreground",
-                        )
-                        .children(output.text),
-                ),
-              ),
-          ),
-    );
-}
+  const key = `${read.contents.length}:${(hash >>> 0).toString(36)}`;
+  contentKeys.set(read, key);
+  return key;
+};
 
 const GLYPHS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz 0123456789 !?&@#%(){}[]";
 
@@ -245,53 +98,210 @@ const fontFamilyFor = (url: string) => {
 };
 
 // The face is registered with the document while the specimen shows, so the page's own CSS
-// needs no rule for it.
-const MountFontFace = Mount.make(
+// needs no rule for it. Reports once whether the face loaded.
+const MountFontFace = Mount.makeStream(
   "FontFace",
   { args: { url: Schema.String, family: Schema.String } },
   (_node: HTMLDivElement, initial) =>
-    Effect.sync(() => {
-      const face = new FontFace(initial.family, `url("${initial.url.replace(/["\\]/g, "\\$&")}")`);
-      document.fonts.add(face);
-      void face.load().catch(() => undefined);
-      return face;
-    }).pipe(
-      Effect.flatMap((face) =>
-        Effect.never.pipe(Effect.ensuring(Effect.sync(() => document.fonts.delete(face)))),
+    Stream.callback<boolean>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const face = new FontFace(
+            initial.family,
+            `url("${initial.url.replace(/["\\]/g, "\\$&")}")`,
+          );
+          document.fonts.add(face);
+          face.load().then(
+            () => Queue.offerUnsafe(queue, true),
+            () => Queue.offerUnsafe(queue, false),
+          );
+          return face;
+        }),
+        (face) => Effect.sync(() => document.fonts.delete(face)),
+      ).pipe(Effect.andThen(Effect.never)),
+    ),
+);
+
+const FontPreviewMessage = UiSchema.TaggedEnum({ FinishedLoadingFont: { loaded: Schema.Boolean } });
+
+/** apps/web's font specimen: the alphabet and a sample line at several sizes. */
+export const FontPreview = Html.component({
+  name: "FontPreview",
+  props: Schema.Struct({ url: Schema.String }),
+  model: Schema.Struct({ failed: Schema.Boolean }),
+  message: FontPreviewMessage,
+  reads: { i18n: I18n },
+  restore: false,
+}).make({
+  init: () => ({ failed: false }),
+  update: { FinishedLoadingFont: ($, { loaded }) => $.evolve({ failed: !loaded }) },
+  view: (h, model) => {
+    const m = messagesFor(h.reads.i18n.locale);
+    const url = h.props.url;
+    if (model.failed) {
+      const error = m(msg("The font is damaged or unsupported."));
+      return h.div
+        .attr("role", "alert")
+        .class("flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center")
+        .children(
+          h.p.class("text-sm font-medium").children(m(msg("No preview for this file"))),
+          h.p
+            .class("max-w-sm text-xs leading-relaxed text-muted-foreground")
+            .children(m(msg`${{ error }} Save it to open in another app.`)),
+        );
+    }
+    const family = fontFamilyFor(url);
+    const sample = m(msg("The quick brown fox jumps over the lazy dog."));
+    return h.div
+      .attr("aria-label", m(msg("Font preview")))
+      .class(
+        "min-h-0 flex-1 overflow-auto bg-background p-8 text-foreground [overflow-wrap:anywhere]",
+      )
+      .children(
+        h.div
+          .key(`font:${url}`)
+          .attr("style", `font-family:"${family}"`)
+          .onMount(
+            MountFontFace({ url, family }).pipe(
+              Mount.map((loaded: boolean) => FontPreviewMessage.FinishedLoadingFont({ loaded })),
+            ),
+          )
+          .children(
+            h.h1.class("text-[40px] font-normal").children(m(msg("Font preview"))),
+            h.p.class("text-2xl leading-snug").children(GLYPHS),
+            [12, 16, 24, 40, 64].map((size) =>
+              h.p
+                .key(`s${size}`)
+                .class("mt-4 leading-snug")
+                .attr("style", `font-size:${size}px`)
+                .children(
+                  h.small
+                    .class("mb-2 block font-mono text-xs text-muted-foreground")
+                    .attr("style", "font-family:ui-monospace,monospace")
+                    .children(`${size} px`),
+                  sample,
+                ),
+            ),
+          ),
+      );
+  },
+});
+
+// Mermaid lays out DOM before sanitizing its SVG. Refuse resource and config syntax before that
+// pass so standalone files cannot initiate requests (apps/web's MermaidViewer).
+const UNSAFE_MERMAID =
+  /%%\s*\{|^\s*---|<\/?[A-Za-z]|<[!?]|@\s*\{|\b(?:img|image)\s*:|url\s*\(|@import|(?:https?|data|blob|file):/im;
+
+type MermaidOutcome = "drawn" | "unloaded" | { readonly failed: string | null };
+
+/** Draws the diagram into the element; a new source remounts it. */
+const MountMermaidFile = Mount.makeStream(
+  "MermaidFile",
+  { args: { source: Schema.String } },
+  (node: HTMLDivElement, { source }) =>
+    Stream.callback<MermaidOutcome>((queue) =>
+      Effect.acquireRelease(
+        Effect.promise(() =>
+          import("../../lib/markdown/mermaid.ts")
+            .then(({ mountMermaid }) => mountMermaid(node, source.trim()))
+            .catch(() => ({ _tag: "Unloaded" }) as const),
+        ),
+        (result) => Effect.sync(() => (result._tag === "Drawn" ? result.destroy() : undefined)),
+      ).pipe(
+        Effect.tap((result) =>
+          Queue.offer(
+            queue,
+            result._tag === "Drawn"
+              ? "drawn"
+              : result._tag === "Unloaded"
+                ? "unloaded"
+                : { failed: result.message },
+          ),
+        ),
+        Effect.andThen(Effect.never),
       ),
     ),
 );
 
-/** apps/web's font specimen: the alphabet and a sample line at several sizes. */
-export function FontSpecimen<M>(h: Html.H<M>, m: Messages, url: string) {
-  const family = fontFamilyFor(url);
-  const sample = m(msg("The quick brown fox jumps over the lazy dog."));
-  return h.div
-    .attr("aria-label", m(msg("Font preview")))
-    .class(
-      "min-h-0 flex-1 overflow-auto bg-background p-8 text-foreground [overflow-wrap:anywhere]",
-    )
-    .children(
-      h.div
-        .key(`font:${url}`)
-        .attr("style", `font-family:"${family}"`)
-        .onMount(MountFontFace({ url, family }))
+const MermaidOutcomeSchema = Schema.Union([
+  Schema.Literals(["drawn", "unloaded"]),
+  Schema.Struct({ failed: Schema.NullOr(Schema.String) }),
+]);
+
+const MermaidFileMessage = UiSchema.TaggedEnum({
+  FinishedDrawing: { outcome: MermaidOutcomeSchema },
+});
+
+/** apps/web's MermaidViewer: the file's diagram, or why it cannot be drawn. */
+export const MermaidFilePreview = Html.component({
+  name: "MermaidFilePreview",
+  props: Schema.Struct({ text: Schema.String }),
+  model: Schema.Struct({ outcome: Schema.NullOr(MermaidOutcomeSchema) }),
+  message: MermaidFileMessage,
+  reads: { i18n: I18n },
+  restore: false,
+}).make({
+  init: () => ({ outcome: null }),
+  update: { FinishedDrawing: ($, { outcome }) => $.evolve({ outcome }) },
+  view: (h, model) => {
+    const m = messagesFor(h.reads.i18n.locale);
+    const text = h.props.text;
+    if (UNSAFE_MERMAID.test(text)) {
+      return h.div
+        .attr("role", "alert")
+        .class("p-6 text-xs text-muted-foreground")
         .children(
-          h.h1.class("text-[40px] font-normal").children(m(msg("Font preview"))),
-          h.p.class("text-2xl leading-snug").children(GLYPHS),
-          [12, 16, 24, 40, 64].map((size) =>
-            h.p
-              .key(`s${size}`)
-              .class("mt-4 leading-snug")
-              .attr("style", `font-size:${size}px`)
-              .children(
-                h.small
-                  .class("mb-2 block font-mono text-xs text-muted-foreground")
-                  .attr("style", "font-family:ui-monospace,monospace")
-                  .children(`${size} px`),
-                sample,
-              ),
+          m(
+            msg(
+              "This diagram contains resource URLs, markup, node metadata, or custom configuration. Show Mermaid source to inspect it safely.",
+            ),
+          ),
+        );
+    }
+    const outcome = model.outcome;
+    const failure =
+      outcome === null || outcome === "drawn"
+        ? null
+        : outcome === "unloaded"
+          ? m(msg("The diagram renderer failed to load."))
+          : m(
+              msg`Unable to render diagram: ${{ message: outcome.failed ?? m(msg("The diagram could not be rendered.")) }}`,
+            );
+    return h.div.class("min-h-0 flex-1 overflow-auto p-6 [&_*]:animate-none!").children(
+      failure === null
+        ? null
+        : h.p.attr("role", "alert").class("text-xs text-destructive").children(failure),
+      h.div
+        .key(`mermaid:${text}`)
+        .attr("role", "img")
+        .attr("aria-label", m(msg("Mermaid diagram")))
+        .class("t3-chat-mermaid flex w-full justify-center")
+        .onMount(
+          MountMermaidFile({ source: text }).pipe(
+            Mount.map((outcome: MermaidOutcome) => MermaidFileMessage.FinishedDrawing({ outcome })),
           ),
         ),
     );
-}
+  },
+});
+
+/**
+ * apps/web's FileDocument: an HTML file in a sandboxed frame with an opaque origin, so the page
+ * cannot reach the app's session or storage.
+ */
+export const HtmlPage = <M>(h: Html.H<M>, title: string, url: string) =>
+  h.iframe
+    .key(`page:${url}`)
+    .attr("src", url)
+    .attr("title", title)
+    .attr("sandbox", "allow-scripts allow-forms allow-popups allow-downloads")
+    .class("min-h-0 w-full flex-1 border-0")
+    .style({ backgroundColor: "Canvas" });
+
+/** apps/web's PdfDocument in a browser: its own viewer, fitted to the width, without the sidebar. */
+export const PdfPage = <M>(h: Html.H<M>, title: string, url: string) =>
+  h.iframe
+    .key(`pdf:${url}`)
+    .attr("src", `${url.split("#", 1)[0]}#navpanes=0&view=FitH`)
+    .attr("title", title)
+    .class("block h-full min-h-0 w-full flex-1 border-0 bg-white");

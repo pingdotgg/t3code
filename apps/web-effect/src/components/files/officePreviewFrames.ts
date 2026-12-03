@@ -123,6 +123,37 @@ export const MountDocumentFrame = Mount.make(
     ),
 );
 
+const outputSource = (html: string, theme: "dark" | "light") => {
+  const colors = documentColors();
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>:root{color-scheme:${theme}}html{background:${colors[0]};color:${colors[1]};font:15px/1.65 system-ui,sans-serif}body{box-sizing:border-box;margin:0;padding:16px;width:100%;max-width:860px;display:flow-root;background:${colors[2]};overflow-wrap:anywhere}h1,h2,h3{line-height:1.25}img{max-width:100%;height:auto}table{border-collapse:collapse;min-width:100%;max-width:100%}td,th{border:1px solid ${colors[3]};padding:6px 12px;text-align:left}th{background:${colors[0]}}tr:nth-child(even){background:${colors[0]}}pre{white-space:pre-wrap}*{scrollbar-width:thin}</style></head><body>${sanitizeDocumentHtml(html)}</body></html>`;
+};
+
+/**
+ * apps/web's DocumentPages `output` frame: a notebook cell's saved HTML output. Same-origin access
+ * lets the app measure it to its content's height; scripts stay blocked.
+ */
+export const MountNotebookOutputFrame = Mount.make(
+  "NotebookOutputFrame",
+  {
+    args: { html: Schema.String, title: Schema.String, theme: Schema.Literals(["dark", "light"]) },
+  },
+  (node: HTMLIFrameElement, initial) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const measure = () => {
+          const height = node.contentDocument?.documentElement.scrollHeight ?? 0;
+          if (height > 0) node.style.height = `${height}px`;
+        };
+        node.setAttribute("sandbox", "allow-same-origin");
+        node.title = initial.title;
+        node.addEventListener("load", measure);
+        node.srcdoc = outputSource(initial.html, initial.theme);
+        return () => node.removeEventListener("load", measure);
+      }),
+      (stop) => Effect.sync(stop),
+    ).pipe(Effect.andThen(Effect.never)),
+);
+
 export const EpubStyle = Schema.Struct({ css: Schema.String, media: Schema.String });
 
 /** A media-overlay clip: the audio that reads one element of the chapter aloud. */

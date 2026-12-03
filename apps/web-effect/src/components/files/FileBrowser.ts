@@ -15,7 +15,13 @@ import * as ServerConfig from "../../services/ServerConfig.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 import { storedJson } from "../../lib/storage.ts";
 import { CopyText } from "../panel/clipboard.ts";
-import { OpenFileInEditor } from "./fileActions.ts";
+import {
+  DownloadWorkspaceFile,
+  isMarkdownPath,
+  OpenFileInEditor,
+  workspaceHostPath,
+} from "./fileActions.ts";
+import * as Toast from "../../ui/Toast.ts";
 import {
   ChevronRight,
   ChevronsDownUp,
@@ -54,6 +60,15 @@ export const FileBrowserProps = Schema.Struct({
   /** The file shown in the panel's active file tab, highlighted in the tree. */
   selectedPath: Schema.String,
   editor: EditorId,
+  /**
+   * Reveals `path` again, even when it is already `selectedPath`: each new `seq` clears the
+   * search, opens the path's folders, and selects, focuses and scrolls to its row.
+   */
+  revealRequest: Schema.optional(
+    Schema.NullOr(Schema.Struct({ seq: Schema.Number, path: Schema.String })),
+  ),
+  /** Shows "Open preview" on markdown files, which emits `RequestedOpenPreview`. */
+  canOpenPreview: Schema.optional(Schema.Boolean),
 });
 export type FileBrowserProps = typeof FileBrowserProps.Type;
 
@@ -81,6 +96,19 @@ export const FileBrowserModel = Schema.Struct({
   scrollRequest: Schema.Number,
   /** The selected file waiting for its folders to load before it scrolls into view. */
   revealPending: Schema.String,
+  /** Selected rows; a drag carries all of them when it starts on one. */
+  selection: Schema.Array(Schema.String),
+  /** Where a shift-click range starts. */
+  selectionAnchor: Schema.String,
+  /** A file this tree opened: its reveal is skipped, so a click keeps the search. */
+  openedFromTree: Schema.String,
+  /** "Expand all" stays on, opening folders as they load, until a folder closes. */
+  expandAll: Schema.Boolean,
+  /**
+   * Folders just opened and not listed yet, with how many only-child folders may open below each,
+   * as Pierre's flattened rows do in apps/web.
+   */
+  opening: Schema.Record(Schema.String, Schema.Number),
   tooltip: OpenTooltip,
 });
 export type FileBrowserModel = typeof FileBrowserModel.Type;
@@ -89,11 +117,20 @@ export const FileBrowserMessage = UiSchema.TaggedEnum({
   /** Folders whose listing just arrived, and expanded folders that could not be read. */
   ChangedListings: { listed: Schema.Array(Schema.String), failed: Schema.Array(Schema.String) },
   PressedRefresh: {},
-  RequestedReveal: { path: Schema.String },
-  PressedRow: { path: Schema.String, kind: Schema.Literals(["file", "directory"]) },
+  /** `explicit` for a parent's `revealRequest`, which reveals even a file this tree opened. */
+  RequestedReveal: { path: Schema.String, explicit: Schema.Boolean },
+  PressedRow: {
+    path: Schema.String,
+    kind: Schema.Literals(["file", "directory"]),
+    /** Ctrl or Cmd: adds or removes the row from the selection. */
+    toggle: Schema.Boolean,
+    /** Shift: selects the rows from the anchor to this one. */
+    range: Schema.Boolean,
+  },
   ToggledAllFolders: {},
   UpdatedSearch: { value: Schema.String },
-  PressedEscapeInSearch: {},
+  PressedEscapeInSearch: { repeat: Schema.Boolean },
+  FailedDownload: { message: Schema.String },
   PressedFindShortcut: {},
   OpenedRowMenu: {
     path: Schema.String,
@@ -125,6 +162,8 @@ export const FileBrowserEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String },
   /** "Add to prompt" from the row menu; dragging a row carries the same mention. */
   RequestedMention: { path: Schema.String },
+  /** "Open preview" on a markdown file; only with `canOpenPreview`. */
+  RequestedOpenPreview: { path: Schema.String },
 });
 export type FileBrowserEvents = typeof FileBrowserEvents.Type;
 
@@ -154,15 +193,24 @@ const storedExpanded = (cwd: string) =>
 
 const editorLabel = (id: EditorId) => EDITORS.find((editor) => editor.id === id)?.label ?? id;
 
-// apps/web's file context menu, then the tree's own mention actions.
-const rowMenuItems = (model: Pick<FileBrowserModel, "editors" | "revealKind">, m: M) => {
+// apps/web's tree menu: preview, the file context menu, then download, copy and mention actions.
+const rowMenuItems = (
+  model: Pick<FileBrowserModel, "editors" | "revealKind">,
+  target: { readonly path: string; readonly kind: "file" | "directory" },
+  canOpenPreview: boolean,
+  m: M,
+) => {
   const revealLabel =
     model.revealKind === "finder"
       ? m(msg("Reveal in Finder"))
       : model.revealKind === "file-explorer"
         ? m(msg("Reveal in File Explorer"))
         : m(msg("Reveal in Files"));
+  const isFile = target.kind === "file";
   return [
+    ...(canOpenPreview && isFile && isMarkdownPath(target.path)
+      ? [{ value: "open-preview", label: m(msg("Open preview")) }]
+      : []),
     ...(model.editors.includes("file-manager")
       ? [{ value: "open", label: m(msg({ context: "verb, opens a file" })`Open`) }]
       : []),
@@ -170,6 +218,10 @@ const rowMenuItems = (model: Pick<FileBrowserModel, "editors" | "revealKind">, m
     ...(model.editors.some((id) => id !== "file-manager")
       ? [{ value: "open-with", label: m(msg("Open with")) }]
       : []),
+    ...(isFile
+      ? [{ value: "download", label: m(msg({ context: "verb, saves a file" })`Download`) }]
+      : []),
+    { value: "copy-path", label: m(msg("Copy path")) },
     { value: "copy-mention", label: m(msg("Copy mention")) },
     { value: "add-to-chat", label: m(msg("Add to chat")) },
   ];
@@ -277,9 +329,19 @@ function visibleRows(model: FileBrowserModel, data: TreeData): ReadonlyArray<Row
     const entries = entriesOf(data, directory);
     if (!entries) return;
     for (const entry of entries) {
-      rows.push({ entry, depth, label: entry.path.split("/").at(-1) ?? entry.path });
-      if (entry.kind === "directory" && model.expanded[entry.path] === true) {
-        walk(entry.path, depth + 1);
+      // Pierre's flattened folders: an open folder holding only one folder shares its row
+      // ("src/app"), which opens and closes as the last folder.
+      let folder = entry;
+      let label = entry.path.split("/").at(-1) ?? entry.path;
+      while (folder.kind === "directory" && model.expanded[folder.path] === true) {
+        const only = onlyChildFolder(data, folder.path);
+        if (only === undefined) break;
+        folder = only;
+        label = `${label}/${only.path.split("/").at(-1)}`;
+      }
+      rows.push({ entry: folder, depth, label });
+      if (folder.kind === "directory" && model.expanded[folder.path] === true) {
+        walk(folder.path, depth + 1);
       }
     }
   };
@@ -287,18 +349,61 @@ function visibleRows(model: FileBrowserModel, data: TreeData): ReadonlyArray<Row
   return rows;
 }
 
-const loadedFolders = (data: TreeData) =>
+/** A listed folder's sole entry when that is a folder. */
+const onlyChildFolder = (data: TreeData, directory: string) => {
+  const inside = entriesOf(data, directory);
+  return inside?.length === 1 && inside[0]!.kind === "directory" ? inside[0] : undefined;
+};
+
+/** A symlink to its own parent lists itself as an only child without end. */
+const MAX_FOLDERS_OPENED_WITH_PARENT = 16;
+
+/** Every folder in the loaded listings, ignored ones included. */
+const loadedFolderEntries = (data: TreeData) =>
   [...data.listings.keys()].flatMap(
-    (directory) =>
-      entriesOf(data, directory)
-        ?.filter((entry) => entry.kind === "directory")
-        .map((entry) => entry.path) ?? [],
+    (directory) => entriesOf(data, directory)?.filter((entry) => entry.kind === "directory") ?? [],
   );
 
-/** apps/web's toggle: collapses only once every loaded folder is open, else opens them all. */
+// An ignored folder such as `node_modules` can hold tens of thousands of entries, so expand all
+// skips ignored folders. They still open by hand.
+const expandableFolders = (data: TreeData) =>
+  loadedFolderEntries(data)
+    .filter((entry) => !entry.ignored)
+    .map((entry) => entry.path);
+
+/** apps/web's toggle: collapses only once every expandable folder is open, else opens them. */
 const allFoldersExpanded = (model: FileBrowserModel, data: TreeData) => {
-  const folders = loadedFolders(data);
+  const folders = expandableFolders(data);
   return folders.length > 0 && folders.every((path) => model.expanded[path] === true);
+};
+
+/**
+ * Folders a fresh listing opens: an only-child folder under one just opened (unless it is ignored
+ * and its parent is not), and with expand all on, every expandable folder it lists.
+ */
+const foldersToOpen = (model: FileBrowserModel, data: TreeData, listed: ReadonlyArray<string>) => {
+  const expanded: Record<string, boolean> = { ...model.expanded };
+  const opening: Record<string, number> = { ...model.opening };
+  for (const path of listed) {
+    const remaining = opening[path];
+    if (remaining === undefined) continue;
+    delete opening[path];
+    const child = onlyChildFolder(data, path);
+    const parentIgnored =
+      entriesOf(data, parentOf(path))?.find((entry) => entry.path === path)?.ignored === true;
+    if (child === undefined || remaining === 0 || (child.ignored && !parentIgnored)) continue;
+    if (expanded[child.path] === true) continue;
+    expanded[child.path] = true;
+    opening[child.path] = remaining - 1;
+  }
+  if (model.expandAll && model.search.trim().length === 0) {
+    for (const path of listed) {
+      for (const entry of entriesOf(data, path) ?? []) {
+        if (entry.kind === "directory" && !entry.ignored) expanded[entry.path] = true;
+      }
+    }
+  }
+  return { expanded, opening };
 };
 
 const expandedList = (expanded: Readonly<Record<string, boolean>>) =>
@@ -308,6 +413,33 @@ const focusRow = (path: string) =>
   HtmlCommand.focus(TreeRow.at(path), ({ found }) =>
     found ? Component.noop : FileBrowserMessage.MissedRowFocus({ path }),
   );
+
+/** A folder opened by hand opens its only-child folders as they list; closing one ends expand all. */
+const folderToggled = (
+  model: Pick<FileBrowserModel, "expanded" | "opening" | "expandAll">,
+  path: string,
+  open: boolean,
+) => ({
+  expanded: { ...model.expanded, [path]: open },
+  opening: open
+    ? { ...model.opening, [path]: MAX_FOLDERS_OPENED_WITH_PARENT }
+    : Object.fromEntries(Object.entries(model.opening).filter(([key]) => key !== path)),
+  expandAll: open && model.expandAll,
+});
+
+/** apps/web's drag mention: a selected row carries the whole selection, another only itself. */
+const dragMentions = (path: string, selection: ReadonlyArray<string>) =>
+  (selection.includes(path) ? selection : [path])
+    .map((selected) => serializeComposerFileLink(selected))
+    .join(" ");
+
+/** The rows from `from` to `to`, in the order shown; just `to` when `from` is not shown. */
+const rowRange = (rows: ReadonlyArray<Row>, from: string, to: string) => {
+  const start = rows.findIndex((row) => row.entry.path === from);
+  const end = rows.findIndex((row) => row.entry.path === to);
+  if (start === -1 || end === -1) return [to];
+  return rows.slice(Math.min(start, end), Math.max(start, end) + 1).map((row) => row.entry.path);
+};
 
 export const FileBrowserNoDeps = Html.component({
   name: "FileBrowser",
@@ -371,18 +503,26 @@ export const FileBrowserNoDeps = Html.component({
       scrollPath: "",
       scrollRequest: 0,
       revealPending: "",
+      selection: [],
+      selectionAnchor: "",
+      openedFromTree: "",
+      expandAll: false,
+      opening: {},
       tooltip: null,
     }),
   update: {
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
     ChangedListings: ($, { listed, failed }) => {
-      const closed = $.evolve({
-        expanded: (prev) =>
-          failed.length === 0
-            ? prev
-            : { ...prev, ...Object.fromEntries(failed.map((path) => [path, false])) },
-      });
+      const opened = foldersToOpen($.model, treeData($.queries), listed);
+      const expanded = {
+        ...opened.expanded,
+        ...Object.fromEntries(failed.map((path) => [path, false])),
+      };
+      const openedMore = expandedList(expanded).some((path) => $.model.expanded[path] !== true);
+      const closed = $.evolve({ expanded, opening: opened.opening }).run(
+        ...(openedMore ? [storedExpanded($.props.cwd).save(expandedList(expanded))] : []),
+      );
       const pending = $.model.revealPending;
       // The revealed file's row exists once its folder has loaded; scroll to it then.
       return pending.length > 0 && listed.includes(parentOf(pending))
@@ -393,11 +533,14 @@ export const FileBrowserNoDeps = Html.component({
           })
         : closed;
     },
-    // apps/web reveals the open file in the explorer: its folders open and it scrolls into view.
-    RequestedReveal: ($, { path: requested }) => {
+    // apps/web reveals the open file in the explorer: the search clears, its folders open, and its
+    // row is selected, holds the tab stop and scrolls into view.
+    RequestedReveal: ($, { path: requested, explicit }) => {
       // A trailing slash names a folder: it opens too, and its own row is the one shown.
       const folder = requested.endsWith("/");
       const path = folder ? requested.replace(/\/+$/, "") : requested;
+      // A file opened from this tree is already in view; revealing it would close the search.
+      if (!explicit && path === $.model.openedFromTree) return $.evolve({ openedFromTree: "" });
       const ancestors = folder ? [...ancestorsOf(path), path] : ancestorsOf(path);
       const expanded = {
         ...$.model.expanded,
@@ -406,6 +549,11 @@ export const FileBrowserNoDeps = Html.component({
       const ready = entriesOf(treeData($.queries), parentOf(path)) !== undefined;
       return $.evolve({
         expanded,
+        search: "",
+        selection: [path],
+        selectionAnchor: path,
+        focusedPath: path,
+        openedFromTree: "",
         revealPending: ready ? "" : path,
         ...(ready ? { scrollPath: path, scrollRequest: $.model.scrollRequest + 1 } : {}),
       });
@@ -419,8 +567,28 @@ export const FileBrowserNoDeps = Html.component({
           query: $.model.search.trim(),
         }),
       ),
-    PressedRow: ($, { path, kind }) => {
-      if (kind === "file") return $.emit(FileBrowserEvents.RequestedOpenFile({ path }));
+    PressedRow: ($, { path, kind, toggle, range }) => {
+      if (toggle) {
+        const selection = $.model.selection.includes(path)
+          ? $.model.selection.filter((selected) => selected !== path)
+          : [...$.model.selection, path];
+        return $.evolve({ selection, selectionAnchor: path, focusedPath: path });
+      }
+      if (range) {
+        const rows = visibleRows($.model, treeData($.queries));
+        const anchor = $.model.selectionAnchor || path;
+        return $.evolve({ selection: rowRange(rows, anchor, path), focusedPath: path });
+      }
+      const selected = $.evolve({ selection: [path], selectionAnchor: path });
+      if (kind === "file") {
+        return selected
+          .evolve({
+            focusedPath: path,
+            // The open file opens no reveal, so only a new one is marked.
+            openedFromTree: path === $.props.selectedPath ? "" : path,
+          })
+          .emit(FileBrowserEvents.RequestedOpenFile({ path }));
+      }
       if (searchResultsOf($.model, treeData($.queries)) !== null) {
         // A folder picked from search results opens in the tree.
         const ancestors = path
@@ -430,34 +598,60 @@ export const FileBrowserNoDeps = Html.component({
           ...$.model.expanded,
           ...Object.fromEntries(ancestors.map((ancestor) => [ancestor, true])),
         };
-        return $.evolve({ expanded, search: "" }).run(
-          storedExpanded($.props.cwd).save(expandedList(expanded)),
-        );
+        return selected
+          .evolve({ expanded, search: "" })
+          .run(storedExpanded($.props.cwd).save(expandedList(expanded)));
       }
-      const expanded = { ...$.model.expanded, [path]: $.model.expanded[path] !== true };
-      return $.evolve({ expanded, focusedPath: path }).run(
-        storedExpanded($.props.cwd).save(expandedList(expanded)),
-      );
+      const changes = folderToggled($.model, path, $.model.expanded[path] !== true);
+      return selected
+        .evolve({ ...changes, focusedPath: path })
+        .run(storedExpanded($.props.cwd).save(expandedList(changes.expanded)));
     },
     ToggledAllFolders: ($) => {
       const data = treeData($.queries);
-      if (allFoldersExpanded($.model, data)) {
-        return $.evolve({ expanded: {} }).run(storedExpanded($.props.cwd).save([]));
+      if ($.model.expandAll || allFoldersExpanded($.model, data)) {
+        return $.evolve({ expanded: {}, opening: {}, expandAll: false }).run(
+          storedExpanded($.props.cwd).save([]),
+        );
       }
-      const folders = loadedFolders(data);
-      return $.evolve({
-        expanded: Object.fromEntries(folders.map((path) => [path, true])),
-      }).run(storedExpanded($.props.cwd).save(folders));
+      const expanded = {
+        ...$.model.expanded,
+        ...Object.fromEntries(expandableFolders(data).map((path) => [path, true])),
+      };
+      return $.evolve({ expanded, expandAll: true }).run(
+        storedExpanded($.props.cwd).save(expandedList(expanded)),
+      );
     },
     UpdatedSearch: ($, { value }) => $.evolve({ search: value }),
-    PressedEscapeInSearch: ($) => $.evolve({ search: "" }),
+    // apps/web: Escape clears a query; on an empty field it leaves the field.
+    PressedEscapeInSearch: ($, { repeat }) =>
+      $.model.search.length > 0 || repeat
+        ? $.evolve({ search: "" })
+        : $.run(HtmlCommand.Blur.make({ ref: SearchInput }).pipe(Command.asNoop)),
+    FailedDownload: ($, { message }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.send(
+        Toast.Owner,
+        Toast.add({
+          id: "file-tree-download",
+          variant: "error",
+          title: m(msg("Could not download file")),
+          description: message.length > 0 ? message : m(msg("Please try again.")),
+        }),
+      );
+    },
     PressedFindShortcut: ($) =>
       $.run(HtmlCommand.Focus.make({ ref: SearchInput }).pipe(Command.asNoop)),
     OpenedRowMenu: ($, menu) =>
       $.evolve({ menu, openWithOpen: false }).run(
         ...nativeMenu(
           nativeFileMenuItems(
-            rowMenuItems($.model, messagesFor($.reads.i18n.locale)),
+            rowMenuItems(
+              $.model,
+              menu,
+              $.props.canOpenPreview === true,
+              messagesFor($.reads.i18n.locale),
+            ),
             $.model.editors,
           ),
           menu,
@@ -495,10 +689,28 @@ export const FileBrowserNoDeps = Html.component({
       if (value === "reveal-in-folder") return open("file-manager", true);
       if (value === "add-to-chat")
         return step.emit(FileBrowserEvents.RequestedMention({ path: menu.path }));
-      if (value === "copy-mention") {
-        return step
-          .evolve({ notice: messagesFor($.reads.i18n.locale)(msg("Copied")) })
-          .run(CopyText.make({ text: serializeComposerFileLink(menu.path) }));
+      if (value === "open-preview")
+        return step.emit(FileBrowserEvents.RequestedOpenPreview({ path: menu.path }));
+      if (value === "download") {
+        return step.run(
+          DownloadWorkspaceFile.make({ cwd: $.props.cwd, relativePath: menu.path }).pipe(
+            Command.match({
+              onSuccess: () => Component.noop,
+              onFailure: (error) =>
+                FileBrowserMessage.FailedDownload({ message: FilesApi.filesErrorText(error) }),
+            }),
+          ),
+        );
+      }
+      if (value === "copy-mention" || value === "copy-path") {
+        return step.evolve({ notice: messagesFor($.reads.i18n.locale)(msg("Copied")) }).run(
+          CopyText.make({
+            text:
+              value === "copy-path"
+                ? workspaceHostPath($.props.cwd, menu.path)
+                : serializeComposerFileLink(menu.path),
+          }),
+        );
       }
       const editor = $.model.editors.find((id) => `editor:${id}` === value);
       return editor ? open(editor, false) : step;
@@ -528,8 +740,10 @@ export const FileBrowserNoDeps = Html.component({
         }).run(focusRow(next));
       };
       const toggle = (path: string, open: boolean) => {
-        const expanded = { ...$.model.expanded, [path]: open };
-        return $.evolve({ expanded }).run(storedExpanded($.props.cwd).save(expandedList(expanded)));
+        const changes = folderToggled($.model, path, open);
+        return $.evolve(changes).run(
+          storedExpanded($.props.cwd).save(expandedList(changes.expanded)),
+        );
       };
       switch (key) {
         case "ArrowDown":
@@ -549,11 +763,11 @@ export const FileBrowserNoDeps = Html.component({
           if (current.kind === "directory" && $.model.expanded[current.path] === true) {
             return toggle(current.path, false);
           }
-          const parent = current.path.includes("/")
-            ? current.path.slice(0, current.path.lastIndexOf("/"))
-            : "";
-          const parentIndex = rows.findIndex((row) => row.entry.path === parent);
-          return parentIndex === -1 ? $ : moveTo(parentIndex);
+          // A flattened row ("src/app") stands for its folders, so the nearest shown one is used.
+          const parentIndex = ancestorsOf(current.path)
+            .map((ancestor) => rows.findIndex((row) => row.entry.path === ancestor))
+            .findLast((found) => found !== -1 && found < index);
+          return parentIndex === undefined ? $ : moveTo(parentIndex);
         }
         default:
           return $;
@@ -569,7 +783,17 @@ export const FileBrowserNoDeps = Html.component({
     props.selectedPath.length > 0 &&
       Subscription.make(
         `reveal:${props.selectedPath}`,
-        Stream.make(FileBrowserMessage.RequestedReveal({ path: props.selectedPath })),
+        Stream.make(
+          FileBrowserMessage.RequestedReveal({ path: props.selectedPath, explicit: false }),
+        ),
+      ),
+    props.revealRequest != null &&
+      props.revealRequest.path.length > 0 &&
+      Subscription.make(
+        `reveal-request:${props.revealRequest.seq}`,
+        Stream.make(
+          FileBrowserMessage.RequestedReveal({ path: props.revealRequest.path, explicit: true }),
+        ),
       ),
     Subscription.make(
       "file-actions",
@@ -637,13 +861,22 @@ export const FileBrowserNoDeps = Html.component({
       const isDirectory = entry.kind === "directory";
       // A filtered tree shows every match's folders open.
       const expanded = searchResults !== null || model.expanded[entry.path] === true;
-      const selected = entry.path === props.selectedPath.replace(/\/+$/, "");
+      const selected =
+        model.selection.length > 0
+          ? model.selection.includes(entry.path)
+          : entry.path === props.selectedPath.replace(/\/+$/, "");
       const listing = data.listings.get(entry.path);
       const loading = isDirectory && listing !== undefined && AsyncResult.isInitial(listing);
       return (
-        PlainButton(h, {
-          onPress: FileBrowserMessage.PressedRow({ path: entry.path, kind: entry.kind }),
-        })
+        PlainButton(h)
+          .on("click", ({ ctrl, meta, shift }) =>
+            FileBrowserMessage.PressedRow({
+              path: entry.path,
+              kind: entry.kind,
+              toggle: ctrl || meta,
+              range: shift && !(ctrl || meta),
+            }),
+          )
           .ref(TreeRow.at(entry.path))
           .attr("role", "treeitem")
           .attr("aria-label", entry.path)
@@ -654,12 +887,13 @@ export const FileBrowserNoDeps = Html.component({
           .attr("data-tree-path", entry.path)
           .attr("title", entry.path)
           .class(
-            "flex h-6 w-full cursor-pointer items-center gap-[0.3rem] rounded-md pr-2 text-left text-xs text-foreground outline-none transition-colors hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-selected:bg-accent",
+            // apps/web's tree theme: hover and selection tint the row with its own text colour.
+            "flex h-6 w-full cursor-pointer items-center gap-[0.3rem] rounded-md pr-2 text-left text-xs text-foreground outline-none transition-colors hover:bg-[color-mix(in_srgb,currentColor_7%,transparent)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-selected:bg-[color-mix(in_srgb,currentColor_12%,transparent)]",
             entry.ignored ? "opacity-55" : "",
           )
           // Pierre's tree as apps/web draws it: 24px rows inset 16px, 18.7px a level.
           .style({ paddingLeft: `${6.4 + depth * 18.7}px` })
-          .draggable({ [COMPOSER_MENTION_DRAG_TYPE]: serializeComposerFileLink(entry.path) })
+          .draggable({ [COMPOSER_MENTION_DRAG_TYPE]: dragMentions(entry.path, model.selection) })
           .on("focus", () => FileBrowserMessage.FocusedRow({ path: entry.path }))
           .on(
             "contextmenu",
@@ -692,7 +926,8 @@ export const FileBrowserNoDeps = Html.component({
 
     const menu = model.menu;
     const openWithEditors = model.editors.filter((id) => id !== "file-manager");
-    const menuItems = rowMenuItems(model, m);
+    const menuItems =
+      menu === null ? [] : rowMenuItems(model, menu, props.canOpenPreview === true, m);
     const menuIcon = (value: string) =>
       value === "open"
         ? LucideIcon(h, Pencil, { size: 16 }).attr("class", "pointer-events-none size-4 opacity-80")
@@ -770,7 +1005,10 @@ export const FileBrowserNoDeps = Html.component({
               .children(
                 h.input
                   .ref(SearchInput)
-                  .attr("type", "search")
+                  // Native search inputs clear on Escape even during IME composition.
+                  .attr("type", "text")
+                  .attr("role", "searchbox")
+                  .attr("spellcheck", "false")
                   .attr("name", "project-files-search")
                   .attr("aria-label", m(msg`Search ${{ projectName: props.projectName }} files`))
                   .attr("placeholder", m(msg("Search files")))
@@ -780,16 +1018,22 @@ export const FileBrowserNoDeps = Html.component({
                   )
                   .value(model.search)
                   .on("input", ({ value }) => FileBrowserMessage.UpdatedSearch({ value }))
-                  .on("keydown", ({ key }) =>
-                    key === "Escape" ? FileBrowserMessage.PressedEscapeInSearch() : undefined,
+                  .on(
+                    "keydown",
+                    ({ key, composing, repeat }) =>
+                      key === "Escape" && !composing
+                        ? FileBrowserMessage.PressedEscapeInSearch({ repeat })
+                        : undefined,
+                    { preventDefault: true },
                   ),
               ),
             hasFolders
               ? IconButton(h, tips, {
                   id: "toggle-folders",
-                  label: allExpanded
-                    ? m(msg("Collapse all folders"))
-                    : m(msg("Expand all folders")),
+                  label:
+                    model.expandAll || allExpanded
+                      ? m(msg("Collapse all folders"))
+                      : m(msg("Expand all folders")),
                   onPress: FileBrowserMessage.ToggledAllFolders(),
                   variant: "ghost",
                   size: "icon-xs",
@@ -927,5 +1171,5 @@ export const FileBrowserNoDeps = Html.component({
 export const FileBrowser = FileBrowserNoDeps.pipe(
   Component.provide(ShowNativeMenu.layer),
   Component.provide(Layer.mergeAll(ListDirectory.layer, SearchEntries.layer, RefreshFiles.layer)),
-  Component.provide(OpenFileInEditor.layer),
+  Component.provide(Layer.mergeAll(OpenFileInEditor.layer, DownloadWorkspaceFile.layer)),
 );

@@ -42,7 +42,23 @@ const ICON_COLORS: Readonly<Record<string, readonly [string, string]>> = {
   zip: ["#d47628", "#ffa359"],
 };
 
-const resolver = createFileTreeIconResolver({ set: "complete", colored: true });
+// apps/web's T3_PIERRE_ICONS file names that map onto Pierre's built-in icons. Its own sprite's
+// icons (pnpm, vitest, rolldown, …) aren't here.
+const resolver = createFileTreeIconResolver({
+  set: "complete",
+  colored: true,
+  byFileName: {
+    "package.json": "file-tree-builtin-npm",
+    "tsconfig.json": "file-tree-builtin-typescript",
+    ".oxlintrc.jsonc": "file-tree-builtin-oxc",
+    "oxlint.config.ts": "file-tree-builtin-oxc",
+    "oxlint.config.mts": "file-tree-builtin-oxc",
+    ".oxfmtrc.json": "file-tree-builtin-oxc",
+    ".oxfmtrc.jsonc": "file-tree-builtin-oxc",
+    "oxfmt.config.ts": "file-tree-builtin-oxc",
+    "oxfmt.config.mts": "file-tree-builtin-oxc",
+  },
+});
 let symbolMasks: Map<string, string> | null = null;
 
 /** Each sprite symbol as a standalone SVG mask, parsed once from Pierre's built-in sheet. */

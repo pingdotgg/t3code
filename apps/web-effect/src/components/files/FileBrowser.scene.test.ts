@@ -8,7 +8,7 @@ import * as Predicate from "effect/Predicate";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import { FilesRequestError } from "../../services/FilesApi.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
-import { FileBrowserNoDeps } from "./FileBrowser.ts";
+import { FileBrowserMessage, FileBrowserNoDeps } from "./FileBrowser.ts";
 
 const props = {
   environmentId: memoryEnvironmentId,
@@ -107,5 +107,71 @@ it.effect("search asks only for a typed query, and the tree shows until it answe
       .toExist()
       .expect(HtmlLocator.role("treeitem", { name: "README.md" }))
       .toBeAbsent();
+  }),
+);
+
+it.effect("a reveal request clears the search and selects the file, again for the same path", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, { ...props, selectedPath: "README.md" });
+    const search = HtmlLocator.label("Search codething-mvp files");
+    s.loaded("dirs", at(""), root)
+      .type(search, "math")
+      .keepPending("search")
+      .props({ ...props, selectedPath: "README.md", revealRequest: { seq: 1, path: "README.md" } })
+      .subscription(
+        "reveal-request::1",
+        FileBrowserMessage.RequestedReveal({ path: "README.md", explicit: true }),
+      )
+      .expect(search)
+      .toHaveValue("")
+      .expect(HtmlLocator.role("treeitem", { name: "README.md" }))
+      .toHaveAttributes({ "aria-selected": "true", tabindex: "0" });
+  }),
+);
+
+it.effect("expand all skips ignored folders and keeps opening folders as they list", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    s.loaded("dirs", at(""), {
+      entries: [
+        { path: "node_modules", kind: "directory", ignored: true },
+        { path: "src", kind: "directory", ignored: false },
+      ],
+      truncated: false,
+    }).click(HtmlLocator.role("button", { name: "Expand all folders" }));
+    s.resolve(PersistStoredValue, Component.noop)
+      .expect(HtmlLocator.role("treeitem", { name: "node_modules" }))
+      .toHaveAttribute("aria-expanded", "false")
+      .loaded("dirs", at("src"), {
+        entries: [{ path: "src/app", kind: "directory", ignored: false }],
+        truncated: false,
+      })
+      // Pierre's flattened row: `src` holds only `app`, so they share one open row.
+      .expect(HtmlLocator.role("treeitem", { name: "src/app" }))
+      .toHaveAttributes({ "aria-expanded": "true" })
+      .expect(HtmlLocator.role("treeitem", { name: "src/app" }))
+      .toHaveText("src/app")
+      .resolve(PersistStoredValue, Component.noop)
+      .keepPending("dirs");
+  }),
+);
+
+it.effect("Escape clears the search, then leaves the field, and waits out an IME", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    const search = HtmlLocator.label("Search codething-mvp files");
+    s.loaded("dirs", at(""), root)
+      .type(search, "math")
+      .keepPending("search")
+      .keydown(search, "Escape", { composing: true })
+      .expectIgnored()
+      .expect(search)
+      .toHaveValue("math")
+      .keydown(search, "Escape")
+      .expect(search)
+      .toHaveValue("")
+      .keydown(search, "Escape")
+      .expectExact(HtmlCommand.Blur)
+      .resolve(HtmlCommand.Blur, { found: true });
   }),
 );

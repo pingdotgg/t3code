@@ -190,6 +190,25 @@ export const NoPreview = <M>(h: Html.H<M>, m: Messages, error: string) =>
         .children(m(msg`${{ error }} Save it or open it in another app.`)),
     );
 
+/** apps/web's AttachmentFilePreview for a file it cannot show; the header's Save file saves it. */
+export const UnsupportedFile = <M>(h: Html.H<M>, m: Messages, path: string) => {
+  const basename = path.split(/[\\/]/).at(-1) ?? "";
+  const dot = basename.lastIndexOf(".");
+  const extension = dot > 0 && dot < basename.length - 1 ? basename.slice(dot + 1) : null;
+  return h.div
+    .class("flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center")
+    .children(
+      h.p.class("text-sm font-medium").children(m(msg("No preview for this file"))),
+      h.p
+        .class("max-w-sm text-xs leading-relaxed text-muted-foreground")
+        .children(
+          extension === null
+            ? m(msg("Save it to open in an app that supports this format."))
+            : m(msg`Save it to open in an app that supports ${{ extension }} files.`),
+        ),
+    );
+};
+
 const PasswordPromptMessage = UiSchema.TaggedEnum({
   UpdatedPassword: { value: Schema.String },
   SubmittedPassword: {},

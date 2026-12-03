@@ -1,11 +1,12 @@
-import { Component, UiSchema } from "effect/ui";
+import { Command, Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { EnvironmentId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import { ArrowLeft, ChevronRight, Folder } from "lucide";
+import { ArrowLeft, ChevronRight, Folder, RefreshCw } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -20,6 +21,8 @@ export const FileBreadcrumbsProps = Schema.Struct({
   cwd: Schema.String,
   projectName: Schema.String,
   relativePath: Schema.String,
+  /** Makes folder crumbs buttons that emit `RequestedNavigateFolder`, as apps/web's are. */
+  canNavigateFolder: Schema.optional(Schema.Boolean),
 });
 export type FileBreadcrumbsProps = typeof FileBreadcrumbsProps.Type;
 
@@ -34,6 +37,8 @@ export const FileBreadcrumbsMessage = UiSchema.TaggedEnum({
   RequestedOpenFolderMenu: { root: Schema.String },
   RequestedCloseFolderMenu: {},
   PickedFolderMenuItem: { value: Schema.String },
+  PressedFolderMenuKey: { key: Schema.String },
+  PressedCrumb: { path: Schema.String },
   RequestedOpenTooltip: { id: Schema.String },
   RequestedCloseTooltip: { id: Schema.String },
 });
@@ -41,6 +46,8 @@ export type FileBreadcrumbsMessage = typeof FileBreadcrumbsMessage.Type;
 
 export const FileBreadcrumbsEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String },
+  /** A folder crumb pressed; "" is the workspace root. Only with `canNavigateFolder`. */
+  RequestedNavigateFolder: { path: Schema.String },
 });
 export type FileBreadcrumbsEvents = typeof FileBreadcrumbsEvents.Type;
 
@@ -70,6 +77,24 @@ const labelOf = (path: string, projectName: string) =>
   path.slice(path.lastIndexOf("/") + 1) || projectName;
 
 const CRUMB = "block max-w-40 truncate rounded-sm px-0.5";
+
+/** "Retry loading folder": reads the open menu's folder again. */
+class RefreshFolder extends Command.Service<RefreshFolder>()("t3/files/RefreshBreadcrumbFolder", {
+  args: ListDirectory.args,
+  invalidates: (args) => [ListDirectory.entry(args)],
+}) {
+  static readonly layer = this.toLayer(() => Effect.void);
+}
+
+/** The menu's folder one level up, when that stays within the crumb's own folder. */
+const backTarget = (root: string, directory: string) => {
+  const parent = parentOf(directory);
+  return directory !== root &&
+    parent !== null &&
+    (root === "" || parent === root || parent.startsWith(`${root}/`))
+    ? parent
+    : null;
+};
 
 /** apps/web's FileBreadcrumbs: the project, then each folder with a menu of its contents. */
 export const FileBreadcrumbsNoDeps = Html.component({
@@ -107,10 +132,32 @@ export const FileBreadcrumbsNoDeps = Html.component({
       if (kind === "file") {
         return $.evolve({ menu: null }).emit(FileBreadcrumbsEvents.RequestedOpenFile({ path }));
       }
+      if (kind === "retry") {
+        return $.run(
+          RefreshFolder.make({
+            environmentId: $.props.environmentId,
+            cwd: $.props.cwd,
+            directoryPath: menu.directory,
+          }),
+        );
+      }
       return kind === "dir" || kind === "back"
         ? $.evolve({ menu: { root: menu.root, directory: path } })
         : $;
     },
+    // apps/web: ArrowLeft in a folder menu goes back up a level.
+    PressedFolderMenuKey: ($, { key }) => {
+      const menu = $.model.menu;
+      const back =
+        menu === null || key !== "ArrowLeft" ? null : backTarget(menu.root, menu.directory);
+      return menu === null || back === null
+        ? $
+        : $.evolve({ menu: { root: menu.root, directory: back } });
+    },
+    PressedCrumb: ($, { path }) =>
+      $.props.canNavigateFolder === true
+        ? $.evolve({ menu: null }).emit(FileBreadcrumbsEvents.RequestedNavigateFolder({ path }))
+        : $,
     RequestedOpenTooltip: ($, { id }) => $.evolve({ tooltip: id }),
     RequestedCloseTooltip: ($, { id }) => $.evolve({ tooltip: closedTooltip($.model.tooltip, id) }),
   },
@@ -134,21 +181,25 @@ export const FileBreadcrumbsNoDeps = Html.component({
       const folder = h.queries.folder;
       const listing = open ? Option.getOrUndefined(AsyncResult.value(folder)) : undefined;
       const failed = open && AsyncResult.isFailure(folder);
+      const retrying = open && AsyncResult.isWaiting(folder);
       const children = listing ? folderChildren(listing.entries, directory) : [];
-      const parent = parentOf(directory);
-      const canGoBack =
-        directory !== root &&
-        parent !== null &&
-        (root === "" || parent === root || parent.startsWith(`${root}/`));
+      const parent = backTarget(root, directory);
+      const canGoBack = parent !== null;
+      // apps/web: a folder that never loaded offers a retry; one whose reread failed keeps its
+      // entries and adds one below them.
+      const retryLabel =
+        listing === undefined ? m(msg("Retry loading folder")) : m(msg("Refresh failed. Retry"));
       const items = [
         ...(canGoBack && parent !== null
           ? [{ value: `back:${parent}`, label: labelOf(parent, props.projectName) }]
           : []),
+        ...(failed && listing === undefined ? [{ value: "retry:", label: retryLabel }] : []),
         ...children.map((entry) => ({
           value: `${entry.kind === "directory" ? "dir" : "file"}:${entry.path}`,
           label: entry.label,
           checked: entry.kind !== "directory" && entry.path === props.relativePath,
         })),
+        ...(failed && listing !== undefined ? [{ value: "retry:", label: retryLabel }] : []),
       ];
       return Menu.Root(h, {
         key: `crumb:${root}`,
@@ -158,8 +209,17 @@ export const FileBreadcrumbsNoDeps = Html.component({
           onClose: () => FileBreadcrumbsMessage.RequestedCloseFolderMenu(),
           onPick: (value) => FileBreadcrumbsMessage.PickedFolderMenuItem({ value }),
         }),
-        view: (menu) =>
-          h.span.class("contents").children(
+        view: (menu) => {
+          const retryItem = () =>
+            Menu.Item(h, menu, { value: "retry:", closeOnClick: false })
+              .key("retry")
+              .children(
+                retrying
+                  ? Spinner(h, { size: 16 })
+                  : LucideIcon(h, RefreshCw, { size: 16 }).attr("aria-hidden", "true"),
+                h.span.class("min-w-0 flex-1 truncate").children(retryLabel),
+              );
+          return h.span.class("contents").children(
             menu
               .trigger({ element: h.button })
               .attr("type", "button")
@@ -173,100 +233,112 @@ export const FileBreadcrumbsNoDeps = Html.component({
                   "pointer-events-none size-3.5",
                 ),
               ),
-            Menu.Popup(h, menu).children(
-              canGoBack && parent !== null
-                ? [
-                    Menu.Item(h, menu, { value: `back:${parent}`, closeOnClick: false })
-                      .key("back")
-                      .children(
-                        LucideIcon(h, ArrowLeft, { size: 16 }).attr("aria-hidden", "true"),
-                        h.span
-                          .class("truncate")
-                          .children(
-                            m(msg`Back to ${{ folder: labelOf(parent, props.projectName) }}`),
-                          ),
-                      ),
-                    Menu.Separator(h, menu).key("back-separator"),
-                  ]
-                : null,
-              listing === undefined && !failed
-                ? h.div
-                    .key("loading")
-                    .class(
-                      "flex min-h-7 items-center gap-2 px-2 py-1 text-sm text-muted-foreground opacity-64",
-                    )
-                    .children(Spinner(h, { size: 14 }), m(msg("Loading folder…")))
-                : listing === undefined
-                  ? h.div
-                      .key("failed")
-                      .class("flex min-h-7 items-center px-2 py-1 text-sm text-muted-foreground")
-                      .children(m(msg("This folder is no longer available.")))
-                  : children.length === 0
-                    ? h.div
-                        .key("empty")
-                        .class("flex min-h-7 items-center px-2 py-1 text-sm text-muted-foreground")
+            Menu.Popup(h, menu)
+              .on(
+                "keydown",
+                ({ key }) =>
+                  key === "ArrowLeft" && canGoBack
+                    ? FileBreadcrumbsMessage.PressedFolderMenuKey({ key })
+                    : undefined,
+                { preventDefault: true },
+              )
+              .children(
+                canGoBack && parent !== null
+                  ? [
+                      Menu.Item(h, menu, { value: `back:${parent}`, closeOnClick: false })
+                        .key("back")
                         .children(
-                          listing.truncated
-                            ? m(
-                                msg(
-                                  "No entries from this folder are available in the partial workspace index.",
-                                ),
-                              )
-                            : m(msg("This folder is empty.")),
-                        )
-                    : menu.radioGroup(h.div).children(
-                        children.map((entry) =>
-                          entry.kind === "directory"
-                            ? Menu.Item(h, menu, {
-                                value: `dir:${entry.path}`,
-                                closeOnClick: false,
-                              })
-                                .key(entry.path)
-                                .children(
-                                  LucideIcon(h, Folder, { size: 16 }).attr("aria-hidden", "true"),
-                                  h.span
-                                    .class(
-                                      "min-w-0 flex-1 truncate",
-                                      entry.ignored ? "text-muted-foreground" : "",
-                                    )
-                                    .children(entry.label),
-                                  LucideIcon(h, ChevronRight, { size: 16 }).attr(
-                                    "aria-hidden",
-                                    "true",
+                          LucideIcon(h, ArrowLeft, { size: 16 }).attr("aria-hidden", "true"),
+                          h.span
+                            .class("truncate")
+                            .children(
+                              m(msg`Back to ${{ folder: labelOf(parent, props.projectName) }}`),
+                            ),
+                        ),
+                      Menu.Separator(h, menu).key("back-separator"),
+                    ]
+                  : null,
+                listing === undefined && !failed
+                  ? h.div
+                      .key("loading")
+                      .class(
+                        "flex min-h-7 items-center gap-2 px-2 py-1 text-sm text-muted-foreground opacity-64",
+                      )
+                      .children(Spinner(h, { size: 14 }), m(msg("Loading folder…")))
+                  : listing === undefined
+                    ? retryItem()
+                    : children.length === 0
+                      ? h.div
+                          .key("empty")
+                          .class(
+                            "flex min-h-7 items-center px-2 py-1 text-sm text-muted-foreground",
+                          )
+                          .children(
+                            listing.truncated
+                              ? m(
+                                  msg(
+                                    "No entries from this folder are available in the partial workspace index.",
                                   ),
                                 )
-                            : Menu.RadioItem(h, menu, { value: `file:${entry.path}` })
-                                .key(entry.path)
-                                .attr(
-                                  "aria-current",
-                                  entry.path === props.relativePath ? "page" : undefined,
-                                )
-                                .children(
-                                  h.span
-                                    .class("flex min-w-0 items-center gap-2")
-                                    .children(
+                              : m(msg("This folder is empty.")),
+                          )
+                      : menu.radioGroup(h.div).children(
+                          children.map((entry) =>
+                            entry.kind === "directory"
+                              ? Menu.Item(h, menu, {
+                                  value: `dir:${entry.path}`,
+                                  closeOnClick: false,
+                                })
+                                  .key(entry.path)
+                                  .children(
+                                    LucideIcon(h, Folder, { size: 16 }).attr("aria-hidden", "true"),
+                                    h.span
+                                      .attr("title", entry.path)
+                                      .class(
+                                        "min-w-0 flex-1 truncate",
+                                        entry.ignored ? "text-muted-foreground" : "",
+                                      )
+                                      .children(entry.label),
+                                    LucideIcon(h, ChevronRight, { size: 16 }).attr(
+                                      "aria-hidden",
+                                      "true",
+                                    ),
+                                  )
+                              : Menu.RadioItem(h, menu, { value: `file:${entry.path}` })
+                                  .key(entry.path)
+                                  .attr(
+                                    "aria-current",
+                                    entry.path === props.relativePath ? "page" : undefined,
+                                  )
+                                  .children(
+                                    h.span.class("flex min-w-0 items-center gap-2").children(
                                       FileTypeIcon(h, entry.path, 16),
                                       h.span
+                                        .attr("title", entry.path)
                                         .class(
                                           "min-w-0 flex-1 truncate",
                                           entry.ignored ? "text-muted-foreground" : "",
                                         )
                                         .children(entry.label),
                                     ),
-                                ),
+                                  ),
+                          ),
                         ),
-                      ),
-              listing?.truncated === true && children.length > 0
-                ? [
-                    Menu.Separator(h, menu).key("truncated-separator"),
-                    h.div
-                      .key("truncated")
-                      .class("flex min-h-7 items-center px-2 py-1 text-sm text-muted-foreground")
-                      .children(m(msg("Some workspace entries are not shown."))),
-                  ]
-                : null,
-            ),
-          ),
+                failed && listing !== undefined
+                  ? [Menu.Separator(h, menu).key("retry-separator"), retryItem()]
+                  : null,
+                listing?.truncated === true && children.length > 0
+                  ? [
+                      Menu.Separator(h, menu).key("truncated-separator"),
+                      h.div
+                        .key("truncated")
+                        .class("flex min-h-7 items-center px-2 py-1 text-sm text-muted-foreground")
+                        .children(m(msg("Some workspace entries are not shown."))),
+                    ]
+                  : null,
+              ),
+          );
+        },
       });
     };
 
@@ -287,17 +359,29 @@ export const FileBreadcrumbsNoDeps = Html.component({
                   id: `crumb:${crumb.path}`,
                   label: crumb.path || props.projectName,
                   trigger: (tooltip) =>
-                    tooltip
-                      .trigger(h.button)
-                      .attr("type", "button")
-                      .attr("tabindex", "-1")
-                      .attr("aria-current", current ? "page" : undefined)
-                      .class(
-                        CRUMB,
-                        "cursor-default text-left outline-none",
-                        current ? "font-medium text-foreground" : "text-muted-foreground",
-                      )
-                      .children(crumb.label),
+                    // apps/web: a folder crumb opens that folder.
+                    !current && props.canNavigateFolder === true
+                      ? tooltip
+                          .trigger(h.button)
+                          .attr("type", "button")
+                          .class(
+                            "relative block max-w-40 cursor-pointer rounded-sm px-0.5 text-left text-muted-foreground outline-none pointer-coarse:after:absolute pointer-coarse:after:inset-x-0 pointer-coarse:after:-inset-y-3 hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                          )
+                          .on("click", () =>
+                            FileBreadcrumbsMessage.PressedCrumb({ path: crumb.path }),
+                          )
+                          .children(h.span.class("block truncate").children(crumb.label))
+                      : tooltip
+                          .trigger(h.button)
+                          .attr("type", "button")
+                          .attr("tabindex", "-1")
+                          .attr("aria-current", current ? "page" : undefined)
+                          .class(
+                            CRUMB,
+                            "cursor-default text-left outline-none",
+                            current ? "font-medium text-foreground" : "text-muted-foreground",
+                          )
+                          .children(crumb.label),
                 }),
                 current ? null : folderMenu(crumb.path, crumb.label),
               );
@@ -307,4 +391,7 @@ export const FileBreadcrumbsNoDeps = Html.component({
   },
 });
 
-export const FileBreadcrumbs = FileBreadcrumbsNoDeps.pipe(Component.provide(ListDirectory.layer));
+export const FileBreadcrumbs = FileBreadcrumbsNoDeps.pipe(
+  Component.provide(ListDirectory.layer),
+  Component.provide(RefreshFolder.layer),
+);

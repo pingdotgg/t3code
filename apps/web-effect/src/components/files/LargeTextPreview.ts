@@ -1,6 +1,7 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { ThreadId } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
@@ -13,6 +14,7 @@ import * as Stream from "effect/Stream";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
+import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
 import { Spinner } from "../../ui/index.ts";
 import {
   PreviewFailure,
@@ -41,6 +43,12 @@ const LargeTextPreviewProps = Schema.Struct({
   theme: Schema.Literals(["dark", "light"]),
   wrap: Schema.Boolean,
   delimiter: Schema.NullOr(Schema.Literals([",", "\t"])),
+  /** Renders the file as Markdown resolving links against this workspace; null shows source. */
+  markdownCwd: Schema.NullOr(Schema.String),
+  /** A small table's text, which the worker reads instead of `url` (apps/web's table preview). */
+  text: Schema.optional(Schema.String),
+  /** The thread whose asset URLs load the Markdown's workspace images. */
+  threadId: Schema.optional(ThreadId),
 });
 
 const TextMeta = Schema.Struct({
@@ -173,6 +181,7 @@ const MountLargeTextWorker = Mount.makeStream(
   {
     args: {
       url: Schema.String,
+      text: Schema.NullOr(Schema.String),
       sizeBytes: Schema.Number,
       delimiter: Schema.NullOr(Schema.Literals([",", "\t"])),
       name: Schema.String,
@@ -320,7 +329,7 @@ const MountLargeTextWorker = Mount.makeStream(
         worker.postMessage(
           {
             type: "open",
-            src: args.url,
+            ...(args.text === null ? { src: args.url } : { text: args.text }),
             sizeBytes: args.sizeBytes,
             delimiter: args.delimiter,
           },
@@ -379,7 +388,8 @@ const LargeTextPreviewNoDeps = Html.component({
     const plain =
       $.props.delimiter !== null ||
       $.props.sizeBytes > FULL_TEXT_MAX_BYTES ||
-      estimatedLines($.props.preview, $.props.sizeBytes) > HIGHLIGHT_MAX_LINES;
+      ($.props.markdownCwd === null &&
+        estimatedLines($.props.preview, $.props.sizeBytes) > HIGHLIGHT_MAX_LINES);
     const model = $.set({ plain, text: "", done: false, meta: null, error: null, attempt: 0 });
     return plain ? model : model.run(DownloadText.make({ url: $.props.url }));
   },
@@ -394,6 +404,21 @@ const LargeTextPreviewNoDeps = Html.component({
   view: (h, model) => {
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
+    if (!model.plain && props.markdownCwd !== null) {
+      return h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+        ChatMarkdown(h, {
+          key: "markdown",
+          props: {
+            markdown: shownText(model, props.preview),
+            theme: props.theme,
+            className: "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6 py-5",
+            findText: false,
+            cwd: props.markdownCwd,
+            ...(props.threadId ? { threadId: props.threadId } : {}),
+          },
+        }),
+      );
+    }
     if (!model.plain) {
       return h.div
         .attr("aria-label", m(msg("File contents")))
@@ -447,6 +472,7 @@ const LargeTextPreviewNoDeps = Html.component({
           .onMount(
             MountLargeTextWorker({
               url: props.url,
+              text: props.text ?? null,
               sizeBytes: props.sizeBytes,
               delimiter: props.delimiter,
               name: props.name,
