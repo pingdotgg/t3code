@@ -20,6 +20,8 @@ import {
   GitBranch,
   Hash,
   MailOpen,
+  MessageSquare,
+  MessageSquarePlus,
   Pencil,
   Pin,
   PinOff,
@@ -58,14 +60,17 @@ const ICONS: Partial<Record<SidebarMenuIcon, LucideNode>> = {
   pencil: Pencil,
   refresh: RefreshCw,
   mail: MailOpen,
-  folder: FolderTree,
+  folder: Folder,
+  "folder-tree": FolderTree,
   "move-folder": Folder,
   timer: Timer,
   copy: Copy,
   hash: Hash,
+  "message-square": MessageSquare,
   settings: Settings,
   archive: Archive,
   trash: Trash2,
+  plus: MessageSquarePlus,
 };
 
 /** The breadcrumb title menu: Find, then the sidebar's thread menu minus its sidebar-only rows. */

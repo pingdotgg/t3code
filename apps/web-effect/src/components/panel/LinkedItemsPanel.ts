@@ -16,7 +16,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { Link2, MoreHorizontal, Plus } from "lucide";
+import { ArrowUpRight, Link, Link2, MoreHorizontal, Plus, Unlink2 } from "lucide";
 import { msg, plural, part } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
 import type { M } from "gt-i18n";
@@ -154,13 +154,20 @@ const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], Marked> = {
 const sourceLabel = (link: ThreadPullRequestLink, m: M) => m(SOURCE_LABELS[link.source]);
 
 const linkActions = (link: ThreadPullRequestLink, m: M) => [
-  { value: "copy", label: m(msg("Copy link")) },
-  { value: "open", label: m(msg({ context: "verb, open a link" })`Open`) },
+  { value: "copy" as const, label: m(msg("Copy link")) },
+  { value: "open" as const, label: m(msg({ context: "verb, open a link" })`Open`) },
   {
-    value: "unlink",
+    value: "unlink" as const,
     label: link.source === "stack" ? m(msg("Dismiss from thread")) : m(msg("Unlink from thread")),
   },
 ];
+
+const LINK_ACTION_ICONS = { copy: Link, open: ArrowUpRight, unlink: Unlink2 } as const;
+
+const linkActionContent = <Msg>(
+  h: Html.H<Msg>,
+  item: { readonly value: keyof typeof LINK_ACTION_ICONS; readonly label: string },
+) => [LucideIcon(h, LINK_ACTION_ICONS[item.value], { size: 14 }), item.label];
 
 /** apps/web ThreadPullRequestsPanel: the thread's linked issues and pull requests. */
 export const LinkedItemsPanelNoDeps = Html.component({
@@ -305,7 +312,9 @@ export const LinkedItemsPanelNoDeps = Html.component({
               .children(LucideIcon(h, MoreHorizontal, { size: 14 })),
             Menu.Popup(h, menu).children(
               linkActions(link, m).map((item) =>
-                Menu.Item(h, menu, { value: item.value }).key(item.value).children(item.label),
+                Menu.Item(h, menu, { value: item.value })
+                  .key(item.value)
+                  .children(...linkActionContent(h, item)),
               ),
             ),
           ),
@@ -376,18 +385,16 @@ export const LinkedItemsPanelNoDeps = Html.component({
           onPick: (action) => LinkedItemsPanelMessage.PickedAction({ key, action }),
         }),
         view: (contextMenu) =>
-          h.div
-            .class("contents")
-            .children(
-              rowBody(contextMenu.trigger(h.div)),
-              ContextMenu.Popup(h, contextMenu).children(
-                linkActions(link, m).map((item) =>
-                  Menu.Item(h, contextMenu, { value: item.value })
-                    .key(item.value)
-                    .children(item.label),
-                ),
+          h.div.class("contents").children(
+            rowBody(contextMenu.trigger(h.div)),
+            ContextMenu.Popup(h, contextMenu).children(
+              linkActions(link, m).map((item) =>
+                Menu.Item(h, contextMenu, { value: item.value })
+                  .key(item.value)
+                  .children(...linkActionContent(h, item)),
               ),
             ),
+          ),
       });
     };
 

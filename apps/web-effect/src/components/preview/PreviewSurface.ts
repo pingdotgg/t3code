@@ -1026,26 +1026,28 @@ export const PreviewSurfaceNoDeps = Html.component({
             ],
           })
         : failed
-          ? h.div.class("flex min-h-0 flex-1 overflow-y-auto bg-background").children(
-              h.div.class("mx-auto flex w-full max-w-xl flex-1 flex-col px-8 py-12").children(
-                h.h1
-                  .class("mb-3 text-2xl font-semibold leading-tight text-foreground")
-                  .children(m(msg("This site can’t be reached"))),
-                h.p
-                  .class("text-sm leading-relaxed text-muted-foreground")
-                  .children(
-                    h.span.class("font-semibold text-foreground").children(hostOf(failed.url)),
-                    ": ",
-                    describeFailure(failed.code, failed.description),
+          ? h.div
+              .class("scrollbar-gutter-both flex min-h-0 flex-1 overflow-y-auto bg-background")
+              .children(
+                h.div.class("mx-auto flex w-full max-w-xl flex-1 flex-col px-8 py-12").children(
+                  h.h1
+                    .class("mb-3 text-2xl font-semibold leading-tight text-foreground")
+                    .children(m(msg("This site can’t be reached"))),
+                  h.p
+                    .class("text-sm leading-relaxed text-muted-foreground")
+                    .children(
+                      h.span.class("font-semibold text-foreground").children(hostOf(failed.url)),
+                      ": ",
+                      describeFailure(failed.code, failed.description),
+                    ),
+                  h.div.class("mt-auto flex items-center justify-end gap-2 pt-8").children(
+                    Button(h, {
+                      size: "sm",
+                      onPress: PreviewSurfaceMessage.PressedReload(),
+                    }).children(m(msg("Reload"))),
                   ),
-                h.div.class("mt-auto flex items-center justify-end gap-2 pt-8").children(
-                  Button(h, {
-                    size: "sm",
-                    onPress: PreviewSurfaceMessage.PressedReload(),
-                  }).children(m(msg("Reload"))),
                 ),
-              ),
-            )
+              )
           : null;
 
     return (

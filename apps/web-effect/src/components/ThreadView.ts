@@ -152,6 +152,24 @@ const DiffView = Component.lazy("DiffView", () =>
   import("./DiffView.ts").then((module) => module.DiffView),
 );
 
+// Until the panel's chunk lands the chat has already given up its width, so a first open
+// flashed an empty column: start the load once the pointer or focus reaches the toggles.
+const PreloadPanelOnIntent = Mount.make("PreloadPanelOnIntent", { args: {} }, (node: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      const preload = () => void DiffView.preload();
+      node.addEventListener("pointerenter", preload, { once: true });
+      node.addEventListener("focusin", preload, { once: true });
+      return preload;
+    }),
+    (preload) =>
+      Effect.sync(() => {
+        node.removeEventListener("pointerenter", preload);
+        node.removeEventListener("focusin", preload);
+      }),
+  ).pipe(Effect.as(Component.noop)),
+);
+
 // The dev replay provider, used while neither the thread nor its fallback names one.
 const FALLBACK_PROVIDER = ProviderInstanceId.make("devReplay");
 
@@ -1906,26 +1924,22 @@ const ThreadViewBase = Html.component({
               .children(
                 model.floatingPreviewTabId !== null &&
                   !hidden &&
-                  h.div.class("absolute right-4 bottom-32 z-20 w-80").children(
-                    PreviewMiniPlayer(h, {
-                      key: model.floatingPreviewTabId,
-                      props: {
-                        threadId: h.props.threadId,
-                        tabId: model.floatingPreviewTabId,
-                        title: m(msg("Preview")),
-                      },
-                      onEmit: (event) =>
-                        event._tag === "RequestedClose"
-                          ? ThreadViewMessage.ClosedFloatingPreview()
-                          : ThreadViewMessage.ExpandedFloatingPreview(),
-                    }),
-                  ),
+                  PreviewMiniPlayer(h, {
+                    key: model.floatingPreviewTabId,
+                    props: {
+                      threadId: h.props.threadId,
+                      tabId: model.floatingPreviewTabId,
+                      title: m(msg("Preview")),
+                    },
+                    onEmit: (event) =>
+                      event._tag === "RequestedClose"
+                        ? ThreadViewMessage.ClosedFloatingPreview()
+                        : ThreadViewMessage.ExpandedFloatingPreview(),
+                  }),
                 h.div
                   .attr("data-thread-timeline", h.props.threadId)
                   .class(
-                    // Only the details panel's inset slides: the end padding changes as rows arrive,
-                    // and easing it would drag the followed end along for a few frames.
-                    "min-h-0 flex-1 overflow-y-auto px-5 transition-[padding-right] sm:px-12",
+                    "scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-5 sm:px-12",
                     // The timeline's last item pads its end, so following it keeps that in view.
                     hasRows ? "pt-6" : "py-6",
                     detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_32px)]" : "",
@@ -2054,7 +2068,7 @@ const ThreadViewBase = Html.component({
               .attr("role", meta?.providerSubagent != null ? "region" : undefined)
               .attr("aria-label", meta?.providerSubagent != null ? m(msg("Subagent")) : undefined)
               .class(
-                "transition-[padding] sm:px-7",
+                "sm:px-7",
                 detailsOpen ? "xl:pr-[calc(var(--thread-details-panel-width)_-_52px)]" : "",
               )
               .children(
@@ -2953,7 +2967,7 @@ function renderHeader(
   return h.header
     .attr("data-chat-header", "true")
     .class(
-      "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background px-5",
+      "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background ps-5 pe-[13px]",
     )
     .children(
       h.nav
@@ -3122,6 +3136,7 @@ function renderHeader(
           h.div
             .attr("data-panel-layout-controls", "true")
             .class("flex h-full shrink-0 items-center gap-1")
+            .onMount(PreloadPanelOnIntent({}))
             .children(
               toggle(
                 options.detailsOpen,

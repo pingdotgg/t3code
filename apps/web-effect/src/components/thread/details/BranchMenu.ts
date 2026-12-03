@@ -201,30 +201,36 @@ export const BranchMenu = Html.component({
                   h.div
                     .class("px-3 py-2 text-sm text-muted-foreground")
                     .children(m(msg("No refs found."))),
-                menu.list(h.div.class("max-h-64 overflow-y-auto py-2 ps-1 pe-1")).children(
-                  refs.map((ref) => {
-                    const tag = badge(ref);
-                    return Menu.Item(h, menu, { value: ref.name })
-                      .key(ref.name)
-                      .children(
-                        h.span
-                          .class("min-w-0 flex-1 truncate")
-                          .attr("title", ref.name)
-                          .children(ref.name),
-                        tag !== null &&
-                          h.span.class("shrink-0 text-3xs text-muted-foreground/45").children(tag),
-                      );
-                  }),
-                  createValue !== null &&
-                    Menu.Item(h, menu, { value: createValue })
-                      .key("create")
-                      .children(
-                        icon(h, Plus),
-                        h.span
-                          .class("truncate")
-                          .children(m(msg`Create new ref "${{ newRefName }}"`)),
-                      ),
-                ),
+                menu
+                  .list(
+                    h.div.class("scrollbar-gutter-stable max-h-64 overflow-y-auto py-2 ps-1 pe-0"),
+                  )
+                  .children(
+                    refs.map((ref) => {
+                      const tag = badge(ref);
+                      return Menu.Item(h, menu, { value: ref.name })
+                        .key(ref.name)
+                        .children(
+                          h.span
+                            .class("min-w-0 flex-1 truncate")
+                            .attr("title", ref.name)
+                            .children(ref.name),
+                          tag !== null &&
+                            h.span
+                              .class("shrink-0 text-3xs text-muted-foreground/45")
+                              .children(tag),
+                        );
+                    }),
+                    createValue !== null &&
+                      Menu.Item(h, menu, { value: createValue })
+                        .key("create")
+                        .children(
+                          icon(h, Plus),
+                          h.span
+                            .class("truncate")
+                            .children(m(msg`Create new ref "${{ newRefName }}"`)),
+                        ),
+                  ),
                 status !== null &&
                   h.div
                     .attr("role", "status")

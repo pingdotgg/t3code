@@ -147,7 +147,7 @@ export const Content = <M, C extends View.Children<M>>(
               mergeClasses(
                 POPUP_SURFACE,
                 POPUP_TRANSITION,
-                "min-w-(--anchor-width) max-h-(--available-height) overflow-y-auto p-1",
+                "min-w-(--anchor-width) max-h-(--available-height) scrollbar-gutter-stable overflow-y-auto p-1",
               ),
             ),
         )

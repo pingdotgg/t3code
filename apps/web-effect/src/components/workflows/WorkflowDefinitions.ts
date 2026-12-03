@@ -404,7 +404,7 @@ export const WorkflowDefinitions = Html.component({
 
       return h.div.class("flex min-h-0 flex-1 flex-col").children(
         between,
-        h.div.class("min-h-0 flex-1 overflow-auto").children(
+        h.div.class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto").children(
           h.div.class("mx-auto w-full max-w-3xl space-y-3 p-4 sm:p-6").children(
             h.div.class("flex items-start gap-3").children(
               h.p.class("min-w-0 flex-1 text-xs text-muted-foreground").children(

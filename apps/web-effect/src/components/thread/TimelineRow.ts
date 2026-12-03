@@ -971,7 +971,7 @@ function renderWorkGroup(
           .attr("role", "region")
           .attr("aria-label", m(msg("Tool calls")))
           .class(
-            "ml-2.5 flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto border-l border-border pl-2",
+            "scrollbar-gutter-stable ml-2.5 flex max-h-[min(24rem,60vh)] flex-col overflow-y-auto border-l border-border pl-2",
           )
           .children(row.entries.map((entry) => renderEntry(h, m, entry, props, model))),
     );

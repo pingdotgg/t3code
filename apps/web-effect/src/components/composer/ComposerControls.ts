@@ -1014,7 +1014,9 @@ const ModelPickerContent = (h: H, popover: Popover.PopoverParts, options: ModelP
                     .attr("role", "listbox")
                     .attr("aria-label", options.m(msg("Models")))
                     .attr("aria-multiselectable", options.multiSelect ? "true" : undefined)
-                    .class("min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-1.5 pr-px pl-3")
+                    .class(
+                      "scrollbar-gutter-stable min-h-0 flex-1 overflow-y-auto overscroll-y-contain py-1.5 pr-px pl-3",
+                    )
                     .children(
                       rows.length === 0
                         ? h.div

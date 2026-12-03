@@ -775,7 +775,7 @@ export const WelcomeView = Html.component({
           // apps/web's SidebarInset is a full-height page, so the telemetry notice sits at the bottom.
           .class("flex h-dvh min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground")
           .children(
-            h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+            h.div.class("scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto").children(
               h.div
                 .class("mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20")
                 .children(

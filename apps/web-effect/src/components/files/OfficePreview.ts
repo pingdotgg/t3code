@@ -676,7 +676,7 @@ export const OfficePreviewNoDeps = Html.component({
         chapter?.page
           ? h.div
               .key(`chapter:${index}`)
-              .class("min-h-0 flex-1 overflow-auto")
+              .class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto")
               .onMount(
                 MountEpubFrame({
                   page: chapter.page,

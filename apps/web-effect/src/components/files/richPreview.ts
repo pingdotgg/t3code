@@ -196,7 +196,9 @@ function readNotebook(text: string): ReadonlyArray<NotebookCell> | null {
 export function NotebookView<M>(h: Html.H<M>, m: Messages, cells: ReadonlyArray<NotebookCell>) {
   return h.div
     .attr("aria-label", m(msg("Notebook preview")))
-    .class("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-background p-4")
+    .class(
+      "scrollbar-gutter-both flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto bg-background p-4",
+    )
     .children(
       cells.length === 0
         ? h.p.class("text-xs text-muted-foreground").children(m(msg("This notebook is empty.")))

@@ -15,10 +15,12 @@ export type SidebarMenuIcon =
   | "refresh"
   | "mail"
   | "folder"
+  | "folder-tree"
   | "fork"
   | "timer"
   | "copy"
   | "hash"
+  | "message-square"
   | "settings"
   | "archive"
   | "trash"
@@ -149,7 +151,7 @@ export function buildThreadMenuItems(
             label: state.projectFilter.isActive
               ? resolve(msg("Show all projects"))
               : resolve(msg`Filter by ${{ project: state.projectFilter.label }}`),
-            icon: "folder" as const,
+            icon: "folder-tree" as const,
           },
         ]
       : []),
@@ -207,7 +209,7 @@ export function buildThreadMenuItems(
         {
           id: "copy-thread",
           label: resolve(msg({ context: "copy the thread contents" })`Thread`),
-          icon: "copy",
+          icon: "message-square",
         },
         { id: "copy-thread-id", label: resolve(msg("Thread ID")), icon: "hash" },
       ],

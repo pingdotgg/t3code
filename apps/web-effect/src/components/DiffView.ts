@@ -1728,7 +1728,7 @@ export const DiffViewNoDeps = Html.component({
     const maximizeLabel = model.maximized ? m(msg("Restore panel size")) : m(msg("Maximize panel"));
     const tabBar = h.div
       .attr("data-right-panel-tabbar", "")
-      .class("flex h-[52px] min-h-[52px] shrink-0 items-center gap-1 pr-3 pl-2")
+      .class("flex h-[52px] min-h-[52px] shrink-0 items-center gap-1 pr-[13px] pl-2")
       .children(
         h.div.class("min-w-0 flex-1 overflow-x-auto [scrollbar-width:none]").children(
           h.div.class("flex h-full w-max min-w-full items-center gap-1").children(

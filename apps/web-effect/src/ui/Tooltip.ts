@@ -141,6 +141,17 @@ export const Self = Html.component({
 /** A control builder a trigger can go on, for helpers that take the control ready-made. */
 export type TriggerTarget<M> = View.PartTarget<"button" | "a"> & View.Content<M>;
 
+const control = <M>(
+  options: {
+    readonly control?: TriggerTarget<M> | undefined;
+    readonly render?: ((trigger: TriggerPart) => View.Content<M>) | undefined;
+  },
+  trigger: TriggerPart,
+): View.Content<M> | null =>
+  options.control !== undefined
+    ? (trigger(options.control) as View.Content<M>)
+    : (options.render?.(trigger) ?? null);
+
 /** Applies the trigger to a `<button>` or `<a href>`. */
 export type TriggerPart = <B extends View.PartTarget<"button" | "a">>(
   builder: B,
@@ -157,7 +168,14 @@ export const Trigger = <M>(
   options: {
     readonly key: string;
     readonly label: string | View.Content<M>;
-    readonly render: (trigger: TriggerPart) => View.Content<M>;
+    /**
+     * The control, built in the caller's render. Use it for another kit component's trigger
+     * (`control: menu.trigger({ element: h.button })`): `render` also runs when only the tooltip
+     * redraws, and calling a menu or popover part there counts as a second trigger, so the open
+     * popup loses its anchor.
+     */
+    readonly control?: TriggerTarget<M> | undefined;
+    readonly render?: ((trigger: TriggerPart) => View.Content<M>) | undefined;
     readonly side?: TooltipSide | undefined;
     readonly align?: TooltipAlign | undefined;
     readonly sideOffset?: number | undefined;
@@ -183,7 +201,7 @@ export const Trigger = <M>(
         .attr("data-slot", "tooltip-trigger-group")
         .class("contents")
         .children(
-          options.render(trigger),
+          control(options, trigger),
           options.disabled === true
             ? null
             : Content(h, tooltip, {

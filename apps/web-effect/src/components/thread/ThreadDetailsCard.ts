@@ -29,7 +29,6 @@ import type { M } from "gt-i18n";
 import {
   ArrowRight,
   Bot,
-  Box,
   ChevronDown,
   CloudDownload,
   CloudUpload,
@@ -48,6 +47,7 @@ import {
   MoreHorizontal,
   SlidersHorizontal,
   Square,
+  SquareArrowOutUpRight,
   Unplug,
   Info,
   Laptop,
@@ -80,6 +80,7 @@ import { ContextMenu, LucideIcon, Menu, PlainButton, Spinner, Tooltip } from "..
 import { storedDiffSelection } from "../panel/diffSelection.ts";
 import { PanelAsk } from "../panel/panelRequest.ts";
 import { ScriptIcon } from "../settings/DataProjects.ts";
+import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
 import {
   ThreadFacts,
   ThreadRelations,
@@ -525,6 +526,13 @@ function projectScripts(model: Shown, props: typeof ThreadDetailsCardProps.Type)
     scripts: fallback,
   });
 }
+
+// apps/web GitActionItemIcon.
+const GIT_MENU_ICONS: Readonly<Record<string, IconNode>> = {
+  commit: GitCommitHorizontal,
+  push: CloudUpload,
+  create_pr: Github,
+};
 
 const QUICK_ACTION_ICONS: Record<GitQuickActionIcon, IconNode> = {
   commit: GitCommitHorizontal,
@@ -1344,12 +1352,17 @@ function split(
       readonly label: string;
       readonly disabled?: boolean | undefined;
     }>;
+    readonly itemIcon?: ((value: string) => IconNode | undefined) | undefined;
     readonly onPick: (value: string) => ThreadDetailsCardMessage | undefined;
   },
 ) {
   return Menu.Root(h, {
     key: options.key,
-    props: { open: options.open, items: options.items.map((item) => ({ ...item })) },
+    props: {
+      open: options.open,
+      items: options.items.map((item) => ({ ...item })),
+      align: "end",
+    },
     onEmit: Menu.events(h, {
       onOpen: () => ThreadDetailsCardMessage.RequestedMenu({ menu: options.key }),
       onClose: () => ThreadDetailsCardMessage.RequestedMenu({ menu: null }),
@@ -1366,19 +1379,22 @@ function split(
           Tooltip.Trigger(h, {
             key: "split-chevron",
             label: options.chevronLabel,
-            render: (trigger) =>
-              trigger(menu.trigger({ element: h.button }))
-                .attr("aria-label", options.chevronLabel)
-                .class(SPLIT_SECONDARY)
-                .children(icon(h, ChevronDown)),
+            control: menu
+              .trigger({ element: h.button })
+              .attr("aria-label", options.chevronLabel)
+              .class(SPLIT_SECONDARY)
+              .children(icon(h, ChevronDown)),
           }),
           Menu.Popup(h, menu)
             .attr("aria-label", options.chevronLabel)
             .class("w-[262px]")
             .children(
-              options.items.map((item) =>
-                Menu.Item(h, menu, { value: item.value }).key(item.value).children(item.label),
-              ),
+              options.items.map((item) => {
+                const node = options.itemIcon?.(item.value);
+                return Menu.Item(h, menu, { value: item.value })
+                  .key(item.value)
+                  .children(node === undefined ? null : icon(h, node), item.label);
+              }),
             ),
         ),
   });
@@ -1429,6 +1445,7 @@ function editorRow(h: H, m: M, model: Shown) {
     key: "editor",
     props: {
       open: model.menu === "editor",
+      align: "end",
       items: empty
         ? [{ value: "", label: m(msg("No installed editors found")), disabled: true }]
         : model.editors.map((editor) => ({ value: editor, label: editorLabel(editor, m) })),
@@ -1458,7 +1475,12 @@ function editorRow(h: H, m: M, model: Shown) {
                 .attr("aria-label", label)
                 .class(SPLIT_PRIMARY)
                 .children(
-                  LucideIcon(h, Box, { size: 16 }).attr("class", "size-4 shrink-0 text-foreground"),
+                  preferred === null
+                    ? LucideIcon(h, SquareArrowOutUpRight, { size: 16 }).attr(
+                        "class",
+                        "size-4 shrink-0 text-muted-foreground",
+                      )
+                    : EditorIcon(h, preferred, "size-4"),
                   h.span.class("min-w-0 truncate", LABEL).children(label),
                 ),
           }),
@@ -1466,11 +1488,11 @@ function editorRow(h: H, m: M, model: Shown) {
           Tooltip.Trigger(h, {
             key: "editor-chevron",
             label: choose,
-            render: (trigger) =>
-              trigger(menu.trigger({ element: h.button }))
-                .attr("aria-label", choose)
-                .class(SPLIT_SECONDARY)
-                .children(icon(h, ChevronDown)),
+            control: menu
+              .trigger({ element: h.button })
+              .attr("aria-label", choose)
+              .class(SPLIT_SECONDARY)
+              .children(icon(h, ChevronDown)),
           }),
           Menu.Popup(h, menu)
             .attr("aria-label", choose)
@@ -1482,6 +1504,7 @@ function editorRow(h: H, m: M, model: Shown) {
                     Menu.Item(h, menu, { value: editor })
                       .key(editor)
                       .children(
+                        EditorIcon(h, editor, MENU_EDITOR_ICON),
                         h.span.class("min-w-0 flex-1 truncate").children(editorLabel(editor, m)),
                         editor === preferred &&
                           shortcut !== null &&
@@ -1519,6 +1542,7 @@ function scriptsRow(h: H, m: M, model: Shown, scripts: ReadonlyArray<ProjectScri
     key: "scripts",
     props: {
       open: model.menu === "scripts",
+      align: "end",
       items: [
         ...scripts.map((script) => ({ value: script.id, label: script.name })),
         { value: ADD_SCRIPT, label: m(msg("Add project script")) },
@@ -1574,11 +1598,11 @@ function scriptsRow(h: H, m: M, model: Shown, scripts: ReadonlyArray<ProjectScri
           Tooltip.Trigger(h, {
             key: "script-chevron",
             label: m(msg("Script actions")),
-            render: (trigger) =>
-              trigger(menu.trigger({ element: h.button }))
-                .attr("aria-label", m(msg("Script actions")))
-                .class(SPLIT_SECONDARY)
-                .children(icon(h, ChevronDown)),
+            control: menu
+              .trigger({ element: h.button })
+              .attr("aria-label", m(msg("Script actions")))
+              .class(SPLIT_SECONDARY)
+              .children(icon(h, ChevronDown)),
           }),
           Menu.Popup(h, menu)
             .attr("aria-label", m(msg("Script actions")))
@@ -1740,6 +1764,7 @@ function gitRow(h: H, m: M, status: VcsStatusResult, open: boolean) {
     chevronLabel: m(msg("Git action options")),
     primary,
     items,
+    itemIcon: (value) => GIT_MENU_ICONS[value],
     onPick: (value) =>
       value === "commit" || value === "push" || value === "create_pr"
         ? ThreadDetailsCardMessage.PickedGitAction({ action: value })

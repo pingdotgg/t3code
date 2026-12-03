@@ -909,7 +909,14 @@ export function PullRequestDetailHeader(
                       Menu.RadioItem(h, menu, { value: `method:${method}`, closeOnClick: false })
                         .key(method)
                         .attr("aria-label", m(MERGE_METHOD_LABEL[method]))
-                        .children(m(MERGE_METHOD_LABEL[method])),
+                        .children(
+                          h.span
+                            .class("flex min-w-0 items-center gap-2")
+                            .children(
+                              LucideIcon(h, GitMerge, { size: 14 }).attr("class", "size-3.5"),
+                              h.span.children(m(MERGE_METHOD_LABEL[method])),
+                            ),
+                        ),
                     ),
                   ),
               ]

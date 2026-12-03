@@ -915,7 +915,7 @@ export const IssuesView = Html.component({
             .children(
               h.header
                 .class(
-                  "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background px-5",
+                  "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background ps-5 pe-[13px]",
                 )
                 .children(
                   h.nav

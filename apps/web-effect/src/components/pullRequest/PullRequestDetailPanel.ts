@@ -995,30 +995,34 @@ export const PullRequestDetailPanel = Html.component({
                 }
               },
             })
-          : h.div.class("min-h-0 flex-1 overflow-y-auto outline-none").children(
-              h.div
-                .class(
-                  tab === "summary" ? "flex flex-col pb-20" : "flex flex-col gap-3 px-4 py-3 pb-20",
-                )
-                .children(
-                  tab === "guide"
-                    ? PullRequestGuideTab(h, {
-                        key: `guide:${detail.repository}#${detail.number}`,
-                        props: {
-                          reference: h.props.reference,
-                          theme: h.props.theme,
-                          headSha: detail.headSha ?? null,
-                          title: detail.title,
-                          url: detail.url,
-                        },
-                        onEmit: (event) =>
-                          Msg.RequestedLaunchThreadFromGuide({ prompt: event.prompt }),
-                      })
-                    : tab === "summary"
-                      ? SummaryTab(h, state, loaded, h.props.theme, m)
-                      : TimelineTab(h, state, loaded, h.props.theme, m),
-                ),
-            );
+          : h.div
+              .class("scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto outline-none")
+              .children(
+                h.div
+                  .class(
+                    tab === "summary"
+                      ? "flex flex-col pb-20"
+                      : "flex flex-col gap-3 px-4 py-3 pb-20",
+                  )
+                  .children(
+                    tab === "guide"
+                      ? PullRequestGuideTab(h, {
+                          key: `guide:${detail.repository}#${detail.number}`,
+                          props: {
+                            reference: h.props.reference,
+                            theme: h.props.theme,
+                            headSha: detail.headSha ?? null,
+                            title: detail.title,
+                            url: detail.url,
+                          },
+                          onEmit: (event) =>
+                            Msg.RequestedLaunchThreadFromGuide({ prompt: event.prompt }),
+                        })
+                      : tab === "summary"
+                        ? SummaryTab(h, state, loaded, h.props.theme, m)
+                        : TimelineTab(h, state, loaded, h.props.theme, m),
+                  ),
+              );
 
       return h.div
         .class("relative flex h-full min-h-0 w-full flex-col overflow-hidden bg-background")

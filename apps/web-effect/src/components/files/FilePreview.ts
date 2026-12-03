@@ -21,10 +21,11 @@ import * as Stream from "effect/Stream";
 import { RenderPierreFile, type PierreLineRange } from "../../lib/pierreDiff.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as FilesApi from "../../services/FilesApi.ts";
+import { EditorIcon, MENU_EDITOR_ICON } from "../editorIcons.ts";
 import * as ServerConfig from "../../services/ServerConfig.ts";
 import { storedJson } from "../../lib/storage.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
-import { Box, ChevronDown, Code2, Copy, Eye, FolderTree, TextWrap } from "lucide";
+import { ChevronDown, Code2, Copy, Eye, FolderTree, TextWrap } from "lucide";
 
 import {
   Alert,
@@ -627,8 +628,10 @@ export const FilePreviewNoDeps = Html.component({
         onClose: () => FilePreviewMessage.DismissedEditorMenu(),
         onPick: (value) => FilePreviewMessage.PickedEditor({ value }),
       }),
-      view: (menu) =>
-        h.div
+      view: (menu) => {
+        // Built here, not in the tooltip's callback: a tooltip redraw would count a second trigger.
+        const chooser = menu.trigger({ element: h.button });
+        return h.div
           .attr("role", "group")
           .attr("aria-label", m(msg("Open in editor")))
           .class("flex w-fit shrink-0")
@@ -646,7 +649,10 @@ export const FilePreviewNoDeps = Html.component({
                 })
                   .attr("aria-label", openFileLabel)
                   .class("rounded-e-none border-e-0 before:rounded-e-none")
-                  .children(icon(Box), h.span.class("sr-only").children(editorLabel(editor))),
+                  .children(
+                    EditorIcon(h, editor, "size-3.5"),
+                    h.span.class("sr-only").children(editorLabel(editor)),
+                  ),
             }),
             h.div.attr("aria-hidden", "true").class("w-px self-stretch bg-input"),
             WithTooltip(h, tips, {
@@ -656,7 +662,7 @@ export const FilePreviewNoDeps = Html.component({
                 Button(h, {
                   variant: "outline",
                   size: "icon-xs",
-                  element: tooltip.trigger(menu.trigger({ element: h.button })),
+                  element: tooltip.trigger(chooser),
                 })
                   .attr("aria-label", m(msg("Choose editor")))
                   .class("rounded-s-none border-s-0 before:rounded-s-none")
@@ -664,10 +670,13 @@ export const FilePreviewNoDeps = Html.component({
             }),
             Menu.Popup(h, menu).children(
               model.editors.map((id) =>
-                Menu.Item(h, menu, { value: id }).key(id).children(editorLabel(id)),
+                Menu.Item(h, menu, { value: id })
+                  .key(id)
+                  .children(EditorIcon(h, id, MENU_EDITOR_ICON), editorLabel(id)),
               ),
             ),
-          ),
+          );
+      },
     });
 
     const renderedToggleLabel =
@@ -1019,7 +1028,7 @@ export const FilePreviewNoDeps = Html.component({
                       ? h.div
                           .key(`md:${props.theme}`)
                           .class(
-                            "t3-markdown min-h-0 flex-1 overflow-y-auto px-6 py-5 text-sm leading-relaxed text-foreground",
+                            "t3-markdown scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto px-6 py-5 text-sm leading-relaxed text-foreground",
                           )
                           .onMount(
                             MountWordsMarkdown({ markdown: file.contents, theme: props.theme }),

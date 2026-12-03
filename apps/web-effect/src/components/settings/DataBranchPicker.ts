@@ -193,21 +193,25 @@ export const DataBranchPicker = Html.component({
                       .class("px-3 py-2 text-sm text-muted-foreground")
                       .children(m(msg("No refs found.")))
                   : null,
-                menu.list(h.div.class("max-h-56 overflow-y-auto py-2 ps-1 pe-1")).children(
-                  branches.map((branch) => {
-                    const tag = badge(branch);
-                    return Menu.Item(h, menu, { value: branch.name })
-                      .key(branch.name)
-                      .children(
-                        h.span.class("min-w-0 flex-1 truncate").children(branch.name),
-                        tag === null
-                          ? null
-                          : h.span
-                              .class("shrink-0 text-3xs text-muted-foreground/45")
-                              .children(tag),
-                      );
-                  }),
-                ),
+                menu
+                  .list(
+                    h.div.class("scrollbar-gutter-stable max-h-56 overflow-y-auto py-2 ps-1 pe-0"),
+                  )
+                  .children(
+                    branches.map((branch) => {
+                      const tag = badge(branch);
+                      return Menu.Item(h, menu, { value: branch.name })
+                        .key(branch.name)
+                        .children(
+                          h.span.class("min-w-0 flex-1 truncate").children(branch.name),
+                          tag === null
+                            ? null
+                            : h.span
+                                .class("shrink-0 text-3xs text-muted-foreground/45")
+                                .children(tag),
+                        );
+                    }),
+                  ),
                 h.div
                   .class(
                     "flex items-center justify-between gap-3 border-t border-border/60 px-3 py-2 text-xs",

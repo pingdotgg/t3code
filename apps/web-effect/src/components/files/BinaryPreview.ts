@@ -668,7 +668,7 @@ export const BinaryPreviewNoDeps = Html.component({
             ];
 
     const archiveTable = (entries: ReadonlyArray<FolderRow>) =>
-      h.div.class("min-h-0 flex-1 overflow-auto outline-none").children(
+      h.div.class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none").children(
         h.table
           .attr("aria-label", m(msg("Archive entries")))
           .class("w-full border-separate border-spacing-0 text-xs")
@@ -739,7 +739,7 @@ export const BinaryPreviewNoDeps = Html.component({
     const rowsTable = (data: typeof Rows.Type) =>
       h.div
         .attr("tabindex", "0")
-        .class("min-h-0 flex-1 overflow-auto")
+        .class("scrollbar-gutter-both min-h-0 flex-1 overflow-auto")
         .children(
           h.table
             .attr("aria-label", `${props.name}: ${data.table}`)

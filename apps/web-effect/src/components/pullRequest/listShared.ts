@@ -286,24 +286,23 @@ export function ChoiceMenu<M>(
           key: `${input.key}:tip`,
           label: input.m(msg`${{ label: input.label }}: ${{ value }}`),
           disabled: input.iconOnly !== true,
-          render: (trigger) =>
-            Button(h, {
-              variant: "outline",
-              size: input.iconOnly === true ? "icon" : "default",
-              element: menu.trigger({ element: trigger(h.button) }),
-            })
-              .class("min-w-0")
-              .attr("aria-label", input.m(msg`${{ label: input.label }}: ${{ value }}`))
-              .children(
-                input.iconOnly === true
-                  ? LucideIcon(h, current?.icon ?? input.triggerIcon ?? ListFilter, { size: 16 })
-                  : input.triggerIcon !== undefined
-                    ? LucideIcon(h, input.triggerIcon, { size: 16 })
-                    : OptionIcon(h, current?.icon),
-                input.iconOnly === true
-                  ? null
-                  : h.span.class("truncate").children(input.triggerLabel ?? value),
-              ),
+          control: Button(h, {
+            variant: "outline",
+            size: input.iconOnly === true ? "icon" : "default",
+            element: menu.trigger({ element: h.button }),
+          })
+            .class("min-w-0")
+            .attr("aria-label", input.m(msg`${{ label: input.label }}: ${{ value }}`))
+            .children(
+              input.iconOnly === true
+                ? LucideIcon(h, current?.icon ?? input.triggerIcon ?? ListFilter, { size: 16 })
+                : input.triggerIcon !== undefined
+                  ? LucideIcon(h, input.triggerIcon, { size: 16 })
+                  : OptionIcon(h, current?.icon),
+              input.iconOnly === true
+                ? null
+                : h.span.class("truncate").children(input.triggerLabel ?? value),
+            ),
         }),
         Menu.Popup(h, menu)
           .attr("aria-label", input.label)
@@ -567,36 +566,38 @@ export function PanelTabStrip<M>(
 ) {
   const m = input.m;
   const maximizeLabel = input.maximized ? m(msg("Restore panel size")) : m(msg("Maximize panel"));
-  return h.div.class("flex h-[52px] min-h-[52px] shrink-0 items-center gap-1 pr-3 pl-2").children(
-    h.div.class("min-w-0 flex-1").children(
-      TabStrip(h, {
-        label: m(msg("Panel tabs")),
-        tabs: [{ id: input.id, title: input.title, icon: input.icon, closable: true }],
-        activeId: input.id,
-        onSelect: () => undefined,
-        onClose: () => input.onClose,
-        variant: "panel",
-        resolve: m,
+  return h.div
+    .class("flex h-[52px] min-h-[52px] shrink-0 items-center gap-1 pr-[13px] pl-2")
+    .children(
+      h.div.class("min-w-0 flex-1").children(
+        TabStrip(h, {
+          label: m(msg("Panel tabs")),
+          tabs: [{ id: input.id, title: input.title, icon: input.icon, closable: true }],
+          activeId: input.id,
+          onSelect: () => undefined,
+          onClose: () => input.onClose,
+          variant: "panel",
+          resolve: m,
+        }),
+      ),
+      Toggle(h, {
+        pressed: input.maximized,
+        variant: "ghost",
+        size: "sm",
+        onPressedChange: () => input.onToggleMaximized,
+      })
+        .class("shrink-0")
+        .attr("aria-label", maximizeLabel)
+        .attr("title", maximizeLabel)
+        .children(LucideIcon(h, input.maximized ? Minimize2 : Maximize2, { size: 16 })),
+      PanelToggle(h, {
+        pressed: true,
+        disabled: false,
+        unavailableLabel: "",
+        onToggle: input.onTogglePanel,
+        m,
       }),
-    ),
-    Toggle(h, {
-      pressed: input.maximized,
-      variant: "ghost",
-      size: "sm",
-      onPressedChange: () => input.onToggleMaximized,
-    })
-      .class("shrink-0")
-      .attr("aria-label", maximizeLabel)
-      .attr("title", maximizeLabel)
-      .children(LucideIcon(h, input.maximized ? Minimize2 : Maximize2, { size: 16 })),
-    PanelToggle(h, {
-      pressed: true,
-      disabled: false,
-      unavailableLabel: "",
-      onToggle: input.onTogglePanel,
-      m,
-    }),
-  );
+    );
 }
 
 /** apps/web's "Toggle right panel" control. */

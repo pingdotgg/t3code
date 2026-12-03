@@ -1056,7 +1056,14 @@ export const NewThreadViewNoDeps = Html.component({
                     })
                       .key(env.environmentId)
                       .attr("aria-label", env.label)
-                      .children(h.span.class("col-start-2 truncate").children(env.label)),
+                      .children(
+                        h.span
+                          .class("col-start-2 flex min-w-0 items-center gap-1.5")
+                          .children(
+                            LucideIcon(h, Laptop, { size: 12 }),
+                            h.span.class("min-w-0 truncate").children(env.label),
+                          ),
+                      ),
                   ),
                 ),
               ),
@@ -1144,7 +1151,14 @@ export const NewThreadViewNoDeps = Html.component({
                     : Menu.RadioItem(h, menu, { value: mode, closeOnClick: true })
                         .key(mode)
                         .attr("aria-label", workspaceLabel(mode))
-                        .children(h.span.class("col-start-2").children(workspaceLabel(mode))),
+                        .children(
+                          h.span
+                            .class("col-start-2 flex min-w-0 items-center gap-1.5")
+                            .children(
+                              LucideIcon(h, mode === "local" ? Folder : FolderGit2, { size: 12 }),
+                              h.span.class("min-w-0 truncate").children(workspaceLabel(mode)),
+                            ),
+                        ),
                 ),
               ),
             ),
@@ -1186,43 +1200,45 @@ export const NewThreadViewNoDeps = Html.component({
                   .attr("placeholder", m(msg("Search refs...")))
                   .attr("autofocus", ""),
               ),
-              h.div.class("flex max-h-56 flex-col overflow-y-auto p-1").children(
-                branchMatches.length === 0
-                  ? h.div
-                      .class("px-2 py-1.5 text-xs text-muted-foreground")
-                      .children(m(msg("No refs found.")))
-                  : branchMatches.map((ref) =>
-                      Button(h, {
-                        variant: "ghost",
-                        size: "sm",
-                        align: "start",
-                        weight: "normal",
-                        onPress: NewThreadMessage.PickedBranch({ branch: ref.name }),
-                      })
-                        .key(ref.name)
-                        .class("w-full", ref.name === branch ? "bg-accent" : "")
-                        .children(
-                          h.span.class("truncate").children(ref.name),
-                          ref.current
-                            ? h.span.class("ms-auto text-xs text-muted-foreground").children(
-                                m(
-                                  msg({
-                                    context: "git ref badge, the checked-out branch",
-                                  })`current`,
-                                ),
-                              )
-                            : ref.worktreePath !== null &&
-                                ref.worktreePath !== project?.workspaceRoot &&
-                                h.span.class("ms-auto text-xs text-muted-foreground").children(
+              h.div
+                .class("scrollbar-gutter-stable flex max-h-56 flex-col overflow-y-auto p-1")
+                .children(
+                  branchMatches.length === 0
+                    ? h.div
+                        .class("px-2 py-1.5 text-xs text-muted-foreground")
+                        .children(m(msg("No refs found.")))
+                    : branchMatches.map((ref) =>
+                        Button(h, {
+                          variant: "ghost",
+                          size: "sm",
+                          align: "start",
+                          weight: "normal",
+                          onPress: NewThreadMessage.PickedBranch({ branch: ref.name }),
+                        })
+                          .key(ref.name)
+                          .class("w-full", ref.name === branch ? "bg-accent" : "")
+                          .children(
+                            h.span.class("truncate").children(ref.name),
+                            ref.current
+                              ? h.span.class("ms-auto text-xs text-muted-foreground").children(
                                   m(
                                     msg({
-                                      context: "git ref badge, checked out in another worktree",
-                                    })`worktree`,
+                                      context: "git ref badge, the checked-out branch",
+                                    })`current`,
                                   ),
-                                ),
-                        ),
-                    ),
-              ),
+                                )
+                              : ref.worktreePath !== null &&
+                                  ref.worktreePath !== project?.workspaceRoot &&
+                                  h.span.class("ms-auto text-xs text-muted-foreground").children(
+                                    m(
+                                      msg({
+                                        context: "git ref badge, checked out in another worktree",
+                                      })`worktree`,
+                                    ),
+                                  ),
+                          ),
+                      ),
+                ),
             ],
           }),
         ),
