@@ -442,6 +442,7 @@ function snapshot(
     status: session.status,
     pid: session.pid,
     supportsConditionalWrites: true,
+    shell: session.shell,
     ...snapshotHistory(session, supportsSnapshotSequenceState),
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
@@ -465,6 +466,7 @@ function summary(session: TerminalSessionState): TerminalSummary {
     exitCode: session.exitCode,
     exitSignal: session.exitSignal,
     hasRunningSubprocess: session.hasRunningSubprocess,
+    shell: session.shell,
     label: terminalWireLabel(session),
     updatedAt: session.updatedAt,
   };

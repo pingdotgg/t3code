@@ -1,3 +1,5 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { InlineShellCommand } from "./InlineShellCommand";
 import { useGT } from "gt-react";
 import { PlayIcon, WrapTextIcon, CheckIcon, CopyIcon } from "lucide-react";
 import { toHtml } from "hast-util-to-html";
@@ -135,6 +137,9 @@ export function MarkdownCodeBlock({
   fenceTitle,
   theme,
   onRunShellCommand,
+  threadRef,
+  messageId,
+  blockOffset = 0,
   isStreaming,
   viewToggle,
   canWrap = true,
@@ -146,6 +151,9 @@ export function MarkdownCodeBlock({
   fenceTitle: string | null;
   theme: "light" | "dark";
   onRunShellCommand?: ((command: string) => void) | undefined;
+  threadRef?: ScopedThreadRef | undefined;
+  messageId?: string | undefined;
+  blockOffset?: number | undefined;
   isStreaming: boolean;
   viewToggle?: ReactNode;
   canWrap?: boolean;
@@ -213,59 +221,87 @@ export function MarkdownCodeBlock({
     );
   }
 
-  return (
+  const renderActions = (runButton: ReactNode) => (
+    <span className="flex items-center gap-0.5" role="toolbar" aria-label={gt`Code block actions`}>
+      {canWrap ? (
+        <SharedTooltipTrigger
+          label={wrapLabel}
+          render={
+            <Button
+              type="button"
+              variant={wrapped ? "secondary" : "ghost-muted"}
+              size="icon-xs"
+              aria-pressed={wrapped}
+              onClick={() => setWrapOverride(!wrapped)}
+              aria-label={wrapLabel}
+            />
+          }
+        >
+          <WrapTextIcon className="size-3" />
+        </SharedTooltipTrigger>
+      ) : null}
+      {runButton}
+      {viewToggle}
+      {copyButton}
+    </span>
+  );
+  const renderBlock = (runButton: ReactNode) => (
     <MarkdownCodeBlockFrame
       language={language}
       fenceTitle={fenceTitle}
       theme={theme}
       wrapped={canWrap && wrapped}
       headerProps={THREAD_FIND_IGNORE_PROPS}
-      actions={
-        <span
-          className="flex items-center gap-0.5"
-          role="toolbar"
-          aria-label={gt`Code block actions`}
-        >
-          {canWrap ? (
-            <SharedTooltipTrigger
-              label={wrapLabel}
-              render={
-                <Button
-                  type="button"
-                  variant={wrapped ? "secondary" : "ghost-muted"}
-                  size="icon-xs"
-                  aria-pressed={wrapped}
-                  onClick={() => setWrapOverride(!wrapped)}
-                  aria-label={wrapLabel}
-                />
-              }
-            >
-              <WrapTextIcon className="size-3" />
-            </SharedTooltipTrigger>
-          ) : null}
-          {canRun ? (
-            <SharedTooltipTrigger
-              label={gt`Run in terminal`}
-              render={
-                <Button
-                  type="button"
-                  variant="ghost-muted"
-                  size="icon-xs"
-                  onClick={() => onRunShellCommand(command)}
-                  aria-label={gt`Run in terminal`}
-                />
-              }
-            >
-              <PlayIcon className="size-3" />
-            </SharedTooltipTrigger>
-          ) : null}
-          {viewToggle}
-          {copyButton}
-        </span>
-      }
+      actions={renderActions(runButton)}
     >
       {children}
     </MarkdownCodeBlockFrame>
+  );
+
+  if (canRun && threadRef && messageId) {
+    return (
+      <InlineShellCommand
+        command={command}
+        threadRef={threadRef}
+        messageId={messageId}
+        offset={blockOffset}
+      >
+        {(runButton, terminal) => (
+          <div
+            dir="ltr"
+            className="chat-markdown-codeblock chat-markdown-shell-command my-[0.65rem] overflow-hidden rounded-md border border-border/70 bg-secondary/30 text-start leading-snug"
+            data-language={language}
+            data-wrap={canWrap && wrapped ? "true" : "false"}
+          >
+            <div className="flex items-start gap-2.5 px-3 py-2.5">
+              <div className="min-w-0 flex-1 overflow-x-auto">{children}</div>
+              <div {...THREAD_FIND_IGNORE_PROPS} className="shrink-0">
+                {renderActions(runButton)}
+              </div>
+            </div>
+            {terminal}
+          </div>
+        )}
+      </InlineShellCommand>
+    );
+  }
+  return renderBlock(
+    canRun ? (
+      <SharedTooltipTrigger
+        label={gt`Run in terminal`}
+        render={
+          <Button
+            type="button"
+            variant="ghost-muted"
+            size="icon-xs"
+            onClick={() => onRunShellCommand(command)}
+            aria-label={gt`Run in terminal`}
+          />
+        }
+      >
+        <PlayIcon className="size-3" />
+      </SharedTooltipTrigger>
+    ) : null,
   );
 }
 

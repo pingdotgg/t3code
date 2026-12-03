@@ -97,6 +97,7 @@ import { useEnvironmentScope } from "../state/session";
 import { openTerminalLinkInPreview } from "./preview/openTerminalLinkInPreview";
 import { useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
 import { terminalInputWriter } from "./terminal/terminalInputWriter";
+import { createInlineTerminalDisplay, isInlineTerminalId } from "../lib/inlineTerminal";
 import { useAtomCommand } from "../state/use-atom-command";
 import { preventTerminalCloseShortcut } from "../lib/terminalCloseShortcut";
 import { observeResize } from "../lib/observeResize";
@@ -168,11 +169,12 @@ function writeSystemMessage(
 export function writeTerminalOutputUpdate(
   terminal: Pick<GhosttyTerminalSurface, "resetAndWrite" | "write">,
   update: TerminalOutputUpdate,
+  display?: ReturnType<typeof createInlineTerminalDisplay>,
 ): void {
   if (update.type === "reset") {
-    terminal.resetAndWrite(update.data);
+    terminal.resetAndWrite(display ? display(update.data, true) : update.data);
   } else if (update.type === "append") {
-    terminal.write(update.data);
+    terminal.write(display ? display(update.data, false) : update.data);
   }
 }
 
@@ -195,6 +197,7 @@ export function synchronizeTerminalOutput(
   >,
   session: Pick<TerminalSessionState, "output" | "version">,
   cursor: TerminalOutputCursor,
+  display?: ReturnType<typeof createInlineTerminalDisplay>,
 ): TerminalOutputCursor {
   if (session.version === 0) return cursor;
   const update = readTerminalOutputUpdate(session.output, cursor);
@@ -202,7 +205,7 @@ export function synchronizeTerminalOutput(
   const cells = terminal.getSelectionCellCount();
   const compared = cells <= MAX_COMPARED_SELECTION_CELLS;
   const selection = cells > 0 && compared ? terminal.getSelection() : "";
-  writeTerminalOutputUpdate(terminal, update);
+  writeTerminalOutputUpdate(terminal, update, display);
   if (!compared || (cells > 0 && terminal.getSelection() !== selection)) {
     terminal.clearSelection({ source: "output" });
   }
@@ -215,11 +218,12 @@ export function synchronizeTerminalSession(
   previous: Pick<TerminalSessionState, "output" | "version" | "error">,
   session: Pick<TerminalSessionState, "output" | "version" | "error">,
   cursor: TerminalOutputCursor,
+  display?: ReturnType<typeof createInlineTerminalDisplay>,
 ): TerminalOutputCursor {
   const nextCursor =
     session.version === previous.version && session.output === previous.output
       ? cursor
-      : synchronizeTerminalOutput(terminal, session, cursor);
+      : synchronizeTerminalOutput(terminal, session, cursor, display);
   // An attach failure can change only the error, keeping the last buffer.
   if (
     session.error !== null &&
@@ -802,13 +806,14 @@ function TerminalSessionViewport({
         void terminal.setFont(terminalFontOptions(currentFont.family, currentFont.size));
       }
       const latestSession = readTerminalSession();
+      const display = isInlineTerminalId(terminalId) ? createInlineTerminalDisplay() : undefined;
       terminal.setSharedGrid(latestSession.grid);
       const initialOutput = readTerminalOutputUpdate(
         latestSession.output,
         INITIAL_TERMINAL_OUTPUT_CURSOR,
       );
       if (initialOutput.type === "reset" && initialOutput.data.length > 0) {
-        writeTerminalOutputUpdate(terminal, initialOutput);
+        writeTerminalOutputUpdate(terminal, initialOutput, display);
       }
       outputCursorRef.current = initialOutput.cursor;
       if (latestSession.error !== null) writeSystemMessage(terminal, latestSession.error);
@@ -835,6 +840,7 @@ function TerminalSessionViewport({
             previous,
             session,
             outputCursorRef.current,
+            display,
           );
         }),
       );

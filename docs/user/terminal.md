@@ -2,6 +2,8 @@
 
 T3 Code includes integrated terminals running on the environment's host machine, with persistent scrollback across reconnects.
 
+In chat, press **Run command** on a complete shell command block to see its output in a compact command card. You can stop a running command, rerun it, copy its output, or open the session in the regular terminal when it needs interactive input. The card runs in the environment's host shell with the same permissions as other integrated terminals; it is not sandboxed. Dismiss the card to close its session and remove its saved output.
+
 ## Choose a shell
 
 Set `T3CODE_TERMINAL_SHELL` in the T3 server's environment to an executable name or full path (no quotes or arguments) to override the platform default shell for new terminals. This does not affect agent commands or project setup/settle scripts.

@@ -1,3 +1,4 @@
+import { isInlineTerminalId } from "../lib/inlineTerminal";
 import {
   AuthTerminalOperateScope,
   type EnvironmentId,
@@ -92,8 +93,11 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     panelSurfaces.flatMap((surface) => (surface.kind === "terminal" ? surface.terminalIds : [])),
   );
   const drawerTerminalSessions =
-    knownTerminalSessions?.filter((session) => !panelTerminalIds.has(session.target.terminalId)) ??
-    [];
+    knownTerminalSessions?.filter(
+      (session) =>
+        !panelTerminalIds.has(session.target.terminalId) &&
+        !isInlineTerminalId(session.target.terminalId),
+    ) ?? [];
   const terminalLabelsById = new Map<string, string>();
   for (const session of drawerTerminalSessions) {
     terminalLabelsById.set(

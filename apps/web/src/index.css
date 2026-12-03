@@ -2756,3 +2756,8 @@ code {
 .messages-timeline-scroll:focus-visible {
   outline: none;
 }
+
+/* Shell commands share a row with their actions rather than a separate fence header. */
+.chat-markdown .chat-markdown-shell-command pre {
+  padding: 0;
+}

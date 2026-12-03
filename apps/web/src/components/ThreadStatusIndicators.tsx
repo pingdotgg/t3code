@@ -42,6 +42,7 @@ import {
 } from "react";
 import { cn } from "../lib/utils";
 import { Button } from "./ui/button";
+import { isInlineTerminalId } from "../lib/inlineTerminal";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
 
 import { useEnvironmentQuery } from "../state/query";
@@ -946,14 +947,15 @@ export function ThreadTerminalStatusButton({
 }) {
   const gt = useGT();
   const messages = useMessages();
-  const terminalId = terminalIds[0];
+  const drawerTerminalIds = terminalIds.filter((id) => !isInlineTerminalId(id));
+  const terminalId = drawerTerminalIds[0];
   if (terminalId === undefined) return null;
-  const status = terminalStatusFromRunningIds(terminalIds, messages);
+  const status = terminalStatusFromRunningIds(drawerTerminalIds, messages);
   const label = gt`${plural(
-    { count: terminalIds.length },
+    { count: drawerTerminalIds.length },
     {
-      one: part`${{ count: terminalIds.length }} terminal process running. Open terminal`,
-      other: part`${{ count: terminalIds.length }} terminal processes running. Open terminal`,
+      one: part`${{ count: drawerTerminalIds.length }} terminal process running. Open terminal`,
+      other: part`${{ count: drawerTerminalIds.length }} terminal processes running. Open terminal`,
     },
   )}`;
   return (

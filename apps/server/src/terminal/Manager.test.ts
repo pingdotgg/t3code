@@ -3495,7 +3495,8 @@ it.layer(
         const { manager, ptyAdapter } = yield* createManager(5, {
           shellResolver: () => shell,
         }).pipe(Effect.provide(layerWithHostPlatform(platform)));
-        yield* manager.open(openInput());
+        const opened = yield* manager.open(openInput());
+        expect.soft(opened.shell, `${platform} ${shell}`).toBe(shell);
         expect.soft(ptyAdapter.spawnInputs[0]?.args, `${platform} ${shell}`).toEqual(args);
       }
     }),

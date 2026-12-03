@@ -1,3 +1,5 @@
+import { isInlineTerminalId } from "./inlineTerminal";
+
 /**
  * Project actions reuse only an idle drawer terminal (the active one first). Right-panel ids
  * are excluded even when drawer state lists them: reusing one renders a single PTY in both
@@ -13,6 +15,7 @@ export function findReusableProjectScriptTerminal(input: {
 }): string | null {
   const idleDrawerTerminalIds = input.drawerTerminalIds.filter(
     (terminalId) =>
+      !isInlineTerminalId(terminalId) &&
       !input.panelTerminalIds.has(terminalId) &&
       !input.runningTerminalIds.includes(terminalId) &&
       !input.closingTerminalIds.includes(terminalId),

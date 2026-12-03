@@ -5,6 +5,14 @@ import { findReusableProjectScriptTerminal } from "./projectScriptTerminal";
 describe("findReusableProjectScriptTerminal", () => {
   it.each([
     {
+      name: "never reuses an inline chat terminal, even when stale in drawer state",
+      drawerTerminalIds: ["chat-inline-example", "term-1"],
+      activeTerminalId: "chat-inline-example",
+      panelTerminalIds: [],
+      runningTerminalIds: [],
+      expected: "term-1",
+    },
+    {
       name: "never reuses a right-panel terminal, even when stale in drawer state",
       drawerTerminalIds: ["term-1"],
       activeTerminalId: "term-1",

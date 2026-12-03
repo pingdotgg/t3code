@@ -29,6 +29,7 @@ export interface TerminalLaunchLocation {
 export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
   const openTerminalCommand = useAtomCommand(terminalEnvironment.open, "terminal open");
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
+  const clearTerminalHistory = useAtomCommand(terminalEnvironment.clear, "terminal clear");
   const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
   const serverThread = useQuietThreadShell(threadRef);
   const draftThread = useComposerDraftStore((store) =>
@@ -113,7 +114,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
         ...(input.stopOnSettle !== undefined ? { stopOnSettle: input.stopOnSettle } : {}),
       },
     });
-    return { terminalId, result };
+    return { terminalId, result, location };
   };
 
   /** Ends a session and deletes its history. A failed close falls back to typing `exit`. */
@@ -121,7 +122,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     if (!target || !readEnvironmentScope(target.environmentId, AuthTerminalOperateScope)) return;
     const environmentId = target.environmentId;
     const threadId = target.threadId;
-    void holdTerminalIdWhileClosing(target, terminalId, async () => {
+    return holdTerminalIdWhileClosing(target, terminalId, async () => {
       const closeResult = await closeTerminalCommand({
         environmentId,
         input: { threadId, terminalId, deleteHistory: true },
@@ -144,11 +145,30 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     });
   };
 
+  /** Drops the rendered history so the terminal (and its scrollback) starts clean. */
+  const clearTerminal = (terminalId: string) => {
+    if (!threadRef || !canWrite()) return null;
+    return clearTerminalHistory({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, terminalId },
+    });
+  };
+
+  const runtimeEnvFor = (worktreePath: string | null) =>
+    project
+      ? projectScriptRuntimeEnv({
+          project: { cwd: project.workspaceRoot },
+          worktreePath,
+        })
+      : {};
+
   return {
     canWrite: useStableCallback(canWrite),
     allocateTerminalId: useStableCallback(allocateTerminalId),
     launchTerminal: useStableCallback(launchTerminal),
     closeTerminalSession: useStableCallback(closeTerminalSession),
+    clearTerminal: useStableCallback(clearTerminal),
     writeToTerminal: useStableCallback(writeToTerminal),
+    runtimeEnvFor: useStableCallback(runtimeEnvFor),
   };
 }
