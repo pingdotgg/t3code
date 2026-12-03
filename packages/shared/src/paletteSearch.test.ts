@@ -443,6 +443,13 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(
       scoreThreadSearch(lastWord, { title: "Open Cafe\u0301Tools", activityAt: null }, 0),
     ).toMatchObject({ ranges: [{ start: 0, end: 10 }] });
+    const acronym = foldSearchQuery('"open api"');
+    expect(
+      scoreThreadSearch(acronym, { title: "Open APIE\u0301diteur", activityAt: null }, 0),
+    ).toMatchObject({ ranges: [{ start: 0, end: 8 }] });
+    expect(
+      scoreThreadSearch(acronym, { title: "Open APIE\u0301DITEUR", activityAt: null }, 0),
+    ).toBeNull();
     expect(
       scoreThreadSearch(
         foldSearchQuery('"кафе install"'),
@@ -469,6 +476,13 @@ describe("scoreThreadSearch beyond Latin text and titles", () => {
     expect(rankTitles('"sidebar lag', threads)).toHaveLength(4);
     // Whitespace runs in a title do not hide the phrase.
     expect(rankTitles('"sidebar lag"', [thread("Fix sidebar  lag")])).toEqual(["Fix sidebar  lag"]);
+    // A vowel sign, or a joiner before a letter, after the last word continues it.
+    expect(rankTitles('"open शक्"', [thread("Open शक्\u200Dति"), thread("Open शक्")])).toEqual([
+      "Open शक्",
+    ]);
+    expect(rankTitles('"open किताब"', [thread("Open किताबें"), thread("Open किताब")])).toEqual([
+      "Open किताब",
+    ]);
     // A long run of quotes inside a query folds at once, and quotes around nothing match nothing.
     const quotes = '"'.repeat(34);
     expect(foldSearchQuery(`a${quotes}x`)).toBe(`a${quotes}x`);
@@ -838,6 +852,7 @@ describe("findSearchTokenRanges", () => {
     expect(
       findSearchTokenRanges("files, then the Missing osprey  files", '"missing osprey files"'),
     ).toEqual([{ start: 16, end: 37 }]);
+    expect(findSearchTokenRanges("Open किताबें", '"open किताब"')).toEqual([]);
     expect(findSearchTokenRanges("models and the model", '"model"')).toEqual([
       { start: 15, end: 20 },
     ]);
@@ -932,6 +947,8 @@ describe("scoreMessageMatch", () => {
       ["🚀 launching, then 🚀 launch", '"🚀 launch"', { quality: 1.25, offset: 19 }],
       ["changed file", '"file"', { quality: 1, offset: 8 }],
       ["changed files", '"file"', null],
+      ["Open किताबें", '"open किताब"', null],
+      ["Open शक्\u200Dति", '"open शक्"', null],
     ] as const) {
       expect(scoreMessageMatch(text, query), `${query} in ${text}`).toEqual(expected);
     }
@@ -1058,6 +1075,15 @@ describe("scoreMessageMatch", () => {
       quality: 1.1,
       offset: 7,
     });
+    // An acronym ends before a capital whose accent follows it.
+    expect(scoreMessageMatch("Open APIE\u0301diteur", '"open api"')).toEqual({
+      quality: 1.25,
+      offset: 0,
+    });
+    expect(findSearchTokenRanges("Open APIE\u0301diteur", '"open api"')).toEqual([
+      { start: 0, end: 8 },
+    ]);
+    expect(scoreMessageMatch("Open APIE\u0301DITEUR", '"open api"')).toBeNull();
     // A word of only a mark matches no phrase across a run of marks.
     expect(
       scoreMessageMatch(`${"\u0301".repeat(64)} unrelated install`, '"\u0301 install"'),
