@@ -26,6 +26,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -45,6 +46,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
+import { layerNoTaskFolders } from "./ProviderTurnStartService.testkit.ts";
 
 const unrelatedProject = Option.some({
   workspaceRoot: "/nonexistent/t3-rollback-project",
@@ -53,6 +55,7 @@ const layerCheckpointRollbackService = CheckpointRollbackService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       NodeServices.layer,
+      layerNoTaskFolders,
       Layer.mock(ServerConfig.ServerConfig)({ worktreesDir: "/synthetic-worktrees" } as never),
       ServerSettings.layerTest(),
       Layer.mock(GitWorkflow.GitWorkflowService)({}),
@@ -80,6 +83,7 @@ it.effect.each(["initial", "waiting"])(
         worktreePath: process.cwd(),
         activeProviderThreadId: providerThreadId,
         modelSelection: { instanceId: providerInstanceId, model: "test-model" },
+        deletedAt: null,
       },
       providerThread: { id: providerThreadId, providerSessionId, providerInstanceId },
       checkpoint: {
@@ -98,7 +102,10 @@ it.effect.each(["initial", "waiting"])(
       Layer.provide(
         Layer.mergeAll(
           ThreadCommandExecutor.layer,
-          Layer.mock(CheckpointService.CheckpointServiceV2)({ restore }),
+          Layer.mock(CheckpointService.CheckpointServiceV2)({
+            restore,
+            discardRepositorySnapshots: () => Effect.void,
+          }),
           Layer.mock(EventSink.EventSinkV2)({}),
           IdAllocator.layer,
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
@@ -178,9 +185,14 @@ it.effect.each([
   { order: "cleanup-first", restoreFiles: false, leavesFolder: true },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, shared: true },
   { order: "cleanup-first", restoreFiles: true, leavesFolder: true, createFails: true },
+  // Grok ACP threads: the adapter is gone, or a cursor instance took over its id.
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "retired" },
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "reused" },
+  // Reconcile hands the instance to cursor after the check, while the checkout is recreated.
+  { order: "cleanup-first", restoreFiles: true, leavesFolder: true, provider: "reconciled" },
 ])("locks rollback with %s", (row) =>
   Effect.gen(function* () {
-    const { order, restoreFiles, unmanaged, leavesFolder, shared, createFails } = row;
+    const { order, restoreFiles, unmanaged, leavesFolder, shared, createFails, provider } = row;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
     const workspaceRoot = yield* fileSystem.realPath(
@@ -195,7 +207,15 @@ it.effect.each([
     const projectId = ProjectId.make("rollback-worktree-project");
     const providerThreadId = ProviderThreadId.make("rollback-worktree-provider-thread");
     const providerSessionId = ProviderSessionId.make("rollback-worktree-provider-session");
-    const providerInstanceId = ProviderInstanceId.make("rollback-worktree-provider-instance");
+    const providerInstanceId = ProviderInstanceId.make(
+      provider === undefined ? "rollback-worktree-provider-instance" : "grok",
+    );
+    const driver = ProviderDriverKind.make(provider === undefined ? "codex" : "grok");
+    const registeredDrivers = new Map<string, string>([
+      ["rollback-worktree-provider-instance", "codex"],
+      ...(provider === "reused" ? [["grok", "cursor"] as const] : []),
+      ...(provider === "reconciled" ? [["grok", "grok"] as const] : []),
+    ]);
     const checkpointId = CheckpointId.make("rollback-worktree-checkpoint");
     const scopeId = CheckpointScopeId.make("rollback-worktree-scope");
     const branch = "feature/rollback";
@@ -203,7 +223,7 @@ it.effect.each([
     const openEntered = Deferred.makeUnsafe<void>();
     const calls: string[] = [];
     let cleanupEntered = false;
-    const providerThread = { id: providerThreadId, providerSessionId, providerInstanceId };
+    const providerThread = { id: providerThreadId, providerSessionId, providerInstanceId, driver };
     const projection = {
       thread: {
         id: threadId,
@@ -212,6 +232,7 @@ it.effect.each([
         branch,
         activeProviderThreadId: providerThreadId,
         modelSelection: { instanceId: providerInstanceId, model: "test-model" },
+        deletedAt: null,
       },
       providerThread,
       providerSession: undefined,
@@ -229,6 +250,7 @@ it.effect.each([
         Layer.mergeAll(
           ThreadCommandExecutor.layer,
           NodeServices.layer,
+          layerNoTaskFolders,
           Layer.mock(ServerConfig.ServerConfig)({ worktreesDir } as never),
           ServerSettings.layerTest(),
           Layer.mock(ProjectStore.ProjectStoreV2)({
@@ -251,6 +273,7 @@ it.effect.each([
                   path: worktreePath,
                 });
                 calls.push("create");
+                if (provider === "reconciled") registeredDrivers.set("grok", "cursor");
                 if (createFails) return yield* Effect.die("the branch is gone");
                 yield* fileSystem
                   .makeDirectory(path.join(worktreePath, ".git"), { recursive: true })
@@ -259,6 +282,7 @@ it.effect.each([
               }),
           }),
           Layer.mock(CheckpointService.CheckpointServiceV2)({
+            discardRepositorySnapshots: () => Effect.void,
             restore: () =>
               Effect.gen(function* () {
                 assert.isTrue(
@@ -299,6 +323,15 @@ it.effect.each([
             getThreadProviderContext: () => Effect.succeed({ providerSessions: [] } as never),
           }),
           Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+            checkCompatible: (input) =>
+              registeredDrivers.get(input.instanceId) === input.expectedDriver
+                ? Effect.void
+                : Effect.fail(
+                    new ProviderSessionManager.ProviderSessionOpenError({
+                      instanceId: input.instanceId,
+                      providerSessionId: input.providerSessionId,
+                    }),
+                  ),
             open: (input) =>
               Effect.gen(function* () {
                 assert.equal(input.runtimePolicy.cwd, worktreePath);
@@ -306,6 +339,14 @@ it.effect.each([
                   return yield* new ProviderWorkspaceMissingError({
                     threadId,
                     cwd: worktreePath,
+                  });
+                }
+                if (
+                  registeredDrivers.get(input.modelSelection.instanceId) !== input.expectedDriver
+                ) {
+                  return yield* new ProviderSessionManager.ProviderSessionOpenError({
+                    instanceId: input.modelSelection.instanceId,
+                    providerSessionId: input.providerSessionId,
                   });
                 }
                 calls.push("session");
@@ -365,6 +406,23 @@ it.effect.each([
         }
         return;
       }
+      if (provider !== undefined) {
+        const error = yield* Fiber.join(rollback).pipe(Effect.flip);
+        assert.equal(error._tag, "CheckpointRollbackExecutionError");
+        // No session or snapshot restore, and the folder is as it was: never checked out, or
+        // its checkout replaced by the set-aside files once the session refused to open.
+        assert.deepEqual(
+          calls,
+          provider === "reconciled" ? ["cleanup", "prune", "create"] : ["cleanup"],
+        );
+        assert.deepEqual(yield* fileSystem.readDirectory(worktreePath), ["unsaved.txt"]);
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktreePath, "unsaved.txt")),
+          "keep",
+        );
+        assert.deepEqual(yield* fileSystem.readDirectory(path.dirname(worktreePath)), ["feature"]);
+        return;
+      }
       if (createFails) {
         yield* Fiber.join(rollback).pipe(Effect.exit);
         assert.deepEqual(calls, ["cleanup", "prune", "create"]);
@@ -390,13 +448,24 @@ it.effect.each([
       if (!recreates) {
         assert.isTrue(yield* fileSystem.exists(path.join(worktreePath, "unsaved.txt")));
       }
+      // A recreated checkout's set-aside folder is gone once the session opens.
+      assert.isFalse(
+        (yield* fileSystem.readDirectory(path.dirname(worktreePath))).some((entry) =>
+          entry.startsWith(".t3-replaced-"),
+        ),
+      );
     }).pipe(Effect.provide(testLayer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect.each([{ restoreFiles: true }, { restoreFiles: false }])(
-  "holds turn starts inside the worktree during rollback with restoreFiles $restoreFiles",
-  ({ restoreFiles }) =>
+it.effect.each([
+  { restoreFiles: true, status: "ready" },
+  { restoreFiles: false, status: "ready" },
+  // A failed capture still pins the conversation.
+  { restoreFiles: false, status: "error" },
+])(
+  "holds turn starts inside the worktree during rollback with restoreFiles $restoreFiles to a $status checkpoint",
+  ({ restoreFiles, status }) =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -424,6 +493,7 @@ it.effect.each([{ restoreFiles: true }, { restoreFiles: false }])(
           branch: "feature/rollback-reservation",
           activeProviderThreadId: providerThreadId,
           modelSelection: { instanceId: providerInstanceId, model: "test-model" },
+          deletedAt: null,
         },
         providerThread: {
           id: providerThreadId,
@@ -431,7 +501,7 @@ it.effect.each([{ restoreFiles: true }, { restoreFiles: false }])(
           providerInstanceId,
         },
         providerSession: undefined,
-        checkpoint: { id: checkpointId, scopeId, status: "ready", appRunOrdinal: 0 },
+        checkpoint: { id: checkpointId, scopeId, status, appRunOrdinal: 0 },
         scope: { id: scopeId, cwd: worktreePath },
         runsToRollback: [],
         targetAttempt: undefined,
@@ -450,8 +520,10 @@ it.effect.each([{ restoreFiles: true }, { restoreFiles: false }])(
             Layer.mock(ProjectStore.ProjectStoreV2)({
               get: () => Effect.succeedSome({ workspaceRoot } as never),
             }),
+            layerNoTaskFolders,
             Layer.mock(GitWorkflow.GitWorkflowService)({}),
             Layer.mock(CheckpointService.CheckpointServiceV2)({
+              discardRepositorySnapshots: () => Effect.void,
               restore: () =>
                 Deferred.succeed(restoreEntered, undefined).pipe(
                   Effect.andThen(Deferred.await(releaseRestore)),
@@ -535,6 +607,7 @@ const seedRollbackHistory = Effect.gen(function* () {
   const modelSelection = { instanceId: providerInstanceId, model: "test" };
   const scopeId = CheckpointScopeId.make("rollback-history-root");
   const otherScopeId = CheckpointScopeId.make("rollback-history-child");
+  const repositoryScopeId = CheckpointScopeId.make("rollback-history-repository");
   const runId = (ordinal: number) => RunId.make(`rollback-history-run-${ordinal}`);
   const nodeId = (ordinal: number) => NodeId.make(`rollback-history-node-${ordinal}`);
   const attemptId = (ordinal: number) => RunAttemptId.make(`rollback-history-attempt-${ordinal}`);
@@ -735,24 +808,80 @@ const seedRollbackHistory = Effect.gen(function* () {
     });
   }
 
+  // A tracked repository records only the turns that changed it: runs 2 and 4 here.
+  yield* apply({
+    type: "checkpoint-scope.created",
+    payload: {
+      id: repositoryScopeId,
+      threadId,
+      runId: runId(2),
+      nodeId: nodeId(2),
+      parentScopeId: scopeId,
+      providerThreadId,
+      kind: "manual",
+      ordinalWithinParent: 1,
+      advancesAppRunCount: false,
+      cwd: process.cwd(),
+      label: "api",
+      repositoryPath: process.cwd(),
+      createdAt: now,
+    },
+  });
+  for (const ordinal of [2, 4]) {
+    yield* apply({
+      type: "checkpoint.captured",
+      payload: {
+        id: CheckpointId.make(`rollback-history-repository-checkpoint-${ordinal}`),
+        threadId,
+        scopeId: repositoryScopeId,
+        runId: runId(ordinal),
+        nodeId: nodeId(ordinal),
+        parentCheckpointId: null,
+        ordinalWithinScope: ordinal,
+        appRunOrdinal: null,
+        ref: CheckpointRef.make(`refs/t3/rollback-history/repository/${ordinal}`),
+        status: "ready",
+        files: [],
+        capturedAt: now,
+      },
+    });
+  }
+
   const rollbackCounts: number[] = [];
   const restored: CheckpointId[] = [];
   const deletedRefs: CheckpointId[] = [];
+  const discardedRepositoryOrdinals: number[] = [];
   const committed: OrchestrationV2DomainEvent[] = [];
+  // Stands in for the folder lock a running turn-end capture holds.
+  const cleanupLock = { wait: Effect.void };
   const serviceLayer = layerCheckpointRollbackService.pipe(
     Layer.provide(
       Layer.mergeAll(
         ThreadCommandExecutor.layer,
         IdAllocator.layer,
         Layer.mock(CheckpointService.CheckpointServiceV2)({
-          restore: ({ checkpoint }) =>
+          restore: ({ targets }) =>
             Effect.sync(() => {
-              restored.push(checkpoint.id);
+              restored.push(
+                ...targets.map((target) => checkpointId(target.checkpoint.ordinalWithinScope)),
+              );
             }),
           deleteStaleRefs: ({ checkpoints }) =>
-            Effect.sync(() => {
-              deletedRefs.push(...checkpoints.map((checkpoint) => checkpoint.id));
-            }),
+            Effect.suspend(() => cleanupLock.wait).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  deletedRefs.push(...checkpoints.map((checkpoint) => checkpoint.id));
+                }),
+              ),
+            ),
+          discardRepositorySnapshots: ({ ordinals }) =>
+            Effect.suspend(() => cleanupLock.wait).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  discardedRepositoryOrdinals.push(...ordinals);
+                }),
+              ),
+            ),
         }),
         Layer.mock(EventSink.EventSinkV2)({
           write: ({ events }) =>
@@ -784,7 +913,7 @@ const seedRollbackHistory = Effect.gen(function* () {
       ),
     ),
   );
-  const rollback = (ordinal: number) =>
+  const rollback = (ordinal: number, restoreFiles?: boolean) =>
     Effect.gen(function* () {
       const service = yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
       yield* service.execute({
@@ -792,6 +921,7 @@ const seedRollbackHistory = Effect.gen(function* () {
         providerThreadId,
         scopeId,
         checkpointId: checkpointId(ordinal),
+        ...(restoreFiles === undefined ? {} : { restoreFiles }),
       });
     }).pipe(Effect.provide(serviceLayer));
 
@@ -806,106 +936,182 @@ const seedRollbackHistory = Effect.gen(function* () {
     rollbackCounts,
     restored,
     deletedRefs,
+    discardedRepositoryOrdinals,
+    repositoryScopeId,
     committed,
+    cleanupLock,
   };
 });
 
-it.layer(ProjectionStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory)))(
-  "rollback history reads",
-  (it) => {
-    it.effect("rolls back later terminal runs despite obsolete unrelated SQLite payloads", () =>
-      Effect.gen(function* () {
-        const history = yield* seedRollbackHistory;
-        const sql = yield* SqlClient.SqlClient;
-        const { threadId, runId, nodeId, checkpointId } = history;
-        yield* sql`
+const layerProjections = ProjectionStore.layer.pipe(
+  Layer.provide(NodeCrypto.layerDigest),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+);
+
+it.layer(layerProjections)("rollback history reads", (it) => {
+  it.effect("rolls back later terminal runs despite obsolete unrelated SQLite payloads", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const sql = yield* SqlClient.SqlClient;
+      const { threadId, runId, nodeId, checkpointId } = history;
+      yield* sql`
           INSERT INTO orchestration_v2_projection_turn_items (
             turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
             parent_item_id, ordinal, type, status, updated_at, payload_json
           ) VALUES ('rollback-obsolete-transcript', ${threadId}, ${runId(1)}, ${nodeId(1)},
             NULL, NULL, NULL, 1, 'assistant_message', 'completed', ${DateTime.formatIso(history.now)},
             '{"obsolete":"transcript"}')`;
-        yield* sql`UPDATE orchestration_v2_projection_runs
+      yield* sql`UPDATE orchestration_v2_projection_runs
           SET payload_json = '{"obsolete":"run"}' WHERE run_id = ${runId(1)}`;
-        yield* sql`UPDATE orchestration_v2_projection_nodes
+      yield* sql`UPDATE orchestration_v2_projection_nodes
           SET payload_json = '{"obsolete":"node"}' WHERE node_id = ${nodeId(1)}`;
-        yield* sql`UPDATE orchestration_v2_projection_checkpoints
+      yield* sql`UPDATE orchestration_v2_projection_checkpoints
           SET payload_json = json_set(payload_json, '$.files', 'obsolete file summary')
           WHERE checkpoint_id IN (${checkpointId(0)}, ${checkpointId(1)}, ${checkpointId(7)}, ${checkpointId(8)})`;
-        assert.equal(
-          (yield* Effect.exit(history.store.getThreadProjection(threadId)))._tag,
-          "Failure",
-        );
+      assert.equal(
+        (yield* Effect.exit(history.store.getThreadProjection(threadId)))._tag,
+        "Failure",
+      );
 
-        yield* history.rollback(2);
+      yield* history.rollback(2);
 
-        assert.deepEqual(history.rollbackCounts, [4]);
-        assert.deepEqual(history.restored, [checkpointId(2)]);
-        assert.sameMembers(history.deletedRefs, [3, 4, 5, 6].map(checkpointId));
-        const runs = yield* sql<{ ordinal: number; status: string }>`
+      assert.deepEqual(history.rollbackCounts, [4]);
+      assert.deepEqual(history.restored, [checkpointId(2)]);
+      assert.sameMembers(history.deletedRefs, [3, 4, 5, 6].map(checkpointId));
+      const runs = yield* sql<{ ordinal: number; status: string }>`
           SELECT ordinal, status FROM orchestration_v2_projection_runs
           WHERE thread_id = ${threadId} ORDER BY ordinal`;
-        assert.deepEqual(
-          runs.map((run) => run.status),
-          [
-            "completed",
-            "completed",
-            "rolled_back",
-            "rolled_back",
-            "rolled_back",
-            "rolled_back",
-            "rolled_back",
-          ],
-        );
-        const nodes = yield* sql<{ status: string }>`
+      assert.deepEqual(
+        runs.map((run) => run.status),
+        [
+          "completed",
+          "completed",
+          "rolled_back",
+          "rolled_back",
+          "rolled_back",
+          "rolled_back",
+          "rolled_back",
+        ],
+      );
+      const nodes = yield* sql<{ status: string }>`
           SELECT status FROM orchestration_v2_projection_nodes
           WHERE thread_id = ${threadId} ORDER BY node_id`;
-        assert.deepEqual(
-          nodes.map((node) => node.status),
-          runs.map((run) => run.status),
-        );
-        const checkpoints = yield* sql<{ status: string }>`
+      assert.deepEqual(
+        nodes.map((node) => node.status),
+        runs.map((run) => run.status),
+      );
+      const checkpoints = yield* sql<{ status: string }>`
           SELECT status FROM orchestration_v2_projection_checkpoints
-          WHERE thread_id = ${threadId} ORDER BY ordinal_within_scope`;
-        assert.deepEqual(
-          checkpoints.map((checkpoint) => checkpoint.status),
-          ["ready", "ready", "ready", "stale", "stale", "stale", "stale", "stale", "ready"],
-        );
-      }),
-    );
+          WHERE thread_id = ${threadId} AND scope_id != ${history.repositoryScopeId}
+          ORDER BY ordinal_within_scope`;
+      assert.deepEqual(
+        checkpoints.map((checkpoint) => checkpoint.status),
+        ["ready", "ready", "ready", "stale", "stale", "stale", "stale", "stale", "ready"],
+      );
+      // The repository keeps its state at the target and loses what the discarded runs recorded,
+      // including the snapshots that have no record.
+      const repositoryCheckpoints = yield* sql<{ status: string }>`
+          SELECT status FROM orchestration_v2_projection_checkpoints
+          WHERE scope_id = ${history.repositoryScopeId} ORDER BY ordinal_within_scope`;
+      assert.deepEqual(
+        repositoryCheckpoints.map((checkpoint) => checkpoint.status),
+        ["ready", "stale"],
+      );
+      assert.deepEqual(history.discardedRepositoryOrdinals, [3, 4, 5, 6]);
+    }),
+  );
 
-    it.effect(
-      "rewinds stopped runs repeatedly without counting discarded provider turns again",
-      () =>
-        Effect.gen(function* () {
-          const history = yield* seedRollbackHistory;
-          yield* history.rollback(5);
-          yield* history.rollback(2);
-          yield* history.rollback(0);
-          yield* history.rollback(0);
+  it.effect("commits a rewind to an earlier prompt while its ref cleanup waits on a capture", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const cleanupStarted = yield* Deferred.make<void>();
+      const captureDone = yield* Deferred.make<void>();
+      history.cleanupLock.wait = Deferred.succeed(cleanupStarted, undefined).pipe(
+        Effect.andThen(Deferred.await(captureDone)),
+      );
 
-          assert.deepEqual(history.rollbackCounts, [1, 3, 3]);
-          assert.sameMembers(history.deletedRefs, [1, 2, 3, 4, 5, 6].map(history.checkpointId));
-          assert.sameMembers(
-            history.committed
-              .filter((event) => event.type === "run.updated")
-              .map((event) => event.payload.id),
-            [1, 2, 3, 4, 5, 6].map(history.runId),
-          );
-          const records = yield* history.store.getThreadRecords(history.threadId, [
-            "runs",
-            "nodes",
-            "checkpoints",
-          ]);
-          assert.isTrue(records.runs.every((run) => run.status === "rolled_back"));
-          assert.isTrue(records.nodes.every((node) => node.status === "rolled_back"));
-          assert.sameMembers(
-            records.checkpoints
-              .filter((checkpoint) => checkpoint.status === "ready")
-              .map((checkpoint) => checkpoint.id),
-            [history.checkpointId(0), history.checkpointId(8)],
-          );
-        }),
-    );
-  },
-);
+      const rollback = yield* Effect.forkChild(history.rollback(2, false));
+      yield* Deferred.await(cleanupStarted);
+
+      assert.sameMembers(
+        history.committed
+          .filter((event) => event.type === "run.updated")
+          .map((event) => event.payload.status === "rolled_back" && event.payload.id),
+        [3, 4, 5, 6].map(history.runId),
+      );
+      assert.deepEqual(history.deletedRefs, []);
+
+      yield* Deferred.succeed(captureDone, undefined);
+      yield* Fiber.join(rollback);
+      assert.sameMembers(history.deletedRefs, [3, 4, 5, 6].map(history.checkpointId));
+    }),
+  );
+
+  it.effect("rewinds the conversation to a run whose snapshot capture failed", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`UPDATE orchestration_v2_projection_checkpoints
+          SET status = 'error', payload_json = json_set(payload_json, '$.status', 'error')
+          WHERE checkpoint_id = ${history.checkpointId(2)}`;
+
+      yield* history.rollback(2, false);
+
+      assert.deepEqual(history.rollbackCounts, [4]);
+      assert.deepEqual(history.restored, []);
+    }),
+  );
+
+  it.effect("rewinds stopped runs repeatedly without counting discarded provider turns again", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      yield* history.rollback(5);
+      yield* history.rollback(2);
+      yield* history.rollback(0);
+      yield* history.rollback(0);
+
+      assert.deepEqual(history.rollbackCounts, [1, 3, 3]);
+      assert.sameMembers(history.deletedRefs, [1, 2, 3, 4, 5, 6].map(history.checkpointId));
+      assert.sameMembers(
+        history.committed
+          .filter((event) => event.type === "run.updated")
+          .map((event) => event.payload.id),
+        [1, 2, 3, 4, 5, 6].map(history.runId),
+      );
+      const records = yield* history.store.getThreadRecords(history.threadId, [
+        "runs",
+        "nodes",
+        "checkpoints",
+      ]);
+      assert.isTrue(records.runs.every((run) => run.status === "rolled_back"));
+      assert.isTrue(records.nodes.every((node) => node.status === "rolled_back"));
+      assert.sameMembers(
+        records.checkpoints
+          .filter((checkpoint) => checkpoint.status === "ready")
+          .map((checkpoint) => checkpoint.id),
+        [history.checkpointId(0), history.checkpointId(8)],
+      );
+    }),
+  );
+
+  it.effect("skips a pending rollback once the thread is deleted", () =>
+    Effect.gen(function* () {
+      const history = yield* seedRollbackHistory;
+      const thread = yield* history.store.getThread(history.threadId);
+      yield* history.store.apply({
+        id: EventId.make("rollback-history-deleted"),
+        type: "thread.deleted",
+        threadId: history.threadId,
+        providerInstanceId: thread.providerInstanceId,
+        occurredAt: history.now,
+        payload: { ...thread, deletedAt: history.now, updatedAt: history.now },
+      });
+
+      yield* history.rollback(2);
+
+      assert.deepEqual(history.rollbackCounts, []);
+      assert.deepEqual(history.restored, []);
+      assert.deepEqual(history.committed, []);
+    }),
+  );
+});

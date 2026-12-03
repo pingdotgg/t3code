@@ -14,6 +14,7 @@ import * as DateTime from "effect/DateTime";
 
 import {
   nextWorkflowSelection,
+  orderAgentsSheetRows,
   resolveSubagentRowPresentation,
   resolveSubagentStopTarget,
   workflowMemberDetail,
@@ -28,6 +29,23 @@ const base = {
   result: null,
   childThreadId: "thread-child" as never,
 };
+
+it("shows active work above finished rows while keeping the order within each group", () => {
+  const rows = [
+    { id: "old-workflow", status: "completed" },
+    { id: "running-workflow", status: "running" },
+    { id: "failed-agent", status: "failed" },
+    { id: "waiting-agent", status: "waiting" },
+    { id: "pending-agent", status: "pending" },
+  ] as const;
+  expect(orderAgentsSheetRows(rows).map(({ id }) => id)).toEqual([
+    "running-workflow",
+    "waiting-agent",
+    "pending-agent",
+    "old-workflow",
+    "failed-agent",
+  ]);
+});
 
 describe("resolveSubagentRowPresentation", () => {
   it("leads with progress while the agent is working", () => {
@@ -64,10 +82,15 @@ describe("resolveSubagentRowPresentation", () => {
 
   it("falls back to a trimmed prompt when the agent has no title", () => {
     const long = resolveSubagentRowPresentation({ ...base, prompt: "x".repeat(200) });
+    const emoji = resolveSubagentRowPresentation({
+      ...base,
+      prompt: `${"x".repeat(76)}😀 and more`,
+    });
     const titled = resolveSubagentRowPresentation({ ...base, title: "Subagent: /root/my_worker" });
 
     expect(long.title).toHaveLength(80);
     expect(long.title.endsWith("...")).toBe(true);
+    expect(emoji.title).toBe(`${"x".repeat(76)}...`);
     expect(titled.title).toBe("My Worker");
   });
 
