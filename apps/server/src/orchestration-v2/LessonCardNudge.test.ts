@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { MessageId, RunId, ThreadId } from "@t3tools/contracts";
+import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 
 import { lessonCardNudgeCommand, shouldNudgeLessonCard } from "./LessonCardNudge.ts";
 
@@ -30,6 +31,7 @@ const input = (overrides: Partial<Input> = {}): Input => ({
   completedRun: run,
   runs: [run],
   messages: [learnerMessage],
+  turnItems: [],
   ...overrides,
 });
 
@@ -94,6 +96,57 @@ describe("shouldNudgeLessonCard", () => {
       text: reply,
     } as const;
     expect(shouldNudgeLessonCard(input({ messages: [learnerMessage, assistant] }))).toBe(nudges);
+  });
+
+  it("does not nudge after a run that saved to What you know", () => {
+    const save = {
+      id: TurnItemId.make("save"),
+      threadId: ThreadId.make("lesson"),
+      runId: run.id,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: null,
+      startedAt: null,
+      completedAt: null,
+      updatedAt: DateTime.makeUnsafe("2026-12-03T00:00:00Z"),
+      type: "dynamic_tool",
+      toolName: "mcp__t3_code__knowledge_map_mark_done",
+      input: {},
+      output: { saved: true },
+    } as const;
+    expect(shouldNudgeLessonCard(input({ turnItems: [save] }))).toBe(false);
+    expect(shouldNudgeLessonCard(input({ turnItems: [{ ...save, status: "failed" }] }))).toBe(true);
+    expect(
+      shouldNudgeLessonCard(input({ turnItems: [{ ...save, output: { isError: true } }] })),
+    ).toBe(true);
+    expect(
+      shouldNudgeLessonCard(input({ turnItems: [{ ...save, runId: RunId.make("earlier-run") }] })),
+    ).toBe(true);
+    expect(
+      shouldNudgeLessonCard(input({ turnItems: [{ ...save, toolName: "knowledge_map_read" }] })),
+    ).toBe(true);
+  });
+
+  it("does not nudge after an offer to stop here", () => {
+    for (const text of [
+      "Saved to What you know: vectors. Next step: I can take you to forces. Or you can stop here.",
+      "We can practise more, or stop here.",
+      "You can stop for today.",
+    ]) {
+      const assistant = {
+        ...learnerMessage,
+        id: MessageId.make("tutor-wrap-up"),
+        role: "assistant",
+        runId: run.id,
+        text,
+      } as const;
+      expect(shouldNudgeLessonCard(input({ messages: [learnerMessage, assistant] }))).toBe(false);
+    }
   });
 
   it("does not nudge after the learner asks to stop", () => {

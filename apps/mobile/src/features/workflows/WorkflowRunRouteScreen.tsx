@@ -48,6 +48,9 @@ export type WorkflowRunParams = {
   readonly runId: string;
 };
 
+// Opened by a choice the server refuses without a reason; it goes with the answer sent next.
+type QuestionReason = { readonly for: string; readonly text: string };
+
 function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
@@ -56,15 +59,14 @@ function QuestionCard(props: {
   readonly onOpenThread: ((thread: NonNullable<WorkflowBeat["thread"]>) => void) | null;
   /** Under its step in the timeline, which already says that it asks. */
   readonly inline?: boolean;
+  /** Held by the run: the card is made again under its step once the steps load. */
+  readonly reason: QuestionReason | null;
+  readonly onReason: (reason: QuestionReason) => void;
 }) {
-  const { question } = props;
+  const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
   const gt = useGT();
   const [busy, setBusy] = useState<string | null>(null);
-  // Opened by a choice the server refuses without a reason; it goes with the answer sent next.
-  const [reason, setReason] = useState<{ readonly for: string; readonly text: string } | null>(
-    null,
-  );
   const answer = useAtomCommand(serverEnvironment.answerWorkflowQuestion, {
     label: "workflow answer",
     reportFailure: false,
@@ -195,6 +197,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     reportFailure: false,
   });
   const [busy, setBusy] = useState(false);
+  const [reasons, setReasons] = useState<Readonly<Record<string, QuestionReason>>>({});
   // Steps already there when the run opens are simply shown; later ones arrive with a fade.
   const [openedAtMs] = useState(() => Date.now());
   // Taken in the handler itself: a second tap can land before the busy state renders.
@@ -256,16 +259,22 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const loose = node.questions.filter(
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
-  const question = (asked: WorkflowQuestion, inline = false) => (
-    <QuestionCard
-      inline={inline}
-      key={`question:${asked.name}`}
-      environmentId={environmentId}
-      question={asked}
-      canAnswer={canOperate}
-      onOpenThread={asked.thread === null ? null : threadOpener(asked.thread)}
-    />
-  );
+  const question = (asked: WorkflowQuestion, inline = false) => {
+    // A step asked again is a new question, so what was typed for the last one does not follow.
+    const reasonKey = `${asked.name}:${asked.askedAt}`;
+    return (
+      <QuestionCard
+        inline={inline}
+        key={`question:${asked.name}`}
+        environmentId={environmentId}
+        question={asked}
+        canAnswer={canOperate}
+        onOpenThread={asked.thread === null ? null : threadOpener(asked.thread)}
+        reason={reasons[reasonKey] ?? null}
+        onReason={(next) => setReasons((current) => ({ ...current, [reasonKey]: next }))}
+      />
+    );
+  };
   const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
   const pause = (
     <Card tone="failed">
