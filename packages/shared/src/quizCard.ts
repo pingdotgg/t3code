@@ -15,6 +15,9 @@ export function cardReplyProblem(input: {
   readonly purpose?: CardPurpose | undefined;
   readonly shownBefore: number;
   readonly shownText?: string;
+  readonly numberCard?: boolean;
+  /** The lesson's visible text before the learner's last message. */
+  readonly earlierText?: string;
   readonly answeredCard?: boolean;
   readonly visibleSinceAnswer?: boolean;
   readonly verdict?: string | undefined;
@@ -33,14 +36,14 @@ export function cardReplyProblem(input: {
   }
   if (input.unknownNumber !== undefined) {
     const numbers =
-      `${input.reply}\n${input.verdict ?? ""}\n${input.shownText ?? ""}`
+      `${input.reply}\n${input.visibleSinceAnswer ? "" : (input.verdict ?? "")}\n${input.shownText ?? ""}`
         .replace(/[−–]/gu, "-")
         .replace(/(?<=\d)(?:,|\{,\})(?=\d{3}\b)/gu, "")
         .match(/-?(?:\d+(?:\.\d*)?|\.\d+)/gu)
         ?.map(Number) ?? [];
     const tolerance = Math.max(input.unknownNumber.tolerance, 1e-9);
     if (!numbers.some((number) => Math.abs(number - input.unknownNumber!.answer) <= tolerance)) {
-      return "After \"I don't know\", work that card's own answer out step by step in visible text or verdict first, ending with its result as a plain decimal (like 1500 or 0.94), before showing a new card.";
+      return `After "I don't know", work that card's own answer out step by step in visible text${input.visibleSinceAnswer ? "" : " or verdict"} first, ending with its result as a plain decimal (like 1500 or 0.94), before showing a new card.`;
     }
   }
   if (input.purpose === undefined && input.shownBefore === 0 && POINTS_BACK.test(input.reply))
@@ -51,21 +54,63 @@ export function cardReplyProblem(input: {
   const lead = `${input.verdict ?? ""}\n${input.reply}`;
   const shown = `${lead}\n${input.shownText ?? ""}`;
   // A number may come from the message before the learner's answer; a named idea only from this turn.
-  const answerAppears = answers.some((answer) =>
-    /\d/u.test(answer)
+  const answerAppears = answers.some((answer) => {
+    const number = answer.trim().replace(/[−–]/gu, "-");
+    if (/^-?\d{1,2}$/u.test(number))
+      return new RegExp(
+        // A result: "= 2" after a computation, or "exactly 0"; not a given ($m = 2$) or 2t.
+        `(?:[\\d)}][\\s*_$]*(?:=|≈|\\\\approx\\b)|\\b(?:exactly|equals|equal to)\\b)[\\s*_$]*${number}(?![\\d\\p{L}]|[.,]\\d)`,
+        "iu",
+      ).test(shown.replace(/[−–]/gu, "-"));
+    return /\d/u.test(answer)
       ? statesAnswer(`${shown}\n${input.previousText ?? ""}`, answer)
       : (answer.trim().split(/\s+/u).length >= 3 || input.blankAnswers?.includes(answer)) &&
-        statesAnswer(shown, answer),
-  );
+          statesAnswer(shown, answer);
+  });
   if (answerAppears || answers.some((answer) => answerIsRestated(shown, answer)))
     return "The answer is stated just above; pose a new case that needs one more step.";
   if (input.quiz !== undefined && answers[0] !== undefined) {
-    if (leadPicksOption(lead, input.quiz.question, answers[0], input.quiz.wrongOptions))
+    if (leadPicksOption(shown, input.quiz.question, answers[0], input.quiz.wrongOptions))
       return "The text right above this card points to its right option and to none of the others, so it can be picked by matching words. Teach the idea without pointing at one option, or ask a case that needs a step the text doesn't do.";
   }
   if (input.purpose !== undefined) return undefined;
+  if (input.numberCard) {
+    const shownEquations = new Set(
+      generalEquations(`${input.shownText ?? ""}\n${input.earlierText ?? ""}`),
+    );
+    if (generalEquations(input.reply).some((equation) => shownEquations.has(equation)))
+      return "This number card's reply restates a formula the learner has already seen, so the card is plug-in arithmetic. Leave the formula where you taught it, ask a case that needs a step it doesn't give (combine it with an earlier idea, or run it backwards), and give only the new case's facts in reply.";
+  }
   if (input.shownBefore + input.reply.trim().length >= MIN_CARD_REPLY_CHARS) return undefined;
-  return "The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. Give any verdict as visible text before the card, write out the teaching this card tests in full in reply, then call the card again. If this card is the opening check or an explain-back request, set purpose instead.";
+  return `The learner sees only real message text and this reply; thinking, plans, and anything you wrote while thinking are summarized away and never shown. ${input.visibleSinceAnswer ? "If your text above already gave your verdict on their answer, don't repeat it; if not, give it as visible text before the card." : "Give any verdict as visible text before the card."} Then teach the idea this card tests, why it holds and the facts it needs, in visible text or in reply, and call the card again on a case that needs a step your teaching doesn't do. If this card is the opening check or an explain-back request, set purpose instead.`;
+}
+
+// Subscripts and commands dropped, to tell a rule ($f = \mu F_N$) from a value ($R_1 = 10$).
+const bareTex = (side: string) =>
+  side
+    .replace(/[_^](?:\{[^{}]*\}|\\[A-Za-z]+|[\p{L}\p{N}])/gu, "")
+    .replace(/\\[A-Za-z]+|\\[,;! ]|[{}\s]/gu, "");
+// Subscripts and function names kept, so W_∥ = W sin θ and W_⊥ = W cos θ stay apart.
+const texKey = (side: string) => side.replace(/\\(?:left|right|[,;! ])|[{}\s]/gu, "");
+
+/** TeX equations with a letter on each side and no digit on the right, keyed for comparison. */
+function generalEquations(text: string): ReadonlyArray<string> {
+  return [...text.matchAll(MATH)].flatMap(([span]) => {
+    const math =
+      span.startsWith("$$") || span.startsWith("\\") ? span.slice(2, -2) : span.slice(1, -1);
+    const sides = asRead(math).split("=");
+    return sides.flatMap((left, index) => {
+      const right = sides[index + 1];
+      if (right === undefined) return [];
+      const [bareLeft, bareRight] = [bareTex(left), bareTex(right)];
+      if (!/\p{L}/u.test(bareLeft) || /[0-9]/u.test(bareRight)) return [];
+      // x(t) = t² is the case's own function, not a rule.
+      const argument = /^\p{L}+\((\p{L})\)$/u.exec(bareLeft)?.[1];
+      return (bareRight.match(/\p{L}/gu) ?? []).some((letter) => letter !== argument)
+        ? [`${texKey(left)}=${texKey(right)}`]
+        : [];
+    });
+  });
 }
 
 // A rule the reply already wrote out, restated as the card's answer (r13 cw2).
