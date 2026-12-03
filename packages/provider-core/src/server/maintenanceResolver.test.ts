@@ -1471,6 +1471,48 @@ it.layer(
     }),
   );
 
+  it.effect("offers npm updates for a Windows native binary inside npm's platform package", () =>
+    Effect.gen(function* () {
+      const prefix = yield* makeTempDir("t3-npm-windows-native");
+      const packageDir = NodePath.join(prefix, "node_modules", "@example", "package-tool");
+      NodeFS.mkdirSync(packageDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(packageDir, "package.json"), "{}");
+      const nativeBinary = NodePath.join(
+        packageDir,
+        "node_modules",
+        "@example",
+        "package-tool-win32-x64",
+        "vendor",
+        "x86_64-pc-windows-msvc",
+        "package-tool",
+        "package-tool.exe",
+      );
+      NodeFS.mkdirSync(NodePath.dirname(nativeBinary), { recursive: true });
+      NodeFS.writeFileSync(nativeBinary, "");
+      const resolveNative = () =>
+        resolveInstall({
+          definition: {
+            provider: driver("packageTool"),
+            npmPackageName: "@example/package-tool",
+            nativeUpdate: null,
+          },
+          resolved: nativeBinary,
+          real: nativeBinary,
+        });
+
+      // Without npm's root shim this is a project dependency, not a global install.
+      expect((yield* resolveNative()).update).toBeNull();
+
+      NodeFS.writeFileSync(NodePath.join(prefix, "package-tool.cmd"), "@echo off\r\n");
+      const capabilities = yield* resolveNative();
+
+      expect(capabilities.update).toMatchObject({
+        executable: "npm",
+        args: ["install", "-g", "--prefix", prefix, expect.any(String), expect.any(String)],
+      });
+    }),
+  );
+
   it.effect.skipIf(!symlinksSupported)(
     "switches to pnpm updates when the real path lives in pnpm's global store",
     () =>

@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
-import { NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { NonBlankString, NonNegativeInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
-const FILESYSTEM_PATH_MAX_LENGTH = 512;
+const FILESYSTEM_BROWSE_PATH_MAX_LENGTH = 4096;
 export const FILESYSTEM_METADATA_PATH_MAX_LENGTH = 4096;
 
 export const FILESYSTEM_METADATA_BATCH_LIMIT = 64;
@@ -28,8 +28,10 @@ export const FilesystemGetMetadataResult = Schema.Struct({
 export type FilesystemGetMetadataResult = typeof FilesystemGetMetadataResult.Type;
 
 export const FilesystemBrowseInput = Schema.Struct({
-  partialPath: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH)),
-  cwd: Schema.optional(TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_PATH_MAX_LENGTH))),
+  partialPath: TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH)),
+  cwd: Schema.optional(
+    TrimmedNonEmptyString.check(Schema.isMaxLength(FILESYSTEM_BROWSE_PATH_MAX_LENGTH)),
+  ),
 });
 export type FilesystemBrowseInput = typeof FilesystemBrowseInput.Type;
 
@@ -40,7 +42,7 @@ export const FilesystemBrowseEntry = Schema.Struct({
 export type FilesystemBrowseEntry = typeof FilesystemBrowseEntry.Type;
 
 export const FilesystemBrowseResult = Schema.Struct({
-  parentPath: TrimmedNonEmptyString,
+  parentPath: NonBlankString,
   entries: Schema.Array(FilesystemBrowseEntry),
 });
 export type FilesystemBrowseResult = typeof FilesystemBrowseResult.Type;
@@ -63,7 +65,7 @@ export class FilesystemBrowseError extends Schema.TaggedError<FilesystemBrowseEr
     partialPath: Schema.optional(TrimmedNonEmptyString),
     cwd: Schema.optional(TrimmedNonEmptyString),
     failure: Schema.optional(FilesystemBrowseFailure),
-    parentPath: Schema.optional(TrimmedNonEmptyString),
+    parentPath: Schema.optional(NonBlankString),
     platform: Schema.optional(TrimmedNonEmptyString),
     /** Set when the directory does not exist; older clients ignore it. */
     pathMissing: Schema.optional(Schema.Boolean),
