@@ -305,6 +305,7 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+import { earlierJarvisThreadKeys } from "./sidebar/jarvisSidebar.logic";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -761,6 +762,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
       : active;
   const snoozed: EnvironmentThreadShell[] = [];
   const settled: EnvironmentThreadShell[] = [];
+  // From every thread, so a project filter that hides today's row cannot make yesterday's the newest.
+  const earlierJarvis = earlierJarvisThreadKeys(threads);
   const { draggableThreadKeys, activeReorderableThreadKeys } = resolveSidebarReorderableThreadKeys({
     threads: visible,
     serverConfigs,
@@ -789,7 +792,8 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     } else {
       const section = resolveSidebarThreadSection({
         snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
-        settled: configLoaded && thread.settledOverride === "settled",
+        settled:
+          configLoaded && (thread.settledOverride === "settled" || earlierJarvis.has(threadKey)),
         pinned: thread.pinnedAt != null,
       });
       (section === "snoozed"
@@ -837,6 +841,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     settledThreads: sortSettledThreads(settled),
     visibleThreads: visible,
     snoozeNow: preciseNow,
+    earlierJarvisThreadKeys: earlierJarvis,
   };
 }
 
@@ -1496,6 +1501,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     decisionRowKeys,
     uncarriedDecisionCount,
     waitingThreadKeys,
+    earlierJarvisThreadKeys: earlierJarvisSettledKeys,
   } = useSidebarThreads({
     projectScopeKey,
     scopedProjectKeys,
@@ -2269,7 +2275,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             activeKey: draggedThreadKey,
             activeSection: draggedFromSection,
             activePinned: source.pinnedAt != null,
-            activeSettled: source.settledOverride === "settled",
+            activeSettled:
+              source.settledOverride === "settled" ||
+              earlierJarvisSettledKeys.has(draggedThreadKey),
             supportsSettlement: serverConfigs.has(source.environmentId),
             target,
             pinnedOrder: pinnedKeys,
@@ -2303,7 +2311,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       activeKey,
       activeSection,
       activePinned: activeThread.pinnedAt != null,
-      activeSettled: activeThread.settledOverride === "settled",
+      // An earlier Jarvis day sits on the shelf unsettled; without this the drop sends no
+      // unsettle and the row snaps back.
+      activeSettled:
+        activeThread.settledOverride === "settled" || earlierJarvisSettledKeys.has(activeKey),
       supportsSettlement: serverConfigs.has(activeThread.environmentId),
       target,
       pinnedOrder: pinnedKeys,

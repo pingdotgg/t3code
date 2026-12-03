@@ -14,6 +14,7 @@ import {
   IssueTrackerKind,
   type LocalApi,
   ProjectId,
+  type PluginThreadCards,
   ProviderInstanceId,
   ThreadId,
   type ScopedThreadRef,
@@ -48,6 +49,7 @@ import {
   useDispatchDecisionThreadKeys,
   useThreadCliSession,
 } from "../pluginCards/live/liveAtoms";
+import { usePluginThreadCards } from "../pluginCards/core/usePluginCards";
 import type { Project } from "../types";
 import Sidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
@@ -90,6 +92,7 @@ vi.mock("./sidebar/SidebarChrome", () => ({
   ),
 }));
 vi.mock("../pluginCards/live/liveAtoms", { spy: true });
+vi.mock("../pluginCards/core/usePluginCards", { spy: true });
 // The live plugin state comes over a connection these tests never open.
 vi.mocked(useDispatchDecisionThreadKeys).mockReturnValue(new Set());
 vi.mocked(useDispatchDecisionCounts).mockReturnValue(new Map());
@@ -1361,5 +1364,199 @@ describe("sidebar thread card layout", () => {
       await userEvent.hover(card);
       expect(overflowingParts(card), `${state} hovered`).toEqual([]);
     }
+  });
+});
+
+describe("sidebar Jarvis days", () => {
+  const listProject = project("active");
+  const environmentId = listProject.environmentId;
+  const PINNED_AT = "2026-12-01T06:00:00.000Z";
+  const jarvisShell = (
+    id: string,
+    tags: string[],
+    overrides: Parameters<typeof makeThreadFixture>[0] = {},
+  ) => {
+    const base = makeThreadFixture({
+      environmentId,
+      projectId: listProject.id,
+      id: ThreadId.make(id),
+      title: id,
+      ...overrides,
+    });
+    return { ...base, source: { ...base.source, tags } };
+  };
+  const today = jarvisShell("jarvis-today", ["jarvis", "jarvis:2026-12-01"], {
+    title: "Jarvis · 2026-12-01",
+    pinnedAt: PINNED_AT,
+  });
+  const yesterday = jarvisShell("jarvis-yesterday", ["jarvis", "jarvis:2026-11-30"], {
+    title: "Jarvis · 2026-11-30",
+  });
+  const plain = makeThreadFixture({
+    environmentId,
+    projectId: listProject.id,
+    id: ThreadId.make("plain"),
+    title: "Checkout retries",
+  });
+  const keyOf = (thread: EnvironmentThreadShell) =>
+    scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+  const AT = "2026-12-01T08:00:00.000Z";
+  const proposal = (id: string, state: "proposed" | "succeeded") => ({
+    id: `jarvis.proposal:${id}`,
+    threadId: today.id,
+    kind: "jarvis.proposal",
+    placement: { type: "time", at: AT },
+    updatedAt: AT,
+    actions:
+      state === "proposed"
+        ? [
+            { id: "confirm:hash", label: "Confirm", type: "command" },
+            { id: "cancel:hash", label: "Cancel", type: "command" },
+          ]
+        : [],
+    data: {
+      card: {
+        id,
+        threadId: today.id,
+        kind: "reply",
+        title: `Card ${id}`,
+        source: "group/app",
+        ask: "Reply?",
+        context: null,
+        options: [],
+        effectText: "Reply",
+        effectHash: "hash",
+        state,
+        reason: null,
+        proposedAt: AT,
+        decidedAt: null,
+        settledAt: null,
+        expiresAt: null,
+        outcome: null,
+      },
+    },
+  });
+
+  function setup(threads: EnvironmentThreadShell[], routeThread: EnvironmentThreadShell | null) {
+    const stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false });
+    const routeRef =
+      routeThread === null ? null : scopeThreadRef(routeThread.environmentId, routeThread.id);
+    vi.mocked(useProjects).mockReturnValue([listProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(
+      routeRef === null ? null : { kind: "server", threadRef: routeRef },
+    );
+    vi.mocked(useHandleNewThread).mockReturnValue({
+      activeDraftThread: null,
+      activeThread: null,
+      defaultProjectRef: { environmentId, projectId: listProject.id },
+      defaultProjectFallbackReady: true,
+      handleNewThread: vi.fn().mockResolvedValue(null),
+      routeDraftId: null,
+      routeThreadRef: routeRef,
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => vi.mocked(useServerConfigs).mockRestore());
+    const cardRefs: Array<ScopedThreadRef | null> = [];
+    vi.mocked(usePluginThreadCards).mockImplementation((threadRef) => {
+      cardRefs.push(threadRef);
+      return threadRef?.threadId === today.id
+        ? ({
+            threadId: today.id,
+            cards: [
+              proposal("a", "proposed"),
+              proposal("b", "succeeded"),
+              proposal("c", "proposed"),
+            ],
+          } as unknown as PluginThreadCards)
+        : null;
+    });
+    stack.defer(() => vi.mocked(usePluginThreadCards).mockRestore());
+    return { stack, cardRefs };
+  }
+
+  const ui = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  const row = (container: HTMLElement, thread: EnvironmentThreadShell) =>
+    container.querySelector<HTMLElement>(`[data-sidebar-row="${keyOf(thread)}"]`);
+  async function setSettledShelf(container: HTMLElement, expanded: boolean) {
+    const shelf = container.querySelector<HTMLElement>('[data-sidebar-row="shelf:settled"]')!;
+    if ((shelf.getAttribute("aria-expanded") === "true") !== expanded) {
+      await act(() => shelf.click());
+    }
+  }
+
+  it("pins today's row with its waiting count and puts earlier days on the collapsed Settled shelf", async () => {
+    const { stack, cardRefs } = setup([today, yesterday, plain], null);
+    using _stack = stack;
+    await using screen = await render(ui());
+    await vi.waitFor(() => expect(row(screen.container, today)).not.toBeNull());
+    await setSettledShelf(screen.container, false);
+
+    const todayRow = row(screen.container, today)!;
+    expect(todayRow.getAttribute("aria-label")).toBe(
+      "Jarvis · Tue Dec 1, 2 waiting on you, active",
+    );
+    expect(todayRow.textContent).toContain("Jarvis · Tue Dec 1");
+    expect(todayRow.querySelector("[aria-hidden='true'].tabular-nums")?.textContent).toBe("2");
+    expect(todayRow.getAttribute("data-sidebar-parent")).toBeNull();
+    expect(row(screen.container, plain)?.getAttribute("data-sidebar-parent")).toBeNull();
+    expect(row(screen.container, yesterday)).toBeNull();
+
+    await setSettledShelf(screen.container, true);
+    await vi.waitFor(() => expect(row(screen.container, yesterday)).not.toBeNull());
+    const yesterdayRow = row(screen.container, yesterday)!;
+    expect(yesterdayRow.getAttribute("data-sidebar-parent")).toBe("shelf:settled");
+    expect(yesterdayRow.textContent).toContain("Jarvis · Mon Nov 30");
+    expect(yesterdayRow.getAttribute("aria-label")).not.toContain("waiting on you");
+    expect(
+      cardRefs.every((threadRef) => threadRef === null || threadRef.threadId === today.id),
+    ).toBe(true);
+    await setSettledShelf(screen.container, false);
+  });
+
+  it("still draws the open earlier Jarvis thread under the collapsed Settled shelf", async () => {
+    const { stack } = setup([today, yesterday, plain], yesterday);
+    using _stack = stack;
+    await using screen = await render(ui());
+    await vi.waitFor(() => expect(row(screen.container, today)).not.toBeNull());
+    await setSettledShelf(screen.container, false);
+
+    await vi.waitFor(() =>
+      expect(row(screen.container, yesterday)?.getAttribute("data-sidebar-parent")).toBe(
+        "shelf:settled",
+      ),
+    );
+  });
+
+  it("leaves a Jarvis thread with a malformed day tag in Active under its stored title", async () => {
+    const malformed = jarvisShell("jarvis-malformed", ["jarvis", "jarvis:2026-13-01"], {
+      title: "Jarvis · 2026-13-01",
+    });
+    const { stack } = setup([today, malformed], null);
+    using _stack = stack;
+    await using screen = await render(ui());
+    await vi.waitFor(() => expect(row(screen.container, malformed)).not.toBeNull());
+    await setSettledShelf(screen.container, false);
+
+    const malformedRow = row(screen.container, malformed)!;
+    expect(malformedRow.getAttribute("data-sidebar-parent")).toBeNull();
+    expect(malformedRow.getAttribute("aria-label")).toBe("Jarvis · 2026-13-01, active");
   });
 });

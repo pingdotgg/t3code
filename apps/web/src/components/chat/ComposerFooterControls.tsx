@@ -1,9 +1,11 @@
 import type { ModelSelection, ProviderInstanceId, RuntimeMode } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { T, useGT, useMessages } from "gt-react";
+import { LockIcon } from "lucide-react";
 import { type ComponentProps, memo, use, useId, useRef, useState } from "react";
 
 import { Menu as MenuPrimitive } from "@base-ui/react/menu";
+import { cn } from "~/lib/utils";
 import { Menu, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerControl, ComposerControlIcon } from "./ComposerControl";
@@ -23,6 +25,7 @@ export type RuntimeModeOption = {
   disabledReason?: string;
 } & (typeof runtimeModeConfig)[RuntimeMode];
 export const ComposerFooterModeControls = memo(function ComposerFooterModeControls(props: {
+  isJarvis?: boolean;
   runtimeMode: RuntimeMode;
   runtimeModeOptions: ReadonlyArray<RuntimeModeOption>;
   size?: "sm" | "xs";
@@ -40,6 +43,33 @@ export const ComposerFooterModeControls = memo(function ComposerFooterModeContro
   const composerFloatingLayerProps = useComposerMenuProps();
   const [open, setOpen] = useComposerMenuState(props.hidden);
   const permissionsChipRef = useRef<HTMLButtonElement>(null);
+  const jarvisTooltipId = useId();
+  if (props.isJarvis) {
+    return (
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <ComposerControl
+              render={<span tabIndex={0} aria-describedby={jarvisTooltipId} />}
+              size={size}
+              className="min-w-0 shrink cursor-default ps-1.5 hover:bg-transparent [&:active:not([aria-haspopup])]:scale-100"
+            />
+          }
+        >
+          <ComposerControlIcon icon={LockIcon} size={size} />
+          <span
+            data-composer-control-label
+            className={cn("truncate", size === "sm" && "@max-[560px]/composer-surface:sr-only")}
+          >
+            {gt("Read and propose")}
+          </span>
+        </TooltipTrigger>
+        <TooltipPopup id={jarvisTooltipId} role="tooltip" side="top">
+          {gt("Jarvis can read and propose here. You confirm every action.")}
+        </TooltipPopup>
+      </Tooltip>
+    );
+  }
   const runtimeModeOption =
     props.runtimeModeOptions.find((option) => option.mode === props.runtimeMode) ??
     resolveRuntimeModeOption("approval-required", messages);

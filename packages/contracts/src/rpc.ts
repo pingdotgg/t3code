@@ -527,6 +527,7 @@ import {
   Iter8SendRoundResult,
   Iter8UpdateNoteInput,
 } from "./iter8.ts";
+import { JarvisError, JarvisStartTodayResult, JarvisToday } from "./jarvis.ts";
 import {
   CliSessionContinueInput,
   CliSessionContinueResult,
@@ -763,6 +764,9 @@ export const WS_METHODS = {
   iter8UpdateNote: "iter8.updateNote",
   iter8DeleteNote: "iter8.deleteNote",
   iter8SendRound: "iter8.sendRound",
+  jarvisGetToday: "jarvis.getToday",
+  jarvisSubscribeToday: "jarvis.subscribeToday",
+  jarvisStartToday: "jarvis.startToday",
   cliSessionsTakeOver: "cliSessions.takeOver",
   cliSessionsContinueInTerminal: "cliSessions.continueInTerminal",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
@@ -2835,6 +2839,27 @@ const WsIter8SendRoundRpc = Rpc.make(WS_METHODS.iter8SendRound, {
   error: Iter8ReviewRpcError,
 });
 
+const JarvisRpcError = Schema.Union([JarvisError, EnvironmentAuthorizationError]);
+
+const WsJarvisGetTodayRpc = Rpc.make(WS_METHODS.jarvisGetToday, {
+  payload: Schema.Struct({}),
+  success: JarvisToday,
+  error: JarvisRpcError,
+});
+
+const WsJarvisSubscribeTodayRpc = Rpc.make(WS_METHODS.jarvisSubscribeToday, {
+  payload: Schema.Struct({}),
+  success: JarvisToday,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsJarvisStartTodayRpc = Rpc.make(WS_METHODS.jarvisStartToday, {
+  payload: Schema.Struct({}),
+  success: JarvisStartTodayResult,
+  error: JarvisRpcError,
+});
+
 const CliSessionsRpcError = Schema.Union([CliSessionError, EnvironmentAuthorizationError]);
 
 const WsCliSessionsTakeOverRpc = Rpc.make(WS_METHODS.cliSessionsTakeOver, {
@@ -3025,6 +3050,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsIter8UpdateNoteRpc,
   WsIter8DeleteNoteRpc,
   WsIter8SendRoundRpc,
+  WsJarvisGetTodayRpc,
+  WsJarvisSubscribeTodayRpc,
+  WsJarvisStartTodayRpc,
   WsCliSessionsTakeOverRpc,
   WsCliSessionsContinueInTerminalRpc,
   WsAgentFeedbackAnswerRequestRpc,

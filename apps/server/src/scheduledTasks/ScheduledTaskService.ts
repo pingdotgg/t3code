@@ -46,6 +46,7 @@ import * as PubSub from "effect/PubSub";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -268,6 +269,11 @@ interface WebhookDeliveryRow {
   readonly error: string | null;
 }
 
+type ScheduledTaskRunHandler = (input: {
+  readonly task: ScheduledTask;
+  readonly trigger: "scheduled" | "manual" | "missed";
+}) => Effect.Effect<{ readonly threadId: ThreadId }, ScheduledTaskError>;
+
 export class ScheduledTaskService extends Context.Service<
   ScheduledTaskService,
   {
@@ -296,6 +302,10 @@ export class ScheduledTaskService extends Context.Service<
       ScheduledTaskRunNowResult & { readonly threadId: ThreadId | null },
       ScheduledTaskError
     >;
+    readonly registerRunHandler: (
+      taskId: ScheduledTaskId,
+      handler: ScheduledTaskRunHandler,
+    ) => Effect.Effect<void, never, Scope.Scope>;
     readonly rotateWebhookToken: (
       input: ScheduledTaskRotateWebhookTokenInput,
     ) => Effect.Effect<ScheduledTaskMutationResult, ScheduledTaskError>;
@@ -500,6 +510,24 @@ export const layer = Layer.effect(
     const scheduler = yield* Scheduler.Scheduler;
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
+    const runHandlers = yield* Ref.make<
+      ReadonlyMap<ScheduledTaskId, { readonly handler: ScheduledTaskRunHandler }>
+    >(new Map());
+    const registerRunHandler: ScheduledTaskService["Service"]["registerRunHandler"] = Effect.fn(
+      "ScheduledTaskService.registerRunHandler",
+    )(function* (taskId, handler) {
+      const registration = { handler };
+      yield* Effect.acquireRelease(
+        Ref.update(runHandlers, (current) => new Map(current).set(taskId, registration)),
+        () =>
+          Ref.update(runHandlers, (current) => {
+            if (current.get(taskId) !== registration) return current;
+            const next = new Map(current);
+            next.delete(taskId);
+            return next;
+          }),
+      );
+    });
     // A folder that is not a Git repository, Scratch included, cannot hold a worktree.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
     // since stopped being a repository, still carry a worktree strategy. Selected tracked
@@ -989,13 +1017,18 @@ export const layer = Layer.effect(
 
     const runTask = Effect.fn("ScheduledTaskService.runTask")(function* (
       task: ScheduledTask,
-      trigger: "scheduled" | "manual" | "webhook",
-      webhook?: {
-        readonly deliveryId: string;
-        readonly prompt: string;
-        readonly dispatched: Ref.Ref<boolean>;
-      },
+      input:
+        | { readonly trigger: "scheduled"; readonly polledAt: DateTime.DateTime }
+        | { readonly trigger: "manual" }
+        | {
+            readonly trigger: "webhook";
+            readonly deliveryId: string;
+            readonly prompt: string;
+            readonly dispatched: Ref.Ref<boolean>;
+          },
     ) {
+      const { trigger } = input;
+      const webhook = input.trigger === "webhook" ? input : undefined;
       // Read before reserving: nothing between the reservation and its release may fail.
       const startedAt = yield* localNow;
       const startedAtIso = iso(startedAt);
@@ -1034,10 +1067,31 @@ export const layer = Layer.effect(
         ) {
           return { task: active, threadId: null, dispatchFailed: false };
         }
+        const registration =
+          trigger === "webhook" ? undefined : (yield* Ref.get(runHandlers)).get(active.id);
+        // An earlier task can hold the poll past the grace period before a handler starts.
+        const checkedAt =
+          input.trigger === "scheduled" && registration === undefined ? input.polledAt : startedAt;
+        const missedAt =
+          input.trigger === "scheduled" &&
+          Option.isSome(parsedNextRunAt) &&
+          isMissedFixedTimeRun(active.schedule, parsedNextRunAt.value, checkedAt)
+            ? checkedAt
+            : null;
+        if (missedAt !== null && registration === undefined) {
+          yield* rescheduleMissedRun(
+            active,
+            missedAt,
+            "missed",
+            "Missed a scheduled run because the server was not running at that time.",
+          );
+          return { task: active, threadId: null, dispatchFailed: false };
+        }
         // A thread that stays busy would otherwise collect one copy of the
         // prompt per interval. A failed read falls through to the normal send.
         if (
           trigger === "scheduled" &&
+          registration === undefined &&
           active.schedule.type !== "once" &&
           active.threadId !== null
         ) {
@@ -1096,6 +1150,15 @@ export const layer = Layer.effect(
         const messageId = MessageId.make(`scheduled-task-message:${fireKey}`);
         const prompt = webhook?.prompt ?? active.prompt;
         const threadMode = scheduledTaskThreadMode(active);
+        const handlerDispatch =
+          registration === undefined || trigger === "webhook"
+            ? undefined
+            : Effect.suspend(() =>
+                registration.handler({
+                  task: active,
+                  trigger: missedAt === null ? trigger : "missed",
+                }),
+              ).pipe(Effect.map(({ threadId }) => threadId));
 
         // A bound thread can move to another project (No project to a project) while
         // this fires. Follow it; one move needs at most two retries. Same ids replay safely.
@@ -1134,44 +1197,45 @@ export const layer = Layer.effect(
               }),
             );
 
-        // Capture defects and interrupts too so dispatch failures still reach markCompleted.
-        const result =
+        const launchOrSend =
           active.threadId === null
-            ? yield* Effect.exit(
-                resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
-                  Effect.flatMap((workspaceStrategy) =>
-                    threadLaunch.launch({
-                      commandId,
-                      projectId: active.projectId,
-                      title: active.title,
-                      titleRenamed: true,
-                      modelSelection: active.modelSelection,
-                      runtimeMode: active.runtimeMode,
-                      interactionMode: active.interactionMode,
-                      workspaceStrategy,
-                      initialMessage: {
-                        messageId,
-                        scheduledTaskId: active.id,
-                        text: prompt,
-                        attachments: [],
-                      },
-                      createdBy: active.createdBy,
-                      creationSource: active.creationSource,
-                    }),
-                  ),
-                  Effect.map((launched) => launched.threadId),
-                  Effect.tap((threadId) =>
-                    threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
-                  ),
+            ? resolveWorkspaceStrategy(active.projectId, active.workspaceStrategy).pipe(
+                Effect.flatMap((workspaceStrategy) =>
+                  threadLaunch.launch({
+                    commandId,
+                    projectId: active.projectId,
+                    title: active.title,
+                    titleRenamed: true,
+                    modelSelection: active.modelSelection,
+                    runtimeMode: active.runtimeMode,
+                    interactionMode: active.interactionMode,
+                    workspaceStrategy,
+                    initialMessage: {
+                      messageId,
+                      scheduledTaskId: active.id,
+                      text: prompt,
+                      attachments: [],
+                    },
+                    createdBy: active.createdBy,
+                    creationSource: active.creationSource,
+                  }),
+                ),
+                Effect.map((launched) => launched.threadId),
+                Effect.tap((threadId) =>
+                  threadMode === "new_thread" ? Effect.void : bindThread(active, threadId),
                 ),
               )
-            : yield* Effect.exit(
-                // The stored selection only seeds fresh threads. A bound run
-                // follows the thread's current provider, so it passes none.
-                sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
-                  Effect.as(ThreadId.make(active.threadId)),
-                ),
+            : // The stored selection only seeds fresh threads. A bound run
+              // follows the thread's current provider, so it passes none.
+              sendBound(ThreadId.make(active.threadId), active.projectId, 2).pipe(
+                Effect.as(ThreadId.make(active.threadId)),
               );
+        const dispatch: Effect.Effect<
+          ThreadId,
+          ScheduledTaskError | Effect.Error<typeof launchOrSend>
+        > = handlerDispatch ?? launchOrSend;
+        // Capture defects and interrupts too so dispatch failures still reach markCompleted.
+        const result = yield* dispatch.pipe(Effect.exit);
 
         const runSucceeded = result._tag === "Success";
         if (webhook !== undefined && runSucceeded) yield* Ref.set(webhook.dispatched, true);
@@ -1243,7 +1307,7 @@ export const layer = Layer.effect(
             ),
           );
         if (written) yield* notifyChanged;
-        if (written && threadId !== null) {
+        if (written && threadId !== null && handlerDispatch === undefined) {
           yield* recordRunOutcome(active.id, startedAtIso, threadId, messageId).pipe(
             Effect.catchCause((cause) =>
               Effect.logWarning("Could not record scheduled run outcome", {
@@ -1355,22 +1419,10 @@ export const layer = Layer.effect(
         const tasks = yield* listDueTasks(now).pipe(
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
         );
-        const due = tasks.flatMap((task) =>
-          task.nextRunAt === null ? [] : [{ task, dueAt: DateTime.makeUnsafe(task.nextRunAt) }],
-        );
         yield* Effect.forEach(
-          due,
-          ({ task, dueAt }) =>
-            Effect.suspend(() =>
-              isMissedFixedTimeRun(task.schedule, dueAt, now)
-                ? rescheduleMissedRun(
-                    task,
-                    now,
-                    "missed",
-                    "Missed a scheduled run because the server was not running at that time.",
-                  )
-                : runTask(task, "scheduled"),
-            ).pipe(
+          tasks,
+          (task) =>
+            runTask(task, { trigger: "scheduled", polledAt: now }).pipe(
               Effect.catch((cause) =>
                 Effect.logWarning("Scheduled task run failed", { taskId: task.id, cause }),
               ),
@@ -1789,7 +1841,7 @@ export const layer = Layer.effect(
           taskId: input.id,
         });
       }
-      return yield* runTask(task, "manual").pipe(
+      return yield* runTask(task, { trigger: "manual" }).pipe(
         Effect.mapError((cause) =>
           isScheduledTaskError(cause)
             ? cause
@@ -2109,7 +2161,7 @@ export const layer = Layer.effect(
           Metrics.increment(Metrics.webhookRunsTotal, { outcome }),
         ]);
       const dispatched = yield* Ref.make(false);
-      return yield* runTask(task, "webhook", { deliveryId, prompt, dispatched }).pipe(
+      return yield* runTask(task, { trigger: "webhook", deliveryId, prompt, dispatched }).pipe(
         Effect.flatMap(({ dispatchFailed }) =>
           dispatchFailed
             ? runOutcome("failed").pipe(
@@ -2718,6 +2770,7 @@ export const layer = Layer.effect(
       deleteForThread,
       moveThreadTasks,
       runNow,
+      registerRunHandler,
       rotateWebhookToken,
       listWebhookDeliveries,
       getWebhookDelivery,

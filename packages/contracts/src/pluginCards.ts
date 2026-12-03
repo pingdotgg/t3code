@@ -8,6 +8,7 @@ import {
   TurnItemId,
 } from "./baseSchemas.ts";
 import { PluginLiveCliSession } from "./cliSessions.ts";
+import { JarvisCard } from "./jarvis.ts";
 
 /** Format `${kind}:${key}`; the source picks the key. */
 export const PluginCardId = TrimmedNonEmptyString;
@@ -23,6 +24,7 @@ export const PluginCardKind = Schema.Literals([
   "iter8.round",
   "gitty.push",
   "gitty.conflict",
+  "jarvis.proposal",
 ]);
 export type PluginCardKind = typeof PluginCardKind.Type;
 
@@ -74,6 +76,11 @@ export const PluginCardErrorReason = Schema.Literals([
   "placement-unreadable",
   "source-failed",
   "unavailable",
+  "jarvis-unavailable",
+  "jarvis-card-changed",
+  "jarvis-action-failed",
+  "jarvis-refused",
+  "jarvis-outcome-unknown",
 ]);
 export type PluginCardErrorReason = typeof PluginCardErrorReason.Type;
 
@@ -112,6 +119,11 @@ const PLUGIN_CARD_ERROR_MESSAGES = {
   "placement-unreadable": "The board's saved placements could not be read.",
   "source-failed": "The plugin data for this card could not be read.",
   unavailable: "Plugin cards are not available on this server.",
+  "jarvis-unavailable": "Jarvis isn't reachable, so nothing ran.",
+  "jarvis-card-changed": "This card changed or was already decided, so nothing ran.",
+  "jarvis-action-failed": "Jarvis ran it and it failed.",
+  "jarvis-refused": "Jarvis refused to run it.",
+  "jarvis-outcome-unknown": "Jarvis may have run it; the outcome isn't known yet.",
 } as const satisfies Record<PluginCardErrorReason, string>;
 
 export class PluginCardError extends Schema.TaggedError<PluginCardError>()("PluginCardError", {
@@ -405,6 +417,15 @@ export const GittyConflictCard = Schema.Struct({
 });
 export type GittyConflictCard = typeof GittyConflictCard.Type;
 
+export const JarvisProposalCardData = Schema.Struct({ card: JarvisCard });
+export type JarvisProposalCardData = typeof JarvisProposalCardData.Type;
+export const JarvisProposalCard = Schema.Struct({
+  ...cardBase,
+  kind: Schema.Literal("jarvis.proposal"),
+  data: JarvisProposalCardData,
+});
+export type JarvisProposalCard = typeof JarvisProposalCard.Type;
+
 export const PluginCard = Schema.Union([
   DispatchDecisionCard,
   DispatchPlanCard,
@@ -415,6 +436,7 @@ export const PluginCard = Schema.Union([
   Iter8RoundCard,
   GittyPushCard,
   GittyConflictCard,
+  JarvisProposalCard,
 ]);
 export type PluginCard = typeof PluginCard.Type;
 

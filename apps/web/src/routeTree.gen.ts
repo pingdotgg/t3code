@@ -25,6 +25,7 @@ import { Route as ChatSettingsRouteImport } from './routes/_chat.settings'
 import { Route as ChatPullRequestsRouteImport } from './routes/_chat.pull-requests'
 import { Route as ChatNotesRouteImport } from './routes/_chat.notes'
 import { Route as ChatNewRouteImport } from './routes/_chat.new'
+import { Route as ChatJarvisRouteImport } from './routes/_chat.jarvis'
 import { Route as ChatIssuesRouteImport } from './routes/_chat.issues'
 import { Route as ChatBoardRouteImport } from './routes/_chat.board'
 import { Route as ThreadsEnvironmentIdThreadIdRouteImport } from './routes/threads.$environmentId.$threadId'
@@ -136,6 +137,11 @@ const ChatNotesRoute = ChatNotesRouteImport.update({
 const ChatNewRoute = ChatNewRouteImport.update({
   id: '/new',
   path: '/new',
+  getParentRoute: () => ChatRoute,
+} as any)
+const ChatJarvisRoute = ChatJarvisRouteImport.update({
+  id: '/jarvis',
+  path: '/jarvis',
   getParentRoute: () => ChatRoute,
 } as any)
 const ChatIssuesRoute = ChatIssuesRouteImport.update({
@@ -323,6 +329,7 @@ export interface FileRoutesByFullPath {
   '/welcome': typeof WelcomeRoute
   '/board': typeof ChatBoardRoute
   '/issues': typeof ChatIssuesRoute
+  '/jarvis': typeof ChatJarvisRoute
   '/new': typeof ChatNewRoute
   '/notes': typeof ChatNotesRoute
   '/pull-requests': typeof ChatPullRequestsRoute
@@ -372,6 +379,7 @@ export interface FileRoutesByTo {
   '/welcome': typeof WelcomeRoute
   '/board': typeof ChatBoardRoute
   '/issues': typeof ChatIssuesRoute
+  '/jarvis': typeof ChatJarvisRoute
   '/new': typeof ChatNewRoute
   '/notes': typeof ChatNotesRoute
   '/pull-requests': typeof ChatPullRequestsRoute
@@ -424,6 +432,7 @@ export interface FileRoutesById {
   '/welcome': typeof WelcomeRoute
   '/_chat/board': typeof ChatBoardRoute
   '/_chat/issues': typeof ChatIssuesRoute
+  '/_chat/jarvis': typeof ChatJarvisRoute
   '/_chat/new': typeof ChatNewRoute
   '/_chat/notes': typeof ChatNotesRoute
   '/_chat/pull-requests': typeof ChatPullRequestsRoute
@@ -477,6 +486,7 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/board'
     | '/issues'
+    | '/jarvis'
     | '/new'
     | '/notes'
     | '/pull-requests'
@@ -526,6 +536,7 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/board'
     | '/issues'
+    | '/jarvis'
     | '/new'
     | '/notes'
     | '/pull-requests'
@@ -577,6 +588,7 @@ export interface FileRouteTypes {
     | '/welcome'
     | '/_chat/board'
     | '/_chat/issues'
+    | '/_chat/jarvis'
     | '/_chat/new'
     | '/_chat/notes'
     | '/_chat/pull-requests'
@@ -743,6 +755,13 @@ declare module '@tanstack/react-router' {
       path: '/new'
       fullPath: '/new'
       preLoaderRoute: typeof ChatNewRouteImport
+      parentRoute: typeof ChatRoute
+    }
+    '/_chat/jarvis': {
+      id: '/_chat/jarvis'
+      path: '/jarvis'
+      fullPath: '/jarvis'
+      preLoaderRoute: typeof ChatJarvisRouteImport
       parentRoute: typeof ChatRoute
     }
     '/_chat/issues': {
@@ -1046,6 +1065,7 @@ const ChatSettingsRouteWithChildren = ChatSettingsRoute._addFileChildren(
 interface ChatRouteChildren {
   ChatBoardRoute: typeof ChatBoardRoute
   ChatIssuesRoute: typeof ChatIssuesRoute
+  ChatJarvisRoute: typeof ChatJarvisRoute
   ChatNewRoute: typeof ChatNewRoute
   ChatNotesRoute: typeof ChatNotesRoute
   ChatPullRequestsRoute: typeof ChatPullRequestsRoute
@@ -1062,6 +1082,7 @@ interface ChatRouteChildren {
 const ChatRouteChildren: ChatRouteChildren = {
   ChatBoardRoute: ChatBoardRoute,
   ChatIssuesRoute: ChatIssuesRoute,
+  ChatJarvisRoute: ChatJarvisRoute,
   ChatNewRoute: ChatNewRoute,
   ChatNotesRoute: ChatNotesRoute,
   ChatPullRequestsRoute: ChatPullRequestsRoute,
