@@ -1346,7 +1346,7 @@ function queuedRunCancellationEvents(
 
 function latestStartedRun(runs: ReadonlyArray<OrchestrationV2Run>): OrchestrationV2Run | undefined {
   return runs
-    .filter((run) => run.status !== "queued")
+    .filter((run) => run.status !== "queued" && !cancelledBeforeStart(run))
     .reduce<OrchestrationV2Run | undefined>(
       (latest, run) => (latest === undefined || run.ordinal > latest.ordinal ? run : latest),
       undefined,
