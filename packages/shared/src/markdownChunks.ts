@@ -1,3 +1,4 @@
+import type { RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -211,7 +212,7 @@ const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
 const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^([^\s[\]]+)\]:/;
 const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
-const QUOTE_MARKERS = /^(?: {0,3}>[ \t]?)*/;
+const QUOTE_MARKERS = /^(?: {0,3}>[ \t]?)+/;
 // Narrower than continuations: inside a list, spaces then a tab stay list content.
 const BODY_CODE_INDENT = /^(?: {4}|\t)/;
 const LIST_ITEM_START = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:[ \t]|\r?$)/;
@@ -367,6 +368,25 @@ function linkDestinationEnd(text: string, start: number): number {
 // Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
 function footnoteLabelKey(label: string): string {
   return label.toLowerCase().toUpperCase();
+}
+
+/** Last lines of the footnote definitions inside quotes, by first line. */
+function readQuotedFootnotes(lines: readonly string[], start: number) {
+  const found = new Map<number, number>();
+  const pending: Array<readonly [node: RootContent, quoted: boolean]> = flowParser
+    .parse(lines.join("\n"))
+    .children.map((node) => [node, false]);
+  for (const [node, quoted] of pending) {
+    if (quoted && node.type === "footnoteDefinition" && node.position) {
+      // The definition's own end also covers the blank lines it absorbed after its content.
+      const end = node.children.at(-1)?.position?.end.line ?? node.position.start.line;
+      found.set(start + node.position.start.line - 1, start + end - 1);
+    } else if ("children" in node) {
+      for (const child of node.children)
+        pending.push([child, quoted || node.type === "blockquote"]);
+    }
+  }
+  return found;
 }
 
 const TABLE_URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*>/y;
@@ -895,8 +915,10 @@ function splitMarkdownBlocks(
   let inFootnoteDef = false;
   let activeFootnoteLabel: string | null = null;
   let activeFootnoteLines: string[] | null = null;
-  // The `>` depth around the active definition; its paragraph ends where the quote's does.
-  let activeFootnoteQuoteDepth = 0;
+  // A definition inside a quote ends where the parser ends it, as the quote's content can be any block.
+  let quotedFootnoteEnd = -1;
+  let quotedFootnotes = new Map<number, number>();
+  let quotedFootnotesParsedThrough = -1;
   let pendingFootnoteBlanks: string[] = [];
 
   const finishFootnoteDef = () => {
@@ -1004,20 +1026,13 @@ function splitMarkdownBlocks(
         return openedStandaloneBlock;
       };
     } else if (lineIndex > definitionEnd) {
-      if (inFootnoteDef && activeFootnoteQuoteDepth > 0) {
-        const markers = QUOTE_MARKERS.exec(line)![0];
-        const depth = markers.split(">").length - 1;
-        const rest = line.slice(markers.length);
-        if (
-          (depth === activeFootnoteQuoteDepth || depth === 0) &&
-          !BLANK_LINE.test(rest) &&
-          !interruptsFootnoteDefinition(rest)
-        ) {
+      if (inFootnoteDef && quotedFootnoteEnd >= 0) {
+        if (lineIndex <= quotedFootnoteEnd) {
           if (activeFootnoteLines !== null) activeFootnoteLines.push(line);
           handledAsFootnote = true;
         } else {
           finishFootnoteDef();
-          interruptedFootnote = !blank;
+          quotedFootnoteEnd = -1;
         }
       } else if (inFootnoteDef) {
         if (BLANK_LINE.test(line)) {
@@ -1076,17 +1091,34 @@ function splitMarkdownBlocks(
           }
         }
 
-        const quoteMarkers =
-          mayHaveFootnotes && line.includes("[^") ? QUOTE_MARKERS.exec(line)![0] : "";
-        const fnMatch =
-          mayHaveFootnotes && line.includes("[^")
-            ? FOOTNOTE_DEFINITION_START.exec(line.slice(quoteMarkers.length))
-            : null;
+        const mayStartFootnote = mayHaveFootnotes && line.includes("[^");
+        const quoteMarkers = mayStartFootnote ? QUOTE_MARKERS.exec(line)?.[0] : undefined;
+        let fnMatch = mayStartFootnote ? FOOTNOTE_DEFINITION_START.exec(line) : null;
+        if (quoteMarkers && FOOTNOTE_DEFINITION_START.test(line.slice(quoteMarkers.length))) {
+          if (lineIndex > quotedFootnotesParsedThrough) {
+            // Parse this quote's run of lines once; past the cap its definitions stay local.
+            let end = lineIndex;
+            let runChars = 0;
+            for (; end < sourceLines.length && !BLANK_LINE.test(sourceLines[end]!); end++) {
+              runChars += sourceLines[end]!.length + 1;
+            }
+            for (let i = flowStart; i < lineIndex; i++) runChars += sourceLines[i]!.length + 1;
+            quotedFootnotes =
+              runChars <= SHARED_FOOTNOTES_MAX_CHARS
+                ? readQuotedFootnotes(sourceLines.slice(flowStart, end), flowStart)
+                : new Map();
+            quotedFootnotesParsedThrough = end;
+          }
+          const quotedEnd = quotedFootnotes.get(lineIndex);
+          if (quotedEnd !== undefined) {
+            fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(quoteMarkers.length));
+            quotedFootnoteEnd = quotedEnd;
+          }
+        }
         if (fnMatch) {
           const label = fnMatch[1]!;
           const key = footnoteLabelKey(label);
           inFootnoteDef = true;
-          activeFootnoteQuoteDepth = quoteMarkers.split(">").length - 1;
           if (!seenFootnoteKeys.has(key)) {
             seenFootnoteKeys.add(key);
             activeFootnoteLabel = label;
