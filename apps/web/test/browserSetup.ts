@@ -15,19 +15,18 @@ declare module "vite-plus/test/browser" {
 }
 
 // Files in one browser session share an origin, so storage a previous file persisted (a collapsed
-// sidebar folder, or a cached server config for the shared fake environment) would seed this
-// file's stores when they load. Setup runs before those imports.
+// sidebar folder, say, or a cached server config) would seed this file's stores when they load.
+// Setup runs before those imports.
 localStorage.clear();
 sessionStorage.clear();
-// A connection another file still holds open blocks the delete; it stays queued, and any later open
-// waits behind it, so waiting for "blocked" is enough.
 await Promise.all(
   (await indexedDB.databases()).map(
     ({ name }) =>
-      new Promise<void>((resolve) => {
+      new Promise<void>((resolve, reject) => {
         if (name === undefined) return resolve();
         const request = indexedDB.deleteDatabase(name);
-        request.onsuccess = request.onerror = request.onblocked = () => resolve();
+        request.onsuccess = () => resolve();
+        request.onerror = () => reject(request.error);
       }),
   ),
 );
