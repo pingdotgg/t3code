@@ -458,7 +458,7 @@ describe("ThemeEditorPanel", () => {
     const panel = screen.getByRole("dialog", { name: "Créer un thème" });
     await act(() => (panel.getByRole("switch").element() as HTMLElement).click());
 
-    const filter = panel.getByRole("textbox", { name: "Filtrer les couleurs" });
+    const filter = panel.getByRole("searchbox", { name: "Filtrer les couleurs" });
     const raisedSurface = panel.getByText("Surface surélevée", { exact: true });
     await filter.fill("Surface surélevée");
     await expect.element(raisedSurface).toBeVisible();
