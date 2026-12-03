@@ -186,6 +186,13 @@ export class FleetIndexDb {
         tokenize = 'unicode61 remove_diacritics 2'
       );
 
+      CREATE TABLE IF NOT EXISTS fleet_fts_map (
+        environment_id TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        fts_rowid INTEGER NOT NULL,
+        PRIMARY KEY (environment_id, item_id)
+      );
+
       CREATE TABLE IF NOT EXISTS fleet_repos (
         repository TEXT PRIMARY KEY,
         remote_url TEXT,
@@ -350,8 +357,11 @@ export class FleetIndexDb {
           updated_at = excluded.updated_at
       `);
 
-      const deleteFtsItemStmt = this.#db.prepare(
-        "DELETE FROM fleet_items_fts WHERE environment_id = ? AND item_id = ?",
+      const lookupFtsRowIdStmt = this.#db.prepare(
+        "SELECT fts_rowid FROM fleet_fts_map WHERE environment_id = ? AND item_id = ?",
+      );
+      const deleteFtsByRowIdStmt = this.#db.prepare(
+        "DELETE FROM fleet_items_fts WHERE rowid = ?",
       );
       const insertFtsItemStmt = this.#db.prepare(`
         INSERT INTO fleet_items_fts (
@@ -359,6 +369,42 @@ export class FleetIndexDb {
           environment_id, thread_id, item_id, source
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
+      const upsertFtsMapStmt = this.#db.prepare(`
+        INSERT INTO fleet_fts_map (environment_id, item_id, fts_rowid)
+        VALUES (?, ?, ?)
+        ON CONFLICT(environment_id, item_id) DO UPDATE SET fts_rowid = excluded.fts_rowid
+      `);
+
+      const replaceFtsRow = (
+        title: string,
+        text: string,
+        projectTitle: string,
+        repository: string,
+        machineLabel: string,
+        environmentId: string,
+        threadId: string,
+        itemId: string,
+        source: string,
+      ) => {
+        const prev = lookupFtsRowIdStmt.get(environmentId, itemId) as
+          | { fts_rowid?: number }
+          | undefined;
+        if (prev?.fts_rowid !== undefined) {
+          deleteFtsByRowIdStmt.run(prev.fts_rowid);
+        }
+        const inserted = insertFtsItemStmt.run(
+          title,
+          text,
+          projectTitle,
+          repository,
+          machineLabel,
+          environmentId,
+          threadId,
+          itemId,
+          source,
+        );
+        upsertFtsMapStmt.run(environmentId, itemId, Number(inserted.lastInsertRowid));
+      };
 
       const threadMeta = new Map<
         string,
@@ -386,8 +432,7 @@ export class FleetIndexDb {
         });
         // Maintain a dedicated title FTS row per thread so title-only matches always hit.
         const titleItemId = `title:${t.threadId}`;
-        deleteFtsItemStmt.run(input.environmentId, titleItemId);
-        insertFtsItemStmt.run(
+        replaceFtsRow(
           t.title,
           `${t.title} ${t.branch ?? ""}`.trim(),
           t.projectTitle,
@@ -436,8 +481,7 @@ export class FleetIndexDb {
           };
           threadMeta.set(item.threadId, meta);
         }
-        deleteFtsItemStmt.run(input.environmentId, item.itemId);
-        insertFtsItemStmt.run(
+        replaceFtsRow(
           meta.title,
           item.text,
           meta.projectTitle,
@@ -883,12 +927,22 @@ export class FleetIndexDb {
       const delItem = this.#db.prepare(
         "DELETE FROM fleet_items WHERE environment_id = ? AND item_id = ?",
       );
-      const delFts = this.#db.prepare(
-        "DELETE FROM fleet_items_fts WHERE environment_id = ? AND item_id = ?",
+      const lookupFts = this.#db.prepare(
+        "SELECT fts_rowid FROM fleet_fts_map WHERE environment_id = ? AND item_id = ?",
+      );
+      const delFts = this.#db.prepare("DELETE FROM fleet_items_fts WHERE rowid = ?");
+      const delMap = this.#db.prepare(
+        "DELETE FROM fleet_fts_map WHERE environment_id = ? AND item_id = ?",
       );
       for (const row of toDelete) {
         delItem.run(row.environment_id, row.item_id);
-        delFts.run(row.environment_id, row.item_id);
+        const mapped = lookupFts.get(row.environment_id, row.item_id) as
+          | { fts_rowid?: number }
+          | undefined;
+        if (mapped?.fts_rowid !== undefined) {
+          delFts.run(mapped.fts_rowid);
+          delMap.run(row.environment_id, row.item_id);
+        }
       }
       this.#db.exec("COMMIT");
     } catch (err) {

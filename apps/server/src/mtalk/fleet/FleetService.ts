@@ -31,7 +31,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
@@ -604,19 +603,18 @@ export const make = Effect.fn("FleetService.make")(function* (
 
   // Background periodic indexing + peer mirror pull loop.
   if (options.startBackgroundLoop !== false) {
-    const bgFiber = yield* Effect.gen(function* () {
-      yield* Effect.sleep(Duration.seconds(4));
-      yield* indexLocalNow().pipe(Effect.ignore);
-      yield* syncPeersNow().pipe(Effect.ignore);
+    yield* Effect.gen(function* () {
+      yield* Effect.sleep(Duration.seconds(3));
+      yield* indexLocalNow().pipe(Effect.ignoreCause({ log: true }));
+      yield* syncPeersNow().pipe(Effect.ignoreCause({ log: true }));
       yield* Effect.repeat(
         Effect.gen(function* () {
-          yield* indexLocalNow().pipe(Effect.ignore);
-          yield* syncPeersNow().pipe(Effect.ignore);
+          yield* indexLocalNow().pipe(Effect.ignoreCause({ log: true }));
+          yield* syncPeersNow().pipe(Effect.ignoreCause({ log: true }));
         }),
         Schedule.spaced(Duration.seconds(Math.max(15, db.getConfig().syncIntervalSeconds))),
       );
-    }).pipe(Effect.ignore, Effect.forkDetach);
-    yield* Effect.addFinalizer(() => Fiber.interrupt(bgFiber));
+    }).pipe(Effect.ignoreCause({ log: true }), Effect.forkScoped);
   }
 
   return FleetService.of({

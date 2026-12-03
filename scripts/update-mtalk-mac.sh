@@ -45,5 +45,5 @@ xattr -cr /Applications/mTalk.app
 echo "==> Updated /Applications/mTalk.app successfully."
 if [ "$WAS_RUNNING" -eq 1 ] || [ "${MTALK_RELAUNCH:-1}" = "1" ]; then
   echo "==> Launching mTalk..."
-  open -a /Applications/mTalk.app
+  env -u ELECTRON_RUN_AS_NODE open -a /Applications/mTalk.app
 fi
