@@ -25,6 +25,40 @@ describe("Niri capture config edits", () => {
     expect(result.after).toContain(`    ${binding}\n}\n`);
     expect(result.after.startsWith(valid.slice(0, valid.indexOf('"binds" {')))).toBe(true);
   });
+  it("ignores slash-dashed children blocks on binds and other nodes", () => {
+    const loneDisabledConflict =
+      'window-rule /- {\n    match app-id="old"\n}\nbinds /- {\n    Ctrl+Shift+2 { spawn "old"; }\n}\n';
+    expect(niriConfigConflict(loneDisabledConflict, app, "Ctrl+Shift+2")).toBe(false);
+    const result = editCaptureConfig(loneDisabledConflict, "niri", app, "install");
+    expect(result.after).toBe(
+      `window-rule /- {\n    match app-id="old"\n}\n/- binds /- {\n    Ctrl+Shift+2 { spawn "old"; }\n}\n\nbinds {\n    ${binding}\n}\n`,
+    );
+    expect(readKdlNodes(result.after).filter((node) => node.name === "binds")).toHaveLength(1);
+    expect(editCaptureConfig(result.after, "niri", app, "install").after).toBe(result.after);
+
+    const loneDisabled = "binds /- {\n    Mod+Q { quit; }\n}\n";
+    expect(editCaptureConfig(loneDisabled, "niri", app, "install").after).toBe(
+      `/- ${loneDisabled}\nbinds {\n    ${binding}\n}\n`,
+    );
+
+    expect(() =>
+      editCaptureConfig(
+        'binds /- {\n    Ctrl+Shift+2 { spawn "old"; }\n}\nbinds {\n    Mod+Q { quit; }\n}\n',
+        "niri",
+        app,
+        "install",
+      ),
+    ).toThrow("unexpected binds section");
+
+    expect(() =>
+      editCaptureConfig(
+        'binds /- {\n    Ctrl+Shift+2 { spawn "old"; }\n} {\n    Mod+Q { quit; }\n}\n',
+        "niri",
+        app,
+        "install",
+      ),
+    ).toThrow("Couldn't read this Niri config");
+  });
   it.each(["binds {}", "binds { Mod+Q { quit; }; }", "input { }\n", ""])(
     "handles compact or absent binds: %s",
     (before) => {
