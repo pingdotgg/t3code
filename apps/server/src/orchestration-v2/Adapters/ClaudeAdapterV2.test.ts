@@ -352,6 +352,24 @@ describe("ClaudeAdapterV2 native resume history", () => {
     assert.equal(ClaudeAdapterV2.claudeResumeSessionAt(messages), head);
   });
 
+  it("does not resume at a steer Claude absorbed mid-turn", () => {
+    // Claude stores the steer as a queued_command attachment, so the CLI cannot resume at its uuid.
+    const steer = {
+      ...entry("steer", "user", "Also tell me what 2+2 is."),
+      isQueuedCommand: true,
+    };
+    assert.equal(
+      ClaudeAdapterV2.claudeResumeSessionAt([
+        prompt,
+        call,
+        completed,
+        steer,
+        entry("stop", "user", [{ type: "text", text: "[Request interrupted by user]" }]),
+      ]),
+      "completed-tool",
+    );
+  });
+
   it("recognizes history that ends on a failed request", () => {
     const failed = {
       uuid: "failed",
@@ -835,6 +853,18 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
               env: [{ name: "SUPABASE_ACCESS_TOKEN", value: "token", sensitive: true }],
             },
           },
+          {
+            name: "gmail",
+            transport: {
+              type: "http",
+              url: "https://gmailmcp.googleapis.com/mcp/v1",
+              headers: [],
+              oauth: {
+                clientId: "client-id",
+                clientSecret: { value: "client-secret", sensitive: true },
+              },
+            },
+          },
         ],
         disabledSkills: ["grill-me"],
         fingerprint: "a",
@@ -851,6 +881,14 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
       mcpSession,
       readOnlySandbox: false,
     });
+    // A client the user registered with Google, which offers no self-registration. The SDK's
+    // config type has no `oauth` yet, so the expected server is not checked against it.
+    const gmail = {
+      type: "http" as const,
+      url: "https://gmailmcp.googleapis.com/mcp/v1",
+      headers: {},
+      oauth: { clientId: "client-id", clientSecret: "client-secret" },
+    };
     assert.deepEqual(overrides, {
       // Its tools go through the session's approval like any other tool.
       allowedTools: [ClaudeAdapterV2.CLAUDE_T3_MCP_TOOL_WILDCARD],
@@ -861,6 +899,7 @@ describe("ClaudeAdapterV2 MCP query overrides", () => {
           args: ["-y", "@supabase/mcp-server-supabase"],
           env: { SUPABASE_ACCESS_TOKEN: "token" },
         },
+        gmail,
         ...T3_MCP_SERVERS,
       },
       sdkSettings: { skillOverrides: { "grill-me": "off" } },
@@ -10882,6 +10921,104 @@ describe("ClaudeAdapterV2 background wake turns", () => {
     ),
   );
 
+  // regression: #45988 a side chat opened while the turn after a /compact runs forks natively.
+  it.effect("forks natively from a /compact turn while a later turn runs", () =>
+    Effect.gen(function* () {
+      const forkCalls: Array<ClaudeAdapterV2.ClaudeAgentSdkSessionForkInput> = [];
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+        freshQueueOnReopen: true,
+        forkSession: (input) =>
+          Effect.sync(() => {
+            forkCalls.push(input);
+            return { sessionId: "forked-side-chat-after-compact" };
+          }),
+      });
+      const now = yield* DateTime.now;
+      const answerUuid = "00000000-0000-4000-8000-000000045981";
+      const boundaryUuid = "00000000-0000-4000-8000-000000045983";
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-before-compact"),
+          text: "Remember the codeword PELICAN.",
+          attachments: [],
+        }),
+      );
+      yield* Queue.offerAll(harness.sdkMessages, [
+        makeAssistantTextFrame({ uuid: answerUuid, text: "noted." }),
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000045982", result: "noted." }),
+      ]);
+      assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+      const answeredTurn = lastProviderTurn(harness.events);
+
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now,
+          attemptId: RunAttemptId.make("attempt-claude-compact"),
+          text: "/compact",
+          attachments: [],
+          providerTurnOrdinal: 2,
+          nativeThreadHasTurns: true,
+        }),
+      );
+      yield* Queue.offerAll(harness.sdkMessages, [
+        claudeSdkFrame({
+          type: "system",
+          subtype: "compact_boundary",
+          compact_metadata: { trigger: "manual", pre_tokens: 32_100, post_tokens: 6_300 },
+          uuid: boundaryUuid,
+          session_id: WAKE_NATIVE_SESSION,
+        }),
+        claudeSdkFrame({
+          ...makeResultFrame({
+            uuid: "00000000-0000-4000-8000-000000045985",
+            result: "",
+            numTurns: 0,
+            terminalReason: null,
+          }),
+          local_command: "compact",
+        }),
+      ]);
+      assert.equal((yield* Queue.take(harness.terminalReceipts)).status, "completed");
+      const compactTurn = lastProviderTurn(harness.events);
+      assert.notEqual(compactTurn.id, answeredTurn.id);
+
+      yield* harness.runtime.forkThread({
+        sourceProviderThread: harness.providerThread,
+        sourceProviderTurns: [
+          answeredTurn,
+          compactTurn,
+          {
+            ...compactTurn,
+            id: ProviderTurnId.make("provider-turn-claude-running-after-compact"),
+            ordinal: compactTurn.ordinal + 1,
+            nativeTurnRef: null,
+            status: "running",
+            completedAt: null,
+          },
+        ],
+        providerTurnId: compactTurn.id,
+        message: { role: "user", text: "/compact", attachments: [] },
+        targetThreadId: ThreadId.make("thread-claude-side-chat-after-compact"),
+      });
+      assert.include([answerUuid, boundaryUuid], forkCalls[0]?.options.upToMessageId);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each([
     {
       name: "fails a /compact the usage limit stopped",
@@ -12030,6 +12167,72 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ),
         ),
       ),
+  );
+
+  it.effect("suppresses a suggestion that repeats the text sent with a screenshot", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({ promptSuggestions: true });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const screenshot = ChatImageAttachment.make({
+        type: "image",
+        id: ChatAttachmentId.make("suggested-prompt-screenshot"),
+        name: "screenshot.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+      });
+      yield* fs.writeFile(
+        path.join(harness.attachmentsDir, attachmentRelativePath(screenshot)!),
+        Uint8Array.from([1, 2, 3, 4]),
+      );
+      const input = makeClaudeTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-screenshot-suggestion"),
+        text: "Explain this",
+        attachments: [screenshot],
+      });
+      yield* harness.runtime.startTurn(input);
+      yield* harness.offerAndWait(
+        makeResultFrame({ uuid: "00000000-0000-4000-8000-000000000692", result: "Done." }),
+      );
+      yield* Queue.take(harness.terminalReceipts);
+      const followUp = "How do I fix the installer warning?";
+      for (const [uuid, suggestion] of [
+        ["00000000-0000-4000-8000-000000000693", " explain this "],
+        ["00000000-0000-4000-8000-000000000694", followUp],
+      ] as const) {
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "prompt_suggestion",
+            suggestion,
+            uuid,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      }
+      yield* harness.until(() =>
+        harness.events.some(
+          (event) => event.type === "prompt_suggestion.updated" && event.text === followUp,
+        ),
+      );
+      assert.deepEqual(
+        harness.events.flatMap((event) =>
+          event.type === "prompt_suggestion.updated" ? [event.text] : [],
+        ),
+        [followUp],
+      );
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("merges cumulative stream usage into the message_start counts", () =>
@@ -14467,98 +14670,179 @@ describe("ClaudeAdapterV2 background wake turns", () => {
       );
     });
 
-  it.effect.each(["closed", "interrupt-hangs", "unconfirmed", "close-hangs", "synthetic"] as const)(
-    "fails a turn whose API retries outlast the retry budget: %s",
-    (response) =>
-      Effect.gen(function* () {
-        const interruptSent = yield* Deferred.make<void>();
-        const closeRequested = yield* Deferred.make<void>();
-        const releaseClose = yield* Deferred.make<void>();
-        const harness = yield* makeWakeHarnessWithOptions({
-          interrupt: Deferred.succeed(interruptSent, undefined).pipe(
-            Effect.andThen(response === "interrupt-hangs" ? Effect.never : Effect.void),
-          ),
-          close: (sdkMessages) =>
-            Deferred.succeed(closeRequested, undefined).pipe(
-              Effect.andThen(
-                response === "close-hangs"
-                  ? Deferred.await(releaseClose).pipe(Effect.andThen(Queue.shutdown(sdkMessages)))
-                  : response === "unconfirmed"
-                    ? Effect.void
-                    : Queue.shutdown(sdkMessages),
-              ),
+  it.effect.each([
+    "closed",
+    "interrupt-hangs",
+    "unconfirmed",
+    "close-hangs",
+    "synthetic",
+    "late-retry",
+  ] as const)("fails a turn whose API retries outlast the retry budget: %s", (response) =>
+    Effect.gen(function* () {
+      const interruptSent = yield* Deferred.make<void>();
+      const closeRequested = yield* Deferred.make<void>();
+      const releaseClose = yield* Deferred.make<void>();
+      const harness = yield* makeWakeHarnessWithOptions({
+        interrupt: Deferred.succeed(interruptSent, undefined).pipe(
+          Effect.andThen(response === "interrupt-hangs" ? Effect.never : Effect.void),
+        ),
+        close: (sdkMessages) =>
+          Deferred.succeed(closeRequested, undefined).pipe(
+            Effect.andThen(
+              response === "close-hangs"
+                ? Deferred.await(releaseClose).pipe(Effect.andThen(Queue.shutdown(sdkMessages)))
+                : response === "unconfirmed" || response === "late-retry"
+                  ? Effect.void
+                  : Queue.shutdown(sdkMessages),
             ),
-        });
-        yield* Effect.addFinalizer(() => Deferred.succeed(releaseClose, undefined));
-        yield* harness.runtime.startTurn(
-          makeClaudeTestTurnInput({
-            threadId: harness.threadId,
-            providerThread: harness.providerThread,
-            now: yield* DateTime.now,
-            attemptId: RunAttemptId.make("attempt-claude-retry-budget"),
-            text: "Summarize the repo.",
-            attachments: [],
+          ),
+      });
+      yield* Effect.addFinalizer(() => Deferred.succeed(releaseClose, undefined));
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-retry-budget"),
+          text: "Summarize the repo.",
+          attachments: [],
+        }),
+      );
+      yield* offerApiRetry(harness, "00000000-0000-4000-8000-000000000211");
+      if (response === "synthetic") {
+        // The CLI reports the API error as a <synthetic> assistant frame; that is not recovery.
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "assistant",
+            message: {
+              model: "<synthetic>",
+              id: "retry-notice",
+              type: "message",
+              role: "assistant",
+              content: [{ type: "text", text: "API Error: 503" }],
+              stop_reason: "end_turn",
+              stop_sequence: null,
+              usage: {
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_creation_input_tokens: 0,
+                cache_read_input_tokens: 0,
+              },
+            },
+            parent_tool_use_id: null,
+            uuid: "retry-notice",
+            session_id: WAKE_NATIVE_SESSION,
           }),
         );
-        yield* offerApiRetry(harness, "00000000-0000-4000-8000-000000000211");
-        if (response === "synthetic") {
-          // The CLI reports the API error as a <synthetic> assistant frame; that is not recovery.
-          yield* Queue.offer(
-            harness.sdkMessages,
-            claudeSdkFrame({
-              type: "assistant",
-              message: {
-                model: "<synthetic>",
-                id: "retry-notice",
-                type: "message",
-                role: "assistant",
-                content: [{ type: "text", text: "API Error: 503" }],
-                stop_reason: "end_turn",
-                stop_sequence: null,
-                usage: {
-                  input_tokens: 0,
-                  output_tokens: 0,
-                  cache_creation_input_tokens: 0,
-                  cache_read_input_tokens: 0,
-                },
-              },
-              parent_tool_use_id: null,
-              uuid: "retry-notice",
-              session_id: WAKE_NATIVE_SESSION,
-            }),
-          );
-          yield* harness.until(() =>
-            harness.events.some(
-              (event) =>
-                event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
-            ),
-          );
-        }
-        yield* TestClock.adjust("9 minutes");
-        assert.lengthOf(harness.terminalEvents(), 0);
-        yield* TestClock.adjust("1 minute");
-        yield* Deferred.await(interruptSent);
-        if (response !== "closed" && response !== "synthetic") {
-          yield* TestClock.adjust("20 seconds");
-        }
-        const terminal = yield* Queue.take(harness.terminalReceipts);
-        assert.equal(terminal.status, "failed");
-        if (terminal.status !== "failed") return;
-        assert.equal(terminal.failure.code, "api_error_503");
-        assert.equal(terminal.retry?.attempt, 1);
-        assert.lengthOf(harness.terminalEvents(), 1);
-        assert.isTrue(yield* Deferred.isDone(closeRequested), "the query must be closed");
-      }).pipe(
-        Effect.scoped,
-        Effect.provide(
-          Layer.mergeAll(
-            IdAllocator.layer,
-            McpProviderSessions.layer,
-            NodeServices.layer,
-            NodeCrypto.layer,
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" && event.turnItem.type === "assistant_message",
           ),
+        );
+      }
+      yield* TestClock.adjust("9 minutes");
+      assert.lengthOf(harness.terminalEvents(), 0);
+      yield* TestClock.adjust("1 minute");
+      yield* Deferred.await(interruptSent);
+      if (response === "late-retry") {
+        // An attempt that lands while the CLI has not confirmed the stop.
+        yield* harness.offerAndWait(
+          claudeSdkFrame({
+            type: "system",
+            subtype: "api_retry",
+            attempt: 2,
+            max_retries: 10,
+            retry_delay_ms: 600,
+            error_status: 503,
+            error: "server_error",
+            uuid: "00000000-0000-4000-8000-000000000213",
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+      }
+      if (response !== "closed" && response !== "synthetic") {
+        yield* TestClock.adjust("20 seconds");
+      }
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.code, "api_error_503");
+      assert.equal(terminal.retry?.attempt, response === "late-retry" ? 2 : 1);
+      assert.lengthOf(harness.terminalEvents(), 1);
+      assert.isTrue(yield* Deferred.isDone(closeRequested), "the query must be closed");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
         ),
       ),
+    ),
+  );
+
+  it.effect("keeps a turn whose API retries keep arriving past the retry budget", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeWakeHarnessWithOptions({
+        close: (sdkMessages) => Queue.shutdown(sdkMessages),
+      });
+      yield* harness.runtime.startTurn(
+        makeClaudeTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-claude-retry-budget-active"),
+          text: "Summarize the repo.",
+          attachments: [],
+        }),
+      );
+      // Offline, each attempt fails fast, so the CLI reports one retry after another.
+      for (let attempt = 1; attempt <= 20; attempt++) {
+        yield* Queue.offer(
+          harness.sdkMessages,
+          claudeSdkFrame({
+            type: "system",
+            subtype: "api_retry",
+            attempt,
+            max_retries: 400,
+            retry_delay_ms: 60_000,
+            error_status: null,
+            error: "unknown",
+            uuid: `00000000-0000-4000-8000-${String(900 + attempt).padStart(12, "0")}`,
+            session_id: WAKE_NATIVE_SESSION,
+          }),
+        );
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "error" &&
+              event.turnItem.retry?.attempt === attempt,
+          ),
+        );
+        yield* TestClock.adjust("1 minute");
+        assert.lengthOf(harness.terminalEvents(), 0, "an actively retrying turn hit the budget");
+      }
+      // Silence after the last attempt still fails the turn.
+      yield* TestClock.adjust("9 minutes");
+      const terminal = yield* Queue.take(harness.terminalReceipts);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.retry?.attempt, 20);
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
   );
 
   it.effect("keeps a user Stop interrupted when the retry budget passes before it settles", () =>
@@ -14854,6 +15138,8 @@ describe("ClaudeAdapterV2 background wake turns", () => {
           ["fractional_timer", "sleep .5m; date", true],
           ["single_quoted_fractional_timer", "sleep '.5m'; date", true],
           ["quoted_note_timer", 'sleep 60 && echo "Timer finished; check build"', true],
+          ["multi_duration_timer", "sleep 1m 30s && printf done", true],
+          ["multi_duration_server", "sleep 1m 30s && npm run dev", false],
           ["endless_sleep", "sleep infinity", false],
           ["delayed_server", "sleep 5 && npm run dev", false],
           ["substituted_server", 'sleep 60; echo "$(npm run dev)"', false],

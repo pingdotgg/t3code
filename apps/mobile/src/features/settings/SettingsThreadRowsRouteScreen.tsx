@@ -61,7 +61,7 @@ function useSampleContent() {
   const metrics = useThreadRowMetrics();
   // The working timer counts from the real clock, so it runs while the preview is open.
   const [workingSince] = useState(() => new Date(Date.now() - 4 * 60_000).toISOString());
-  const title = gt("Add dynamic workflows to mobile", { $context: "sample thread title" });
+  const title = gt({ context: "sample thread title" })`Add dynamic workflows to mobile`;
   const full: ThreadRowItemContent = {
     environmentId: SAMPLE_ENVIRONMENT_ID,
     title,
@@ -86,7 +86,7 @@ function useSampleContent() {
       null,
       m,
     ),
-    environmentLabel: gt("Studio Mac", { $context: "sample machine name" }),
+    environmentLabel: gt({ context: "sample machine name" })`Studio Mac`,
     environmentMachine: "laptop",
     agents: {
       instance: {
@@ -110,7 +110,7 @@ function useSampleContent() {
   };
   const sparse: ThreadRowItemContent = {
     ...full,
-    title: gt("Quick question about the sidebar", { $context: "sample thread title" }),
+    title: gt({ context: "sample thread title" })`Quick question about the sidebar`,
     branch: null,
     issues: undefined,
     pr: null,
@@ -121,7 +121,7 @@ function useSampleContent() {
   };
   const done: ThreadRowItemContent = {
     ...full,
-    title: gt("Fix the flaky deploy check", { $context: "sample thread title" }),
+    title: gt({ context: "sample thread title" })`Fix the flaky deploy check`,
     issues: undefined,
     pr: null,
     subagents: 0,
@@ -257,7 +257,7 @@ export function SettingsThreadRowsRouteScreen() {
     );
 
   return (
-    <SettingsScreen title={gt("Thread rows")}>
+    <SettingsScreen title={gt`Thread rows`}>
       <ScreenScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-6 px-5 pt-4"
@@ -265,10 +265,10 @@ export function SettingsThreadRowsRouteScreen() {
         scrollEnabled={!dragging}
       >
         <SettingsSection
-          title={gt("Preview", { $context: "sample of how thread rows look" })}
+          title={gt({ context: "sample of how thread rows look" })`Preview`}
           trailing={
             <Text textRole="footnote" className="px-2 text-foreground-tertiary">
-              {gt("Sample threads")}
+              {gt`Sample threads`}
             </Text>
           }
         >
@@ -299,11 +299,11 @@ export function SettingsThreadRowsRouteScreen() {
           </View>
         </SettingsSection>
         <SettingsSection
-          title={gt("Layout", { $context: "arrangement of items in a thread row" })}
+          title={gt({ context: "arrangement of items in a thread row" })`Layout`}
           trailing={
             <Pressable
               accessibilityRole="button"
-              accessibilityLabel={gt("Add spacer")}
+              accessibilityLabel={gt`Add spacer`}
               disabled={!ready}
               onPress={() =>
                 edit(
@@ -316,13 +316,11 @@ export function SettingsThreadRowsRouteScreen() {
             >
               <SymbolView name="plus" size={14} tintColorClassName="accent-primary-text" />
               <Text className="font-t3-medium text-primary-text">
-                {gt("Spacer", { $context: "flexible empty space in a layout" })}
+                {gt({ context: "flexible empty space in a layout" })`Spacer`}
               </Text>
             </Pressable>
           }
-          footer={gt(
-            "Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows.",
-          )}
+          footer={gt`Touch and hold an item to drag it to another line, or to Hidden to hide it. Tap the title, Branch or Environment to change how it shows.`}
         >
           <ThreadRowLayoutLanes
             layout={layout}
@@ -335,18 +333,18 @@ export function SettingsThreadRowsRouteScreen() {
         </SettingsSection>
         <View className="gap-2">
           <Text textRole="footnote" className="px-2 font-t3-medium text-foreground-muted">
-            {gt("Row height")}
+            {gt`Row height`}
           </Text>
           <View className="flex-row gap-2.5">
             <PictureChoice
-              label={gt("Fit each thread")}
+              label={gt`Fit each thread`}
               picture={<HeightSketch sameHeight={false} />}
               selected={!sameHeight}
               disabled={!ready}
               onPress={() => setSameHeight(false)}
             />
             <PictureChoice
-              label={gt("Same height", { $context: "every thread row has the same height" })}
+              label={gt({ context: "every thread row has the same height" })`Same height`}
               picture={<HeightSketch sameHeight />}
               selected={sameHeight}
               disabled={!ready}
@@ -356,7 +354,7 @@ export function SettingsThreadRowsRouteScreen() {
         </View>
         <View className="rounded-full bg-grouped-card">
           <Button
-            label={gt("Reset to default")}
+            label={gt`Reset to default`}
             tone="text"
             fullWidth
             disabled={!ready || isDefaultSidebarRowLayout(layout, MOBILE_DEFAULT_STORED_LAYOUT)}
@@ -413,13 +411,13 @@ function ItemFormSheet(props: {
   const formLabel = (form: SidebarRowItemForm) => {
     switch (form) {
       case "compact":
-        return gt("Icon only");
+        return gt`Icon only`;
       case "wide":
-        return gt("Icon and name");
+        return gt`Icon and name`;
       case "truncate":
-        return gt("One line", { $context: "thread title stays on one line" });
+        return gt({ context: "thread title stays on one line" })`One line`;
       case "wrap":
-        return gt("Wrap to two lines", { $context: "thread title may wrap" });
+        return gt({ context: "thread title may wrap" })`Wrap to two lines`;
     }
   };
   const name = m(
@@ -427,7 +425,7 @@ function ItemFormSheet(props: {
       SIDEBAR_ROW_ITEMS[0].label,
   );
   return (
-    <Sheet title={gt("Show {item} as", { item: name })} onClose={props.onClose}>
+    <Sheet title={gt`Show ${{ item: name }} as`} onClose={props.onClose}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         contentContainerClassName="gap-4 px-5 pt-2 pb-8"
@@ -464,7 +462,7 @@ function ItemFormSheet(props: {
         {props.onHide ? (
           <View className="rounded-full bg-grouped-card">
             <Button
-              label={gt("Hide {item}", { item: name })}
+              label={gt`Hide ${{ item: name }}`}
               tone="text"
               fullWidth
               disabled={props.disabled}
