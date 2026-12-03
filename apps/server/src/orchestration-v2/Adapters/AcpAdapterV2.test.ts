@@ -9909,6 +9909,145 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect.each([false, true])(
+    "Stop closes idle ACP background work before allowing a provider switch, close refused: %s",
+    (refuseClose) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-idle-stop");
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const extensions: { current?: AcpAdapterV2ExtensionContext } = {};
+        let closeCalls = 0;
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          continuationRequests: { offer: () => Effect.void },
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            enablePostSettleContinuation: true,
+            subagentsReportAfterPrompt: true,
+            registerExtensions: (context) =>
+              Effect.sync(() => {
+                extensions.current = context;
+              }),
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (native) => ({
+                ...native,
+                start: () =>
+                  native.start().pipe(
+                    Effect.map((started) => ({
+                      ...started,
+                      initializeResult: {
+                        ...started.initializeResult,
+                        agentCapabilities: {
+                          ...started.initializeResult.agentCapabilities,
+                          sessionCapabilities: { close: {} },
+                        },
+                      },
+                    })),
+                  ),
+                closeSession: () =>
+                  Effect.suspend(() => {
+                    closeCalls += 1;
+                    return refuseClose
+                      ? Effect.fail(
+                          new EffectAcpErrors.AcpRequestError({
+                            code: -32603,
+                            errorMessage: "Session close refused",
+                            method: "session/close",
+                          }),
+                        )
+                      : native.closeSession();
+                  }),
+                prompt: () =>
+                  extensions
+                    .current!.emitSubagent({
+                      sessionId: "mock-session-1",
+                      update: {
+                        nativeTaskId: "worker-1",
+                        prompt: "background worker",
+                        title: "background worker",
+                        model: null,
+                        status: "running",
+                        childSessionId: "worker-session-1",
+                        result: null,
+                      },
+                    })
+                    .pipe(Effect.as({ stopReason: "end_turn" as const })),
+              }),
+            }),
+          },
+        });
+        const threadId = ThreadId.make("thread-acp-idle-stop");
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-idle-stop"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        const terminal = yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        );
+        assert.isTrue(Option.isSome(terminal));
+        if (Option.isNone(terminal)) return;
+        assert.equal(terminal.value.status, "completed");
+        assert.isTrue(yield* runtime.hasPendingBackgroundWork!);
+
+        const stopped = yield* runtime
+          .interruptTurn({
+            providerThread,
+            providerTurnId: terminal.value.providerTurnId,
+            requestRuntimeRestart: true,
+          })
+          .pipe(Effect.exit);
+        assert.equal(
+          closeCalls,
+          1,
+          "Stop must reach the idle provider before clearing its workers",
+        );
+        assert.equal(Exit.isSuccess(stopped), !refuseClose);
+        assert.equal(yield* runtime.hasPendingBackgroundWork!, refuseClose);
+        if (!refuseClose) {
+          yield* runtime.interruptTurn({
+            providerThread,
+            providerTurnId: terminal.value.providerTurnId,
+            requestRuntimeRestart: true,
+          });
+          assert.equal(closeCalls, 1, "repeating Stop must not close a stopped session again");
+          yield* runtime.ensureThread({
+            threadId,
+            modelSelection,
+            runtimePolicy,
+            existingProviderThread: providerThread,
+            forceNewNativeThread: true,
+          });
+        }
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("projects completed-root carryover eagerly and drain cannot resurrect it", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;

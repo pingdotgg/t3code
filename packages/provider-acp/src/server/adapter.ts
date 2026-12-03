@@ -10902,8 +10902,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   const transitionFiber = yield* Effect.gen(function* () {
                     const transition = yield* Effect.gen(function* () {
                       const interruptContext = yield* Ref.get(activeTurn);
+                      const closeIdleSession =
+                        (interruptContext === null || interruptContext.finalized) &&
+                        !(yield* Ref.get(runtimeRestartRequired)) &&
+                        (yield* Ref.get(activeSessionSetup))?.initializeResult.agentCapabilities
+                          ?.sessionCapabilities?.close != null;
                       if (
-                        followsAgentWorkState &&
+                        (followsAgentWorkState || closeIdleSession) &&
                         turnInput.requestRuntimeRestart === true &&
                         (interruptContext === null ||
                           interruptContext.providerTurnId === turnInput.providerTurnId)
