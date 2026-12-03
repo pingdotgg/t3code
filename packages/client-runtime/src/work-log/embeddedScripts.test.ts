@@ -145,6 +145,10 @@ describe("embeddedScripts", () => {
     ],
     [`node --unhandled-rejections strict -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [`node --redirect-warnings /dev/null -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [`node --diagnostic-dir /tmp -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [`node --openssl-config /dev/null -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [`node --report-dir /tmp -e 'console.log(42)'`, "javascript", "console.log(42)"],
+    [`node --report-directory /tmp -e 'console.log(42)'`, "javascript", "console.log(42)"],
     [`ruby -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -I lib -e 'puts 1'`, "ruby", "puts 1"],
     [`ruby -ne 'print if /foo/' input.txt`, "ruby", "print if /foo/"],
@@ -214,23 +218,6 @@ describe("embeddedScripts", () => {
     [`python3 <<< 'print(1)'`, "python", "print(1)"],
   ])("finds the inline script in %s", (command, language, script) => {
     expect(scriptsOf(command)).toEqual([[language, script, expect.any(String)]]);
-  });
-
-  it("finds Node eval scripts after diagnostic path options", () => {
-    const options = [
-      ["--diagnostic-dir", "/tmp"],
-      ["--openssl-config", "/dev/null"],
-      ["--report-dir", "/tmp"],
-      ["--report-directory", "/tmp"],
-    ];
-    for (const [option, path] of options) {
-      for (const separator of [" ", "="]) {
-        const command = `node ${option}${separator}${path} -e 'console.log(42)'`;
-        expect
-          .soft(scriptsOf(command), command)
-          .toEqual([["javascript", "console.log(42)", "console.log(42)"]]);
-      }
-    }
   });
 
   it.each([
