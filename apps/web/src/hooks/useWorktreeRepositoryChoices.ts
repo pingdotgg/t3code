@@ -4,6 +4,8 @@ import {
 } from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 
+import { useState } from "react";
+
 import { filesystemEnvironment } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -43,20 +45,27 @@ export function useWorktreeRepositoryChoices(
         })
       : null,
   );
+  // A new base lists the folders again; the last listing stands in until it arrives.
+  const [listed, setListed] = useState(() => ({ projectId: project?.id, data: folders.data }));
+  if (folders.data !== null && folders.data !== listed.data) {
+    setListed({ projectId: project?.id, data: folders.data });
+  }
+  const data =
+    folders.data ?? (folders.isPending && listed.projectId === project?.id ? listed.data : null);
   if (project === null || !tracksFolders) return NO_TRACKED_FOLDERS;
-  if (folders.data === null) {
+  if (data === null) {
     // Unknown, whether loading or unreadable: the server decides, so a worktree send it cannot
     // serve fails there and never runs in the original checkouts.
     return { choices: null, tracksGitRepositories: true, refresh: folders.refresh };
   }
   const choices = worktreeRepositoryChoices({
-    folders: folders.data.folders,
+    folders: data.folders,
     projectRoot: project.workspaceRoot,
   });
   return {
     choices,
     // A repository with no commit yet is no choice, but the worktree is still the server's to plan.
-    tracksGitRepositories: folders.data.folders.some((folder) => folder.state === "git"),
+    tracksGitRepositories: data.folders.some((folder) => folder.state === "git"),
     refresh: folders.refresh,
   };
 }
