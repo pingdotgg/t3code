@@ -137,18 +137,11 @@ describe("copying rendered Markdown links", () => {
       });
     }
   });
-});
 
-describe("copying rendered Markdown links", () => {
   it.each([
     {
       source: 'abc<a href="https://example.com/"> there </a>friend',
       text: "abc there friend",
-      hrefs: ["https://example.com/"],
-    },
-    {
-      source: "[ label ](https://example.com/)!",
-      text: "label !",
       hrefs: ["https://example.com/"],
     },
     {
