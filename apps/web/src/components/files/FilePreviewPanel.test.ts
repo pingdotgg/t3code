@@ -240,6 +240,26 @@ describe("document preview contents", () => {
       "FirstSame",
       "Second",
     ]);
+    const pages = (source: string) => {
+      const inherited = openRtf(bytes(source));
+      if (inherited.type !== "document") throw new Error("Expected document");
+      return inherited.pages.map((page) => page.html.replaceAll(/<[^>]*>/g, ""));
+    };
+    // The property lasts until \pard, so later paragraphs also start new pages.
+    expect(
+      pages(String.raw`{\rtf1\pard\pagebb One\par Two\par{\b Three}\par\pard Close\par}`),
+    ).toEqual(["One", "Two", "ThreeClose"]);
+    // An inherited break comes before the paragraph's soft breaks, footnote marks and empty lines.
+    expect(pages(String.raw`{\rtf1\pard\pagebb A\par\line B\par\par\pard C\par}`)).toEqual([
+      "A",
+      "B",
+      "C",
+    ]);
+    expect(pages(String.raw`{\rtf1\pard\pagebb A\par\chftn{\footnote\pard N}B\par}`)).toEqual([
+      "A",
+      "1BN",
+    ]);
+    expect(pages(String.raw`{\rtf1\pard\pagebb A\par\pagebb0 B\par}`)).toEqual(["AB"]);
     const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
     if (footnote.type !== "document") throw new Error("Expected document");
     expect(footnote.pages.map((page) => page.html)).toEqual([
@@ -267,6 +287,32 @@ describe("document preview contents", () => {
     expect(html(word)).toBe(
       "<p data-rtf-whitespace>The shipment left.<sup>1</sup> Finance booked revenue.<br></p><hr><p data-rtf-whitespace><sup>1</sup> Inspect the seals.</p>",
     );
+    const withParPageBreak = openRtf(
+      bytes(String.raw`{\rtf1\ansi Body{\footnote First\par\page Second}}`),
+    );
+    if (withParPageBreak.type !== "document") throw new Error("Expected document");
+    expect(withParPageBreak.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>Body</p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
+  });
+
+  it("keeps the body table state out of RTF footnotes", () => {
+    const source = String.raw`{\rtf1\ansi\trowd\cellx2000\intbl Body{\footnote First\par\page Second}\line Continued\cell\row}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>Body Continued\t<br></p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
+  });
+
+  it("keeps an RTF footnote on the last page without body text", () => {
+    const source = String.raw`{\rtf1\ansi Body\page{\footnote First\page Second}}`;
+    const result = openRtf(bytes(source));
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages.map((page) => page.html)).toEqual([
+      "<p data-rtf-whitespace>Body</p>",
+      "<p data-rtf-whitespace></p><hr><p data-rtf-whitespace>First<br>Second</p>",
+    ]);
   });
 
   it("shows LibreOffice superscript and subscript runs raised or lowered with \\up and \\dn", () => {
@@ -440,6 +486,9 @@ O, then {\up0 level} again.}
     const fallbacks = openRtf(bytes("{\\rtf1\\b\\uc1\\u-10179\\_\\uc0\\u-8576 }"));
     if (fallbacks.type !== "document") throw new Error("Expected document");
     expect(fallbacks.pages[0]!.html).toBe("<p data-rtf-whitespace><strong>🚀</strong></p>");
+    const longFallback = openRtf(bytes(String.raw`{\rtf1\ansi\uc11\u945abcdefghijkZ}`));
+    if (longFallback.type !== "document") throw new Error("Expected document");
+    expect(longFallback.pages[0]!.html).toBe("<p data-rtf-whitespace>αZ</p>");
     const escapedBreak = openRtf(bytes("{\\rtf1\\b A\\u66\\\nC\\par D}"));
     if (escapedBreak.type !== "document") throw new Error("Expected document");
     expect(escapedBreak.pages[0]!.html).toBe(
@@ -695,6 +744,19 @@ Third}`;
                 { output_type: "stream", name: "stdout", text: "Keep this" },
                 { output_type: "display_data", data: { "text/plain": "Saved result" } },
                 { output_type: "stream", name: "stdout", text: "\rNext" },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": "\u001b]0;Analysis\u0007Finished\u001b]2;x\u001b\\" },
+                },
+                { output_type: "stream", name: "stdout", text: "\u001b]0;Run\u0007Streamed" },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": "\u009d0;C1\u009cEight-bit" },
+                },
+                {
+                  output_type: "display_data",
+                  data: { "text/plain": "\u001b]0;Analysis\u009cKept\u0007Done" },
+                },
               ],
             },
           ],
@@ -725,6 +787,10 @@ Third}`;
             { kind: "text", text: "Keep this" },
             { kind: "text", text: "Saved result" },
             { kind: "text", text: "Next" },
+            { kind: "text", text: "Finished" },
+            { kind: "text", text: "Streamed" },
+            { kind: "text", text: "Eight-bit" },
+            { kind: "text", text: "Kept\u0007Done" },
           ],
         },
       ],
@@ -739,6 +805,10 @@ Third}`;
       [{ language_info: { name: "" }, kernelspec }, "python"],
       [{ language_info: { name: "python" }, kernelspec: { language: "r" } }, "python"],
       [{ kernelspec: { name: "Python3" } }, "python"],
+      [{ kernelspec: { name: "julia-1.11", display_name: "Julia 1.11" } }, "julia"],
+      [{ kernelspec: { name: "Julia" } }, "julia"],
+      [{ language_info: { name: "python" }, kernelspec: { name: "julia-1.11" } }, "python"],
+      [{ kernelspec: { name: "juliaish-1.0" } }, "text"],
       [{ kernelspec: { name: { toString: null } } }, "text"],
       [{ language_info: { name: { toString: null } }, kernelspec: { language: "r" } }, "r"],
     ] as const) {
@@ -779,7 +849,7 @@ Third}`;
                   traceback: [
                     "\u001b[31mTraceback (most recent call last):\n\u001b[0m",
                     "\u001b[38:2::255:0:0mCell In[3], line 1\n----> 1 fail()\n\u001b[0m\u001b[39m",
-                    "\u001b[31mValueError: preview proof\u001b[0m",
+                    "\u001b[31mValueError: preview proof\n\u001b]0;title\u0007",
                     "final entry",
                   ],
                 },
@@ -791,7 +861,7 @@ Third}`;
                 },
                 {
                   output_type: "error",
-                  evalue: "\u001b[31mbad input\u001b[0m",
+                  evalue: "\u001b]0;title\u0007\u001b[31mbad input\u001b[0m",
                   traceback: [],
                 },
                 {

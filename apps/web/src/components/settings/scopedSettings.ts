@@ -334,14 +334,17 @@ export function planScopedSettingsPatch(
               const effective = resolveProjectSettings(settings, projectId).settings;
               const next: Record<string, unknown> = { ...current };
               for (const [key, value] of Object.entries<unknown>(serverPatch)) {
-                if (key === "worktreeCleanup" && serverPatch.worktreeCleanup?.mode === "custom") {
-                  next[key] = {
-                    mode: "custom",
-                    rules: {
-                      ...resolveWorktreeCleanup(settings, projectId),
-                      ...serverPatch.worktreeCleanup.rules,
-                    },
-                  };
+                if (key === "worktreeCleanup" && serverPatch.worktreeCleanup != null) {
+                  next[key] =
+                    serverPatch.worktreeCleanup.mode === "custom"
+                      ? {
+                          mode: "custom",
+                          rules: {
+                            ...resolveWorktreeCleanup(settings, projectId),
+                            ...serverPatch.worktreeCleanup.rules,
+                          },
+                        }
+                      : { mode: "off" };
                   continue;
                 }
                 // Inherit sends null; remove overrides whose keys cannot store null.

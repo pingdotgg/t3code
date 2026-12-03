@@ -53,9 +53,11 @@ export const prepareHome = Effect.fn("startApp.prepareHome")(function* (home: st
     directory: path.join(home, "bin"),
     name: "cursor",
     source: [
-      'import { writeFileSync } from "node:fs";',
+      'import { renameSync, writeFileSync } from "node:fs";',
       "const lines = process.argv.slice(2).map((arg) => `${arg}\\n`);",
-      'writeFileSync(new URL("../editor-args.txt", import.meta.url), lines.join(""));',
+      'const temp = new URL("../editor-args.txt.tmp", import.meta.url);',
+      'writeFileSync(temp, lines.join(""));',
+      'renameSync(temp, new URL("../editor-args.txt", import.meta.url));',
     ].join("\n"),
   });
   const noModel = writeFakeCli({
