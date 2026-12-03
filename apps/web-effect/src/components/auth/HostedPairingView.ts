@@ -1,4 +1,4 @@
-import { Command, Component, UiSchema } from "effect/ui";
+import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import {
   readHostedPairingRequest,
@@ -11,6 +11,7 @@ import { msg } from "gt-i18n";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { AppRoute } from "../../routes.ts";
 import * as Environments from "../../services/Environments.ts";
 import { Alert, Button } from "../../ui/index.ts";
 import { StandalonePage, StandalonePageHeader } from "./standalonePage.ts";
@@ -148,7 +149,11 @@ export const HostedPairingView = Html.component({
       },
       PressedCancel: ($) => $.run(GoHome.make({})),
       PressedOpenApp: ($) => $.run(GoHome.make({})),
-      SucceededPairing: ($) => $.evolve({ status: "paired" }),
+      // apps/web leaves for the app once the backend is saved; its home opens a draft there.
+      SucceededPairing: ($) =>
+        $.evolve({ status: "paired" }).run(
+          Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop),
+        ),
       FailedPairing: ($, { message }) =>
         $.evolve({ status: "error", error: message, canRetry: true }),
     },
