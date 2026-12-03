@@ -29,7 +29,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { randomUuidV4 } from "./randomUuid.ts";
+import { randomUuidV4, randomUuidV7 } from "./randomUuid.ts";
 
 export const IdAllocatorV2Kind = Schema.Literals([
   "command",
@@ -264,9 +264,10 @@ const randomId =
     readonly prefix: string;
     readonly parts: ReadonlyArray<string | number>;
     readonly make: (value: string) => Id;
+    readonly uuid?: typeof randomUuidV4;
   }) =>
   (allocationInput: Input): Effect.Effect<Id, IdAllocatorV2Error> =>
-    randomUuidV4.pipe(
+    (input.uuid ?? randomUuidV4).pipe(
       Effect.map((uuid) => input.make(joinId(input.prefix, ...input.parts, uuid))),
       Effect.mapError(
         (cause) =>
@@ -341,6 +342,8 @@ export const layer: Layer.Layer<IdAllocatorV2> = Layer.succeed(
         randomId<EventId, typeof input>({
           kind: "event",
           prefix: "event",
+          // Every streamed event inserts into the unique event_id index; time-ordered ids append there.
+          uuid: randomUuidV7,
           parts: [
             ...(input.threadId === undefined ? [] : ["thread", input.threadId]),
             ...(input.commandId === undefined ? [] : ["command", input.commandId]),

@@ -143,11 +143,15 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
       const keptHeadReferences = yield* sql<{ readonly prompt_sequence: number }>`
         SELECT json_extract(event.payload_json, '$.promptSequence') AS prompt_sequence
         FROM (
-          SELECT MAX(sequence) AS sequence FROM orchestration_events
+          SELECT aggregate_kind, stream_id, MAX(stream_version) AS stream_version
+          FROM orchestration_events
           GROUP BY aggregate_kind, stream_id
         ) AS heads
-        JOIN orchestration_events AS event ON event.sequence = heads.sequence
-        WHERE heads.sequence <= ${throughSequence}
+        JOIN orchestration_events AS event
+          ON event.aggregate_kind = heads.aggregate_kind
+          AND event.stream_id = heads.stream_id
+          AND event.stream_version = heads.stream_version
+        WHERE event.sequence <= ${throughSequence}
           AND event.event_type IN ('subagent.updated', 'turn-item.updated')
           AND json_type(event.payload_json, '$.promptSequence') = 'integer'
       `.pipe(NodeSqliteClient.readOnly);
@@ -168,10 +172,12 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               WHEN event.event_type = 'run.updated'
                 AND json_extract(event.payload_json, '$.status') = 'running' THEN 0
               -- The newest row keeps each stream's high water, stream_version, and snapshot sequence.
-              WHEN event.sequence = (
-                SELECT MAX(newer.sequence) FROM orchestration_events AS newer
+              -- Appends take MAX(stream_version) + 1, so a stream's newest version is its newest sequence.
+              WHEN NOT EXISTS (
+                SELECT 1 FROM orchestration_events AS newer
                 WHERE newer.aggregate_kind = event.aggregate_kind
                   AND newer.stream_id = event.stream_id
+                  AND newer.stream_version > event.stream_version
               ) THEN 0
               ELSE 1
             END AS prunable
