@@ -117,6 +117,17 @@ const refuseRedirectingManagedSettings = Effect.fnUntraced(function* (
       reason: "Windows registry policy is not inspected, so the probe never runs on Windows",
     });
   }
+  // WSL can inherit Windows policy. A custom kernel may not name Microsoft, and systemd drops the variables.
+  const { WSL_DISTRO_NAME, WSL_INTEROP } = yield* HostProcess.Environment;
+  if (
+    (yield* HostProcess.KernelRelease).toLowerCase().includes("microsoft") ||
+    WSL_DISTRO_NAME !== undefined ||
+    WSL_INTEROP !== undefined
+  ) {
+    return yield* new ClaudeRealProcessHarnessError({
+      reason: "inherited Windows policy is not inspected, so the probe never runs under WSL",
+    });
+  }
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   // No cause is attached: a parse error quotes the file, which can hold credentials.
@@ -138,14 +149,25 @@ const refuseRedirectingManagedSettings = Effect.fnUntraced(function* (
     }
   }
 
-  const dropInDirectory = path.join(directory, "managed-settings.d");
-  const dropIns = yield* fileSystem.readDirectory(dropInDirectory).pipe(
-    Effect.catchIf(
-      (error) => error.reason._tag === "NotFound",
-      () => Effect.succeed<Array<string>>([]),
-    ),
-    Effect.mapError(() => refuse(dropInDirectory, "cannot be read")),
+  const listIfPresent = (target: string) =>
+    fileSystem.readDirectory(target).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.succeed<Array<string>>([]),
+      ),
+      Effect.mapError(() => refuse(target, "cannot be read")),
+    );
+
+  // The CLI also loads managed-mcp.json, CLAUDE.md and .claude/ from here, which can run commands.
+  const unexpected = (yield* listIfPresent(directory)).find(
+    (name) => name !== "managed-settings.json" && name !== "managed-settings.d",
   );
+  if (unexpected !== undefined) {
+    return yield* refuse(path.join(directory, unexpected), "may redirect the probe");
+  }
+
+  const dropInDirectory = path.join(directory, "managed-settings.d");
+  const dropIns = yield* listIfPresent(dropInDirectory);
   const files = [
     path.join(directory, "managed-settings.json"),
     ...dropIns
