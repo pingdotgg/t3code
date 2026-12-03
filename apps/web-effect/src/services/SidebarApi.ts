@@ -14,6 +14,8 @@ import type { EnvironmentSupervisor } from "@t3tools/client-runtime/connection";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { ThreadCommandQueue, ThreadShellUpdates } from "@t3tools/client-runtime/state/threads";
 import { messageSearchTokens } from "@t3tools/shared/paletteSearch";
+import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
   encodeComposerContextClipboardHtml,
@@ -22,9 +24,11 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import { getOrphanedWorktreePathForThread } from "../lib/worktreeCleanup.ts";
 import { projectShellSnapshot, ThreadItem } from "../model.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 
@@ -82,6 +86,15 @@ export interface ContentMatch {
   readonly text: string;
 }
 
+/** A thread's worktree that no other thread uses, which deleting the thread may remove. */
+export interface OrphanedWorktree {
+  readonly path: string;
+  /** The checkout of the thread's project, which owns the worktree. */
+  readonly projectCwd: string;
+  /** The project's cleanup policy has the server remove it with the thread. */
+  readonly removedByServer: boolean;
+}
+
 export const ThreadMessageMatch = Schema.Struct({
   thread: ScopedThreadRef,
   snippet: Schema.String,
@@ -115,6 +128,8 @@ const SIDEBAR_FAILURES = {
   loadOlderSettled: "Could not load older threads",
   searchFiles: "File search failed",
   searchContents: "Content search failed",
+  removeWorktree: "Remove worktree failed",
+  refreshVcsStatus: "Refresh Git status failed",
 } as const;
 /* oxlint-enable t3code/no-untranslated-copy */
 
@@ -138,6 +153,8 @@ export class SidebarRequestError extends Schema.TaggedError<SidebarRequestError>
       "loadOlderSettled",
       "searchFiles",
       "searchContents",
+      "removeWorktree",
+      "refreshVcsStatus",
     ]),
     cause: Schema.Defect(),
   },
@@ -280,6 +297,13 @@ export class SidebarApi extends Context.Service<
       readonly cwd: string;
       readonly query: string;
     }) => Effect.Effect<ReadonlyArray<ContentMatch>, SidebarError>;
+    /** apps/web's delete check: null when another thread, or a failed read, keeps the worktree. */
+    readonly orphanedWorktree: (threadId: ThreadId) => Effect.Effect<OrphanedWorktree | null>;
+    readonly removeWorktree: (input: {
+      readonly cwd: string;
+      readonly path: string;
+    }) => Effect.Effect<void, SidebarError>;
+    readonly refreshVcsStatus: (cwd: string) => Effect.Effect<void, SidebarError>;
   }
 >()("@t3tools/web-effect/services/SidebarApi") {}
 
@@ -643,6 +667,71 @@ const make = Effect.gen(function* () {
         line: match.lineNumber,
         text: match.lineContent,
       }));
+    }),
+    orphanedWorktree: Effect.fn("SidebarApi.orphanedWorktree")(function* (threadId: ThreadId) {
+      const environmentId = yield* rpc.environmentId;
+      const snapshot = Option.flatten(yield* Stream.runHead(queue.snapshots(environmentId)));
+      if (Option.isNone(snapshot)) return null;
+      const { threads, projects } = snapshot.value;
+      const thread = threads.find((entry) => entry.id === threadId);
+      if (thread === undefined) return null;
+      // Deleting a thread also deletes its side chats, which share its worktree.
+      const removed = new Set(
+        threads
+          .filter(
+            (entry) => entry.lineage.sideChat === true && entry.lineage.parentThreadId === threadId,
+          )
+          .map((entry) => entry.id),
+      );
+      const path = getOrphanedWorktreePathForThread(
+        threads.filter((entry) => entry.id === threadId || !removed.has(entry.id)),
+        threadId,
+      );
+      const project = projects.find((entry) => entry.id === thread.projectId);
+      if (path === null || project === undefined) return null;
+      const config = Option.getOrNull(
+        yield* Stream.runHead(serverConfig.config).pipe(
+          Effect.timeoutOption("2 seconds"),
+          Effect.map(Option.flatten),
+        ),
+      );
+      if (isScratchProject(project, config?.scratchWorkspaceRoot)) return null;
+      // A shell that leaves idle subagents out cannot prove nobody else uses the worktree.
+      if (config?.shellThreadFamilies === true) {
+        const occupants = yield* rpc.client.pipe(
+          Effect.flatMap((client) =>
+            client[ORCHESTRATION_V2_WS_METHODS.getWorktreeThreadIds]({ worktreePath: path }),
+          ),
+          Effect.option,
+        );
+        if (
+          Option.isNone(occupants) ||
+          occupants.value.threadIds.some((id) => id !== threadId && !removed.has(id))
+        ) {
+          return null;
+        }
+      }
+      return {
+        path,
+        projectCwd: project.workspaceRoot,
+        removedByServer:
+          config !== null &&
+          resolveWorktreeCleanup(config.settings, thread.projectId).worktreeOnDelete,
+      };
+    }),
+    removeWorktree: Effect.fn("SidebarApi.removeWorktree")(function* ({ cwd, path }) {
+      const client = yield* rpc.client;
+      yield* client[WS_METHODS.vcsRemoveWorktree]({ cwd, path, force: true }).pipe(
+        Effect.mapError((cause) => new SidebarRequestError({ operation: "removeWorktree", cause })),
+      );
+    }),
+    refreshVcsStatus: Effect.fn("SidebarApi.refreshVcsStatus")(function* (cwd: string) {
+      const client = yield* rpc.client;
+      yield* client[WS_METHODS.vcsRefreshStatus]({ cwd }).pipe(
+        Effect.mapError(
+          (cause) => new SidebarRequestError({ operation: "refreshVcsStatus", cause }),
+        ),
+      );
     }),
   } satisfies SidebarApi["Service"];
 });

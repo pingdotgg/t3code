@@ -215,6 +215,10 @@ export interface PaletteItem {
   /** A part of `label` the row sets in semibold, such as the project in "New thread in X". */
   readonly strong?: string | undefined;
   readonly description?: string | undefined;
+  /** A thread row's description split around its branch, which shows its checkout's icon. */
+  readonly workspace?:
+    | { readonly lead: string; readonly branch: string; readonly worktree: boolean }
+    | undefined;
   /** Muted text after the title, such as "Current" on the theme in use. */
   readonly trailing?: string | undefined;
   readonly shortcut?: string | undefined;
@@ -892,9 +896,11 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
         ? input.m(msg({ context: "thread status" })`Settled`)
         : null;
   // apps/web's ThreadCommandSubtitle: project · machine · branch, then the PR and the age.
-  const meta = [project?.title, thread.environmentLabel, thread.branch].filter(
+  const lead = [project?.title, thread.environmentLabel].filter(
     (part): part is string => typeof part === "string" && part.trim().length > 0,
   );
+  const branch = thread.branch?.trim() || null;
+  const meta = branch === null ? lead : [...lead, branch];
   const trailing = [
     status,
     thread.pullRequest ? `#${thread.pullRequest.number}` : null,
@@ -904,6 +910,15 @@ function threadItem(input: PaletteContext, thread: SidebarThread, group: string)
     id: `${group}:${threadKey(thread.ref)}`,
     label: thread.title,
     description: meta.join(" · "),
+    ...(branch === null
+      ? {}
+      : {
+          workspace: {
+            lead: lead.join(" · "),
+            branch,
+            worktree: (thread.worktreePath?.trim() ?? "").length > 0,
+          },
+        }),
     ...(trailing.length > 0 ? { trailing: trailing.join(" · ") } : {}),
     keywords: [],
     thread,

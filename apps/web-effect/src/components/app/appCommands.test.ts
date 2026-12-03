@@ -1,11 +1,20 @@
 import { assert, it } from "@effect/vitest";
+import { ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import { Router } from "effect/ui";
+import { Toaster } from "../../ui/Toaster.ts";
 
 import { AppRoute } from "../../routes.ts";
+import * as EnvironmentServicesFixtures from "../../services/EnvironmentServices.test-fixtures.ts";
+import * as EnvironmentsFixtures from "../../services/Environments.test-fixtures.ts";
+import * as SidebarApi from "../../services/SidebarApi.ts";
+import * as SidebarApiFixtures from "../../services/SidebarApi.test-fixtures.ts";
 import * as T3ServerFixtures from "../../services/T3Server.test-fixtures.ts";
-import { CheckAuth } from "./appCommands.ts";
+import { Confirmations } from "../../ui/Confirmations.ts";
+import type { Question } from "../../ui/ConfirmDialog.ts";
+import { CheckAuth, DeleteThread } from "./appCommands.ts";
 import { AppMessage } from "./appSchema.ts";
 
 const checkAuthAt = (url: string, pairedFromUrl: boolean) => {
@@ -41,5 +50,66 @@ it.effect("an existing session leaves the URL alone", () =>
     const { history, layer } = checkAuthAt("/pair?token=secret", false);
     yield* CheckAuth.make({}).effect.pipe(Effect.provide(layer));
     assert.strictEqual(history.current().url, "/pair?token=secret");
+  }),
+);
+
+const deleteWithWorktree = (removedByServer: boolean) => {
+  const asked: Array<Question> = [];
+  const removed: Array<{ cwd: string; path: string }> = [];
+  const sidebar = Layer.effect(
+    SidebarApi.SidebarApi,
+    Effect.map(Effect.service(SidebarApi.SidebarApi), (memory) =>
+      SidebarApi.SidebarApi.of({
+        ...memory,
+        orphanedWorktree: () =>
+          Effect.succeed({ path: "/repo/.t3/wt-1/", projectCwd: "/repo", removedByServer }),
+        removeWorktree: (input) => Effect.sync(() => void removed.push(input)),
+      }),
+    ),
+  ).pipe(Layer.provide(SidebarApiFixtures.layerMemory));
+  const confirmations = Layer.succeed(
+    Confirmations,
+    Confirmations.of({
+      ask: (question) => Effect.sync(() => (asked.push(question), true)),
+      answer: () => Effect.void,
+      events: Stream.empty,
+    }),
+  );
+  const layer = DeleteThread.layer.pipe(
+    Layer.provide(EnvironmentServicesFixtures.makeMemory()),
+    Layer.provide(
+      Layer.mergeAll(
+        sidebar,
+        confirmations,
+        Toaster.layer,
+        T3ServerFixtures.makeMemory(),
+        EnvironmentsFixtures.makeMemory([]),
+      ),
+    ),
+  );
+  const run = DeleteThread.make({
+    thread: { environmentId: T3ServerFixtures.memoryEnvironmentId, threadId: ThreadId.make("t1") },
+    locale: "en",
+  }).effect.pipe(Effect.provide(layer));
+  return { asked, removed, run };
+};
+
+it.effect("deleting a thread offers its unshared worktree by folder name and removes it", () =>
+  Effect.gen(function* () {
+    const { asked, removed, run } = deleteWithWorktree(false);
+    yield* run;
+    assert.deepStrictEqual(
+      asked.map((question) => [question.title, question.description]),
+      [["Delete the worktree too?", "This thread is the only one linked to this worktree:\nwt-1"]],
+    );
+    assert.deepStrictEqual(removed, [{ cwd: "/repo", path: "/repo/.t3/wt-1/" }]);
+  }),
+);
+
+it.effect("a worktree the server cleans up on delete is neither offered nor removed here", () =>
+  Effect.gen(function* () {
+    const { asked, removed, run } = deleteWithWorktree(true);
+    yield* run;
+    assert.deepStrictEqual([asked, removed], [[], []]);
   }),
 );

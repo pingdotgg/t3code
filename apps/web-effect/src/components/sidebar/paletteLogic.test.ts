@@ -132,6 +132,36 @@ describe("command palette rows", () => {
     assert.isAtMost(actions?.items.length ?? 0, 3);
     assert.isTrue(groups.some((group) => group.id === "threads"));
   });
+
+  it("mark whether a thread's branch is checked out in a worktree", () => {
+    const row = (id: string, worktreePath: string | null) =>
+      sidebarThreadOf({
+        id: ThreadId.make(id),
+        environmentId: memoryEnvironmentId,
+        projectId: ProjectId.make("app"),
+        title: `Thread ${id}`,
+        status: "idle",
+        provider: ProviderInstanceId.make("codex"),
+        model: "m",
+        interactionMode: "default",
+        runtimeMode: "full-access",
+        branch: "feature",
+        updatedAt: "2026-12-01T00:00:00.000Z",
+        latestMessagePreview: null,
+        hasPendingApproval: false,
+        lastError: null,
+        worktreePath,
+      });
+    const groups = buildPaletteGroups(input({ threads: [row("a", "/repo/wt"), row("b", null)] }));
+    const recent = groups.find((group) => group.id === "recent-threads")?.items ?? [];
+    assert.deepStrictEqual(
+      recent.map((item) => item.workspace),
+      [
+        { lead: "App", branch: "feature", worktree: true },
+        { lead: "App", branch: "feature", worktree: false },
+      ],
+    );
+  });
 });
 
 describe("command palette folder browsing", () => {

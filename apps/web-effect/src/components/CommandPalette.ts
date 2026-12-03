@@ -62,6 +62,7 @@ import {
   File,
   FileSearch,
   Folder,
+  FolderGit2,
   FolderPlus,
   GitPullRequest,
   Link,
@@ -1434,6 +1435,22 @@ function RowLabel(h: Html.H<CommandPaletteMessage>, item: PaletteItem) {
   ];
 }
 
+/** apps/web's ThreadCommandSubtitle branch: a worktree or local-checkout icon before it. */
+function WorkspaceSubtitle(
+  h: Html.H<CommandPaletteMessage>,
+  workspace: NonNullable<PaletteItem["workspace"]>,
+) {
+  return [
+    workspace.lead.length > 0 && `${workspace.lead} · `,
+    h.span.class("inline-flex min-w-0 items-center gap-1 align-bottom").children(
+      LucideIcon(h, workspace.worktree ? FolderGit2 : Folder, { size: 12 })
+        .attr("class", "size-3 shrink-0 text-muted-foreground/70")
+        .attr("aria-hidden", "true"),
+      h.span.class("min-w-0 truncate").children(workspace.branch),
+    ),
+  ];
+}
+
 function PaletteRow(
   h: Html.H<CommandPaletteMessage>,
   item: PaletteItem,
@@ -1450,7 +1467,9 @@ function PaletteRow(
       ? SearchMatchExcerpt(h, options.m, item.match)
       : item.hint !== undefined
         ? SearchMatchHintText(h, options.m, item.hint)
-        : item.description;
+        : item.workspace !== undefined
+          ? WorkspaceSubtitle(h, item.workspace)
+          : item.description;
   const hasDescription =
     item.match !== undefined ||
     item.hint !== undefined ||

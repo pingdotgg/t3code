@@ -1,20 +1,30 @@
 import { Command, Component, Router, UiAtom } from "effect/ui";
+import { Toaster } from "../../ui/Toaster.ts";
+import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import {
+  clientRpcRequiredScopes,
   EnvironmentId,
   ProjectId,
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
+  WS_METHODS,
 } from "@t3tools/contracts";
 
+import { messagesFor } from "../../i18n/messages.ts";
+import { failureReason } from "../../lib/failureReason.ts";
 import { storedAtom, storedAtomSnapshot } from "../../lib/storage.ts";
+import { formatWorktreePathForDisplay } from "../../lib/worktreeCleanup.ts";
+import { Confirmations } from "../../ui/Confirmations.ts";
 import { ThemeMode } from "../../lib/theme.ts";
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import * as EnvironmentServices from "../../services/EnvironmentServices.ts";
+import * as Environments from "../../services/Environments.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
+import * as SidebarApi from "../../services/SidebarApi.ts";
 import * as T3Server from "../../services/T3Server.ts";
 import { AppRoute } from "../../routes.ts";
 import { AppMessage } from "./appSchema.ts";
@@ -120,7 +130,6 @@ export const ThreadAction = Schema.Literals([
   "snooze",
   "unsnooze",
   "markUnread",
-  "delete",
 ]);
 export type ThreadAction = typeof ThreadAction.Type;
 
@@ -163,7 +172,6 @@ export class RunThreadAction extends Command.Service<RunThreadAction>()("t3/RunT
             snooze: () => server.snoozeThread({ threadId, durationHours: 4 }),
             unsnooze: () => server.unsnoozeThread(threadId),
             markUnread: () => server.markThreadUnread(threadId),
-            delete: () => server.deleteThread(threadId),
           }[action];
           return write().pipe(
             Effect.match({
@@ -173,6 +181,117 @@ export class RunThreadAction extends Command.Service<RunThreadAction>()("t3/RunT
             }),
           );
         });
+    }),
+  );
+}
+
+const WORKTREE_REMOVE_SCOPES = clientRpcRequiredScopes(WS_METHODS.vcsRemoveWorktree, undefined);
+
+const sidebarErrorReason = (error: SidebarApi.SidebarError) =>
+  error._tag === "SidebarRequestError" ? failureReason(error.cause) : error.message;
+
+/**
+ * apps/web's thread delete: a worktree only this thread uses is offered for removal first, in
+ * App's confirm dialog, and removed once the thread is gone. Cleanup failures toast on their own.
+ */
+export class DeleteThread extends Command.Service<DeleteThread>()("t3/DeleteThread", {
+  args: { thread: ScopedThreadRef, locale: Schema.String },
+  success: Schema.Union([AppMessage, Component.Noop]),
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const withServer = yield* EnvironmentServices.makeWithServer;
+      const services = yield* EnvironmentServices.EnvironmentServices;
+      const rootSidebar = yield* SidebarApi.SidebarApi;
+      const environments = yield* Environments.Environments;
+      const confirmations = yield* Confirmations;
+      const toaster = yield* Toaster;
+      const withSidebar = <A, E>(
+        environmentId: EnvironmentId,
+        use: (api: SidebarApi.SidebarApi["Service"]) => Effect.Effect<A, E>,
+      ): Effect.Effect<A, E> =>
+        Effect.flatMap(services.primaryId, (primaryId) =>
+          environmentId === primaryId
+            ? use(rootSidebar)
+            : Effect.provide(
+                Effect.flatMap(Effect.service(SidebarApi.SidebarApi), use),
+                services.get(environmentId),
+              ),
+        );
+      const canRemoveWorktrees = (environmentId: EnvironmentId) =>
+        environments.sessionGrants(environmentId).pipe(
+          Effect.map(
+            (grants) =>
+              grants.authenticated &&
+              WORKTREE_REMOVE_SCOPES.every((scope) => grants.scopes.includes(scope)),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
+      return Effect.fn("DeleteThread")(function* ({ thread, locale }) {
+        const m = messagesFor(locale);
+        const { environmentId, threadId } = thread;
+        const worktree = yield* withSidebar(environmentId, (api) => api.orphanedWorktree(threadId));
+        const removeWorktree =
+          worktree !== null &&
+          !worktree.removedByServer &&
+          (yield* canRemoveWorktrees(environmentId)) &&
+          (yield* confirmations.ask({
+            title: m(msg("Delete the worktree too?")),
+            description: [
+              m(msg("This thread is the only one linked to this worktree:")),
+              formatWorktreePathForDisplay(worktree.path),
+            ].join("\n"),
+            destructive: true,
+          }));
+        const failure = yield* withServer(environmentId, (server) =>
+          server.deleteThread(threadId),
+        ).pipe(
+          Effect.match({
+            onSuccess: () => null,
+            onFailure: (error) =>
+              AppMessage.FailedCommand({ message: T3Server.t3ServerErrorText(error) }),
+          }),
+        );
+        if (failure !== null || !removeWorktree || worktree === null) {
+          return failure ?? Component.noop;
+        }
+        const path = formatWorktreePathForDisplay(worktree.path);
+        const toastFailure = (title: string, description: string) =>
+          toaster.add({
+            id: `worktree-cleanup:${worktree.path}`,
+            type: "error",
+            title,
+            description,
+          });
+        const removeFailure = (message: string) =>
+          toastFailure(
+            m(msg("Failed to delete worktree")),
+            m(msg`Could not remove ${{ path }}. ${{ message }}`),
+          );
+        if (!(yield* canRemoveWorktrees(environmentId))) {
+          yield* removeFailure(m(msg("This connection can no longer remove worktrees.")));
+          return Component.noop;
+        }
+        yield* withSidebar(environmentId, (api) =>
+          api.removeWorktree({ cwd: worktree.projectCwd, path: worktree.path }).pipe(
+            Effect.matchEffect({
+              onFailure: (error) => removeFailure(sidebarErrorReason(error)),
+              onSuccess: () =>
+                api
+                  .refreshVcsStatus(worktree.projectCwd)
+                  .pipe(
+                    Effect.catch((error) =>
+                      toastFailure(
+                        m(msg("Worktree deleted, but Git status refresh failed")),
+                        sidebarErrorReason(error),
+                      ),
+                    ),
+                  ),
+            }),
+          ),
+        );
+        return Component.noop;
+      });
     }),
   );
 }

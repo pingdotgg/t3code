@@ -43,6 +43,7 @@ import {
   type SidebarProject,
   type SidebarThread,
 } from "./sidebarLogic.ts";
+import { formatWorktreePathForDisplay } from "../../lib/worktreeCleanup.ts";
 import type { SidebarMenuItem } from "./sidebarMenus.ts";
 import {
   ProjectBadge,
@@ -744,7 +745,11 @@ export function ThreadPreviewCard(
                                         .class(PREVIEW_ROW)
                                         .children(
                                           icon(FolderGit2),
-                                          h.div.class(PREVIEW_TEXT).children(thread.worktreePath),
+                                          h.div
+                                            .class(PREVIEW_TEXT)
+                                            .children(
+                                              formatWorktreePathForDisplay(thread.worktreePath),
+                                            ),
                                         ),
                                     options.hostPressureNote !== null &&
                                       h.div

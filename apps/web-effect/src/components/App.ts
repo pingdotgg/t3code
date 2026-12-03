@@ -49,6 +49,7 @@ import {
   BackInSession,
   CheckAuth,
   CreateThread,
+  DeleteThread,
   ForkThread,
   LaunchCheckoutThread,
   panelStoresNow,
@@ -108,6 +109,7 @@ import * as DesktopShell from "../services/desktop/DesktopShell.ts";
 // The prefix of ConnectDeviceNotices' toast ids; that module stays its own chunk.
 const CONNECT_DEVICE_TOAST_PREFIX = "t3-connect-device:";
 import { Toast } from "../ui/index.ts";
+import { Toaster, ToasterRelay } from "../ui/Toaster.ts";
 import { Confirmations } from "../ui/Confirmations.ts";
 import { ImageLightbox } from "../ui/ImageLightbox.ts";
 import { applyCoreAppearance } from "../domain/settings/CoreAppearance.ts";
@@ -594,7 +596,7 @@ export const AppNoDeps = Html.component({
       RequestedMarkThreadUnread: ($, { thread }) =>
         $.run(RunThreadAction.make({ thread, action: "markUnread" })),
       RequestedDeleteThread: ($, { thread }) => {
-        const step = $.run(RunThreadAction.make({ thread, action: "delete" }));
+        const step = $.run(DeleteThread.make({ thread, locale: $.model.locale }));
         return isActive($.model, thread)
           ? step.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop))
           : step;
@@ -1275,6 +1277,7 @@ export const AppNoDeps = Html.component({
                 props: { scope: activeThreadScope },
                 view: () => h.div.class("contents").children(AppView(h, model)),
               }),
+              ToasterRelay(h, {}),
             ],
           }),
       });
@@ -1285,7 +1288,7 @@ export const AppNoDeps = Html.component({
     Component.provide(OpenWelcomeOnFirstRun.layer),
     Component.provide(MoveWorkspaceFocus.layer.pipe(Layer.provideMerge(WorkspaceFocus.layer))),
     Component.provide(CreateThread.layer),
-    Component.provide(RunThreadAction.layer),
+    Component.provide([RunThreadAction.layer, DeleteThread.layer]),
     Component.provide(ForkThread.layer),
     Component.provide(UpdateTheme.layer),
     Component.provide(LaunchCheckoutThread.layer),
@@ -1301,7 +1304,7 @@ export const AppNoDeps = Html.component({
     Component.provide(OpenLocalWorkspace.layer),
     Component.provide(Router.Back.layer),
     Component.provide(Router.Forward.layer),
-    Component.provide([Confirmations.layer, ImageLightbox.layer]),
+    Component.provide([Confirmations.layer, ImageLightbox.layer, Toaster.layer]),
     Component.provide(
       Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),
     ),

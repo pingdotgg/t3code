@@ -118,4 +118,11 @@ export const layerMemory = Layer.succeed(SidebarApi, {
     yield* Effect.void;
     return [] as ReadonlyArray<ContentMatch>;
   }),
+  // Memory threads have no worktrees on disk.
+  orphanedWorktree: Effect.fn("SidebarApiMemory.orphanedWorktree")(function* (_threadId: ThreadId) {
+    yield* Effect.void;
+    return null;
+  }),
+  removeWorktree: memoryNoop,
+  refreshVcsStatus: memoryNoop,
 });
