@@ -174,3 +174,13 @@ NodeTest.test(
     NodeAssert.equal(ephemeral.status, 0, ephemeral.stderr);
   },
 );
+
+NodeTest.test("the runner's egress rule loads through the guard alone", () => {
+  const setup = NodeFS.readFileSync(NodePath.join(import.meta.dirname, "runner/setup.sh"), "utf8");
+  NodeAssert.match(
+    setup,
+    /^ExecStartPre=\+\/usr\/local\/sbin\/invz-nft-load \/etc\/\$U\/egress\.nft$/m,
+  );
+  NodeAssert.match(setup, /invz-nft-load --validate "\/etc\/\$U\/egress\.nft"/);
+  NodeAssert.doesNotMatch(setup, /nft (-f|--file)/);
+});

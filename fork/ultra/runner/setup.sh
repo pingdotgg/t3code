@@ -28,6 +28,9 @@ install -m 755 "$HERE/job-started.sh" "/etc/$U/job-started.sh"
 sed -e "s#@UNIT@#$UNIT#g" "$HERE/egress.nft" > "/etc/$U/.egress.nft"
 chmod 644 "/etc/$U/.egress.nft"
 mv "/etc/$U/.egress.nft" "/etc/$U/egress.nft"
+# Its rules load through the guard alone (fork/ultra/nft-load.sh): none may match root, a system account, nothing or a slice.
+install -m 755 "$ULTRA/nft-load.sh" /usr/local/sbin/invz-nft-load
+/usr/local/sbin/invz-nft-load --validate "/etc/$U/egress.nft"
 for f in zone.sh release.sh gate.sh invz.service; do install -m 644 "$ULTRA/$f" "/usr/local/lib/invz/$f"; done
 install -m 755 "$HERE/deploy.sh" /usr/local/sbin/invz-deploy
 [ -e /etc/invz-deploy.zones ] || printf 'inv2a 7490\n' > /etc/invz-deploy.zones
@@ -78,7 +81,7 @@ install -d -m 755 "/etc/systemd/system/$UNIT.d"
 cat > "/etc/systemd/system/$UNIT.d/invincible.conf" << CONF
 # Root's own (fork/ultra/runner/setup.sh): never without its egress rule, whose input chain names this unit's cgroup.
 [Service]
-ExecStartPre=+/usr/sbin/nft -f /etc/$U/egress.nft
+ExecStartPre=+/usr/local/sbin/invz-nft-load /etc/$U/egress.nft
 Environment=ACTIONS_RUNNER_HOOK_JOB_STARTED=/etc/$U/job-started.sh
 Nice=10
 CPUWeight=50
