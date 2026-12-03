@@ -393,7 +393,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const scope = yield* Scope.Scope;
     const lock = yield* Semaphore.make(1);
     let handled: string | undefined;
-    let pendingRetry: { cancel: Deferred.Deferred<void>; fiber: Fiber.Fiber<void> } | undefined;
+    let pendingRetry:
+      | {
+          cancel: Deferred.Deferred<void>;
+          fiber: Fiber.Fiber<void>;
+          requestUpgrade: boolean;
+        }
+      | undefined;
     const save = Effect.fnUntraced(function* (
       reported: ReadonlyArray<ReportedEndpoint>,
       fingerprint: string,
@@ -405,6 +411,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       handled = updated === undefined ? undefined : fingerprint;
       if (updated === undefined) return false;
       if (Option.isSome(updated)) {
+        if (!(yield* isLiveLease(lease))) return true;
         yield* Ref.set(currentEntry, updated.value);
         if (requestUpgrade) {
           yield* requestBetterRouteCheck(lease);
@@ -414,9 +421,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     });
     const applyReport = Effect.fnUntraced(function* (
       reported: ReadonlyArray<ReportedEndpoint>,
-      options: { readonly retryOnFailure: boolean; readonly requestUpgrade: boolean },
+      options: { readonly requestUpgrade: boolean },
     ) {
+      let retryRequestUpgrade = options.requestUpgrade;
       if (pendingRetry !== undefined) {
+        retryRequestUpgrade = retryRequestUpgrade || pendingRetry.requestUpgrade;
         // Cancel the delay, or wait for an in-flight save without adopting its interruption.
         yield* Deferred.succeed(pendingRetry.cancel, undefined);
         yield* Fiber.await(pendingRetry.fiber);
@@ -428,31 +437,28 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         .join("\n");
       if (fingerprint === handled) return;
       if (yield* save(reported, fingerprint, options.requestUpgrade)) return;
-      if (!options.retryOnFailure) return;
       const cancel = yield* Deferred.make<void>();
       const fiber = yield* Effect.gen(function* () {
         let delay = LEARNED_ROUTE_SAVE_RETRY_DELAY_MS;
         while (true) {
           const canceled = yield* Deferred.await(cancel).pipe(Effect.timeoutOption(delay));
           if (Option.isSome(canceled)) return;
-          if (yield* save(reported, fingerprint, options.requestUpgrade)) return;
+          if (yield* save(reported, fingerprint, retryRequestUpgrade)) return;
           delay = Math.min(delay * 2, RETRY_MAX_DELAY_MS);
         }
       }).pipe(Effect.forkIn(scope));
-      pendingRetry = { cancel, fiber };
+      pendingRetry = { cancel, fiber, requestUpgrade: retryRequestUpgrade };
     }, lock.withPermits(1));
 
     const subscribe = lease.session.subscribeServerConfig().pipe(
       Stream.filter((event) => event.type === "snapshot"),
       Stream.map((event) => event.config.directEndpoints),
       Stream.filter((reported) => reported !== undefined),
-      Stream.runForEach((reported) =>
-        applyReport(reported, { retryOnFailure: true, requestUpgrade: true }),
-      ),
+      Stream.runForEach((reported) => applyReport(reported, { requestUpgrade: true })),
       Effect.ignoreCause({ log: true }),
     );
     const applyNow = (reported: ReadonlyArray<ReportedEndpoint>) =>
-      applyReport(reported, { retryOnFailure: false, requestUpgrade: false });
+      applyReport(reported, { requestUpgrade: false });
     return { subscribe, applyNow };
   });
 

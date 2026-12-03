@@ -3827,18 +3827,16 @@ describe("EnvironmentSupervisor routes", () => {
         );
         yield* Deferred.await(firstSaveFailed);
 
-        // Start the retry save and leave it blocked in flight.
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
-        yield* TestClock.adjust("2 seconds");
+        // Drain the failed initial save so its 1s retry timer is armed, then advance to start the retry save.
+        yield* TestClock.adjust(0);
+        yield* TestClock.adjust("1 second");
         yield* Deferred.await(retrySaveStarted);
 
-        // Trigger HTTP recovery on lease 1 so it awaits the in-flight retry save.
+        // Trigger HTTP recovery on lease 1 and drain runnable fibers until it suspends on Fiber.await(pendingRetry.fiber).
         yield* Ref.set(oldAlive, false);
         yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
         yield* Deferred.await(getConfigCalled);
-        yield* Effect.yieldNow;
-        yield* Effect.yieldNow;
+        yield* TestClock.adjust(0);
 
         // Close lease 1 while HTTP recovery is awaiting the retry fiber.
         yield* supervisor.disconnect;
@@ -3864,6 +3862,116 @@ describe("EnvironmentSupervisor routes", () => {
             Option.getOrThrow(yield* SubscriptionRef.get(supervisor.prepared)).target,
           ),
         ).toBe("bearer:tailnet-ip");
+      }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect(
+    "keeps retrying learned routes when an immediate HTTP recovery save fails after a streamed save failure",
+    () =>
+      Effect.gen(function* () {
+        const oldRoute: ConnectionRoute = {
+          target: new BearerConnectionTarget({
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            connectionId: "bearer:old-dns",
+          }),
+          profile: Option.some(
+            new BearerConnectionProfile({
+              connectionId: "bearer:old-dns",
+              environmentId: TARGET.environmentId,
+              label: TARGET.label,
+              httpBaseUrl: "https://old-host.tail1234.ts.net:4001/",
+              wsBaseUrl: "wss://old-host.tail1234.ts.net:4001/",
+              network: "tailscale",
+            }),
+          ),
+        };
+        const entry: ConnectionCatalogEntry = {
+          target: oldRoute.target,
+          profile: oldRoute.profile,
+          enabled: true,
+        };
+        const renamedUrl = "https://renamed-host.tail1234.ts.net:4001/";
+        const renamedId = `learned:${TARGET.environmentId}:https://renamed-host.tail1234.ts.net:4001@bearer:old-dns`;
+        const current = yield* Ref.make(entry);
+        const oldAlive = yield* Ref.make(true);
+        const firstSaveFailed = yield* Deferred.make<void>();
+        const secondSaveFailed = yield* Deferred.make<void>();
+        const renamedSaved = yield* Deferred.make<void>();
+        const saveCalls = yield* Ref.make(0);
+        const harness = yield* makeHarness({
+          configEvents: Stream.concat(
+            Stream.make({
+              version: 1 as const,
+              type: "snapshot" as const,
+              config: { directEndpoints: [] } as unknown as ServerConfig,
+            }),
+            Stream.never,
+          ),
+          serverGetConfig: () =>
+            Effect.succeed({
+              directEndpoints: [{ kind: "tailnet", httpBaseUrl: renamedUrl }],
+            } as unknown as ServerConfig),
+          checkRoute: (route) =>
+            connectionRouteId(route.target) === "bearer:old-dns"
+              ? Ref.get(oldAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
+              : Effect.succeed("answered"),
+          checkHost: (prepared) =>
+            connectionRouteId(prepared.target) === "bearer:old-dns"
+              ? Ref.get(oldAlive).pipe(Effect.map((alive) => (alive ? "answered" : "silent")))
+              : Effect.succeed("answered"),
+          preflight: () => Effect.succeed("silent" as const),
+          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        });
+        const supervisor = yield* EnvironmentSupervisor.make(entry, {
+          initiallyDesired: true,
+          learnRoutes: ({ activeRoute, reported }) =>
+            Effect.gen(function* () {
+              const call = yield* Ref.updateAndGet(saveCalls, (count) => count + 1);
+              if (call === 1) {
+                yield* Deferred.succeed(firstSaveFailed, undefined);
+                return yield* transient("Temporary storage failure 1.");
+              }
+              if (call === 2) {
+                yield* Deferred.succeed(secondSaveFailed, undefined);
+                return yield* transient("Temporary storage failure 2.");
+              }
+              const saved = yield* Ref.get(current);
+              const routes = mergeLearnedRoutes({
+                entry: saved,
+                activeRoute,
+                reported,
+                allowInsecure: false,
+              });
+              if (routes === null) return Option.none();
+              const next = entryWithRoutes(saved, routes);
+              yield* Ref.set(current, next);
+              yield* Deferred.succeed(renamedSaved, undefined);
+              return Option.some(next);
+            }),
+        }).pipe(Effect.provide(harness.dependencies));
+
+        yield* awaitState(
+          supervisor.state,
+          (state) => state.phase === "connected" && state.generation === 1,
+        );
+        yield* Deferred.await(firstSaveFailed);
+        yield* TestClock.adjust(0);
+
+        // Immediate HTTP recovery save also fails; it must keep retrying the newer report.
+        yield* Ref.set(oldAlive, false);
+        yield* supervisor.checkHttpOrigin ?? Effect.fail("missing checkHttpOrigin");
+        yield* Deferred.await(secondSaveFailed);
+        yield* TestClock.adjust(0);
+
+        // Persistence recovers on the next retry tick.
+        yield* TestClock.adjust("1 second");
+        yield* Deferred.await(renamedSaved);
+        expect(
+          (yield* Ref.get(current)).alternateRoutes?.map((route) =>
+            connectionRouteId(route.target),
+          ),
+        ).toContain(renamedId);
       }).pipe(Effect.provide(TestClock.layer())),
   );
 });

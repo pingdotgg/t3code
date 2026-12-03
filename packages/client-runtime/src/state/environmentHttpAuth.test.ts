@@ -30,6 +30,7 @@ import { AsyncResult } from "effect/reactivity";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
 import {
   AVAILABLE_CONNECTION_STATE,
+  ConnectionBlockedError,
   ConnectionTransientError,
   RelayConnectionTarget,
   type PreparedConnection,
@@ -807,6 +808,83 @@ describe("authenticated environment HTTP requests", () => {
         expect(renewalTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
         expect(renewalHarness.calls).toEqual([]);
         expect(yield* Ref.get(checks)).toBe(1);
+
+        // Direct DPoP renewal talks directly to the environment's HTTP origin:
+        // transport errors and timeouts must trigger failover, while auth errors must not.
+        const directPrepared: PreparedConnection = {
+          ...PREPARED,
+          httpAuthorization: {
+            _tag: "Dpop",
+            accessToken: "expired-direct-token",
+            expiresAtEpochMs: 0,
+            directConnection: {
+              connectionId: "dpop:direct-1",
+              httpBaseUrl: PREPARED.httpBaseUrl,
+            },
+          },
+        };
+        const directPreparedRef = yield* SubscriptionRef.make(Option.some(directPrepared));
+        const directSupervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+          ...supervisor,
+          prepared: directPreparedRef,
+        });
+        const runDirectRenewal = (
+          authorizeDirectDpopHttp: RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpopHttp"],
+        ) =>
+          executeConnectedEnvironmentHttpRequest({
+            method: "GET",
+            url: (urls) => urls.session(),
+            timeoutMs: 1_000,
+            group: "auth",
+            request: ({ client, headers }) => client.session({ headers }),
+          }).pipe(
+            Effect.provide(renewalHarness.httpLayer),
+            Effect.provideService(
+              ManagedRelay.ManagedRelayDpopSigner,
+              Option.getOrThrow(renewalHarness.input.signer),
+            ),
+            Effect.provideService(
+              RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+              RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization.of({
+                ...renewalHarness.remoteAuthorization,
+                authorizeDirectDpopHttp,
+              }),
+            ),
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, directSupervisor),
+            Effect.flip,
+          );
+
+        yield* runDirectRenewal(() =>
+          Effect.fail(
+            new ConnectionBlockedError({
+              reason: "authentication",
+              detail: "The environment credential is invalid.",
+              hop: "server",
+              via: "direct",
+            }),
+          ),
+        );
+        expect(yield* Ref.get(checks)).toBe(1);
+
+        yield* runDirectRenewal(() =>
+          Effect.fail(
+            new ConnectionTransientError({
+              reason: "network",
+              detail: "Could not resolve host.",
+              hop: "server",
+              via: "direct",
+            }),
+          ),
+        );
+        expect(yield* Ref.get(checks)).toBe(2);
+
+        const directTimeoutFiber = yield* runDirectRenewal(() => Effect.never).pipe(
+          Effect.forkChild,
+        );
+        yield* TestClock.adjust("1 second");
+        const directTimeout = yield* Fiber.join(directTimeoutFiber);
+        expect(directTimeout._tag).toBe("RemoteEnvironmentAuthTimeoutError");
+        expect(yield* Ref.get(checks)).toBe(3);
 
         // A blocked registry lease lock must not delay the caller's timeout, and the detached lookup is bounded.
         const lookupStarted = yield* Deferred.make<void>();
