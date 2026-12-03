@@ -215,7 +215,7 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
 
         const rawResult = yield* Effect.gen(function* () {
           const runtime = yield* options.makeRuntime(cwd);
-          // makeRuntime prepares the profile, and agy 1.5.22 loads plugins only once the session starts.
+          // makeRuntime prepares the profile, and agy 1.5.22 runs no plugin hooks or MCP servers before start.
           if (!(yield* prepared)) return yield* unavailable;
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
