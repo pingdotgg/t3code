@@ -258,6 +258,8 @@ export type ProjectionSettlementCandidate = Pick<
   Pick<OrchestrationV2AppThread, "lastSnoozeWakeAt"> & {
     /** Latest user or MCP agent message; automatic server and provider wakes are excluded. */
     readonly latestResumingMessageAt: DateTime.Utc | null;
+    /** A queued run waits on a message the user sent; thread.settle rejects the thread. */
+    readonly hasQueuedUserMessage?: boolean;
   };
 
 const ProjectionCheckpointContext = Schema.Struct({
@@ -1348,6 +1350,7 @@ type SettlementThreadRow = Pick<
   | "latest_user_message_at"
 > & {
   readonly latest_resuming_message_at: string | null;
+  readonly has_queued_user_message: 0 | 1;
 };
 
 type ShellRunItemCountRow = {
@@ -9408,7 +9411,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
-              ) AS latest_resuming_message_at
+              ) AS latest_resuming_message_at,
+              -- Matches thread.settle: only automatic messages may be dropped from the queue.
+              EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_runs queued
+                WHERE queued.thread_id = t.thread_id AND queued.status = 'queued'
+                  AND NOT EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_messages message
+                    WHERE message.message_id = json_extract(queued.payload_json, '$.userMessageId')
+                      AND message.thread_id = t.thread_id AND message.role = 'user'
+                      AND (
+                        json_extract(message.payload_json, '$.createdBy') IS NOT 'user'
+                        OR json_extract(message.payload_json, '$.scheduledTaskId') IS NOT NULL
+                        OR json_extract(message.payload_json, '$.notification') IS NOT NULL
+                        OR json_extract(message.payload_json, '$.delegatedCompletion') IS NOT NULL
+                      )
+                  )
+              ) AS has_queued_user_message
             FROM orchestration_v2_projection_threads t
             LEFT JOIN orchestration_v2_projection_runs r ON r.run_id = (
               SELECT latest.run_id FROM orchestration_v2_projection_runs latest
@@ -9533,6 +9552,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.latest_resuming_message_at === null
                       ? null
                       : DateTime.makeUnsafe(row.latest_resuming_message_at),
+                  hasQueuedUserMessage: row.has_queued_user_message === 1,
                   activityRunStatus: null,
                   activityRunStartedAt: null,
                   pendingRuntimeRequest: null,

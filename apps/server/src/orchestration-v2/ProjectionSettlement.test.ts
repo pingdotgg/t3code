@@ -238,7 +238,28 @@ it.effect(
         yield* createRun(yield* createThread(status), status);
       }
       const queued = yield* createThread("queued");
-      yield* createRun(queued, "queued");
+      const queuedRunId = yield* createRun(queued, "queued");
+      // thread.settle drops an automatic queued message, so the thread stays a candidate.
+      yield* store.apply({
+        id: EventId.make("event:settlement:queued:message"),
+        type: "message.updated",
+        threadId: queued,
+        occurredAt: old,
+        payload: {
+          createdBy: "agent",
+          creationSource: "mcp",
+          id: MessageId.make(`message:${queuedRunId}`),
+          threadId: queued,
+          runId: null,
+          nodeId: null,
+          role: "user",
+          text: "Queued by an agent",
+          attachments: [],
+          streaming: false,
+          createdAt: old,
+          updatedAt: old,
+        },
+      });
       const blocked = yield* createThread("blocked");
       yield* store.apply({
         id: EventId.make("event:settlement:request"),
