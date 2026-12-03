@@ -104,6 +104,12 @@ export default function DocumentPages(props: {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Theme values invalidate the palette read from the host DOM.
   }, [theme, resolvedTheme, themeHalves]);
   const [zoom, setZoom] = useState(1);
+  const frame = useRef<HTMLIFrameElement>(null);
+  const changeZoom = (next: number, atLimit: boolean) => {
+    // The pressed button disables at its limit, which would drop keyboard focus out of the preview.
+    if (atLimit) frame.current?.focus({ preventScroll: true });
+    setZoom(next);
+  };
   const [outputHeight, setOutputHeight] = useState<number>();
   const stopObserving = useRef<(() => void) | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Disconnect the iframe body's resize observer when the document unmounts.
@@ -120,7 +126,7 @@ export default function DocumentPages(props: {
           <FileSurfaceAction
             label={gt`Decrease reading size`}
             disabled={zoom <= 0.5}
-            onPress={() => setZoom((value) => Math.max(0.5, value - 0.25))}
+            onPress={() => changeZoom(zoom - 0.25, zoom - 0.25 <= 0.5)}
           >
             <MinusIcon className="size-3.5" />
           </FileSurfaceAction>
@@ -128,20 +134,21 @@ export default function DocumentPages(props: {
           <FileSurfaceAction
             label={gt`Increase reading size`}
             disabled={zoom >= 2}
-            onPress={() => setZoom((value) => Math.min(2, value + 0.25))}
+            onPress={() => changeZoom(zoom + 0.25, zoom + 0.25 >= 2)}
           >
             <PlusIcon className="size-3.5" />
           </FileSurfaceAction>
           <FileSurfaceAction
             label={gt`Reset reading size`}
             disabled={zoom === 1}
-            onPress={() => setZoom(1)}
+            onPress={() => changeZoom(1, true)}
           >
             <RotateCcwIcon className="size-3.5" />
           </FileSurfaceAction>
         </div>
       ) : null}
       <iframe
+        ref={frame}
         title={props.name}
         srcDoc={srcDoc}
         // Same-origin access lets the parent measure saved output; scripts remain blocked.
