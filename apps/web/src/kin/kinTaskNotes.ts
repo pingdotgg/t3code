@@ -1,3 +1,4 @@
+import { kinTaskNotesJoined } from "@t3tools/client-runtime/kin/kinTaskRecord";
 import type { KinAttachment, KinRecordComment } from "@t3tools/contracts";
 
 /** A note this browser sent that the host hasn't taken yet; a retry reuses its id and files. */
@@ -19,21 +20,17 @@ export function kinTaskNoteThread(input: {
   readonly sheet: ReadonlyArray<KinRecordComment>;
   readonly sheetOlder: boolean;
   /** Pages before the sheet's, and whether the host has more; null until one is read. */
-  readonly earlier: {
-    readonly comments: ReadonlyArray<KinRecordComment>;
-    readonly more: boolean;
-  } | null;
+  readonly earlier: Parameters<typeof kinTaskNotesJoined>[2];
   readonly posted: ReadonlyArray<KinRecordComment>;
   readonly answers: ReadonlyArray<KinRecordComment>;
 }): { readonly comments: ReadonlyArray<KinRecordComment>; readonly more: boolean } {
-  const first = input.sheet[0]?.seq;
+  const joined = kinTaskNotesJoined(input.sheet, input.sheetOlder, input.earlier);
   const byId = new Map<string, KinRecordComment>();
   const take = (comments: ReadonlyArray<KinRecordComment>) => {
     for (const comment of comments) byId.set(comment.commentId, comment);
   };
   take(input.posted);
-  take((input.earlier?.comments ?? []).filter((one) => first === undefined || one.seq < first));
-  take(input.sheet);
+  take(joined.comments);
   // The sheet read after a removal already says so; an answer only fills the gap until then.
   for (const answer of input.answers) {
     const held = byId.get(answer.commentId);
@@ -41,6 +38,6 @@ export function kinTaskNoteThread(input: {
   }
   return {
     comments: [...byId.values()].toSorted((a, b) => a.seq - b.seq),
-    more: input.earlier === null ? input.sheetOlder : input.earlier.more,
+    more: joined.more,
   };
 }
