@@ -21967,5 +21967,7 @@
   "b5815e1321cba1cb": "Not signed in. Agents use their own sign-in, if any.",
   "c028176336250719": "Offers no sign-in T3 Code can use.",
   "6d094f19f872ffda": "Tools",
-  "75e8099219eb8b02": "tools mcp server sign in sign out oauth gateway connector token revoke"
+  "75e8099219eb8b02": "tools mcp server sign in sign out oauth gateway connector token revoke",
+  "e9527838e38b52d1": "Turned off in settings. T3 Code still holds its sign-in.",
+  "3c68f10b11e4853c": "Turned off in settings."
 }

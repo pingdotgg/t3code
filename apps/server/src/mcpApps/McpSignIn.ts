@@ -312,31 +312,42 @@ const make = Effect.gen(function* () {
 
   /** The environment's own servers, from current settings with secrets materialized. */
   const environmentServers = Effect.gen(function* () {
-    if (Option.isNone(settings)) return { enabled: false, servers: [] as const };
+    const none = { enabled: false, servers: [] as const, switchedOn: new Set<string>() };
+    if (Option.isNone(settings)) return none;
     const current = yield* settings.value.getSettings.pipe(Effect.option);
-    if (Option.isNone(current)) return { enabled: false, servers: [] as const };
-    return {
-      enabled: current.value.mcpGatewayEnabled,
-      servers: resolveAgentTools(current.value, null).servers,
-    };
+    if (Option.isNone(current)) return none;
+    // Every configured server, switched off ones included, so a sign-in they hold can go.
+    const switchedOn = new Set(
+      resolveAgentTools(current.value, null).servers.map((server) => server.name),
+    );
+    const servers: Array<ResolvedMcpServer> = Object.entries(current.value.mcpServers)
+      .map(([name, config]) => ({ name, transport: config.transport }))
+      .toSorted((left, right) => left.name.localeCompare(right.name));
+    return { enabled: current.value.mcpGatewayEnabled, servers, switchedOn };
   });
 
-  const unavailableReason = (enabled: boolean, server: ResolvedMcpServer) =>
+  const unavailableReason = (
+    enabled: boolean,
+    switchedOn: ReadonlySet<string>,
+    server: ResolvedMcpServer,
+  ) =>
     server.transport.type !== "http"
       ? ("runs-locally" as const)
-      : parseCredentialDestination(server.transport.url) === undefined
-        ? ("insecure-address" as const)
-        : enabled
-          ? undefined
-          : ("labs-off" as const);
+      : !switchedOn.has(server.name)
+        ? ("turned-off" as const)
+        : parseCredentialDestination(server.transport.url) === undefined
+          ? ("insecure-address" as const)
+          : enabled
+            ? undefined
+            : ("labs-off" as const);
 
   const gatewayServers = Effect.gen(function* () {
-    const { enabled, servers } = yield* environmentServers;
+    const { enabled, servers, switchedOn } = yield* environmentServers;
     const listed = yield* Effect.forEach(
       servers,
       (server) =>
         Effect.gen(function* () {
-          const unavailable = unavailableReason(enabled, server);
+          const unavailable = unavailableReason(enabled, switchedOn, server);
           const signIn =
             Option.isNone(oauth) ||
             unavailable === "runs-locally" ||
@@ -367,11 +378,11 @@ const make = Effect.gen(function* () {
 
   /** A server T3 may sign in to for the gateway right now. */
   const gatewayServer = Effect.fn("McpSignIn.gatewayServer")(function* (name: string) {
-    const { enabled, servers } = yield* environmentServers;
+    const { enabled, servers, switchedOn } = yield* environmentServers;
     const server = servers.find((candidate) => candidate.name === name);
     if (server === undefined)
       return yield* fail(name, `${name} isn't one of this environment's servers.`);
-    const unavailable = unavailableReason(enabled, server);
+    const unavailable = unavailableReason(enabled, switchedOn, server);
     if (unavailable === "labs-off") {
       return yield* fail(name, "Turn on Labs → MCP gateway to sign servers in here.");
     }
@@ -410,7 +421,9 @@ const make = Effect.gen(function* () {
     if (server === undefined || Option.isNone(oauth)) {
       return yield* fail(input.server, `${input.server} isn't one of this environment's servers.`);
     }
-    yield* oauth.value.signOut(server);
+    yield* oauth.value
+      .signOut(server)
+      .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
     // Open relays end, so each routed agent's next call finds no sign-in and asks for one.
     if (Option.isSome(gateway)) yield* gateway.value.policyChanged;
   });

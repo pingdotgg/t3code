@@ -22257,5 +22257,7 @@
   "b5815e1321cba1cb": "Sin sesión. Los agentes usan su propio inicio de sesión, si lo tienen.",
   "c028176336250719": "No ofrece un inicio de sesión que T3 Code pueda usar.",
   "6d094f19f872ffda": "Herramientas",
-  "75e8099219eb8b02": "herramientas tools mcp servidor iniciar cerrar sesión oauth pasarela gateway conector token revocar"
+  "75e8099219eb8b02": "herramientas tools mcp servidor iniciar cerrar sesión oauth pasarela gateway conector token revocar",
+  "e9527838e38b52d1": "Desactivado en la configuración. T3 Code mantiene su inicio de sesión.",
+  "3c68f10b11e4853c": "Desactivado en la configuración."
 }

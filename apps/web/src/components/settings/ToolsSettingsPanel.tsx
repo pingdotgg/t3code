@@ -153,6 +153,12 @@ function McpGatewayServerRow({
 
 function McpGatewayServerStatus({ server }: { readonly server: McpGatewayServer }) {
   switch (server.unavailable) {
+    case "turned-off":
+      return server.signIn === "signed-in" ? (
+        <T>Turned off in settings. T3 Code still holds its sign-in.</T>
+      ) : (
+        <T>Turned off in settings.</T>
+      );
     case "runs-locally":
       return <T>Runs on this machine; agents start it themselves.</T>;
     case "insecure-address":

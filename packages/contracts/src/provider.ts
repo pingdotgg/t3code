@@ -85,11 +85,13 @@ export class ProviderMcpSignInError extends Schema.TaggedError<ProviderMcpSignIn
 // ── Labs MCP gateway: sign-ins T3 holds for the environment's servers ──
 
 /**
- * Why the gateway can't serve a server. `labs-off`: the MCP gateway Labs setting is off;
+ * Why the gateway can't serve a server. `turned-off`: switched off in settings, which still
+ * lists it so a sign-in it holds can be signed out; `labs-off`: the MCP gateway Labs setting is off;
  * `runs-locally`: a command server, which agents start themselves; `insecure-address`: plain
  * HTTP to another machine, where T3 won't send a credential.
  */
 export const McpGatewayUnavailableReason = Schema.Literals([
+  "turned-off",
   "labs-off",
   "runs-locally",
   "insecure-address",

@@ -22366,5 +22366,7 @@
   "b5815e1321cba1cb": "Non connecté. Les agents utilisent leur propre connexion, s'il y en a une.",
   "c028176336250719": "N'offre aucune connexion utilisable par T3 Code.",
   "6d094f19f872ffda": "Outils",
-  "75e8099219eb8b02": "outils tools mcp serveur connexion déconnexion oauth passerelle gateway connecteur jeton révoquer"
+  "75e8099219eb8b02": "outils tools mcp serveur connexion déconnexion oauth passerelle gateway connecteur jeton révoquer",
+  "e9527838e38b52d1": "Désactivé dans les paramètres. T3 Code conserve sa connexion.",
+  "3c68f10b11e4853c": "Désactivé dans les paramètres."
 }

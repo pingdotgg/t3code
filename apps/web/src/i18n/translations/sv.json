@@ -22121,5 +22121,7 @@
   "b5815e1321cba1cb": "Inte inloggad. Agenter använder sin egen inloggning, om de har en.",
   "c028176336250719": "Erbjuder ingen inloggning som T3 Code kan använda.",
   "6d094f19f872ffda": "Verktyg",
-  "75e8099219eb8b02": "verktyg tools mcp server logga in logga ut oauth gateway anslutning token återkalla"
+  "75e8099219eb8b02": "verktyg tools mcp server logga in logga ut oauth gateway anslutning token återkalla",
+  "e9527838e38b52d1": "Avstängd i inställningarna. T3 Code har kvar inloggningen.",
+  "3c68f10b11e4853c": "Avstängd i inställningarna."
 }

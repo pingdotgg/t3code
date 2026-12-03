@@ -231,8 +231,9 @@ it.effect("keeps a provider session another thread still works on", () =>
 );
 
 /** Settings → Tools: the environment's servers, with an OAuth double that remembers sign-ins. */
-const toolsHarness = (enabled: boolean) => {
-  const signedIn = new Set<string>();
+const toolsHarness = (enabled: boolean, options: { readonly signOutFails?: boolean } = {}) => {
+  // `old` is switched off in settings but still holds T3's sign-in.
+  const signedIn = new Set<string>(["old"]);
   const calls = { policyChanged: 0 };
   const layer = McpSignIn.layer.pipe(
     Layer.provide(
@@ -252,7 +253,15 @@ const toolsHarness = (enabled: boolean) => {
           ),
         start: () => Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
         complete: (server) => Effect.sync(() => void signedIn.add(server.name)),
-        signOut: (server) => Effect.sync(() => void signedIn.delete(server.name)),
+        signOut: (server) =>
+          options.signOutFails
+            ? Effect.fail(
+                new McpClientOAuth.McpClientOAuthError({
+                  server: server.name,
+                  detail: `Couldn't sign out of ${server.name}.`,
+                }),
+              )
+            : Effect.sync(() => void signedIn.delete(server.name)),
       }),
     ),
     Layer.provide(
@@ -274,6 +283,10 @@ const toolsHarness = (enabled: boolean) => {
           docs: {
             enabled: true,
             transport: { type: "http", url: "https://docs.example/mcp", headers: [] },
+          },
+          old: {
+            enabled: false,
+            transport: { type: "http", url: "https://old.example/mcp", headers: [] },
           },
           plain: {
             enabled: true,
@@ -308,6 +321,12 @@ it.effect("lists the environment's servers for the gateway without a secret", ()
         { name: "docs", summary: "https://docs.example/mcp", signIn: "no-sign-in" },
         { name: "files", summary: "files-mcp", unavailable: "runs-locally", signIn: "no-sign-in" },
         { name: "logs", summary: "https://logs.example/mcp", signIn: "signed-out" },
+        {
+          name: "old",
+          summary: "https://old.example/mcp",
+          unavailable: "turned-off",
+          signIn: "signed-in",
+        },
         {
           name: "plain",
           summary: "http://plain.example/mcp",
@@ -351,5 +370,20 @@ it.effect("signs a server in and out from Settings, and only while T3 can serve 
       (yield* off.gatewayServers).servers.find((s) => s.name === "logs")?.unavailable,
       "labs-off",
     );
+  }),
+);
+
+it.effect("signs a switched-off server out, and says when signing out fails", () =>
+  Effect.gen(function* () {
+    const service = yield* toolsHarness(true).signIn;
+    const old = { server: McpServerName.make("old") };
+    assert.include((yield* Effect.flip(service.gatewaySignInStart(old))).detail, "can't sign");
+    yield* service.gatewaySignOut(old);
+    const listed = (yield* service.gatewayServers).servers.find((s) => s.name === "old");
+    assert.strictEqual(listed?.signIn, "signed-out");
+
+    const failing = yield* toolsHarness(true, { signOutFails: true }).signIn;
+    const error = yield* Effect.flip(failing.gatewaySignOut(old));
+    assert.include(error.detail, "Couldn't sign out");
   }),
 );

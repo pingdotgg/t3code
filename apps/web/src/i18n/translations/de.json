@@ -22325,5 +22325,7 @@
   "b5815e1321cba1cb": "Nicht angemeldet. Agenten nutzen ihre eigene Anmeldung, falls vorhanden.",
   "c028176336250719": "Bietet keine Anmeldung, die T3 Code nutzen kann.",
   "6d094f19f872ffda": "Tools",
-  "75e8099219eb8b02": "werkzeuge tools mcp server anmelden abmelden oauth gateway connector token widerrufen"
+  "75e8099219eb8b02": "werkzeuge tools mcp server anmelden abmelden oauth gateway connector token widerrufen",
+  "e9527838e38b52d1": "In den Einstellungen deaktiviert. T3 Code ist weiterhin angemeldet.",
+  "3c68f10b11e4853c": "In den Einstellungen deaktiviert."
 }

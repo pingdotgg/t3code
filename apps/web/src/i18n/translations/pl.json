@@ -23865,5 +23865,7 @@
   "b5815e1321cba1cb": "Niezalogowano. Agenci używają własnego logowania, jeśli je mają.",
   "c028176336250719": "Nie oferuje logowania, z którego T3 Code może skorzystać.",
   "6d094f19f872ffda": "Narzędzia",
-  "75e8099219eb8b02": "narzędzia tools mcp serwer zaloguj wyloguj oauth brama gateway konektor token unieważnij"
+  "75e8099219eb8b02": "narzędzia tools mcp serwer zaloguj wyloguj oauth brama gateway konektor token unieważnij",
+  "e9527838e38b52d1": "Wyłączony w ustawieniach. T3 Code nadal przechowuje logowanie.",
+  "3c68f10b11e4853c": "Wyłączony w ustawieniach."
 }

@@ -22271,5 +22271,7 @@
   "b5815e1321cba1cb": "Não conectado. Os agentes usam o próprio login, se tiverem.",
   "c028176336250719": "Não oferece um login que o T3 Code possa usar.",
   "6d094f19f872ffda": "Ferramentas",
-  "75e8099219eb8b02": "ferramentas tools mcp servidor entrar sair login oauth gateway conector token revogar"
+  "75e8099219eb8b02": "ferramentas tools mcp servidor entrar sair login oauth gateway conector token revogar",
+  "e9527838e38b52d1": "Desativado nas configurações. O T3 Code ainda mantém o login.",
+  "3c68f10b11e4853c": "Desativado nas configurações."
 }

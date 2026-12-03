@@ -259,7 +259,7 @@ export class McpClientOAuth extends Context.Service<
     ) => Effect.Effect<string | undefined>;
     readonly holdsToken: (server: ResolvedMcpServer) => Effect.Effect<boolean>;
     /** Forgets T3's sign-in to the server, and any sign-in still waiting for its address. */
-    readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void>;
+    readonly signOut: (server: ResolvedMcpServer) => Effect.Effect<void, McpClientOAuthError>;
   }
 >()("t3/mcp/McpClientOAuth") {}
 
@@ -753,7 +753,11 @@ const make = Effect.gen(function* () {
       key,
       Effect.gen(function* () {
         pending.delete(key);
-        yield* forget(server);
+        unsaved.delete(key);
+        // Unlike a lapsed grant's cleanup, a sign-out the user asked for must not pretend.
+        yield* store
+          .remove(key)
+          .pipe(Effect.mapError(() => fail(server, `Couldn't sign out of ${server.name}.`)));
       }),
     );
   });
