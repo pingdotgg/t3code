@@ -1031,6 +1031,13 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           ? null
           : { environmentId: asked, label: known?.label ?? asked };
       };
+      // apps/web waits for an environment's first connection before saying it is away.
+      const starting =
+        route.search.env !== undefined &&
+        route.search.env !== environmentId &&
+        model.environments.some(
+          (env) => env.environmentId === route.search.env && env.connectionPhase === "connecting",
+        );
       return environmentId === null
         ? null
         : WorkflowsView(h, {
@@ -1041,7 +1048,8 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
               search: route.search,
               environmentId,
               environments: page.connectedEnvironments,
-              away: awayEnvironment(route.search.env),
+              away: starting ? null : awayEnvironment(route.search.env),
+              starting,
             },
             onEmit: (event) => {
               switch (event._tag) {

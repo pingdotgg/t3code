@@ -110,6 +110,47 @@ it.effect("an address naming an environment that is away says so, not another's 
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
+it.effect("an address naming an environment still making its first connection waits for it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* router.push(AppRoute.Workflows({ search: { env: EnvironmentId.make("build-box") } }));
+    yield* play.expect(Locator.text("Loading workflow runs…")).toExist();
+    yield* play.expect(Locator.text("build-box is not connected")).toBeAbsent();
+    yield* play.expect(Locator.text("Ship release 2.0.1?")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTest({
+        url: "/workflows",
+        environments: [
+          LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+          {
+            environmentId: EnvironmentId.make("build-box"),
+            label: "build-box",
+            primary: false,
+            phase: "connecting",
+            connectionPhase: "connecting",
+            error: null,
+            address: "https://build-box.example.com",
+          },
+        ],
+        seeds: { "build-box": { shell: { projects: [], threads: [] } } },
+      }),
+    ),
+  ),
+);
+
+it.effect("a pane link without its run says so instead of Loading forever", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* router.push(
+      AppRoute.Workflows({ search: { pane: JSON.stringify([{ kind: "issue", key: "demo" }]) } }),
+    );
+    yield* play.expect(Locator.text("This link does not say which run this is from.")).toExist();
+  }).pipe(Effect.provide(makeTestLayer("/workflows"))),
+);
+
 it.effect("a hosted pairing link opens its own page even in a paired browser", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

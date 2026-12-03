@@ -370,8 +370,10 @@ export const WorkflowPane = Html.component({
       }
       if (activeReference === null) {
         return status(
-          detailError ??
-            (detail === null ? m(msg("Loading…")) : m(msg("This run no longer lists it."))),
+          props.runId === null
+            ? m(msg("This link does not say which run this is from."))
+            : (detailError ??
+                (detail === null ? m(msg("Loading…")) : m(msg("This run no longer lists it.")))),
         );
       }
       const issue = workflowReferenceIssue(activeReference);

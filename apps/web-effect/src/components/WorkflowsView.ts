@@ -135,6 +135,8 @@ export const WorkflowsProps = Schema.Struct({
   away: Schema.optional(
     Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, label: Schema.String })),
   ),
+  /** The environment the address names is still making its first connection. */
+  starting: Schema.optional(Schema.Boolean),
 });
 export type WorkflowsProps = typeof WorkflowsProps.Type;
 
@@ -714,6 +716,15 @@ const WorkflowsViewBase = Html.component({
           props: { file: model.file, environmentId: h.props.environmentId, theme: h.props.theme },
           onEmit: (event) => WorkflowsMessage.RequestedOpenFileDefinitions({ name: event.name }),
         }),
+      );
+    }
+
+    if (h.props.starting === true) {
+      return frame(
+        h.p
+          .attr("role", "status")
+          .class("p-6 text-sm text-muted-foreground")
+          .children(m(msg("Loading workflow runs…"))),
       );
     }
 
