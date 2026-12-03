@@ -8,9 +8,9 @@ For overall fork goals, invariants, and commands, see the root [README.md](../..
 
 Each initiative gets its own folder (`docs/mtalk/<workstream>/`) capturing the problem, paths considered, the decision we landed on, and what was built.
 
-| Workstream   | Status | Summary                                                                                  |
-| ------------ | ------ | ---------------------------------------------------------------------------------------- |
-| _(none yet)_ | —      | Add a folder under `docs/mtalk/<workstream>/` when starting a new design or exploration. |
+| Workstream                                           | Status  | Summary                                                                                                                                                                                                      |
+| ---------------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [remote-environments](remote-environments/README.md) | Decided | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover. |
 
 ### Recommended Workstream Layout
 
