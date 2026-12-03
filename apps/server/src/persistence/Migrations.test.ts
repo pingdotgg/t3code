@@ -77,6 +77,7 @@ describe("runMigrations", () => {
         [126, "WorkflowRunTagIndex"],
         [127, "PullRequestThreadIndex"],
         [128, "WorkflowRunReferenceLookup"],
+        [129, "ScheduledTaskPendingOutcome"],
       ]);
       assert.deepStrictEqual(yield* history, migrationManifest);
       assert.deepStrictEqual(yield* sql`SELECT cents FROM usage_subscription_payments`, [

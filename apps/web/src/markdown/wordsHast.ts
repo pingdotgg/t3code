@@ -73,8 +73,9 @@ const CODEX_DIRECTIVES = ["codex-file-citation", "codex-followup", "artifact-tem
 const VOID = new Set("area base br col embed hr img input link meta source track wbr".split(" "));
 
 const TAG =
-  /<(\/?)([a-zA-Z][\w:-]*)((?:\s+[^\s"'>/=]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*)\s*(\/?)>|<!--(?:-?>|[\s\S]*?(?:-->|$))|<![^>]*>|<\?[\s\S]*?\?>/g;
-const ATTRIBUTE = /([^\s"'>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  /<(\/?)([a-zA-Z][\w:-]*)((?:[\t\n\f\r ]+[^\t\n\f\r "'>/=]+(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"[^"]*"|'[^']*'|[^\t\n\f\r "'=<>`]+))?)*)[\t\n\f\r ]*(\/?)>|<!--(?:-?>|[\s\S]*?(?:-->|$))|<![^>]*>|<\?[\s\S]*?\?>/g;
+const ATTRIBUTE =
+  /([^\t\n\f\r "'>/=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r "'=<>`]+)))?/g;
 
 // Start tags an HTML parser closes an open `<p>` for, and the elements that scope that search.
 const CLOSES_PARAGRAPH = new Set(
@@ -314,20 +315,21 @@ function normalizeRawTables(node: Root | Element) {
     if (child.type === "element") normalizeRawTables(child);
   }
   if (node.type !== "element" || node.tagName !== "table") return;
-  if (!node.children.some((child) => isElement(child, "tr"))) return;
-  const children: ElementContent[] = [];
-  let body: Element | undefined;
-  for (const child of node.children) {
+  const first = node.children.findIndex((child) => isElement(child, "tr"));
+  if (first < 0) return;
+  const children = node.children.slice(0, first);
+  let rows: ElementContent[] | undefined;
+  for (const child of node.children.slice(first)) {
     if (isElement(child, "tr")) {
-      if (!body) {
-        body = { type: "element", tagName: "tbody", properties: {}, children: [] };
-        children.push(body);
+      if (!rows) {
+        rows = [];
+        children.push({ type: "element", tagName: "tbody", properties: {}, children: rows });
       }
-      body.children.push(child);
-    } else if (body && child.type === "text" && child.value.trim() === "") {
-      body.children.push(child);
+      rows.push(child);
+    } else if (rows && child.type === "text" && /^[\t\n\f\r ]*$/.test(child.value)) {
+      rows.push(child);
     } else {
-      body = undefined;
+      rows = undefined;
       children.push(child);
     }
   }
@@ -529,7 +531,7 @@ function recoverIndentedCode(
   if (!isElement(code, "pre") || start === undefined || itemStart === undefined) return false;
   let value = textOf(code);
   if (!/^[\t ]/.test(value)) return false;
-  if (walk.source.slice(itemStart, start).includes("\n") || /[`~]/.test(walk.source[start]!)) {
+  if (/[\r\n]/.test(walk.source.slice(itemStart, start)) || /[`~]/.test(walk.source[start]!)) {
     return false;
   }
   value = expandIndentedCodeTabs(value, walk.source, itemStart);
@@ -582,7 +584,7 @@ function isLooseList(list: Root | Element, source: string): boolean {
     (item, index) =>
       item.children.some((child) => isElement(child, "p")) ||
       (index > 0 &&
-        /\n[ \t>]*\n/.test(
+        /(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/.test(
           source.slice(
             items[index - 1]!.position?.end.offset ?? 0,
             item.position?.start.offset ?? 0,
@@ -1377,16 +1379,17 @@ export function codexDirectiveSources(markdown: string): CodexDirectiveSource[] 
       const name = child.properties.dataDirective;
       if (typeof name === "string" && child.position) {
         const { start, end } = child.position;
+        const attributes = directiveAttributes(child);
         const hasLabel = textOf(child).trim().length > 0;
         found.push({
           name,
-          attributes: directiveAttributes(child),
+          attributes,
           start: start.offset!,
           end: end.offset!,
           label: hasLabel ? directiveLabel(markdown, child) : "",
           inLink,
         });
-        if (name === "codex-followup" && !hasLabel) continue;
+        if (name === "codex-followup" && (!hasLabel || !attributes.prompt?.trim())) continue;
       }
       visit(child, inLink || child.tagName === "a");
     }
@@ -1496,7 +1499,7 @@ const footnoteRefAnchor = (node: Element) => {
 /** Labels of the footnotes `markdown` defines, in quotes and lists too, as Words reads them. */
 export function markdownFootnoteLabels(markdown: string): string[] {
   const candidates = new Map<string, string>();
-  for (const match of markdown.matchAll(/\[\^([^\s[\]]+)\]:/g)) {
+  for (const match of markdown.matchAll(/\[\^((?:[^\s\\[\]]|\\.)+)\]:/g)) {
     const key = match[1]!.toLowerCase();
     if (!candidates.has(key)) candidates.set(key, match[1]!);
   }

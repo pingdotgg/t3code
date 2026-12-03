@@ -5957,6 +5957,7 @@
   "8f4c4946ba647529": ["Falló la subida de «", ["name"], "» (", ["status"], ")."],
   "6d25f6996ff2f18f": ["Falló la subida de «", ["name"], "»."],
   "35325225704f953e": "Reintenta o quita el adjunto fallido",
+  "730db67b8fa5c1ac": [["label"], " · no disponible"],
   "79da500ca91c35a5": ["Quita elementos de contexto hasta que haya como máximo ", ["max"], "."],
   "01a507dd2f1371f2": "Este borrador tiene demasiado contexto para enviarlo. Quita algunos elementos de contexto e inténtalo de nuevo.",
   "b62a86a779ee0f28": "Esta selección de contexto es demasiado grande para copiarla. Selecciona menos elementos.",

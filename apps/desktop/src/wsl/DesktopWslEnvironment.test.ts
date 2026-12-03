@@ -583,6 +583,21 @@ const registrySpawner = (keys: ReadonlyArray<string>, pendingKey?: string) =>
                     : 1,
                 ),
               ),
+        exitStatus:
+          pendingKey !== undefined &&
+          command._tag === "StandardCommand" &&
+          command.args.includes(pendingKey)
+            ? Effect.never
+            : Effect.succeed({
+                _tag: "Exited",
+                code: ChildProcessSpawner.ExitCode(
+                  command._tag === "StandardCommand" &&
+                    command.command === "reg.exe" &&
+                    [SERVICES_ROOT, ...keys].some((key) => command.args.includes(key))
+                    ? 0
+                    : 1,
+                ),
+              }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         stdin: Sink.drain,
@@ -642,6 +657,7 @@ describe("makeIsAvailable", () => {
             stderr: Stream.make(denied),
             all: Stream.make(denied),
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,
@@ -690,6 +706,7 @@ describe("windowsToWslPathImpl", () => {
             stderr: Stream.empty,
             all: stdout,
             exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(0)),
+            exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
             isRunning: Effect.succeed(false),
             kill: () => Effect.void,
             stdin: Sink.drain,
