@@ -2,7 +2,7 @@ import type { View } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import { mFallback, msg } from "gt-i18n";
 import type { M as Messages } from "gt-i18n";
-import { Button as KitButton } from "effect/ui/kit";
+import { Collapsible as KitCollapsible } from "effect/ui/kit";
 
 import { Icons } from "../components/Icons.ts";
 import { Button } from "./Button.ts";
@@ -229,10 +229,14 @@ export const Note = <M>(h: Html.H<M>) =>
     "px-3 py-3 text-sm text-muted-foreground sm:px-4",
   );
 
-/** The "Advanced" fold at the bottom of a section. */
+/**
+ * The "Advanced" fold at the bottom of a section, on ui-kit's `Collapsible`. Two folds under one
+ * component need distinct keys; without `key`, the fold is keyed by its `onToggle` message.
+ */
 export const AdvancedFold = <M, C extends View.Children<M>>(
   h: Html.H<M>,
   options: {
+    readonly key?: string | undefined;
     readonly open: boolean;
     readonly onToggle: M;
     readonly label?: string | undefined;
@@ -241,23 +245,32 @@ export const AdvancedFold = <M, C extends View.Children<M>>(
     readonly children: C;
   },
 ) =>
-  h.div.children(
-    KitButton(h, { onPress: options.onToggle })
-      .attr("aria-expanded", options.open ? "true" : "false")
-      .class(
-        "flex min-h-10 w-full items-center gap-1.5 px-3 text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4",
-      )
-      .children(
-        h.span
-          .class("inline-flex transition-transform", options.open ? "rotate-90" : "")
-          .children(Icons.chevronRight(h, 14)),
-        options.label ?? (options.resolve ?? mFallback)(msg("Advanced")),
-      ),
-    options.open
-      ? h.div
-          .class(
-            "border-t border-border [&>*:not(:first-child)]:border-t [&>*:not(:first-child)]:border-border",
-          )
-          .children(options.children)
-      : null,
-  );
+  KitCollapsible(h, {
+    key: options.key ?? JSON.stringify(options.onToggle),
+    props: { open: options.open },
+    onEmit: (event) => (event._tag === "Toggled" ? options.onToggle : undefined),
+    view: (fold) =>
+      fold
+        .root(h.div.attr("data-slot", "settings-advanced-fold"))
+        .children(
+          fold
+            .trigger(
+              h.button.class(
+                "group flex min-h-10 w-full cursor-pointer items-center gap-1.5 px-3 text-left text-xs font-medium text-muted-foreground outline-none transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring sm:px-4",
+              ),
+            )
+            .children(
+              h.span
+                .class("inline-flex transition-transform group-data-panel-open:rotate-90")
+                .children(Icons.chevronRight(h, 14)),
+              options.label ?? (options.resolve ?? mFallback)(msg("Advanced")),
+            ),
+          fold
+            .panel(
+              h.div.class(
+                "border-t border-border [&>*:not(:first-child)]:border-t [&>*:not(:first-child)]:border-border",
+              ),
+            )
+            ?.children(options.children) ?? null,
+        ),
+  });

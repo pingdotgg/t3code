@@ -20,6 +20,7 @@ import {
   Popover,
   SegmentedControl,
   Select,
+  Settings,
   Sheet,
   Switch,
   Tabs,
@@ -614,5 +615,55 @@ it.effect("tooltips open on buttons and on wrappers, keyed beside each other", (
     yield* play.fire(HtmlLocator.role("link", { name: "Docs" }), "pointerenter");
     yield* TestClock.adjust("600 millis");
     yield* play.expect(Locator.text("Docs tip")).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+const FoldMsg = UiSchema.TaggedEnum({ ToggledFold: { fold: Schema.String } });
+
+const Folds = Html.component({
+  name: "Folds",
+  model: Schema.Struct({ open: Schema.Array(Schema.String) }),
+  message: FoldMsg,
+}).make({
+  init: () => ({ open: [] }),
+  update: {
+    ToggledFold: ($, { fold }) =>
+      $.evolve({
+        open: (open) => (open.includes(fold) ? open.filter((f) => f !== fold) : [...open, fold]),
+      }),
+  },
+  view: (h, model) =>
+    h.div(
+      Settings.AdvancedFold(h, {
+        open: model.open.includes("creation"),
+        label: "Creation",
+        onToggle: FoldMsg.ToggledFold({ fold: "creation" }),
+        children: [h.p.children("Creation body")],
+      }),
+      Settings.AdvancedFold(h, {
+        open: model.open.includes("cleanup"),
+        label: "Cleanup",
+        onToggle: FoldMsg.ToggledFold({ fold: "cleanup" }),
+        children: [h.p.children("Cleanup body")],
+      }),
+    ),
+});
+
+it.effect("advanced folds open and close on their own, side by side without keys", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Folds, {});
+    const creation = HtmlLocator.role("button", { name: "Creation" });
+    yield* play.expect(Locator.text("Creation body")).toBeAbsent();
+    yield* play.expect(creation).toHaveAttributes({ "aria-expanded": "false" });
+
+    yield* play.click(creation);
+    yield* play.expect(Locator.text("Creation body")).toExist();
+    yield* play.expect(Locator.text("Cleanup body")).toBeAbsent();
+    yield* play
+      .expect(creation)
+      .toHaveAttributes({ "aria-expanded": "true", "data-panel-open": "" });
+
+    yield* play.click(creation);
+    yield* play.expect(Locator.text("Creation body")).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
 );

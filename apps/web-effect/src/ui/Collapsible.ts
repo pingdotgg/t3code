@@ -45,7 +45,7 @@ const TONES: Record<SectionHeaderTone, { readonly label: string; readonly line: 
  */
 export const SectionHeader = <M>(
   h: Html.H<M>,
-  collapsible: Pick<CollapsibleParts, "trigger" | "open">,
+  collapsible: Pick<CollapsibleParts, "trigger">,
   options: {
     readonly title: View.Input<M>;
     readonly count?: number | undefined;
@@ -64,7 +64,7 @@ export const SectionHeader = <M>(
     .trigger(
       withBaseClass(
         h.button.attr("data-slot", "collapsible-section-header"),
-        "flex h-8 w-full cursor-pointer items-center gap-2 rounded-md text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
+        "group flex h-8 w-full cursor-pointer items-center gap-2 rounded-md text-left text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70",
         options.variant === "panel" ? "ps-2 pe-2.5" : "px-2",
         tone.label,
       ),
@@ -76,7 +76,9 @@ export const SectionHeader = <M>(
         .class("h-px min-w-2 flex-1", tone.line, accessory === null ? "" : "invisible"),
       accessory,
       h.span
-        .class("inline-flex shrink-0 transition-transform", collapsible.open ? "" : "-rotate-90")
+        .class(
+          "inline-flex shrink-0 -rotate-90 transition-transform group-data-panel-open:rotate-0",
+        )
         .children(Icons.chevronDown(h, 12)),
     );
 };
