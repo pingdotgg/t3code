@@ -27,6 +27,7 @@ export function LabsSettingsPanel() {
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
         <WorkflowsRow />
+        <BotSaveProcedureRow />
         <BotDeliverablesRow />
         <BotEventConnectorRow />
         <BotMemoryProvenanceRow />
@@ -395,6 +396,33 @@ function WorkflowsRow() {
           checked={settings.workflowsEnabled}
           onCheckedChange={(checked) => updateSettings({ workflowsEnabled: Boolean(checked) })}
           aria-label={gt("Workflows")}
+        />
+      }
+    />
+  );
+}
+
+function BotSaveProcedureRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("bot-save-procedure")}
+      settingKeys={["botSaveProcedureEnabled"]}
+      description={gt(
+        "Save a successful run as a reusable skill or a disabled routine draft. Undo removes what the save installed.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["botSaveProcedureEnabled"]}
+          checked={settings.botSaveProcedureEnabled}
+          onCheckedChange={(checked) =>
+            updateSettings({ botSaveProcedureEnabled: Boolean(checked) })
+          }
+          aria-label={gt("Save run as procedure")}
         />
       }
     />

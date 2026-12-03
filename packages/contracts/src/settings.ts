@@ -1429,6 +1429,7 @@ export const ServerSettings = Schema.Struct({
   worktreesDirectory: TrimmedString.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   /** macOS only, Labs beta: clone new worktrees from a cached checkout instead of writing every file. */
   fastWorktreeCheckout: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  botSaveProcedureEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Labs beta: structured run result reports for bot, task, and workflow runs. */
   botRunReportsEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** Server-maintained history keeps old worktrees eligible for cleanup and review diffs. */
@@ -2013,6 +2014,7 @@ export const ServerSettingsPatch = Schema.Struct({
   guestSharingEnabled: Schema.optionalKey(Schema.Boolean),
   linkedEnvironmentsEnabled: Schema.optionalKey(Schema.Boolean),
   workflowsEnabled: Schema.optionalKey(Schema.Boolean),
+  botSaveProcedureEnabled: Schema.optionalKey(Schema.Boolean),
   botDeliverablesEnabled: Schema.optionalKey(Schema.Boolean),
   botEventConnectorEnabled: Schema.optionalKey(Schema.Boolean),
   botMemoryProvenanceEnabled: Schema.optionalKey(Schema.Boolean),

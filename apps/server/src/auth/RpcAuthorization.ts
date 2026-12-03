@@ -153,6 +153,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.botRunReportsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.botRunReportsResume]: AuthOrchestrationOperateScope,
   [WS_METHODS.botsGet]: AuthOrchestrationReadScope,
+  [WS_METHODS.botProceduresList]: AuthOrchestrationReadScope,
+  [WS_METHODS.botProceduresSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.teamsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.pipelinesSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.downtimeRecoveryList]: AuthOrchestrationReadScope,
@@ -162,6 +164,8 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGetDefinition]: AuthFilesystemReadScope,
   [WS_METHODS.secretsAnswerRequest]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botProceduresSave]: AuthOrchestrationOperateScope,
+  [WS_METHODS.botProceduresUndo]: AuthOrchestrationOperateScope,
   // Delivery logs hold request bodies, so they need the same scope as the URL.
   [WS_METHODS.scheduledTasksListWebhookDeliveries]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksGetWebhookDelivery]: AuthOrchestrationOperateScope,

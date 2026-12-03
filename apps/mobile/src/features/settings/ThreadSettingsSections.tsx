@@ -136,6 +136,15 @@ export function SettingsLabsRouteScreen() {
           )}
         />
         <MachineBetaSection
+          title={gt("Save run as procedure")}
+          icon="doc.text"
+          capability={null}
+          setting="botSaveProcedureEnabled"
+          description={gt(
+            "Save a successful run as a reusable skill or a disabled routine draft. Undo removes what the save installed.",
+          )}
+        />
+        <MachineBetaSection
           title={gt("Bot deliverables")}
           icon="doc.text"
           capability={null}
@@ -398,7 +407,8 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "botMemoryProvenanceEnabled"
   | "botEventConnectorEnabled"
-  | "botDeliverablesEnabled";
+  | "botDeliverablesEnabled"
+  | "botSaveProcedureEnabled";
 
 /** One switch per connected machine that offers the beta, since each machine's own setting decides. */
 /**
@@ -520,7 +530,9 @@ function MachineBetaSection({
                             ? { botEventConnectorEnabled: value }
                             : setting === "botMemoryProvenanceEnabled"
                               ? { botMemoryProvenanceEnabled: value }
-                              : { fastWorktreeCheckout: value },
+                              : setting === "botSaveProcedureEnabled"
+                                ? { botSaveProcedureEnabled: value }
+                                : { fastWorktreeCheckout: value },
                   },
                 })
               }

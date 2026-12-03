@@ -595,6 +595,13 @@ describe("server model preferences", () => {
   });
 });
 
+it("botSaveProcedureEnabled defaults off and decodes in patches", () => {
+  expect(decodeServerSettings({}).botSaveProcedureEnabled).toBe(false);
+  expect(decodeServerSettingsPatch({ botSaveProcedureEnabled: true }).botSaveProcedureEnabled).toBe(
+    true,
+  );
+});
+
 it("server settings decode botRunReportsEnabled defaulting to false", () => {
   const decoded = decodeServerSettings({});
   expect(decoded.botRunReportsEnabled).toBe(false);

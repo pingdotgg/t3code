@@ -499,6 +499,15 @@ import {
   TeamUpsertInput,
 } from "./bot.ts";
 import {
+  BotProcedureListInput,
+  BotProcedureListResult,
+  BotProcedureSaveInput,
+  BotProcedureSaveResult,
+  BotProcedureUndoInput,
+  BotProcedureUndoResult,
+  BotProcedureError,
+} from "./botProcedure.ts";
+import {
   BotDeliverableError,
   BotDeliverableIndexInput,
   BotDeliverableIndexResult,
@@ -785,6 +794,10 @@ export const WS_METHODS = {
   pipelinesUpsert: "pipelines.upsert",
   pipelinesDelete: "pipelines.delete",
   pipelinesRun: "pipelines.run",
+  botProceduresList: "botProcedures.list",
+  botProceduresSubscribe: "botProcedures.subscribe",
+  botProceduresSave: "botProcedures.save",
+  botProceduresUndo: "botProcedures.undo",
 
   downtimeRecoveryList: "downtimeRecovery.list",
   downtimeRecoverySubscribe: "downtimeRecovery.subscribe",
@@ -2713,6 +2726,31 @@ const WsBotsExportRpc = Rpc.make(WS_METHODS.botsExport, {
   error: Schema.Union([BotError, EnvironmentAuthorizationError]),
 });
 
+const WsBotProceduresListRpc = Rpc.make(WS_METHODS.botProceduresList, {
+  payload: BotProcedureListInput,
+  success: BotProcedureListResult,
+  error: Schema.Union([BotProcedureError, EnvironmentAuthorizationError]),
+});
+
+const WsBotProceduresSubscribeRpc = Rpc.make(WS_METHODS.botProceduresSubscribe, {
+  payload: BotProcedureListInput,
+  success: BotProcedureListResult,
+  error: Schema.Union([BotProcedureError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsBotProceduresSaveRpc = Rpc.make(WS_METHODS.botProceduresSave, {
+  payload: BotProcedureSaveInput,
+  success: BotProcedureSaveResult,
+  error: Schema.Union([BotProcedureError, EnvironmentAuthorizationError]),
+});
+
+const WsBotProceduresUndoRpc = Rpc.make(WS_METHODS.botProceduresUndo, {
+  payload: BotProcedureUndoInput,
+  success: BotProcedureUndoResult,
+  error: Schema.Union([BotProcedureError, EnvironmentAuthorizationError]),
+});
+
 const WsBotDeliverablesListRpc = Rpc.make(WS_METHODS.botDeliverablesList, {
   payload: BotDeliverableListInput,
   success: BotDeliverableListResult,
@@ -2995,6 +3033,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsBotsImportScanRpc,
   WsBotsImportApplyRpc,
   WsBotsExportRpc,
+  WsBotProceduresListRpc,
+  WsBotProceduresSubscribeRpc,
+  WsBotProceduresSaveRpc,
+  WsBotProceduresUndoRpc,
   WsTeamsSubscribeRpc,
   WsTeamsUpsertRpc,
   WsTeamsDeleteRpc,
