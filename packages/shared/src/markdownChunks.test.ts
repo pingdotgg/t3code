@@ -1049,6 +1049,48 @@ describe("chunked Markdown footnotes", () => {
   });
 
   it.each([
+    ["across rows", "| a | b |\n| --- | --- |\n| `unclosed | x |\n| [^1] | ` |"],
+    ["across header cells", "| ` | [^1] | ` |\n| --- | --- | --- |"],
+    ["with an escaped pipe inside code", "| a | b |\n| --- | --- |\n| `a\\|[^2]` | [^1] |"],
+  ])("matches GFM table footnotes %s", (_name, table) => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const text = `${filler}${table}\n\n${filler}[^1]: note\n[^2]: hidden\n`;
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+    const render = (source: string) => toHtml(parser.runSync(parser.parse(source)));
+    const reference = 'href="#user-content-fn-1"';
+    expect(render(text)).toContain(reference);
+    expect(render(text)).not.toContain('href="#user-content-fn-2"');
+
+    const { chunks, definitions, footnotes } = splitMarkdown(text, 100);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["1"]);
+    const tableIndex = chunks.findIndex((chunk) => chunk.text.includes(table));
+    const prepared = prepareMarkdownChunk(
+      chunks[tableIndex]!.text,
+      tableIndex,
+      definitions,
+      footnotes,
+    );
+    expect(render(prepared.text)).toContain(reference);
+    expect(render(buildMarkdownFootnotesSection(definitions, footnotes)!.text)).toContain(
+      "<p>note ",
+    );
+  });
+
+  it.each([
+    ["ordered list starting at two", "| a |\n| --- |\n| x |\n2. item | [^1]", ["1"]],
+    ["list item with code", "| a | b |\n| --- | --- |\n| x | y |\n- `unclosed | [^1] | `", []],
+    ["lazy quote continuation", "> quote\n`unclosed\n| --- |\n[^1] | `", []],
+  ])("matches GFM footnotes around a table boundary: %s", (_name, block, refs) => {
+    const filler = "filler paragraph text.\n\n".repeat(10);
+    const text = `${filler}${block}\n\n${filler}[^1]: note\n`;
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+    const html = toHtml(parser.runSync(parser.parse(text)));
+    expect(html.includes('href="#user-content-fn-1"')).toBe(refs.length > 0);
+    expect(splitMarkdown(text, 100).footnotes?.chunkRefs.flat() ?? []).toEqual(refs);
+  });
+
+  it.each([
     ["a list item", "- Item[^a]`"],
     ["a quote", "> Quote[^a]`"],
     ["a thematic break", "***\nText[^a]`"],

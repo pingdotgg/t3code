@@ -363,8 +363,13 @@ function linkDestinationEnd(text: string, start: number): number {
   return -1;
 }
 
+function splitTableCells(line: string): string[] {
+  const cells = line.trim().split(/(?<=(?:^|[^\\])(?:\\\\)*)\|/);
+  return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
+}
+
 /** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, and link destinations. */
-function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): string[] {
+function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>, tableCell = false): string[] {
   if (!text.includes("[^")) return [];
   const refs: string[] = [];
   // Scans that found no close mark where later ones would fail too, so no text is rescanned.
@@ -475,7 +480,7 @@ function extractFootnoteRefs(text: string, definedKeys: ReadonlySet<string>): st
         j++;
       }
       if (j > i + 2 && text[j] === "]") {
-        const isDefAtLineStart = text[j + 1] === ":" && isAtLineStart(i);
+        const isDefAtLineStart = !tableCell && text[j + 1] === ":" && isAtLineStart(i);
         if (!isDefAtLineStart) {
           const label = text.slice(i + 2, j);
           if (definedKeys.has(label.toLowerCase())) {
@@ -749,12 +754,13 @@ function splitMarkdownBlocks(
           openedStandaloneBlock = false;
           handledAsFootnote = true;
         } else {
-          const continuesTable: boolean =
+          const startsTable: boolean =
+            !(inTable || afterQuote) &&
             paragraphOpen &&
-            (inTable ||
-              (line.includes("|") &&
-                sourceLines[lineIndex - 1]!.includes("|") &&
-                TABLE_DELIMITER.test(line)));
+            (line.includes("|") || line.includes(":")) &&
+            TABLE_DELIMITER.test(line) &&
+            splitTableCells(sourceLines[lineIndex - 1]!).length === splitTableCells(line).length;
+          const continuesTable: boolean = paragraphOpen && (inTable || startsTable);
           // An underline below a table row or a list item's lazy continuation is just text.
           setextHeading =
             !ambiguousHtml &&
@@ -980,7 +986,7 @@ function splitMarkdownBlocks(
                 !startsIndentedCode &&
                 !opensNonParagraph(itemContent)
               : !opensNonParagraph(line));
-          inTable = continuesTable && paragraphOpen;
+          inTable = continuesTable && paragraphOpen && !item;
           // Later `>` lines continue the quote's paragraph; only the first one interrupts.
           const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
           afterQuote = BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen);
@@ -998,6 +1004,8 @@ function splitMarkdownBlocks(
                 : (item && opensItem) || opensQuote
                   ? 3
                   : 1;
+            if (startsTable && isBodyLine[lineIndex - 1] === 1) isBodyLine[lineIndex - 1] = 4;
+            if (inTable && isBodyLine[lineIndex - 1] === 4) isBodyLine[lineIndex] = 4;
           }
         }
       }
@@ -1051,7 +1059,16 @@ function splitMarkdownBlocks(
         refs.push(...extractFootnoteRefs(block.join("\n"), capturedFootnoteKeys));
         block = [];
       };
+      let tableColumns = 0;
       for (let i = start; i < end; i++) {
+        if (isBodyLine[i] === 4) {
+          flushBlock();
+          const cells = splitTableCells(sourceLines[i]!);
+          if (i === start || isBodyLine[i - 1] !== 4) tableColumns = cells.length;
+          for (const cell of cells.slice(0, tableColumns))
+            refs.push(...extractFootnoteRefs(cell, capturedFootnoteKeys, true));
+          continue;
+        }
         // Headings and breaks stand alone; a list item or quote ends the paragraph before it
         // but its own text can run on, so code spans cannot pair across these boundaries.
         if (isBodyLine[i] === 2 || isBodyLine[i] === 3) flushBlock();
