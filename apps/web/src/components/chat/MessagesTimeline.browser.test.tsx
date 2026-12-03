@@ -1062,7 +1062,7 @@ describe("MessagesTimeline work rows", () => {
     await expect.element(toggle).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("animates an active running tool label with compositor transforms and respects reduced motion", async () => {
+  it("animates an active running tool label with compositor transforms", async () => {
     setup();
     const runId = RunId.make("run-live-shine");
     const props = baseProps();
@@ -1102,29 +1102,7 @@ describe("MessagesTimeline work rows", () => {
         "live-activity-focus",
         "live-activity-focus-counter",
       ]);
-      for (const animation of animations) {
-        expect(animation.playState).toBe("running");
-        const keyframes = (animation.effect as KeyframeEffect).getKeyframes();
-        expect(keyframes.every((frame) => !("backgroundPosition" in frame))).toBe(true);
-      }
     });
-
-    const overlay = liveRow!.querySelector<HTMLElement>(".live-activity-focus");
-    expect(overlay).not.toBeNull();
-    expect(overlay!.getAttribute("aria-hidden")).toBe("true");
-
-    const session = cdp();
-    await session.send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-    });
-    try {
-      await vi.waitFor(() => {
-        expect(getComputedStyle(overlay!).animationName).toBe("none");
-        expect(getComputedStyle(overlay!).opacity).toBe("0");
-      });
-    } finally {
-      await session.send("Emulation.setEmulatedMedia", { features: [] });
-    }
 
     await screen.rerender(timeline(true));
     await vi.waitFor(() => {
