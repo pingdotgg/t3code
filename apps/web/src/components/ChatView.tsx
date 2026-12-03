@@ -533,24 +533,21 @@ function createPromptHistoryReader(input: {
             : [],
         ),
       ),
-      earlier:
+      loadEarlier:
         threadRef && cursor !== null
-          ? {
-              cursor,
-              load: async () => {
-                await runAtomCommand(
-                  appAtomRegistry,
-                  threadEnvironment.loadEarlierHistory,
-                  {
-                    environmentId: threadRef.environmentId,
-                    input: {
-                      threadId: threadRef.threadId,
-                      ...(gap === undefined ? {} : { gapSeamItemId: gap.seamItemId }),
-                    },
+          ? async () => {
+              await runAtomCommand(
+                appAtomRegistry,
+                threadEnvironment.loadEarlierHistory,
+                {
+                  environmentId: threadRef.environmentId,
+                  input: {
+                    threadId: threadRef.threadId,
+                    ...(gap === undefined ? {} : { gapSeamItemId: gap.seamItemId }),
                   },
-                  { reportFailure: false },
-                );
-              },
+                },
+                { reportFailure: false },
+              );
             }
           : null,
     };

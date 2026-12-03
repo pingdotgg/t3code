@@ -43,10 +43,7 @@ interface ComposerPromptHistoryEntry {
 
 export interface ComposerPromptHistory {
   readonly entries: ReadonlyArray<ComposerPromptHistoryEntry>;
-  readonly earlier: {
-    readonly cursor: string;
-    readonly load: () => Promise<void>;
-  } | null;
+  readonly loadEarlier: (() => Promise<void>) | null;
 }
 
 export interface ComposerPromptHistoryPosition {

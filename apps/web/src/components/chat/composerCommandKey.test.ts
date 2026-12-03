@@ -25,7 +25,7 @@ function setup(prompt: string, composerRichTextEnabled: boolean) {
     followUpBehavior: "queue",
     isSoftwareKeyboardOpen: false,
     isLiteralPendingAnswer: false,
-    readPromptHistory: () => ({ entries: [], earlier: null }),
+    readPromptHistory: () => ({ entries: [], loadEarlier: null }),
     canRecallPromptHistory: () => false,
     pendingPromptHistoryRef: { current: null },
     promptHistoryPositionRef: { current: null },
@@ -98,7 +98,7 @@ it("keeps ArrowUp in the editor after a recalled prompt changes outside the edit
   const onKey = composerCommandKeyHandler({
     ...input,
     canRecallPromptHistory: () => true,
-    readPromptHistory: () => ({ entries: [], earlier: { cursor: "older", load } }),
+    readPromptHistory: () => ({ entries: [], loadEarlier: load }),
     promptHistoryPositionRef: {
       current: {
         targetKey: composerTargetKey(input.composerDraftTarget),
@@ -112,4 +112,56 @@ it("keeps ArrowUp in the editor after a recalled prompt changes outside the edit
 
   expect(load).not.toHaveBeenCalled();
   expect(handled).toBe(false);
+});
+
+it("loads one history page per ArrowUp and continues from the new cursor on the next press", async () => {
+  const { input } = setup("", true);
+  const firstPage = Promise.withResolvers<void>();
+  const secondPage = Promise.withResolvers<void>();
+  const loadFirstPage = vi.fn(() => firstPage.promise);
+  const loadSecondPage = vi.fn(() => secondPage.promise);
+  const pages = [
+    { entries: [], loadEarlier: loadFirstPage },
+    { entries: [], loadEarlier: loadSecondPage },
+    {
+      entries: [
+        {
+          id: "older-prompt",
+          prompt: "An older prompt",
+          mentions: { threadContexts: [], environmentContexts: [] },
+        },
+      ],
+      loadEarlier: null,
+    },
+  ] as const;
+  let page = 0;
+  const onKey = composerCommandKeyHandler({
+    ...input,
+    canRecallPromptHistory: () => true,
+    readPromptHistory: () => pages[page]!,
+  });
+  class FocusedEditor {
+    ownerDocument = { activeElement: this };
+  }
+  vi.stubGlobal("HTMLElement", FocusedEditor);
+  try {
+    const event = Object.assign(keyEvent("ArrowUp", false), { target: new FocusedEditor() });
+    expect(onKey("ArrowUp", event)).toBe(true);
+    expect(loadFirstPage).toHaveBeenCalledOnce();
+
+    page = 1;
+    firstPage.resolve();
+    await firstPage.promise;
+    expect(loadSecondPage).not.toHaveBeenCalled();
+    expect(input.promptRef.current).toBe("");
+
+    expect(onKey("ArrowUp", event)).toBe(true);
+    expect(loadSecondPage).toHaveBeenCalledOnce();
+    page = 2;
+    secondPage.resolve();
+    await secondPage.promise;
+    expect(input.promptRef.current).toBe("An older prompt");
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

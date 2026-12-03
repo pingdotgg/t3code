@@ -185,27 +185,23 @@ export function composerCommandKeyHandler(input: {
     };
     const history = readPromptHistory();
     if (recallStep(history)) return true;
-    if (direction === "forward" || history.earlier === null) return false;
+    const { loadEarlier } = history;
+    if (direction === "forward" || loadEarlier === null) return false;
 
     const target = event.target;
     const request = { targetKey: promptHistoryTargetKey };
     pendingPromptHistoryRef.current = request;
     void (async () => {
-      let earlier = history.earlier;
-      while (earlier !== null) {
-        await earlier.load();
-        if (
-          pendingPromptHistoryRef.current !== request ||
-          promptHistoryPositionRef.current !== recalled ||
-          promptRef.current !== currentPrompt ||
-          !(target instanceof HTMLElement) ||
-          target.ownerDocument.activeElement !== target ||
-          !canRecallPromptHistory(promptHistoryTargetKey, edge)
-        )
-          break;
-        const next = readPromptHistory();
-        if (recallStep(next) || next.earlier?.cursor === earlier.cursor) break;
-        earlier = next.earlier;
+      await loadEarlier();
+      if (
+        pendingPromptHistoryRef.current === request &&
+        promptHistoryPositionRef.current === recalled &&
+        promptRef.current === currentPrompt &&
+        target instanceof HTMLElement &&
+        target.ownerDocument.activeElement === target &&
+        canRecallPromptHistory(promptHistoryTargetKey, edge)
+      ) {
+        recallStep(readPromptHistory());
       }
       if (pendingPromptHistoryRef.current === request) pendingPromptHistoryRef.current = null;
     })();
