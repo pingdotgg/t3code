@@ -8,6 +8,7 @@ import {
   AuthMcpAuthorizationRequest,
   AuthSessionState,
   DEFAULT_TERMINAL_ID,
+  type EnvironmentId,
   GUEST_HISTORY_ROUTE,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
@@ -40,6 +41,7 @@ import * as Stream from "effect/Stream";
 import { HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import type * as Environments from "./Environments.ts";
+import * as EnvironmentServices from "./EnvironmentServices.ts";
 import * as SettingsCoreApi from "./SettingsCoreApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 
@@ -741,3 +743,25 @@ const make = Effect.gen(function* () {
 });
 
 export const layer = Layer.effect(OnboardingApi, make);
+
+/**
+ * Welcome sets up any known computer, as apps/web's WelcomePage takes an `environmentId`: the
+ * primary's service is the app root's; another computer's reads its own connection. The
+ * onboarding-done flag stays this client's.
+ */
+export const forEnvironment = Effect.gen(function* () {
+  const root = yield* OnboardingApi;
+  const settings = yield* SettingsCoreApi.SettingsCoreApi;
+  const environments = yield* EnvironmentServices.EnvironmentServices;
+  return (environmentId: EnvironmentId | null): Effect.Effect<OnboardingApi["Service"]> =>
+    environmentId === null
+      ? Effect.succeed(root)
+      : Effect.flatMap(environments.primaryId, (primaryId) =>
+          environmentId === primaryId
+            ? Effect.succeed(root)
+            : make.pipe(
+                Effect.provideService(SettingsCoreApi.SettingsCoreApi, settings),
+                Effect.provide(environments.get(environmentId)),
+              ),
+        );
+});

@@ -20,6 +20,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import * as SidebarApi from "../../services/SidebarApi.ts";
+import { makeInEnvironment } from "../palette/paletteEnvironment.ts";
 import { FolderSearch } from "lucide";
 
 import {
@@ -79,6 +80,8 @@ const IMPORT_SOURCE_NAMES: Record<AgentSessionSource, string> = {
 const PRIVACY_POLICY_URL = "https://t3.codes/privacy-policy";
 
 export const WelcomeModel = Schema.Struct({
+  /** The computer this page sets up, once the resume link is read; null is the primary. */
+  environmentId: Schema.NullOr(EnvironmentId),
   label: Schema.NullOr(Schema.String),
   os: Schema.String,
   cwd: Schema.String,
@@ -192,94 +195,114 @@ class ReadResumeHash extends Command.Service<ReadResumeHash>()("onboarding/ReadR
   );
 }
 
+/** The computer a command acts on; null is the app root's, the primary. */
+const Environment = Schema.NullOr(EnvironmentId);
+
 class LoadWelcome extends Command.Service<LoadWelcome>()("onboarding/LoadWelcome", {
-  args: { refresh: Schema.Boolean },
+  args: { environmentId: Environment, refresh: Schema.Boolean },
   success: WelcomeMessage,
   mode: "switch",
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      OnboardingApi.OnboardingApi,
-      (api) =>
-        ({ refresh }) =>
-          (refresh ? api.refreshProviders.pipe(Effect.ignore) : Effect.void).pipe(
-            Effect.andThen(loadWelcome(api)),
+      OnboardingApi.forEnvironment,
+      (apiIn) =>
+        ({ environmentId, refresh }) =>
+          Effect.flatMap(apiIn(environmentId), (api) =>
+            (refresh ? api.refreshProviders.pipe(Effect.ignore) : Effect.void).pipe(
+              Effect.andThen(loadWelcome(api)),
+            ),
           ),
     ),
   );
 }
 
 class ScanProjects extends Command.Service<ScanProjects>()("onboarding/ScanProjects", {
-  args: {},
+  args: { environmentId: Environment },
   success: WelcomeMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      OnboardingApi.OnboardingApi,
-      (api) => () =>
-        Effect.all([api.scanProjects, Clock.currentTimeMillis]).pipe(
-          Effect.match({
-            onSuccess: ([scan, scannedAt]) =>
-              WelcomeMessage.SucceededScanProjects({ scan, scannedAt }),
-            onFailure: (error) =>
-              WelcomeMessage.FailedScanProjects({
-                message: OnboardingApi.onboardingErrorText(error),
+      OnboardingApi.forEnvironment,
+      (apiIn) =>
+        ({ environmentId }) =>
+          Effect.flatMap(apiIn(environmentId), (api) =>
+            Effect.all([api.scanProjects, Clock.currentTimeMillis]).pipe(
+              Effect.match({
+                onSuccess: ([scan, scannedAt]) =>
+                  WelcomeMessage.SucceededScanProjects({ scan, scannedAt }),
+                onFailure: (error) =>
+                  WelcomeMessage.FailedScanProjects({
+                    message: OnboardingApi.onboardingErrorText(error),
+                  }),
               }),
-          }),
-        ),
+            ),
+          ),
     ),
   );
 }
 
 class AllowUsageAccess extends Command.Service<AllowUsageAccess>()("onboarding/AllowUsageAccess", {
-  args: {},
+  args: { environmentId: Environment },
   success: Schema.Union([WelcomeMessage, Component.Noop]),
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      OnboardingApi.OnboardingApi,
-      (api) => () =>
-        api.allowUsageAccess.pipe(
-          Effect.match({
-            onSuccess: () => Component.noop,
-            onFailure: () => WelcomeMessage.FailedAllowUsageAccess(),
-          }),
-        ),
+      OnboardingApi.forEnvironment,
+      (apiIn) =>
+        ({ environmentId }) =>
+          Effect.flatMap(apiIn(environmentId), (api) =>
+            api.allowUsageAccess.pipe(
+              Effect.match({
+                onSuccess: () => Component.noop,
+                onFailure: () => WelcomeMessage.FailedAllowUsageAccess(),
+              }),
+            ),
+          ),
     ),
   );
 }
 
 class RunSetupCommand extends Command.Service<RunSetupCommand>()("onboarding/RunSetupCommand", {
-  args: { instanceId: ProviderInstanceId, cwd: Schema.String, command: Schema.String },
+  args: {
+    environmentId: Environment,
+    instanceId: ProviderInstanceId,
+    cwd: Schema.String,
+    command: Schema.String,
+  },
   success: WelcomeMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      OnboardingApi.OnboardingApi,
-      (api) =>
-        ({ instanceId, cwd, command }) =>
-          api.runSetupCommand({ cwd, command }).pipe(
-            Effect.match({
-              onSuccess: () => WelcomeMessage.SucceededRunSetup({ instanceId }),
-              onFailure: failed,
-            }),
+      OnboardingApi.forEnvironment,
+      (apiIn) =>
+        ({ environmentId, instanceId, cwd, command }) =>
+          Effect.flatMap(apiIn(environmentId), (api) =>
+            api.runSetupCommand({ cwd, command }).pipe(
+              Effect.match({
+                onSuccess: () => WelcomeMessage.SucceededRunSetup({ instanceId }),
+                onFailure: failed,
+              }),
+            ),
           ),
     ),
   );
 }
 
 class TurnOnProvider extends Command.Service<TurnOnProvider>()("onboarding/TurnOnProvider", {
-  args: { instanceId: ProviderInstanceId },
+  args: { environmentId: Environment, instanceId: ProviderInstanceId },
   success: WelcomeMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      OnboardingApi.OnboardingApi,
-      (api) =>
-        ({ instanceId }) =>
-          api.turnOnProvider(instanceId).pipe(
-            Effect.andThen(loadWelcome(api)),
-            Effect.catch((error) => Effect.succeed(failed(error))),
+      OnboardingApi.forEnvironment,
+      (apiIn) =>
+        ({ environmentId, instanceId }) =>
+          Effect.flatMap(apiIn(environmentId), (api) =>
+            api.turnOnProvider(instanceId).pipe(
+              Effect.andThen(loadWelcome(api)),
+              Effect.catch((error) => Effect.succeed(failed(error))),
+            ),
           ),
     ),
   );
@@ -287,20 +310,22 @@ class TurnOnProvider extends Command.Service<TurnOnProvider>()("onboarding/TurnO
 
 class StartChatGptSignIn extends Command.Service<StartChatGptSignIn>()(
   "onboarding/StartChatGptSignIn",
-  { args: { instanceId: ProviderInstanceId }, success: WelcomeMessage },
+  { args: { environmentId: Environment, instanceId: ProviderInstanceId }, success: WelcomeMessage },
 ) {
   static readonly layer = this.toLayer(
     Effect.map(
-      OnboardingApi.OnboardingApi,
-      (api) =>
-        ({ instanceId }) =>
-          api.setCodexMode(instanceId, "managed").pipe(
-            Effect.andThen(api.startSignIn(instanceId)),
-            Effect.match({
-              onSuccess: (signIn) =>
-                WelcomeMessage.ReceivedSignIn({ signIn: { instanceId, ...signIn } }),
-              onFailure: failed,
-            }),
+      OnboardingApi.forEnvironment,
+      (apiIn) =>
+        ({ environmentId, instanceId }) =>
+          Effect.flatMap(apiIn(environmentId), (api) =>
+            api.setCodexMode(instanceId, "managed").pipe(
+              Effect.andThen(api.startSignIn(instanceId)),
+              Effect.match({
+                onSuccess: (signIn) =>
+                  WelcomeMessage.ReceivedSignIn({ signIn: { instanceId, ...signIn } }),
+                onFailure: failed,
+              }),
+            ),
           ),
     ),
   );
@@ -308,6 +333,7 @@ class StartChatGptSignIn extends Command.Service<StartChatGptSignIn>()(
 
 class UseExistingCli extends Command.Service<UseExistingCli>()("onboarding/UseExistingCli", {
   args: {
+    environmentId: Environment,
     instanceId: ProviderInstanceId,
     cwd: Schema.String,
     command: Schema.NullOr(Schema.String),
@@ -316,18 +342,22 @@ class UseExistingCli extends Command.Service<UseExistingCli>()("onboarding/UseEx
 }) {
   static readonly layer = this.toLayer(
     Effect.map(
-      OnboardingApi.OnboardingApi,
-      (api) =>
-        ({ instanceId, cwd, command }) =>
-          api.setCodexMode(instanceId, "existing").pipe(
-            Effect.andThen(command === null ? Effect.void : api.runSetupCommand({ cwd, command })),
-            Effect.match({
-              onSuccess: () =>
-                command === null
-                  ? WelcomeMessage.PressedRecheck()
-                  : WelcomeMessage.SucceededRunSetup({ instanceId }),
-              onFailure: failed,
-            }),
+      OnboardingApi.forEnvironment,
+      (apiIn) =>
+        ({ environmentId, instanceId, cwd, command }) =>
+          Effect.flatMap(apiIn(environmentId), (api) =>
+            api.setCodexMode(instanceId, "existing").pipe(
+              Effect.andThen(
+                command === null ? Effect.void : api.runSetupCommand({ cwd, command }),
+              ),
+              Effect.match({
+                onSuccess: () =>
+                  command === null
+                    ? WelcomeMessage.PressedRecheck()
+                    : WelcomeMessage.SucceededRunSetup({ instanceId }),
+                onFailure: failed,
+              }),
+            ),
           ),
     ),
   );
@@ -335,19 +365,30 @@ class UseExistingCli extends Command.Service<UseExistingCli>()("onboarding/UseEx
 
 /** Adds the picked projects, imports their threads, and marks setup done. */
 class ImportAndStart extends Command.Service<ImportAndStart>()("onboarding/ImportAndStart", {
-  args: { projects: Schema.Array(ImportProject) },
+  args: { environmentId: Environment, projects: Schema.Array(ImportProject) },
   success: WelcomeMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const api = yield* OnboardingApi.OnboardingApi;
-      const sidebar = yield* SidebarApi.SidebarApi;
-      return ({ projects }) =>
+      const apiIn = yield* OnboardingApi.forEnvironment;
+      const inEnvironment = yield* makeInEnvironment;
+      const rootSidebar = yield* SidebarApi.SidebarApi;
+      return ({ environmentId, projects }) =>
         Effect.gen(function* () {
+          const api = yield* apiIn(environmentId);
+          const addProject = (input: { readonly workspaceRoot: string; readonly title: string }) =>
+            environmentId === null
+              ? rootSidebar.addProject(input)
+              : inEnvironment(
+                  environmentId,
+                  Effect.flatMap(Effect.service(SidebarApi.SidebarApi), (sidebar) =>
+                    sidebar.addProject(input),
+                  ),
+                );
           for (const project of projects) {
             const projectId =
               project.projectId ??
-              (yield* sidebar.addProject({ workspaceRoot: project.path, title: project.title }));
+              (yield* addProject({ workspaceRoot: project.path, title: project.title }));
             yield* api.importThreads({ projectId, workspaceRoot: project.path });
           }
           yield* api.completeOnboarding;
@@ -397,8 +438,10 @@ const codexNeedsSetup = (provider: ServerProvider, state: WelcomeAgentState) =>
 export const WelcomeViewProps = Schema.Struct({
   /** The user's keymap, which the setup terminal's shortcuts follow. */
   keybindings: ResolvedKeybindingsConfig,
-  /** The computer this page sets up; a resume link for another one does not fall back to it. */
+  /** The computer this page sets up unless a resume link names another known one. */
   primaryEnvironmentId: Schema.NullOr(EnvironmentId),
+  /** Every computer this client knows, which a resume link may name. */
+  environmentIds: Schema.Array(EnvironmentId),
 });
 
 export const WelcomeView = Html.component({
@@ -412,6 +455,7 @@ export const WelcomeView = Html.component({
   .make({
     init: ($) =>
       $.set({
+        environmentId: null,
         label: null,
         os: "darwin",
         cwd: "",
@@ -431,25 +475,30 @@ export const WelcomeView = Html.component({
         reviewingProjects: false,
         scanRequested: false,
         includeUsage: true,
-      })
-        .run(LoadWelcome.make({ refresh: true }))
-        .run(ReadResumeHash.make({})),
+      }).run(ReadResumeHash.make({})),
     update: {
-      // apps/web's welcome route: `#projects:<env>` opens the project review and `#agents:<env>`
-      // the agents, for that computer only; one this page doesn't set up leaves setup.
+      // apps/web's welcome route: `#agents:<env>` and `#projects:<env>` set up that computer once
+      // the client knows it; a project review for an unknown one never falls back to another.
       ReadResumeHash: ($, { hash }) => {
         const reviewProjects = hash.startsWith("projects:");
-        if (!reviewProjects && !hash.startsWith("agents:")) return $;
-        if (hash.slice(hash.indexOf(":") + 1) !== $.props.primaryEnvironmentId) {
-          return $.emit(WelcomeEvents.Finished());
-        }
-        if (!reviewProjects) return $;
-        const step = $.evolve({ scanRequested: true, reviewingProjects: true })
-          .run(ScanProjects.make({}))
+        const named =
+          reviewProjects || hash.startsWith("agents:") ? hash.slice(hash.indexOf(":") + 1) : null;
+        const known = $.props.environmentIds.find((id) => id === named) ?? null;
+        if (known === null && reviewProjects) return $.emit(WelcomeEvents.Finished());
+        const environmentId = known ?? $.props.primaryEnvironmentId;
+        const step = $.evolve({ environmentId }).run(
+          LoadWelcome.make({ environmentId, refresh: true }),
+        );
+        if (!reviewProjects) return step;
+        const reviewing = step
+          .evolve({ scanRequested: true, reviewingProjects: true })
+          .run(ScanProjects.make({ environmentId }))
           .run(
             HtmlCommand.scrollIntoView(ProjectsSection, () => Component.noop, { block: "start" }),
           );
-        return $.model.includeUsage ? step.run(AllowUsageAccess.make({})) : step;
+        return $.model.includeUsage
+          ? reviewing.run(AllowUsageAccess.make({ environmentId }))
+          : reviewing;
       },
       SucceededLoadWelcome: ($, { label, os, cwd, providers, binaryPaths, codexModes }) => {
         const groups = groupWelcomeAgents(providers);
@@ -484,34 +533,60 @@ export const WelcomeView = Html.component({
       ToggledMoreAgents: ($) => $.evolve({ moreOpen: (open) => !(open ?? false) }),
       PressedRunSetup: ($, { instanceId, command }) =>
         $.evolve({ actionError: null }).run(
-          RunSetupCommand.make({ instanceId, cwd: $.model.cwd, command }),
+          RunSetupCommand.make({
+            environmentId: $.model.environmentId,
+            instanceId,
+            cwd: $.model.cwd,
+            command,
+          }),
         ),
       SucceededRunSetup: ($, { instanceId }) => $.evolve({ terminalFor: instanceId }),
       RequestedCloseTerminal: ($) =>
-        $.evolve({ terminalFor: null }).run(LoadWelcome.make({ refresh: true })),
+        $.evolve({ terminalFor: null }).run(
+          LoadWelcome.make({ environmentId: $.model.environmentId, refresh: true }),
+        ),
       PressedTurnOn: ($, { instanceId }) =>
-        $.evolve({ actionError: null }).run(TurnOnProvider.make({ instanceId })),
+        $.evolve({ actionError: null }).run(
+          TurnOnProvider.make({ environmentId: $.model.environmentId, instanceId }),
+        ),
       PressedCodexSetup: ($, { instanceId }) =>
         $.evolve({ codexSetupFor: (open) => (open === instanceId ? null : instanceId) }),
       PressedChatGptSignIn: ($, { instanceId }) =>
-        $.evolve({ actionError: null, signIn: null }).run(StartChatGptSignIn.make({ instanceId })),
+        $.evolve({ actionError: null, signIn: null }).run(
+          StartChatGptSignIn.make({ environmentId: $.model.environmentId, instanceId }),
+        ),
       PressedUseExistingCli: ($, { instanceId, command }) =>
         $.evolve({ actionError: null, signIn: null }).run(
-          UseExistingCli.make({ instanceId, cwd: $.model.cwd, command }),
+          UseExistingCli.make({
+            environmentId: $.model.environmentId,
+            instanceId,
+            cwd: $.model.cwd,
+            command,
+          }),
         ),
       ReceivedSignIn: ($, { signIn }) => {
         const step = $.evolve({ signIn });
         return signIn.phase === "succeeded"
-          ? step.evolve({ codexSetupFor: null }).run(LoadWelcome.make({ refresh: true }))
+          ? step
+              .evolve({ codexSetupFor: null })
+              .run(LoadWelcome.make({ environmentId: $.model.environmentId, refresh: true }))
           : step;
       },
       FailedAction: ($, { message }) => $.evolve({ actionError: message }),
       PressedOpenSettings: ($) => $.emit(WelcomeEvents.RequestedOpenProviderSettings()),
-      PressedRecheck: ($) => $.run(LoadWelcome.make({ refresh: true })),
-      PressedRetryScan: ($) => $.evolve({ scanError: null }).run(ScanProjects.make({})),
+      PressedRecheck: ($) =>
+        $.run(LoadWelcome.make({ environmentId: $.model.environmentId, refresh: true })),
+      PressedRetryScan: ($) =>
+        $.evolve({ scanError: null }).run(
+          ScanProjects.make({ environmentId: $.model.environmentId }),
+        ),
       PressedFindProjects: ($) => {
-        const step = $.evolve({ scanRequested: true }).run(ScanProjects.make({}));
-        return $.model.includeUsage ? step.run(AllowUsageAccess.make({})) : step;
+        const step = $.evolve({ scanRequested: true }).run(
+          ScanProjects.make({ environmentId: $.model.environmentId }),
+        );
+        return $.model.includeUsage
+          ? step.run(AllowUsageAccess.make({ environmentId: $.model.environmentId }))
+          : step;
       },
       ToggledIncludeUsage: ($, { checked }) => $.evolve({ includeUsage: checked }),
       // Discovery goes ahead either way; Usage asks again for any agent that did not save.
@@ -558,32 +633,38 @@ export const WelcomeView = Html.component({
             title: candidate.title,
             projectId: candidate.projectId ?? null,
           }));
-        return $.evolve({ actionError: null }).run(ImportAndStart.make({ projects }));
+        return $.evolve({ actionError: null }).run(
+          ImportAndStart.make({ environmentId: $.model.environmentId, projects }),
+        );
       },
       CompletedOnboarding: ($) => $.emit(WelcomeEvents.Finished()),
     },
     subscriptions: ({ model }) => [
       model.signIn !== null &&
         model.signIn.phase !== "succeeded" &&
-        Subscription.make("chatgpt-sign-in", model.signIn.instanceId, (instanceId) =>
-          Stream.unwrap(
-            Effect.map(OnboardingApi.OnboardingApi, (api) =>
-              api.signInUpdates(instanceId).pipe(
-                Stream.map((signIn) =>
-                  WelcomeMessage.ReceivedSignIn({ signIn: { instanceId, ...signIn } }),
-                ),
-                Stream.catch((error) => Stream.make(failed(error))),
+        Subscription.make(
+          "chatgpt-sign-in",
+          [model.environmentId, model.signIn.instanceId],
+          ([environmentId, instanceId]) =>
+            Stream.unwrap(
+              Effect.map(
+                Effect.flatMap(OnboardingApi.forEnvironment, (apiIn) => apiIn(environmentId)),
+                (api) =>
+                  api.signInUpdates(instanceId).pipe(
+                    Stream.map((signIn) =>
+                      WelcomeMessage.ReceivedSignIn({ signIn: { instanceId, ...signIn } }),
+                    ),
+                    Stream.catch((error) => Stream.make(failed(error))),
+                  ),
               ),
             ),
-          ),
         ),
     ],
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
+      const shownEnvironmentId = model.environmentId ?? h.props.primaryEnvironmentId;
       const projectsAnchor =
-        h.props.primaryEnvironmentId === null
-          ? undefined
-          : `projects:${h.props.primaryEnvironmentId}`;
+        shownEnvironmentId === null ? undefined : `projects:${shownEnvironmentId}`;
       const label = model.label ?? m(msg("this computer"));
       const usageLabel = m(
         msg(

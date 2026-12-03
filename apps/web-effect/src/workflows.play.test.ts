@@ -342,6 +342,44 @@ it.effect("an import link for another computer leaves welcome instead of using t
   }).pipe(Effect.provide(welcomeWithClaude("/welcome#projects:elsewhere"))),
 );
 
+it.effect("a resume link for another known computer sets that computer up, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* play.expect(Locator.text("Welcome to T3 Code")).toExist();
+    assert.match(router.location().url, /^\/welcome/);
+    // It asks the build box, which this test can't reach, not this computer's ready agent.
+    yield* play.expect(HtmlLocator.role("alert")).toExist();
+    yield* play.expect(Locator.text("Bring in your projects")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          url: "/welcome#agents:remote-env",
+          environments: [
+            LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+            {
+              environmentId: EnvironmentId.make("remote-env"),
+              label: "Build box",
+              primary: false,
+              phase: "connected",
+              error: null,
+              address: "https://build-box.example",
+            },
+          ],
+        },
+        OnboardingApiFixtures.makeMemory({
+          ...OnboardingApiFixtures.defaultOnboardingMemoryState,
+          welcome: {
+            ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
+            providers: [readyClaude],
+          },
+        }),
+      ),
+    ),
+  ),
+);
+
 it.effect("welcome without an agent scans nothing and starts", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

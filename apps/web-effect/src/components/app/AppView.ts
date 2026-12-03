@@ -198,6 +198,7 @@ export function AppView(
           keybindings: model.keybindings,
           primaryEnvironmentId:
             model.environments.find((env) => env.primary)?.environmentId ?? null,
+          environmentIds: model.environments.map((env) => env.environmentId),
         },
         onEmit: (event) =>
           event._tag === "Finished"
