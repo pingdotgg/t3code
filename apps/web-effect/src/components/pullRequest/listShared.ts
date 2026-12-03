@@ -84,9 +84,20 @@ export const OpenExternal = Command.make(
     }),
 );
 
+/** The list's menus; the `compact-*` ones live in the condensed topbar. */
+export const ListMenu = Schema.Literals([
+  "filters",
+  "views",
+  "sort",
+  "host",
+  "compact-state",
+  "compact-involvement",
+  "compact-host",
+]);
+
 /** The menu state a list keeps: which menu is open, and which filter submenu inside it. */
 export const ListMenuState = Schema.Struct({
-  open: Schema.NullOr(Schema.Literals(["filters", "views", "sort", "host"])),
+  open: Schema.NullOr(ListMenu),
   submenu: Schema.NullOr(Schema.String),
 });
 export type ListMenuState = typeof ListMenuState.Type;
@@ -326,6 +337,8 @@ export function ChoiceMenu<M>(
     readonly triggerLabel?: string | undefined;
     /** Show only the picked option's icon, as apps/web does once a host is chosen. */
     readonly iconOnly?: boolean | undefined;
+    /** apps/web's unoutlined compact menu: a quiet button with the picked option and a chevron. */
+    readonly plain?: boolean | undefined;
     readonly value: string;
     readonly options: ReadonlyArray<FilterOption>;
     readonly onOpen: M;
@@ -361,19 +374,32 @@ export function ChoiceMenu<M>(
           label: input.m(msg`${{ label: input.label }}: ${{ value }}`),
           disabled: input.iconOnly !== true,
           control: Button(h, {
-            variant: "outline",
-            size: input.iconOnly === true ? "icon" : "default",
+            variant: input.plain === true ? "ghost-muted" : "outline",
+            size: input.plain === true ? "sm" : input.iconOnly === true ? "icon" : "default",
             element: menu.trigger({ element: h.button }),
           })
             .class("min-w-0")
-            .attr("aria-label", input.m(msg`${{ label: input.label }}: ${{ value }}`))
+            .attr(
+              "aria-label",
+              input.plain === true
+                ? input.label
+                : input.m(msg`${{ label: input.label }}: ${{ value }}`),
+            )
             .children(
-              input.iconOnly === true
-                ? LucideIcon(h, current?.icon ?? input.triggerIcon ?? ListFilter, { size: 16 })
-                : input.triggerIcon !== undefined
-                  ? LucideIcon(h, input.triggerIcon, { size: 16 })
-                  : OptionIcon(h, current?.icon),
-              input.iconOnly === true
+              input.plain === true
+                ? [
+                    h.span.class("truncate").children(value),
+                    LucideIcon(h, ChevronDown, { size: 12 }).attr(
+                      "class",
+                      "size-3 shrink-0 text-muted-foreground/70",
+                    ),
+                  ]
+                : input.iconOnly === true
+                  ? LucideIcon(h, current?.icon ?? input.triggerIcon ?? ListFilter, { size: 16 })
+                  : input.triggerIcon !== undefined
+                    ? LucideIcon(h, input.triggerIcon, { size: 16 })
+                    : OptionIcon(h, current?.icon),
+              input.iconOnly === true || input.plain === true
                 ? null
                 : h.span.class("truncate").children(input.triggerLabel ?? value),
             ),

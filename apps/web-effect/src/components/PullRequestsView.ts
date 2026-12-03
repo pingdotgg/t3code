@@ -1,4 +1,5 @@
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
+import * as Queue from "effect/Queue";
 import {
   sourceControlClients,
   UNKNOWN_SOURCE_CONTROL_CLIENT,
@@ -61,6 +62,7 @@ import {
 import {
   ChoiceMenu,
   FiltersMenu,
+  ListMenu,
   ListMenuState,
   OpenExternal,
   PanelTabStrip,
@@ -75,6 +77,7 @@ import {
   savedViewSelection,
   ViewEditor,
   type FilterGroup,
+  type FilterOption,
   listPanelShortcuts,
 } from "./pullRequest/listShared.ts";
 import {
@@ -215,6 +218,10 @@ export const PullRequestsModel = Schema.Struct({
   /** The search while no route is passed in, as in tests and embeddings without a Router. */
   localRoute: PullRequestsRoutes,
   menu: ListMenuState,
+  /** apps/web's condensed topbar: the toolbar has scrolled out of view. */
+  condensed: Schema.Boolean,
+  /** The condensed topbar's search field is open. */
+  topbarSearchOpen: Schema.Boolean,
   /** The author or label submenu's search: what was typed, and what the host was asked. */
   optionSearch: Schema.Struct({ group: Schema.String, typed: Schema.String, sent: Schema.String }),
   /** apps/web's right panel: hiding it keeps the picked pull request for the toggle to reopen. */
@@ -247,7 +254,7 @@ const Provider = Schema.optional(SourceControlProviderKind);
 
 export const PullRequestsMessage = UiSchema.TaggedEnum({
   PickedFilter: { group: Schema.String, value: Schema.String },
-  RequestedOpenMenu: { menu: Schema.Literals(["filters", "views", "sort", "host"]) },
+  RequestedOpenMenu: { menu: ListMenu },
   PickedSort: { sort: PullRequestListSort },
   ToggledRightPanel: {},
   ToggledPanelMaximized: {},
@@ -255,6 +262,9 @@ export const PullRequestsMessage = UiSchema.TaggedEnum({
   ClosedPanelTab: {},
   RequestedCloseMenu: {},
   OpenedFilterSubmenu: { id: Schema.String },
+  ChangedToolbarInView: { inView: Schema.Boolean },
+  PressedTopbarSearch: {},
+  LeftTopbarSearch: {},
   UpdatedOptionQuery: { group: Schema.String, query: Schema.String },
   CompletedWaitBeforeOptionSearch: { group: Schema.String, query: Schema.String },
   ClosedFilterSubmenu: {},
@@ -447,6 +457,110 @@ const WaitBeforeSearch = Command.make(
   () => Effect.sleep("250 millis"),
 );
 const isListSort = Schema.is(PullRequestListSort);
+
+/**
+ * apps/web's condensed topbar scope: the title (screen-reader only while the search is open),
+ * then quiet state, involvement and host menus.
+ */
+function CondensedScope(
+  h: Html.H<PullRequestsMessage>,
+  input: {
+    readonly searchExpanded: boolean;
+    readonly state: FilterGroup | undefined;
+    readonly involvement: FilterGroup | undefined;
+    readonly hostOptions: ReadonlyArray<FilterOption>;
+    readonly host: string;
+    readonly menu: ListMenuState;
+    readonly m: M;
+  },
+) {
+  const { m } = input;
+  const compact = (
+    menu: "compact-state" | "compact-involvement" | "compact-host",
+    label: string,
+    group: string,
+    value: string,
+    options: ReadonlyArray<FilterOption>,
+  ) =>
+    ChoiceMenu(h, {
+      key: `pr-${menu}`,
+      open: input.menu.open === menu,
+      label,
+      plain: true,
+      value,
+      options,
+      onOpen: PullRequestsMessage.RequestedOpenMenu({ menu }),
+      onClose: PullRequestsMessage.RequestedCloseMenu(),
+      onPick: (picked) => PullRequestsMessage.PickedFilter({ group, value: picked }),
+      m,
+    });
+  return h.nav
+    .attr("aria-label", m(msg("Pull request scope")))
+    .class("min-w-0 overflow-hidden")
+    .children(
+      h.ol.class("m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm").children(
+        h.li
+          .attr("aria-current", "page")
+          .class(
+            "flex min-w-0 items-center font-medium text-foreground",
+            input.searchExpanded ? "sr-only" : "",
+          )
+          .children(h.h1.class("truncate").children(m(msg("Pull requests")))),
+        input.searchExpanded
+          ? null
+          : h.li.attr("aria-hidden", "true").class("text-muted-foreground/60").children("/"),
+        h.li
+          .class("flex min-w-0 shrink items-center gap-1.5")
+          .children(
+            input.state === undefined
+              ? null
+              : compact(
+                  "compact-state",
+                  m(msg("Filter by state")),
+                  "state",
+                  input.state.value,
+                  input.state.options,
+                ),
+            input.involvement === undefined
+              ? null
+              : compact(
+                  "compact-involvement",
+                  m(msg("Filter by involvement")),
+                  "involvement",
+                  input.involvement.value,
+                  input.involvement.options,
+                ),
+            input.hostOptions.length > 2
+              ? compact(
+                  "compact-host",
+                  m(msg("Filter by host")),
+                  "host",
+                  input.host,
+                  input.hostOptions,
+                )
+              : null,
+          ),
+      ),
+    );
+}
+
+/** Reports whether the node is on screen; the marker under the toolbar condenses the topbar. */
+export const ObserveInView = Mount.makeStream("ObserveInView", { args: {} }, (node: HTMLElement) =>
+  Stream.callback<boolean>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (typeof IntersectionObserver === "undefined") return () => {};
+        const observer = new IntersectionObserver((entries) => {
+          const entry = entries.at(-1);
+          if (entry) Queue.offerUnsafe(queue, entry.isIntersecting);
+        });
+        observer.observe(node);
+        return () => observer.disconnect();
+      }),
+      (cleanup) => Effect.sync(cleanup),
+    ),
+  ),
+);
 
 /** The hosts' answers to the open submenu's search, across environments. */
 const hostedOptions = (
@@ -857,6 +971,8 @@ export const PullRequestsView = Html.component({
         localRoute: PullRequestsRoutes.make({ _tag: "PullRequests", params: {}, search: {} }),
         menu: CLOSED_MENU,
         optionSearch: NO_OPTION_SEARCH,
+        condensed: false,
+        topbarSearchOpen: false,
         panelOpen: true,
         panelMaximized: false,
         panelWidth: panelWidthStore.readOr(null),
@@ -888,6 +1004,13 @@ export const PullRequestsView = Html.component({
       },
       RequestedOpenMenu: ($, { menu }) => $.evolve({ menu: { open: menu, submenu: null } }),
       RequestedCloseMenu: ($) => $.evolve({ menu: CLOSED_MENU }),
+      ChangedToolbarInView: ($, { inView }) =>
+        $.evolve({
+          condensed: !inView,
+          ...(inView ? { topbarSearchOpen: false } : {}),
+        }),
+      PressedTopbarSearch: ($) => $.evolve({ topbarSearchOpen: true }),
+      LeftTopbarSearch: ($) => $.evolve({ topbarSearchOpen: false }),
       OpenedFilterSubmenu: ($, { id }) =>
         $.evolve({ menu: { open: "filters", submenu: id }, optionSearch: NO_OPTION_SEARCH }),
       ClosedFilterSubmenu: ($) =>
@@ -1801,6 +1924,7 @@ export const PullRequestsView = Html.component({
       const typedQuery = (search.q ?? "").trim();
       const shownQuery = typedQuery.length > 48 ? `${typedQuery.slice(0, 48)}…` : typedQuery;
       const searching = typedQuery.length > 0 && (loading || !answered);
+      const topbarSearchExpanded = model.topbarSearchOpen || (search.q ?? "").length > 0;
       const canLoadMore = data.truncated && more !== null && more._tag !== "End";
       const loadingMore = more?._tag === "Loading";
       const checkAgain = Button(h, {
@@ -1957,20 +2081,72 @@ export const PullRequestsView = Html.component({
                   "workspace-titlebar relative flex h-[52px] min-h-[52px] shrink-0 items-center gap-3 bg-background ps-5 pe-[13px]",
                 )
                 .children(
-                  h.nav
-                    .attr("aria-label", m(msg("Pull requests breadcrumb")))
-                    .class("min-w-0")
-                    .children(
-                      h.ol
-                        .class("m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm sm:gap-3")
+                  model.condensed
+                    ? CondensedScope(h, {
+                        searchExpanded: topbarSearchExpanded,
+                        state: filterGroups.find((group) => group.id === "state"),
+                        involvement: filterGroups.find((group) => group.id === "involvement"),
+                        hostOptions,
+                        host: search.host ?? ALL,
+                        menu: model.menu,
+                        m,
+                      })
+                    : h.nav
+                        .attr("aria-label", m(msg("Pull requests breadcrumb")))
+                        .class("min-w-0")
                         .children(
-                          h.li
-                            .attr("aria-current", "page")
-                            .class("flex min-w-0 items-center font-medium text-foreground")
-                            .children(h.h1.class("truncate").children(m(msg("Pull requests")))),
+                          h.ol
+                            .class(
+                              "m-0 flex min-w-0 list-none items-center gap-2 p-0 text-sm sm:gap-3",
+                            )
+                            .children(
+                              h.li
+                                .attr("aria-current", "page")
+                                .class("flex min-w-0 items-center font-medium text-foreground")
+                                .children(h.h1.class("truncate").children(m(msg("Pull requests")))),
+                            ),
                         ),
-                    ),
                   h.div.class("min-w-0 flex-1"),
+                  model.condensed
+                    ? h.div.class("flex shrink items-center gap-1.5").children(
+                        topbarSearchExpanded
+                          ? h.div
+                              .class("w-56 min-w-24 shrink")
+                              .on("focusout", () =>
+                                (search.q ?? "").length === 0
+                                  ? PullRequestsMessage.LeftTopbarSearch()
+                                  : undefined,
+                              )
+                              .children(
+                                SearchInput(h, {
+                                  label: m(msg("Search pull requests")),
+                                  placeholder: m(msg("Search pull requests, or label:bug")),
+                                  value: search.q ?? "",
+                                  busy: searching,
+                                  clearOnEscape: true,
+                                  autoFocus: model.topbarSearchOpen,
+                                  resolve: m,
+                                  onUpdate: (query) => PullRequestsMessage.UpdatedQuery({ query }),
+                                  height: "toolbar",
+                                }),
+                              )
+                          : Button(h, {
+                              size: "icon-sm",
+                              variant: "ghost",
+                              onPress: PullRequestsMessage.PressedTopbarSearch(),
+                            })
+                              .attr("aria-label", m(msg("Search pull requests")))
+                              .children(LucideIcon(h, Search, { size: 16 })),
+                        Button(h, {
+                          size: "icon-sm",
+                          variant: "ghost",
+                          disabled: loading,
+                          onPress: PullRequestsMessage.PressedRefresh(),
+                        })
+                          .attr("aria-label", m(msg("Refresh pull requests")))
+                          .children(LucideIcon(h, RefreshCw, { size: 16 })),
+                      )
+                    : null,
                   showPanel
                     ? null
                     : PanelToggle(h, {
@@ -2082,15 +2258,27 @@ export const PullRequestsView = Html.component({
                             PullRequestsMessage.PickedFilter({ group: "host", value }),
                           m,
                         }),
-                        Button(h, {
-                          variant: "outline",
-                          size: "icon",
-                          disabled: loading,
-                          onPress: PullRequestsMessage.PressedRefresh(),
-                        })
-                          .attr("aria-label", m(msg("Refresh pull requests")))
-                          .children(LucideIcon(h, RefreshCw, { size: 16 })),
+                        model.condensed
+                          ? null
+                          : Button(h, {
+                              variant: "outline",
+                              size: "icon",
+                              disabled: loading,
+                              onPress: PullRequestsMessage.PressedRefresh(),
+                            })
+                              .attr("aria-label", m(msg("Refresh pull requests")))
+                              .children(LucideIcon(h, RefreshCw, { size: 16 })),
                       ),
+                      h.div
+                        .attr("aria-hidden", "true")
+                        .class("-mt-4 h-px w-full")
+                        .onMount(
+                          ObserveInView({}).pipe(
+                            Mount.map((inView: boolean) =>
+                              PullRequestsMessage.ChangedToolbarInView({ inView }),
+                            ),
+                          ),
+                        ),
                       model.notice
                         ? Alert(h, { variant: "success", size: "sm" }).children(model.notice)
                         : null,

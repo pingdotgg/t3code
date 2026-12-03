@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../services/SourceControlApi.test-fixtures.ts";
 import { TrackResizeDrag } from "./panel/resize.ts";
-import { PullRequestsView } from "./PullRequestsView.ts";
+import { ObserveInView, PullRequestsView } from "./PullRequestsView.ts";
 
 const list = HtmlLocator.role("listbox", { name: "Pull requests" });
 const row = (number: number) => HtmlLocator.role("button", { name: new RegExp(`^#${number} `) });
@@ -30,6 +30,8 @@ it.effect("j and k move the picked row through the list", () =>
         },
       ])
       .loaded("partitions", { authored: [], reviewing: [] })
+      // The marker under the toolbar that condenses the topbar once it scrolls away.
+      .expectMount(ObserveInView({}))
       .keydown(list, "j")
       .expect(row(142))
       .toHaveAttribute("aria-current", "true")

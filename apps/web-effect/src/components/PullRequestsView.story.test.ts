@@ -192,3 +192,14 @@ it("saved views keep apps/web's shape, show as modified, and update or rename in
   );
   settle();
 });
+
+it("the topbar condenses once the toolbar scrolls away, and its search closes as it returns", () => {
+  const s = Story.start(PullRequestsView, { theme: "dark" });
+  s.resolve(HtmlCommand.Focus, { found: true }).keepPending("list").keepPending("restored");
+  s.send(PullRequestsMessage.ChangedToolbarInView({ inView: false }));
+  assert.isTrue(s.model.condensed);
+  s.send(PullRequestsMessage.PressedTopbarSearch());
+  assert.isTrue(s.model.topbarSearchOpen);
+  s.send(PullRequestsMessage.ChangedToolbarInView({ inView: true }));
+  assert.deepStrictEqual([s.model.condensed, s.model.topbarSearchOpen], [false, false]);
+});
