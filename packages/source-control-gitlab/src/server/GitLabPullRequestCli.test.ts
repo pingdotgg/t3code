@@ -2262,6 +2262,53 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "reads a self-managed merge request by project ID when the encoded path returns 404",
+    () =>
+      Effect.gen(function* () {
+        const host = "gitlab.example.com";
+        const repository = "acme/nested/web";
+        const url = `https://${host}/${repository}/-/merge_requests/7`;
+        mockedExecute.mockImplementation((input) => {
+          switch (input.args[1]) {
+            case "projects/acme%2Fnested%2Fweb/merge_requests/7?include_diverged_commits_count=true":
+              return Effect.fail(
+                GitLabCli.GitLabCliCommandError.fromVcsError(
+                  { operation: "execute", command: "glab", cwd: input.cwd },
+                  new VcsProcessExitError({
+                    operation: "GitLabCli.execute",
+                    command: "glab",
+                    cwd: input.cwd,
+                    exitCode: 1,
+                    detail: "Merge request not found.",
+                    failureKind: "not-found",
+                  }),
+                ),
+              );
+            case "projects/123/merge_requests/7?include_diverged_commits_count=true":
+              expect(input.host).toBe(host);
+              return Effect.succeed(output(mergeRequestJson({ web_url: url, state: "opened" })));
+            case "graphql":
+              if (input.stdin?.includes("project(fullPath: $fullPath) { id }")) {
+                expect(input.host).toBe(host);
+                expect(JSON.parse(input.stdin).variables).toEqual({ fullPath: repository });
+                return Effect.succeed(
+                  output(JSON.stringify({ data: { project: { id: "gid://gitlab/Project/123" } } })),
+                );
+              }
+              return Effect.succeed(labelPermission);
+            default:
+              throw new Error(`Unexpected glab request: ${input.args[1]}`);
+          }
+        });
+        const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+        const detail = yield* cli.getMergeRequestDetail({ cwd: "/w", host, repository, number: 7 });
+
+        expect(detail).toMatchObject({ number: 7, state: "open", url });
+      }),
+  );
+
   it.effect.each([
     { answer: sourceBranchJson({}), expected: true },
     { answer: "not json", expected: false },

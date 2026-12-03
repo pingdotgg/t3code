@@ -359,6 +359,11 @@ const WITHHELD_FILE_DIFF_MAX_OUTPUT_BYTES = 32 * 1024 * 1024;
 // Withheld files are often generated or minified, where one line can be megabytes.
 const WITHHELD_FILE_MAX_LINE_LENGTH = 1_000;
 const isVcsProcessExitError = Schema.is(VcsProcessExitError);
+const decodeProjectIdResponse = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({ data: Schema.Struct({ project: Schema.Struct({ id: Schema.String }) }) }),
+  ),
+);
 const DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
 // REST list rows carry full descriptions, so a page can pass the 1 MB default output cap.
 const MERGE_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
@@ -1086,7 +1091,7 @@ function actionArgs(
 export const make = Effect.gen(function* () {
   const gitlab = yield* GitLabCli.GitLabCli;
 
-  const api = (input: {
+  const runApi = (input: {
     readonly cwd: string;
     readonly host?: string | undefined;
     readonly path: string;
@@ -1113,6 +1118,57 @@ export const make = Effect.gen(function* () {
       ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       ...(input.timeoutMs === undefined ? {} : { timeoutMs: input.timeoutMs }),
     });
+
+  const graphql = (input: {
+    readonly cwd: string;
+    readonly host?: string | undefined;
+    readonly query: string;
+    readonly variables: Record<string, unknown>;
+  }) =>
+    runApi({
+      cwd: input.cwd,
+      host: input.host,
+      path: "graphql",
+      method: "POST",
+      stdin: JSON.stringify({ query: input.query, variables: input.variables }),
+    });
+
+  const retryByProjectId = Effect.fn("GitLabPullRequestCli.retryByProjectId")(function* (
+    input: Parameters<typeof runApi>[0],
+    error: GitLabCli.GitLabCliCommandError,
+  ) {
+    if (
+      !isVcsProcessExitError(error.cause) ||
+      error.cause.failureKind !== "not-found" ||
+      input.host === undefined ||
+      GitLabCli.hostOf(input.host) === "gitlab.com" ||
+      input.stdin !== undefined ||
+      (input.method !== undefined && input.method !== "GET")
+    ) {
+      return yield* error;
+    }
+    const project = /^projects\/([^/?]+%2f[^/?]+)(?=[/?]|$)/i.exec(input.path);
+    if (project?.[1] === undefined) return yield* error;
+    const [prefix, encodedPath] = project;
+
+    // A self-managed reverse proxy can decode %2F before GitLab routes the REST request.
+    const lookup = yield* graphql({
+      cwd: input.cwd,
+      host: input.host,
+      query: "query($fullPath: ID!) { project(fullPath: $fullPath) { id } }",
+      variables: { fullPath: decodeURIComponent(encodedPath) },
+    }).pipe(Effect.option);
+    const response = Option.flatMap(lookup, ({ stdout }) => decodeProjectIdResponse(stdout));
+    const gid = Option.getOrUndefined(response)?.data.project.id;
+    const id = gid?.match(/^gid:\/\/gitlab\/Project\/([1-9]\d*)$/)?.[1];
+    if (id === undefined) return yield* error;
+    return yield* runApi({ ...input, path: `projects/${id}${input.path.slice(prefix.length)}` });
+  });
+
+  const api = (input: Parameters<typeof runApi>[0]) =>
+    runApi(input).pipe(
+      Effect.catchTags({ GitLabCliCommandError: (error) => retryByProjectId(input, error) }),
+    );
 
   const listPage = (input: {
     readonly cwd: string;
@@ -1880,13 +1936,7 @@ export const make = Effect.gen(function* () {
     readonly variables: Record<string, unknown>;
     readonly decode: (raw: string) => Result.Result<A, unknown>;
   }) =>
-    api({
-      cwd: input.cwd,
-      host: input.host,
-      path: "graphql",
-      method: "POST",
-      stdin: JSON.stringify({ query: input.query, variables: input.variables }),
-    }).pipe(
+    graphql(input).pipe(
       Effect.flatMap((result) => {
         const decoded = input.decode(result.stdout.trim());
         return Result.isSuccess(decoded)
