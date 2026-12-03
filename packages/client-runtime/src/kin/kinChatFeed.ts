@@ -3,6 +3,7 @@ import { kinNow } from "./kinNow.ts";
 import { kinMessageText } from "./kinMessagePage.ts";
 import {
   EnvironmentAuthorizationError,
+  KIN_TEXT_LOCALE,
   KinTaskCardState,
   type EnvironmentId,
   type KinChatHistoryInput,
@@ -23,6 +24,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 
+import { formatConjunctionList } from "../listFormat.ts";
 import { kinAttachmentSummary } from "./kinAttachments.ts";
 import { kinMessageOnMyClock } from "./kinAway.ts";
 import { kinHostLink, type KinRouteHost } from "./kinHost.ts";
@@ -306,6 +308,22 @@ export type KinFeedRow =
       /** The run's latest seq, seen once the fold is on screen. */
       readonly lastSeq: number;
     };
+
+type KinFoldFeedRow = Extract<KinFeedRow, { readonly type: "fold" }>;
+
+/** "Tech lead and Agent talked it over": who a folded run's agents are, and whether they still are. */
+export const kinFoldTalk = (row: Pick<KinFoldFeedRow, "authors" | "open">) =>
+  `${row.authors.length === 0 ? "Agents" : formatConjunctionList(row.authors, KIN_TEXT_LOCALE)} ${row.open ? "are still talking it over" : "talked it over"}`;
+
+/** A folded run's decision, as its first line in plain text; the decision itself is markdown. */
+export const kinFoldDecision = (row: Pick<KinFoldFeedRow, "decision">) =>
+  row.decision === null
+    ? null
+    : (row.decision
+        .split("\n")
+        .find((line) => line.trim().length > 0)
+        ?.replace(/[*_`#>]/g, "")
+        .trim() ?? "");
 
 const ROLE_LABELS = { owner: "Owner", member: "Member", guest: "Guest" } as const;
 
