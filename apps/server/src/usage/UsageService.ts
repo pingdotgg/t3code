@@ -93,6 +93,10 @@ const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 
+// A summary visits every saved record, millions on a long-lived host. It gives the event loop a
+// turn after about this many records or files, so other requests are served between slices.
+const SCAN_SLICE = 4096;
+
 const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
   driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
 );
@@ -144,23 +148,29 @@ const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
 );
 
 // Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
-function sharedSessions(
-  files: readonly { readonly records: readonly UsageRecord[] }[],
-): ReadonlySet<string> {
+function sharedSessionScan() {
   const firstFile = new Map<string, number>();
   const shared = new Set<string>();
-  for (const [index, file] of files.entries()) {
-    let previous = "";
-    for (const { provider, sessionId } of file.records) {
-      if (!sharedSessionProviders.has(provider) || sessionId === previous || sessionId.length === 0)
-        continue;
-      previous = sessionId;
-      const first = firstFile.get(sessionId);
-      if (first === undefined) firstFile.set(sessionId, index);
-      else if (first !== index) shared.add(sessionId);
-    }
-  }
-  return shared;
+  let index = 0;
+  return {
+    shared: shared as ReadonlySet<string>,
+    add(records: readonly UsageRecord[]) {
+      let previous = "";
+      for (const { provider, sessionId } of records) {
+        if (
+          !sharedSessionProviders.has(provider) ||
+          sessionId === previous ||
+          sessionId.length === 0
+        )
+          continue;
+        previous = sessionId;
+        const first = firstFile.get(sessionId);
+        if (first === undefined) firstFile.set(sessionId, index);
+        else if (first !== index) shared.add(sessionId);
+      }
+      index += 1;
+    },
+  };
 }
 const decodeCachedSources = Schema.decodeUnknownOption(
   Schema.Struct({
@@ -225,6 +235,25 @@ export const make = Effect.gen(function* () {
   const isWithinDirectory = (filePath: string, dir: string) => {
     const relative = path.relative(dir, filePath);
     return relative !== ".." && !relative.startsWith(".." + path.sep) && !path.isAbsolute(relative);
+  };
+  // True when a directory's saved files are exactly its walked files, in walk order. One pass
+  // over the cache says so, where ordering them would map the whole cache.
+  const savedInWalkOrder = (
+    provider: UsageProviderKind,
+    walked: readonly string[],
+    within: (filePath: string) => boolean,
+  ) => {
+    const isSaved = (filePath: string) => fileCache.get(filePath)?.provider === provider;
+    let next = 0;
+    for (const [filePath, entry] of fileCache) {
+      if (entry.provider !== provider) continue;
+      while (next < walked.length && walked[next] !== filePath && !isSaved(walked[next]!)) {
+        next += 1;
+      }
+      if (walked[next] === filePath) next += 1;
+      else if (within(filePath)) return false;
+    }
+    return !walked.slice(next).some(isSaved);
   };
 
   const ratesCachePath = path.join(config.stateDir, "usage-model-rates.json");
@@ -647,6 +676,7 @@ export const make = Effect.gen(function* () {
    * cache order, where the first copy of a duplicate decides its bucket. Untraced: a scan
    * reads thousands of files, so scanTranscriptDir records the counts instead.
    */
+  let hitsSinceTurn = 0;
   const readFileRecords = Effect.fnUntraced(function* (
     filePath: string,
     size: number,
@@ -668,6 +698,11 @@ export const make = Effect.gen(function* () {
       cached.mtimeMs === mtimeMs &&
       cached.provider === provider
     ) {
+      // Tens of thousands of unchanged files are answered here without an async step.
+      if (++hitsSinceTurn >= SCAN_SLICE) {
+        hitsSinceTurn = 0;
+        yield* Effect.yieldNow;
+      }
       return {
         records:
           cached.tailRecords.length === 0
@@ -1012,6 +1047,13 @@ export const make = Effect.gen(function* () {
     const modelAliases = resolveModelAliases(settings.usageModelAliases);
     const sources: UsageSource[] = [];
 
+    let slice = 0;
+    const sliceDone = (work: number) => (slice += work) >= SCAN_SLICE;
+    const nextTurn = Effect.suspend(() => {
+      slice = 0;
+      return Effect.yieldNow;
+    });
+
     // Deleted transcripts' saved usage still aggregates and deduplicates normally.
     const retainedSinceMs = Math.max(windowStartMs, retentionCutoffMs);
     // Saved paths are files below a scanned root, so their folder decides; folders repeat thousands of times.
@@ -1027,11 +1069,16 @@ export const make = Effect.gen(function* () {
         return within;
       };
     };
-    const filesByDir = scannedDirs.map(({ provider, dir, files }) => {
+    // The passes below yield, so they read a snapshot another scan cannot reorder under them.
+    const cachedFiles = [...fileCache];
+    const filesByDir: Array<Array<NonNullable<ScannedDir["files"]>[number]>> = [];
+    let expectedRecords = 0;
+    for (const { provider, dir, files } of scannedDirs) {
       const retainedFiles = [...(files ?? [])];
       const livePaths = new Set(retainedFiles.map((file) => file.path));
       const isRetained = withinDir(dir);
-      for (const [filePath, entry] of fileCache) {
+      for (const [filePath, entry] of cachedFiles) {
+        if (sliceDone(1)) yield* nextTurn;
         if (
           entry.provider !== provider ||
           entry.mtimeMs < retainedSinceMs ||
@@ -1048,22 +1095,27 @@ export const make = Effect.gen(function* () {
           malformedRecords: entry.malformedRecords,
         });
       }
-      return retainedFiles.flatMap((file) => {
+      const inScan: Array<NonNullable<ScannedDir["files"]>[number]> = [];
+      for (const file of retainedFiles) {
         // A keyed copy outside the window still claims its key, so a later copy is not counted.
         const records = file.records.filter(
           (record) => record.dedupeKey !== null || inWindow(record.timestampMs),
         );
         const malformedRecords = file.malformedRecords.filter(inWindow);
-        return records.length === 0 && malformedRecords.length === 0
-          ? []
-          : [{ ...file, records, malformedRecords }];
-      });
-    });
+        if (records.length > 0 || malformedRecords.length > 0) {
+          inScan.push({ ...file, records, malformedRecords });
+          expectedRecords += records.length;
+        }
+        if (sliceDone(file.records.length)) yield* nextTurn;
+      }
+      filesByDir.push(inScan);
+    }
     // Usage two transcripts share counts in the first one, so saved files take the order an exact
     // scan reads them in: walked files in walk order, then the directory's deleted files.
     for (const { provider, dir, walked } of fromMemory ? [] : scannedDirs) {
       if (walked === undefined) continue;
       const within = withinDir(dir);
+      if (savedInWalkOrder(provider, walked, within)) continue;
       const saved = [...fileCache.keys()];
       const members = new Set(
         saved.filter(
@@ -1095,6 +1147,7 @@ export const make = Effect.gen(function* () {
           if (priceOverrides.has(model.trim())) continue;
           rateModels.add(alias === undefined ? (record.rateModel ?? model) : model);
         }
+        if (sliceDone(file.records.length)) yield* nextTurn;
       }
     }
     // A saved answer prices with saved rates and the full scan after it refetches.
@@ -1108,6 +1161,7 @@ export const make = Effect.gen(function* () {
       untilDay: input.untilDay,
       resolution: input.resolution ?? "day",
       ...hourlyWindow,
+      expectedRecords,
       rates,
       priceOverrides,
       modelAliases,
@@ -1133,6 +1187,7 @@ export const make = Effect.gen(function* () {
               pending.add(record);
             }
           }
+          if (sliceDone(file.records.length)) yield* nextTurn;
         }
       }
       if (pending.size === 0) continue;
@@ -1155,7 +1210,14 @@ export const make = Effect.gen(function* () {
         cacheDirty = true;
       }
     }
-    const crossFileSessions = sharedSessions(filesByDir.flat());
+    const sessionScan = sharedSessionScan();
+    for (const files of filesByDir) {
+      for (const file of files) {
+        sessionScan.add(file.records);
+        if (sliceDone(file.records.length)) yield* nextTurn;
+      }
+    }
+    const crossFileSessions = sessionScan.shared;
 
     for (const [
       index,
@@ -1211,6 +1273,7 @@ export const make = Effect.gen(function* () {
             if (record.sessionId.length > 0) sessionIds.add(record.sessionId);
           }
         }
+        if (sliceDone(file.records.length)) yield* nextTurn;
       }
 
       const sourceMessage =
@@ -1270,6 +1333,7 @@ export const make = Effect.gen(function* () {
         ),
       );
 
+    while (!aggregator.settle(SCAN_SLICE)) yield* Effect.yieldNow;
     const aggregated = aggregator.finish();
     const readAt = yield* DateTime.now;
     const finishedAtMs = yield* Clock.currentTimeMillis;

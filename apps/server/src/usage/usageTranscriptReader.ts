@@ -100,8 +100,9 @@ export async function listTranscriptFiles(
       failedPaths += 1;
       return [];
     } finally {
-      // A waiting directory takes over this slot, so the count only drops when none waits.
-      const next = waiting.shift();
+      // A waiting directory takes over this slot, so the count only drops when none waits. The
+      // last to wait goes first: shift() on a queue of thousands of directories cost over a second.
+      const next = waiting.pop();
       if (next === undefined) reading -= 1;
       else next();
     }
