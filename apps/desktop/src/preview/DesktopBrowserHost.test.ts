@@ -339,6 +339,49 @@ describe("DesktopBrowserHost", () => {
     }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.scoped),
   );
 
+  it.effect("does not start a screenshot while an earlier paint nudge is unresolved", () =>
+    Effect.gen(function* () {
+      const host = yield* DesktopBrowserHost.make;
+      host.setCaptureDrawn(key, true);
+      const captured = Promise.withResolvers<Electron.NativeImage>();
+      let copies = 0;
+      const debuggee = makeDebuggee();
+      debuggee.tab.webContents.capturePage = () => {
+        copies += 1;
+        return captured.promise;
+      };
+      host.attach(key, debuggee.tab);
+      const replies = yield* watchReplies(host);
+      yield* command(host, 1, "Runtime.evaluate");
+      yield* settle;
+      yield* TestClock.adjust("250 millis");
+      expect(copies).toBe(1);
+      try {
+        yield* host.handleCommandLine(
+          encodeJson({
+            type: "cdp",
+            ...key,
+            message: encodeJson({
+              id: 2,
+              method: "Page.captureScreenshot",
+              params: { format: "png" },
+              sessionId: "t3-preview-page",
+            }),
+          }),
+        );
+        yield* settle;
+        expect(copies).toBe(1);
+        expect(yield* Queue.take(replies)).toBe(2);
+        yield* TestClock.adjust("5 seconds");
+        expect(copies).toBe(1);
+      } finally {
+        captured.resolve({ toPNG: () => Buffer.from("native png") } as Electron.NativeImage);
+        debuggee.release();
+      }
+      expect(yield* Queue.take(replies)).toBe(1);
+    }).pipe(Effect.provideService(HostProcess.Platform, "darwin"), Effect.scoped),
+  );
+
   it.effect("announces tabs already attached to a backend that starts later", () =>
     Effect.gen(function* () {
       const host = yield* makeDrawnHost;
