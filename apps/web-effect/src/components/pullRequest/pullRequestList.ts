@@ -23,7 +23,7 @@ import {
   type ListPage,
   type Partitions,
 } from "./pullRequestListQueries.ts";
-import type { PullRequestRefArgs } from "./pullRequestRef.ts";
+import { pullRequestRefKey, type PullRequestRefArgs } from "./pullRequestRef.ts";
 import {
   ChecksFilter,
   DraftFilter,
@@ -208,6 +208,40 @@ function matchesText(entry: SourceControlApi.ListedPullRequest, text: string): b
   return query.split(/\s+/u).every((term) => haystack.includes(term));
 }
 
+/** apps/web's scorePullRequestMatch: a number, then the title, beat the fields a host also searches. */
+export function scorePullRequestMatch(
+  entry: SourceControlApi.ListedPullRequest,
+  query: string,
+): number {
+  const needle = foldPullRequestCompletionSearch(query.trim());
+  if (needle.length === 0) return 0;
+  if (String(entry.number) === needle.replace(/^#/u, "")) return 100;
+  const title = foldPullRequestCompletionSearch(entry.title);
+  const terms = needle.split(/\s+/u).filter((term) => term.length > 0);
+  if (title === needle) return 90;
+  if (title.includes(needle)) return 80;
+  if (terms.length > 1 && terms.every((term) => title.includes(term))) return 70;
+  if (foldPullRequestCompletionSearch(entry.headBranch).includes(needle)) return 60;
+  if (foldPullRequestCompletionSearch(entry.author?.login ?? "").includes(needle)) return 50;
+  if (foldPullRequestCompletionSearch(entry.repository).includes(needle)) return 40;
+  if (terms.some((term) => title.includes(term))) return 30;
+  return 10;
+}
+
+/** apps/web's rankPullRequestMatches: best match first, then the most recently updated. */
+export function rankPullRequestMatches(
+  entries: ReadonlyArray<SourceControlApi.ListedPullRequest>,
+  query: string,
+): ReadonlyArray<SourceControlApi.ListedPullRequest> {
+  if (query.trim().length === 0) return entries;
+  return entries.toSorted(
+    (left, right) =>
+      scorePullRequestMatch(right, query) - scorePullRequestMatch(left, query) ||
+      // Host UTC offsets make lexical timestamp sorting unsafe.
+      (Date.parse(right.updatedAt) || 0) - (Date.parse(left.updatedAt) || 0),
+  );
+}
+
 const GROUP_LABEL = {
   authored: msg("Authored"),
   reviewRequested: msg("Review requested"),
@@ -329,6 +363,11 @@ export function visibleGroups(
   args: ListArgs,
   /** The rows answer the typed query; rows held from another query match it here instead. */
   answered: boolean,
+  /**
+   * The text-free rows already loaded. apps/web adds those a partial word matches here, which a
+   * host's whole-word search can miss, after the host's ranked answer.
+   */
+  baseline: ReadonlyArray<SourceControlApi.ListedPullRequest> = [],
 ): {
   readonly groups: ReadonlyArray<ListGroup>;
   readonly ordered: ReadonlyArray<SourceControlApi.ListedPullRequest>;
@@ -340,11 +379,26 @@ export function visibleGroups(
   const searchingHosts = new Set(
     data.providers.flatMap((provider) => (provider.searchesOnHost ? [provider.host] : [])),
   );
-  const shown = (entry: SourceControlApi.ListedPullRequest) =>
+  const narrowed = (entry: SourceControlApi.ListedPullRequest) =>
     (search.state === "all" || entry.state === search.state) &&
-    matchesLocalFilters(entry, localFilters, viewerFor(entry, data.viewers)) &&
+    matchesLocalFilters(entry, localFilters, viewerFor(entry, data.viewers));
+  const shown = (entry: SourceControlApi.ListedPullRequest) =>
+    narrowed(entry) &&
     ((answered && searchingHosts.has(entry.host)) || matchesText(entry, parsed.text));
-  const visible = data.entries.filter(shown);
+  const matched = rankPullRequestMatches(data.entries.filter(shown), parsed.text);
+  const listed = new Set(matched.map(pullRequestRefKey));
+  // The baseline was read without typed qualifiers, and rows cannot be checked for `checks:`.
+  const missed =
+    parsed.text.length === 0 || parsed.filters.checks !== undefined
+      ? []
+      : baseline.filter(
+          (entry) =>
+            !listed.has(pullRequestRefKey(entry)) &&
+            narrowed(entry) &&
+            matchesText(entry, parsed.text),
+        );
+  const visible =
+    missed.length === 0 ? matched : [...matched, ...rankPullRequestMatches(missed, parsed.text)];
   const partitions = search.involvement === "all" ? data.partitions : null;
   const groups = sortPullRequestGroups(
     partitions === null

@@ -641,6 +641,13 @@ const overridesAfter =
     ),
   });
 
+const baselineRows = (
+  result: AsyncResult.AsyncResult<
+    { readonly items: ReadonlyArray<SourceControlApi.ListedPullRequest> },
+    unknown
+  >,
+) => Option.match(AsyncResult.value(result), { onNone: () => [], onSome: ({ items }) => items });
+
 /** The list as the search, the held pages, their line counts and the detail panel's changes make it. */
 function listState(
   $: Current,
@@ -648,6 +655,7 @@ function listState(
   partitions: Partitions | null,
   stats: Stats,
   answered: boolean,
+  baseline: ReadonlyArray<SourceControlApi.ListedPullRequest> = [],
 ) {
   const search = routeOf($).search;
   const args = listArgsOf(search, $.props.environments ?? []);
@@ -664,7 +672,12 @@ function listState(
     onNone: () => EMPTY_LIST,
     onSome: ({ pages, items }) => listDataOf(pages, items, partitions, patch),
   });
-  return { search, args, data, ...visibleGroups(data, search, args, answered) };
+  return {
+    search,
+    args,
+    data,
+    ...visibleGroups(data, search, args, answered, baseline.map(patch)),
+  };
 }
 
 const NO_STATS: Stats = new Map();
@@ -691,6 +704,20 @@ export const PullRequestsView = Html.component({
           $.props.environments ?? [],
         ),
       }),
+    },
+    // apps/web's baseline: the text-free rows, cached from before typing, for matches a host's
+    // whole-word search misses.
+    baseline: {
+      query: ListPullRequests,
+      args: ($) =>
+        $.model.sentQuery.trim().length === 0
+          ? undefined
+          : {
+              filters: listArgsOf(
+                { ...routeOf($).search, q: undefined },
+                $.props.environments ?? [],
+              ),
+            },
     },
     // apps/web's facet read: while Filters is open, every state's rows name the authors and labels.
     facets: {
@@ -844,6 +871,7 @@ export const PullRequestsView = Html.component({
           heldPartitions(routeOf($).search, $.queries.partitions, $.queries.restored),
           NO_STATS,
           answers(current, routeOf($)),
+          baselineRows($.queries.baseline),
         );
         if (ordered.length === 0) return $;
         const selected = selectedOf(search);
@@ -1020,6 +1048,7 @@ export const PullRequestsView = Html.component({
           heldPartitions(routeOf($).search, $.queries.partitions, $.queries.restored),
           NO_STATS,
           answers(current, routeOf($)),
+          baselineRows($.queries.baseline),
         );
         const rows = sweptCloseRows(list, sweep, $.model.rowActions);
         if (rows.length === 0) return $.evolve({ sweep: null });
@@ -1141,6 +1170,7 @@ export const PullRequestsView = Html.component({
         heldPartitions(route.search, h.queries.partitions, h.queries.restored),
         statsByKey(h.queries.stats),
         answered,
+        baselineRows(h.queries.baseline),
       );
       const loading = AsyncResult.isWaiting(listResult) || AsyncResult.isInitial(listResult);
       const listError = AsyncResult.isFailure(listResult)

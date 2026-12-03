@@ -35,3 +35,41 @@ it.effect("the list's search and checks filter keep the rows apps/web keeps", ()
     assert.deepStrictEqual(shown({ checks: "passing" }), [7, 142]);
   }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
 );
+
+it.effect(
+  "a search ranks its matches, then adds loaded rows a host's whole-word search missed",
+  () =>
+    Effect.gen(function* () {
+      const api = yield* SourceControlApi.SourceControlApi;
+      const { entries } = yield* api.listPullRequests({ state: "open" });
+      // Both in one group, so the order is the ranking's alone.
+      const plain = (number: number) => ({
+        ...entries.find((entry) => entry.number === number)!,
+        viewerReviewRequested: false,
+      });
+      const handshakes = plain(138);
+      const other = plain(142);
+      // The host searches on its own and answered only the other row, whose body names "handshake".
+      const answered = {
+        ...EMPTY_LIST,
+        entries: [other],
+        providers: [{ host: other.host, searchesOnHost: true }] as never,
+      };
+      const query = search({ q: "handsh" });
+      const shown = visibleGroups(answered, query, listArgsOf(query, []), true, [
+        handshakes,
+        other,
+      ]).ordered.map((entry) => entry.number);
+      assert.deepStrictEqual(shown, [142, 138]);
+
+      // Locally, the number beats a title match.
+      const local = { ...EMPTY_LIST, entries: [handshakes, { ...other, title: "Fix #138 docs" }] };
+      const byNumber = search({ q: "138" });
+      assert.deepStrictEqual(
+        visibleGroups(local, byNumber, listArgsOf(byNumber, []), false).ordered.map(
+          (e) => e.number,
+        ),
+        [138, 142],
+      );
+    }).pipe(Effect.provide(SourceControlApiFixtures.layerMemory)),
+);
