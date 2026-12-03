@@ -937,10 +937,11 @@ const SYMBOL_TERMS: ReadonlyArray<CardTerm & { readonly when?: RegExp }> = [
 ];
 
 const SENTENCE_END = /[.;!?\n](?!\d)/gu;
+// The use's sentence and the one before it ("…as probabilities. That makes this distribution…").
 const sentenceAt = (text: string, index: number) => {
   const ends = [...text.matchAll(SENTENCE_END)].map((end) => end.index);
-  const start = ends.findLast((end) => end < index) ?? -1;
-  return text.slice(start + 1, ends.find((end) => end >= index) ?? text.length);
+  const before = ends.filter((end) => end < index);
+  return text.slice((before.at(-2) ?? -1) + 1, ends.find((end) => end >= index) ?? text.length);
 };
 
 const withoutCodeOrTags = (text: string) =>

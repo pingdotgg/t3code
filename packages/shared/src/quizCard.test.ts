@@ -1106,6 +1106,7 @@ The full recipe for a block sliding down a ramp:
       "In Exp. 2 we doubled the rate.",
       "Come at this from the right angle.",
       "Check the power distribution network; the probability of a short is low.",
+      "Short to ground. Check the power distribution network; the probability of a short is low.",
     ])
       expect(gloss(reply)).toBe(reply);
     expect(gloss("Compute exp(2).")).toBe(
@@ -1132,6 +1133,18 @@ The full recipe for a block sliding down a ramp:
   });
 
   // The old tag pattern took 212 s on 10,000 spaces; a linear one takes about 5 ms.
+  it("explains distribution with its sense in the sentence before", () => {
+    expect(
+      withTermMeanings({
+        reply:
+          "The model turns logits into probabilities. That shape is the distribution you control.",
+        terms: [],
+        around: "",
+        answers: [],
+      }),
+    ).toContain("(the full list of chances");
+  });
+
   it("strips tags from a long lesson in linear time", () => {
     expect(
       withTermMeanings({
