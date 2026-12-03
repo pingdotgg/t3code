@@ -33,7 +33,7 @@ import { Dialog } from "../ui/dialog";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { WizardFooter, WizardHeader, WizardPanel, WizardPopup } from "../ui/wizard";
 
-export function VoiceInputSetup(props: {
+interface VoiceInputSetupProps {
   environmentId: EnvironmentId | null;
   open: boolean;
   step: number;
@@ -48,7 +48,16 @@ export function VoiceInputSetup(props: {
   onDownload(): void;
   onCancelDownload(): void;
   onStartRecording(): void;
-}) {
+}
+
+export function VoiceInputSetup(props: VoiceInputSetupProps) {
+  const [everOpened, setEverOpened] = useState(props.open);
+  if (props.open && !everOpened) setEverOpened(true);
+  if (!everOpened) return null;
+  return <VoiceInputSetupDialog {...props} />;
+}
+
+function VoiceInputSetupDialog(props: VoiceInputSetupProps) {
   const gt = useGT();
   const locale = useLocale();
   const navigate = useNavigate();

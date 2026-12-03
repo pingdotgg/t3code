@@ -111,13 +111,28 @@ function ThumbnailIcon({
  * while any draft thumbnail is mounted, its project picker's model.
  */
 export function PaneThumbnailServices() {
+  const hasThumbnails = useSyncExternalStore(subscribeThumbnails, () => mountedThumbnails > 0);
   const drafting = useSyncExternalStore(subscribePicker, () => draftThumbnails > 0);
   return (
     <>
-      <ThumbnailIconSprite />
+      {hasThumbnails ? <ThumbnailIconSprite /> : null}
       {drafting ? <DraftThumbnailPicker /> : null}
     </>
   );
+}
+
+let mountedThumbnails = 0;
+const thumbnailListeners = new Set<() => void>();
+
+function notifyThumbnails(): void {
+  for (const listener of thumbnailListeners) listener();
+}
+
+function subscribeThumbnails(listener: () => void): () => void {
+  thumbnailListeners.add(listener);
+  return () => {
+    thumbnailListeners.delete(listener);
+  };
 }
 
 // One project picker model for every draft thumbnail, built only while one
@@ -233,7 +248,17 @@ export const PaneThumbnail = memo(function PaneThumbnail({
     // Inert on its own, so the pane turning inert under the overview does not
     // restyle everything in it.
     <div
-      ref={rootRef}
+      ref={(node) => {
+        rootRef.current = node;
+        if (!node) return;
+        mountedThumbnails += 1;
+        if (mountedThumbnails === 1) notifyThumbnails();
+        return () => {
+          mountedThumbnails -= 1;
+          if (mountedThumbnails === 0) notifyThumbnails();
+          if (rootRef.current === node) rootRef.current = null;
+        };
+      }}
       aria-hidden
       inert
       className={cn(

@@ -8,6 +8,7 @@ import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import {
   attachedTerminalSessionAtom,
   knownTerminalSessionsAtom,
+  runningTerminalIdsForThreadAtom,
   selectKnownTerminalSessions,
 } from "./terminalSessions";
 
@@ -158,5 +159,42 @@ describe("attachedTerminalSessionAtom", () => {
 
     AtomRegistry.make().get(atom);
     expect(attachCalls).toEqual([{ environmentId: environmentA, input }]);
+  });
+});
+
+describe("runningTerminalIdsForThreadAtom", () => {
+  it("preserves array identity when another thread's terminals change", () => {
+    const registry = AtomRegistry.make();
+    const atomA = runningTerminalIdsForThreadAtom(environmentA, threadA);
+    const atomB = runningTerminalIdsForThreadAtom(environmentA, threadB);
+    const first = summary(threadA, "terminal-1", { hasRunningSubprocess: true });
+    const other = summary(threadB, "terminal-2", { hasRunningSubprocess: false });
+
+    registry.set(metadataAtom, AsyncResult.success([first, other]));
+    const beforeA = registry.get(atomA);
+    expect(beforeA).toEqual(["terminal-1"]);
+    expect(registry.get(atomB)).toEqual([]);
+
+    const notifiedA: unknown[] = [];
+    const unsubscribe = registry.subscribe(atomA, (value) => notifiedA.push(value));
+
+    registry.set(
+      metadataAtom,
+      AsyncResult.success([first, { ...other, hasRunningSubprocess: true }]),
+    );
+    expect(registry.get(atomB)).toEqual(["terminal-2"]);
+    expect(registry.get(atomA)).toBe(beforeA);
+    expect(notifiedA).toEqual([]);
+
+    registry.set(
+      metadataAtom,
+      AsyncResult.success([
+        { ...first, hasRunningSubprocess: false },
+        { ...other, hasRunningSubprocess: true },
+      ]),
+    );
+    expect(registry.get(atomA)).toEqual([]);
+    expect(notifiedA).toHaveLength(1);
+    unsubscribe();
   });
 });

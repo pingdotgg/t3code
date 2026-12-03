@@ -125,7 +125,7 @@ import {
   terminalStatusFromRunningIds,
   type PrStatusIndicator,
   type TerminalStatusIndicator,
-  useLinkedThreadPullRequest,
+  useLinkedThreadPullRequestWithSupport,
   ThreadSearchPullRequestNumber,
 } from "../ThreadStatusIndicators";
 import { pickSnoozePreset, resolveSnoozePresets, type SnoozePreset } from "../Sidebar.snooze";
@@ -1231,13 +1231,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
   };
 
   const gitCwd = thread.worktreePath ?? props.project?.workspaceRoot ?? null;
-  const linkedPullRequestStatus = useLinkedThreadPullRequest(
+  const linkedPullRequestStatus = useLinkedThreadPullRequestWithSupport(
     thread.environmentId,
     thread.linkedPullRequest,
     leaseLiveStatus,
     thread.pullRequests,
     thread.branchPullRequest,
     thread.projectId,
+    supportsMultiplePullRequests,
   );
   const branchTarget =
     leaseLiveStatus && (thread.branch != null || thread.worktreePath !== null) && gitCwd !== null

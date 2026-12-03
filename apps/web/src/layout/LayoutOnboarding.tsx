@@ -23,34 +23,34 @@ import { useLayoutOverlayStore } from "./layoutOverlayStore";
 const TOUR_KEY = "t3code:layout-tour:v1";
 const LEARNED_KEY = "t3code:layout-learned:v1";
 const learnedSchema = Schema.Array(Schema.String);
+const EMPTY_LEARNED: ReadonlyArray<string> = [];
+
+const selectHasMultipleTabs = (state: ReturnType<typeof useLayoutStore.getState>) =>
+  state.layout.workspaces.some((workspace) =>
+    workspace.columns.some((column) => column.panes.some((pane) => pane.tabs.length > 1)),
+  );
+
+const selectHasSplit = (state: ReturnType<typeof useLayoutStore.getState>) =>
+  state.layout.workspaces.some(
+    (workspace) =>
+      workspace.columns.length > 1 || workspace.columns.some((column) => column.panes.length > 1),
+  );
 
 function useLayoutLessons() {
-  const [learned, setLearned] = useLocalStorage(LEARNED_KEY, [], learnedSchema);
-  const layout = useLayoutStore((state) => state.layout);
+  const [learned, setLearned] = useLocalStorage(LEARNED_KEY, EMPTY_LEARNED, learnedSchema);
+  const hasMultipleTabs = useLayoutStore(selectHasMultipleTabs);
+  const hasSplit = useLayoutStore(selectHasSplit);
   const overview = useLayoutStore((state) => state.overviewOpen);
   const overlay = useLayoutOverlayStore((state) => state.mode);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists lessons only after the real layout or shortcut overlay demonstrates each action
   useEffect(() => {
     const next = new Set(learned);
-    const workspaces = layout.workspaces;
-    if (
-      workspaces.some((workspace) =>
-        workspace.columns.some((column) => column.panes.some((pane) => pane.tabs.length > 1)),
-      )
-    )
-      next.add("tabs");
-    if (
-      workspaces.some(
-        (workspace) =>
-          workspace.columns.length > 1 ||
-          workspace.columns.some((column) => column.panes.length > 1),
-      )
-    )
-      next.add("split");
+    if (hasMultipleTabs) next.add("tabs");
+    if (hasSplit) next.add("split");
     if (overview) next.add("overview");
     if (overlay === "hold") next.add("keys");
     if (next.size !== learned.length) setLearned([...next]);
-  }, [layout, overview, overlay, learned, setLearned]);
+  }, [hasMultipleTabs, hasSplit, overview, overlay, learned, setLearned]);
   return learned;
 }
 

@@ -161,9 +161,15 @@ function toThreadStructure(projection: OrchestrationV2ThreadProjection): ThreadS
   };
 }
 
-const sameTurnItem = Schema.toEquivalence(OrchestrationV2TurnItem);
-const sameAppThread = Schema.toEquivalence(OrchestrationV2AppThread);
-const sameMessage = Schema.toEquivalence(OrchestrationV2ConversationMessage);
+const lazyEquivalence = <S extends Schema.Top>(schema: () => S) => {
+  let cached: ((left: S["Type"], right: S["Type"]) => boolean) | undefined;
+  return (left: S["Type"], right: S["Type"]) =>
+    (cached ??= Schema.toEquivalence(schema()))(left, right);
+};
+
+const sameTurnItem = lazyEquivalence(() => OrchestrationV2TurnItem);
+const sameAppThread = lazyEquivalence(() => OrchestrationV2AppThread);
+const sameMessage = lazyEquivalence(() => OrchestrationV2ConversationMessage);
 
 // Overlays previous's structure on next, so the fields the strip functions
 // remove are exactly the ones ignored here.

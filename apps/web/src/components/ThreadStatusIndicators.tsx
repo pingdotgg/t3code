@@ -108,6 +108,26 @@ export function useLinkedThreadPullRequest(
   projectId?: ProjectId,
 ): LinkedThreadPullRequestStatus | null {
   const supportsLinks = useSupportsMultiplePullRequests(environmentId);
+  return useLinkedThreadPullRequestWithSupport(
+    environmentId,
+    linkedPullRequest,
+    enabled,
+    pullRequests,
+    branchPullRequest,
+    projectId,
+    supportsLinks,
+  );
+}
+
+export function useLinkedThreadPullRequestWithSupport(
+  environmentId: EnvironmentId | null,
+  linkedPullRequest: ThreadLinkedPullRequest | null | undefined,
+  enabled: boolean,
+  pullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined,
+  branchPullRequest: ThreadLinkedPullRequest | null | undefined,
+  projectId: ProjectId | undefined,
+  supportsLinks: boolean,
+): LinkedThreadPullRequestStatus | null {
   const current = supportsLinks ? resolveThreadCurrentPullRequestLink(pullRequests ?? []) : null;
   const currentStatus = useLinkedPullRequestStatus(environmentId, projectId ?? null, current);
   const fallback =
@@ -160,13 +180,14 @@ export function useThreadDisplayedPullRequest(
 ) {
   const m = useMessages();
   const supportsLinks = useSupportsMultiplePullRequests(environmentId);
-  const linkedStatus = useLinkedThreadPullRequest(
+  const linkedStatus = useLinkedThreadPullRequestWithSupport(
     environmentId,
     thread?.linkedPullRequest,
     true,
     thread?.pullRequests,
     thread?.branchPullRequest,
     thread?.projectId,
+    supportsLinks,
   );
   const currentLink = supportsLinks
     ? resolveThreadCurrentPullRequestLink(thread?.pullRequests ?? [])
@@ -1390,13 +1411,14 @@ export function ThreadSearchPullRequestNumber({
 }) {
   const matched = pullRequestMatchesSearchQuery(thread, query);
   const supportsMultiplePullRequests = useSupportsMultiplePullRequests(thread.environmentId);
-  const linked = useLinkedThreadPullRequest(
+  const linked = useLinkedThreadPullRequestWithSupport(
     thread.environmentId,
     thread.linkedPullRequest,
     enabled && matched,
     thread.pullRequests,
     thread.branchPullRequest,
     thread.projectId,
+    supportsMultiplePullRequests,
   );
   const m = useMessages();
   const badge = useSharedThreadPullRequestBadge(

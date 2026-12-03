@@ -125,7 +125,6 @@ import {
   DropdownMenuSubTrigger,
   DropdownMenuTrigger,
 } from "./ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useEnvironmentQuery, useEnvironmentQueryRefresh } from "../state/query";
 import { useAtomCommand } from "../state/use-atom-command";
@@ -1457,17 +1456,16 @@ export default function DiffPanel({
           className="flex min-w-16 max-w-full items-center gap-2 overflow-hidden text-meta text-muted-foreground"
           aria-label={gt`Comparing ${{ head: comparisonHeadRef }} against ${{ base: comparisonBaseRef }}`}
         >
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <span className="hidden min-w-[min(3rem,calc(100%-2.75rem))] items-center gap-2 overflow-hidden @xl/diff-toolbar:flex" />
-              }
-            >
-              <span className="min-w-0 max-w-48 truncate">{comparisonHeadRef}</span>
-              <ArrowRightIcon className="size-3.5 shrink-0 opacity-70" />
-            </TooltipTrigger>
-            <TooltipPopup side="top">{`${comparisonHeadRef} → ${comparisonBaseRef}`}</TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger
+            render={
+              <span className="hidden min-w-[min(3rem,calc(100%-2.75rem))] items-center gap-2 overflow-hidden @xl/diff-toolbar:flex" />
+            }
+            label={`${comparisonHeadRef} → ${comparisonBaseRef}`}
+            side="top"
+          >
+            <span className="min-w-0 max-w-48 truncate">{comparisonHeadRef}</span>
+            <ArrowRightIcon className="size-3.5 shrink-0 opacity-70" />
+          </SharedTooltipTrigger>
           <SharedTooltipTrigger
             render={<span aria-hidden className="hidden" />}
             label={`${comparisonHeadRef} → ${comparisonBaseRef}`}

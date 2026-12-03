@@ -12,7 +12,7 @@ import {
   resolveTimelineMinimapTopPercent,
   TIMELINE_MINIMAP_MIN_ITEMS,
 } from "./MessagesTimeline.logic";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { cn } from "~/lib/utils";
 import { observeResize } from "~/lib/observeResize";
 
@@ -317,30 +317,29 @@ function TimelineMinimapNavigationButton({
   const Icon = previous ? ChevronUpIcon : ChevronDownIcon;
 
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            className={cn(
-              "absolute left-1 z-10 inline-flex -translate-x-1/2 opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100",
-              interactive ? "pointer-events-auto" : "pointer-events-none",
-              previous ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]",
-            )}
-          />
-        }
+    <SharedTooltipTrigger
+      render={
+        <span
+          className={cn(
+            "absolute left-1 z-10 inline-flex -translate-x-1/2 opacity-0 transition-opacity duration-150 hover:opacity-100 focus-within:opacity-100",
+            interactive ? "pointer-events-auto" : "pointer-events-none",
+            previous ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]",
+          )}
+        />
+      }
+      label={label}
+      side={previous ? "top" : "bottom"}
+    >
+      <Button
+        aria-label={label}
+        disabled={disabled}
+        onClick={onClick}
+        size="icon-micro"
+        type="button"
+        variant="ghost-muted"
       >
-        <Button
-          aria-label={label}
-          disabled={disabled}
-          onClick={onClick}
-          size="icon-micro"
-          type="button"
-          variant="ghost-muted"
-        >
-          <Icon className="size-4 text-foreground" />
-        </Button>
-      </TooltipTrigger>
-      <TooltipPopup side={previous ? "top" : "bottom"}>{label}</TooltipPopup>
-    </Tooltip>
+        <Icon className="size-4 text-foreground" />
+      </Button>
+    </SharedTooltipTrigger>
   );
 }

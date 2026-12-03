@@ -5,11 +5,10 @@ import {
   MAX_KEYBINDINGS_COUNT,
   MAX_WHEN_EXPRESSION_DEPTH,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  ResolvedKeybindingRule,
+  type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 
 export {
   EVENT_CODE_SHORTCUT_KEYS,
@@ -480,7 +479,42 @@ export const RETIRED_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
 ];
 
 const retiredResolvedKeybindings = compileResolvedKeybindingsConfig(RETIRED_DEFAULT_KEYBINDINGS);
-const sameResolvedKeybinding = Schema.toEquivalence(ResolvedKeybindingRule);
+
+function sameWhenNode(
+  left: KeybindingWhenNode | undefined,
+  right: KeybindingWhenNode | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.type !== right.type) return false;
+  switch (left.type) {
+    case "identifier":
+      return left.name === (right as typeof left).name;
+    case "not":
+      return sameWhenNode(left.node, (right as typeof left).node);
+    case "and":
+    case "or":
+      return (
+        sameWhenNode(left.left, (right as typeof left).left) &&
+        sameWhenNode(left.right, (right as typeof left).right)
+      );
+  }
+}
+
+function sameResolvedKeybinding(
+  left: ResolvedKeybindingRule,
+  right: ResolvedKeybindingRule,
+): boolean {
+  return (
+    left.command === right.command &&
+    left.shortcut.key === right.shortcut.key &&
+    left.shortcut.metaKey === right.shortcut.metaKey &&
+    left.shortcut.ctrlKey === right.shortcut.ctrlKey &&
+    left.shortcut.shiftKey === right.shortcut.shiftKey &&
+    left.shortcut.altKey === right.shortcut.altKey &&
+    left.shortcut.modKey === right.shortcut.modKey &&
+    sameWhenNode(left.whenAst, right.whenAst)
+  );
+}
 
 export function mergeWithDefaultKeybindings(
   custom: ResolvedKeybindingsConfig,

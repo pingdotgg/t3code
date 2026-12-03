@@ -63,7 +63,7 @@ import { PANE_GHOST_TAB_TITLE_CLASS, PANE_INACTIVE_TAB_TITLE_CLASS } from "../co
 import { IssueGlyph } from "../components/issue/issuePresentation";
 import { PullRequestGlyph } from "../components/pullRequest/pullRequestIcons";
 import { ThreadSurfaceTabIcon } from "../components/SurfaceTabIcon";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
+import { SharedTooltipTrigger } from "../components/ui/shared-tooltip";
 import { useComposerDraftStore } from "../composerDraftStore";
 import {
   readThreadPreviewState,
@@ -455,7 +455,7 @@ function createPaneStrip(role?: "panel"): PaneStrip {
     "scroll",
     () => {
       if (!entry.restoreScroll) entry.scrollLeft = strip.scrollLeft;
-      markStripOverflow(strip);
+      markStripOverflow(strip, false);
     },
     { passive: true },
   );
@@ -500,8 +500,8 @@ function createPaneStrip(role?: "panel"): PaneStrip {
     if (entries.some((resized) => resized.target === strip) && activeTabInView(entry)) {
       pendingReveals.add(strip);
     }
-    stripPlacers.get(strip)?.(0);
     markStripOverflow(strip);
+    stripPlacers.get(strip)?.(0);
   });
   resize.observe(strip, { box: "border-box" });
   new MutationObserver(() => {
@@ -520,13 +520,13 @@ function stripScrollLeft(entry: PaneStrip): number {
 }
 
 /** How much of the strip is scrolled out at each end, for its edge fade. */
-function markStripOverflow(strip: HTMLElement): void {
+function markStripOverflow(strip: HTMLElement, measureEdge = true): void {
   const row = strip.closest<HTMLElement>("[data-pane-header]");
   const entry = stripEntries.get(strip);
   const { scrollWidth, clientWidth } = strip;
   const scrollLeft = entry ? stripScrollLeft(entry) : strip.scrollLeft;
   if (entry) {
-    entry.atPaneEdge = stripAtPaneEdge(strip, row);
+    if (measureEdge) entry.atPaneEdge = stripAtPaneEdge(strip, row);
     entry.width = clientWidth;
     entry.scrollWidth = scrollWidth;
   }
@@ -1680,25 +1680,22 @@ export function LayoutTabCloseButton({ tabId, title }: { tabId: string; title: s
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcut = shortcutLabelForCommand(keybindings, "tab.close");
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <ContentButton
-            variant="tab-close"
-            type="button"
-            aria-label={gt`Close ${{ title }}`}
-            className="absolute start-2.25 top-1/2 -translate-y-1/2"
-            data-tab-close=""
-            onClick={() => closeLayoutTabOrSelectionByUser(tabId)}
-          />
-        }
-      >
-        <XIcon aria-hidden className="size-3" />
-      </TooltipTrigger>
-      <TooltipPopup side="bottom">
-        {shortcut ? gt`Close tab (${{ shortcut }})` : gt`Close tab`}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <ContentButton
+          variant="tab-close"
+          type="button"
+          aria-label={gt`Close ${{ title }}`}
+          className="absolute start-2.25 top-1/2 -translate-y-1/2"
+          data-tab-close=""
+          onClick={() => closeLayoutTabOrSelectionByUser(tabId)}
+        />
+      }
+      label={shortcut ? gt`Close tab (${{ shortcut }})` : gt`Close tab`}
+      side="bottom"
+    >
+      <XIcon aria-hidden className="size-3" />
+    </SharedTooltipTrigger>
   );
 }
 
@@ -1707,34 +1704,31 @@ export function LayoutNewTabButton({ tabId }: { tabId: string | null }) {
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const shortcut = shortcutLabelForCommand(keybindings, "tab.new");
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="bare"
-            size="icon-xs"
-            data-pane-notch-add=""
-            data-layout-new-tab=""
-            aria-label={gt`New tab`}
-            onPointerDown={(event) =>
-              beginLayoutContentDrag(event, {
-                kind: "new-tab",
-                content: createLayoutNewTabContent(tabId),
-              })
-            }
-            onClick={() => {
-              if (tabId !== null) useLayoutStore.getState().focusTab(tabId);
-              openLayoutNewTab();
-            }}
-          />
-        }
-      >
-        <PlusIcon />
-      </TooltipTrigger>
-      <TooltipPopup side="bottom">
-        {shortcut ? gt`New tab (${{ shortcut }})` : gt`New tab`}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <Button
+          variant="bare"
+          size="icon-xs"
+          data-pane-notch-add=""
+          data-layout-new-tab=""
+          aria-label={gt`New tab`}
+          onPointerDown={(event) =>
+            beginLayoutContentDrag(event, {
+              kind: "new-tab",
+              content: createLayoutNewTabContent(tabId),
+            })
+          }
+          onClick={() => {
+            if (tabId !== null) useLayoutStore.getState().focusTab(tabId);
+            openLayoutNewTab();
+          }}
+        />
+      }
+      label={shortcut ? gt`New tab (${{ shortcut }})` : gt`New tab`}
+      side="bottom"
+    >
+      <PlusIcon />
+    </SharedTooltipTrigger>
   );
 }
 
@@ -1858,58 +1852,54 @@ function LayoutPaneTabButton({
   };
   return (
     <span className={LAYOUT_TAB_SLOT_CLASS}>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ContentButton
-              variant="tab"
-              type="button"
-              data-layout-pane-tab={tab.id}
-              aria-label={
-                parentLink ? gt`Open parent thread: ${{ title: label.title }}` : undefined
+      <SharedTooltipTrigger
+        render={
+          <ContentButton
+            variant="tab"
+            type="button"
+            data-layout-pane-tab={tab.id}
+            aria-label={parentLink ? gt`Open parent thread: ${{ title: label.title }}` : undefined}
+            data-selected-tab={selected ? "" : undefined}
+            aria-pressed={selected}
+            onClick={(event) => {
+              if (handlePaneTabClick(event, tab.id)) return;
+              focusTab();
+            }}
+            onDoubleClick={(event) => {
+              if (!event.shiftKey && !isTabToggleModifier(event)) {
+                useLayoutStore.getState().keepTab(tab.id);
               }
-              data-selected-tab={selected ? "" : undefined}
-              aria-pressed={selected}
-              onClick={(event) => {
-                if (handlePaneTabClick(event, tab.id)) return;
-                focusTab();
-              }}
-              onDoubleClick={(event) => {
-                if (!event.shiftKey && !isTabToggleModifier(event)) {
-                  useLayoutStore.getState().keepTab(tab.id);
-                }
-              }}
-              onAuxClick={(event) => closeLayoutTabOnMiddleClick(event, tab.id)}
-              onPointerDown={(event) => beginLayoutTabDrag(event, tab.id)}
-              onMouseDown={(event) => {
-                // Keep the browser's middle-click autoscroll from starting.
-                if (event.button === 1) event.preventDefault();
-              }}
-              onContextMenu={openMenu}
-            />
-          }
-        >
-          {parentLink ? (
-            <ParentThreadLinkLabel title={label.title} />
-          ) : (
-            <>
-              <span className={LAYOUT_TAB_ICON_CLASS}>{label.icon}</span>
-              <span
-                className={cn(
-                  PANE_INACTIVE_TAB_TITLE_CLASS,
-                  isLayoutGhostTab(tab) && PANE_GHOST_TAB_TITLE_CLASS,
-                )}
-                dir={textDirection(label.title)}
-              >
-                {label.title}
-              </span>
-            </>
-          )}
-        </TooltipTrigger>
-        <TooltipPopup side="bottom" className="whitespace-pre-line">
-          {parentLink ? `${label.title}\n${gt`Parent thread`}` : label.tooltip}
-        </TooltipPopup>
-      </Tooltip>
+            }}
+            onAuxClick={(event) => closeLayoutTabOnMiddleClick(event, tab.id)}
+            onPointerDown={(event) => beginLayoutTabDrag(event, tab.id)}
+            onMouseDown={(event) => {
+              // Keep the browser's middle-click autoscroll from starting.
+              if (event.button === 1) event.preventDefault();
+            }}
+            onContextMenu={openMenu}
+          />
+        }
+        label={parentLink ? `${label.title}\n${gt`Parent thread`}` : label.tooltip}
+        side="bottom"
+        className="whitespace-pre-line"
+      >
+        {parentLink ? (
+          <ParentThreadLinkLabel title={label.title} />
+        ) : (
+          <>
+            <span className={LAYOUT_TAB_ICON_CLASS}>{label.icon}</span>
+            <span
+              className={cn(
+                PANE_INACTIVE_TAB_TITLE_CLASS,
+                isLayoutGhostTab(tab) && PANE_GHOST_TAB_TITLE_CLASS,
+              )}
+              dir={textDirection(label.title)}
+            >
+              {label.title}
+            </span>
+          </>
+        )}
+      </SharedTooltipTrigger>
       {/* A back link has no close button; middle click and its menu still close the tab. */}
       {parentLink ? null : <LayoutTabCloseButton tabId={tab.id} title={label.title} />}
     </span>

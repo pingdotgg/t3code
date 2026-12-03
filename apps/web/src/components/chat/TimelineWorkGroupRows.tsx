@@ -98,7 +98,7 @@ import { WorktreeSetupRows } from "./WorktreeSetupCard";
 import { RunningFor } from "./RunningFor";
 import { worktreeSetupAgentStarted } from "@t3tools/client-runtime/worktree-setup";
 import { cn } from "~/lib/utils";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { markdownPlainText } from "./timelineMinimapItems";
 import { formatWorkspaceRelativePath } from "../../filePathDisplay";
 import {
@@ -915,29 +915,29 @@ export function BackgroundActivityTimelineRow({
           <span className="shrink-0 text-label">{label}</span>
           {/* Open, the rows below say it; the bare count is what reads as unfolded. */}
           {row.expanded ? null : answer ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span className="flex min-w-0 flex-1 items-center gap-1.5 text-body text-dim-foreground" />
-                }
-              >
-                <span className="min-w-0 truncate">{answer}</span>
-                {/* The task names give way first, then the answer; the calendar always stays.
-                    Names with under 12ch of room wrap to the clipped second line. */}
-                {tasks ? (
-                  <span className="flex h-lh min-w-3 grow basis-0 flex-wrap gap-x-1 overflow-hidden">
-                    <span className="flex h-lh shrink-0 items-center">
-                      <CalendarClockIcon aria-hidden className="size-3" />
-                    </span>
-                    <span className="min-w-0 grow basis-[12ch] truncate">{tasks}</span>
+            <SharedTooltipTrigger
+              render={
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 text-body text-dim-foreground" />
+              }
+              label={
+                <>
+                  {answer}
+                  {tasks ? <span className="block">{tasks}</span> : null}
+                </>
+              }
+            >
+              <span className="min-w-0 truncate">{answer}</span>
+              {/* The task names give way first, then the answer; the calendar always stays.
+                  Names with under 12ch of room wrap to the clipped second line. */}
+              {tasks ? (
+                <span className="flex h-lh min-w-3 grow basis-0 flex-wrap gap-x-1 overflow-hidden">
+                  <span className="flex h-lh shrink-0 items-center">
+                    <CalendarClockIcon aria-hidden className="size-3" />
                   </span>
-                ) : null}
-              </TooltipTrigger>
-              <TooltipPopup>
-                {answer}
-                {tasks ? <span className="block">{tasks}</span> : null}
-              </TooltipPopup>
-            </Tooltip>
+                  <span className="min-w-0 grow basis-[12ch] truncate">{tasks}</span>
+                </span>
+              ) : null}
+            </SharedTooltipTrigger>
           ) : (
             <span className="min-w-0 flex-1 truncate text-body text-dim-foreground">{summary}</span>
           )}
@@ -1502,31 +1502,31 @@ function WorkingBarSlot({
       (focusComposer || scrollToApproval) && "cursor-pointer",
     );
     return (
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            focusComposer ? (
-              <WorkingBarControl variant="question" onClick={focusComposer} />
-            ) : scrollToApproval ? (
-              <WorkingBarControl variant="chip" tone="warning" onClick={scrollToApproval} />
-            ) : (
-              <span className={className} />
-            )
-          }
-        >
-          {content}
-        </TooltipTrigger>
-        <TooltipPopup>
-          <span className="block">{pendingRequest.label}</span>
-          <span className="block">
-            {pendingRequest.kind === "approval" ? (
-              <T>Scroll to approval</T>
-            ) : (
-              <T>Answer in the composer</T>
-            )}
-          </span>
-        </TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          focusComposer ? (
+            <WorkingBarControl variant="question" onClick={focusComposer} />
+          ) : scrollToApproval ? (
+            <WorkingBarControl variant="chip" tone="warning" onClick={scrollToApproval} />
+          ) : (
+            <span className={className} />
+          )
+        }
+        label={
+          <>
+            <span className="block">{pendingRequest.label}</span>
+            <span className="block">
+              {pendingRequest.kind === "approval" ? (
+                <T>Scroll to approval</T>
+              ) : (
+                <T>Answer in the composer</T>
+              )}
+            </span>
+          </>
+        }
+      >
+        {content}
+      </SharedTooltipTrigger>
     );
   }
   if (window.retryAttempt !== null) {

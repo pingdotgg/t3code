@@ -100,7 +100,6 @@ import {
 } from "~/components/ui/menu";
 import { Popover, PopoverPopup, PopoverTrigger } from "~/components/ui/popover";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useOpenInPreferredEditor } from "~/editorPreferences";
 import {
@@ -1052,10 +1051,14 @@ function CheckoutGitActionsControl({
       </MenuItem>
     );
     return disabled && row.disabledReason ? (
-      <Tooltip key={row.key}>
-        <TooltipTrigger render={<span className="block" />}>{item}</TooltipTrigger>
-        <TooltipPopup side="left">{row.disabledReason}</TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        key={row.key}
+        render={<span className="block" />}
+        label={row.disabledReason}
+        side="left"
+      >
+        {item}
+      </SharedTooltipTrigger>
     ) : (
       item
     );
@@ -1188,12 +1191,13 @@ function CheckoutGitActionsControl({
   const changesSummary = (
     <span className="ms-auto flex min-w-0 items-center gap-1 text-caption tabular-nums">
       {changesBaseLabel ? (
-        <Tooltip>
-          <TooltipTrigger render={<span className="min-w-0 truncate text-muted-foreground" />}>
-            {changesBaseLabel}
-          </TooltipTrigger>
-          <TooltipPopup side="top">{changesBaseLabel}</TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={<span className="min-w-0 truncate text-muted-foreground" />}
+          label={changesBaseLabel}
+          side="top"
+        >
+          {changesBaseLabel}
+        </SharedTooltipTrigger>
       ) : null}
       <span className="shrink-0 text-diff-addition">
         +{formatDiffCount(changesTotals?.insertions ?? 0)}
@@ -1242,6 +1246,13 @@ function CheckoutGitActionsControl({
     panelQuickAction
   );
 
+  const [commitDialogMounted, setCommitDialogMounted] = useState(false);
+  if (isCommitDialogOpen && !commitDialogMounted) setCommitDialogMounted(true);
+  const [defaultBranchDialogMounted, setDefaultBranchDialogMounted] = useState(false);
+  if (pendingDefaultBranchAction !== null && !defaultBranchDialogMounted) {
+    setDefaultBranchDialogMounted(true);
+  }
+
   if (!gitCwd) return null;
 
   return (
@@ -1267,28 +1278,21 @@ function CheckoutGitActionsControl({
             aria-label={target ? gt`Git actions for ${{ name: target.name }}` : gt`Git actions`}
           >
             {isRepo && showActions ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <ThreadDetailsControl
-                      part="icon"
-                      aria-label={gt`Push branch`}
-                      disabled={
-                        !canWriteSourceControl ||
-                        isGitActionRunning ||
-                        !pushItem ||
-                        pushItem.disabled
-                      }
-                      onClick={() => void runGitActionWithToast({ action: "push" })}
-                    />
-                  }
-                >
-                  {gitActionProgress ? <Spinner size="xs" /> : <ArrowUpFromLineIcon />}
-                </TooltipTrigger>
-                <TooltipPopup>
-                  <T>Push branch</T>
-                </TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                render={
+                  <ThreadDetailsControl
+                    part="icon"
+                    aria-label={gt`Push branch`}
+                    disabled={
+                      !canWriteSourceControl || isGitActionRunning || !pushItem || pushItem.disabled
+                    }
+                    onClick={() => void runGitActionWithToast({ action: "push" })}
+                  />
+                }
+                label={<T>Push branch</T>}
+              >
+                {gitActionProgress ? <Spinner size="xs" /> : <ArrowUpFromLineIcon />}
+              </SharedTooltipTrigger>
             ) : null}
             <Menu
               {...(menuOpen !== undefined ? { open: menuOpen } : {})}
@@ -1299,22 +1303,18 @@ function CheckoutGitActionsControl({
                 }
               }}
             >
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <MenuTrigger
-                      render={
-                        <ThreadDetailsControl part="icon" aria-label={gt`Git action options`} />
-                      }
-                    />
-                  }
-                >
-                  <EllipsisIcon />
-                </TooltipTrigger>
-                <TooltipPopup>
-                  <T>Git action options</T>
-                </TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                render={
+                  <MenuTrigger
+                    render={
+                      <ThreadDetailsControl part="icon" aria-label={gt`Git action options`} />
+                    }
+                  />
+                }
+                label={<T>Git action options</T>}
+              >
+                <EllipsisIcon />
+              </SharedTooltipTrigger>
               <MenuPopup side="bottom" align="end" width="wide">
                 {showActions ? (
                   isRepo ? (
@@ -1360,28 +1360,25 @@ function CheckoutGitActionsControl({
               if (open) requestVcsStatusRefresh(refreshVcsStatus, activeEnvironmentId, gitCwd);
             }}
           >
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <MenuTrigger
-                    render={
-                      <Button
-                        size="icon-sm"
-                        variant="secondary"
-                        aria-label={gt`Git action options`}
-                        // Tooltip replaces the button data-slot, so toolbar theming needs a separate hook.
-                        data-toolbar-control=""
-                      />
-                    }
-                  />
-                }
-              >
-                <ChevronDownIcon />
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                <T>Git action options</T>
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-sm"
+                      variant="secondary"
+                      aria-label={gt`Git action options`}
+                      // Tooltip replaces the button data-slot, so toolbar theming needs a separate hook.
+                      data-toolbar-control=""
+                    />
+                  }
+                />
+              }
+              label={<T>Git action options</T>}
+              side="top"
+            >
+              <ChevronDownIcon />
+            </SharedTooltipTrigger>
             <MenuPopup side="bottom" align="end">
               {gitItems}
             </MenuPopup>
@@ -1492,24 +1489,26 @@ function CheckoutGitActionsControl({
         </div>
       ) : null}
 
-      <GitCommitDialog
-        open={isCommitDialogOpen}
-        onOpenChange={(open) => {
-          setIsCommitDialogOpen(open);
-          if (!open) setExcludedFiles(new Set());
-        }}
-        gitStatus={gitStatusForActions}
-        isDefaultRef={isDefaultRef}
-        canWriteSourceControl={canWriteSourceControl}
-        canChangeThreadBranch={canCreateFeatureBranch}
-        folderName={target?.name ?? null}
-        canOpenFiles={canOperateThread && workingTreeRoot !== null}
-        onOpenFile={openChangedFileInEditor}
-        onSubmit={runCommitDialog}
-        retainedMessage={failedCommitMessage}
-        excludedFiles={excludedFiles}
-        onExcludedFilesChange={setExcludedFiles}
-      />
+      {commitDialogMounted ? (
+        <GitCommitDialog
+          open={isCommitDialogOpen}
+          onOpenChange={(open) => {
+            setIsCommitDialogOpen(open);
+            if (!open) setExcludedFiles(new Set());
+          }}
+          gitStatus={gitStatusForActions}
+          isDefaultRef={isDefaultRef}
+          canWriteSourceControl={canWriteSourceControl}
+          canChangeThreadBranch={canCreateFeatureBranch}
+          folderName={target?.name ?? null}
+          canOpenFiles={canOperateThread && workingTreeRoot !== null}
+          onOpenFile={openChangedFileInEditor}
+          onSubmit={runCommitDialog}
+          retainedMessage={failedCommitMessage}
+          excludedFiles={excludedFiles}
+          onExcludedFilesChange={setExcludedFiles}
+        />
+      ) : null}
 
       {showActions ? (
         <PublishRepositoryDialog
@@ -1522,51 +1521,55 @@ function CheckoutGitActionsControl({
         />
       ) : null}
 
-      <Dialog
-        open={pendingDefaultBranchAction !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingDefaultBranchAction(null);
-        }}
-      >
-        <DialogPopup className="max-w-xl">
-          <DialogHeader>
-            <DialogTitle>
-              {pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`}
-            </DialogTitle>
-            <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
-            {featureBranchUnavailableReason && (
-              <p className="text-caption text-muted-foreground">{featureBranchUnavailableReason}</p>
-            )}
-          </DialogHeader>
-          <DialogFooter variant="bare" className="sm:items-center">
-            <Button
-              className="w-full sm:mr-auto sm:w-auto"
-              variant="secondary"
-              size="sm"
-              onClick={() => setPendingDefaultBranchAction(null)}
-            >
-              <T>Abort</T>
-            </Button>
-            <Button
-              className="w-full max-w-full sm:w-auto"
-              variant="secondary"
-              size="sm-multiline"
-              onClick={() => continuePendingDefaultBranchAction(false)}
-              disabled={!canWriteSourceControl}
-            >
-              {pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`}
-            </Button>
-            <Button
-              className="w-full max-w-full sm:w-auto"
-              size="sm-multiline"
-              onClick={() => continuePendingDefaultBranchAction(true)}
-              disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
-            >
-              <T>Check out feature branch & continue</T>
-            </Button>
-          </DialogFooter>
-        </DialogPopup>
-      </Dialog>
+      {defaultBranchDialogMounted ? (
+        <Dialog
+          open={pendingDefaultBranchAction !== null}
+          onOpenChange={(open) => {
+            if (!open) setPendingDefaultBranchAction(null);
+          }}
+        >
+          <DialogPopup className="max-w-xl">
+            <DialogHeader>
+              <DialogTitle>
+                {pendingDefaultBranchActionCopy?.title ?? gt`Run action on default branch?`}
+              </DialogTitle>
+              <DialogDescription>{pendingDefaultBranchActionCopy?.description}</DialogDescription>
+              {featureBranchUnavailableReason && (
+                <p className="text-caption text-muted-foreground">
+                  {featureBranchUnavailableReason}
+                </p>
+              )}
+            </DialogHeader>
+            <DialogFooter variant="bare" className="sm:items-center">
+              <Button
+                className="w-full sm:mr-auto sm:w-auto"
+                variant="secondary"
+                size="sm"
+                onClick={() => setPendingDefaultBranchAction(null)}
+              >
+                <T>Abort</T>
+              </Button>
+              <Button
+                className="w-full max-w-full sm:w-auto"
+                variant="secondary"
+                size="sm-multiline"
+                onClick={() => continuePendingDefaultBranchAction(false)}
+                disabled={!canWriteSourceControl}
+              >
+                {pendingDefaultBranchActionCopy?.continueLabel ?? gt`Continue`}
+              </Button>
+              <Button
+                className="w-full max-w-full sm:w-auto"
+                size="sm-multiline"
+                onClick={() => continuePendingDefaultBranchAction(true)}
+                disabled={!canCreateFeatureBranch || featureBranchUnavailableReason !== null}
+              >
+                <T>Check out feature branch & continue</T>
+              </Button>
+            </DialogFooter>
+          </DialogPopup>
+        </Dialog>
+      ) : null}
     </>
   );
 }

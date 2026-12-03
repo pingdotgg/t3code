@@ -101,7 +101,7 @@ import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { Button } from "~/components/ui/button";
 import { Menu, MenuCheckboxItem, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import { ScrollArea } from "~/components/ui/scroll-area";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 import { useComposerHandleContext } from "~/composerHandleContext";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
@@ -1951,28 +1951,24 @@ function FilePreviewPanelContent({
               (showsLargeText && absolutePath !== null && relativePath !== null) ||
               (foldActions && canAddToChat) ? (
                 <Menu open={fileActionsOpen} onOpenChange={setFileActionsOpen}>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <MenuTrigger
-                          render={
-                            <Button
-                              type="button"
-                              className="shrink-0"
-                              aria-label={gt`More file actions`}
-                              variant="ghost"
-                              size="icon-sm"
-                            />
-                          }
-                        />
-                      }
-                    >
-                      <EllipsisIcon className="size-3.5" />
-                    </TooltipTrigger>
-                    <TooltipPopup>
-                      <T>More file actions</T>
-                    </TooltipPopup>
-                  </Tooltip>
+                  <SharedTooltipTrigger
+                    render={
+                      <MenuTrigger
+                        render={
+                          <Button
+                            type="button"
+                            className="shrink-0"
+                            aria-label={gt`More file actions`}
+                            variant="ghost"
+                            size="icon-sm"
+                          />
+                        }
+                      />
+                    }
+                    label={<T>More file actions</T>}
+                  >
+                    <EllipsisIcon className="size-3.5" />
+                  </SharedTooltipTrigger>
                   <MenuPopup align="end">
                     {foldActions && canAddToChat ? (
                       <MenuItem onClick={addToChat}>

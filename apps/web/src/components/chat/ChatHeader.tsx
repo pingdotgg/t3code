@@ -25,7 +25,6 @@ import { flushSync } from "react-dom";
 import { isTrailingDoubleClick } from "../Sidebar.logic";
 import { Badge } from "../ui/badge";
 import { Separator } from "../ui/separator";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
 import { readLocalApi } from "~/localApi";
@@ -557,29 +556,27 @@ function ParentThreadLink({
   const gt = useGT();
   return (
     <span className={LAYOUT_TAB_SLOT_CLASS}>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <ContentButton
-              variant="tab"
-              type="button"
-              aria-label={gt`Open parent thread: ${{ title: link.title }}`}
-              onClick={() => onOpenThread(link.threadId)}
-              onPointerDown={(event) =>
-                beginLayoutContentDrag(event, {
-                  kind: "thread",
-                  threadRef: scopeThreadRef(environmentId, link.threadId),
-                })
-              }
-            />
-          }
-        >
-          <ParentThreadLinkLabel title={link.title} />
-        </TooltipTrigger>
-        <TooltipPopup side="bottom" className="whitespace-pre-line">
-          {`${link.title}\n${gt`Parent thread`}`}
-        </TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <ContentButton
+            variant="tab"
+            type="button"
+            aria-label={gt`Open parent thread: ${{ title: link.title }}`}
+            onClick={() => onOpenThread(link.threadId)}
+            onPointerDown={(event) =>
+              beginLayoutContentDrag(event, {
+                kind: "thread",
+                threadRef: scopeThreadRef(environmentId, link.threadId),
+              })
+            }
+          />
+        }
+        label={`${link.title}\n${gt`Parent thread`}`}
+        side="bottom"
+        className="whitespace-pre-line"
+      >
+        <ParentThreadLinkLabel title={link.title} />
+      </SharedTooltipTrigger>
     </span>
   );
 }

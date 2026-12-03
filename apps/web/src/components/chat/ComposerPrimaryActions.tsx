@@ -23,7 +23,6 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierSelector } from "../../shortcutModifierState";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   alternateComposerDispatchAction,
@@ -536,11 +535,10 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         </SharedTooltipTrigger>
       ) : null}
       {renderSpeechAction?.(true)}
-      <Tooltip>
-        {/* A span trigger keeps the tooltip reachable while send is disabled. */}
-        <TooltipTrigger render={<span className="flex h-full" />}>{sendButton}</TooltipTrigger>
-        <TooltipPopup>{submitTooltip}</TooltipPopup>
-      </Tooltip>
+      {/* A span trigger keeps the tooltip reachable while send is disabled. */}
+      <SharedTooltipTrigger render={<span className="flex h-full" />} label={submitTooltip}>
+        {sendButton}
+      </SharedTooltipTrigger>
       {/* Keep the clicked stop at the right edge of the same pill when typing changes the action. */}
       {stopPhase === "pending" || stopPhase === "timedOut" ? (
         <StopGenerationSlot
