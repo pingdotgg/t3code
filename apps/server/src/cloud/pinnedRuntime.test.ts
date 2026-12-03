@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Stream from "effect/Stream";
 import * as NodePath from "node:path";
 import * as TestClock from "effect/testing/TestClock";
@@ -50,17 +51,22 @@ const releaseHttpClient = (checksums: string, requests: string[] = []) =>
     const body = new URL(request.url).pathname.endsWith("/SHA256SUMS") ? checksums : archiveBytes;
     return Effect.succeed(HttpClientResponse.fromWeb(request, new Response(body)));
   });
-const extractingRunner = (fs: FileSystem.FileSystem, path: Path.Path, commands: string[] = []) =>
+const extractingRunner = (
+  fs: FileSystem.FileSystem,
+  path: Path.Path,
+  commands: string[] = [],
+  entry = "t3",
+) =>
   ProcessRunner.ProcessRunner.of({
     run: (input) =>
       Effect.gen(function* () {
         commands.push(input.command);
         const targetIndex = input.args.indexOf("-C");
         const stagingDir = input.args[targetIndex + 1];
-        if (input.command !== "tar" || stagingDir === undefined) {
+        if (!/(^|[\\/])tar(\.exe)?$/.test(input.command) || stagingDir === undefined) {
           return yield* Effect.die(`unexpected command ${input.command}`);
         }
-        yield* fs.writeFileString(path.join(stagingDir, "t3"), "#!/bin/sh\n").pipe(Effect.orDie);
+        yield* fs.writeFileString(path.join(stagingDir, entry), "#!/bin/sh\n").pipe(Effect.orDie);
         return {
           stdout: "",
           stderr: "",
@@ -468,6 +474,63 @@ it.layer(NodeServices.layer)("ensurePinnedRuntimeInstalled", (it) => {
       assert.notEqual(validatedDirectory, finalPaths.versionDir);
       assert.deepEqual(installed, finalPaths);
       assert.isTrue(yield* fs.exists(finalPaths.entryPath));
+      assert.equal(yield* fs.readFileString(finalPaths.sentinelPath), `${version}\n`);
+    }),
+  );
+
+  it.effect("publishes on Windows once something briefly holding the staged t3.exe lets go", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pinned-runtime-test-" });
+      const finalPaths = pinnedRuntimePaths(path, baseDir, version, "win32");
+      const windowsArchive = `t3-${version}-win32-x64.zip`;
+      const renameDenied = yield* Deferred.make<void>();
+      let denials = 0;
+      const install = yield* ensurePinnedRuntimeInstalled({
+        baseDir,
+        version,
+        fs: FileSystem.FileSystem.of({
+          ...fs,
+          // DiagTrack or an antivirus scan holds the staged t3.exe right after the preflight exits.
+          rename: (source, target) =>
+            Effect.suspend(() => {
+              if (target !== finalPaths.versionDir || denials > 0) return fs.rename(source, target);
+              denials += 1;
+              return Effect.fail(
+                PlatformError.systemError({
+                  _tag: "PermissionDenied",
+                  module: "FileSystem",
+                  method: "rename",
+                  pathOrDescriptor: source,
+                  description: "EPERM: operation not permitted, rename",
+                }),
+              );
+            }),
+          // A failed publish reads the final sentinel to rule out a concurrent install.
+          readFileString: (file, encoding) =>
+            fs
+              .readFileString(file, encoding)
+              .pipe(
+                Effect.ensuring(
+                  denials > 0 && file === finalPaths.sentinelPath
+                    ? Deferred.succeed(renameDenied, undefined)
+                    : Effect.void,
+                ),
+              ),
+        }),
+        path,
+        platform: "win32",
+        arch: "x64",
+        httpClient: releaseHttpClient(`${yield* archiveHex(archiveBytes)}  ${windowsArchive}\n`),
+        runner: extractingRunner(fs, path, [], "t3.exe"),
+        validate: () => Effect.void,
+      }).pipe(Effect.forkScoped);
+      yield* Deferred.await(renameDenied);
+      yield* TestClock.adjust("1 second");
+
+      assert.deepEqual(yield* Fiber.join(install), finalPaths);
+      assert.equal(denials, 1);
       assert.equal(yield* fs.readFileString(finalPaths.sentinelPath), `${version}\n`);
     }),
   );
