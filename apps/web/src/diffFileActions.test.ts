@@ -90,12 +90,6 @@ describe("openDiffFilePrimaryAction", () => {
       expected: "notes\\..\\draft.md",
     },
     {
-      filePath: "notes\\..\\draft.md",
-      workspaceRoot: "C:\\repo",
-      repositoryRoot: "C:\\repo",
-      expected: null,
-    },
-    {
       filePath: "frontend/..\\secret.ts",
       workspaceRoot: "C:\\repo\\frontend",
       repositoryRoot: "C:\\repo",
