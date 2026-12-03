@@ -513,6 +513,7 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
       changed = true;
       const loaded = yield* load(file, name);
+      // A failed load stops at the first import it cannot take, so keep watching what it imported before.
       const watched =
         loaded.definitions === undefined
           ? [...new Set([...(helpers.get(name) ?? []), ...loaded.helpers])].toSorted()
