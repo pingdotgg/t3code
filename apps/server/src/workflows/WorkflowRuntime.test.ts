@@ -516,6 +516,9 @@ it.live("a rescan takes a helper edit when the file that imports it is unchanged
       import * as Workflows from ${JSON.stringify(new URL("./Workflows.ts", import.meta.url).href)};
       const directory = process.argv.at(-2);
       const demo = process.argv.at(-1);
+      const helpers = NodePath.join(directory, "_helpers.ts");
+      const other = (version) =>
+        'T3.workflow("other", { version: ' + version + ', payload: Schema.Struct({}), returns: Schema.String }, () => Effect.succeed("o"));\\n';
       const builds = [];
       const program = Effect.gen(function* () {
         const context = yield* WorkflowRuntime.make(
@@ -528,9 +531,17 @@ it.live("a rescan takes a helper edit when the file that imports it is unchanged
           directory,
           Effect.succeed(true),
         );
-        NodeFS.writeFileSync(NodePath.join(directory, "_helpers.ts"), "export const version = 2;\\n");
-        const saved = yield* Context.get(context, WorkflowRuntime.WorkflowDefinitions).save("demo.ts", demo);
-        return { problems: saved.problems, builds };
+        const definitions = Context.get(context, WorkflowRuntime.WorkflowDefinitions);
+        NodeFS.writeFileSync(helpers, "export const version = 2;\\n");
+        const saved = yield* definitions.save("demo.ts", demo);
+        const afterEdit = builds.at(-1);
+        NodeFS.unlinkSync(helpers);
+        yield* definitions.save("other.ts", other(1));
+        const missing = (yield* definitions.read).files.find((file) => file.name === "demo.ts");
+        NodeFS.writeFileSync(helpers, "export const version = 3;\\n");
+        yield* definitions.save("other.ts", other(2));
+        const restored = (yield* definitions.read).files.find((file) => file.name === "demo.ts");
+        return { problems: saved.problems, afterEdit, missing, restored };
       });
       console.log(JSON.stringify(await Effect.runPromise(Effect.scoped(Effect.provide(program, NodeServices.layer)))));
       process.exit(0);
@@ -550,9 +561,15 @@ it.live("a rescan takes a helper edit when the file that imports it is unchanged
       { concurrency: "unbounded" },
     );
     // Logs share stdout, so the result is its last line.
-    const { problems, builds } = JSON.parse(stdout.trim().split("\n").at(-1) || "{}");
+    const { problems, afterEdit, missing, restored } = JSON.parse(
+      stdout.trim().split("\n").at(-1) || "{}",
+    );
     assert.deepStrictEqual(problems, [], stderr);
-    assert.deepStrictEqual(builds?.at(-1), [2], stderr);
+    assert.deepStrictEqual(afterEdit, [2], stderr);
+    assert.deepStrictEqual(missing?.workflows, ["demo@2"], stderr);
+    assert.equal(missing?.problems?.length, 1, stderr);
+    assert.deepStrictEqual(restored?.workflows, ["demo@3"], stderr);
+    assert.deepStrictEqual(restored?.problems, [], stderr);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 

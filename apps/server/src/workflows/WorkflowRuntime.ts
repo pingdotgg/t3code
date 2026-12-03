@@ -513,8 +513,12 @@ export const make = Effect.fn("WorkflowRuntime.make")(function* <E, R>(
       if (seen.get(name) === (yield* snapshot(source.value, helpers.get(name) ?? []))) continue;
       changed = true;
       const loaded = yield* load(file, name);
-      helpers.set(name, loaded.helpers);
-      seen.set(name, yield* snapshot(source.value, loaded.helpers));
+      const watched =
+        loaded.definitions === undefined
+          ? [...new Set([...(helpers.get(name) ?? []), ...loaded.helpers])].toSorted()
+          : loaded.helpers;
+      helpers.set(name, watched);
+      seen.set(name, yield* snapshot(source.value, watched));
       if (loaded.definitions === undefined) {
         broken.set(name, loaded.problem);
         pending.delete(name);
