@@ -148,7 +148,7 @@ export function RemoteFleetPanel() {
   // Guided setup form state
   const [showSetupEditor, setShowSetupEditor] = useState(false);
   const [showCustomGithubApp, setShowCustomGithubApp] = useState(false);
-  const [showManualTunnel, setShowManualTunnel] = useState(false);
+  const [tunnelSetupMode, setTunnelSetupMode] = useState<"auto" | "api" | "manual">("auto");
 
   const [cfApiToken, setCfApiToken] = useState("");
   const [cfDomain, setCfDomain] = useState("");
@@ -191,6 +191,9 @@ export function RemoteFleetPanel() {
           setTunnel(nextTunnel);
           if (nextTunnel.suggestedSlug) {
             setCfSlug((prev) => prev || nextTunnel.suggestedSlug || "");
+          }
+          if (nextTunnel.detectedDomain) {
+            setCfDomain((prev) => prev || nextTunnel.detectedDomain || "");
           }
         }
         if (nextProfile) {
@@ -318,18 +321,25 @@ export function RemoteFleetPanel() {
   const handleConfigureTunnel = async () => {
     setTunnelBusy(true);
     try {
-      const input = !showManualTunnel
-        ? {
-            mode: "cloudflare_api" as const,
-            apiToken: cfApiToken.trim(),
-            domain: cfDomain.trim(),
-            slug: cfSlug.trim(),
-          }
-        : {
-            mode: "manual_token" as const,
-            hostname: manualHostname.trim(),
-            tunnelToken: manualToken.trim(),
-          };
+      const input =
+        tunnelSetupMode === "auto"
+          ? {
+              mode: "cloudflared_auto" as const,
+              ...(cfSlug.trim() ? { slug: cfSlug.trim() } : {}),
+              ...(cfDomain.trim() ? { domain: cfDomain.trim() } : {}),
+            }
+          : tunnelSetupMode === "api"
+            ? {
+                mode: "cloudflare_api" as const,
+                apiToken: cfApiToken.trim(),
+                domain: cfDomain.trim(),
+                slug: cfSlug.trim(),
+              }
+            : {
+                mode: "manual_token" as const,
+                hostname: manualHostname.trim(),
+                tunnelToken: manualToken.trim(),
+              };
       const res = await configureTunnel({ environmentId: primaryEnvironmentId, input });
       if (res._tag === "Failure") {
         throw new Error(String(res.cause));
@@ -940,16 +950,80 @@ export function RemoteFleetPanel() {
                 </div>
               ) : (
                 <div className="space-y-3 pl-7">
-                  {!showManualTunnel ? (
+                  {tunnelSetupMode === "auto" ? (
                     <>
                       <p className="text-xs text-muted-foreground">
-                        <T>
-                          Creates a free Cloudflare Tunnel and DNS record automatically so your
-                          iPhone and other Macs can reach this machine from anywhere, with no VPN
-                          needed.
-                        </T>
+                        {tunnel?.cloudflaredCertPresent && tunnel.detectedDomain ? (
+                          <T>
+                            Cloudflare is already authorized for{" "}
+                            <span className="font-mono text-foreground">
+                              <Var>{tunnel.detectedDomain}</Var>
+                            </span>
+                            . One click creates a free tunnel and DNS record automatically.
+                          </T>
+                        ) : (
+                          <T>
+                            Opens Cloudflare in your browser once so you can pick your domain, then
+                            creates a free tunnel and DNS record automatically. No API tokens
+                            needed.
+                          </T>
+                        )}
                       </p>
 
+                      <div className="max-w-xs space-y-1">
+                        <label className="text-2xs font-medium text-muted-foreground">
+                          <T>This Mac&apos;s short name</T>
+                        </label>
+                        <Input
+                          value={cfSlug}
+                          onChange={(e) => setCfSlug(e.target.value)}
+                          placeholder="mbp"
+                          size="sm"
+                        />
+                      </div>
+
+                      {previewHostname ? (
+                        <p className="text-2xs text-muted-foreground">
+                          <T>
+                            Public URL:{" "}
+                            <span className="font-mono text-foreground">
+                              https://<Var>{previewHostname}</Var>
+                            </span>
+                          </T>
+                        </p>
+                      ) : null}
+
+                      <div className="flex flex-wrap items-center gap-3">
+                        <Button
+                          size="xs"
+                          disabled={tunnelBusy}
+                          onClick={() => void handleConfigureTunnel()}
+                        >
+                          <CloudIcon className="size-3.5" />
+                          {tunnelBusy ? (
+                            tunnel?.cloudflaredCertPresent ? (
+                              <T>Creating tunnel…</T>
+                            ) : (
+                              <T>Waiting for Cloudflare login…</T>
+                            )
+                          ) : tunnel?.cloudflaredCertPresent ? (
+                            <T>Enable Remote Access</T>
+                          ) : (
+                            <T>Connect with Cloudflare</T>
+                          )}
+                        </Button>
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
+                          onClick={() => setTunnelSetupMode("manual")}
+                        >
+                          <ChevronRightIcon className="size-3" />
+                          <T>Advanced: paste tunnel or API token</T>
+                        </button>
+                      </div>
+                    </>
+                  ) : tunnelSetupMode === "api" ? (
+                    <>
                       <div className="grid gap-2.5 sm:grid-cols-2">
                         <div className="space-y-1">
                           <label className="text-2xs font-medium text-muted-foreground">
@@ -974,17 +1048,6 @@ export function RemoteFleetPanel() {
                           />
                         </div>
                       </div>
-
-                      {previewHostname ? (
-                        <p className="text-2xs text-muted-foreground">
-                          <T>
-                            Public URL:{" "}
-                            <span className="font-mono text-foreground">
-                              https://<Var>{previewHostname}</Var>
-                            </span>
-                          </T>
-                        </p>
-                      ) : null}
 
                       <div className="space-y-1">
                         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1027,10 +1090,10 @@ export function RemoteFleetPanel() {
                         <button
                           type="button"
                           className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
-                          onClick={() => setShowManualTunnel(true)}
+                          onClick={() => setTunnelSetupMode("auto")}
                         >
-                          <ChevronRightIcon className="size-3" />
-                          <T>Or paste an existing tunnel token</T>
+                          <ChevronDownIcon className="size-3" />
+                          <T>Back to 1-click Cloudflare</T>
                         </button>
                       </div>
                     </>
@@ -1072,10 +1135,18 @@ export function RemoteFleetPanel() {
                         <button
                           type="button"
                           className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
-                          onClick={() => setShowManualTunnel(false)}
+                          onClick={() => setTunnelSetupMode("api")}
+                        >
+                          <ChevronRightIcon className="size-3" />
+                          <T>Use API token</T>
+                        </button>
+                        <button
+                          type="button"
+                          className="inline-flex items-center gap-1 text-2xs text-muted-foreground hover:text-foreground"
+                          onClick={() => setTunnelSetupMode("auto")}
                         >
                           <ChevronDownIcon className="size-3" />
-                          <T>Back to auto-provision</T>
+                          <T>Back to 1-click Cloudflare</T>
                         </button>
                       </div>
                     </>

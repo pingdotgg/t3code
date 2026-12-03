@@ -1,4 +1,7 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Tunnel metadata JSON lives alongside server state dir.
+// @effect-diagnostics globalTimers:off
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Spawning cloudflared tunnel login for 1-click browser OAuth.
+import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Tunnel metadata JSON and ~/.cloudflared/cert.pem live on local disk.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Path join for tunnel metadata file.
@@ -123,9 +126,111 @@ async function cfRequest<T>(
   return payload.result;
 }
 
+export interface CloudflaredOriginCert {
+  readonly zoneID: string;
+  readonly accountID: string;
+  readonly apiToken: string;
+}
+
+export function parseCloudflaredOriginCert(pemContent: string): CloudflaredOriginCert | null {
+  const match =
+    /-----BEGIN ARGO TUNNEL TOKEN-----\s*([\s\S]+?)\s*-----END ARGO TUNNEL TOKEN-----/.exec(
+      pemContent,
+    );
+  if (!match?.[1]) return null;
+  try {
+    const decoded = JSON.parse(
+      Buffer.from(match[1].replace(/\s+/g, ""), "base64").toString("utf8"),
+    ) as Partial<CloudflaredOriginCert>;
+    if (
+      typeof decoded.zoneID !== "string" ||
+      !decoded.zoneID.trim() ||
+      typeof decoded.accountID !== "string" ||
+      !decoded.accountID.trim() ||
+      typeof decoded.apiToken !== "string" ||
+      !decoded.apiToken.trim()
+    ) {
+      return null;
+    }
+    return {
+      zoneID: decoded.zoneID.trim(),
+      accountID: decoded.accountID.trim(),
+      apiToken: decoded.apiToken.trim(),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getDefaultOriginCertPath(): string {
+  return NodePath.join(NodeOS.homedir(), ".cloudflared", "cert.pem");
+}
+
+function readCloudflaredOriginCertSync(): CloudflaredOriginCert | null {
+  try {
+    const certPath = getDefaultOriginCertPath();
+    if (!NodeFS.existsSync(certPath)) return null;
+    return parseCloudflaredOriginCert(NodeFS.readFileSync(certPath, "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function resolveZoneDomainFromCert(
+  cert: CloudflaredOriginCert,
+  fetchImpl: typeof fetch = fetch,
+): Promise<string> {
+  const zone = await cfRequest<{ readonly id?: string; readonly name?: string }>(
+    cert.apiToken,
+    `/zones/${encodeURIComponent(cert.zoneID)}`,
+    { method: "GET" },
+    fetchImpl,
+  );
+  const name = zone.name?.trim().toLowerCase();
+  if (!name || !name.includes(".")) {
+    throw new Error("Could not determine Cloudflare domain from ~/.cloudflared/cert.pem.");
+  }
+  return name;
+}
+
+function runCloudflaredBrowserLogin(executablePath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = NodeChildProcess.spawn(executablePath, ["tunnel", "login"], {
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stderr = "";
+    const timeout = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new Error("Cloudflare browser authorization timed out after 3 minutes."));
+    }, 180_000);
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr += chunk.toString("utf8");
+    });
+    child.on("error", (err) => {
+      clearTimeout(timeout);
+      reject(err);
+    });
+    child.on("close", (code) => {
+      clearTimeout(timeout);
+      if (code === 0 && readCloudflaredOriginCertSync()) {
+        resolve();
+      } else {
+        const detail = stderr.trim().split("\n").slice(-3).join(" ").trim();
+        reject(
+          new Error(
+            detail
+              ? `Cloudflare login did not complete: ${detail}`
+              : `Cloudflare login exited with code ${code ?? "unknown"}.`,
+          ),
+        );
+      }
+    });
+  });
+}
+
 /**
  * Auto-provisions a free Cloudflare Zero Trust Tunnel + remote ingress rule + proxied CNAME
- * using a user-supplied scoped Cloudflare API token (`Account: Cloudflare Tunnel: Edit` + `Zone: DNS: Edit`).
+ * using either a user-supplied scoped Cloudflare API token or ~/.cloudflared/cert.pem.
  */
 export async function provisionCloudflareTunnelApi(
   input: {
@@ -133,6 +238,8 @@ export async function provisionCloudflareTunnelApi(
     readonly domain: string;
     readonly slug: string;
     readonly localPort: number;
+    readonly zoneId?: string;
+    readonly accountId?: string;
   },
   fetchImpl: typeof fetch = fetch,
 ): Promise<ProvisionedCloudflareTunnel> {
@@ -140,21 +247,30 @@ export async function provisionCloudflareTunnelApi(
   const cleanDomain = hostname.slice(hostname.indexOf(".") + 1);
   const tunnelName = hostname.slice(0, hostname.indexOf("."));
 
-  const zones = await cfRequest<
-    ReadonlyArray<{
-      readonly id: string;
-      readonly name: string;
-      readonly account?: { id?: string };
-    }>
-  >(input.apiToken, `/zones?name=${encodeURIComponent(cleanDomain)}`, { method: "GET" }, fetchImpl);
-  const zone = zones.find((z) => z.name.toLowerCase() === cleanDomain) ?? zones[0];
-  if (!zone?.id || !zone.account?.id) {
-    throw new Error(
-      `Cloudflare zone "${cleanDomain}" was not found for this API token. Verify Zone:DNS:Edit permissions.`,
+  let zoneId = input.zoneId?.trim() || "";
+  let accountId = input.accountId?.trim() || "";
+  if (!zoneId || !accountId) {
+    const zones = await cfRequest<
+      ReadonlyArray<{
+        readonly id: string;
+        readonly name: string;
+        readonly account?: { id?: string };
+      }>
+    >(
+      input.apiToken,
+      `/zones?name=${encodeURIComponent(cleanDomain)}`,
+      { method: "GET" },
+      fetchImpl,
     );
+    const zone = zones.find((z) => z.name.toLowerCase() === cleanDomain) ?? zones[0];
+    if (!zone?.id || !zone.account?.id) {
+      throw new Error(
+        `Cloudflare zone "${cleanDomain}" was not found for this API token. Verify Zone:DNS:Edit permissions.`,
+      );
+    }
+    zoneId = zone.id;
+    accountId = zone.account.id;
   }
-  const zoneId = zone.id;
-  const accountId = zone.account.id;
 
   // Reuse existing active tunnel with the same name if present, else create a new one.
   const existingTunnels = await cfRequest<
@@ -321,6 +437,33 @@ const make = Effect.fn("CloudflareTunnelService.make")(function* () {
       status: "disabled",
     });
   const lastErrorRef = yield* Ref.make<string | null>(null);
+  const detectedDomainCacheRef = yield* Ref.make<{
+    readonly zoneID: string;
+    readonly domain: string;
+  } | null>(null);
+
+  const ensureCloudflaredExecutable = Effect.fn(
+    "CloudflareTunnelService.ensureCloudflaredExecutable",
+  )(function* () {
+    const clientStatus = yield* relayClient.resolve;
+    if (clientStatus.status === "available") {
+      return clientStatus.executablePath;
+    }
+    if (clientStatus.status === "unsupported") {
+      return yield* new MtalkRemoteError({
+        message: `cloudflared is not supported on ${clientStatus.platform}/${clientStatus.arch}.`,
+      });
+    }
+    const installed = yield* relayClient.install.pipe(
+      Effect.mapError(
+        (err) =>
+          new MtalkRemoteError({
+            message: `Failed to install cloudflared: ${err.message}`,
+          }),
+      ),
+    );
+    return installed.executablePath;
+  });
 
   const readStoredToken = () =>
     secretStore.get(MTALK_TUNNEL_TOKEN_SECRET_NAME).pipe(
@@ -402,6 +545,27 @@ const make = Effect.fn("CloudflareTunnelService.make")(function* () {
               ? "error"
               : "starting";
 
+    const originCert = readCloudflaredOriginCertSync();
+    let detectedDomain: string | null = null;
+    if (originCert) {
+      const cached = yield* Ref.get(detectedDomainCacheRef);
+      if (cached && cached.zoneID === originCert.zoneID) {
+        detectedDomain = cached.domain;
+      } else {
+        const resolved = yield* Effect.tryPromise({
+          try: () => resolveZoneDomainFromCert(originCert),
+          catch: () => null,
+        }).pipe(Effect.orElseSucceed(() => null));
+        if (resolved) {
+          detectedDomain = resolved;
+          yield* Ref.set(detectedDomainCacheRef, {
+            zoneID: originCert.zoneID,
+            domain: resolved,
+          });
+        }
+      }
+    }
+
     return {
       configured: cfg !== null,
       enabled: cfg?.enabled === true,
@@ -414,6 +578,8 @@ const make = Effect.fn("CloudflareTunnelService.make")(function* () {
       cloudflaredVersion: clientStatus.status === "available" ? clientStatus.version : null,
       readyConnections: facts?.readyConnections ?? null,
       suggestedSlug: suggestMachineSlug(NodeOS.hostname()),
+      cloudflaredCertPresent: originCert !== null,
+      detectedDomain,
       lastError,
     };
   });
@@ -426,7 +592,56 @@ const make = Effect.fn("CloudflareTunnelService.make")(function* () {
     let tunnelId: string | null = null;
     let tunnelName: string | null = null;
 
-    if (input.mode === "cloudflare_api") {
+    if (input.mode === "cloudflared_auto") {
+      const executablePath = yield* ensureCloudflaredExecutable();
+      let cert = readCloudflaredOriginCertSync();
+      if (!cert) {
+        yield* Effect.tryPromise({
+          try: () => runCloudflaredBrowserLogin(executablePath),
+          catch: (cause) =>
+            new MtalkRemoteError({
+              message: cause instanceof Error ? cause.message : String(cause),
+            }),
+        });
+        cert = readCloudflaredOriginCertSync();
+      }
+      if (!cert) {
+        return yield* new MtalkRemoteError({
+          message: "Cloudflare authorization did not produce ~/.cloudflared/cert.pem.",
+        });
+      }
+      const activeCert = cert;
+      const domain =
+        input.domain?.trim() ||
+        (yield* Effect.tryPromise({
+          try: () => resolveZoneDomainFromCert(activeCert),
+          catch: (cause) =>
+            new MtalkRemoteError({
+              message: cause instanceof Error ? cause.message : String(cause),
+            }),
+        }));
+      yield* Ref.set(detectedDomainCacheRef, { zoneID: activeCert.zoneID, domain });
+      const slug = input.slug?.trim() || suggestMachineSlug(NodeOS.hostname());
+      const provisioned = yield* Effect.tryPromise({
+        try: () =>
+          provisionCloudflareTunnelApi({
+            apiToken: activeCert.apiToken,
+            domain,
+            slug,
+            localPort: serverConfig.port,
+            zoneId: activeCert.zoneID,
+            accountId: activeCert.accountID,
+          }),
+        catch: (cause) =>
+          new MtalkRemoteError({
+            message: cause instanceof Error ? cause.message : String(cause),
+          }),
+      });
+      hostname = provisioned.hostname;
+      tunnelToken = provisioned.tunnelToken;
+      tunnelId = provisioned.tunnelId;
+      tunnelName = provisioned.tunnelName;
+    } else if (input.mode === "cloudflare_api") {
       const provisioned = yield* Effect.tryPromise({
         try: () =>
           provisionCloudflareTunnelApi({

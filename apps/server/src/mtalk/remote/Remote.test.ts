@@ -16,6 +16,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   buildSingleLevelTunnelHostname,
   normalizeTunnelHostname,
+  parseCloudflaredOriginCert,
   provisionCloudflareTunnelApi,
   suggestMachineSlug,
 } from "./CloudflareTunnelService.ts";
@@ -59,6 +60,20 @@ describe("mTalk Remote Environments", () => {
       const sums = `${sha}  mTalk-darwin-arm64.tar.gz\n${"b".repeat(64)}  mTalk-darwin-arm64.zip\n`;
       expect(parseSha256Sums(sums, "mTalk-darwin-arm64.tar.gz")).toBe(sha);
       expect(parseSha256Sums(sums, "missing.tar.gz")).toBeNull();
+    });
+
+    it("parses ~/.cloudflared/cert.pem origin cert tokens", () => {
+      const b64 = Buffer.from(
+        JSON.stringify({ zoneID: "z1", accountID: "a1", apiToken: "tok123" }),
+        "utf8",
+      ).toString("base64");
+      const pem = `-----BEGIN CERTIFICATE-----\nMII\n-----END CERTIFICATE-----\n-----BEGIN ARGO TUNNEL TOKEN-----\n${b64}\n-----END ARGO TUNNEL TOKEN-----\n`;
+      expect(parseCloudflaredOriginCert(pem)).toEqual({
+        zoneID: "z1",
+        accountID: "a1",
+        apiToken: "tok123",
+      });
+      expect(parseCloudflaredOriginCert("not a cert")).toBeNull();
     });
 
     it("provisions a Cloudflare tunnel, ingress rule, and proxied CNAME via API", async () => {

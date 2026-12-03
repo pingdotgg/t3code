@@ -40,9 +40,18 @@ export const MtalkTunnelStatus = Schema.Struct({
   cloudflaredVersion: Schema.NullOr(Schema.String),
   readyConnections: Schema.NullOr(NonNegativeInt),
   suggestedSlug: Schema.optionalKey(Schema.String),
+  cloudflaredCertPresent: Schema.optionalKey(Schema.Boolean),
+  detectedDomain: Schema.optionalKey(Schema.NullOr(Schema.String)),
   lastError: Schema.NullOr(Schema.String),
 });
 export type MtalkTunnelStatus = typeof MtalkTunnelStatus.Type;
+
+export const MtalkTunnelConfigureAutoInput = Schema.Struct({
+  mode: Schema.Literal("cloudflared_auto"),
+  slug: Schema.optionalKey(TrimmedNonEmptyString),
+  domain: Schema.optionalKey(TrimmedNonEmptyString),
+});
+export type MtalkTunnelConfigureAutoInput = typeof MtalkTunnelConfigureAutoInput.Type;
 
 export const MtalkTunnelConfigureApiInput = Schema.Struct({
   mode: Schema.Literal("cloudflare_api"),
@@ -62,6 +71,7 @@ export const MtalkTunnelConfigureManualInput = Schema.Struct({
 export type MtalkTunnelConfigureManualInput = typeof MtalkTunnelConfigureManualInput.Type;
 
 export const MtalkTunnelConfigureInput = Schema.Union([
+  MtalkTunnelConfigureAutoInput,
   MtalkTunnelConfigureApiInput,
   MtalkTunnelConfigureManualInput,
 ]);
