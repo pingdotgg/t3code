@@ -20,7 +20,6 @@ import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberSet from "effect/FiberSet";
 import * as FileSystem from "effect/FileSystem";
@@ -28,7 +27,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schedule from "effect/Schedule";
 import * as Semaphore from "effect/Semaphore";
-import * as SqlClient from "effect/sql/SqlClient";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
@@ -802,13 +800,6 @@ export const make = Effect.gen(function* () {
   const settleScriptRuns = yield* FiberSet.make<void>();
   const settleScriptSlot = yield* Semaphore.make(1);
   const pendingSettleScripts = yield* PendingSettleScripts.PendingSettleScripts;
-  // A queued script lives only in this process, so its thread is recorded until the script starts.
-  // A started script is not resumed: its terminal can outlive the server.
-  const sql = yield* SqlClient.SqlClient;
-  const forgetQueuedSettleScript = (threadId: ThreadId) =>
-    sql`DELETE FROM pending_settle_scripts WHERE thread_id = ${threadId}`.pipe(
-      Effect.ignore({ log: true }),
-    );
 
   // Skip settle scripts in shared checkouts where other threads may still work.
   const runSettleScript = Effect.fn("ThreadSettlementServiceV2.runSettleScript")(
@@ -819,6 +810,9 @@ export const make = Effect.gen(function* () {
       const worktreePath = queued.worktreePath;
       if (worktreePath === null) return;
       if (!(yield* fileSystem.exists(worktreePath))) {
+        if (queued.settledAt !== null) {
+          yield* pendingSettleScripts.markStarted(threadId, queued.settledAt);
+        }
         // A settle script that tears something down would otherwise be skipped with no trace.
         const project = Option.getOrUndefined(yield* projectStore.getShell(queued.projectId));
         if (
@@ -836,8 +830,11 @@ export const make = Effect.gen(function* () {
       const thread = yield* projections.getThread(threadId);
       if (thread.deletedAt !== null || thread.settledOverride !== "settled") return;
       if (thread.worktreePath !== worktreePath) return;
-      const settledAtMs = toMillis(thread.settledAt);
-      if (settledAtMs === null || settleActionRunAt.get(threadId) === settledAtMs) return;
+      const settledAt = thread.settledAt;
+      const settledAtMs = toMillis(settledAt);
+      if (settledAt === null || settledAtMs === null) return;
+      if (settleActionRunAt.get(threadId) === settledAtMs) return;
+      if (yield* pendingSettleScripts.hasStarted(threadId, settledAt)) return;
       // The parent's worktree belongs to the parent; shared-worktree children
       // (subagents, forks, side chats) skip duplicate cleanup there.
       if (thread.lineage.parentThreadId !== null) {
@@ -846,9 +843,10 @@ export const make = Effect.gen(function* () {
             ProjectionStoreThreadNotFoundError: () => Effect.succeed(null),
           }),
         );
-        if (parent?.worktreePath === worktreePath) return;
+        if (parent?.worktreePath === worktreePath) {
+          return yield* pendingSettleScripts.markStarted(threadId, settledAt);
+        }
       }
-      yield* forgetQueuedSettleScript(threadId);
       const run = yield* projectScripts.runForThread({
         threadId,
         projectId: thread.projectId,
@@ -857,6 +855,17 @@ export const make = Effect.gen(function* () {
         observeCompletion: {},
       });
       settleActionRunAt.set(threadId, settledAtMs);
+      // A restart before the command reaches the shell runs the script again.
+      yield* (
+        run.status === "started"
+          ? (run.commandWritten ?? Effect.succeed(true))
+          : Effect.succeed(true)
+      ).pipe(
+        Effect.flatMap((written) =>
+          written ? pendingSettleScripts.markStarted(threadId, settledAt) : Effect.void,
+        ),
+        FiberSet.run(settleScriptRuns),
+      );
       if (run.status === "started" && run.completion) {
         // Interrupting the completion closes the script's terminal, so only the wait is bounded:
         // a script that never finishes keeps running but stops holding back later settlements.
@@ -875,9 +884,6 @@ export const make = Effect.gen(function* () {
     },
     (effect, threadId) =>
       effect.pipe(
-        Effect.onExit((exit) =>
-          Exit.hasInterrupts(exit) ? Effect.void : forgetQueuedSettleScript(threadId),
-        ),
         settleScriptSlot.withPermits(1),
         pendingSettleScripts.track(threadId),
         Effect.catchCauseIf(
@@ -897,9 +903,6 @@ export const make = Effect.gen(function* () {
       if (settled.deletedAt !== null || settled.settledOverride !== "settled") return;
       yield* terminals.closeOnSettle({ threadId });
       if (settled.worktreePath === null) return;
-      yield* sql`INSERT OR IGNORE INTO pending_settle_scripts (thread_id) VALUES (${threadId})`.pipe(
-        Effect.ignore({ log: true }),
-      );
       yield* runSettleScript(threadId).pipe(FiberSet.run(settleScriptRuns));
     },
     (effect, threadId) =>
@@ -975,16 +978,10 @@ export const make = Effect.gen(function* () {
     const events = orchestrator.streamDomainEvents;
     const initialSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     let lastSettlementSettings = autoSettlementSettingsKey(initialSettings);
+    // Settlements whose script had not started before the last stop.
     yield* forkParked(
-      sql<{ readonly threadId: ThreadId }>`
-        SELECT thread_id AS "threadId" FROM pending_settle_scripts ORDER BY rowid
-      `.pipe(
-        Effect.flatMap((rows) =>
-          Effect.forEach(rows, ({ threadId }) =>
-            runSettleScript(threadId).pipe(FiberSet.run(settleScriptRuns)),
-          ),
-        ),
-        Effect.ignore({ log: true }),
+      Effect.forEach(pendingSettleScripts.unstarted, (threadId) =>
+        runSettleScript(threadId).pipe(FiberSet.run(settleScriptRuns)),
       ),
     );
     yield* forkParked(
