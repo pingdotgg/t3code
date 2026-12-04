@@ -52,7 +52,14 @@ import {
   type Switch,
   type SwitchCase,
 } from "./report.ts";
-import { analyzeTrace, END_LABEL, MARK_PREFIX, Trace, type CallSite } from "./trace.ts";
+import {
+  analyzeTrace,
+  END_LABEL,
+  MARK_PREFIX,
+  originalPosition,
+  Trace,
+  type CallSite,
+} from "./trace.ts";
 import { prepareHome, SCENARIO_MACHINE_ENV } from "../../scenarios/start-app.ts";
 import { run } from "../../scenarios/shell.ts";
 import { DIFF_FILES, pullRequestDetail, sourceFile } from "../core/fixture.ts";
@@ -1118,12 +1125,13 @@ const loadSourceMaps = Effect.fn("clientMetrics.loadSourceMaps")(function* (
     maps.set(file, new NodeModule.SourceMap(payload));
   }
   return (url: string, line: number, column: number) => {
-    const entry = maps.get(fileOf(url))?.findEntry(line, column);
-    if (entry === undefined || !("originalSource" in entry)) return undefined;
+    const map = maps.get(fileOf(url));
+    const position = map && originalPosition(map, line, column);
+    if (position === undefined) return undefined;
     // Sources sit relative to the map in apps/web/dist/assets.
     return {
-      source: path.relative(checkout, path.resolve(assets, entry.originalSource)),
-      line: entry.originalLine,
+      source: path.relative(checkout, path.resolve(assets, position.source)),
+      line: position.line,
     };
   };
 });
