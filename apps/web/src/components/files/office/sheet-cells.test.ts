@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { selectionAt } from "@betteroffice/xlsx/headless";
 
-import { coverMerges, settleMerges, skipHidden } from "./sheet-cells";
+import { coverMerges, selectCell, settleMerges, skipHidden } from "./sheet-cells";
 
 describe("coverMerges", () => {
   it.each([false, true])("expands a long merge chain (reversed: %s)", (reversed) => {
@@ -80,5 +80,22 @@ describe("skipHidden", () => {
         { top: 0, bottom: 0, left: 2, right: 3 },
       ]),
     ).toEqual(selectionAt({ row: 0, col: 1 }));
+  });
+});
+
+describe("selectCell", () => {
+  const b2c2 = { top: 1, bottom: 1, left: 1, right: 2 };
+  const none = { rows: [], columns: [] };
+
+  it("selects the merged cell's first cell unless that cell is hidden", () => {
+    expect(selectCell({ row: 1, col: 2 }, [b2c2], none)).toEqual(selectionAt({ row: 1, col: 1 }));
+    expect(
+      selectCell({ row: 1, col: 2 }, [b2c2], { rows: [], columns: [{ start: 1, end: 1 }] }),
+    ).toEqual(selectionAt({ row: 1, col: 2 }));
+    expect(
+      selectCell({ row: 1, col: 2 }, [b2c2], { rows: [{ start: 1, end: 1 }], columns: [] }),
+    ).toEqual(selectionAt({ row: 1, col: 2 }));
+    expect(selectCell({ row: 2, col: 2 }, [b2c2], none)).toEqual(selectionAt({ row: 2, col: 2 }));
+    expect(selectCell({ row: 2, col: 2 }, [], none)).toEqual(selectionAt({ row: 2, col: 2 }));
   });
 });
