@@ -10,7 +10,7 @@ import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { shouldCreateNewThreadInCurrentProject } from "../components/Sidebar.logic";
-import { isBrowserSurfaceFocused } from "../lib/previewFocus";
+import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
 import {
   createNewThreadHandler,
   readLastUsedProjectKey,
@@ -20,7 +20,7 @@ import { createScratchProjectActions } from "../hooks/useScratchProject";
 import { getClientSettings } from "../hooks/useSettings";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readProjects, readThreadShell } from "../state/entities";
@@ -36,12 +36,15 @@ import { type CommandHandler, registerCommands } from "./dispatcher";
 
 import {
   closeLayoutTabByUser,
+  closeLayoutTabsByUser,
   focusAdjacentLayoutTab,
   openLayoutNewTab,
   toggleFocusedLayoutFill,
+  toggleFocusedSidePaneFill,
 } from "../layout/layoutActions";
+import { readSelectedLayoutTabIds } from "../layout/paneTabSelection";
 import { useLayoutStore } from "../layout/layoutStore";
-import { selectFocusedTab } from "../layout/layoutModel";
+import { selectFocusedPane, selectFocusedTab } from "../layout/layoutModel";
 import { isModalDialogOpen } from "../lib/modalDialog";
 
 const CHAT_ROUTE_ID = "/_chat";
@@ -113,6 +116,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
         useUiStateStore.getState().projectOrder,
         lastUsedProjectKey,
         appAtomRegistry.get(defaultProjectFallbackReadyAtom(lastUsedProjectKey)),
+        selectProjectGroupingSettings(getClientSettings()),
       ),
       handleNewThread,
     };
@@ -161,6 +165,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
     readRouteTarget() !== null ||
     router.state.location.pathname === "/pull-requests" ||
     router.state.location.pathname === "/issues" ||
+    router.state.location.pathname === "/workflows" ||
     (router.state.location.pathname === "/" && readProjects().length > 0);
   const layoutCommand =
     (action: () => void, allowRepeat = false): CommandHandler =>
@@ -178,9 +183,21 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "layout.splitRight": layoutCommand(() => openLayoutNewTab("new-column")),
       "layout.splitDown": layoutCommand(() => openLayoutNewTab("split-down")),
       "layout.fill": layoutCommand(toggleFocusedLayoutFill),
+      "rightPanel.toggleMaximized": (event) => {
+        if (!layoutShowing() || (!event.repeat && !toggleFocusedSidePaneFill())) return false;
+        claim(event);
+      },
       "tab.close": (event) => {
         if (router.state.location.search.pane !== 1 || event.repeat) return false;
-        const focused = selectFocusedTab(useLayoutStore.getState().layout);
+        const layout = useLayoutStore.getState().layout;
+        const focusedPane = selectFocusedPane(layout);
+        const selected = focusedPane ? readSelectedLayoutTabIds(focusedPane.id) : [];
+        if (selected.length >= 2) {
+          claim(event);
+          closeLayoutTabsByUser(selected);
+          return;
+        }
+        const focused = selectFocusedTab(layout);
         if (!focused) return false;
         claim(event);
         closeLayoutTabByUser(focused.id);
@@ -247,7 +264,13 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
       "preview.zoomIn": zoomCommand("zoom-in"),
       "preview.zoomOut": zoomCommand("zoom-out"),
       "preview.resetZoom": zoomCommand("reset-zoom"),
-      "preview.find": previewCommand("find"),
+      "preview.find": (event) => {
+        if (!isPanelFindAvailable()) return false;
+        const environmentId = readRouteEnvironmentId();
+        if (!environmentId || !canOperatePreview(environmentId)) return false;
+        claim(event);
+        dispatchPreviewAction("find");
+      },
     },
     {
       when: () =>
@@ -264,6 +287,7 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
                 threadRef,
               ).terminalOpen
             : false,
+          rightPanelOpen: isRightPanelOpen(threadRef),
           previewOpen: readPreviewOpen(),
         };
       },

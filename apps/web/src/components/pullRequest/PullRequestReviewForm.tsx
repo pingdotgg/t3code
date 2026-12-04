@@ -4,7 +4,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
  * segmented control; the popover around it belongs to PullRequestComposer.
  */
 import type { EnvironmentId, PullRequestRef, PullRequestReviewVerdict } from "@t3tools/contracts";
-import { msg, useGT } from "gt-react";
+import { msg, useGT, select, plural, part } from "gt-react";
 import { MessageSquareIcon, XIcon } from "lucide-react";
 import { useEffect, type RefObject } from "react";
 
@@ -34,9 +34,14 @@ import type { ChangeRequestTermKind } from "./changeRequestTerm";
 const sent = (term: ChangeRequestTermKind): Record<PullRequestReviewVerdict, string> => ({
   comment: m(msg("Review submitted")),
   approve: m(
-    msg("{term, select, mr {Merge request} cr {Change request} other {Pull request}} approved", {
-      term,
-    }),
+    msg`${select(
+      { term },
+      {
+        mr: "Merge request",
+        cr: "Change request",
+        other: "Pull request",
+      },
+    )} approved`,
   ),
   "request-changes": m(msg("Changes requested")),
 });
@@ -45,6 +50,7 @@ export function PullRequestReviewForm({
   environmentId,
   active,
   reference,
+  headSha,
   completionScope,
   verdict,
   term,
@@ -53,11 +59,14 @@ export function PullRequestReviewForm({
   pending,
   onPendingChange,
   onSubmitted,
+  onRefused,
 }: {
   environmentId: EnvironmentId;
   /** False while the form stays mounted but hidden; dictation is cancelled then. */
   active: boolean;
   reference: PullRequestRef;
+  /** The head on screen, which the review is pinned to. */
+  headSha: string | undefined;
   completionScope: PullRequestCompletionScope | null;
   verdict: PullRequestReviewVerdict;
   term: ChangeRequestTermKind;
@@ -66,6 +75,7 @@ export function PullRequestReviewForm({
   pending: boolean;
   onPendingChange: (pending: boolean) => void;
   onSubmitted: () => void;
+  onRefused: () => void;
 }) {
   const gt = useGT();
   const comments = usePendingReviewComments(reference);
@@ -102,6 +112,7 @@ export function PullRequestReviewForm({
       environmentId,
       input: {
         ...reference,
+        ...(headSha === undefined ? {} : { expectedHeadSha: headSha }),
         verdict,
         body: submittedBody,
         comments: submittedComments,
@@ -117,6 +128,7 @@ export function PullRequestReviewForm({
           m(msg("The host refused the review. Your draft is still here to try again.")),
         ),
       });
+      onRefused();
       return;
     }
     // Preserve comments and summary edits made during submission.
@@ -140,10 +152,10 @@ export function PullRequestReviewForm({
       : verdict === "approve" || summary.trim().length > 0 || commentCount > 0;
   const canSubmit = canSubmitReview(verdict, body, comments.length);
   const placeholder = canSubmitReview(verdict, "", comments.length)
-    ? gt("Summarize your review (optional)")
+    ? gt`Summarize your review (optional)`
     : verdict === "request-changes" && requestChangesSummaryRequired
-      ? gt("Summarize your review (required to request changes)")
-      : gt("Summarize your review or add line comments");
+      ? gt`Summarize your review (required to request changes)`
+      : gt`Summarize your review or add line comments`;
 
   return (
     <>
@@ -154,7 +166,7 @@ export function PullRequestReviewForm({
         readOnly={speech.freezesEditor}
         value={speech.displayText}
         placeholder={placeholder}
-        aria-label={gt("Review summary")}
+        aria-label={gt`Review summary`}
         onValueChange={(next) => setSummary(reviewKey, next)}
         onKeyDown={(event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229 || event.repeat) return;
@@ -172,14 +184,18 @@ export function PullRequestReviewForm({
             <span className="inline-flex min-w-0 items-center gap-1.5 rounded-row border border-border py-0.5 pr-0.5 pl-2 text-meta text-muted-foreground">
               <MessageSquareIcon aria-hidden className="size-3.5 shrink-0" />
               <span className="truncate">
-                {gt("{count, plural, one {{count} line comment} other {{count} line comments}}", {
-                  count: comments.length,
-                })}
+                {gt`${plural(
+                  { count: comments.length },
+                  {
+                    one: part`${{ count: comments.length }} line comment`,
+                    other: part`${{ count: comments.length }} line comments`,
+                  },
+                )}`}
               </span>
               <Button
                 size="icon-micro"
                 variant="ghost-muted"
-                aria-label={gt("Discard pending line comments")}
+                aria-label={gt`Discard pending line comments`}
                 disabled={pending}
                 onClick={() => clearComments(reviewKey)}
               >
@@ -194,7 +210,7 @@ export function PullRequestReviewForm({
           disabled={speech.preparing || pending || (!canSubmit && !speech.blocksSubmission)}
           onClick={() => speech.submitAfterDictation((text) => void submit(text))}
         >
-          {pending ? gt("Submitting...") : gt("Submit review")}
+          {pending ? gt`Submitting...` : gt`Submit review`}
           <PullRequestSubmitKeyHint />
         </Button>
       </div>

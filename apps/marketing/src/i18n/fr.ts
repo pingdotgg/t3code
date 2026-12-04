@@ -5,8 +5,9 @@ export const fr: Messages = {
     defaultTitle: "T3 Code",
     defaultDescription: "T3 Code. Le poste de pilotage open source pour agents de codage.",
     socialImageAlt:
-      "T3 Code : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, Cursor, OpenCode, Grok et Antigravity.",
+      "T3 Code : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, OpenCode, Grok Build et Antigravity.",
     homeLabel: "Accueil T3 Code",
+    docs: "Docs",
     download: "Télécharger",
     starsLabel: "Mettre une étoile à T3 Code sur GitHub, {stars} étoiles",
     githubStars: "{stars} étoiles sur GitHub",
@@ -23,7 +24,7 @@ export const fr: Messages = {
     description: "T3 Code. Le poste de pilotage open source pour agents de codage.",
     heroTitle: ["Le poste de pilotage", "open source", "pour agents de codage."],
     heroSub:
-      "Orchestrez Claude Code, Codex, Antigravity, OpenCode, Cursor et Grok depuis une seule interface. Utilisez votre propre abonnement. Forkez tout le projet.",
+      "Orchestrez Claude Code, Codex, Antigravity, OpenCode, Grok Build depuis une seule interface. Utilisez votre propre abonnement. Forkez tout le projet.",
     downloadForMac: "Télécharger pour macOS",
     downloadForWindows: "Télécharger pour Windows",
     downloadForLinux: "Télécharger pour Linux",
@@ -32,14 +33,14 @@ export const fr: Messages = {
     sourceLink: "Volez notre code (légalement)",
     alsoOnPhone: "Aussi sur votre téléphone :",
     screenshotAlt:
-      "T3 Code exécutant des sous-agents Claude, Codex, Muse et Gemini dans un même fil",
+      "T3 Code avec la liste des fils à côté d'un fil Claude ouvert, dont la carte de détails ancrée montre sa branche, les modifications, la pull request liée avec ses checks réussis, les limites d'utilisation, le contexte, une automatisation et un fork",
     endorsementsTitle: "Toléré par plus de {users} devs",
     endorsementsSub: "Certains en ont même dit du bien sur X.",
     endorsementsLabel: "Avis de développeurs",
     readPost: "Lire le post de {handle} sur X",
     harnessTitle: "Apportez votre abonnement",
     harnessBody:
-      "T3 Code ne revend pas de tokens. Branchez Claude Code, Codex, Antigravity, OpenCode, Cursor ou Grok avec les identifiants que vous avez déjà. Nous les orchestrons, vous gardez votre abonnement.",
+      "T3 Code ne revend pas de tokens. Branchez Claude Code, Codex, Antigravity, OpenCode ou Grok Build avec les identifiants que vous avez déjà. Nous les orchestrons, vous gardez votre abonnement.",
     googleSignIn: "Connexion Google",
     harnessPoints: [
       "Aucune clé revendue. Aucun quota imposé.",
@@ -88,9 +89,13 @@ export const fr: Messages = {
     channelLabel: "Canal de publication",
     stable: "Stable",
     nightly: "Nightly",
+    stableTagline: "Chaque version a d'abord tourné sur Nightly.",
+    nightlyTagline:
+      "Les nouveautés dès qu'elles arrivent, avant la version Stable. Attendez-vous à quelques accrocs.",
     intelNote: "Sur un Mac Intel ? {link}.",
     intelLink: "Téléchargez la version x64",
     armNote: "Sur ARM ? Téléchargez le {deb} ou l'{appimage} arm64.",
+    exeArmNote: "Sur ARM ? Téléchargez le {exe} arm64.",
     mobile: "Mobile",
     iphoneIpad: "iPhone et iPad",
     terminal: "Terminal",

@@ -7,10 +7,11 @@ import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react
 import { getRenderedAppearance, subscribeRenderedAppearance } from "../hooks/useTheme";
 import { resolveDiffThemeName } from "../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
+import { subscribeToThemeSyntax } from "../themePalette";
 
 export class DiffWorkerError extends Schema.TaggedError<DiffWorkerError>()("DiffWorkerError", {
   operation: Schema.Literals(["create-worker", "get-render-options", "set-render-options"]),
-  themeName: Schema.Literals(["pierre-dark", "t3-light"]),
+  themeName: Schema.String,
   cause: Schema.Defect(),
 }) {
   override get message(): string {
@@ -83,11 +84,16 @@ function createDiffWorkerPool(poolSize: number) {
       useTokenTransformer: true,
     },
   );
+  const unsubscribeAppearance = subscribeRenderedAppearance(() => applyDiffWorkerTheme(pool));
+  const unsubscribeSyntax = subscribeToThemeSyntax(() => applyDiffWorkerTheme(pool));
   const entry: NonNullable<typeof sharedWorkerPool> = {
     pool,
     failed: false,
     listeners: new Set(),
-    unsubscribeTheme: subscribeRenderedAppearance(() => applyDiffWorkerTheme(pool)),
+    unsubscribeTheme: () => {
+      unsubscribeAppearance();
+      unsubscribeSyntax();
+    },
     consumers: 0,
     idleTimer: undefined,
   };
@@ -104,11 +110,28 @@ function acquireDiffWorkerPool(poolSize: number) {
 
 // Plain-text views do not queue a highlight task that could retry a blank first render.
 function DiffWorkerReady({ failed, children }: { failed: boolean; children?: ReactNode }) {
-  const workerPool = useWorkerPool();
+  const ready = useDiffWorkerPoolReady(useWorkerPool(), failed);
+  return ready ? (
+    children
+  ) : (
+    <div
+      role="status"
+      className="flex min-h-0 flex-1 items-center justify-center p-4 text-meta text-muted-foreground"
+    >
+      <T>Loading code...</T>
+    </div>
+  );
+}
+
+/** A null pool is one whose worker died: its views render plain text instead of waiting. */
+export function useDiffWorkerPoolReady(
+  workerPool: WorkerPoolManager | null | undefined,
+  failed?: boolean,
+) {
   const [readyPool, setReadyPool] = useState<WorkerPoolManager>();
   const ready = workerPool
     ? readyPool === workerPool || workerPool.isInitialized() || !workerPool.isWorkingPool()
-    : failed || typeof window === "undefined";
+    : (failed ?? workerPool === null) || typeof window === "undefined";
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- initializes the diff worker pool and marks it ready when its async startup settles
   useEffect(() => {
@@ -124,16 +147,7 @@ function DiffWorkerReady({ failed, children }: { failed: boolean; children?: Rea
     };
   }, [ready, workerPool]);
 
-  return ready ? (
-    children
-  ) : (
-    <div
-      role="status"
-      className="flex min-h-0 flex-1 items-center justify-center p-4 text-meta text-muted-foreground"
-    >
-      <T>Loading code...</T>
-    </div>
-  );
+  return ready;
 }
 
 // Module-level so the subscribe identity is stable: a new one would release and reacquire

@@ -4,6 +4,7 @@
  * rubber band past the first and last stop (src/rubber_band.rs), and how a
  * browser wheel stream maps onto a gesture.
  */
+import { isMacPlatform } from "../lib/utils";
 
 /** Deltas older than this no longer count toward the velocity. */
 const HISTORY_LIMIT_MS = 150;
@@ -87,10 +88,173 @@ export function wheelDeltaPx(delta: number, event: WheelEvent): number {
   return delta;
 }
 
-function scrollsSideways(element: Element): boolean {
-  if (element.scrollWidth <= element.clientWidth) return false;
-  const { overflowX } = getComputedStyle(element);
-  return overflowX === "auto" || overflowX === "scroll";
+/** Horizontal wheel travel the terminal leaves for the workspace strip. */
+export function sidewaysWheelDelta(
+  event: Pick<WheelEvent, "deltaX" | "deltaY" | "shiftKey" | "ctrlKey" | "metaKey" | "altKey">,
+): number {
+  if (event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.deltaX === 0) {
+    return event.deltaY;
+  }
+  return Math.abs(event.deltaX) > Math.abs(event.deltaY) ? event.deltaX : 0;
+}
+
+const WHEEL_EASE_MS = 40;
+interface WheelChase {
+  target: number;
+  time: number;
+  position: number;
+  max: number;
+}
+const wheelChases = new Map<HTMLElement, WheelChase>();
+let wheelChaseFrame: number | null = null;
+let reducedMotion: MediaQueryList | null = null;
+const wheelStreams = new WeakMap<Window, { last: number; direct: boolean }>();
+const DISPLAY_SCALES = [1, 1.25, 1.5, 1.75, 2, 2.5, 3] as const;
+
+function stepWheelChases(time: number): void {
+  wheelChaseFrame = null;
+  const updates: { element: HTMLElement; state: WheelChase; next: number }[] = [];
+  for (const [element, state] of wheelChases) {
+    if (!element.isConnected || Math.abs(element.scrollLeft - state.position) > 1) {
+      wheelChases.delete(element);
+      continue;
+    }
+    state.target = Math.min(state.target, state.max);
+    const next = wheelChaseStep(state.position, state.target, Math.max(0, time - state.time));
+    state.time = Math.max(time, state.time);
+    state.position = next;
+    updates.push({ element, state, next });
+  }
+  for (const { element, state, next } of updates) {
+    element.scrollLeft = next;
+    if (next === state.target) wheelChases.delete(element);
+  }
+  if (wheelChases.size > 0) {
+    wheelChaseFrame = requestAnimationFrame(stepWheelChases);
+  }
+}
+
+function wholeTicks(ticks: number): boolean {
+  return Math.round(ticks) !== 0 && Math.abs(ticks - Math.round(ticks)) < 0.05;
+}
+
+function wheelSource(event: WheelEvent): "notched" | "trackpad" | "either" {
+  if (event.deltaMode !== WheelEvent.DOM_DELTA_PIXEL) return "notched";
+  const sideways = Math.abs(event.deltaX) > Math.abs(event.deltaY);
+  const { wheelDeltaX = 0, wheelDeltaY = 0 } = event as WheelEvent & {
+    wheelDeltaX?: number;
+    wheelDeltaY?: number;
+  };
+  const [delta, other, legacy, otherLegacy] = sideways
+    ? [event.deltaX, event.deltaY, wheelDeltaX, wheelDeltaY]
+    : [event.deltaY, event.deltaX, wheelDeltaY, wheelDeltaX];
+  if (other !== 0 || otherLegacy !== 0) return "trackpad";
+  if (Math.abs(legacy + delta) <= 1) return "trackpad";
+  if (Math.abs(legacy + 3 * delta) <= 1) {
+    return wholeTicks(legacy / 120) ? "either" : "trackpad";
+  }
+  if (wholeTicks(legacy / 120)) return "notched";
+  const ratio = (event.view ?? window).devicePixelRatio || 1;
+  const zoomed = DISPLAY_SCALES.some((scale) => wholeTicks((legacy * ratio) / (120 * scale)));
+  return zoomed ? "notched" : "trackpad";
+}
+
+function easesWheel(event: WheelEvent): boolean {
+  const view = event.view ?? window;
+  let stream = wheelStreams.get(view);
+  if (!stream) {
+    stream = { last: Number.NEGATIVE_INFINITY, direct: false };
+    wheelStreams.set(view, stream);
+  }
+  if (event.timeStamp - stream.last > WHEEL_STREAM_IDLE_MS) stream.direct = false;
+  stream.last = event.timeStamp;
+  if (wheelSource(event) === "trackpad") stream.direct = true;
+  return !stream.direct;
+}
+
+export function wheelScrollTarget(
+  position: number,
+  pending: number | undefined,
+  delta: number,
+  max: number,
+): number {
+  const base =
+    pending !== undefined && Math.sign(pending - position) === Math.sign(delta)
+      ? pending
+      : position;
+  return Math.min(Math.max(base + delta, 0), Math.max(0, max));
+}
+
+export function wheelChaseStep(position: number, target: number, elapsedMs: number): number {
+  const next = target + (position - target) * Math.exp(-elapsedMs / WHEEL_EASE_MS);
+  return Math.abs(target - next) < 0.5 ? target : next;
+}
+
+export function scrollLeftByWheel(element: HTMLElement, event: WheelEvent, delta: number): boolean {
+  const position = element.scrollLeft;
+  const max = element.scrollWidth - element.clientWidth;
+  reducedMotion ??= window.matchMedia("(prefers-reduced-motion: reduce)");
+  const chase = wheelChases.get(element);
+  const direct = !easesWheel(event);
+  const clampedMax = Math.max(0, max);
+  if (direct || reducedMotion.matches) {
+    element.scrollLeft = position + delta;
+    if (reducedMotion.matches) {
+      wheelChases.delete(element);
+    } else if (chase) {
+      chase.position = element.scrollLeft;
+      chase.max = clampedMax;
+      chase.target = Math.min(Math.max(chase.target + delta, 0), clampedMax);
+    }
+    return Math.min(Math.max(position + delta, 0), max) !== position;
+  }
+  const target = wheelScrollTarget(position, chase?.target, delta, max);
+  if (chase) {
+    chase.max = clampedMax;
+    chase.target = target;
+    return true;
+  }
+  if (target === position) return false;
+  wheelChases.set(element, { target, time: performance.now(), position, max: clampedMax });
+  wheelChaseFrame ??= requestAnimationFrame(stepWheelChases);
+  return true;
+}
+
+function sidewaysScroller(element: Element): { scrolls: boolean; stopsChain: boolean } {
+  const style = getComputedStyle(element);
+  const scroller = style.overflowX === "auto" || style.overflowX === "scroll";
+  return {
+    scrolls: scroller && element.scrollWidth > element.clientWidth,
+    // Chromium ends a scroll chain at a scroller that contains its overscroll, even one with
+    // nothing to scroll (a short code block): the swipe moves nothing past it.
+    stopsChain: scroller && style.overscrollBehaviorX !== "auto",
+  };
+}
+
+/**
+ * Who moves the strip for a sideways swipe along `path`: nobody when a scroller on the way can
+ * scroll sideways itself; the browser natively when the scroll chain reaches the strip; script
+ * when a scroller with nothing to scroll ends the chain first.
+ */
+export function sidewaysWheelStripScroll(
+  path: readonly EventTarget[],
+  strip: Element,
+  deltaX: number,
+  deltaY: number,
+): "native" | "script" | null {
+  if (Math.abs(deltaX) <= Math.abs(deltaY)) return null;
+  let stopped = false;
+  for (const node of path) {
+    if (node === strip) {
+      if (!sidewaysScroller(strip).scrolls) return null;
+      return stopped ? "script" : "native";
+    }
+    if (!(node instanceof Element)) continue;
+    const { scrolls, stopsChain } = sidewaysScroller(node);
+    if (scrolls) return null;
+    stopped ||= stopsChain;
+  }
+  return null;
 }
 
 /** Row controls outside the viewport forward sideways input to their tabs. */
@@ -103,21 +267,7 @@ export function scrollTabStripFromRow(event: WheelEvent, strip: HTMLElement): vo
   if (event.composedPath().includes(strip) && event.deltaX !== 0) return;
   event.preventDefault();
   event.stopPropagation();
-  strip.scrollLeft += wheelDeltaPx(delta, event);
-}
-
-export function sidewaysWheelScrollsStrip(
-  path: readonly EventTarget[],
-  strip: Element,
-  deltaX: number,
-  deltaY: number,
-): boolean {
-  if (Math.abs(deltaX) <= Math.abs(deltaY)) return false;
-  for (const node of path) {
-    if (node === strip) return scrollsSideways(strip);
-    if (node instanceof Element && scrollsSideways(node)) return false;
-  }
-  return false;
+  scrollLeftByWheel(strip, event, wheelDeltaPx(delta, event));
 }
 
 /**
@@ -188,4 +338,62 @@ export function setWheelScroller(
 ): void {
   if (canScroll) wheelScrollers.set(element, canScroll);
   else wheelScrollers.delete(element);
+}
+
+/** The chord that hands the wheel to the layout: alt+cmd on a Mac, ctrl+alt elsewhere. */
+export function layoutChordHeld(event: MouseEvent | KeyboardEvent): boolean {
+  return isMacPlatform(navigator.platform)
+    ? event.metaKey && event.altKey
+    : event.ctrlKey && event.altKey;
+}
+
+/**
+ * Listens to wheel events on `target`, able to cancel them only while the layout chord is held or
+ * `keep()` says a gesture it owns is still going. A cancelable wheel listener makes the compositor
+ * wait for the main thread before it scrolls anything under it, so otherwise it listens passively.
+ * Call `refresh` when `keep()` changes.
+ */
+export function listenLayoutWheel(
+  target: EventTarget,
+  listener: (event: WheelEvent) => void,
+  { capture = false, keep = () => false }: { capture?: boolean; keep?: () => boolean } = {},
+): { stop: () => void; refresh: () => void } {
+  let held = false;
+  let blocking: boolean | null = null;
+  const wheel = (event: Event) => {
+    // A chord pressed while the window was away sent no keydown: cancel from the next gesture on.
+    if (!blocking && layoutChordHeld(event as WheelEvent)) {
+      held = true;
+      refresh();
+    }
+    listener(event as WheelEvent);
+  };
+  const refresh = () => {
+    const next = held || keep();
+    if (next === blocking) return;
+    if (blocking !== null) target.removeEventListener("wheel", wheel, capture);
+    blocking = next;
+    target.addEventListener("wheel", wheel, { capture, passive: !next });
+  };
+  const onKey = (event: KeyboardEvent) => {
+    held = layoutChordHeld(event);
+    refresh();
+  };
+  const onBlur = () => {
+    held = false;
+    refresh();
+  };
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("keyup", onKey, true);
+  window.addEventListener("blur", onBlur);
+  refresh();
+  return {
+    stop: () => {
+      target.removeEventListener("wheel", wheel, capture);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+      window.removeEventListener("blur", onBlur);
+    },
+    refresh,
+  };
 }

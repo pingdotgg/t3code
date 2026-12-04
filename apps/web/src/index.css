@@ -2,6 +2,13 @@
 @layer theme, base, clerk, components, utilities;
 @import "tailwindcss";
 
+/* Resizing changes this value every frame. Only width consumers opt into inheriting it. */
+@property --resizable-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 /* Light, black chrome (html.black-chrome) renders [data-chrome-scope] surfaces
    dark inside the light appearance. The chrome selectors sit in :where() so
    the variants keep their original specificity against theme overrides. */
@@ -115,7 +122,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --command-content-inset: 1rem;
   /* App layer order: the bottom terminal drawer (45, above the timeline minimap),
      docked sheets, then the floating preview player (47–49, see
-     previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up). */
+     previewMiniPlayerLayout.ts), then dialogs and popovers (50 and up), including the
+     thread details card when it opens as a popover and the composer suggestion menu. */
   --z-sheet: 46;
   --desktop-window-right-resize-inset: 0px;
   /* The window chrome row holds the sidebar toggle, the macOS traffic lights
@@ -132,7 +140,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* The inset content pane on the chrome (pen mSaSF) is centered on the chrome
      row at the top, and keeps that gap from the other window edges and the
      sidebar so the pane sits evenly in the window. */
-  --workspace-pane-header-height: 2.125rem;
+  --workspace-pane-header-height: 2.25rem;
   --workspace-pane-inset-top: max(
     0px,
     calc((var(--workspace-chrome-row-height) - var(--workspace-pane-header-height)) / 2)
@@ -152,6 +160,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --workspace-titlebar-control-gap: 0.75rem;
   --workspace-titlebar-scroll-fade-height: 1.5rem;
   --chat-content-max-width: 45rem;
+  --html-preview-max-width: var(--chat-content-max-width);
   /* How far a timeline control's hover fill may reach past the text column:
      a 24px icon button whose 12px glyph sits on the column edge. */
   --chat-lane-reach: 0.375rem;
@@ -235,6 +244,21 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     /* The notch reaches down to the chrome row's bottom edge (pen maP8m:
        44px under a pane inset 8px on a 52px row). */
     --pane-notch-height: calc(var(--workspace-chrome-row-height) - var(--workspace-pane-inset-top));
+  }
+
+  /* A pane under the caption buttons that runs on past the window's edge
+     (--pane-window-end-clip, SurfaceHost.tsx) keeps its room for them on screen. */
+  .wco
+    [data-slot="sidebar"][data-variant="inset"]
+    ~ [data-slot="sidebar-inset"]
+    [data-layout-pane-id] {
+    --workspace-native-controls-inset: calc(
+      var(--workspace-controls-edge-right) + 0.75rem + var(--pane-window-end-clip, 0px)
+    );
+    --workspace-pane-local-controls-right: calc(
+      var(--workspace-pane-controls-right) - var(--workspace-pane-inset) +
+        var(--pane-window-end-clip, 0px)
+    );
   }
 }
 
@@ -379,6 +403,52 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     border-end-start-radius: var(--workspace-pane-window-radius);
     corner-end-start-shape: var(--workspace-pane-window-shape);
   }
+
+  /* Workspace panes draw their own corners (split panes clip, cuts paint), the
+     same curve unless the window reports its own. A rounded clip around
+     other rounded clips makes the compositor redraw the whole workspace
+     offscreen on every scrolled frame, so the inset clips square then. */
+  [data-slot="sidebar"][data-variant="inset"] ~ [data-slot="sidebar-inset"][data-pane-cuts] {
+    --workspace-pane-window-radius: max(
+      0px,
+      var(--desktop-window-corner-radius, 0px) - var(--workspace-pane-inset)
+    );
+  }
+
+  [data-slot="sidebar-inset"][data-pane-cuts]:not([data-split-panes]) {
+    border-start-start-radius: min(
+      var(--radius-pane),
+      1000 * var(--desktop-window-corner-radius, 0px)
+    );
+    border-end-start-radius: min(
+      var(--radius-pane),
+      1000 * var(--desktop-window-corner-radius, 0px)
+    );
+  }
+
+  /* Under a reported window curve the lone pane keeps that rounded clip. */
+  [data-slot="sidebar-inset"] > [data-pane-cut] {
+    --pane-cut: max(0px, 14px - 1000 * var(--desktop-window-corner-radius, 0px));
+  }
+
+  /* A notch squares the corner it covers (see [data-pane-notched]). */
+  .black-chrome
+    [data-slot="sidebar"][data-variant="inset"]
+    ~ [data-slot="sidebar-inset"][data-pane-notched]
+    > [data-pane-cut="start-top"],
+  .black-chrome
+    [data-slot="sidebar"][data-variant="inset"]
+    ~ [data-slot="sidebar-inset"][data-pane-notched-right]
+    > [data-pane-cut="end-top"] {
+    display: none;
+  }
+}
+
+/* Below md the lone pane is full-bleed. */
+@media (width < 48rem) {
+  [data-slot="sidebar-inset"] > [data-pane-cut] {
+    display: none;
+  }
 }
 
 /* redesign: shell */
@@ -504,27 +574,30 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --pane-cut-center: 0 100%;
 }
 
-:is(
-  [data-pane-cut="end-notch"],
-  [data-pane-cut="start-after-notch"],
-  [data-pane-cut="end-before-notch"]
-) {
-  &::before {
-    content: none;
-  }
-
-  & > span {
-    position: sticky;
-    flex: none;
-    container-type: scroll-state;
-  }
-
-  & > span > span {
-    display: block;
-  }
+/* Plain lists, not :is(): a pseudo-element subject under :is() is tried on every
+   element, and an :is() ancestor keeps Blink's ancestor filter from rejecting spans. */
+[data-pane-cut="end-notch"]::before,
+[data-pane-cut="start-after-notch"]::before,
+[data-pane-cut="end-before-notch"]::before {
+  content: none;
 }
 
-:is([data-pane-cut="end-notch"], [data-pane-cut="end-before-notch"]) > span {
+[data-pane-cut="end-notch"] > span,
+[data-pane-cut="start-after-notch"] > span,
+[data-pane-cut="end-before-notch"] > span {
+  position: sticky;
+  flex: none;
+  container-type: scroll-state;
+}
+
+[data-pane-cut="end-notch"] > span > span,
+[data-pane-cut="start-after-notch"] > span > span,
+[data-pane-cut="end-before-notch"] > span > span {
+  display: block;
+}
+
+[data-pane-cut="end-notch"] > span,
+[data-pane-cut="end-before-notch"] > span {
   right: 0;
 }
 
@@ -536,7 +609,8 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   visibility: hidden;
 }
 
-:is([data-pane-cut="start-after-notch"], [data-pane-cut="end-before-notch"]) > span > span {
+[data-pane-cut="start-after-notch"] > span > span,
+[data-pane-cut="end-before-notch"] > span > span {
   opacity: 0;
   transition: opacity var(--panel-animation-duration, 150ms) ease-out;
 }
@@ -571,9 +645,23 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+@media (width >= 48rem) {
+  /* Connected pane bars sit at the pane's top edge, so their notch cuts need
+     no CSS anchor positioning (anchor-scope/--pane-notch doubles layout cost
+     and dirties layout on every frame of the joined tab slide). */
+  :root:not(.black-chrome)
+    [data-slot="sidebar"][data-variant="inset"]
+    ~ [data-slot="sidebar-inset"]
+    [data-layout-pane-id][data-pane-notched]
+    > [data-pane-cut$="notch"] {
+    display: flex;
+    top: var(--pane-notch-height);
+  }
+}
+
 @supports (anchor-scope: --pane-notch) {
   @media (width >= 48rem) {
-    [data-slot="sidebar"][data-variant="inset"] ~ [data-slot="sidebar-inset"] {
+    .black-chrome [data-slot="sidebar"][data-variant="inset"] ~ [data-slot="sidebar-inset"] {
       & [data-layout-pane-id] {
         anchor-scope: --pane-notch;
       }
@@ -586,22 +674,15 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
         display: flex;
         top: calc(anchor(--pane-notch top) + var(--pane-notch-height));
       }
-    }
 
-    .black-chrome
-      [data-slot="sidebar"][data-variant="inset"]
-      ~ [data-slot="sidebar-inset"]
-      [data-layout-pane-id][data-pane-notched]
-      > [data-pane-cut="end-notch"] {
-      right: calc(anchor(--pane-notch right) + 1rem);
-    }
+      & [data-layout-pane-id][data-pane-notched] > [data-pane-cut="end-notch"] {
+        right: calc(anchor(--pane-notch right) + 1rem);
+      }
 
-    .black-chrome
-      [data-slot="sidebar"][data-variant="inset"]
-      ~ [data-slot="sidebar-inset"]
-      [data-layout-pane-id][data-pane-notched]
-      > :is([data-pane-cut="start-after-notch"], [data-pane-cut="end-before-notch"]) {
-      display: none;
+      & [data-layout-pane-id][data-pane-notched] > [data-pane-cut="start-after-notch"],
+      & [data-layout-pane-id][data-pane-notched] > [data-pane-cut="end-before-notch"] {
+        display: none;
+      }
     }
   }
 }
@@ -663,7 +744,7 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   /* A split layout's panes square the corner under their notch too. */
   [data-slot="sidebar"][data-variant="inset"]
     ~ [data-slot="sidebar-inset"]
-    [data-layout-pane-id][data-pane-notched] {
+    :is([data-layout-pane-id], [data-pane-notch-host])[data-pane-notched] {
     border-start-start-radius: 0;
   }
 
@@ -770,6 +851,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --animate-stash-pulse-row: stash-pulse-row 1400ms;
   --animate-stash-pulse-row-alt: stash-pulse-row-alt 1400ms;
   --animate-stash-pulse-count: stash-pulse-count 1400ms step-start;
+  /* One-off arrivals in a workflow run's timeline; nothing here loops. */
+  --animate-step-in: step-in 180ms ease-out;
+  --animate-step-ping: step-ping 520ms ease-out;
+  --animate-check-draw: check-draw 200ms ease-out;
   --color-warning-foreground: var(--warning-foreground);
   --color-warning: var(--warning);
   --color-warning-surface: var(--warning-surface);
@@ -933,6 +1018,27 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     }
     100% {
       opacity: 1;
+    }
+  }
+  @keyframes step-in {
+    from {
+      opacity: 0;
+      translate: 0 4px;
+    }
+  }
+  @keyframes step-ping {
+    from {
+      opacity: 0.55;
+      scale: 0.7;
+    }
+    to {
+      opacity: 0;
+      scale: 1.45;
+    }
+  }
+  @keyframes check-draw {
+    from {
+      stroke-dashoffset: 12;
     }
   }
   @keyframes status-ping {
@@ -1133,12 +1239,25 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   --well-fill: var(--raised-fill);
   --well-rim: var(--raised-rim);
   --well-shadow: var(--raised-shadow);
+}
 
-  &:is(:hover, [data-pressed]):not([data-popup-open]) {
-    --well-fill: var(--raised-hover-fill);
-    --well-rim: var(--raised-hover-rim);
-    --well-shadow: var(--raised-hover-shadow);
-  }
+/* Not nested above: a state under a selector list compiles to one :is() that every
+   element tries. The preview's repeated class keeps that :is()'s specificity. */
+:root:is(:not([data-surface-style]), [data-surface-style="gradient-rim"])
+  :where(
+    [data-slot="select-trigger"],
+    [data-slot="combobox-trigger"],
+    [data-settings-picker]
+  ).surface-well:not([data-surface-preview] *):is(:hover, [data-pressed]):not([data-popup-open]),
+[data-surface-preview="gradient-rim"]
+  :where(
+    [data-slot="select-trigger"],
+    [data-slot="combobox-trigger"],
+    [data-settings-picker]
+  ).surface-well.surface-well.surface-well:is(:hover, [data-pressed]):not([data-popup-open]) {
+  --well-fill: var(--raised-hover-fill);
+  --well-rim: var(--raised-hover-rim);
+  --well-shadow: var(--raised-hover-shadow);
 }
 
 :where([data-slot="checkbox"], [data-slot="radio"])[data-unchecked]:not([aria-invalid="true"]) {
@@ -1303,6 +1422,10 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   background: var(--card-background, var(--card-fill));
   box-shadow: var(--card-shadow, none);
 }
+/* The fill alone, for an opaque part inside a panel that paints the rim. */
+@utility surface-card-fill {
+  background: var(--card-top, var(--card-fill));
+}
 @utility surface-card-settings {
   background: var(--card-settings-background, var(--card-settings-fill));
   box-shadow: var(--card-shadow, none);
@@ -1399,6 +1522,16 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     background: var(--composer-banner-fill, transparent);
   }
 }
+/* Sections above the composer read as one list: a section after another starts where the rows
+   above it end, so every row keeps the same 28px pitch wherever its section begins. */
+:is([data-composer-stack-section], [data-chat-composer-request-host]:not(:empty))
+  ~ [data-composer-stack-section],
+:is([data-composer-stack-section], [data-chat-composer-request-host]:not(:empty))
+  ~ *
+  [data-composer-stack-section] {
+  margin-top: calc(var(--spacing) * -1);
+  padding-top: 0;
+}
 @utility surface-app-panel {
   border: 1px solid
     var(--app-panel-stroke, color-mix(in oklab, var(--color-black) 10%, transparent));
@@ -1447,6 +1580,13 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
     --search-separator-stroke,
     color-mix(in oklab, var(--contrast-border) 70%, transparent)
   );
+}
+/* Inline divider hairlines, in neutral or danger tone. */
+@utility surface-divider-rule {
+  background-color: var(--divider-rule, var(--contrast-border));
+}
+@utility surface-divider-rule-danger {
+  background-color: var(--divider-rule-danger, color-mix(in srgb, var(--error) 30%, transparent));
 }
 @utility surface-floating-hover {
   background: var(--floating-hover-background, var(--floating-fill, var(--background)));
@@ -1876,9 +2016,8 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --bp-sidebar-shift: calc(var(--sidebar-width) * -1);
 }
 
-[data-panel-animations="true"]
-  > [data-chrome-art-layer="dev"]
-  :is([data-bp-sidebar], [data-bp-at="pane-left"]) {
+[data-panel-animations="true"] > [data-chrome-art-layer="dev"] [data-bp-sidebar],
+[data-panel-animations="true"] > [data-chrome-art-layer="dev"] [data-bp-at="pane-left"] {
   transition: translate var(--panel-animation-duration) ease-out;
 }
 
@@ -2028,23 +2167,6 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
 }
 
 @layer base {
-  [data-citation-highlighted="response"] {
-    position: relative;
-    isolation: isolate;
-  }
-  [data-citation-highlighted="response"]::after {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    pointer-events: none;
-    border-radius: var(--radius-row);
-    background-color: color-mix(
-      in oklab,
-      var(--primary) calc(var(--assistant-citation-highlight-opacity) * 100%),
-      transparent
-    );
-  }
   ::highlight(t3-assistant-citation) {
     background-color: color-mix(
       in oklab,
@@ -2098,6 +2220,10 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   ::before,
   ::after {
     outline-offset: -2px;
+  }
+  /* Base UI's modal backdrop takes no className; below popups (z-130) but above sticky headers. */
+  [data-base-ui-inert]:has(+ [data-slot$="-positioner"]) {
+    z-index: 129;
   }
   :where([data-slot="menu-popup"], [data-slot="select-popup"], [data-slot="popover-popup"]):focus,
   :where(
@@ -2261,7 +2387,9 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     }
   }
 
-  :is(html[data-theme-id="t3-chat"], html[data-theme-id="ocean"], html[data-theme-id="iris"]) {
+  html[data-theme-id="t3-chat"],
+  html[data-theme-id="ocean"],
+  html[data-theme-id="iris"] {
     --stage-night-top: color-mix(in oklch, var(--stage-art-top) 38%, var(--stage-night-base-top));
     --stage-night-mid: color-mix(in oklch, var(--stage-art-mid) 38%, var(--stage-night-base-mid));
     --stage-night-bottom: color-mix(
@@ -2283,13 +2411,11 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     --stage-night-line: color-mix(in oklch, var(--stage-art-line) 82%, oklch(1 0 0));
   }
 
-  :is(
-    html[data-theme-id="t3-chat"],
-    html[data-theme-id="grove"],
-    html[data-theme-id="ocean"],
-    html[data-theme-id="ember"],
-    html[data-theme-id="iris"]
-  ) {
+  html[data-theme-id="t3-chat"],
+  html[data-theme-id="grove"],
+  html[data-theme-id="ocean"],
+  html[data-theme-id="ember"],
+  html[data-theme-id="iris"] {
     --stage-art-celeste-highlight: var(--stage-art-highlight);
     --stage-art-celeste-secondary: var(--stage-art-secondary);
     --stage-art-violet-highlight: var(--stage-art-highlight);
@@ -2347,6 +2473,12 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
     min-width: 0;
     padding-inline: var(--chat-lane-reach);
     max-width: calc(var(--chat-content-max-width) + 2 * var(--chat-lane-reach));
+  }
+
+  /* ChatCanvas sets these only while HTML previews run wider than the chat column. */
+  .html-preview-lane {
+    width: var(--html-preview-lane-width, auto);
+    margin-inline-start: var(--html-preview-lane-offset, 0px);
   }
 
   .messages-timeline-row-frame {
@@ -2632,6 +2764,7 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --sidebar-border: rgb(0 0 0 / 10%);
   --sidebar-stage-fade: var(--sidebar);
   --code-background: color-mix(in srgb, var(--card) 90%, var(--background));
+  --map-canvas-background: color-mix(in srgb, var(--background) 75%, var(--sidebar));
   --code-foreground: var(--foreground);
   --terminal-background: var(--background);
   --terminal-foreground: var(--foreground);
@@ -2671,8 +2804,9 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --tooltip-shadow: 0 3px 9px #00000012;
   --palette-shadow: 0 14px 36px #00000019;
   --dialog-shadow: 0 16px 40px #0000001f;
+  --card-top: #fafafa;
   --card-bottom: #f7f7f7;
-  --card-fill: linear-gradient(180deg, #fafafa, var(--card-bottom));
+  --card-fill: linear-gradient(180deg, var(--card-top), var(--card-bottom));
   --card-settings-fill: linear-gradient(180deg, #fafafa, #f8f8f8);
   --tray-fill: linear-gradient(180deg, #fefefe, #fafafa);
   --tray-stroke: #00000008;
@@ -2807,8 +2941,9 @@ html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome) {
   --tooltip-shadow: 0 3px 9px #0000005a;
   --palette-shadow: 0 14px 36px #0000007d;
   --dialog-shadow: 0 16px 40px #000000a0;
+  --card-top: #191919;
   --card-bottom: #171717;
-  --card-fill: linear-gradient(180deg, #191919, var(--card-bottom));
+  --card-fill: linear-gradient(180deg, var(--card-top), var(--card-bottom));
   --card-settings-fill: linear-gradient(#191919, #191919);
   --tray-fill: linear-gradient(#191919, #191919);
   --tray-stroke: #ffffff0d;
@@ -3028,6 +3163,7 @@ html[data-theme-id]:not([data-theme-id=""]) {
   );
   --popover-top: var(--popover);
   --popover-bottom: var(--popover);
+  --card-top: var(--card);
   --card-bottom: var(--card);
   --card-fill: linear-gradient(var(--card), var(--card));
   --card-settings-fill: linear-gradient(var(--card), var(--card));
@@ -3144,8 +3280,10 @@ html[data-theme-id]:not([data-theme-id=""]) {
 /* Raised controls sit one step above the surface they are on: the page's surface
    role (dark, above), or the overlay inside menus, popovers and dialogs (below). */
 html[data-theme-id]:not([data-theme-id=""]),
-html[data-theme-id]:not([data-theme-id=""])[data-surface-style="gradient-rim"]
-  :is(.surface-popover, .surface-palette, .surface-dialog, .surface-tooltip) {
+html[data-theme-id]:not([data-theme-id=""])[data-surface-style="gradient-rim"] .surface-popover,
+html[data-theme-id]:not([data-theme-id=""])[data-surface-style="gradient-rim"] .surface-palette,
+html[data-theme-id]:not([data-theme-id=""])[data-surface-style="gradient-rim"] .surface-dialog,
+html[data-theme-id]:not([data-theme-id=""])[data-surface-style="gradient-rim"] .surface-tooltip {
   --raised-fill: linear-gradient(
     color-mix(in srgb, var(--raised-base) 94%, white),
     color-mix(in srgb, var(--raised-base) 94%, white)
@@ -3193,23 +3331,81 @@ html[data-theme-id]:not([data-theme-id=""]) {
   }
 }
 
-html[data-theme-id]:not([data-theme-id=""])[data-surface-style="gradient-rim"]
-  :is(.surface-popover, .surface-palette, .surface-dialog, .surface-tooltip) {
-  @variant dark {
-    --raised-base: var(--popover);
-    --contrast-muted-foreground: var(--overlay-muted-foreground);
-    --contrast-dim-foreground: var(--overlay-dim-foreground);
-    --contrast-placeholder: var(--overlay-placeholder);
-    --contrast-secondary-label: var(--overlay-secondary-label);
-    --contrast-icon-muted: var(--overlay-icon-muted);
+/* One rule per surface: a variant under a selector list compiles to one :is() that
+   every element tries. */
+html[data-theme-id]:not([data-theme-id=""])[data-surface-style="gradient-rim"] {
+  & .surface-popover {
+    @variant dark {
+      --raised-base: var(--popover);
+      --contrast-muted-foreground: var(--overlay-muted-foreground);
+      --contrast-dim-foreground: var(--overlay-dim-foreground);
+      --contrast-placeholder: var(--overlay-placeholder);
+      --contrast-secondary-label: var(--overlay-secondary-label);
+      --contrast-icon-muted: var(--overlay-icon-muted);
+    }
+  }
+
+  & .surface-palette {
+    @variant dark {
+      --raised-base: var(--popover);
+      --contrast-muted-foreground: var(--overlay-muted-foreground);
+      --contrast-dim-foreground: var(--overlay-dim-foreground);
+      --contrast-placeholder: var(--overlay-placeholder);
+      --contrast-secondary-label: var(--overlay-secondary-label);
+      --contrast-icon-muted: var(--overlay-icon-muted);
+    }
+  }
+
+  & .surface-dialog {
+    @variant dark {
+      --raised-base: var(--popover);
+      --contrast-muted-foreground: var(--overlay-muted-foreground);
+      --contrast-dim-foreground: var(--overlay-dim-foreground);
+      --contrast-placeholder: var(--overlay-placeholder);
+      --contrast-secondary-label: var(--overlay-secondary-label);
+      --contrast-icon-muted: var(--overlay-icon-muted);
+    }
+  }
+
+  & .surface-tooltip {
+    @variant dark {
+      --raised-base: var(--popover);
+      --contrast-muted-foreground: var(--overlay-muted-foreground);
+      --contrast-dim-foreground: var(--overlay-dim-foreground);
+      --contrast-placeholder: var(--overlay-placeholder);
+      --contrast-secondary-label: var(--overlay-secondary-label);
+      --contrast-icon-muted: var(--overlay-icon-muted);
+    }
   }
 }
 
 /* --primary and --destructive are fills in named themes; their text keeps the
-   hue at a readable lightness. Re-resolved where a subtree redefines --primary. */
+   hue at a readable lightness. Re-resolved where a subtree redefines --primary.
+   One rule per subject: a variant under a selector list compiles to one :is() that
+   every element tries. The root repeats [data-theme-id] to keep the list's specificity. */
 html[data-theme-id]:not([data-theme-id=""]) {
-  &,
-  & [data-chrome-scope],
+  &[data-theme-id] {
+    @variant light {
+      --primary-text: oklch(from var(--primary) min(l, 0.55) c h);
+      --destructive-text: oklch(from var(--destructive) min(l, 0.55) c h);
+    }
+    @variant dark {
+      --primary-text: oklch(from var(--primary) max(l, 0.76) c h);
+      --destructive-text: oklch(from var(--destructive) max(l, 0.76) c h);
+    }
+  }
+
+  & [data-chrome-scope] {
+    @variant light {
+      --primary-text: oklch(from var(--primary) min(l, 0.55) c h);
+      --destructive-text: oklch(from var(--destructive) min(l, 0.55) c h);
+    }
+    @variant dark {
+      --primary-text: oklch(from var(--primary) max(l, 0.76) c h);
+      --destructive-text: oklch(from var(--destructive) max(l, 0.76) c h);
+    }
+  }
+
   & [data-app-sidebar] {
     @variant light {
       --primary-text: oklch(from var(--primary) min(l, 0.55) c h);
@@ -3305,7 +3501,7 @@ html[data-theme-id] [data-chat-header] {
   color: var(--contrast-toolbar-foreground);
 }
 
-html[data-theme-id] [data-chat-header] [data-slot="button"],
+html[data-theme-id] [data-chat-header] [data-slot="button"]:not([data-strip-scroll-button]),
 html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"],
 html[data-theme-id] [data-chat-header] [data-toolbar-control] {
   --control-icon-color: var(--contrast-toolbar-control-foreground);
@@ -3339,8 +3535,10 @@ html[data-theme-id] [data-workspace-titlebar-controls] [data-slot="tooltip-trigg
   color: color-mix(in oklab, var(--contrast-toolbar-foreground) 55%, var(--toolbar-background));
 }
 
-html[data-theme-id] [data-chat-header] [data-slot="button"]:hover,
-html[data-theme-id] [data-chat-header] [data-slot="button"][data-pressed],
+html[data-theme-id] [data-chat-header] [data-slot="button"]:not([data-strip-scroll-button]):hover,
+html[data-theme-id]
+  [data-chat-header]
+  [data-slot="button"]:not([data-strip-scroll-button])[data-pressed],
 html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"]:hover,
 html[data-theme-id] [data-chat-header] [data-slot="menu-trigger"][data-pressed],
 html[data-theme-id] [data-chat-header] [data-toolbar-control]:hover,
@@ -3372,23 +3570,14 @@ html[data-theme-id] :is(.chat-markdown, .composer-tiptap) .chat-markdown-codeblo
   color: var(--contrast-muted-foreground);
 }
 
-/* T3 Chat renders inline code and compact chat artifacts with its translucent
+/* T3 Chat renders inline code with its translucent
    secondary surface flattened over the light chat canvas. The raw muted and
    secondary tokens are substantially darker than those visible pixels. */
 html[data-theme-id="t3-chat"] {
   @variant light {
-    & .chat-markdown :not(pre) > code,
-    & [data-changed-files-state],
-    & [data-changed-files-header] {
-      background-color: var(--message-surface);
-    }
-
-    & .chat-markdown :not(pre) > code,
-    & [data-changed-files-state] {
-      border-color: transparent;
-    }
-
     & .chat-markdown :not(pre) > code {
+      background-color: var(--message-surface);
+      border-color: transparent;
       color: var(--contrast-message-foreground);
     }
   }
@@ -3438,7 +3627,10 @@ html[data-theme-id] [data-mobile="true"] [data-app-sidebar] {
    leans toward the sidebar text to keep the default's contrast. */
 html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome)
   [data-app-sidebar]
-  :is(.bg-sidebar-row-active, .surface-sidebar-row-selected) {
+  .bg-sidebar-row-active,
+html[data-theme-id]:not([data-theme-id=""]):not(.black-chrome)
+  [data-app-sidebar]
+  .surface-sidebar-row-selected {
   --secondary-label: color-mix(
     in oklab,
     var(--app-theme-secondary-label) 40%,
@@ -3576,14 +3768,25 @@ html:root[data-theme-id="t3-code-classic"] .surface-dialog {
   }
 }
 
-html:root[data-theme-id="t3-code-classic"] :is(.surface-popover, .surface-palette) {
+html:root[data-theme-id="t3-code-classic"] .surface-popover,
+html:root[data-theme-id="t3-code-classic"] .surface-palette {
   background: var(
     --style-overlay-background,
     color-mix(in srgb, var(--popover) 83.6%, transparent)
   );
   border-color: var(--style-border, color-mix(in srgb, var(--foreground) 10%, transparent));
   backdrop-filter: var(--style-backdrop, blur(12px) saturate(1.14));
+}
 
+/* One rule per surface: a variant under a selector list compiles to one :is() that
+   every element tries. */
+html:root[data-theme-id="t3-code-classic"] .surface-popover {
+  @variant dark {
+    backdrop-filter: var(--style-backdrop, blur(16px) saturate(1.08));
+  }
+}
+
+html:root[data-theme-id="t3-code-classic"] .surface-palette {
   @variant dark {
     backdrop-filter: var(--style-backdrop, blur(16px) saturate(1.08));
   }
@@ -3611,8 +3814,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome:is(
     [data-surface-style="aqua-blue"]
   )
   [data-chrome-scope],
-html:root[data-theme-id="t3-code-classic"]
-  :is([data-surface-preview="aqua-gloss-full"], [data-surface-preview="aqua-blue"]) {
+html:root[data-theme-id="t3-code-classic"] [data-surface-preview="aqua-gloss-full"],
+html:root[data-theme-id="t3-code-classic"] [data-surface-preview="aqua-blue"] {
   --lit-fill: linear-gradient(
     var(--primary),
     color-mix(in srgb, var(--primary) 92%, black) 50%,
@@ -4656,6 +4859,7 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --popover-fill: var(--style-container-fill, var(--raised-fill));
   --card-background: initial;
   --card-settings-background: initial;
+  --card-top: initial;
   --card-fill: var(--style-container-fill, var(--raised-fill)) !important;
   --card-settings-fill: var(--card-fill) !important;
   --card-shadow: var(--raised-shadow);
@@ -4712,7 +4916,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --tree-row-selected-rim: var(--sidebar-row-selected-rim) !important;
 }
 
-:is([data-slot="checkbox-indicator"], [data-slot="radio-indicator"]) {
+[data-slot="checkbox-indicator"],
+[data-slot="radio-indicator"] {
   border: var(--checked-indicator-border, 0px) solid transparent;
 }
 
@@ -4736,6 +4941,7 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --app-panel-stroke: transparent;
   --app-panel-shadow: none;
   --card-rim: var(--ss-none) !important;
+  --card-top: var(--flat-middle) !important;
   /* The hairline rides the fill's border-box layer, under the card's transparent border. */
   --card-fill: var(--tray-fill) padding-box, var(--flat-edge) border-box !important;
   /* Settings cards sit a step off their panel, as main's cards do, so rows are not bare on it. */
@@ -4808,9 +5014,13 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --command-footer-shadow: none;
 }
 
+/* The repeated class keeps the specificity of the :is() this replaced. */
 :where(:root[data-surface-style="flat"], [data-surface-preview="flat"])
   [data-slot="toggle-group"]:is([data-variant="segmented"], [data-variant="segmented-slide"])
-  > :is([data-slot="toggle"][data-variant="segmented"][data-pressed], .surface-raised) {
+  > [data-slot="toggle"][data-variant="segmented"][data-pressed],
+:where(:root[data-surface-style="flat"], [data-surface-preview="flat"])
+  [data-slot="toggle-group"]:is([data-variant="segmented"], [data-variant="segmented-slide"])
+  > .surface-raised.surface-raised.surface-raised {
   background: color-mix(in srgb, var(--flat-high) 88%, var(--foreground));
 }
 
@@ -4826,6 +5036,10 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
 :root.black-chrome[data-surface-style="soft-gradient"] [data-chrome-scope] {
   --popover-rim: var(--ss-none) !important;
   --card-rim: var(--ss-none) !important;
+  --card-top: light-dark(
+    oklch(from var(--ss-background) calc(l + 0.03) c h),
+    oklch(from var(--ss-background) calc(l + 0.105) c h)
+  ) !important;
   --card-fill: var(--raised-fill) !important;
   --card-settings-fill: var(--raised-fill) !important;
   --tint-rim-top: 0%;
@@ -4961,12 +5175,13 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
 [data-surface-preview="aqua-blue"],
 :root.black-chrome:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
   [data-chrome-scope] {
+  --card-top: light-dark(
+    oklch(from var(--ss-background) min(calc(l + 0.03), 1) c h),
+    oklch(from var(--ss-background) calc(l + 0.065) c h)
+  ) !important;
   --style-container-fill: linear-gradient(
     180deg in srgb,
-    light-dark(
-      oklch(from var(--ss-background) min(calc(l + 0.03), 1) c h),
-      oklch(from var(--ss-background) calc(l + 0.065) c h)
-    ),
+    var(--card-top),
     light-dark(
       oklch(from var(--ss-background) l c h),
       oklch(from var(--ss-background) calc(l + 0.04) c h)
@@ -4983,7 +5198,9 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
 }
 
 :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
-  :is(.chat-markdown-codeblock, .chat-markdown-table-container) {
+  .chat-markdown-codeblock,
+:root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
+  .chat-markdown-table-container {
   --well-fill: var(--style-container-fill);
 }
 
@@ -5000,7 +5217,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
 /* Aqua's gloss stays on controls. Pane tabs and the composer body keep the default style's
    calm faces, so the split does not run across the app's structure. */
 :root:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"]) > body,
-:is([data-surface-preview="aqua-gloss-full"], [data-surface-preview="aqua-blue"]),
+[data-surface-preview="aqua-gloss-full"],
+[data-surface-preview="aqua-blue"],
 :root.black-chrome:is([data-surface-style="aqua-gloss-full"], [data-surface-style="aqua-blue"])
   [data-chrome-scope] {
   --pane-tab-fill: transparent;
@@ -5063,7 +5281,8 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
   --sidebar-row-selected-rim: transparent !important;
 }
 
-:root[data-surface-style="gradient-rim-everywhere"] :is(.surface-card, .surface-card-settings) {
+:root[data-surface-style="gradient-rim-everywhere"] .surface-card,
+:root[data-surface-style="gradient-rim-everywhere"] .surface-card-settings {
   border: 1px solid transparent;
 }
 
@@ -5207,6 +5426,11 @@ html:root[data-theme-id="t3-code-classic"].black-chrome [data-app-sidebar] {
     color-mix(in srgb, var(--input) var(--appearance-contrast-base), transparent),
     var(--foreground) var(--appearance-contrast-border-boost)
   );
+  --contrast-accent: color-mix(
+    in srgb,
+    color-mix(in srgb, var(--accent) var(--appearance-contrast-base), transparent),
+    var(--foreground) var(--appearance-contrast-border-boost)
+  );
   --contrast-border: color-mix(
     in srgb,
     color-mix(in srgb, var(--border) var(--appearance-contrast-base), transparent),
@@ -5313,7 +5537,8 @@ body {
   padding: 0;
 }
 
-[data-preview-url-input] {
+[data-preview-url-input],
+[data-script-command-input] {
   font-variant-ligatures: none;
 }
 
@@ -5358,7 +5583,9 @@ body {
    which multiplied idle GPU cost. The overlay's 0.035 opacity lives in the
    SVG rect instead. Surfaces that float over the body (e.g. the inset main
    card) must opt in via the surface-grain utility, or they lose the
-   grain's subtle brightening and stand out against the body. */
+   grain's subtle brightening and stand out against the body.
+   surfaceGrainTile.ts swaps the SVG for the same pixels as a bitmap once
+   the app is idle: raster re-runs the noise filter on every repainted tile. */
 :root {
   --surface-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
   --surface-grain-size: 256px 256px;
@@ -5429,6 +5656,10 @@ body {
   -webkit-app-region: no-drag;
 }
 
+[data-pane-header][data-tab-row-overflow] [data-layout-tab-strip] {
+  overscroll-behavior-x: contain;
+}
+
 /* Electron 44 inherits app-region. Reset children to the initial value so they
    do not add drag rectangles over fixed controls. Explicit `none` is treated
    as `no-drag` and breaks titlebar dragging; `initial` emits no rectangle.
@@ -5460,6 +5691,17 @@ body {
   --chat-lane-inset-start: initial;
   --chat-lane-inset-end: initial;
   --chat-timeline-gutter: initial;
+}
+
+/* A no-drag scroll strip already covers its own visible box. Resetting its
+   descendants stops Electron 44 from inheriting or collecting unclipped no-drag
+   rects for scrolled tabs over adjacent drag regions. */
+.drag-region [data-drag-region-clipped-no-drag] {
+  -webkit-app-region: no-drag;
+}
+
+.drag-region [data-drag-region-clipped-no-drag] * {
+  -webkit-app-region: initial;
 }
 
 /* Keep parent scrollbar styles off iframe owners to avoid WebKit resize loops: https://webkit.org/b/324485 */
@@ -5499,10 +5741,6 @@ body {
 .composer-tiptap ul,
 .composer-tiptap ol {
   margin: 0.65rem 0;
-}
-
-.chat-markdown-math-display .katex-display {
-  margin: 0;
 }
 
 :is(.chat-markdown, .composer-tiptap) h1,
@@ -5667,9 +5905,11 @@ body {
 }
 
 /* Triple-click selection stops at block-level boxes, flex items included, so file chips in
-   prose stay inline-level down to the icon and label. */
+   prose stay inline-level down to the icon and label. Chromium also stops it at
+   draggable="true" (desktop native file drags) unless user-select is set back to text. */
 .chat-markdown-file-link {
   display: inline-block;
+  user-select: text;
   overflow-x: clip;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -5681,6 +5921,17 @@ body {
   vertical-align: -0.125em;
 }
 
+/* Firefox resolves a drag over the sprite icon's <use> to the shared <symbol> and collapses the
+   selection there, or snaps an unselectable icon's point into the text before it. Passing the
+   pointer to the chip lands the selection at its label. Chromium keeps triple-click line
+   selection only without user-select: none here. */
+@supports (-moz-appearance: none) {
+  .chat-markdown-file-link > svg {
+    pointer-events: none;
+    user-select: none;
+  }
+}
+
 .chat-markdown-file-link > [data-slot="context-chip-label"] {
   display: inline;
 }
@@ -5690,20 +5941,15 @@ body {
   color: var(--info-foreground);
 }
 
+/* One selector, not a list: the build wraps a list holding :has() in one :is() that
+   every element tries. */
 .chat-markdown
   a:not(
     .chat-markdown-file-link,
     :has([data-slot="context-chip-label"]),
     [data-response-card],
     [data-markdown-image-link]
-  ):hover,
-.chat-markdown
-  a:not(
-    .chat-markdown-file-link,
-    :has([data-slot="context-chip-label"]),
-    [data-response-card],
-    [data-markdown-image-link]
-  ):focus-visible {
+  ):is(:hover, :focus-visible) {
   background-image: radial-gradient(circle, currentcolor 0.75px, transparent 1px);
   background-position: left bottom;
   background-repeat: repeat-x;
@@ -5857,6 +6103,20 @@ body {
   }
 }
 
+/* Markdown fences hold sentences, not code: each line takes the direction of its
+   own words. Coding-font ligatures assume left-to-right and would overprint RTL letters.
+   Text and unlabeled fences stay LTR: they often hold trees and tables, whose lines must align. */
+.chat-markdown
+  .chat-markdown-codeblock:is(
+    [data-language="md" i],
+    [data-language="markdown" i],
+    [data-language="mdx" i]
+  )
+  pre {
+  unicode-bidi: plaintext;
+  font-variant-ligatures: none;
+}
+
 /* Sent messages color prose with the message foreground, which is not chosen
    for the code surface, so their plain-text fences keep the global foreground. */
 .chat-markdown.user-message-markdown
@@ -5871,8 +6131,9 @@ body {
 
 /* Paragraphs and code blocks arrive in chunks while a response streams. Fade
    each new block in so the chunk does not pop. @starting-style only applies
-   when an element is first inserted, and it is gated on data-streaming, so
-   opening a finished thread never replays the fade. The transition itself
+   when an element is first inserted, and ChatMarkdown leaves data-streaming off
+   a reply it already showed until new text arrives, so remounting it (thread
+   switch, virtualized scroll) never replays the fade. The transition itself
    stays on after streaming ends, or the last block would snap to full
    opacity mid-fade. Opacity only, one shot, no layout change. */
 @media (prefers-reduced-motion: no-preference) {
@@ -5915,7 +6176,8 @@ body {
 }
 
 /* Bound prose at word boundaries without splitting identifiers to fit the lane. */
-.chat-markdown-table-container :is(th, td) {
+.chat-markdown-table-container th,
+.chat-markdown-table-container td {
   @apply text-body text-foreground;
   padding: 0.5rem 0.75rem;
   text-align: start;
@@ -5936,7 +6198,8 @@ body {
   border-bottom: 1px solid var(--hairline);
 }
 
-.chat-markdown-table-container :is(th, td):not(:last-child) {
+.chat-markdown-table-container th:not(:last-child),
+.chat-markdown-table-container td:not(:last-child) {
   border-inline-end: 1px solid var(--hairline);
 }
 
@@ -5948,7 +6211,8 @@ body {
   --table-header-fill: var(--flat-high);
   --hairline: var(--flat-hairline);
 
-  & :is(th, td):not(:last-child) {
+  & th:not(:last-child),
+  & td:not(:last-child) {
     border-inline-end-width: 0;
   }
 
@@ -6070,10 +6334,11 @@ body {
   --bubble-inline-code: var(--bubble-well-fill);
 }
 
-:root
-  .surface-bubble
-  .user-message-markdown
-  :is(.chat-markdown-table-container, .chat-markdown-codeblock, pre) {
+/* :where(pre) lets Blink bucket the rule by tag; the :is() after it keeps the class weight
+   pre had inside one :is() with the classes. */
+:root .surface-bubble .user-message-markdown .chat-markdown-table-container,
+:root .surface-bubble .user-message-markdown .chat-markdown-codeblock,
+:root .surface-bubble .user-message-markdown :where(pre):is(pre, .chat-markdown-codeblock) {
   --well-fill: var(--bubble-well-fill);
   --well-rim: var(--bubble-well-rim);
   --style-code-fill: var(--bubble-well-fill);
@@ -6093,8 +6358,19 @@ body {
   --contrast-foreground: var(--bubble-markdown-foreground);
 }
 
-/* Formula cells keep their natural width and scroll with the table. */
-.chat-markdown-table-container :is(th, td):has([data-markdown-math]) {
+.chat-markdown [data-markdown-math] {
+  font-weight: normal;
+  font-style: normal;
+}
+
+.chat-markdown [data-markdown-math] > svg {
+  font-size: 1.21em;
+}
+
+/* Formula cells keep their natural width and scroll with the table. One rule per cell,
+   kept apart: the build merges equal neighbors into a list and wraps a list holding
+   :has() in one :is() that every element tries. */
+.chat-markdown-table-container th:has([data-markdown-math]) {
   max-width: none;
 }
 
@@ -6105,6 +6381,10 @@ body {
   opacity: 1;
   --app-scrollbar-thumb: color-mix(in srgb, var(--muted-foreground) 60%, transparent);
   --app-scrollbar-thumb-hover: color-mix(in srgb, var(--muted-foreground) 80%, transparent);
+}
+
+.chat-markdown-table-container td:has([data-markdown-math]) {
+  max-width: none;
 }
 
 :root {
@@ -6125,6 +6405,16 @@ body {
 
 :root[data-chat-width="full"] {
   --chat-content-max-width: 100%;
+}
+
+/* HTML preview width setting. ChatCanvas measures this and never lays a
+   preview out narrower than the chat column. */
+:root[data-html-preview-width="wide"] {
+  --html-preview-max-width: 72rem;
+}
+
+:root[data-html-preview-width="full"] {
+  --html-preview-max-width: 100%;
 }
 
 :root[data-diff-color-scheme="blue-orange"] {
@@ -6153,15 +6443,24 @@ body {
   color: var(--code-foreground);
 }
 
-/* Pierre's find panel is a sibling of the diff containers, so it misses their theme tokens.
-   The top inset clears the 32px sticky file header and its line counts. */
+/* Pierre's find panel is a sibling of the diff containers, so it misses their theme tokens. */
 .diff-render-surface > [data-search-panel] {
   --diffs-search-panel-bg: var(--popover);
   --diffs-search-panel-fg: var(--popover-foreground);
   --diffs-search-panel-modified: var(--primary);
   --diffs-header-font-fallback: var(--font-sans);
-  --diffs-search-panel-inset-top: calc(40px + var(--surface-top-inset, 0px));
+  --diffs-search-panel-inset-top: var(--surface-top-inset, 0px);
   scroll-padding-top: var(--surface-top-inset, 0px);
+}
+
+/* The top inset clears the 32px sticky file header and its line counts. */
+.diff-render-surface:not(.file-preview-virtualizer) > [data-search-panel] {
+  --diffs-search-panel-inset-top: calc(40px + var(--surface-top-inset, 0px));
+}
+
+/* A headerless file preview stays on the code surface, as the editable file view does. */
+.diff-render-surface.file-preview-virtualizer {
+  --code-background: inherit;
 }
 
 /* Pierre's file renderer owns its own surface tokens. Keep the root of a file
@@ -6276,7 +6575,9 @@ body {
 }
 
 /* The editor and its placeholder; .ProseMirror outranks Tiptap's injected base CSS, which
-   disables ligatures. Ligatures match sent messages. */
+   disables ligatures. Ligatures match sent messages. Chromium reshapes edited text from a reused
+   prefix that assumes two characters of context, so long contextual runs (Fira Code's dots)
+   vanish; any non-zero word-spacing makes it reshape the whole run instead. */
 .composer-text,
 .composer-text.ProseMirror {
   line-height: 1.25rem;
@@ -6284,36 +6585,60 @@ body {
   overflow-wrap: break-word;
   font-variant-ligatures: normal;
   font-feature-settings: normal;
+  word-spacing: 0.01px;
 }
 
 .composer-prompt-body {
   grid-template-areas: "attachments" "prompt";
   --composer-actions-gap: calc(var(--spacing) * 1.5);
+  --composer-actions-float: right;
+  --composer-corner-dir: to right;
+}
+
+.composer-prompt-body:dir(rtl) {
+  --composer-actions-float: left;
+  --composer-corner-dir: to left;
 }
 
 .composer-prompt-body .composer-text::before {
   content: "";
-  float: inline-end;
+  float: var(--composer-actions-float);
   width: calc(var(--composer-actions-width, 100px) + var(--composer-actions-gap));
   height: 1lh;
 }
 
-/* Past one line the actions drop to the bottom corner, so the text keeps their column clear
-   (the first line's width is unchanged); a float can't follow the last line there. */
+/* Keep lines beside the top-corner actions clear while lines below run full width.
+   Separate selectors keep Blink from trying a pseudo-element :is() on every element. */
 .composer-prompt-body[data-composer-multiline]
-  :is([data-composer-empty="false"] [data-testid="composer-editor"], [data-composer-placeholder]) {
-  padding-inline-end: calc(
+  [data-composer-empty="false"]
+  [data-testid="composer-editor"]::before,
+.composer-prompt-body[data-composer-multiline] [data-composer-placeholder]::before {
+  height: max(1lh, var(--composer-actions-height, 2rem));
+}
+
+/* The float scrolls away with the text, so a scrolled prompt fades out before the
+   actions' corner instead of running beneath them; the scrollbar starts below them. */
+.composer-prompt-body[data-composer-overflow] [data-testid="composer-editor"] {
+  --composer-corner-w: calc(
     var(--composer-actions-width, 100px) + var(--composer-actions-gap) + var(--spacing)
   );
-
-  &::before {
-    display: none;
-  }
+  --composer-corner-h: calc(var(--composer-actions-height, 2rem) + var(--composer-actions-gap));
+  mask-image:
+    linear-gradient(
+      var(--composer-corner-dir),
+      black calc(100% - var(--composer-corner-w)),
+      transparent calc(100% - var(--composer-corner-w) + 0.625rem)
+    ),
+    linear-gradient(
+      to bottom,
+      transparent calc(var(--composer-corner-h) - 0.5rem),
+      black calc(var(--composer-corner-h) + 0.25rem)
+    );
 }
 
 .composer-prompt-body[data-composer-overflow]
   [data-testid="composer-editor"]::-webkit-scrollbar-track {
-  margin-bottom: calc(var(--composer-actions-height, 2rem) + var(--composer-actions-gap));
+  margin-top: calc(var(--composer-corner-h) + 0.25rem);
 }
 
 /* A suffix that would run under the actions or past the edge stays hidden, as text never wraps for it. */
@@ -6538,8 +6863,11 @@ body {
    it, and at its end stops there instead of carrying the strip along (pen
    ZlxmK). Anywhere else in a pane the swipe scrolls the strip. Only real
    scrollers: on a clipping wrapper (overflow hidden) "contain" would stop
-   every swipe from reaching the strip. */
-[data-layout-strip] [data-layout-pane-id] :is(pre, .overflow-x-auto, .overflow-x-scroll) {
+   every swipe from reaching the strip. :where(pre) lets Blink bucket the rule by tag;
+   the :is() after it keeps the class weight pre had inside one :is() with the classes. */
+[data-layout-strip] [data-layout-pane-id] :where(pre):is(pre, .overflow-x-auto),
+[data-layout-strip] [data-layout-pane-id] .overflow-x-auto:not([data-layout-tab-strip]),
+[data-layout-strip] [data-layout-pane-id] .overflow-x-scroll {
   overscroll-behavior-x: contain;
 }
 
@@ -6590,10 +6918,318 @@ body {
   syntax: "*";
   inherits: false;
 }
+@property --pane-join-foot-x {
+  syntax: "*";
+  inherits: false;
+}
+@property --pane-join-foot-w {
+  syntax: "*";
+  inherits: false;
+}
+@property --pane-join-layer-x {
+  syntax: "*";
+  inherits: false;
+}
+@property --pane-join-layer-w {
+  syntax: "*";
+  inherits: false;
+}
+@property --pane-join-scroll {
+  syntax: "*";
+  inherits: false;
+}
+@property --pane-join-max-scroll {
+  syntax: "*";
+  inherits: false;
+}
+@property --pane-join-lead-x {
+  syntax: "*";
+  inherits: false;
+}
+@keyframes pane-join-scroll {
+  from {
+    translate: 0 0;
+  }
+  to {
+    translate: calc(var(--pane-join-max-scroll, 0px) * -1) 0;
+  }
+}
+
+/* The strip's edge fade reads these on the strip alone (PaneTabs.tsx,
+   markStripOverflow). Inherited, each scroll step restyled every tab. */
+@property --strip-overflow-start {
+  syntax: "*";
+  inherits: false;
+}
+@property --strip-overflow-end {
+  syntax: "*";
+  inherits: false;
+}
+@property --strip-overflowing-start {
+  syntax: "*";
+  inherits: false;
+}
+@property --strip-overflowing-end {
+  syntax: "*";
+  inherits: false;
+}
+@property --strip-fade-lead {
+  syntax: "*";
+  inherits: false;
+}
+@property --strip-fade-start {
+  syntax: "*";
+  inherits: false;
+}
+@property --strip-fade-end {
+  syntax: "*";
+  inherits: false;
+}
+@property --strip-fade-end-at {
+  syntax: "*";
+  inherits: false;
+}
 @property --strip-fade-start-shown {
   syntax: "<number>";
   inherits: false;
   initial-value: 1;
+}
+@property --strip-chevron-space {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --strip-chevron-start-shown {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --strip-chevron-end-shown {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@property --pane-join-layer-lead {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --pane-join-layer-tail {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --join-fade-lead {
+  syntax: "*";
+  inherits: false;
+}
+@property --join-fade-start {
+  syntax: "*";
+  inherits: false;
+}
+@property --join-fade-end {
+  syntax: "*";
+  inherits: false;
+}
+@property --join-fade-end-at {
+  syntax: "*";
+  inherits: false;
+}
+
+/* Pane tab strip scroll chevrons (PaneTabs.tsx): mouse/fine pointer only, and
+   only on a side with hidden tabs. Touch keeps the edge fade alone. */
+[data-layout-tab-strip] {
+  scroll-padding-inline-start: calc(
+    var(--pane-join-ear, 0px) + (1.5rem + var(--strip-chevron-space)) *
+      var(--strip-overflowing-start, 0)
+  );
+  scroll-padding-inline-end: calc(
+    var(--pane-join-ear, 0px) + var(--pane-join-tail, 0px) + (1.5rem + var(--strip-chevron-space)) *
+      var(--strip-overflowing-end, 0)
+  );
+}
+
+[data-strip-scroll-button] {
+  display: none;
+}
+
+@media (any-pointer: fine) {
+  [data-layout-tab-strip],
+  [data-pane-join-layer] {
+    --strip-chevron-space: 1.75rem;
+    --strip-chevron-start-delay: var(--panel-animation-duration, 150ms);
+    --strip-chevron-end-delay: var(--panel-animation-duration, 150ms);
+
+    @variant sm {
+      --strip-chevron-space: 1.5rem;
+    }
+  }
+
+  /* Match the chevron's show/hide timing so no tab label paints under a
+     visible chevron and no hole remains after it hides. The 0.0001 target
+     for the 500ms disabled-hover auto-hide is distinct from 0 so moving the
+     pointer off early cancels the 500ms delay for the 150ms fade-out. */
+  [data-layout-tab-strip] {
+    transition:
+      --strip-fade-start-shown var(--panel-animation-duration, 150ms) ease-out,
+      --strip-chevron-start-shown 0s var(--strip-chevron-start-delay),
+      --strip-chevron-end-shown 0s var(--strip-chevron-end-delay);
+    --strip-fade-lead: calc(var(--strip-chevron-space) * var(--strip-chevron-start-shown));
+    --strip-fade-start: calc(1.5rem * var(--strip-chevron-start-shown));
+    --strip-fade-end: calc(1.5rem * var(--strip-chevron-end-shown));
+    --strip-fade-end-at: calc(100% - var(--strip-chevron-space) * var(--strip-chevron-end-shown));
+    mask-image: linear-gradient(
+      to right,
+      transparent var(--strip-fade-lead),
+      #000 calc(var(--strip-fade-lead) + var(--strip-fade-start)),
+      #000 calc(var(--strip-fade-end-at) - var(--strip-fade-end)),
+      transparent var(--strip-fade-end-at)
+    );
+  }
+
+  [data-pane-join-layer] {
+    transition:
+      --strip-chevron-start-shown 0s var(--strip-chevron-start-delay),
+      --strip-chevron-end-shown 0s var(--strip-chevron-end-delay);
+  }
+
+  [data-layout-tab-strip-frame]:has(
+      > [data-strip-scroll-button="start"]:is(
+        [data-can-scroll],
+        [aria-disabled="true"]:is(:hover, :focus-visible)
+      )
+    )
+    > span
+    > [data-layout-tab-strip],
+  [data-layout-tab-strip-frame]:has(
+      > [data-strip-scroll-button="start"]:is(
+        [data-can-scroll],
+        [aria-disabled="true"]:is(:hover, :focus-visible)
+      )
+    )
+    ~ [data-pane-join-layer] {
+    --strip-chevron-start-shown: 1;
+    --strip-chevron-start-delay: 0s;
+  }
+
+  [data-layout-tab-strip-frame]:has(
+      > [data-strip-scroll-button="start"][aria-disabled="true"]:hover:not(:active, :focus-visible)
+    )
+    > span
+    > [data-layout-tab-strip],
+  [data-layout-tab-strip-frame]:has(
+      > [data-strip-scroll-button="start"][aria-disabled="true"]:hover:not(:active, :focus-visible)
+    )
+    ~ [data-pane-join-layer] {
+    --strip-chevron-start-shown: 0.0001;
+    --strip-chevron-start-delay: 500ms;
+  }
+
+  [data-layout-tab-strip-frame]:has(
+      > [data-strip-scroll-button="end"]:is(
+        [data-can-scroll],
+        [aria-disabled="true"]:is(:hover, :focus-visible)
+      )
+    )
+    > span
+    > [data-layout-tab-strip],
+  [data-layout-tab-strip-frame]:has(
+      > [data-strip-scroll-button="end"]:is(
+        [data-can-scroll],
+        [aria-disabled="true"]:is(:hover, :focus-visible)
+      )
+    )
+    ~ [data-pane-join-layer] {
+    --strip-chevron-end-shown: 1;
+    --strip-chevron-end-delay: 0s;
+  }
+
+  [data-layout-tab-strip-frame]:has(
+      > [data-strip-scroll-button="end"][aria-disabled="true"]:hover:not(:active, :focus-visible)
+    )
+    > span
+    > [data-layout-tab-strip],
+  [data-layout-tab-strip-frame]:has(
+      > [data-strip-scroll-button="end"][aria-disabled="true"]:hover:not(:active, :focus-visible)
+    )
+    ~ [data-pane-join-layer] {
+    --strip-chevron-end-shown: 0.0001;
+    --strip-chevron-end-delay: 500ms;
+  }
+
+  [data-strip-scroll-button] {
+    display: inline-flex;
+    visibility: hidden;
+    opacity: 0;
+    scale: 0.75;
+    pointer-events: none;
+    transition:
+      visibility 0s var(--panel-animation-duration, 150ms),
+      box-shadow var(--panel-animation-duration, 150ms) ease-out,
+      opacity var(--panel-animation-duration, 150ms) ease-out,
+      scale var(--panel-animation-duration, 150ms) ease-out;
+  }
+
+  [data-strip-scroll-button][data-can-scroll] {
+    visibility: visible;
+    opacity: 1;
+    scale: 1;
+    pointer-events: auto;
+    transition:
+      visibility 0s 0s,
+      box-shadow var(--panel-animation-duration, 150ms) ease-out,
+      opacity var(--panel-animation-duration, 150ms) ease-out,
+      scale var(--panel-animation-duration, 150ms) ease-out;
+  }
+
+  [data-strip-scroll-button][data-can-scroll]:active {
+    scale: 0.97;
+  }
+
+  /* At an end, keep the hovered button disabled at half opacity so a fast
+     extra click does not hit the tab underneath, then hide it 500ms after the
+     last press. Changing min-width with visibility forces Chromium to refresh
+     the cursor and hover hit-test without pointer movement. */
+  [data-strip-scroll-button][aria-disabled="true"]:is(:hover, :focus-visible) {
+    visibility: visible;
+    opacity: 0.5;
+    scale: 1;
+    pointer-events: auto;
+    transition:
+      visibility 0s 0s,
+      box-shadow var(--panel-animation-duration, 150ms) ease-out,
+      opacity var(--panel-animation-duration, 150ms) ease-out,
+      scale var(--panel-animation-duration, 150ms) ease-out;
+  }
+
+  [data-strip-scroll-button][aria-disabled="true"]:hover:not(:active, :focus-visible) {
+    visibility: hidden;
+    min-width: 1px;
+    transition:
+      visibility 0s 500ms,
+      min-width 0s 500ms allow-discrete,
+      opacity var(--panel-animation-duration, 150ms) ease-out;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-layout-tab-strip],
+  [data-pane-join-layer] {
+    --strip-chevron-start-delay: 0s;
+    --strip-chevron-end-delay: 0s;
+  }
+
+  [data-strip-scroll-button],
+  [data-strip-scroll-button][data-can-scroll],
+  [data-strip-scroll-button][aria-disabled="true"]:is(:hover, :focus-visible) {
+    transition: none;
+  }
+
+  [data-strip-scroll-button][aria-disabled="true"]:hover:not(:active, :focus-visible) {
+    transition:
+      visibility 0s 500ms,
+      min-width 0s 500ms allow-discrete;
+  }
 }
 
 [data-slot="sidebar-inset"] {
@@ -6604,20 +7240,64 @@ body {
   --pane-join-rim: var(--raised-rim);
 }
 
+[data-pane-join-layer],
 [data-pane-join],
 [data-pane-join-foot],
 [data-pane-bar-corner] {
   display: none;
 }
 
+/* A thread switch replaces the view: its pane chrome lands in place (markLayoutSwitching). Only
+   attributed elements, so marking the document restyles them alone. */
+[data-layout-switching] [data-pane-bar-corner],
+[data-layout-switching] [data-pane-cut],
+[data-layout-switching] [data-layout-tab-strip],
+[data-layout-switching] [data-strip-scroll-button] {
+  transition: none !important;
+}
+
+/* Multi-selected tabs reuse the strip's existing tokens across every Appearance
+   style, dark and light, black chrome, and mobile. Leave box-shadow unset on
+   :focus-visible so keyboard focus keeps its inset ring utility. */
+[data-layout-tab-strip] [data-layout-pane-tab][data-selected-tab]:not([data-joined]) {
+  background: var(--selected-fill);
+  color: var(--pane-bar-fg, var(--foreground));
+}
+[data-layout-tab-strip]
+  [data-layout-pane-tab][data-selected-tab]:not([data-joined], :focus-visible) {
+  box-shadow:
+    inset 0 0 0 1px var(--input),
+    var(--selected-shadow, 0 0 #0000);
+
+  @variant dark {
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--foreground) 26%, transparent),
+      var(--selected-shadow, 0 0 #0000);
+  }
+}
+:root.black-chrome
+  [data-layout-tab-strip]
+  [data-layout-pane-tab][data-selected-tab]:is(.surface-pane-tab, [data-active-tab="true"]) {
+  background: var(--raised-fill);
+  color: var(--strong-foreground);
+}
+:root.black-chrome
+  [data-layout-tab-strip]
+  [data-layout-pane-tab][data-selected-tab]:is(.surface-pane-tab, [data-active-tab="true"]):not(
+    :focus-visible
+  ) {
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--strong-foreground) 40%, transparent),
+    var(--selected-shadow, 0 0 #0000);
+}
+
 @media (width >= 48rem) {
   :root:not(.black-chrome)
     [data-slot="sidebar"][data-variant="inset"]
     ~ [data-slot="sidebar-inset"] {
+    --pane-notch-height: var(--workspace-topbar-height);
     --pane-join-ear: 10px;
     --pane-join-radius: 10px;
-    /* The tabs and the bar's controls sit this much lower, centred in the joined tab. */
-    --pane-join-shift: 5px;
     /* The first tab starts at the pane's edge, where the pane clips its ear.
        After the collapsed sidebar's controls (--pane-titlebar-inset) it keeps
        room for the pane's 14px corner, the ear and 2px. */
@@ -6627,19 +7307,13 @@ body {
     --pane-join-rim-k: 1.6;
     /* The rim's run along the pane's top edge, out from each ear. */
     --pane-join-tail: 36px;
-
     & [data-pane-header] {
-      padding-block: var(--pane-join-shift)
-        calc(var(--pane-notch-height) - var(--workspace-topbar-height) - var(--pane-join-shift));
-      /* From a tab's foot to the pane's top edge. */
+      /* From a tab's foot to the pane's top edge, matching the rise above it. */
       --pane-join-drop: calc(
-        var(--pane-notch-height) - var(--pane-join-shift) -
-          (var(--workspace-topbar-height) + 1.75rem) / 2
+        var(--pane-notch-height) - (var(--workspace-topbar-height) + 1.75rem) / 2
       );
-      /* Above a tab, up to 2px under the header's top. */
-      --pane-join-rise: calc(
-        var(--pane-join-shift) + (var(--workspace-topbar-height) - 1.75rem) / 2 - 2px
-      );
+      /* Above a tab, to the header's top edge. */
+      --pane-join-rise: calc((var(--workspace-topbar-height) - 1.75rem) / 2);
       --pane-join-h: calc(var(--pane-join-rise) + 1.75rem + var(--pane-join-drop));
       --pane-join-rim-size: 100% calc(var(--pane-join-h) * var(--pane-join-rim-k));
     }
@@ -6654,13 +7328,27 @@ body {
         content: "";
         position: absolute;
         z-index: -1;
-        inset-block-start: calc(var(--pane-join-shift) * -1);
+        inset-block-start: 0;
         inset-inline: -100vw;
         height: var(--pane-notch-height);
         background-color: var(--app-chrome-background);
         background-image: var(--surface-grain);
         background-size: var(--surface-grain-size);
         pointer-events: none;
+      }
+    }
+
+    /* The bar owns the pane's top strip and rounds its foot corners; keeping
+       the pane's own top corners cuts a joined tab that meets the top edge. */
+    &[data-pane-notched],
+    & [data-layout-pane-id][data-pane-notched],
+    & [data-pane-notch-host][data-pane-notched] {
+      border-start-start-radius: 0;
+      border-start-end-radius: 0;
+
+      & > [data-pane-cut="start-top"],
+      & > [data-pane-cut="end-top"] {
+        display: none;
       }
     }
 
@@ -6683,14 +7371,15 @@ body {
     }
     /* The joined first tab's side runs straight down the pane's edge, so the
        pane's corner under it gives way (data-pane-join-start, PaneTabs.tsx). */
-    & :is([data-pane-bar-corner="start"], [data-pane-cut="start-notch"]) {
+    & [data-pane-bar-corner="start"],
+    & [data-pane-cut="start-notch"] {
       transition: opacity var(--panel-animation-duration, 150ms) ease-out;
     }
     & [data-pane-join-start] [data-pane-bar-corner="start"],
-    & [data-layout-pane-id]:has([data-pane-join-start]) > [data-pane-cut="start-notch"] {
+    & [data-layout-pane-id][data-pane-joined-start] > [data-pane-cut="start-notch"] {
       opacity: 0;
     }
-    & [data-pane-join-start] [data-pane-notch=""] [data-layout-tab-strip] {
+    & [data-pane-join-start=""] [data-pane-notch=""] [data-layout-tab-strip] {
       --strip-fade-start-shown: 0;
     }
     & [data-pane-bar-corner="end"] {
@@ -6709,24 +7398,33 @@ body {
         calc(var(--pane-join-drop) * -1 - 1px) calc(var(--pane-join-ear) * -1);
       /* Its padding passes presses on to the controls it runs under. */
       pointer-events: none;
-      scroll-padding-inline: var(--pane-join-ear);
       /* Every title gets the active one's room, so activating a tab moves no
          other tab under the sliding shape. */
       --pane-inactive-tab-title-max: 17rem;
       /* Where tabs are scrolled out, the strip fades as scroll areas do
          (ScrollArea's scrollFade); its end fades before the control that
          overlaps the rim's tail. PaneTabs sets the overflow. At the pane's
-         edge its start begins past the ear room the pane clips. */
+         edge its start begins past the ear room the pane clips. While a
+         scroll chevron shows, the mask clears the chevron before fading in. */
       --strip-fade-lead: calc(
-        var(--pane-join-ear) * (1 - var(--pane-titlebar-inset, 0)) *
-          var(--strip-overflowing-start, 0)
+        var(--pane-join-ear) *
+          max(1 - var(--pane-titlebar-inset, 0), var(--strip-chevron-start-shown)) *
+          max(var(--strip-overflowing-start, 0), var(--strip-chevron-start-shown)) +
+          var(--strip-chevron-space) * var(--strip-chevron-start-shown)
       );
-      --strip-fade-start: calc(
-        min(1.5rem, var(--strip-overflow-start, 0px)) * var(--strip-fade-start-shown)
+      --strip-fade-start: max(
+        calc(min(1.5rem, var(--strip-overflow-start, 0px)) * var(--strip-fade-start-shown)),
+        calc(1.5rem * var(--strip-chevron-start-shown))
       );
-      transition: --strip-fade-start-shown var(--panel-animation-duration, 150ms) ease-out;
-      --strip-fade-end: min(1.5rem, var(--strip-overflow-end, 0px));
-      --strip-fade-end-at: calc(100% - var(--pane-join-tail) * var(--strip-overflowing-end, 0));
+      --strip-fade-end: max(
+        min(1.5rem, var(--strip-overflow-end, 0px)),
+        calc(1.5rem * var(--strip-chevron-end-shown))
+      );
+      --strip-fade-end-at: calc(
+        100% - var(--pane-join-tail) *
+          max(var(--strip-overflowing-end, 0), var(--strip-chevron-end-shown)) -
+          var(--strip-chevron-space) * var(--strip-chevron-end-shown)
+      );
       mask-image: linear-gradient(
         to right,
         transparent var(--strip-fade-lead),
@@ -6741,18 +7439,21 @@ body {
 
     /* The shape draws the active tab. Its label reads as active once the
        shape has landed under it ([data-joined], PaneTabs.tsx), and the tab
-       it left reads as a plain one from then on. */
+       it left reads as a plain one from then on. The repeated attribute keeps
+       the specificity of the :is() these two selectors replaced. */
     &
       [data-pane-notch=""]
       [data-layout-tab-strip]
-      :is(.surface-pane-tab:not([data-hidden-terminal-chip]), [data-active-tab="true"]) {
+      .surface-pane-tab:not([data-hidden-terminal-chip]),
+    &
+      [data-pane-notch=""]
+      [data-layout-tab-strip]
+      [data-active-tab="true"][data-active-tab="true"] {
       background: none;
       box-shadow: none;
     }
-    &
-      [data-pane-notch=""]
-      [data-layout-tab-strip]
-      :is(.surface-pane-tab, [data-active-tab="true"]):not([data-joined]) {
+    & [data-pane-notch=""] [data-layout-tab-strip] .surface-pane-tab:not([data-joined]),
+    & [data-pane-notch=""] [data-layout-tab-strip] [data-active-tab="true"]:not([data-joined]) {
       color: var(--pane-bar-muted);
     }
     & [data-pane-notch=""] [data-layout-tab-strip] [data-joined] {
@@ -6764,18 +7465,17 @@ body {
     }
 
     /* A hovered tab shows the joined tab's outline, without its ears, in a
-       faint pane fill, under the joined shape so it never dents it. */
-    &
-      [data-pane-notch=""]:not([data-pane-notch-unfocused])
-      [data-layout-tab-strip]
-      :is([data-layout-pane-tab], [data-tab-key]):not([data-joined]):is(
-        :hover,
-        .group\/tab:hover > *
-      ) {
-      position: relative;
-      background: none;
+       faint pane fill, under the joined shape so it never dents it. Keep the
+       pseudo-element mounted and toggle visibility so hovering or landing a
+       tab never triggers layout. */
+    & [data-pane-notch=""] [data-layout-tab-strip] {
+      & [data-layout-pane-tab],
+      & [data-tab-key] {
+        position: relative;
+      }
 
-      &::before {
+      & [data-layout-pane-tab]::before,
+      & [data-tab-key]::before {
         content: "";
         position: absolute;
         z-index: -2;
@@ -6784,7 +7484,39 @@ body {
         border-start-end-radius: var(--pane-join-radius);
         background: color-mix(in srgb, var(--pane-join-fill) 45%, transparent);
         pointer-events: none;
+        visibility: hidden;
       }
+    }
+
+    & [data-pane-notch=""]:not([data-pane-notch-unfocused]) [data-layout-tab-strip] {
+      &
+        [data-layout-pane-tab]:not([data-joined], [data-selected-tab]):is(
+          :hover,
+          .group\/tab:hover > *
+        ),
+      & [data-tab-key]:not([data-joined], [data-selected-tab]):is(:hover, .group\/tab:hover > *) {
+        background: none;
+      }
+
+      &
+        [data-layout-pane-tab]:not([data-joined], [data-selected-tab]):is(
+          :hover,
+          .group\/tab:hover > *
+        )::before,
+      &
+        [data-tab-key]:not([data-joined], [data-selected-tab]):is(
+          :hover,
+          .group\/tab:hover > *
+        )::before {
+        visibility: visible;
+      }
+    }
+
+    /* On the pane's edge that outline's side runs straight down, so the pane's
+       corner under it takes the same fill (data-pane-hover-start, PaneTabs.tsx). */
+    & [data-pane-hover-start] [data-pane-bar-corner="start"],
+    & [data-layout-pane-id][data-pane-hovered-start] > [data-pane-cut="start-notch"]::before {
+      box-shadow: inset 0 0 0 14px color-mix(in srgb, var(--pane-join-fill) 45%, transparent);
     }
 
     /* Keep the unfocused tab's existing label and icon contrast. */
@@ -6795,22 +7527,8 @@ body {
       --foreground: var(--pane-bar-fg);
     }
 
-    /* The bar's own controls follow the tabs down. */
-    & [data-workspace-titlebar-controls] {
-      translate: 0 var(--pane-join-shift);
-    }
-
-    /* The pane's corner cuts sit at the bar's foot; the end one at the pane's
-       end, where the bar ends. It still paints only while the strip's edge
-       holds it; the bar's own corner rounds the pane at rest. */
-    & [data-layout-pane-id][data-pane-notched] > [data-pane-cut$="notch"] {
-      top: calc(anchor(--pane-notch top) + var(--pane-notch-height) - var(--pane-join-shift));
-    }
+    /* PaneTabs.tsx markPaneLit writes --pane-lit-* onto these cuts. */
     & [data-layout-pane-id] > [data-pane-cut$="notch"] {
-      --pane-lit-start: inherit;
-      --pane-lit-end: inherit;
-      --pane-lit-panel-start: inherit;
-      --pane-lit-panel-end: inherit;
       --pane-lit-from: min(var(--pane-lit-start, 100000px), var(--pane-lit-panel-start, 100000px));
       --pane-lit-to: max(var(--pane-lit-end, -100000px), var(--pane-lit-panel-end, -100000px));
     }
@@ -6828,14 +7546,60 @@ body {
       right: max(0px, calc(100% - var(--pane-lit-from)));
     }
 
-    & [data-pane-notch=""] [data-pane-join] {
+    /* The joined tab shape sits behind the strip's alpha mask, clipped to its
+       visible ends, so its fill and rim never dissolve into the chrome while
+       the tab labels above it still fade into what is behind them. When a
+       scroll chevron shows, the shape fades before it like the other tabs. */
+    & [data-pane-notch=""] > [data-layout-tab-strip-slot] > [data-pane-join-layer] {
       display: block;
       position: absolute;
       z-index: -1;
       inset-block-start: 0;
+      inset-inline-start: var(--pane-join-layer-x, 0px);
+      width: var(--pane-join-layer-w, 0px);
+      height: calc(var(--pane-join-h) + 1px);
+      overflow: hidden;
+      pointer-events: none;
+      --join-fade-lead: calc(
+        (var(--pane-join-ear) - var(--pane-join-layer-lead, 0px) + var(--strip-chevron-space)) *
+          var(--strip-chevron-start-shown)
+      );
+      --join-fade-start: calc(1.5rem * var(--strip-chevron-start-shown));
+      --join-fade-end: calc(1.5rem * var(--strip-chevron-end-shown));
+      --join-fade-end-at: calc(
+        100% -
+          (var(--pane-join-tail) - var(--pane-join-layer-tail, 0px) + var(--strip-chevron-space)) *
+          var(--strip-chevron-end-shown)
+      );
+      mask-image: linear-gradient(
+        to right,
+        transparent var(--join-fade-lead),
+        #000 calc(var(--join-fade-lead) + var(--join-fade-start)),
+        #000 calc(var(--join-fade-end-at) - var(--join-fade-end)),
+        transparent var(--join-fade-end-at)
+      );
+    }
+
+    /* Only a strip that overflows can scroll. A scroll timeline on every header
+       kept the compositor producing and dropping frames at rest. */
+    @supports (timeline-scope: --pane-strip-scroll) {
+      & [data-tab-row-overflow] [data-pane-notch=""] {
+        timeline-scope: --pane-strip-scroll;
+      }
+
+      & [data-tab-row-overflow] [data-pane-notch=""] [data-layout-tab-strip] {
+        scroll-timeline: --pane-strip-scroll inline;
+      }
+    }
+
+    & [data-pane-notch=""] [data-pane-join] {
+      display: block;
+      position: absolute;
+      inset-block-start: 0;
       inset-inline-start: 0;
       width: 0;
       height: var(--pane-join-h);
+      translate: calc(var(--pane-join-scroll, 0px) * -1) 0;
       pointer-events: none;
       color: var(--pane-bar-fg);
       --jx: 0px;
@@ -6843,6 +7607,19 @@ body {
       --jm: 0;
       --e: var(--pane-join-ear);
       --r: var(--pane-join-radius);
+
+      /* Lock the sibling join shape to the strip's scroll position on the
+         compositor so smooth chevron/wheel scrolling never lags a frame behind.
+         Keep the base translate at -scrollLeft so the first frame after moving
+         into a new header (before its timeline attaches) never jumps to 0. */
+      @supports (timeline-scope: --pane-strip-scroll) {
+        [data-tab-row-overflow] & {
+          inset-inline-start: calc(var(--pane-join-lead-x, 0px) * -1);
+          translate: calc(var(--pane-join-lead-x, 0px) - var(--pane-join-scroll, 0px)) 0;
+          animation: pane-join-scroll linear both;
+          animation-timeline: --pane-strip-scroll;
+        }
+      }
 
       &[hidden] {
         display: none;
@@ -6863,7 +7640,8 @@ body {
       /* A cap: corner, side and ear. The end cap is the start one mirrored. */
       /* Their own layers: a slide begun on a press keeps moving while the
          switch's render holds the main thread. */
-      & :is([data-jc], [data-jm]) {
+      & [data-jc],
+      & [data-jm] {
         will-change: translate, scale;
       }
 
@@ -6964,7 +7742,9 @@ body {
         background: var(--pane-join-rim) 0 0 / var(--pane-join-rim-size) no-repeat;
       }
 
-      & :is([data-jr], [data-jer], [data-jt]),
+      & [data-jr],
+      & [data-jer],
+      & [data-jt],
       & [data-jm]::after {
         transition: opacity var(--panel-animation-duration, 150ms) ease-out;
       }
@@ -6973,61 +7753,78 @@ body {
     /* A resting tab's foot is pane fill in the bar's own box over a notch cut
        from the bar, so it ends on the bar's edge: the tab's layers raster
        apart from the bar, and at a fractional zoom showed its last row or
-       covered a row of content (PaneTabs.tsx, markJoinFoot). */
-    & [data-pane-notch=""][data-pane-join-footed] {
+       covered a row of content (PaneTabs.tsx, markJoinFoot). Keep the foot box
+       mounted and paint its position via background so toggling footedness or
+       moving the foot never triggers layout; mark each leaf so toggling it on
+       the notch only restyles its ::before, not every tab in the bar. */
+    & [data-pane-notch=""] > [data-layout-tab-strip-slot] > [data-pane-join-foot] {
       --e: var(--pane-join-ear);
+      --foot-pad: 16px;
+      /* Inside the ear fill's edge, which still draws it. */
+      --ear-in: transparent calc(var(--e) + 0.5px), var(--pane-join-fill) calc(var(--e) + 1.5px);
+      display: block;
+      position: absolute;
+      z-index: -1;
+      inset-block-start: 0;
+      inset-inline: calc(var(--foot-pad) * -1);
+      height: var(--pane-notch-height);
+      pointer-events: none;
+      visibility: hidden;
+    }
+
+    &
+      [data-pane-notch=""]
+      > [data-layout-tab-strip-slot]
+      > [data-pane-join-foot][data-pane-join-footed] {
+      --foot-l: calc(var(--foot-pad) + var(--pane-join-foot-x, 0px));
+      visibility: visible;
+      background:
+        radial-gradient(circle var(--e) at 0 0, var(--ear-in)) var(--foot-l) 100% / var(--e)
+          var(--e) no-repeat,
+        radial-gradient(circle var(--e) at 100% 0, var(--ear-in))
+          calc(var(--foot-l) + var(--pane-join-foot-w, 0px) - var(--e)) 100% / var(--e) var(--e)
+          no-repeat,
+        linear-gradient(var(--pane-join-fill), var(--pane-join-fill)) calc(var(--foot-l) + var(--e))
+          100% / max(0px, calc(var(--pane-join-foot-w, 0px) - 2 * var(--e))) 4px no-repeat;
+    }
+
+    /* The body's own fill ends inside the foot (clip-path avoids layout on toggle). */
+    & [data-pane-notch=""] [data-pane-join] [data-jf][data-pane-join-footed],
+    & [data-pane-notch=""] [data-pane-join] [data-jm][data-pane-join-footed] {
+      clip-path: inset(0 0 2px 0);
+    }
+
+    /* Only the bar's ::before cut reads [data-pane-join-footed] on the notch. */
+    & [data-pane-notch=""][data-pane-join-footed]::before {
+      --e: var(--pane-join-ear);
+      --pane-join-foot-x: inherit;
+      --pane-join-foot-w: inherit;
       --pane-join-foot-l: calc(100vw + var(--pane-join-foot-x) + var(--e));
       --pane-join-foot-r: calc(
         100vw + var(--pane-join-foot-x) + var(--pane-join-foot-w) - var(--e)
       );
-
-      &::before {
-        clip-path: polygon(
-          0 -10px,
-          100% -10px,
-          100% calc(100% + 10px),
-          calc(var(--pane-join-foot-r) + 5.5px) calc(100% + 10px),
-          calc(var(--pane-join-foot-r) + 5.5px) 100%,
-          calc(var(--pane-join-foot-r) + 3.5px) calc(100% - 1px),
-          calc(var(--pane-join-foot-r) + 2.5px) calc(100% - 2px),
-          var(--pane-join-foot-r) calc(100% - 3px),
-          var(--pane-join-foot-l) calc(100% - 3px),
-          calc(var(--pane-join-foot-l) - 2.5px) calc(100% - 2px),
-          calc(var(--pane-join-foot-l) - 3.5px) calc(100% - 1px),
-          calc(var(--pane-join-foot-l) - 5.5px) 100%,
-          calc(var(--pane-join-foot-l) - 5.5px) calc(100% + 10px),
-          0 calc(100% + 10px)
-        );
-      }
-
-      & > [data-layout-tab-strip-slot] > [data-pane-join-foot] {
-        /* Inside the ear fill's edge, which still draws it. */
-        --ear-in: transparent calc(var(--e) + 0.5px), var(--pane-join-fill) calc(var(--e) + 1.5px);
-        display: block;
-        position: absolute;
-        z-index: -1;
-        inset-block-start: calc(var(--pane-join-shift) * -1);
-        inset-inline-start: var(--pane-join-foot-x);
-        width: var(--pane-join-foot-w);
-        height: var(--pane-notch-height);
-        background:
-          radial-gradient(circle var(--e) at 0 0, var(--ear-in)) 0 100% / var(--e) var(--e)
-            no-repeat,
-          radial-gradient(circle var(--e) at 100% 0, var(--ear-in)) 100% 100% / var(--e) var(--e)
-            no-repeat,
-          linear-gradient(var(--pane-join-fill), var(--pane-join-fill)) var(--e) 100% /
-            calc(100% - 2 * var(--e)) 4px no-repeat;
-        pointer-events: none;
-      }
-
-      /* The body's own fill ends inside the foot. */
-      & [data-pane-join] :is([data-jf], [data-jm]) {
-        height: calc(100% - 2px);
-      }
+      clip-path: polygon(
+        0 -10px,
+        100% -10px,
+        100% calc(100% + 10px),
+        calc(var(--pane-join-foot-r) + 5.5px) calc(100% + 10px),
+        calc(var(--pane-join-foot-r) + 5.5px) 100%,
+        calc(var(--pane-join-foot-r) + 3.5px) calc(100% - 1px),
+        calc(var(--pane-join-foot-r) + 2.5px) calc(100% - 2px),
+        var(--pane-join-foot-r) calc(100% - 3px),
+        var(--pane-join-foot-l) calc(100% - 3px),
+        calc(var(--pane-join-foot-l) - 2.5px) calc(100% - 2px),
+        calc(var(--pane-join-foot-l) - 3.5px) calc(100% - 1px),
+        calc(var(--pane-join-foot-l) - 5.5px) 100%,
+        calc(var(--pane-join-foot-l) - 5.5px) calc(100% + 10px),
+        0 calc(100% + 10px)
+      );
     }
 
     & [data-pane-notch-unfocused] [data-pane-join] {
-      & :is([data-jr], [data-jer], [data-jt]),
+      & [data-jr],
+      & [data-jer],
+      & [data-jt],
       & [data-jm]::after {
         opacity: 0.45;
       }

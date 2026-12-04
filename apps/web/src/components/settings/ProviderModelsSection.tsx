@@ -17,8 +17,8 @@ import { MAX_CUSTOM_MODEL_LENGTH } from "../../modelSelection";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Switch } from "../ui/switch";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { CustomModelEditor } from "./CustomModelEditor";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, string>> = {
   [ProviderDriverKind.make("codex")]: "gpt-6.7-codex-ultra-preview",
@@ -150,6 +150,10 @@ export function ProviderModelsSection({
   const editAttemptRef = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   const scrollToSlugRef = useRef<string | null>(null);
+  // A row toggled on its own keeps its placement until a bulk toggle or remount regroups the list.
+  const [heldPlacements, setHeldPlacements] = useState<ReadonlyMap<string, boolean>>(
+    () => new Map(),
+  );
   const hiddenModelSet = new Set(hiddenModels);
   const favoriteModelSet = new Set(favoriteModels);
   const reportedSlugs = new Set(models.map((model) => model.slug));
@@ -158,9 +162,15 @@ export function ProviderModelsSection({
   const unreportedFavoriteModels = favoriteModels.flatMap((slug): ServerProviderModel[] =>
     reportedSlugs.has(slug) ? [] : [{ slug, name: slug, isCustom: false, capabilities: null }],
   );
-  const displayModels = groupModelsForDisplay([...models, ...unreportedFavoriteModels], {
+  const listedModels = [...models, ...unreportedFavoriteModels];
+  const placedHiddenSet = new Set(
+    listedModels
+      .filter((model) => heldPlacements.get(model.slug) ?? hiddenModelSet.has(model.slug))
+      .map((model) => model.slug),
+  );
+  const displayModels = groupModelsForDisplay(listedModels, {
     favoriteModels: favoriteModelSet,
-    hiddenModels: hiddenModelSet,
+    hiddenModels: placedHiddenSet,
     modelOrder,
   });
   const favoriteCount = displayModels.filter((model) => favoriteModelSet.has(model.slug)).length;
@@ -198,21 +208,19 @@ export function ProviderModelsSection({
     if (!canManageCustomModels || driverKind === "antigravity" || isSaving) return;
     const normalized = normalizeCustomModelSlug(input);
     if (!normalized) {
-      setError(gt("Enter a model slug."));
+      setError(gt`Enter a model slug.`);
       return;
     }
     if (models.some((model) => !model.isCustom && model.slug === normalized)) {
-      setError(gt("That model is already built in."));
+      setError(gt`That model is already built in.`);
       return;
     }
     if (normalized.length > MAX_CUSTOM_MODEL_LENGTH) {
-      setError(
-        gt("Model slugs must be {max} characters or less.", { max: MAX_CUSTOM_MODEL_LENGTH }),
-      );
+      setError(gt`Model slugs must be ${{ max: MAX_CUSTOM_MODEL_LENGTH }} characters or less.`);
       return;
     }
     if (customModels.some((entry) => entry.slug === normalized)) {
-      setError(gt("That custom model is already saved."));
+      setError(gt`That custom model is already saved.`);
       return;
     }
 
@@ -263,6 +271,9 @@ export function ProviderModelsSection({
 
   const setHidden = (slug: string, hidden: boolean) => {
     if (!canWritePreferences || hidden === hiddenModelSet.has(slug)) return;
+    setHeldPlacements((current) =>
+      current.has(slug) ? current : new Map(current).set(slug, hiddenModelSet.has(slug)),
+    );
     onHiddenModelsChange(
       hidden ? [...hiddenModels, slug] : hiddenModels.filter((model) => model !== slug),
       [slug],
@@ -277,7 +288,7 @@ export function ProviderModelsSection({
   const groupOf = (model: (typeof displayModels)[number]) =>
     favoriteModelSet.has(model.slug)
       ? "favorite"
-      : !model.isCustom && hiddenModelSet.has(model.slug)
+      : !model.isCustom && placedHiddenSet.has(model.slug)
         ? "hidden"
         : "visible";
   const handleMove = (slug: string, direction: -1 | 1) => {
@@ -339,11 +350,18 @@ export function ProviderModelsSection({
           <Input
             value={filter}
             onChange={(event) => setFilter(event.target.value)}
-            placeholder={gt("Filter models")}
+            onKeyDown={(event) => {
+              if (event.key !== "Escape" || event.nativeEvent.isComposing || event.keyCode === 229)
+                return;
+              if (!filter && !event.repeat) return;
+              event.stopPropagation();
+              setFilter("");
+            }}
+            placeholder={gt`Filter models`}
             size="sm"
             className="w-56 max-w-full"
             spellCheck={false}
-            aria-label={gt("Filter models")}
+            aria-label={gt`Filter models`}
           />
         ) : null}
         <div className="flex items-center gap-2">
@@ -352,14 +370,15 @@ export function ProviderModelsSection({
               type="button"
               size="xs"
               variant="ghost-muted"
-              onClick={() =>
+              onClick={() => {
+                setHeldPlacements(new Map());
                 onHiddenModelsChange(
                   nextHiddenModelsForBulkToggle(models, hiddenModels),
                   builtInModels.map((model) => model.slug),
-                )
-              }
+                );
+              }}
             >
-              {allBuiltInModelsHidden ? gt("Enable all") : gt("Disable all")}
+              {allBuiltInModelsHidden ? gt`Enable all` : gt`Disable all`}
             </Button>
           ) : null}
         </div>
@@ -383,7 +402,7 @@ export function ProviderModelsSection({
       >
         {visibleModels.length === 0 ? (
           <p className="px-2 py-2 text-xs text-muted-foreground">
-            {isFiltering ? gt("No models match.") : gt("No models reported for this provider yet.")}
+            {isFiltering ? gt`No models match.` : gt`No models reported for this provider yet.`}
           </p>
         ) : null}
         {visibleModels.map((model, index) => {
@@ -397,13 +416,13 @@ export function ProviderModelsSection({
           return (
             <div key={`${instanceId}:${model.slug}:group`}>
               {startsGroup && favoriteCount > 0 && group === "favorite"
-                ? groupLabel(gt("Favorites"), index === 0)
+                ? groupLabel(gt`Favorites`, index === 0)
                 : null}
               {startsGroup && favoriteCount > 0 && group === "visible"
-                ? groupLabel(gt("All", { $context: "group of all visible models" }), index === 0)
+                ? groupLabel(gt({ context: "group of all visible models" })`All`, index === 0)
                 : null}
               {startsGroup && group === "hidden"
-                ? groupLabel(gt("Hidden from picker"), index === 0)
+                ? groupLabel(gt`Hidden from picker`, index === 0)
                 : null}
               {renderRow(model)}
               {editingEntry ? (
@@ -441,8 +460,10 @@ export function ProviderModelsSection({
               if (error) setError(null);
             }}
             onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing || event.keyCode === 229) return;
               if (event.key === "Escape") {
                 event.preventDefault();
+                event.stopPropagation();
                 cancelAdd();
                 return;
               }
@@ -455,7 +476,7 @@ export function ProviderModelsSection({
           />
           <div className="flex shrink-0 gap-2">
             <Button size="sm" variant="secondary" disabled={isSaving} onClick={handleAdd}>
-              {gt("Add", { $context: "verb, adds a custom model" })}
+              {gt({ context: "verb, adds a custom model" })`Add`}
             </Button>
             <Button size="sm" variant="ghost" onClick={cancelAdd}>
               <T>Cancel</T>
@@ -507,15 +528,15 @@ const ProviderModelRow = memo(function ProviderModelRow({
   const capLabels = describeModelCapabilities(model, flagMissingReasoning, m);
   const descriptor = [
     model.name !== model.slug ? model.slug : null,
-    model.isCustom ? gt("custom", { $context: "badge, user-added model" }) : null,
+    model.isCustom ? gt({ context: "badge, user-added model" })`custom` : null,
     ...capLabels,
   ].filter((part) => part !== null);
   const nameClassName = cn("text-label", isHidden ? "text-muted-foreground" : "text-foreground");
   const pickerTooltip = model.isCustom
-    ? gt("Custom models are always shown in the picker")
+    ? gt`Custom models are always shown in the picker`
     : isHidden
-      ? gt("Hidden from picker")
-      : gt("Shown in picker");
+      ? gt`Hidden from picker`
+      : gt`Shown in picker`;
 
   return (
     <div
@@ -525,142 +546,135 @@ const ProviderModelRow = memo(function ProviderModelRow({
         isHidden && "opacity-50",
       )}
     >
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              size="icon-micro"
-              variant="ghost-muted"
-              disabled={!canWritePreferences}
-              onClick={() => onToggleFavorite(model.slug)}
-              aria-label={
-                isFavorite
-                  ? gt("Remove {name} from favorites", { name: model.name })
-                  : gt("Add {name} to favorites", { name: model.name })
-              }
-            />
-          }
-        >
-          <StarIcon
-            className={cn("size-3", isFavorite && "fill-current text-warning-foreground")}
+      <SharedTooltipTrigger
+        render={
+          <Button
+            size="icon-micro"
+            variant="ghost-muted"
+            disabled={!canWritePreferences}
+            onClick={() => onToggleFavorite(model.slug)}
+            aria-label={
+              isFavorite
+                ? gt`Remove ${{ name: model.name }} from favorites`
+                : gt`Add ${{ name: model.name }} to favorites`
+            }
           />
-        </TooltipTrigger>
-        <TooltipPopup side="top">
-          {isFavorite ? gt("Remove from favorites") : gt("Add to favorites")}
-        </TooltipPopup>
-      </Tooltip>
-      <Tooltip>
-        <TooltipTrigger
-          render={<span tabIndex={0} className="col-span-2 flex min-w-0 flex-col sm:col-span-1" />}
-        >
-          <span className={cn(nameClassName, "max-sm:wrap-anywhere sm:truncate")}>
-            {model.name}
-          </span>
-        </TooltipTrigger>
-        <TooltipPopup side="top" align="start">
-          <div>{model.name}</div>
-          {descriptor.map((detail) => (
-            <span key={detail} className="block">
-              {detail}
-            </span>
-          ))}
-        </TooltipPopup>
-      </Tooltip>
+        }
+        label={isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
+      >
+        <StarIcon className={cn("size-3", isFavorite && "fill-current text-warning-foreground")} />
+      </SharedTooltipTrigger>
+      <SharedTooltipTrigger
+        render={<span tabIndex={0} className="col-span-2 flex min-w-0 flex-col sm:col-span-1" />}
+        label={
+          <>
+            <div>{model.name}</div>
+            {descriptor.map((detail) => (
+              <span key={detail} className="block">
+                {detail}
+              </span>
+            ))}
+          </>
+        }
+        align="start"
+      >
+        <span className={cn(nameClassName, "max-sm:wrap-anywhere sm:truncate")}>{model.name}</span>
+      </SharedTooltipTrigger>
       <span className="col-start-2 flex shrink-0 items-center justify-end gap-0.5 sm:col-start-auto">
         {!isHidden && !isFiltering ? (
           <>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-micro"
-                    variant="ghost-muted"
-                    disabled={!canWritePreferences || !canMoveUp}
-                    onClick={() => onMove(model.slug, -1)}
-                    aria-label={gt("Move {name} up", { name: model.name })}
-                  />
-                }
-              >
-                <ArrowUpIcon className="size-3" />
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                <T>Move up</T>
-              </TooltipPopup>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-micro"
-                    variant="ghost-muted"
-                    disabled={!canWritePreferences || !canMoveDown}
-                    onClick={() => onMove(model.slug, 1)}
-                    aria-label={gt("Move {name} down", { name: model.name })}
-                  />
-                }
-              >
-                <ArrowDownIcon className="size-3" />
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                <T>Move down</T>
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-micro"
+                  variant="ghost-muted"
+                  disabled={!canWritePreferences || !canMoveUp}
+                  onClick={() => onMove(model.slug, -1)}
+                  aria-label={gt`Move ${{ name: model.name }} up`}
+                />
+              }
+              label={
+                <>
+                  <T>Move up</T>
+                </>
+              }
+            >
+              <ArrowUpIcon className="size-3" />
+            </SharedTooltipTrigger>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-micro"
+                  variant="ghost-muted"
+                  disabled={!canWritePreferences || !canMoveDown}
+                  onClick={() => onMove(model.slug, 1)}
+                  aria-label={gt`Move ${{ name: model.name }} down`}
+                />
+              }
+              label={
+                <>
+                  <T>Move down</T>
+                </>
+              }
+            >
+              <ArrowDownIcon className="size-3" />
+            </SharedTooltipTrigger>
           </>
         ) : null}
         {model.isCustom ? (
           <>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-micro"
-                    variant="ghost-muted"
-                    disabled={!canManageCustomModels}
-                    aria-label={gt("Edit {name}", { name: model.slug })}
-                    onClick={() => onToggleEdit(model.slug)}
-                  />
-                }
-              >
-                <PencilIcon className="size-3" />
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                <T>Edit name and options</T>
-              </TooltipPopup>
-            </Tooltip>
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Button
-                    size="icon-micro"
-                    variant="ghost-muted"
-                    disabled={!canManageCustomModels}
-                    aria-label={gt("Remove {name}", { name: model.slug })}
-                    onClick={() => onRemove(model.slug)}
-                  />
-                }
-              >
-                <XIcon className="size-3" />
-              </TooltipTrigger>
-              <TooltipPopup side="top">
-                <T>Remove custom model</T>
-              </TooltipPopup>
-            </Tooltip>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-micro"
+                  variant="ghost-muted"
+                  disabled={!canManageCustomModels}
+                  aria-label={gt`Edit ${{ name: model.slug }}`}
+                  onClick={() => onToggleEdit(model.slug)}
+                />
+              }
+              label={
+                <>
+                  <T>Edit name and options</T>
+                </>
+              }
+            >
+              <PencilIcon className="size-3" />
+            </SharedTooltipTrigger>
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-micro"
+                  variant="ghost-muted"
+                  disabled={!canManageCustomModels}
+                  aria-label={gt`Remove ${{ name: model.slug }}`}
+                  onClick={() => onRemove(model.slug)}
+                />
+              }
+              label={
+                <>
+                  <T>Remove custom model</T>
+                </>
+              }
+            >
+              <XIcon className="size-3" />
+            </SharedTooltipTrigger>
           </>
         ) : null}
       </span>
       {/* Disabled switches receive no pointer events; wrap the tooltip trigger. */}
-      <Tooltip>
-        <TooltipTrigger render={<span className="flex shrink-0 items-center" />}>
-          <Switch
-            size="sm"
-            checked={!isHidden}
-            disabled={!canWritePreferences || model.isCustom}
-            onCheckedChange={(checked) => onSetHidden(model.slug, !checked)}
-            aria-label={gt("Show {name} in the model picker", { name: model.name })}
-          />
-        </TooltipTrigger>
-        <TooltipPopup side="top">{pickerTooltip}</TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={<span className="flex shrink-0 items-center" />}
+        label={pickerTooltip}
+      >
+        <Switch
+          size="sm"
+          checked={!isHidden}
+          disabled={!canWritePreferences || model.isCustom}
+          onCheckedChange={(checked) => onSetHidden(model.slug, !checked)}
+          aria-label={gt`Show ${{ name: model.name }} in the model picker`}
+        />
+      </SharedTooltipTrigger>
     </div>
   );
 });

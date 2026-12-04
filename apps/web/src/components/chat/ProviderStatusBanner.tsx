@@ -115,9 +115,7 @@ export function getProviderStatusMessage(
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
   if (!status.installed && hasProviderSetup(status)) {
     return resolve(
-      msg("Open provider setup to install {provider} on this environment.", {
-        provider: formatProviderDriverKindLabel(status.driver),
-      }),
+      msg`Open provider setup to install ${{ provider: formatProviderDriverKindLabel(status.driver) }} on this environment.`,
     );
   }
   if (status.auth.status === "unauthenticated") {
@@ -131,8 +129,8 @@ export function getProviderStatusMessage(
   return status.status === "ready"
     ? resolve(msg("No models are available for this provider."))
     : status.status === "error"
-      ? resolve(msg("{provider} provider is unavailable.", { provider: providerName }))
-      : resolve(msg("{provider} provider has limited availability.", { provider: providerName }));
+      ? resolve(msg`${{ provider: providerName }} provider is unavailable.`)
+      : resolve(msg`${{ provider: providerName }} provider has limited availability.`);
 }
 
 /**
@@ -170,26 +168,20 @@ export function providerStatusBannerItem({
     status.auth.status !== "unauthenticated" &&
     status.models.length === 0;
   const title = isUnauthenticated
-    ? resolve(msg("{provider} signed out", { provider: providerName }))
+    ? resolve(msg`${{ provider: providerName }} signed out`)
     : incompatible
       ? incompatible.status === "broken"
         ? resolve(
-            msg("{provider} {version} is known to be broken", {
-              provider: providerName,
-              version: status.version ?? "",
-            }),
+            msg`${{ provider: providerName }} ${{ version: status.version ?? "" }} is known to be broken`,
           )
         : resolve(
-            msg("{provider} {version} is unsupported", {
-              provider: providerName,
-              version: status.version ?? "",
-            }),
+            msg`${{ provider: providerName }} ${{ version: status.version ?? "" }} is unsupported`,
           )
       : hasNoModels
-        ? resolve(msg("{provider} has no models", { provider: providerName }))
+        ? resolve(msg`${{ provider: providerName }} has no models`)
         : status.status === "error"
-          ? resolve(msg("{provider} unavailable", { provider: providerName }))
-          : resolve(msg("{provider} limited", { provider: providerName }));
+          ? resolve(msg`${{ provider: providerName }} unavailable`)
+          : resolve(msg`${{ provider: providerName }} limited`);
   const message = incompatible?.message ?? getProviderStatusMessage(status, resolve);
   const isWarning =
     isUnauthenticated ||
@@ -200,7 +192,6 @@ export function providerStatusBannerItem({
 
   return {
     id: `provider-status:${bannerKey}`,
-    textSize: "body",
     variant: isWarning ? "warning" : "error",
     icon: isUnauthenticated ? (
       <KeyRoundIcon />
@@ -216,11 +207,11 @@ export function providerStatusBannerItem({
     actions: (
       <>
         {openSetup ? (
-          <Button size="xs" variant="secondary" onClick={() => openSetup(instanceId)}>
+          <Button size="xs" variant="ghost-muted" onClick={() => openSetup(instanceId)}>
             <T>Provider setup</T>
           </Button>
         ) : isUnauthenticated && onOpenTerminal ? (
-          <Button size="xs" variant="secondary" onClick={onOpenTerminal}>
+          <Button size="xs" variant="ghost-muted" onClick={onOpenTerminal}>
             <T>Open terminal</T>
           </Button>
         ) : null}
@@ -234,12 +225,12 @@ export function providerStatusBannerItem({
     ),
     dismissLabel:
       status.status === "error"
-        ? resolve(msg("Dismiss {provider} provider error", { provider: providerName }))
+        ? resolve(msg`Dismiss ${{ provider: providerName }} provider error`)
         : status.status === "warning"
-          ? resolve(msg("Dismiss {provider} provider warning", { provider: providerName }))
+          ? resolve(msg`Dismiss ${{ provider: providerName }} provider warning`)
           : status.status === "ready"
-            ? resolve(msg("Dismiss {provider} provider ready", { provider: providerName }))
-            : resolve(msg("Dismiss {provider} provider disabled", { provider: providerName })),
+            ? resolve(msg`Dismiss ${{ provider: providerName }} provider ready`)
+            : resolve(msg`Dismiss ${{ provider: providerName }} provider disabled`),
     onDismiss,
   };
 }
@@ -270,14 +261,14 @@ function ProviderStatusRefreshButton({
   };
   return (
     <Button
-      aria-label={gt("Refresh {provider} provider status", { provider: providerName })}
+      aria-label={gt`Refresh ${{ provider: providerName }} provider status`}
       disabled={!canRefresh || isRefreshing}
       onClick={() => void refresh()}
       size="xs"
-      variant="secondary"
+      variant="ghost-muted"
     >
       <RefreshIcon />
-      {isRefreshing ? gt("Refreshing...") : gt("Refresh")}
+      {isRefreshing ? gt`Refreshing...` : gt`Refresh`}
     </Button>
   );
 }

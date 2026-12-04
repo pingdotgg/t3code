@@ -4,7 +4,11 @@ import { threadEnvironment } from "../state/threads";
 import { DEFAULT_RUNTIME_MODE } from "../types";
 /** Resolve surface context independently of ChatView so tabs remain usable after the chat closes,
  * and report when their thread is gone. */
-import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { msg, T, useGT, useMessages } from "gt-react";
 import {
   AuthOrchestrationOperateScope,
@@ -14,10 +18,12 @@ import {
   type EnvironmentId,
   type IssueTrackerKind,
   type PreviewAnnotationPayload,
+  type PreviewSessionSnapshot,
   type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
+import { AsyncResult } from "effect/reactivity";
 import { orchestrationV2WorktreePending } from "@t3tools/shared/orchestrationV2ThreadError";
 import {
   projectScriptCwd,
@@ -36,7 +42,7 @@ import { type ComposerImageAttachment, useComposerDraftStore } from "../composer
 import { useDiffPanelStore } from "../diffPanelStore";
 import { isElectron } from "../env";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
-import { useEnvironmentSettings } from "../hooks/useSettings";
+import { getClientSettings, useEnvironmentSettings } from "../hooks/useSettings";
 import { useLayoutPane } from "../layout/layoutPaneContext";
 import { copyLayoutFilePath } from "../layout/PaneTabs";
 import type { LauncherSurfaceKind } from "./SurfaceLauncher";
@@ -57,7 +63,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../previewMiniPlayerStore";
+import { browserMiniPlayerSource } from "../previewMiniPlayerStore";
 import {
   isPreviewSupportedInRuntime,
   readThreadPreviewState,
@@ -65,11 +71,13 @@ import {
   useThreadPreviewState,
 } from "../previewStateStore";
 import {
+  selectActiveRightPanelSurface,
   selectThreadRightPanelState,
   useRightPanelStore,
   type RightPanelSurface,
 } from "../rightPanelStore";
 import {
+  readThreadShell,
   useAllEnvironmentShellsBootstrapped,
   useEnvironmentSupportsServerBrowser,
   useProject,
@@ -77,6 +85,7 @@ import {
   useQuietThreadShell,
   useQuietThreadProjection,
 } from "../state/entities";
+import { deviceEnvironment } from "../state/device";
 import { previewEnvironment } from "../state/preview";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../state/server";
 import {
@@ -90,6 +99,8 @@ import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentQuery } from "../state/query";
 import { focusActivePanelTerminal, focusTerminal } from "../lib/terminalFocus";
 import { requestSideChatComposerFocus } from "../lib/workspaceFocus";
+import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
+import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
 import type { TerminalContextSelection } from "../lib/terminalContext";
 import { useAtomCommand } from "../state/use-atom-command";
 import { vcsEnvironment } from "../state/vcs";
@@ -106,6 +117,7 @@ import { MAX_TERMINALS_PER_GROUP } from "../types";
 import { agentControlledBrowserCloseConfirmation } from "./ChatView.logic";
 import { FileSurfaceState } from "./files/fileSurfaceChrome";
 import { addBrowserSurface } from "./preview/addBrowserSurface";
+import { floatPanelSurfaceOnClose } from "./preview/agentOpenedPreviews";
 import { closePreviewSession } from "./preview/closePreviewSession";
 import { getConfiguredPreviewUrls } from "./preview/previewEmptyStateLogic";
 import { PullRequestDetailGhost } from "./pullRequest/PullRequestGhosts";
@@ -128,7 +140,11 @@ import { stackedThreadToast, toastManager } from "./ui/toast";
 import { m } from "../i18n/messages";
 import { confirmTerminalClose } from "../lib/terminalCloseConfirm";
 
-const SideChatPane = lazy(() => import("./chat/SideChatPane"));
+// Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
+const SideThreadPane = lazy(() => import("./chat/SideThreadPane"));
+const LinkedThreadPane = lazy(() =>
+  import("./chat/LinkedThreadPane").then((module) => ({ default: module.LinkedThreadPane })),
+);
 const PreviewPanel = lazy(() =>
   import("./preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
@@ -241,7 +257,7 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
       modelSelection: context.serverThread?.modelSelection,
     }),
     onError: (description) =>
-      toastManager.add({ type: "error", title: gt("Could not open side chat"), description }),
+      toastManager.add({ type: "error", title: gt`Could not open side chat`, description }),
   });
   const serverConfigLoaded = context.serverConfig !== null;
   const shell = context.serverThread;
@@ -274,14 +290,14 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
   // Why the browser cannot open here: each case its own reason.
   const browserUnavailableReason =
     sessionStatus === "Initial"
-      ? gt("Connecting to the environment.")
+      ? gt`Connecting to the environment.`
       : sessionStatus === "Failure"
-        ? gt("Can't reach the environment.")
+        ? gt`Can't reach the environment.`
         : !canOperatePreview
-          ? gt("Ask the environment owner for preview access.")
+          ? gt`Ask the environment owner for preview access.`
           : isPreviewSupportedInRuntime() || serverBrowser
             ? null
-            : gt("Only available in the desktop app.");
+            : gt`Only available in the desktop app.`;
   const available: Record<LauncherSurfaceKind, boolean> = {
     browser: browserUnavailableReason === null,
     terminal: context.gitCwd !== null && canOperateTerminal,
@@ -296,7 +312,11 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
     device: true,
     "side-chat": sideChat.available,
   };
-  const open = (kind: LauncherSurfaceKind, browserProfileId?: string) => {
+  const open = (
+    kind: LauncherSurfaceKind,
+    browserProfileId?: string,
+    duplicateFrom?: PreviewSessionSnapshot,
+  ) => {
     if (!available[kind]) return;
     const store = useRightPanelStore.getState();
     switch (kind) {
@@ -327,6 +347,7 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
           threadRef,
           openPreview,
           ...(browserProfileId === undefined ? {} : { profileId: browserProfileId }),
+          ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
         }).then((result) => {
           if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
           const error = squashAtomCommandFailure(result);
@@ -334,7 +355,7 @@ export function useThreadSurfaceOpeners(threadRef: ScopedThreadRef) {
             toastManager.add(
               stackedThreadToast({
                 type: "error",
-                title: gt("Unable to open browser"),
+                title: gt`Unable to open browser`,
                 description: error.message,
               }),
             );
@@ -519,7 +540,7 @@ function useThreadTitle(threadRef: ScopedThreadRef): string | null {
   const shell = useQuietThreadShell(threadRef);
   const draft = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
   const gt = useGT();
-  return shell?.title ?? (draft ? gt("New thread") : null);
+  return shell?.title ?? (draft ? gt`New thread` : null);
 }
 
 function ThreadSurfacePane({
@@ -543,12 +564,17 @@ function ThreadSurfacePane({
   const threadTitle = useThreadTitle(threadRef);
   const { visible, paneId } = useLayoutPane();
   const handleNewThread = useNewThreadHandler();
+  const openInMainView = useOpenSurfaceInMainView(threadRef);
   const { projectRef } = context;
-  const add = (kind: LauncherSurfaceKind, browserProfileId?: string) => {
+  const add = (
+    kind: LauncherSurfaceKind,
+    browserProfileId?: string,
+    duplicateFrom?: PreviewSessionSnapshot,
+  ) => {
     if (paneId !== null && openers.available[kind]) {
       requestLayoutSurfacePlacement(threadRef, { kind: "pane", paneId });
     }
-    openers.open(kind, browserProfileId);
+    openers.open(kind, browserProfileId, duplicateFrom);
   };
   const getShortcutContext = () => ({
     terminalFocus: false,
@@ -584,9 +610,20 @@ function ThreadSurfacePane({
       threadTitle={threadTitle}
       onActivate={(active) => {
         // Choosing a side chat's tab puts the keyboard in its message box, even when it shows.
-        if (active.kind === "side-chat") requestSideChatComposerFocus(threadRef, active.id);
+        // A thread with no composer, or one not known yet, takes focus as any other tab does.
+        const kind =
+          active.kind === "thread"
+            ? sideThreadKindOf(
+                readThreadShell(scopeThreadRef(threadRef.environmentId, active.threadId)),
+              )
+            : null;
+        if (kind !== null && sideThreadComposer(kind) === "composer") {
+          requestSideChatComposerFocus(threadRef, active.id);
+        }
       }}
       onCloseSurface={close}
+      onCloseSelectedSurfaces={noop}
+      onOpenInMainView={openInMainView}
       onRenameDevice={(id, title) =>
         useRightPanelStore.getState().renameDevice(threadRef, id, title)
       }
@@ -596,6 +633,11 @@ function ThreadSurfacePane({
       onCopyFilePath={(path) => copyLayoutFilePath(threadRef, path)}
       onAddBrowser={() => add("browser")}
       onAddBrowserInProfile={(profileId) => add("browser", profileId)}
+      onDuplicateBrowser={(tab) => {
+        const snapshot =
+          tab.kind === "preview" && tab.resourceId ? previewState.sessions[tab.resourceId] : null;
+        if (snapshot) add("browser", undefined, snapshot);
+      }}
       onNewThread={
         projectRef === null
           ? undefined
@@ -643,11 +685,11 @@ function ThreadGoneState({ threadless, onClose }: { threadless: boolean; onClose
         <EmptyMedia variant="icon">
           <Unlink2Icon />
         </EmptyMedia>
-        <EmptyTitle>{threadless ? gt("Its project is gone") : gt("Its thread is gone")}</EmptyTitle>
+        <EmptyTitle>{threadless ? gt`Its project is gone` : gt`Its thread is gone`}</EmptyTitle>
         <EmptyDescription>
           {threadless
-            ? gt("The project this was opened in no longer exists.")
-            : gt("The thread this was opened from no longer exists.")}
+            ? gt`The project this was opened in no longer exists.`
+            : gt`The thread this was opened from no longer exists.`}
         </EmptyDescription>
         <div className="mt-4 flex justify-center">
           <Button size="sm" variant="secondary" onClick={onClose}>
@@ -707,6 +749,7 @@ function ThreadSurfaceContent({
   const shortcutLabels = useTerminalShortcutLabels();
   const shell = context.serverThread;
   const sideChatParentPanel: SideChatParentPanel = {
+    hostRef: threadRef,
     openToolDiff: (target) => {
       useDiffPanelStore.getState().selectToolCall(threadRef, target);
       useRightPanelStore.getState().open(threadRef, "diff");
@@ -715,14 +758,26 @@ function ThreadSurfaceContent({
   };
 
   switch (surface.kind) {
-    case "side-chat":
+    case "thread":
       return (
         <Suspense fallback={null}>
-          <SideChatPane
+          <SideThreadPane
+            key={surface.id}
             parentRef={threadRef}
-            threadId={surface.threadId}
+            surface={surface}
             parentPanel={sideChatParentPanel}
             onClose={() => void closeThreadSurface(threadRef, surface.id)}
+          />
+        </Suspense>
+      );
+    case "linked-thread":
+      return (
+        <Suspense fallback={null}>
+          <LinkedThreadPane
+            key={surface.id}
+            panelRef={threadRef}
+            surface={surface}
+            visible={visible}
           />
         </Suspense>
       );
@@ -775,7 +830,7 @@ function ThreadSurfaceContent({
             visible={visible}
             mode="embedded"
             composerDraftTarget={context.composerDraftTarget}
-            workspaceMutationId={workspaceMutationId}
+            workspaceMutationId={bridge?.workspaceRevision ?? null}
             threadRef={context.isServerThread || context.threadless ? threadRef : null}
             projectRef={context.threadless ? context.projectRef : null}
             folder={context.threadless && !context.projectRef ? context.workspaceRoot : null}
@@ -800,9 +855,14 @@ function ThreadSurfaceContent({
             }
             getShortcutContext={getShortcutContext}
             shortcutsEnabled={visible}
-            environmentId={threadRef.environmentId}
+            environmentId={
+              (surface.environmentId as EnvironmentId | undefined) ?? threadRef.environmentId
+            }
             onSelectPullRequest={(reference) =>
               useRightPanelStore.getState().openPullRequest(threadRef, {
+                ...(surface.environmentId === undefined
+                  ? {}
+                  : { environmentId: surface.environmentId }),
                 projectId: reference.projectId,
                 repository: reference.repository,
                 number: reference.number,
@@ -844,8 +904,8 @@ function ThreadSurfaceContent({
         return (
           <PullRequestsUnavailableState
             icon={IssueGlyph.issue}
-            title={gt("Issues unavailable")}
-            error={gt("Update this environment's T3 Code server to browse issues.")}
+            title={gt`Issues unavailable`}
+            error={gt`Update this environment's T3 Code server to browse issues.`}
           />
         );
       }
@@ -866,10 +926,22 @@ function ThreadSurfaceContent({
             threadRef={context.threadless ? null : threadRef}
             onSelectPullRequest={(reference) =>
               useRightPanelStore.getState().openPullRequest(threadRef, {
+                ...(surface.environmentId === undefined
+                  ? {}
+                  : { environmentId: surface.environmentId }),
                 projectId: reference.projectId,
                 repository: reference.repository,
                 number: reference.number,
                 ...(reference.host ? { host: reference.host } : {}),
+              })
+            }
+            onSelectIssue={({ host, ...reference }) =>
+              useRightPanelStore.getState().openIssue(threadRef, {
+                ...(surface.environmentId === undefined
+                  ? {}
+                  : { environmentId: surface.environmentId }),
+                ...reference,
+                ...(host ? { host } : {}),
               })
             }
             // Back to the linked items, as a pull request among several goes back to them.
@@ -879,7 +951,7 @@ function ThreadSurfaceContent({
               1
               ? {
                   onBack: () => openInPane("pull-requests"),
-                  backLabel: gt("Back to linked items"),
+                  backLabel: gt`Back to linked items`,
                 }
               : {})}
           />
@@ -907,8 +979,8 @@ function ThreadSurfaceContent({
         return (
           <FileSurfaceState
             icon={<FolderX />}
-            title={gt("No project folder")}
-            description={gt("This thread has no workspace folder, so there are no files to show.")}
+            title={gt`No project folder`}
+            description={gt`This thread has no workspace folder, so there are no files to show.`}
           />
         );
       }
@@ -1097,11 +1169,131 @@ function readTerminalTabTitles(
   );
 }
 
+/** Terminal labels that closing this surface will end, or empty when no shell ends. */
+export function terminalTitlesForThreadSurface(
+  threadRef: ScopedThreadRef,
+  surfaceId: string,
+): string[] {
+  if (!readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) return [];
+  if (surfaceId === THREAD_TERMINAL_SURFACE_ID) {
+    const { terminalIds } = selectThreadTerminalUiState(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+      threadRef,
+    );
+    return readTerminalTabTitles(threadRef, terminalIds);
+  }
+  const surface = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    threadRef,
+  ).surfaces.find((candidate) => candidate.id === surfaceId);
+  if (surface?.kind !== "terminal") return [];
+  const titles = readTerminalTabTitles(threadRef, surface.terminalIds);
+  return titles.length > 0 ? titles : [m(msg("Terminal"))];
+}
+
+/** Collect terminal tab labels for any panel or thread terminal surfaces in `surfaceIds`. */
+export function readThreadSurfaceTerminalTitles(
+  threadRef: ScopedThreadRef,
+  surfaceIds: readonly string[],
+): string[] {
+  return surfaceIds.flatMap((surfaceId) => terminalTitlesForThreadSurface(threadRef, surfaceId));
+}
+
+/** Combined agent-controlled browser confirmation across one or more threads' surface tabs. */
+export function agentControlledBrowserCloseConfirmationForThreads(
+  entries: readonly {
+    readonly threadRef: ScopedThreadRef;
+    readonly surfaceIds: readonly string[];
+  }[],
+): string | null {
+  const agentSurfaces: RightPanelSurface[] = [];
+  const agentDesktopByTabId: Record<string, { controller: "agent" }> = {};
+  for (const { threadRef, surfaceIds } of entries) {
+    if (surfaceIds.length === 0) continue;
+    const panelIds = new Set(surfaceIds.filter((id) => id !== THREAD_TERMINAL_SURFACE_ID));
+    if (panelIds.size === 0) continue;
+    const { desktopByTabId } = readThreadPreviewState(threadRef);
+    const { surfaces } = selectThreadRightPanelState(
+      useRightPanelStore.getState().byThreadKey,
+      threadRef,
+    );
+    for (const surface of surfaces) {
+      if (
+        !panelIds.has(surface.id) ||
+        surface.kind !== "preview" ||
+        surface.resourceId === null ||
+        desktopByTabId[surface.resourceId]?.controller !== "agent"
+      ) {
+        continue;
+      }
+      agentSurfaces.push(surface);
+      agentDesktopByTabId[surface.resourceId] = { controller: "agent" };
+    }
+  }
+  return agentControlledBrowserCloseConfirmation(agentSurfaces, agentDesktopByTabId);
+}
+
+/** Close a batch of surfaces belonging to one thread atomically via `rightPanelStore.closeSurfaces`. */
+export async function closeThreadSurfaces(
+  threadRef: ScopedThreadRef,
+  surfaceIds: readonly string[],
+  options: { bulk?: boolean; skipConfirm?: boolean; activeSurfaceId?: string | null } = {},
+): Promise<void> {
+  if (surfaceIds.length === 0) return;
+  if (surfaceIds.length === 1) {
+    await closeThreadSurface(threadRef, surfaceIds[0]!, options);
+    return;
+  }
+  const hasThreadTerminal = surfaceIds.includes(THREAD_TERMINAL_SURFACE_ID);
+  const panelIds = new Set(surfaceIds.filter((id) => id !== THREAD_TERMINAL_SURFACE_ID));
+  const panelState = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    threadRef,
+  );
+  const activeSurfaceId = options.activeSurfaceId ?? panelState.activeSurfaceId;
+  const surfaces = panelState.surfaces.filter((candidate) => panelIds.has(candidate.id));
+  if (surfaces.length > 0 && !options.skipConfirm) {
+    const message = agentControlledBrowserCloseConfirmation(
+      surfaces,
+      readThreadPreviewState(threadRef).desktopByTabId,
+    );
+    if (message) {
+      const confirmed = await readLocalApi()
+        ?.dialogs.confirm(message, { variant: "destructive" })
+        .catch(() => false);
+      if (!confirmed) return;
+    }
+  }
+  if (!options.bulk && !options.skipConfirm) {
+    const [first, ...rest] = readThreadSurfaceTerminalTitles(threadRef, surfaceIds);
+    if (first !== undefined && !(await confirmTerminalClose([first, ...rest]))) return;
+  }
+  if (surfaces.length > 0) {
+    // Close the tabs before releasing sessions, which can prune the tabs during reconciliation.
+    useRightPanelStore.getState().closeSurfaces(
+      threadRef,
+      surfaces.map((surface) => surface.id),
+    );
+    // The active tab's session closes last so reopening restores it first.
+    const releaseOrder = surfaces.toSorted(
+      (left, right) => Number(left.id === activeSurfaceId) - Number(right.id === activeSurfaceId),
+    );
+    surfaceServices?.cleanup(threadRef, releaseOrder);
+  }
+  if (hasThreadTerminal) {
+    await closeThreadSurface(threadRef, THREAD_TERMINAL_SURFACE_ID, {
+      ...options,
+      bulk: true,
+      skipConfirm: true,
+    });
+  }
+}
+
 /** Closing a surface ends its resources; cmd+J preserves the thread terminal's shells. */
 export async function closeThreadSurface(
   threadRef: ScopedThreadRef,
   surfaceId: string,
-  options: { bulk?: boolean } = {},
+  options: { bulk?: boolean; skipConfirm?: boolean } = {},
 ): Promise<void> {
   if (surfaceId === THREAD_TERMINAL_SURFACE_ID) {
     if (readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)) {
@@ -1111,7 +1303,13 @@ export async function closeThreadSurface(
       );
       const [first, ...rest] = readTerminalTabTitles(threadRef, terminalIds);
       if (first !== undefined) {
-        if (!options.bulk && !(await confirmTerminalClose([first, ...rest]))) return;
+        if (
+          !options.bulk &&
+          !options.skipConfirm &&
+          !(await confirmTerminalClose([first, ...rest]))
+        ) {
+          return;
+        }
         surfaceServices?.endTerminals(threadRef, terminalIds);
       }
     }
@@ -1124,10 +1322,10 @@ export async function closeThreadSurface(
   ).surfaces.find((candidate) => candidate.id === surfaceId);
   if (!surface) return;
   const finish = () => {
-    surfaceServices?.cleanup(threadRef, [surface]);
     useRightPanelStore.getState().closeSurface(threadRef, surface.id);
+    surfaceServices?.cleanup(threadRef, [surface]);
   };
-  if (surface.kind === "preview") {
+  if (surface.kind === "preview" && !options.skipConfirm) {
     const message = agentControlledBrowserCloseConfirmation(
       [surface],
       readThreadPreviewState(threadRef).desktopByTabId,
@@ -1144,6 +1342,7 @@ export async function closeThreadSurface(
   if (
     surface.kind === "terminal" &&
     !options.bulk &&
+    !options.skipConfirm &&
     readEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope)
   ) {
     const [first = m(msg("Terminal")), ...rest] = readTerminalTabTitles(
@@ -1179,18 +1378,34 @@ export function discardThreadSurfaces(threadRef: ScopedThreadRef): void {
 }
 
 /**
- * Hide a thread's surfaces (alt+cmd+B): a live browser or device on screen
- * floats in its mini player instead of disappearing.
+ * Hide a thread's surfaces (alt+cmd+B): when Auto-show floating preview is on,
+ * a live browser or device on screen floats in its mini player instead of disappearing.
  */
 export function hideThreadSurfaces(threadRef: ScopedThreadRef): void {
-  const state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef);
-  const active = state.surfaces.find((surface) => surface.id === state.activeSurfaceId);
-  if (active?.kind === "preview" && active.resourceId) {
-    usePreviewMiniPlayerStore
-      .getState()
-      .open(threadRef, browserMiniPlayerSource(active.resourceId));
-  } else if (active?.kind === "device" && active.target) {
-    usePreviewMiniPlayerStore.getState().open(threadRef, { kind: "device", ...active.target });
+  const active = selectActiveRightPanelSurface(
+    useRightPanelStore.getState().byThreadKey,
+    threadRef,
+  );
+  const source =
+    active?.kind === "preview" && active.resourceId
+      ? browserMiniPlayerSource(active.resourceId)
+      : active?.kind === "device" && active.target
+        ? ({ kind: "device", ...active.target } as const)
+        : null;
+  if (source) {
+    floatPanelSurfaceOnClose(threadRef, source, {
+      autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
+      previewState: readThreadPreviewState(threadRef),
+      deviceState:
+        source.kind === "device"
+          ? AsyncResult.getOrElse(
+              appAtomRegistry.get(
+                deviceEnvironment.state({ environmentId: threadRef.environmentId, input: {} }),
+              ),
+              () => null,
+            )
+          : null,
+    });
   }
   useRightPanelStore.getState().close(threadRef);
 }
@@ -1231,7 +1446,11 @@ export function ThreadSurfaceServices() {
     const closer: SurfaceCloser = (threadRef, surfaces) => {
       for (const surface of surfaces) {
         if (
-          surface.kind === "side-chat" &&
+          surface.kind === "thread" &&
+          // Only a side chat the shell still lists is thrown away with its tab; a subagent belongs
+          // to its parent's work, and an unlisted side chat is already deleted.
+          readThreadShell(scopeThreadRef(threadRef.environmentId, surface.threadId))?.lineage
+            .sideChat === true &&
           readEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope)
         ) {
           void deleteThread({

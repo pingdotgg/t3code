@@ -53,11 +53,11 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
   const activeProjectFileCopy = useProjectFileCopy(activeProjectRef);
   const projectCloneSendBlockReason =
     activeProjectClone?.phase === "running"
-      ? gt("Cloning repository")
+      ? gt`Cloning repository`
       : activeProjectClone !== null && activeProjectClone.phase !== "done"
-        ? gt("Repository not cloned")
+        ? gt`Repository not cloned`
         : activeProjectFileCopy?.phase === "copying"
-          ? gt("Copying files")
+          ? gt`Copying files`
           : null;
   const projectCloneBannerItem = (() => {
     if (activeProjectFileCopy?.phase === "failed" && activeProjectRef) {
@@ -80,12 +80,12 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
         id: `project-clone:${projectId}`,
         variant: "info",
         icon: <DownloadIcon />,
-        title: gt("Cloning {name}", { name }),
+        title: gt`Cloning ${{ name }}`,
         description: projectCloneProgressSummary(activeProjectClone, messages),
         actions: (
           <Button
             size="xs"
-            variant="ghost"
+            variant="ghost-muted"
             onClick={() =>
               void runProjectCloneActionStable(m(msg("Failed to cancel clone")), () =>
                 cancelProjectClone({ environmentId, input: { projectId } }),
@@ -102,22 +102,20 @@ export function useProjectCloneBanner(activeProjectRef: ScopedProjectRef | null)
       id: `project-clone:${projectId}`,
       variant: cancelled ? "warning" : "error",
       icon: <DownloadIcon />,
-      title: cancelled
-        ? gt("Cancelled cloning {name}", { name })
-        : gt("Failed to clone {name}", { name }),
-      description: cancelled ? gt("Retry to bring in the repository.") : activeProjectClone.error,
+      title: cancelled ? gt`Cancelled cloning ${{ name }}` : gt`Failed to clone ${{ name }}`,
+      description: cancelled ? gt`Retry to bring in the repository.` : activeProjectClone.error,
       actions: (
         <>
           <Button
             size="xs"
-            variant="ghost"
+            variant="ghost-muted"
             onClick={() => void removeClonedProject({ environmentId, projectId })}
           >
             <T>Remove project</T>
           </Button>
           <Button
             size="xs"
-            variant="ghost"
+            variant="ghost-muted"
             onClick={() =>
               void runProjectCloneActionStable(m(msg("Failed to retry clone")), () =>
                 retryProjectClone({ environmentId, input: { projectId } }),

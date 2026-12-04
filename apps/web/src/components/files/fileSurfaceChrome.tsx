@@ -1,5 +1,5 @@
 import { FileWarning, RotateCw } from "lucide-react";
-import type { ReactNode } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from "react";
 
 import { T, useGT } from "gt-react";
 import {
@@ -15,9 +15,9 @@ import { Spinner } from "~/components/ui/spinner";
 import { Button } from "~/components/ui/button";
 import { Toggle } from "~/components/ui/toggle";
 import { Toggle as ToggleGroupItem, ToggleGroup } from "~/components/ui/toggle-group";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
 import { DIFF_SURFACE_THEME_UNSAFE_CSS } from "~/lib/diffRendering";
-import { cn } from "~/lib/utils";
+import { cn, isMacPlatform } from "~/lib/utils";
+import { SharedTooltipTrigger } from "~/components/ui/shared-tooltip";
 
 export const FILE_SURFACE_SUBHEADER_CLASS =
   "flex h-10 min-h-10 shrink-0 items-center gap-2 border-b border-divider bg-background ps-4 pe-3 in-data-[preview-panel-mode=inline]:mb-3 in-data-[preview-panel-mode=inline]:h-7 in-data-[preview-panel-mode=inline]:min-h-7 in-data-[preview-panel-mode=inline]:border-b-divider";
@@ -78,43 +78,46 @@ export function FileSurfaceAction(props: {
   readonly label: string;
   readonly pressed?: boolean;
   readonly disabled?: boolean;
+  /** Keeps a disabled button focusable, so pressing it does not drop keyboard focus. */
+  readonly focusableWhenDisabled?: boolean;
   readonly onPress: () => void;
   readonly children: ReactNode;
 }) {
   const pressed = props.pressed;
+  const disabled = props.disabled ?? false;
+  const focusable = disabled && props.focusableWhenDisabled === true;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          pressed === undefined ? (
-            <Button
-              type="button"
-              className="shrink-0"
-              disabled={props.disabled ?? false}
-              onClick={props.onPress}
-              aria-label={props.label}
-              variant="ghost"
-              size="icon-sm"
-            >
-              {props.children}
-            </Button>
-          ) : (
-            <Toggle
-              className="shrink-0"
-              pressed={pressed}
-              disabled={props.disabled ?? false}
-              onPressedChange={props.onPress}
-              aria-label={props.label}
-              variant="ghost"
-              size="sm"
-            >
-              {props.children}
-            </Toggle>
-          )
-        }
-      />
-      <TooltipPopup>{props.label}</TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        pressed === undefined ? (
+          <Button
+            type="button"
+            className="shrink-0"
+            disabled={disabled && !focusable}
+            aria-disabled={focusable || undefined}
+            onClick={focusable ? undefined : props.onPress}
+            aria-label={props.label}
+            variant="ghost"
+            size="icon-sm"
+          >
+            {props.children}
+          </Button>
+        ) : (
+          <Toggle
+            className="shrink-0"
+            pressed={pressed}
+            disabled={props.disabled ?? false}
+            onPressedChange={props.onPress}
+            aria-label={props.label}
+            variant="ghost"
+            size="sm"
+          >
+            {props.children}
+          </Toggle>
+        )
+      }
+      label={props.label}
+    />
   );
 }
 
@@ -133,7 +136,7 @@ export function FileRenderedViewToggle(props: {
   const { mode } = props;
   return (
     <ToggleGroup
-      aria-label={gt("File view")}
+      aria-label={gt`File view`}
       className="shrink-0"
       value={[props.rendered ? "rendered" : "source"]}
       onValueChange={(value) => {
@@ -144,32 +147,32 @@ export function FileRenderedViewToggle(props: {
       <ToggleGroupItem
         aria-label={
           mode === "mermaid"
-            ? gt("Show rendered diagram")
+            ? gt`Show rendered diagram`
             : mode === "markdown"
-              ? gt("Show rendered markdown")
+              ? gt`Show rendered markdown`
               : mode === "table"
-                ? gt("Show table")
-                : gt("Show rendered page")
+                ? gt`Show table`
+                : gt`Show rendered page`
         }
         value="rendered"
       >
         {mode === "table"
-          ? gt("Table", { $context: "view mode, rendered table" })
-          : gt("Preview", { $context: "view mode, rendered file" })}
+          ? gt({ context: "view mode, rendered table" })`Table`
+          : gt({ context: "view mode, rendered file" })`Preview`}
       </ToggleGroupItem>
       <ToggleGroupItem
         aria-label={
           mode === "mermaid"
-            ? gt("Show Mermaid source")
+            ? gt`Show Mermaid source`
             : mode === "markdown"
-              ? gt("Show markdown source")
+              ? gt`Show markdown source`
               : mode === "table"
-                ? gt("Show source")
-                : gt("Show HTML source")
+                ? gt`Show source`
+                : gt`Show HTML source`
         }
         value="source"
       >
-        {gt("Source", { $context: "view mode, file source" })}
+        {gt({ context: "view mode, file source" })`Source`}
       </ToggleGroupItem>
     </ToggleGroup>
   );
@@ -191,7 +194,7 @@ export function FileSurfaceLoading(props: { readonly className?: string }) {
   return (
     <div
       role="status"
-      aria-label={gt("Loading file")}
+      aria-label={gt`Loading file`}
       className={cn(
         "flex min-h-0 flex-1 items-center justify-center text-muted-foreground",
         props.className,
@@ -238,7 +241,7 @@ export function FileSurfaceFailure(props: {
     <FileSurfaceState
       role="alert"
       icon={<FileWarning />}
-      title={props.title ?? gt("Can't open this file")}
+      title={props.title ?? gt`Can't open this file`}
       description={props.message}
       action={
         props.onRetry ? (
@@ -250,4 +253,33 @@ export function FileSurfaceFailure(props: {
       }
     />
   );
+}
+
+export function isScopedSelectAllEvent(event: ReactKeyboardEvent<HTMLElement>) {
+  if (event.defaultPrevented || event.nativeEvent.isComposing) return false;
+  const mac = isMacPlatform(navigator.platform);
+  // React bubbles keys from portaled children (the image dialog) through this surface.
+  return (
+    event.key.toLowerCase() === "a" &&
+    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+    !event.shiftKey &&
+    !event.altKey &&
+    event.target instanceof Node &&
+    event.currentTarget.contains(event.target)
+  );
+}
+
+/** Cmd/Ctrl+A inside a preview selects only that preview, not the whole app. */
+export function selectRenderedContentOnSelectAll(event: ReactKeyboardEvent<HTMLElement>) {
+  // composedPath()[0] sees inputs inside shadow roots, such as a code cell's Find bar.
+  const origin = event.nativeEvent.composedPath()[0];
+  if (
+    !isScopedSelectAllEvent(event) ||
+    origin instanceof HTMLInputElement ||
+    origin instanceof HTMLTextAreaElement
+  ) {
+    return;
+  }
+  event.preventDefault();
+  window.getSelection()?.selectAllChildren(event.currentTarget);
 }

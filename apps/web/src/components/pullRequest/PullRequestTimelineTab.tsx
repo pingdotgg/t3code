@@ -18,17 +18,17 @@ import {
   UserPlusIcon,
   XIcon,
 } from "lucide-react";
-import { Branch, T, useGT, useMessages, Var } from "gt-react";
+import { Select, T, useGT, useMessages, Var, select, plural, part } from "gt-react";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
-import { readLocalApi } from "~/localApi";
 import { useRelativeTimeState } from "~/hooks/useRelativeTimeState";
 
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import {
   buildPullRequestRail,
   isPullRequestVerdictStale,
@@ -48,6 +48,11 @@ import {
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { changeRequestTermKind } from "./changeRequestTerm";
+
+type OpenOnHost = (
+  url: string,
+  event: { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly button?: number },
+) => void;
 
 function TimelineRelativeTime({ timestamp }: { timestamp: string }) {
   const relative = useRelativeTimeState(timestamp);
@@ -95,14 +100,12 @@ function RailRow({
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
           {children}
         </div>
-        <Tooltip>
-          <TooltipTrigger
-            render={<time dateTime={at} className="shrink-0 text-meta text-muted-foreground" />}
-          >
-            <TimelineRelativeTime timestamp={at} />
-          </TooltipTrigger>
-          <TooltipPopup>{new Date(at).toLocaleString()}</TooltipPopup>
-        </Tooltip>
+        <SharedTooltipTrigger
+          render={<time dateTime={at} className="shrink-0 text-meta text-muted-foreground" />}
+          label={new Date(at).toLocaleString()}
+        >
+          <TimelineRelativeTime timestamp={at} />
+        </SharedTooltipTrigger>
       </div>
       {body}
     </li>
@@ -140,10 +143,10 @@ function CommitChecksPill({ checks }: { checks: NonNullable<PullRequestCommit["c
       <span className="sr-only">
         {" "}
         {checks.state === "passing"
-          ? gt("checks passed")
+          ? gt`checks passed`
           : checks.state === "failing"
-            ? gt("checks, some failing")
-            : gt("checks, some still running")}
+            ? gt`checks, some failing`
+            : gt`checks, some still running`}
       </span>
     </Badge>
   );
@@ -178,11 +181,11 @@ function ReviewRailBody({
         aria-label={
           subject === "description"
             ? expanded
-              ? gt("Hide description")
-              : gt("Show description")
+              ? gt`Hide description`
+              : gt`Show description`
             : expanded
-              ? gt("Hide review text")
-              : gt("Show review text")
+              ? gt`Hide review text`
+              : gt`Show review text`
         }
         className="w-full min-w-0 gap-1 text-left"
       >
@@ -218,6 +221,7 @@ function RailEntry({
   newestCommitAt,
   onOpenCommit,
   onOpenCode,
+  onOpenHost,
   onAddToChat,
   defaultOpen,
   open,
@@ -230,6 +234,7 @@ function RailEntry({
   newestCommitAt: string | null;
   onOpenCommit: (oid: string) => void;
   onOpenCode?: ((path: string) => void) | undefined;
+  onOpenHost: OpenOnHost;
   /** Absent where there is no composer beside the panel to add a remark to. */
   onAddToChat?: ((subject: PullRequestChatSubject) => void) | undefined;
   defaultOpen: boolean;
@@ -268,9 +273,9 @@ function RailEntry({
             </Var>{" "}
             <Verb>
               opened this{" "}
-              <Branch branch={term} mr="merge request" cr="change request">
+              <Select value={term} mr="merge request" cr="change request">
                 pull request
-              </Branch>
+              </Select>
             </Verb>
           </T>
         </RailRow>
@@ -283,10 +288,14 @@ function RailEntry({
           markerClassName="text-merged-foreground"
         >
           <span className="font-medium text-foreground">
-            {gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} merged",
+            {gt`${select(
               { term },
-            )}
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} merged`}
           </span>
         </RailRow>
       );
@@ -298,10 +307,14 @@ function RailEntry({
           markerClassName="text-error-foreground"
         >
           <span className="font-medium text-foreground">
-            {gt(
-              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} closed",
+            {gt`${select(
               { term },
-            )}
+              {
+                mr: "Merge request",
+                cr: "Change request",
+                other: "Pull request",
+              },
+            )} closed`}
           </span>
         </RailRow>
       );
@@ -315,7 +328,7 @@ function RailEntry({
           </RailMarker>
           <button
             type="button"
-            aria-label={gt("View commit {sha}", { sha: commit.oid })}
+            aria-label={gt`View commit ${{ sha: commit.oid }}`}
             onClick={() => onOpenCommit(commit.oid)}
             className="group flex min-h-6 w-full min-w-0 cursor-pointer items-center gap-2 rounded-row text-left text-body outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
@@ -326,7 +339,7 @@ function RailEntry({
                 defaultOpen ? "whitespace-normal break-words" : "truncate",
               )}
             >
-              {commit.messageHeadline || gt("Untitled commit")}
+              {commit.messageHeadline || gt`Untitled commit`}
             </span>
             <code className="shrink-0 font-mono text-meta text-muted-foreground">
               {commit.oid.slice(0, 7)}
@@ -384,45 +397,42 @@ function RailEntry({
             <PullRequestReviewOutcomeIcon outcome={entry.outcome} className="size-3.5" />
           </RailMarker>
           <div className="flex min-h-6 min-w-0 items-center gap-2 text-body">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
+            <h2 className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-1">
               <Actor actor={entry.comment.author} />
-              <Tooltip disabled={!stale}>
-                <TooltipTrigger render={<span className="text-muted-foreground" />}>
-                  {verb}
-                  {stale ? (
-                    <span className="sr-only">{gt(", before the latest commits")}</span>
-                  ) : null}
-                </TooltipTrigger>
-                <TooltipPopup>
-                  {pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)}
-                </TooltipPopup>
-              </Tooltip>
-            </div>
+              <SharedTooltipTrigger
+                disabled={!stale}
+                render={<span className="text-muted-foreground" />}
+                label={pullRequestReviewOutcomeStaleLabel(entry.outcome, resolve)}
+              >
+                {verb}
+                {stale ? <span className="sr-only">{gt`, before the latest commits`}</span> : null}
+              </SharedTooltipTrigger>
+            </h2>
             {body && onAddToChat ? (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      size="icon-xs"
-                      variant="ghost-muted"
-                      aria-label={gt("Add to chat")}
-                      onClick={() => onAddToChat({ kind: "comment", comment: entry.comment })}
-                    />
-                  }
-                >
-                  <MessageSquarePlusIcon className="size-3" />
-                </TooltipTrigger>
-                <TooltipPopup>
-                  <T>Add to chat</T>
-                </TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost-muted"
+                    aria-label={gt`Add to chat`}
+                    onClick={() => onAddToChat({ kind: "comment", comment: entry.comment })}
+                  />
+                }
+                label={
+                  <>
+                    <T>Add to chat</T>
+                  </>
+                }
+              >
+                <MessageSquarePlusIcon className="size-3" />
+              </SharedTooltipTrigger>
             ) : null}
             {reviewUrl ? (
               <Button
                 size="icon-xs"
                 variant="ghost-muted"
-                aria-label={gt("Open review on host")}
-                onClick={() => void readLocalApi()?.shell.openExternal(reviewUrl)}
+                aria-label={gt`Open review on host`}
+                onClick={(event) => onOpenHost(reviewUrl, event)}
               >
                 <ExternalLinkIcon className="size-3" />
               </Button>
@@ -458,9 +468,13 @@ function RailEntry({
                   </span>
                 </span>
                 <span className="shrink-0">
-                  {gt("{count, plural, one {{count} thread} other {{count} threads}}", {
-                    count: entry.threads.length,
-                  })}
+                  {gt`${plural(
+                    { count: entry.threads.length },
+                    {
+                      one: part`${{ count: entry.threads.length }} thread`,
+                      other: part`${{ count: entry.threads.length }} threads`,
+                    },
+                  )}`}
                 </span>
                 <span className="flex-1" />
                 {unresolved > 0 ? (
@@ -533,7 +547,7 @@ function NewSinceDivider({ lastSeen }: { lastSeen: number }) {
       : "";
   return (
     <li
-      aria-label={gt("New since you looked {time}", { time: relativeLabel })}
+      aria-label={gt`New since you looked ${{ time: relativeLabel }}`}
       className="relative z-10 flex items-center gap-2 pb-3.5"
     >
       <span aria-hidden className="h-px flex-1 bg-info/40" />
@@ -588,6 +602,10 @@ export function PullRequestTimelineTab({
       : order === "newest"
         ? ordered.findIndex((entry) => !isNew(entry))
         : ordered.findIndex(isNew);
+  const openLink = useOpenLink(threadRef);
+  const openOnHost: OpenOnHost = (url, event) => {
+    void openLink(url, { event }).catch(console.error);
+  };
 
   return (
     <LegendList<PullRequestRailEntry>
@@ -631,6 +649,7 @@ export function PullRequestTimelineTab({
               newestCommitAt={newestCommitAt}
               onOpenCommit={onOpenCommit}
               onOpenCode={onOpenCode}
+              onOpenHost={openOnHost}
               onAddToChat={onAddToChat}
               defaultOpen={defaultOpen}
               open={rows[`${entry.kind}:${entry.id}`]}
@@ -648,7 +667,9 @@ export function PullRequestTimelineTab({
         </>
       )}
       estimatedItemSize={140}
-      className="h-full px-4"
+      tabIndex={-1}
+      data-workspace-focus-default
+      className="h-full px-4 outline-none"
       contentContainerClassName="relative min-w-0"
       ListHeaderComponent={<div className="h-0.75" />}
       ListFooterComponent={<div className="h-3" />}

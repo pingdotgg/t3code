@@ -1,14 +1,15 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
 import { type PullRequestUpdateMethod } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { TriangleAlertIcon } from "lucide-react";
-import { type ReactNode } from "react";
+
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { PullRequestGlyph } from "./pullRequestIcons";
 
 interface BaseFreshness {
@@ -37,14 +38,14 @@ function PullRequestFreshnessTrigger({
   });
 }
 
-function PullRequestBaseFreshnessWarning({
+/** The amber mark beside the head branch when it has fallen behind its base. */
+export function PullRequestBaseFreshnessWarning({
   baseBranch,
   freshness,
   pending,
   onUpdate,
   iconClassName,
   className,
-  children,
 }: {
   readonly baseBranch: string;
   readonly freshness: BaseFreshness;
@@ -52,20 +53,19 @@ function PullRequestBaseFreshnessWarning({
   readonly onUpdate: (method: PullRequestUpdateMethod) => void;
   readonly iconClassName?: string | undefined;
   readonly className?: string;
-  readonly children?: ReactNode;
 }) {
   const gt = useGT();
+  const countFormat = new Intl.NumberFormat(useFormattingLocale());
   const summary =
     freshness.behindBy === null
-      ? gt("This branch is out-of-date with {baseBranch}.", { baseBranch })
-      : gt(
-          "{count, plural, one {This branch is out-of-date with {baseBranch} by {formatted} commit.} other {This branch is out-of-date with {baseBranch} by {formatted} commits.}}",
+      ? gt`This branch is out-of-date with ${{ baseBranch }}.`
+      : gt`${plural(
+          { count: freshness.behindBy },
           {
-            count: freshness.behindBy,
-            formatted: freshness.behindBy.toLocaleString(),
-            baseBranch,
+            one: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: countFormat.format(freshness.behindBy) }} commit.`,
+            other: part`This branch is out-of-date with ${{ baseBranch }} by ${{ formatted: countFormat.format(freshness.behindBy) }} commits.`,
           },
-        );
+        )}`;
   return (
     <Popover>
       <PopoverTrigger
@@ -74,7 +74,6 @@ function PullRequestBaseFreshnessWarning({
         closeDelay={120}
         render={<PullRequestFreshnessTrigger aria-label={summary} className={className} />}
       >
-        {children}
         <TriangleAlertIcon aria-hidden className={cn("size-3.5 shrink-0", iconClassName)} />
       </PopoverTrigger>
       <PopoverPopup align="start" side="bottom" className="max-w-80" padding="compact">
@@ -93,7 +92,7 @@ function PullRequestBaseFreshnessWarning({
                 onClick={() => onUpdate(method)}
               >
                 <PullRequestGlyph.merged aria-hidden className="size-3" />
-                {method === "rebase" ? gt("Update with rebase") : gt("Update branch")}
+                {method === "rebase" ? gt`Update with rebase` : gt`Update branch`}
               </Button>
             ))}
           </span>
@@ -103,73 +102,35 @@ function PullRequestBaseFreshnessWarning({
   );
 }
 
-/** The base branch, warning when the pull request has fallen behind it. */
+/** The base branch, in the warning tone when the pull request has fallen behind it. */
 export function PullRequestBaseBranch({
   baseBranch,
-  freshness,
   stacked,
-  pending,
-  onUpdate,
-  iconClassName,
-  compact = false,
+  behind,
 }: {
   readonly baseBranch: string;
-  readonly freshness: BaseFreshness | null;
   readonly stacked: boolean;
-  readonly pending: boolean;
-  readonly onUpdate: (method: PullRequestUpdateMethod) => void;
-  readonly iconClassName?: string;
-  readonly compact?: boolean;
+  readonly behind: boolean;
 }) {
   const gt = useGT();
-  const label = (
-    <>
-      {stacked ? (
-        <PullRequestGlyph.stack
-          aria-label={gt("Stacked pull request")}
-          className="size-3 shrink-0"
+  return (
+    <SharedTooltipTrigger
+      render={
+        <span
+          className={cn(
+            "inline-flex min-w-0 shrink-0 items-center gap-1",
+            behind && "text-warning-foreground",
+          )}
         />
+      }
+      label={stacked ? gt`Stacked on ${{ baseBranch }}` : baseBranch}
+    >
+      {stacked ? (
+        <PullRequestGlyph.stack aria-label={gt`Stacked pull request`} className="size-3 shrink-0" />
       ) : null}
       <code className="flex min-w-0">
         <MiddleTruncate value={baseBranch} showTitle={false} />
       </code>
-    </>
-  );
-  if (freshness) {
-    return (
-      <PullRequestBaseFreshnessWarning
-        baseBranch={baseBranch}
-        freshness={freshness}
-        pending={pending}
-        onUpdate={onUpdate}
-        iconClassName={iconClassName}
-        className="max-w-[40%]"
-      >
-        <span
-          className={cn("flex min-w-0 items-center gap-1", compact && "@max-sm/pr-header:hidden")}
-        >
-          {label}
-        </span>
-      </PullRequestBaseFreshnessWarning>
-    );
-  }
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            className={cn(
-              "inline-flex min-w-0 max-w-[40%] shrink-0 items-center gap-1",
-              compact && "@max-sm/pr-header:hidden",
-            )}
-          >
-            {label}
-          </span>
-        }
-      />
-      <TooltipPopup side="top">
-        {stacked ? gt("Stacked on {baseBranch}", { baseBranch }) : baseBranch}
-      </TooltipPopup>
-    </Tooltip>
+    </SharedTooltipTrigger>
   );
 }

@@ -2,6 +2,7 @@ import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@t3tools
 import {
   applyShellEnvironment,
   buildEnvironmentCaptureCommand,
+  listExistingPosixCliDirs,
   listLoginShellCandidates,
   mergePathValues,
   readUserLoginShell,
@@ -123,13 +124,23 @@ const LOGIN_SHELL_ENV_NAMES = [
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
   "T3CODE_TELEMETRY_ENABLED",
-  "T3CODE_GITHUB_APP_CLIENT_ID",
+  "DO_NOT_TRACK",
+  "T3CODE_FEATURE_FLAGS",
   "T3CODE_RELEASE_BASE_URL",
   "__MISE_DIFF",
   "JAVA_HOME",
   "PNPM_HOME",
+  "AZURE_CONFIG_DIR",
+  "GH_CONFIG_DIR",
+  "GLAB_CONFIG_DIR",
 ] as const;
-const WINDOWS_PROFILE_ENV_NAMES = ["PATH", "FNM_DIR", "FNM_MULTISHELL_PATH"] as const;
+const WINDOWS_PROFILE_ENV_NAMES = [
+  "PATH",
+  "FNM_DIR",
+  "FNM_MULTISHELL_PATH",
+  "T3CODE_TELEMETRY_ENABLED",
+  "DO_NOT_TRACK",
+] as const;
 const LOCALE_ENV_NAMES = ["LANG", "LC_ALL", "LC_CTYPE"] as const;
 const ANDROID_SDK_ENV_NAMES = ["ANDROID_HOME", "ANDROID_SDK_ROOT"] as const;
 const FALLBACK_LC_CTYPE = "en_US.UTF-8";
@@ -234,6 +245,8 @@ const logShellEnvironmentCommandError = (
 const captureWindowsEnvironmentCommand = (names: ReadonlyArray<string>) =>
   [
     "$ErrorActionPreference = 'Stop'",
+    // Redirected PowerShell output uses the console code page, which mangles non-ASCII paths.
+    "try { [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false) } catch {}",
     ...names.flatMap((name) => {
       return [
         `Write-Output '${startMarker(name)}'`,
@@ -252,13 +265,12 @@ const extractEnvironment = (output: string, names: ReadonlyArray<string>): Envir
     if (start === -1) continue;
 
     const valueStart = start + startMarker(name).length;
-    const end = output.indexOf(endMarker(name), valueStart);
-    if (end === -1) continue;
+    const endLine = new RegExp(`\\r?\\n${endMarker(name)}(?=\\r?\\n|$)`, "g");
+    endLine.lastIndex = valueStart;
+    const endMatch = endLine.exec(output);
+    if (endMatch === null) continue;
 
-    const value = output
-      .slice(valueStart, end)
-      .replace(/^\r?\n/, "")
-      .replace(/\r?\n$/, "");
+    const value = output.slice(valueStart, endMatch.index).replace(/^\r?\n/, "");
     if (value.length > 0) {
       environment[name] = value;
     }
@@ -390,8 +402,12 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
     options: WindowsProbeOptions,
     env: NodeJS.ProcessEnv,
     budget: ProbeBudget,
-  ): Effect.fn.Return<EnvironmentPatch, never, ChildProcessSpawner.ChildProcessSpawner> {
-    if (names.length === 0) return {};
+  ): Effect.fn.Return<
+    { readonly environment: EnvironmentPatch; readonly fromFallback: boolean },
+    never,
+    ChildProcessSpawner.ChildProcessSpawner
+  > {
+    if (names.length === 0) return { environment: {}, fromFallback: false };
 
     const args = [
       "-NoLogo",
@@ -401,30 +417,52 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
       captureWindowsEnvironmentCommand(names),
     ];
 
+    // A missing pwsh fails fast. One that timed out is installed but slow, so a later shell's
+    // answer is only a fallback until pwsh itself answers.
+    let fromFallback = false;
+    let waitedForSlowShell = false;
     for (const command of WINDOWS_SHELL_CANDIDATES) {
-      const output = yield* runCommandOutput({
-        probe: options.loadProfile ? "powershell-profile" : "powershell-no-profile",
-        command,
-        args,
-        env,
-        timeout: budget.timeout,
-        terminateGrace: budget.terminateGrace,
-      }).pipe(orEmptyOnTimeout);
+      const read = (timeout: Duration.Duration) =>
+        runCommandOutput({
+          probe: options.loadProfile ? "powershell-profile" : "powershell-no-profile",
+          command,
+          args,
+          env,
+          timeout,
+          terminateGrace: budget.terminateGrace,
+        });
+      const output = yield* read(budget.timeout).pipe(
+        Effect.catchTags({
+          DesktopShellEnvironmentCommandTimeoutError: (error) => {
+            const slowTimeout = waitedForSlowShell ? undefined : budget.slowTimeout;
+            waitedForSlowShell = true;
+            return slowTimeout
+              ? logShellEnvironmentCommandError(error).pipe(Effect.andThen(read(slowTimeout)))
+              : Effect.fail(error);
+          },
+        }),
+        Effect.catchTags({
+          DesktopShellEnvironmentCommandTimeoutError: (error) => {
+            fromFallback = true;
+            return logShellEnvironmentCommandError(error).pipe(Effect.as(""));
+          },
+        }),
+      );
       const environment = extractEnvironment(output, names);
       if (Object.keys(environment).length > 0) {
-        return environment;
+        return { environment, fromFallback };
       }
     }
 
-    return {};
+    return { environment: {}, fromFallback };
   },
 );
 
 const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWindowsEnvironment")(
   function* (
     config: ShellEnvironmentConfig,
-  ): Effect.fn.Return<boolean, never, ChildProcessSpawner.ChildProcessSpawner> {
-    const [noProfile, profile] = yield* Effect.all(
+  ): Effect.fn.Return<ShellDiscovery, never, ChildProcessSpawner.ChildProcessSpawner> {
+    const [{ environment: noProfile }, { environment: profile, fromFallback }] = yield* Effect.all(
       [
         readWindowsEnvironment(["PATH"], { loadProfile: false }, config.env, config.budget),
         readWindowsEnvironment(
@@ -452,7 +490,13 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
     if (!config.env.FNM_MULTISHELL_PATH && profile.FNM_MULTISHELL_PATH) {
       config.env.FNM_MULTISHELL_PATH = profile.FNM_MULTISHELL_PATH;
     }
-    return Boolean(noProfile.PATH && profile.PATH);
+    for (const name of ["T3CODE_TELEMETRY_ENABLED", "DO_NOT_TRACK"] as const) {
+      if (!config.env[name] && profile[name]) {
+        config.env[name] = profile[name];
+      }
+    }
+    const prepared = Boolean(noProfile.PATH && profile.PATH);
+    return { prepared, fromUserShell: prepared && !fromFallback };
   },
 );
 
@@ -510,9 +554,13 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       config.platform === "darwin" && !shellEnvironment.PATH
         ? yield* readLaunchctlPath(config.env)
         : Option.none<string>();
+    const probedPath = nonEmptyPath(shellEnvironment.PATH).pipe(Option.orElse(() => launchctlPath));
     const mergedPath = mergePaths(config.platform, [
-      nonEmptyPath(shellEnvironment.PATH).pipe(Option.orElse(() => launchctlPath)),
+      probedPath,
       readEnvPath(config.env),
+      Option.isNone(probedPath)
+        ? nonEmptyPath(listExistingPosixCliDirs(config.env, config.platform).join(":"))
+        : Option.none(),
     ]);
 
     if (Option.isSome(mergedPath)) {
@@ -551,8 +599,13 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       "NODE_EXTRA_CA_CERTS",
       "JAVA_HOME",
       "PNPM_HOME",
+      // Source-control CLIs read their login and defaults from these.
+      "AZURE_CONFIG_DIR",
+      "GH_CONFIG_DIR",
+      "GLAB_CONFIG_DIR",
       "T3CODE_TELEMETRY_ENABLED",
-      "T3CODE_GITHUB_APP_CLIENT_ID",
+      "DO_NOT_TRACK",
+      "T3CODE_FEATURE_FLAGS",
       "T3CODE_RELEASE_BASE_URL",
     ] as const) {
       if (!config.env[name] && shellEnvironment[name]) {
@@ -627,9 +680,7 @@ const installShellEnvironment = (
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
 > => {
   if (config.platform === "win32") {
-    return installWindowsEnvironment(config).pipe(
-      Effect.map((prepared) => ({ prepared, fromUserShell: prepared })),
-    );
+    return installWindowsEnvironment(config);
   }
   if (config.platform === "darwin" || config.platform === "linux") {
     return installPosixEnvironment(config);
@@ -659,6 +710,9 @@ const CACHED_ENV_NAMES = [
   "SSL_CERT_DIR",
   "NODE_EXTRA_CA_CERTS",
   "T3CODE_TELEMETRY_ENABLED",
+  "DO_NOT_TRACK",
+  // The server reads its flags once at start, before discovery can finish.
+  "T3CODE_FEATURE_FLAGS",
 ] as const;
 
 /** @public */
@@ -746,7 +800,7 @@ export const make = Effect.gen(function* () {
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
   // A fallback shell's PATH can miss folders the user's own shell adds, so keep asking that shell.
-  const awaitsUserShell = listUserShells(inherited).length > 0;
+  const awaitsUserShell = environment.platform === "win32" || listUserShells(inherited).length > 0;
   const settled = ({ prepared, fromUserShell }: ShellDiscovery) =>
     fromUserShell || (prepared && !awaitsUserShell);
   const refresh = probe(STARTUP_PROBE).pipe(

@@ -1,6 +1,34 @@
+import { useGT } from "gt-react";
+import { LockIcon } from "lucide-react";
 import type { ComponentProps } from "react";
 
 import { cn } from "~/lib/utils";
+
+import { Badge } from "../ui/badge";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+
+export function PullRequestPrivateMark({ className }: { className?: string }) {
+  const gt = useGT();
+  const label = gt`Private`;
+  return (
+    <SharedTooltipTrigger
+      render={<LockIcon role="img" aria-label={label} className={cn("shrink-0", className)} />}
+      label={label}
+    />
+  );
+}
+
+export function PullRequestPrivateBadge() {
+  const gt = useGT();
+  return (
+    <Badge size="lg" variant="outline">
+      <span className="flex items-center gap-1 text-muted-foreground">
+        <LockIcon className="size-3.5" />
+        {gt`Private`}
+      </span>
+    </Badge>
+  );
+}
 
 export function PullRequestDetailTitleRow({ className, ...props }: ComponentProps<"div">) {
   return (

@@ -1,14 +1,20 @@
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { parsePullRequestQuery } from "@t3tools/client-runtime/pull-request-query";
 import {
-  type EnvironmentId,
-  type ProjectId,
+  boundPullRequestFilters,
+  combinePullRequestFilters,
+  parsePullRequestQuery,
+} from "@t3tools/client-runtime/pull-request-query";
+import {
+  EnvironmentId,
+  ProjectId,
   type PullRequestInvolvement,
   type PullRequestListFilters,
   type PullRequestListResult,
   type PullRequestListState,
 } from "@t3tools/contracts";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
@@ -32,7 +38,11 @@ import {
   type PullRequestListOverride,
 } from "./pullRequestList.logic";
 import type { PullRequestExpectedHost } from "./PullRequestListFilters";
-import type { PullRequestListPreferences, PullRequestListSort } from "./pullRequestListPreferences";
+import {
+  boundPullRequestFilterText,
+  type PullRequestListPreferences,
+  type PullRequestListSort,
+} from "./pullRequestListPreferences";
 import {
   pullRequestProjectQueries,
   type PullRequestHostAvailability,
@@ -46,12 +56,12 @@ import { pullRequestListEntryId } from "./pullRequestListGroups.logic";
 import { SORT_OPTIONS } from "./pullRequestListOptions";
 
 export interface PullRequestsSearch extends PullRequestListPreferences {
-  readonly selectedUrl?: string;
-  readonly environmentId?: EnvironmentId;
-  readonly projectId?: ProjectId;
+  readonly selectedUrl?: string | undefined;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly projectId?: ProjectId | undefined;
   readonly host?: string | undefined;
-  readonly repository?: string;
-  readonly number?: number;
+  readonly repository?: string | undefined;
+  readonly number?: number | undefined;
   readonly selectedProjectId?: ProjectId | undefined;
   readonly selectedHost?: string | undefined;
   readonly selectedEnvironmentId?: EnvironmentId | undefined;
@@ -240,9 +250,11 @@ export function usePullRequestQueryFilters(search: PullRequestsSearch, typedQuer
     ...(search.labels ? { labels: search.labels.map((label) => [label]) } : {}),
   };
   const menuFiltered = Object.keys(menuFilters).length > 0;
-  const filters = { ...menuFilters, ...sentParsed.filters };
+  const filters = boundPullRequestFilters(
+    combinePullRequestFilters(menuFilters, sentParsed.filters),
+  );
   const hasFilters = Object.keys(filters).length > 0;
-  const localFilters = { ...menuFilters, ...typedParsed.filters };
+  const localFilters = combinePullRequestFilters(menuFilters, typedParsed.filters);
   const hasLocalFilters = Object.keys(localFilters).length > 0;
   return {
     sentQuery,
@@ -368,7 +380,7 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   const seen = new Set<string>();
   for (const rawValue of values) {
     if (typeof rawValue !== "string") continue;
-    const value = rawValue.trim().slice(0, 200);
+    const value = boundPullRequestFilterText(rawValue.trim());
     const key = value.toLowerCase();
     if (value.length === 0 || seen.has(key)) continue;
     labels.push(value);
@@ -378,57 +390,61 @@ function pullRequestSearchLabels(raw: unknown): PullRequestsSearch["labels"] {
   return labels.length === 0 ? undefined : labels;
 }
 
+const decodeEnvironmentId = Schema.decodeUnknownOption(EnvironmentId);
+const decodeProjectId = Schema.decodeUnknownOption(ProjectId);
+
+function searchString(value: unknown, maxLength: number) {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed.slice(0, maxLength) : undefined;
+}
+
+// Include every optional key as explicit undefined when invalid so raw parent search values do
+// not survive the router's search merge.
 export function validatePullRequestsSearch(raw: Record<string, unknown>): PullRequestsSearch {
+  const projectEnvironmentId = Option.getOrUndefined(decodeEnvironmentId(raw.projectEnvironmentId));
   return {
-    ...(typeof raw.selectedUrl === "string" ? { selectedUrl: raw.selectedUrl.slice(0, 4096) } : {}),
+    selectedUrl: searchString(raw.selectedUrl, 4096),
     involvement:
       raw.involvement === "reviewing" || raw.involvement === "authored" ? raw.involvement : "all",
     state:
       raw.state === "closed" || raw.state === "merged" || raw.state === "all" ? raw.state : "open",
-    ...(SORT_OPTIONS.some((option) => option.value === raw.sort)
-      ? { sort: raw.sort as PullRequestListSort }
-      : {}),
-    ...(typeof raw.repository === "string" && raw.repository
-      ? { repository: raw.repository.slice(0, 200) }
-      : {}),
-    ...(typeof raw.number === "number" && Number.isInteger(raw.number) && raw.number > 0
-      ? { number: raw.number }
-      : {}),
-    ...(typeof raw.projectId === "string" && raw.projectId
-      ? { projectId: raw.projectId as ProjectId }
-      : {}),
-    ...(typeof raw.environmentId === "string" && raw.environmentId
-      ? { environmentId: raw.environmentId as EnvironmentId }
-      : {}),
-    ...(typeof raw.projectEnvironmentId === "string" && raw.projectEnvironmentId
-      ? { projectEnvironmentId: raw.projectEnvironmentId as EnvironmentId }
-      : {}),
-    ...(typeof raw.host === "string" && raw.host ? { host: raw.host.slice(0, 200) } : {}),
-    ...(typeof raw.selectedProjectId === "string" && raw.selectedProjectId
-      ? { selectedProjectId: raw.selectedProjectId as ProjectId }
-      : {}),
-    ...(typeof raw.selectedHost === "string" && raw.selectedHost
-      ? { selectedHost: raw.selectedHost.slice(0, 200) }
-      : {}),
-    ...(typeof raw.selectedEnvironmentId === "string" && raw.selectedEnvironmentId
-      ? { selectedEnvironmentId: raw.selectedEnvironmentId as EnvironmentId }
-      : {}),
-    // Keep every query as text and always own the free-text keys so an unvalidated parent value cannot leak.
+    sort: SORT_OPTIONS.some((option) => option.value === raw.sort)
+      ? (raw.sort as PullRequestListSort)
+      : undefined,
+    repository: searchString(raw.repository, 200),
+    number:
+      typeof raw.number === "number" && Number.isInteger(raw.number) && raw.number > 0
+        ? raw.number
+        : undefined,
+    projectId: Option.getOrUndefined(decodeProjectId(raw.projectId)),
+    environmentId: Option.getOrUndefined(decodeEnvironmentId(raw.environmentId)),
+    ...(projectEnvironmentId ? { projectEnvironmentId } : {}),
+    host:
+      typeof raw.host === "string"
+        ? boundPullRequestFilterText(raw.host.trim()) || undefined
+        : undefined,
+    selectedProjectId: Option.getOrUndefined(decodeProjectId(raw.selectedProjectId)),
+    selectedHost: searchString(raw.selectedHost, 200),
+    selectedEnvironmentId: Option.getOrUndefined(decodeEnvironmentId(raw.selectedEnvironmentId)),
+    // Keep every query as text so a numeric or structured value still searches.
     q:
       raw.q !== undefined && raw.q !== null && raw.q !== ""
-        ? (typeof raw.q === "string" ? raw.q : JSON.stringify(raw.q)).slice(0, 200)
+        ? boundPullRequestFilterText(typeof raw.q === "string" ? raw.q : JSON.stringify(raw.q)) ||
+          undefined
         : undefined,
-    ...(raw.draft === "only" || raw.draft === "hide" ? { draft: raw.draft } : {}),
-    ...(raw.review === "approved" ||
-    raw.review === "changes-requested" ||
-    raw.review === "review-required" ||
-    raw.review === "none"
-      ? { review: raw.review }
-      : {}),
-    ...(raw.checks === "passing" || raw.checks === "failing" ? { checks: raw.checks } : {}),
+    draft: raw.draft === "only" || raw.draft === "hide" ? raw.draft : undefined,
+    review:
+      raw.review === "approved" ||
+      raw.review === "changes-requested" ||
+      raw.review === "review-required" ||
+      raw.review === "none"
+        ? raw.review
+        : undefined,
+    checks: raw.checks === "passing" || raw.checks === "failing" ? raw.checks : undefined,
     author:
-      typeof raw.author === "string" && raw.author.trim()
-        ? raw.author.trim().slice(0, 200)
+      typeof raw.author === "string"
+        ? boundPullRequestFilterText(raw.author.trim()) || undefined
         : undefined,
     labels: pullRequestSearchLabels(raw.labels),
   };

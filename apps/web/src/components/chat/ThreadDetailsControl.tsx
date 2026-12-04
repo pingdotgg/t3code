@@ -1,6 +1,7 @@
 import { mergeProps } from "@base-ui/react/merge-props";
 import { useRender } from "@base-ui/react/use-render";
-import type { ComponentProps } from "react";
+import { T, Var } from "gt-react";
+import type { ComponentProps, Ref } from "react";
 
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
@@ -11,7 +12,7 @@ import {
   THREAD_DETAILS_PANEL_META_ACTION_CLASS,
   THREAD_DETAILS_PANEL_CHEVRON_CLASS,
 } from "./threadDetailsPanelStyles";
-import { ChevronRightIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronRightIcon, ChevronUpIcon } from "lucide-react";
 
 const parts = {
   row: THREAD_DETAILS_PANEL_ROW_CLASS,
@@ -95,4 +96,42 @@ export function ThreadDetailsControl({
     );
   }
   return control;
+}
+
+export function ThreadDetailsMoreButton({
+  ref,
+  expanded,
+  remaining,
+  onToggle,
+  squeeze = false,
+}: {
+  ref?: Ref<HTMLButtonElement>;
+  expanded: boolean;
+  remaining: number;
+  onToggle: () => void;
+  /** Ends a list the squeezed card shortened; the card leaves it out of the full height. */
+  squeeze?: boolean;
+}) {
+  const Icon = expanded ? ChevronUpIcon : ChevronDownIcon;
+  return (
+    <ThreadDetailsControl
+      ref={ref}
+      data-thread-details-squeeze-more={squeeze || undefined}
+      variant="ghost"
+      size="sm"
+      aria-expanded={expanded}
+      onClick={onToggle}
+      tone="muted"
+      className="w-full active:scale-100"
+    >
+      <Icon aria-hidden className="size-4 shrink-0" />
+      {expanded ? (
+        <T>Show less</T>
+      ) : (
+        <T>
+          Show <Var>{remaining}</Var> more
+        </T>
+      )}
+    </ThreadDetailsControl>
+  );
 }

@@ -23,6 +23,7 @@ export function observeComposerPromptLayout(
 ): () => void {
   let frame = 0;
   let editor: HTMLElement | null = null;
+  const observedChildren = new Set<Element>();
   // The shown placeholder wraps like the text it stands for, so it decides the layout while shown.
   let placeholder: HTMLElement | null = null;
   let lineHeight: number | null = null;
@@ -40,6 +41,31 @@ export function observeComposerPromptLayout(
     // Request a fresh entry even when an edit leaves the height unchanged.
     observer.unobserve(editor);
     observer.observe(editor);
+  };
+  // Observing the editor's direct block children lets ResizeObserver report line wraps and
+  // overflow transitions natively without forcing unobserve/observe on every single-line keystroke.
+  const syncObservedChildren = (): { changed: boolean; added: boolean } => {
+    const next = editor ? new Set<Element>(editor.children) : null;
+    let changed = false;
+    let added = false;
+    for (const child of observedChildren) {
+      if (!next?.has(child)) {
+        observer.unobserve(child);
+        observedChildren.delete(child);
+        changed = true;
+      }
+    }
+    if (next) {
+      for (const child of next) {
+        if (!observedChildren.has(child)) {
+          observer.observe(child);
+          observedChildren.add(child);
+          changed = true;
+          added = true;
+        }
+      }
+    }
+    return { changed, added };
   };
   const apply = () => {
     frame = 0;
@@ -97,13 +123,22 @@ export function observeComposerPromptLayout(
         body.toggleAttribute("data-composer-suffix-hidden", suffixHidden);
       }
     }
-    schedule();
+    // Every edit re-observes the editor; a frame that would apply nothing is not requested.
+    if (
+      actionsWidth !== appliedActionsWidth ||
+      actionsHeight !== appliedActionsHeight ||
+      overflowing !== appliedOverflowing ||
+      multiline !== appliedMultiline
+    ) {
+      schedule();
+    }
   });
   const bindEditor = () => {
     const next = body.querySelector<HTMLElement>('[data-testid="composer-editor"]');
     if (next === editor) return false;
     if (editor) observer.unobserve(editor);
     editor = next;
+    syncObservedChildren();
     if (!editor) return true;
     // Read typography once per mount or rich/plain editor replacement, at its first resize
     // delivery; reading it here, mid-mutation, forces a style recalc.
@@ -132,13 +167,37 @@ export function observeComposerPromptLayout(
   bindPlaceholder();
   if (actions) observer.observe(actions);
   const mutations = new MutationObserver((records) => {
-    bindPlaceholder();
-    if (placeholder && records.some((record) => placeholder?.contains(record.target))) {
+    let outsideEditor = !editor?.isConnected;
+    let directEditorChildList = false;
+    let insideEditor = false;
+    let insidePlaceholder = false;
+    for (const record of records) {
+      const target = record.target;
+      if (placeholder?.contains(target)) insidePlaceholder = true;
+      if (editor?.contains(target)) {
+        insideEditor = true;
+        if (record.type === "childList" && target === editor) {
+          directEditorChildList = true;
+        }
+      } else {
+        outsideEditor = true;
+      }
+    }
+    if (outsideEditor) {
+      bindPlaceholder();
+    }
+    if (placeholder && insidePlaceholder) {
       observer.unobserve(placeholder);
       observer.observe(placeholder);
     }
-    if (bindEditor()) return;
-    if (records.some((record) => editor?.contains(record.target))) remeasure();
+    if (outsideEditor && bindEditor()) return;
+    if (directEditorChildList) {
+      const { changed, added } = syncObservedChildren();
+      if (changed && !added) remeasure();
+      return;
+    }
+    // Plain text directly inside the editor has no block child to resize-observe.
+    if (insideEditor && observedChildren.size === 0) remeasure();
   });
   mutations.observe(body, { childList: true, characterData: true, subtree: true });
   return () => {

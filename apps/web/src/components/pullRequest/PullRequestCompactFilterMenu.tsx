@@ -4,11 +4,11 @@ import type { ReactNode } from "react";
 
 import { Button } from "../ui/button";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "../ui/menu";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import {
   PullRequestFilterOptionIcon,
   type PullRequestFilterOption,
 } from "./PullRequestListFilters";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function PullRequestCompactFilterMenu<Value extends string>({
   label,
@@ -34,9 +34,9 @@ export function PullRequestCompactFilterMenu<Value extends string>({
     <Menu>
       <MenuTrigger
         aria-label={
-          triggerLabel || iconOnly ? gt("{label}: {value}", { label, value: current.label }) : label
+          triggerLabel || iconOnly ? gt`${{ label }}: ${{ value: current.label }}` : label
         }
-        title={iconOnly ? gt("{label}: {value}", { label, value: current.label }) : undefined}
+        title={iconOnly ? gt`${{ label }}: ${{ value: current.label }}` : undefined}
         render={<Button variant="secondary" size={iconOnly ? "icon" : "default"} />}
         className="min-w-0"
       >
@@ -69,10 +69,12 @@ export function PullRequestCompactFilterMenu<Value extends string>({
             return option.unavailable === undefined ? (
               item
             ) : (
-              <Tooltip key={option.value}>
-                <TooltipTrigger render={item} />
-                <TooltipPopup side="right">{option.unavailable}</TooltipPopup>
-              </Tooltip>
+              <SharedTooltipTrigger
+                key={option.value}
+                render={item}
+                label={option.unavailable}
+                side="right"
+              />
             );
           })}
         </MenuRadioGroup>

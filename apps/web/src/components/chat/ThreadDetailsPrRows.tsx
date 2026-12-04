@@ -1,6 +1,8 @@
-import { ThreadDetailsControl } from "./ThreadDetailsControl";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { ThreadDetailsMoreButton } from "./ThreadDetailsControl";
 import type {
   EnvironmentId,
+  ProjectId,
   ScopedThreadRef,
   ThreadPullRequestLink,
   VcsStatusResult,
@@ -12,8 +14,7 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "@t3tools/client-runtime/thread-pull-requests";
-import { T, useMessages, Var } from "gt-react";
-import { ChevronDownIcon, ChevronUpIcon } from "lucide-react";
+import { useMessages } from "gt-react";
 import {
   useState,
   type ComponentProps,
@@ -35,7 +36,7 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { beginLayoutContentDrag } from "../../layout/layoutDrag";
 import { readThreadPullRequestSurface, useOpenPrLink } from "../../lib/openPullRequestLink";
 import {
-  linkedPullRequestSnapshotStatus,
+  useLinkedPullRequestStatus,
   prStatusIndicator,
   useThreadDisplayedPullRequest,
 } from "../ThreadStatusIndicators";
@@ -44,6 +45,7 @@ import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 
 function ThreadDetailsPrLinkRow({
   environmentId,
+  projectId,
   link,
   onOpen,
   onPress,
@@ -52,6 +54,7 @@ function ThreadDetailsPrLinkRow({
   composerTarget,
 }: {
   environmentId: EnvironmentId;
+  projectId: ProjectId | null;
   link: ThreadPullRequestLink;
   onOpen: (event: ReactMouseEvent<HTMLElement>) => void;
   onPress: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -69,7 +72,7 @@ function ThreadDetailsPrLinkRow({
           projects.filter((candidate) => candidate.environmentId === environmentId),
           parsed,
         ) ?? null);
-  const linked = linkedPullRequestSnapshotStatus(link);
+  const linked = useLinkedPullRequestStatus(environmentId, projectId, link);
   const pr = linked?.pr ?? null;
   return (
     <ThreadDetailsPrRow
@@ -79,7 +82,7 @@ function ThreadDetailsPrLinkRow({
       reference={link}
       status={prStatusIndicator(pr, linked?.sourceControlProvider, m)}
       project={project}
-      label={`#${link.number}${link.snapshot === null ? "" : `: ${link.snapshot.title}`}`}
+      label={`#${link.number}${pr?.title ? `: ${pr.title}` : ""}`}
       onOpen={onOpen}
       onPress={onPress}
       onStopWatching={onStopWatching}
@@ -100,17 +103,21 @@ function beginPullRequestLinkDrag(
 
 function ThreadDetailsPrRows({
   threadRef,
+  projectId,
   links,
   currentLink,
   onOpenLink,
   ...row
 }: ComponentProps<typeof ThreadDetailsPrRow> & {
   threadRef: ScopedThreadRef;
+  projectId: ProjectId | null;
   links: ReadonlyArray<ThreadPullRequestLink>;
   currentLink: ThreadPullRequestLink | null;
   onOpenLink: (event: ReactMouseEvent<HTMLElement>, url: string) => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
+  const [expandedThread, setExpandedThread] = useState<string | null>(null);
+  const threadKey = scopedThreadKey(threadRef);
+  const expanded = expandedThread === threadKey;
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
   const stopWatching = (link: ThreadPullRequestLink | null) =>
     link?.watch === undefined
@@ -132,20 +139,28 @@ function ThreadDetailsPrRows({
   const restCount = visibleLinks.length - 1;
   const currentKey = threadPullRequestKeyOf(currentLink);
   const rest = expanded
-    ? pullRequestListLines(resolveThreadPullRequestChains(visibleLinks))
+    ? pullRequestListLines(resolveThreadPullRequestChains(links))
         .map((line) => line.link)
         .filter((link) => threadPullRequestKeyOf(link) !== currentKey)
     : [];
 
+  // Open, the row stays where it was pressed, above the rows it revealed, so it folds them
+  // without a scroll past the list.
   return (
     <>
       {currentRow}
+      <ThreadDetailsMoreButton
+        expanded={expanded}
+        remaining={restCount}
+        onToggle={() => setExpandedThread(expanded ? null : threadKey)}
+      />
       {expanded ? (
         <div data-thread-details-pr-list className="flex flex-col">
           {rest.map((link) => (
             <ThreadDetailsPrLinkRow
               key={threadPullRequestKeyOf(link)}
               environmentId={row.environmentId}
+              projectId={projectId}
               link={link}
               onOpen={(event) => onOpenLink(event, link.url)}
               onPress={(event) => beginPullRequestLinkDrag(event, threadRef, link.url)}
@@ -156,28 +171,6 @@ function ThreadDetailsPrRows({
           ))}
         </div>
       ) : null}
-      <ThreadDetailsControl
-        variant="ghost"
-        size="sm"
-        aria-expanded={expanded}
-        onClick={() => setExpanded(!expanded)}
-        part="row"
-        tone="muted"
-        className="w-full"
-      >
-        {expanded ? (
-          <ChevronUpIcon aria-hidden className="size-4 shrink-0" />
-        ) : (
-          <ChevronDownIcon aria-hidden className="size-4 shrink-0" />
-        )}
-        {expanded ? (
-          <T>Show less</T>
-        ) : (
-          <T>
-            Show <Var>{restCount}</Var> more
-          </T>
-        )}
-      </ThreadDetailsControl>
     </>
   );
 }
@@ -224,6 +217,7 @@ export function ThreadDetailsThreadPrRows({
   return (
     <ThreadDetailsPrRows
       threadRef={threadRef}
+      projectId={thread?.projectId ?? null}
       links={thread?.pullRequests ?? []}
       currentLink={currentLink}
       onOpenLink={openPrLink}

@@ -1,7 +1,15 @@
 import { useGT } from "gt-react";
 import { Button } from "~/components/ui/button";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import { memo, useDeferredValue, useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  Activity,
+  memo,
+  useDeferredValue,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { kickBrowserSurfaceTracking } from "../browser/browserSurfaceTracking";
 import { ThreadRouteView } from "../components/ThreadRouteView";
@@ -12,8 +20,16 @@ import { SidebarInset } from "../components/ui/sidebar";
 import { StatusDot } from "../components/ui/status-dot";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useScrollingWorkspacesEnabled } from "../hooks/useSettings";
-import { cn, isMacPlatform } from "../lib/utils";
-import { scrollTabStripFromRow, sidewaysWheelScrollsStrip, wheelDeltaPx } from "../motion/gesture";
+import { cn } from "../lib/utils";
+import {
+  layoutChordHeld,
+  listenLayoutWheel,
+  scrollLeftByWheel,
+  scrollTabStripFromRow,
+  sidewaysWheelStripScroll,
+  WHEEL_STREAM_IDLE_MS,
+  wheelDeltaPx,
+} from "../motion/gesture";
 import { noteStripScroll, PaneMotionSnapshot, usePaneMotion } from "../motion/paneMotion";
 import {
   ChatPanelAnimationSuppressionProvider,
@@ -36,6 +52,7 @@ import {
   type WorkspaceStack,
 } from "../motion/workspaceSwitch";
 import { LayoutResizeHandles } from "./ColumnResizeHandle";
+import { markPaneCutsLit } from "./PaneTabs";
 import { LayoutStripHint } from "./LayoutHint";
 import { LayoutOnboarding } from "./LayoutOnboarding";
 import { LayoutKeyboard } from "./LayoutShortcutsOverlay";
@@ -64,6 +81,7 @@ import {
 import { useThreeFingerSwipe } from "./useThreeFingerSwipe";
 import { ThreadSurfaceServices, ThreadSurfaceTab } from "../components/ThreadSurfaceTab";
 import { findThreadChat, useLayoutSurfaceSync } from "./surfaceSync";
+import { markLayoutSwitching } from "./openRules";
 import {
   isLayoutPageContent,
   sameLayoutSpan,
@@ -72,6 +90,7 @@ import {
   selectFocusedWorkspace,
   selectLayoutPaneSlots,
   selectLayoutStripSize,
+  selectWindowEndPanes,
   selectWindowStartPaneId,
   type LayoutColumn,
   type LayoutSpan,
@@ -111,6 +130,8 @@ const OVERVIEW_RENDER_MIN_PX = 120;
  * holds a ChatView's DOM and memory, and every focus move re-renders them.
  */
 const RENDERED_RECENT_CHATS = 8;
+/** Surface tabs (file, diff, terminal) kept rendered, hidden, off the shown workspace. */
+const KEPT_HIDDEN_SURFACES = 4;
 /** An off-screen chat past the cap unmounts once it has stayed past it this long. */
 const UNRENDER_DELAY_MS = 1500;
 
@@ -132,6 +153,8 @@ const USER_SCROLL_END_MS = 250;
  * recently; a fling keeps scrolling a while after the touch ends.
  */
 const USER_SCROLL_SETTLE_WINDOW_MS = 2000;
+/** A strip scroll this soon after a sideways wheel is the wheel's: about one busy frame. */
+const USER_WHEEL_SCROLL_MS = 100;
 /** The first off-screen pane an agent opened on each side of the window. */
 interface UnseenPeeks {
   left: string | null;
@@ -148,7 +171,7 @@ function UnseenPeekDot({ side, tabId }: { side: "left" | "right"; tabId: string 
     <Button
       variant="ghost"
       size="icon-fixed-xs"
-      aria-label={side === "left" ? gt("New pane to the left") : gt("New pane to the right")}
+      aria-label={side === "left" ? gt`New pane to the left` : gt`New pane to the right`}
       data-layout-unseen-peek={side}
       className={cn(
         "absolute top-1/2 z-30 -translate-y-1/2",
@@ -163,6 +186,7 @@ function UnseenPeekDot({ side, tabId }: { side: "left" | "right"; tabId: string 
 
 /** Pen R49C1s: neighboring panes share an 8px gutter, independent of the window inset. */
 const HALF_PANE_GAP = "4px";
+const HALF_PANE_GAP_PX = 4;
 
 const FULL_RECT = { left: 0, top: 0, width: 1, height: 1 };
 const FULL_SLOT: LayoutPaneSlot = {
@@ -191,6 +215,93 @@ type ClosingTab = { placed: { slot: LayoutPaneSlot; style: React.CSSProperties }
   | { kind: "bare" }
 );
 const NO_GHOSTS: ReadonlyMap<string, ClosingTab> = new Map();
+const DRAG_SLOTS: ReadonlyMap<string, { slot: LayoutPaneSlot }> = new Map();
+
+/** A shown surface tab, by the pane and thread it shows in. */
+interface SurfaceMountRequest {
+  readonly tabId: string;
+  readonly paneId: string;
+  readonly threadKey: string;
+}
+
+/** The element a shown surface tab renders in: kept across a switch among its pane's tabs. */
+interface SurfaceMount {
+  readonly key: string;
+  readonly paneId: string;
+  readonly threadKey: string;
+}
+const NO_SURFACE_MOUNTS: ReadonlyMap<string, SurfaceMount> = new Map();
+
+/**
+ * Which element each shown surface tab renders in, by tab id. A tab keeps its
+ * own, also into another pane; a tab newly shown in a pane takes the element
+ * its pane's last tab of the same thread showed in, so its header and strip
+ * stay and only the content changes, as a right panel's header does.
+ */
+export function selectSurfaceMounts(
+  previous: ReadonlyMap<string, SurfaceMount>,
+  shown: readonly SurfaceMountRequest[],
+): ReadonlyMap<string, SurfaceMount> {
+  const next = new Map<string, SurfaceMount>();
+  const claimed = new Set<string>();
+  const take = (tabId: string, paneId: string, threadKey: string, key: string) => {
+    next.set(tabId, { key, paneId, threadKey });
+    claimed.add(key);
+  };
+  const waiting: SurfaceMountRequest[] = [];
+  for (const entry of shown) {
+    const own = previous.get(entry.tabId);
+    if (own && !claimed.has(own.key)) take(entry.tabId, entry.paneId, entry.threadKey, own.key);
+    else waiting.push(entry);
+  }
+  const fresh: SurfaceMountRequest[] = [];
+  for (const entry of waiting) {
+    const pane = [...previous.values()].find(
+      (mount) =>
+        mount.paneId === entry.paneId &&
+        mount.threadKey === entry.threadKey &&
+        !claimed.has(mount.key),
+    );
+    if (pane) take(entry.tabId, entry.paneId, entry.threadKey, pane.key);
+    else fresh.push(entry);
+  }
+  // A new element never reuses a key that was just in use: React would keep that element.
+  const used = new Set([...claimed, ...[...previous.values()].map((mount) => mount.key)]);
+  for (const { tabId, paneId, threadKey } of fresh) {
+    let key = tabId;
+    for (let n = 2; used.has(key); n += 1) key = `${tabId}#${n}`;
+    used.add(key);
+    take(tabId, paneId, threadKey, key);
+  }
+  const unchanged =
+    next.size === previous.size &&
+    [...next].every(([tabId, mount]) => {
+      const was = previous.get(tabId);
+      return (
+        was?.key === mount.key && was.paneId === mount.paneId && was.threadKey === mount.threadKey
+      );
+    });
+  return unchanged ? previous : next;
+}
+
+/**
+ * Whether a pane sits under the window's caption buttons: unset reads the
+ * slot, a number is how far the pane runs on past the window's right edge.
+ */
+type WindowEnd = number | false | undefined;
+
+function atTrailingEdge(slot: LayoutPaneSlot, atWindowEnd: WindowEnd): boolean {
+  return atWindowEnd === undefined ? !slot.hasRight && !slot.hasAbove : atWindowEnd !== false;
+}
+
+/** A pane cut off by the window moves its caption-button room on screen (index.css). */
+function windowEndStyle(
+  style: React.CSSProperties | undefined,
+  atWindowEnd: WindowEnd,
+): React.CSSProperties | undefined {
+  if (typeof atWindowEnd !== "number" || atWindowEnd === 0) return style;
+  return { ...style, "--pane-window-end-clip": `${atWindowEnd}px` } as React.CSSProperties;
+}
 
 /**
  * Pane edges land on whole pixels, so borders and text stay crisp at any split.
@@ -214,6 +325,17 @@ function slotStyle(slot: LayoutPaneSlot, stripPx?: number): React.CSSProperties 
     width: `calc(${right} - ${left})`,
     height: `calc(${bottom} - ${top})`,
   };
+}
+
+/**
+ * `slotStyle` while a resize drag grows the stage each frame: across in whole
+ * pixels of the strip, so only the panes that resize or move get new styles.
+ */
+function dragSlotStyle(slot: LayoutPaneSlot, stripPx: number): React.CSSProperties {
+  const edge = (has: boolean) => (has ? HALF_PANE_GAP_PX : 0);
+  const left = Math.round(slot.rect.left * stripPx + edge(slot.hasLeft));
+  const right = Math.round((slot.rect.left + slot.rect.width) * stripPx - edge(slot.hasRight));
+  return { ...slotStyle(slot), left: `${left}px`, width: `${right - left}px` };
 }
 
 /** One workspace in the stack a switch moves (see motion/workspaceSwitch.ts). */
@@ -257,7 +379,7 @@ function selectShownSlots(
 ): {
   slots: LayoutPaneSlot[];
   stripWidth: number;
-  stripSize: { share: number; minPx: number };
+  stripSize: ReturnType<typeof selectLayoutStripSize>;
   unitWidth: number;
   paneCount: number;
 } {
@@ -288,7 +410,7 @@ function selectShownSlots(
       },
     ],
     stripWidth: 1,
-    stripSize: { share: 1, minPx: 0 },
+    stripSize: { share: 1, minPx: 0, maxShare: 1 },
     unitWidth: viewport.width,
   };
 }
@@ -461,6 +583,7 @@ function useSurfacePlacement(
   narrow: boolean,
   maximizedTabId: string | null,
   windowWidth: number,
+  dragging: boolean,
 ) {
   const overviewPhase = useOverviewPhase();
   const workspaceStack = useWorkspaceStack();
@@ -552,7 +675,9 @@ function useSurfacePlacement(
       return byId;
     }
     for (const slot of slots) {
-      if (slot.activeTabId !== null) byId.set(slot.activeTabId, { slot, style: slotStyle(slot) });
+      if (slot.activeTabId === null) continue;
+      const style = dragging ? dragSlotStyle(slot, stripWidth * viewportWidth) : slotStyle(slot);
+      byId.set(slot.activeTabId, { slot, style });
     }
     return byId;
   })();
@@ -580,11 +705,14 @@ function useSurfacePlacement(
  * ChatView, terminals, drafts and scroll state. */
 export function LayoutSurfaceHost({
   layout,
+  routeSwitches = 0,
   active = true,
   background = false,
   pagePlane,
 }: {
   layout: LayoutState;
+  /** Routes that switched thread (useLayoutRouteSync), shown a pass before the store notes them. */
+  routeSwitches?: number;
   active?: boolean;
   background?: boolean;
   pagePlane?: React.ReactNode;
@@ -617,6 +745,8 @@ export function LayoutSurfaceHost({
   }, [narrow, viewportWidth]);
   const focusedPaneId = selectFocusedPane(shown)?.id ?? null;
   const maximizedTabId = useLayoutStore((state) => state.maximizedTabId);
+  // Every thread switch so far: one lands its panes in place, with none of a pane change's motion.
+  const navigation = useLayoutStore((state) => state.navigation) + routeSwitches;
   const { whenNoRoom } = useLayoutBehavior();
   const {
     slots,
@@ -642,6 +772,7 @@ export function LayoutSurfaceHost({
     narrow,
     maximizedTabId,
     window.innerWidth,
+    preview !== null,
   );
   // One pane is focused. A focused surface tab's chat is only related: it
   // answers its thread's pane toggles (cmd+J, alt+cmd+B) and holds the
@@ -657,6 +788,9 @@ export function LayoutSurfaceHost({
   // switches preserve terminals, drafts and scroll.
   const [shownOrder, setShownOrder] = useState<readonly string[]>([]);
   const [windowStartPaneId, setWindowStartPaneId] = useState<string | null>(null);
+  const [windowEndPanes, setWindowEndPanes] = useState<ReturnType<
+    typeof selectWindowEndPanes
+  > | null>(null);
   const overviewStartPaneIds = staged ? selectOverviewStartPaneIds(stage, viewportWidth) : null;
   if (overviewStartPaneIds) {
     const landingStartPaneId =
@@ -669,6 +803,14 @@ export function LayoutSurfaceHost({
       : windowStartPaneId === null
         ? undefined
         : paneId === windowStartPaneId;
+  const windowEndClips =
+    overviewStartPaneIds || windowEndPanes === null
+      ? null
+      : new Map(windowEndPanes.map(({ paneId, clipPx }) => [paneId, clipPx]));
+  const atWindowEnd = (paneId: string | undefined): WindowEnd =>
+    windowEndClips === null
+      ? undefined
+      : ((paneId === undefined ? undefined : windowEndClips.get(paneId)) ?? false);
   // A focused surface's chat mounts too, wherever it sits, so it answers the
   // surface's thread keys (cmd+J, alt+cmd+B) after a reload as before one.
   const visibleChatTabIds = [
@@ -849,12 +991,71 @@ export function LayoutSurfaceHost({
     });
   }, [backgroundRef, scrollingWorkspaces, stageGapRef, stagedRef, stripShownRef]);
 
+  const navigationFeedbackRef = useRef<HTMLSpanElement | null>(null);
+  // A double-click on the bare chrome beside the panes, or in a gutter between them, moves focus
+  // one column toward that side of the focused pane; the reveal below brings it on screen.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- listens on the document: the window's inset margin is chrome outside this host
+  useEffect(() => {
+    if (!active || !scrollingWorkspaces) return;
+    let feedback: Animation | null = null;
+    const navigationAt = (event: MouseEvent) => {
+      const root = rootRef.current;
+      const scroller = scrollerRef.current;
+      const target = event.target;
+      if (!root || !scroller || !(target instanceof Element)) return null;
+      if (!stripShownRef.current) return null;
+      const gutter =
+        target.contains(root) ||
+        target === scroller ||
+        target === stageRef.current ||
+        (root.contains(target) && target.closest("[data-layout-gutter]") !== null);
+      if (!gutter) return null;
+      const view = scroller.getBoundingClientRect();
+      if (event.clientY < view.top || event.clientY > view.bottom) return null;
+      const focused = scroller.querySelector('[data-layout-pane-focused="true"]');
+      const rect = focused?.getBoundingClientRect() ?? view;
+      const direction = event.clientX >= rect.left + rect.width / 2 ? "right" : "left";
+      const current = selectFocusedWorkspace(useLayoutStore.getState().layout);
+      const index = current.columns.findIndex((column) =>
+        column.panes.some((pane) => pane.id === current.focusedPaneId),
+      );
+      if (!current.columns[index + (direction === "right" ? 1 : -1)]) return null;
+      return { direction, view } as const;
+    };
+    const onDoubleClick = (event: MouseEvent) => {
+      if (event.button !== 0) return;
+      const destination = navigationAt(event);
+      if (!destination) return;
+      const indicator = navigationFeedbackRef.current;
+      if (indicator) {
+        feedback?.cancel();
+        indicator.style.left = `${event.clientX - 2}px`;
+        indicator.style.top = `${Math.max(destination.view.top, Math.min(destination.view.bottom - 64, event.clientY - 32))}px`;
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        feedback = indicator.animate([{ opacity: 0.3 }, { opacity: 0 }], {
+          duration: 150,
+          easing: reduced
+            ? "steps(1, end)"
+            : getComputedStyle(indicator).getPropertyValue("--ease-out").trim() || "ease-out",
+        });
+      }
+      useLayoutStore.getState().focusDirection(destination.direction);
+    };
+    document.addEventListener("dblclick", onDoubleClick);
+    return () => {
+      feedback?.cancel();
+      document.removeEventListener("dblclick", onDoubleClick);
+    };
+  }, [active, scrollingWorkspaces]);
+
   // Before the reveal below: leaving the overview hands the strip its scroll
   // back first, so the reveal finds the focused pane in place, not a strip
   // still at 0 that it would spring sideways.
   useOverviewStage(overviewPhase, stage, scrollerRef, stageRef);
 
   const revealedSpan = useRef<LayoutSpan | null>(null);
+  const revealedNavigation = useRef(navigation);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Reveal the committed focused pane with an imperative camera move after measuring its DOM.
   useLayoutEffect(() => {
     const scroller = scrollerRef.current;
@@ -872,6 +1073,8 @@ export function LayoutSurfaceHost({
       return;
     }
     const span = { paneId: focusedPaneId, left: focusedStart, width: focusedShare };
+    const jump = revealedNavigation.current !== navigation;
+    revealedNavigation.current = navigation;
     // The first render sizes the strip for the window's width, before the
     // scroller is measured, and a scroll then clamps short of the pane. The
     // render with the measured width reveals it.
@@ -889,7 +1092,7 @@ export function LayoutSurfaceHost({
       if (target === null) return;
       // The scroll lands at once and the stage springs there on the compositor,
       // so the composer's caret scroll, right after, finds the pane in place.
-      moveStripCamera(scroller, element, target);
+      moveStripCamera(scroller, element, target, { jump });
     });
   }, [
     dragging,
@@ -898,6 +1101,7 @@ export function LayoutSurfaceHost({
     focusedShare,
     focusedStart,
     focusedWidth,
+    navigation,
     stacked,
     staged,
     viewportWidth,
@@ -976,7 +1180,7 @@ export function LayoutSurfaceHost({
       event.preventDefault();
       settleStripCamera();
       noteUserStripScroll();
-      scroller.scrollLeft += wheelDeltaPx(delta, event);
+      scrollLeftByWheel(scroller, event, wheelDeltaPx(delta, event));
     };
     root.parentElement?.append(chrome);
     const stop = observeResize([root, scroller, stage], update);
@@ -998,36 +1202,54 @@ export function LayoutSurfaceHost({
   // Hold alt+cmd and the strip follows the wheel sideways and a middle-button
   // drag, wherever the pointer is (pen ZlxmK). Up and down switch workspaces
   // (motion/workspaceSwitch.ts). Any sideways scroll of the user's takes the
-  // camera over from a spring in flight.
+  // camera over from a spring in flight. A plain sideways wheel scrolls the
+  // strip natively, on the compositor, so a busy main thread never stalls it.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own wheel and swipe subscriptions on the mounted workspace scroller.
   useEffect(() => {
     const scroller = scrollerRef.current;
     if (!scrollingWorkspaces || !scroller) return;
-    const mac = isMacPlatform(navigator.platform);
-    const held = (event: MouseEvent) =>
-      mac ? event.metaKey && event.altKey : event.ctrlKey && event.altKey;
-    const moveStrip = (event: WheelEvent, delta: number) => {
+    const onWheel = (event: WheelEvent) => {
+      if (!layoutChordHeld(event) || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
       event.preventDefault();
       settleStripCamera();
       noteUserStripScroll();
-      scroller.scrollLeft += wheelDeltaPx(delta, event);
+      scrollLeftByWheel(scroller, event, wheelDeltaPx(event.deltaX, event));
     };
-    const onWheel = (event: WheelEvent) => {
-      if (held(event) && Math.abs(event.deltaX) > Math.abs(event.deltaY))
-        moveStrip(event, event.deltaX);
-    };
+    // Decided once per wheel stream, as the browser latches a scroll to one target.
+    let stream: { at: number; scroll: "native" | "script" | null } | null = null;
+    let sidewaysWheelAt = Number.NEGATIVE_INFINITY;
     const onSidewaysWheel = (event: WheelEvent) => {
-      if (event.defaultPrevented) return;
+      if (event.defaultPrevented || layoutChordHeld(event)) return;
+      const now = performance.now();
       const shifted = event.shiftKey && event.deltaX === 0;
       const delta = shifted ? event.deltaY : event.deltaX;
-      if (
-        sidewaysWheelScrollsStrip(event.composedPath(), scroller, delta, shifted ? 0 : event.deltaY)
-      ) {
-        moveStrip(event, delta);
+      if (!stream || now - stream.at > WHEEL_STREAM_IDLE_MS) {
+        stream = {
+          at: now,
+          scroll: sidewaysWheelStripScroll(
+            event.composedPath(),
+            scroller,
+            delta,
+            shifted ? 0 : event.deltaY,
+          ),
+        };
       }
+      stream.at = now;
+      if (stream.scroll === "native") sidewaysWheelAt = now;
+      if (stream.scroll !== "script") return;
+      // Past a code block that ends the browser's scroll chain, script moves the strip.
+      settleStripCamera();
+      noteUserStripScroll();
+      scrollLeftByWheel(scroller, event, wheelDeltaPx(delta, event));
+    };
+    // The strip itself moved right after a sideways wheel: the user's scroll.
+    const onScroll = () => {
+      if (performance.now() - sidewaysWheelAt > USER_WHEEL_SCROLL_MS) return;
+      settleStripCamera();
+      noteUserStripScroll();
     };
     const onPointerDown = (event: PointerEvent) => {
-      if (event.button !== 1 || !held(event)) return;
+      if (event.button !== 1 || !layoutChordHeld(event)) return;
       event.preventDefault();
       settleStripCamera();
       const startX = event.clientX;
@@ -1050,13 +1272,15 @@ export function LayoutSurfaceHost({
       settleStripCamera();
       noteUserStripScroll();
     };
-    scroller.addEventListener("wheel", onWheel, { passive: false, capture: true });
-    scroller.addEventListener("wheel", onSidewaysWheel, { passive: false });
+    const chordWheel = listenLayoutWheel(scroller, onWheel, { capture: true });
+    scroller.addEventListener("wheel", onSidewaysWheel, { passive: true });
+    scroller.addEventListener("scroll", onScroll, { passive: true });
     scroller.addEventListener("pointerdown", onPointerDown, true);
     scroller.addEventListener("touchmove", onTouchMove, { passive: true });
     return () => {
-      scroller.removeEventListener("wheel", onWheel, true);
+      chordWheel.stop();
       scroller.removeEventListener("wheel", onSidewaysWheel);
+      scroller.removeEventListener("scroll", onScroll);
       scroller.removeEventListener("pointerdown", onPointerDown, true);
       scroller.removeEventListener("touchmove", onTouchMove);
     };
@@ -1118,11 +1342,21 @@ export function LayoutSurfaceHost({
       const pane =
         best.panes.find((candidate) => candidate.id === remembered) ??
         best.panes[Math.min(Math.max(index, 0), best.panes.length - 1)]!;
+      const nextSlot = slotByPane.get(pane.id);
+      if (nextSlot) {
+        revealedSpan.current = {
+          paneId: pane.id,
+          left: nextSlot.rect.left,
+          width: nextSlot.rect.width,
+        };
+      }
       store.focusPane(pane.id);
     };
     const compute = (settled = false) => {
       // In shares of the strip, which the window may clip on the right.
-      const measured = scroller !== null && stripPx > 0;
+      // A non-overflowing strip (stripWidth <= 1) is overflow-hidden and always shows [0, 1],
+      // so skip reading scrollLeft/clientWidth to avoid forcing layout on every tab switch.
+      const measured = scroller !== null && stripWidth > 1 && stripPx > 0;
       const viewStart = measured ? scroller.scrollLeft / stripPx : 0;
       const viewEnd = measured ? (scroller.scrollLeft + scroller.clientWidth) / stripPx : 1;
       if (settled && measured && userStripScrollAge() <= USER_SCROLL_SETTLE_WINDOW_MS) {
@@ -1162,9 +1396,24 @@ export function LayoutSurfaceHost({
         current.left === peeks.left && current.right === peeks.right ? current : peeks,
       );
       setWindowStartPaneId(selectWindowStartPaneId(slots, viewStart * stripPx, stripPx));
+      const ends = selectWindowEndPanes(
+        slots,
+        viewStart * stripPx,
+        stripPx,
+        (viewEnd - viewStart) * stripPx,
+      );
+      setWindowEndPanes((current) =>
+        current?.length === ends.length &&
+        current.every(
+          (pane, index) =>
+            pane.paneId === ends[index]?.paneId && pane.clipPx === ends[index]?.clipPx,
+        )
+          ? current
+          : ends,
+      );
     };
     compute();
-    if (!scroller) return;
+    if (!scroller || stripWidth <= 1) return;
     let timer: number | null = null;
     const settle = () => {
       // The user's gesture may still be going between its scroll events.
@@ -1194,6 +1443,7 @@ export function LayoutSurfaceHost({
     stacked,
     staged,
     stripPx,
+    stripWidth,
     unseenTabIds,
   ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears the shared on-screen thread registry when the strip unmounts
@@ -1209,6 +1459,79 @@ export function LayoutSurfaceHost({
     const content = surfaceTabsById.get(tabId);
     return content ? [{ placed, tabId, content }] : [];
   });
+  // A surface rendered near the window stays rendered, hidden, once its
+  // workspace is left (the few most recent), as chats do: coming back reveals
+  // it instead of mounting it anew, which re-parses and re-measures a whole
+  // file. Not a browser tab: its webview follows a slot it would have to measure.
+  const placedPaneIds = new Set([...slotByTabId.values()].map(({ slot }) => slot.paneId));
+  const hiddenSurfacePaneIds = new Map(
+    shown.workspaces.flatMap((candidate) =>
+      candidate.columns.flatMap((column) =>
+        column.panes.flatMap((pane) => {
+          const content = pane.activeTabId === null ? null : surfaceTabsById.get(pane.activeTabId);
+          return pane.activeTabId !== null &&
+            content &&
+            !placedPaneIds.has(pane.id) &&
+            !content.surfaceId.startsWith("browser:")
+            ? [[pane.activeTabId, pane.id] as const]
+            : [];
+        }),
+      ),
+    ),
+  );
+  const renderedSurfaceIds = surfaceSlots.flatMap(({ tabId }) =>
+    nearTabIds.has(tabId) || focusedTab?.id === tabId ? [tabId] : [],
+  );
+  const [keptSurfaceIds, setKeptSurfaceIds] = useState<readonly string[]>([]);
+  const nextKeptSurfaceIds = [
+    ...renderedSurfaceIds,
+    ...keptSurfaceIds.filter((id) => hiddenSurfacePaneIds.has(id)).slice(0, KEPT_HIDDEN_SURFACES),
+  ];
+  if (
+    nextKeptSurfaceIds.length !== keptSurfaceIds.length ||
+    nextKeptSurfaceIds.some((id, index) => id !== keptSurfaceIds[index])
+  ) {
+    setKeptSurfaceIds(nextKeptSurfaceIds);
+  }
+  const hiddenSurfaces = nextKeptSurfaceIds.flatMap((tabId) => {
+    const paneId = hiddenSurfacePaneIds.get(tabId);
+    const content = surfaceTabsById.get(tabId);
+    return paneId !== undefined && content ? [{ tabId, paneId, content }] : [];
+  });
+  const [surfaceMounts, setSurfaceMounts] = useState(NO_SURFACE_MOUNTS);
+  const nextSurfaceMounts = selectSurfaceMounts(surfaceMounts, [
+    ...surfaceSlots.map(({ tabId, placed, content }) => ({
+      tabId,
+      paneId: placed.slot.paneId,
+      threadKey: scopedThreadKey(content.threadRef),
+    })),
+    ...hiddenSurfaces.map(({ tabId, paneId, content }) => ({
+      tabId,
+      paneId,
+      threadKey: scopedThreadKey(content.threadRef),
+    })),
+  ]);
+  if (nextSurfaceMounts !== surfaceMounts) setSurfaceMounts(nextSurfaceMounts);
+  // One list in a stable order: a surface moving between shown and hidden
+  // keeps its element and its place among its siblings.
+  const surfaceElements = [
+    ...surfaceSlots.map(({ placed, tabId, content }) => ({
+      tabId,
+      content,
+      placed,
+      paneId: placed.slot.paneId,
+    })),
+    ...hiddenSurfaces.map(({ tabId, paneId, content }) => ({
+      tabId,
+      content,
+      placed: null,
+      paneId,
+    })),
+  ].toSorted((a, b) => {
+    const keyA = nextSurfaceMounts.get(a.tabId)?.key ?? a.tabId;
+    const keyB = nextSurfaceMounts.get(b.tabId)?.key ?? b.tabId;
+    return keyA < keyB ? -1 : keyA > keyB ? 1 : 0;
+  });
   const launcherSlots = [...slotByTabId].flatMap(([tabId, placed]) => {
     const content = launcherTabsById.get(tabId);
     return content ? [{ placed, tabId, content }] : [];
@@ -1222,9 +1545,11 @@ export function LayoutSurfaceHost({
 
   // Panes open, close and shift with niri's window motion (motion/paneMotion.ts)
   // on the plain strip; a resize drag, a switch, the overview, filling the
-  // window and the window resizing move them 1:1.
+  // window, a switch to another thread and the window resizing move them 1:1.
   const paneMotionKey =
-    staged || stacked || dragging || narrow ? null : `${workspace.id}:${maximizedTabId !== null}`;
+    staged || stacked || dragging || narrow
+      ? null
+      : `${workspace.id}:${maximizedTabId !== null}:${navigation}`;
   const [ghosts, setGhosts] = useState<ReadonlyMap<string, ClosingTab>>(NO_GHOSTS);
   const presentPanes = shown.workspaces.flatMap((candidate) =>
     candidate.columns.flatMap((column) => column.panes),
@@ -1294,6 +1619,8 @@ export function LayoutSurfaceHost({
   // Stacked mid-switch, every pane draws its own, as in the overview. While
   // a closed pane slides off, the one left keeps it too, until it rests.
   const split = paneCount > 1 || maximizedTabId !== null || stacked || ghosts.size > 0;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Marks the document for the frames a thread switch lands in, before they paint.
+  useLayoutEffect(() => (navigation === 0 ? undefined : markLayoutSwitching()), [navigation]);
   usePaneMotion(
     stageRef,
     paneMotionKey,
@@ -1357,6 +1684,8 @@ export function LayoutSurfaceHost({
       inert={background}
       ref={rootRef}
       data-strip-under-controls={active && split && !staged ? "" : undefined}
+      data-split-panes={active && split ? "" : undefined}
+      data-pane-cuts=""
     >
       <div
         ref={scrollerRef}
@@ -1414,10 +1743,15 @@ export function LayoutSurfaceHost({
               ? undefined
               : stacked
                 ? { width: "100%" }
-                : { width: `max(${stripSize.share * 100}%, ${stripSize.minPx}px)` }
+                : {
+                    // Match clientWidth rounding so fractional sidebar widths do not clamp the camera by a pixel.
+                    width: `min(calc(${stripSize.maxShare} * round(nearest, 100%, 1px)), max(${stripSize.share * 100}%, ${stripSize.minPx}px))`,
+                  }
           }
         >
-          <PaneMotionSnapshot stageRef={stageRef} slots={slotByTabId} />
+          {/* Pane motion is off for a drag and cannot animate its release, so the drag's frames
+              take no snapshot for it. */}
+          <PaneMotionSnapshot stageRef={stageRef} slots={dragging ? DRAG_SLOTS : slotByTabId} />
           {renderedTabIds.map((tabId) => {
             const entry = chatTabsById.get(tabId);
             const ghost = entry ? null : ghosts.get(tabId);
@@ -1434,6 +1768,7 @@ export function LayoutSurfaceHost({
                   focused={false}
                   related={false}
                   atWindowStart={false}
+                  atWindowEnd={false}
                   split
                   staged={false}
                   overview={false}
@@ -1457,6 +1792,7 @@ export function LayoutSurfaceHost({
                 background={background}
                 related={tabId === relatedChatTabId}
                 atWindowStart={atWindowStart(slotByTabId.get(tabId)?.slot.paneId)}
+                atWindowEnd={atWindowEnd(slotByTabId.get(tabId)?.slot.paneId)}
                 split={split}
                 staged={still(slotByTabId.get(tabId)?.slot.paneId)}
                 overview={staged}
@@ -1478,6 +1814,7 @@ export function LayoutSurfaceHost({
                 focused={active && focusedTab?.id === tab.id}
                 active={active}
                 atWindowStart={atWindowStart(slotByTabId.get(tab.id)?.slot.paneId)}
+                atWindowEnd={atWindowEnd(slotByTabId.get(tab.id)?.slot.paneId)}
                 split={split}
                 staged={still(slotByTabId.get(tab.id)?.slot.paneId)}
               >
@@ -1496,6 +1833,7 @@ export function LayoutSurfaceHost({
               near={staged || nearTabIds.has(tabId) || focusedTab?.id === tabId}
               focused={focusedTab?.id === tabId}
               atWindowStart={atWindowStart(placed.slot.paneId)}
+              atWindowEnd={atWindowEnd(placed.slot.paneId)}
               split={split}
               staged={still(placed.slot.paneId)}
             />
@@ -1510,6 +1848,7 @@ export function LayoutSurfaceHost({
                 near
                 focused={false}
                 atWindowStart={false}
+                atWindowEnd={false}
                 split
                 staged={false}
                 closing
@@ -1525,18 +1864,21 @@ export function LayoutSurfaceHost({
               />
             ) : null,
           )}
-          {surfaceSlots.map(({ placed, tabId, content }) => (
+          {surfaceElements.map(({ placed, tabId, content, paneId }) => (
             <LayoutSurfaceTabSurface
-              key={tabId}
+              key={nextSurfaceMounts.get(tabId)?.key ?? tabId}
               active={active}
               tabId={tabId}
               content={content}
               placed={placed}
-              near={nearTabIds.has(tabId) || focusedTab?.id === tabId}
-              focused={focusedTab?.id === tabId}
-              atWindowStart={atWindowStart(placed.slot.paneId)}
+              paneId={paneId}
+              paneStyle={paneStyleById.get(paneId)}
+              near={placed === null || nearTabIds.has(tabId) || focusedTab?.id === tabId}
+              focused={placed !== null && focusedTab?.id === tabId}
+              atWindowStart={atWindowStart(paneId)}
+              atWindowEnd={atWindowEnd(paneId)}
               split={split}
-              staged={still(placed.slot.paneId)}
+              staged={placed !== null && still(paneId)}
               overview={staged}
             />
           ))}
@@ -1584,7 +1926,30 @@ export function LayoutSurfaceHost({
           ) : null}
         </>
       ) : null}
+      {active && !split && !staged ? <LonePaneCorners /> : null}
+      <span
+        ref={navigationFeedbackRef}
+        aria-hidden="true"
+        data-layout-navigation-feedback=""
+        className="pointer-events-none fixed z-50 h-16 w-1 rounded-full bg-strong-foreground opacity-0"
+      />
     </SidebarInset>
+  );
+}
+
+/**
+ * A lone pane's corners, painted over the inset's square clip (index.css,
+ * [data-pane-cut]). On the inset rather than in the pane, so they stay out
+ * of the pane's layout.
+ */
+function LonePaneCorners() {
+  return (
+    <>
+      <span aria-hidden data-pane-cut="start-top" />
+      <span aria-hidden data-pane-cut="start-bottom" />
+      <span aria-hidden data-pane-cut="end-top" />
+      <span aria-hidden data-pane-cut="end-bottom" />
+    </>
   );
 }
 
@@ -1600,6 +1965,7 @@ function LayoutChatSurface({
   background = false,
   related,
   atWindowStart,
+  atWindowEnd,
   split,
   staged,
   overview,
@@ -1622,6 +1988,7 @@ function LayoutChatSurface({
   related: boolean;
   /** Whether this pane starts at the window's left edge; unset reads the slot. */
   atWindowStart: boolean | undefined;
+  atWindowEnd: WindowEnd;
   split: boolean;
   /** Under the overview or off the focused workspace mid-switch: draws its own pane. */
   staged: boolean;
@@ -1641,7 +2008,7 @@ function LayoutChatSurface({
   usePaneKeyboard(surfaceRef, focused, chatKeyboardTarget, false);
   const visible = slot !== null;
   const leadingEdge = slot ? (atWindowStart ?? (!slot.hasLeft && !slot.hasAbove)) : true;
-  const trailingEdge = slot ? !slot.hasRight && !slot.hasAbove : true;
+  const trailingEdge = slot ? atTrailingEdge(slot, atWindowEnd) : true;
   const paneState = {
     tabId: tab.id,
     paneId,
@@ -1675,18 +2042,21 @@ function LayoutChatSurface({
         closing && "pointer-events-none",
         // Off screen: skip its rendering but keep its layout state, so the
         // timeline's scroll position and the terminal's size survive. Moved out
-        // of the window: Electron keeps applying its stale window drag regions.
-        !visible &&
-          "pointer-events-none -translate-x-[calc(100%+100vw)] [content-visibility:hidden]",
+        // of the window (Electron keeps its stale drag regions), so presses miss
+        // it with no inherited pointer-events, which would restyle all of it.
+        !visible && "-translate-x-[calc(100%+100vw)] [content-visibility:hidden]",
         !visible && (paneStyle === undefined ? "inset-0" : "top-0 left-0"),
         visible && (split || staged) && "overflow-clip rounded-pane pane-surface",
         // A lone pane paints flat before its chat does, not the inset's grain behind it.
         visible && !(split || staged) && "bg-background",
       )}
-      style={placed?.style ?? paneStyle}
-      // Not inert mid-switch: flipping inert restyles a whole rendered chat,
-      // and the panes leaving go hidden (and inert) as soon as it lands.
-      inert={!visible || overview || closing}
+      style={windowEndStyle(placed?.style ?? paneStyle, atWindowEnd)}
+      // Not inert while placed or hidden: flipping inert restyles a whole
+      // rendered chat. Hidden, content-visibility keeps focus out and
+      // aria-hidden tells focus code to skip it; under the overview the
+      // overview owns the keyboard and the pointer and drops focus under it.
+      inert={closing}
+      aria-hidden={!visible || overview || undefined}
       onPointerDownCapture={claimFocus}
     >
       <LayoutChatSurfaceBody
@@ -1868,15 +2238,19 @@ const LayoutChatSurfaceBody = memo(function LayoutChatSurfaceBody({
 /**
  * A surface tab's slot: positioned like any pane, a press inside focuses it,
  * and focus that lands on it from the keyboard moves into it. It renders
- * while on screen and near the camera.
+ * while on screen and near the camera, and stays rendered, hidden, a while
+ * after its workspace is left (`placed` null).
  */
 function LayoutSurfaceTabSurface({
   tabId,
   content,
   placed,
+  paneId,
+  paneStyle,
   near,
   focused,
   atWindowStart,
+  atWindowEnd,
   split,
   staged,
   overview,
@@ -1884,55 +2258,58 @@ function LayoutSurfaceTabSurface({
 }: {
   tabId: string;
   content: LayoutSurfaceContent;
-  placed: { slot: LayoutPaneSlot; style: React.CSSProperties };
+  placed: { slot: LayoutPaneSlot; style: React.CSSProperties } | null;
+  paneId: string;
+  /** Hidden, it keeps its pane's size, so coming back changes nothing inside it. */
+  paneStyle: React.CSSProperties | undefined;
   near: boolean;
   focused: boolean;
   atWindowStart: boolean | undefined;
+  atWindowEnd: WindowEnd;
   split: boolean;
   staged: boolean;
   /** Under the overview: one not near draws its thumbnail. */
   overview: boolean;
   active: boolean;
 }) {
-  const { slot } = placed;
-  const leadingEdge = atWindowStart ?? (!slot.hasLeft && !slot.hasAbove);
-  const trailingEdge = !slot.hasRight && !slot.hasAbove;
+  const slot = placed?.slot ?? null;
+  const leadingEdge = slot ? (atWindowStart ?? (!slot.hasLeft && !slot.hasAbove)) : true;
+  const trailingEdge = slot ? atTrailingEdge(slot, atWindowEnd) : true;
   const paneState = {
     tabId,
-    paneId: slot.paneId,
+    paneId,
     split: split || staged,
     narrow: false,
     leadingEdge,
     trailingEdge,
     focused: focused && !staged,
     related: false,
-    visible: active,
+    visible: active && slot !== null,
   } satisfies LayoutPaneState;
   const tab = { id: tabId, content } satisfies LayoutTab;
   const slotRef = useRef<HTMLDivElement | null>(null);
   const focusOrigin = useRef(document.activeElement);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restore the control that gave the surface keyboard focus when its pane unmounts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Restore the control that gave the surface pane keyboard focus when it leaves.
   useLayoutEffect(() => {
     const host = slotRef.current;
     if (host) return holdSurfaceFocusOrigin(host, focusOrigin.current);
-  }, []);
-  // Focus that lands on the pane (cmd+J, alt+cmd+B, a launcher's letter, a
-  // click on its tab) moves the keyboard in.
-  usePaneKeyboard(slotRef, focused && !staged, surfaceKeyboardTarget);
+  }, [slotRef]);
   return (
     <div
       ref={slotRef}
       tabIndex={-1}
       data-layout-tab-id={tabId}
-      data-layout-pane-id={slot.paneId}
+      data-layout-pane-id={slot ? paneId : undefined}
       data-layout-surface={content.surfaceId}
       data-layout-pane-focused={focused ? "true" : undefined}
       className={cn(
         "absolute flex min-h-0 min-w-0 flex-col outline-none",
         (split || staged) && "overflow-clip rounded-pane pane-surface",
+        // Hidden as a chat off screen is (see LayoutChatSurface).
+        !slot && "top-0 left-0 -translate-x-[calc(100%+100vw)] [content-visibility:hidden]",
       )}
-      style={placed.style}
-      inert={staged}
+      style={windowEndStyle(placed?.style ?? paneStyle, atWindowEnd)}
+      aria-hidden={!slot || overview || undefined}
       onPointerDownCapture={() => claimPaneFocus(tabId)}
     >
       <LayoutPaneContext value={paneState}>
@@ -1941,23 +2318,47 @@ function LayoutSurfaceTabSurface({
         ) : overview ? (
           <PaneThumbnail
             tab={tab}
-            paneId={slot.paneId}
+            paneId={paneId}
             leadingEdge={leadingEdge}
             trailingEdge={trailingEdge}
           />
         ) : null}
       </LayoutPaneContext>
-      {split && !staged ? <PaneCuts /> : null}
+      {slot && split && !staged ? <PaneCuts /> : null}
+      <SurfaceTabFocus key={tabId} slotRef={slotRef} focused={focused && !staged} />
     </div>
   );
+}
+
+/**
+ * Keyboard focus for each tab shown in a surface's element, as when every tab
+ * mounted its own: focus that lands on the pane (cmd+J, alt+cmd+B, a
+ * launcher's letter, a click on its tab) moves the keyboard in, and the
+ * control that gave the tab focus gets it back as the tab leaves.
+ */
+function SurfaceTabFocus({
+  slotRef,
+  focused,
+}: {
+  slotRef: React.RefObject<HTMLDivElement | null>;
+  focused: boolean;
+}) {
+  usePaneKeyboard(slotRef, focused, surfaceKeyboardTarget);
+  return null;
 }
 
 /** Where the keyboard goes in each kind of pane that takes layout focus. */
 function chatKeyboardTarget(pane: HTMLElement): HTMLElement | null {
   return pane.querySelector<HTMLElement>("[contenteditable='true']");
 }
+const SURFACE_KEYBOARD_INPUT_SELECTOR =
+  'textarea:not([disabled]):not([hidden]):not([aria-hidden="true"]):not([tabindex="-1"]), input:not([type="hidden"]):not([disabled]):not([hidden]):not([aria-hidden="true"]):not([tabindex="-1"])';
+
 function surfaceKeyboardTarget(pane: HTMLElement): HTMLElement {
-  return pane.querySelector<HTMLElement>("textarea, input") ?? pane;
+  for (const input of pane.querySelectorAll<HTMLElement>(SURFACE_KEYBOARD_INPUT_SELECTOR)) {
+    if (!input.closest('[hidden], [inert], [aria-hidden="true"]')) return input;
+  }
+  return pane;
 }
 /** Settings takes the keyboard on the pane itself: focusing a field could start a shortcut recorder. */
 function settingsKeyboardTarget(pane: HTMLElement): HTMLElement {
@@ -2027,7 +2428,7 @@ function afterPressRelease(run: () => void): (() => void) | undefined {
 /** Preserve focus held outside the strip unless explicitly handed back. An unready pane releases the
  * old keyboard target before it can receive more input. */
 function moveDomFocusInto(pane: HTMLElement, target: HTMLElement | null, handedBack = false): void {
-  if (pane.closest("[inert]")) return;
+  if (pane.closest('[inert], [aria-hidden="true"]')) return;
   const active = document.activeElement;
   if (pane.contains(active)) return;
   if (
@@ -2046,6 +2447,11 @@ function moveDomFocusInto(pane: HTMLElement, target: HTMLElement | null, handedB
   if (!pane.contains(document.activeElement) && active instanceof HTMLElement) active.blur();
 }
 
+/** Cuts mounted into a lit pane take its lit span (PaneTabs.tsx markPaneLit). */
+function litPaneCuts(cut: HTMLSpanElement | null): void {
+  if (cut?.parentElement) markPaneCutsLit(cut.parentElement);
+}
+
 /**
  * The pane's corners where the strip's edge cuts it (index.css,
  * [data-pane-cut]). Render them last inside a positioned, clipped pane.
@@ -2053,7 +2459,7 @@ function moveDomFocusInto(pane: HTMLElement, target: HTMLElement | null, handedB
 function PaneCuts() {
   return (
     <>
-      <span aria-hidden data-pane-cut="start-top" />
+      <span aria-hidden data-pane-cut="start-top" ref={litPaneCuts} />
       <span aria-hidden data-pane-cut="start-notch" />
       <span aria-hidden data-pane-cut="start-after-notch">
         <span>
@@ -2122,6 +2528,7 @@ function LayoutLauncherSurface({
   near,
   focused,
   atWindowStart,
+  atWindowEnd,
   split,
   staged,
   closing = false,
@@ -2133,6 +2540,7 @@ function LayoutLauncherSurface({
   near: boolean;
   focused: boolean;
   atWindowStart: boolean | undefined;
+  atWindowEnd: WindowEnd;
   split: boolean;
   staged: boolean;
   /** Closed: a ghost sliding away, gone once its animation ends. */
@@ -2140,7 +2548,7 @@ function LayoutLauncherSurface({
 }) {
   const { slot } = placed;
   const leadingEdge = atWindowStart ?? (!slot.hasLeft && !slot.hasAbove);
-  const trailingEdge = !slot.hasRight && !slot.hasAbove;
+  const trailingEdge = atTrailingEdge(slot, atWindowEnd);
   const paneState = {
     tabId,
     paneId: slot.paneId,
@@ -2169,7 +2577,7 @@ function LayoutLauncherSurface({
         closing && "pointer-events-none",
         (split || staged) && "overflow-clip rounded-pane pane-surface",
       )}
-      style={placed.style}
+      style={windowEndStyle(placed.style, atWindowEnd)}
       inert={staged || closing}
       onPointerDownCapture={() => claimPaneFocus(tabId)}
     >
@@ -2190,6 +2598,7 @@ function LayoutPageSurface({
   placed,
   focused,
   atWindowStart,
+  atWindowEnd,
   split,
   staged,
   children,
@@ -2199,6 +2608,7 @@ function LayoutPageSurface({
   placed: { slot: LayoutPaneSlot; style: React.CSSProperties } | null;
   focused: boolean;
   atWindowStart: boolean | undefined;
+  atWindowEnd: WindowEnd;
   split: boolean;
   staged: boolean;
   children: React.ReactNode;
@@ -2207,7 +2617,7 @@ function LayoutPageSurface({
   const slot = placed?.slot ?? FULL_SLOT;
   const visible = active && placed !== null;
   const leadingEdge = atWindowStart ?? (!slot.hasLeft && !slot.hasAbove);
-  const trailingEdge = !slot.hasRight && !slot.hasAbove;
+  const trailingEdge = atTrailingEdge(slot, atWindowEnd);
   const paneState = {
     tabId,
     paneId: slot.paneId,
@@ -2236,11 +2646,15 @@ function LayoutPageSurface({
           "pointer-events-none inset-0 -translate-x-[calc(100%+100vw)] [content-visibility:hidden]",
         (split || staged) && "overflow-clip rounded-pane pane-surface",
       )}
-      style={placed?.style}
+      style={windowEndStyle(placed?.style, atWindowEnd)}
       inert={!visible || staged}
       onPointerDownCapture={() => claimPaneFocus(tabId)}
     >
-      <LayoutPaneContext value={paneState}>{children}</LayoutPaneContext>
+      {/* Behind another tab, a page keeps its state and DOM but stops rendering and
+          subscribing until it is shown again. */}
+      <Activity mode={visible ? "visible" : "hidden"}>
+        <LayoutPaneContext value={paneState}>{children}</LayoutPaneContext>
+      </Activity>
       {split && !staged ? <PaneCuts /> : null}
     </div>
   );

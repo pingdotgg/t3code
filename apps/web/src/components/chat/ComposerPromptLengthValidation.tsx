@@ -30,10 +30,7 @@ export function composerPromptLengthBannerItem(
   const description =
     inputLength > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
       ? resolve(
-          msg("{count} / {max} characters", {
-            count: inputLength.toLocaleString("en-US"),
-            max: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US"),
-          }),
+          msg`${{ count: inputLength.toLocaleString("en-US") }} / ${{ max: PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US") }} characters`,
         )
       : message;
   return {
@@ -43,7 +40,7 @@ export function composerPromptLengthBannerItem(
     title: resolve(msg("Prompt too long")),
     description,
     actions: (
-      <Button size="xs" variant="secondary" onClick={onStash}>
+      <Button size="xs" variant="ghost-muted" onClick={onStash}>
         {resolve(msg("Stash prompt"))}
       </Button>
     ),

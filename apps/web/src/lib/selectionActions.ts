@@ -3,6 +3,29 @@ export type SelectionActionPoint = { x: number; y: number };
 export const SELECTION_MULTI_CLICK_INTERVAL_MS = 500;
 const SELECTION_SCROLL_SETTLE_MS = 150;
 
+export function resolveSelectionActionPosition(options: {
+  bounds: { left: number; top: number; width: number; height: number };
+  selectionRect: { right: number; bottom: number } | null;
+  pointer: SelectionActionPoint | null;
+  viewport: { width: number; height: number };
+}): SelectionActionPoint {
+  const { bounds, selectionRect, pointer, viewport } = options;
+  const preferred = pointer ?? {
+    x: selectionRect?.right ?? bounds.left + bounds.width - 140,
+    y: selectionRect ? selectionRect.bottom + 4 : bounds.top + 12,
+  };
+  return {
+    x: Math.max(
+      8,
+      Math.min(Math.max(bounds.left, preferred.x), bounds.left + bounds.width, viewport.width - 8),
+    ),
+    y: Math.max(
+      8,
+      Math.min(Math.max(bounds.top, preferred.y), bounds.top + bounds.height, viewport.height - 8),
+    ),
+  };
+}
+
 type SelectionRect = { left: number; top: number; right: number; bottom: number };
 
 export function isSelectionRectVisible(rect: SelectionRect, clips: readonly SelectionRect[]) {
@@ -24,12 +47,19 @@ export function observeSelectionActions({
   element,
   getActionElement,
   restoreAfterScroll = false,
+  immediateMultiClick = false,
   onSelection,
   onDismiss,
 }: {
   element: HTMLElement;
   getActionElement?: () => HTMLElement | null;
   restoreAfterScroll?: boolean;
+  /**
+   * Show double- and triple-click selections at once instead of waiting out the multi-click
+   * interval. Their pointer is withheld so the action anchors below the selection, clear of
+   * the spot where a following click lands.
+   */
+  immediateMultiClick?: boolean;
   onSelection: (pointer: SelectionActionPoint | null) => void;
   onDismiss: (reason: "interaction" | "cancel") => void;
 }) {
@@ -109,12 +139,19 @@ export function observeSelectionActions({
     pointerDown = false;
     if (!gestureActive) return;
     gestureActive = false;
-    pointer = { x: event.clientX, y: event.clientY };
-    schedule(event.detail >= 2 ? SELECTION_MULTI_CLICK_INTERVAL_MS : 0);
+    const multiClick = event.detail >= 2;
+    pointer = multiClick && immediateMultiClick ? null : { x: event.clientX, y: event.clientY };
+    schedule(multiClick && !immediateMultiClick ? SELECTION_MULTI_CLICK_INTERVAL_MS : 0);
   };
   const onKeyDown = (event: KeyboardEvent) => {
+    if (event.currentTarget === document && event.composedPath().includes(element)) return;
     if (isActionTarget(event.target) && event.key !== "Escape") return;
     if (event.key === "Escape") {
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+      if (getActionElement?.()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
       dismiss();
     } else if (!pointerDown) {
       cancelPending();
@@ -143,6 +180,7 @@ export function observeSelectionActions({
   view.addEventListener("pointerup", onPointerUp);
   view.addEventListener("mouseup", onMouseUp);
   view.addEventListener("pointercancel", dismiss);
+  element.addEventListener("keydown", onKeyDown);
   document.addEventListener("keydown", onKeyDown);
   document.addEventListener("focusin", onFocusIn);
   element.addEventListener("contextmenu", onContextMenu, true);
@@ -157,6 +195,8 @@ export function observeSelectionActions({
     cancel,
     selectionChanged() {
       if (isActionTarget(document.activeElement)) return;
+      // A caret (typing elsewhere) shows nothing, and with no actions open there is nothing to dismiss.
+      if (getActionElement && !getActionElement() && document.getSelection()?.isCollapsed) return;
       if (pointerDown || gestureActive) {
         onDismiss("cancel");
       } else if (!dismissed && timer === null && frame === null) {
@@ -170,6 +210,7 @@ export function observeSelectionActions({
       view.removeEventListener("pointerup", onPointerUp);
       view.removeEventListener("mouseup", onMouseUp);
       view.removeEventListener("pointercancel", dismiss);
+      element.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("focusin", onFocusIn);
       element.removeEventListener("contextmenu", onContextMenu, true);

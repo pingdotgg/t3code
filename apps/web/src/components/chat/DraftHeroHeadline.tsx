@@ -1,5 +1,5 @@
 import type { DraftId } from "~/composerDraftStore";
-import { composerDraftHasUserContent, useComposerDraftStore } from "~/composerDraftStore";
+import { useComposerDraftStore } from "~/composerDraftStore";
 import { resolveEnvironmentMachineKind, type ScopedProjectRef } from "@t3tools/contracts";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -18,15 +18,13 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import { shortcutLabelForCommand } from "~/keybindings";
 import { primaryServerKeybindingsAtom } from "~/state/server";
 import { useNewThreadHandler } from "~/hooks/useHandleNewThread";
+import { moveDraftToProject } from "~/lib/moveDraftToProject";
 import { useProjectPin } from "~/hooks/useProjectGroupUpdate";
 import { useScratchProject } from "~/hooks/useScratchProject";
 import { isTriagePrompt } from "@t3tools/shared/triagePrompt";
-import { useClientSettings } from "~/hooks/useSettings";
-import { seedDraftModelSelection } from "~/lib/seedDraftModelSelection";
 import {
-  deriveLogicalProjectKeyFromSettings,
+  groupIconFallbacks,
   pickableProjectGroups,
-  selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import {
   buildSidebarProjectPickerEntries,
@@ -56,13 +54,15 @@ interface DraftHeroHeadlineProps {
  * launcher list them (pen fsQuY): pinned projects, the most recent others, a
  * way to every project, then the no-project and add-project rows.
  */
-export function useProjectPickerModel(activeProjectRef: ScopedProjectRef | null) {
+export function useProjectPickerModel(
+  activeProjectRef: ScopedProjectRef | null,
+  draftId: DraftId | null = null,
+) {
   const messages = useMessages();
   const projects = useProjects();
   const { environments } = useEnvironments();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const projectGroupingSettings = useClientSettings(selectProjectGroupingSettings);
-  const openAddProject = () => openCommandPalette({ open: "add-project" });
+  const openAddProject = () => openCommandPalette({ open: "add-project", draftId });
   const openAllProjects = () => openCommandPalette({ open: "new-thread-in" });
   const { scratchEnvironmentId, scratchWorkspaceRootFor, scratchUnavailableReason } =
     useScratchProject();
@@ -123,7 +123,6 @@ export function useProjectPickerModel(activeProjectRef: ScopedProjectRef | null)
   const hiddenProjectCount = menuEntries.length - pinnedEntries.length - recentEntries.length;
   return {
     projects,
-    projectGroupingSettings,
     primaryEnvironmentId,
     environments,
     activeProjectGroup,
@@ -189,7 +188,13 @@ export function ProjectPickerRows({
       <DraftProjectRow
         key={group.projectKey}
         selected={group.projectKey === selectedProjectKey}
-        icon={<ProjectFavicon project={targetProject} className="size-4 shrink-0" />}
+        icon={
+          <ProjectFavicon
+            project={targetProject}
+            fallbackProjects={groupIconFallbacks(group.memberProjects, targetProject)}
+            className="size-4 shrink-0"
+          />
+        }
         label={targetProject.title}
         badge={
           model.showProjectEnvironments ? (
@@ -220,8 +225,8 @@ export function ProjectPickerRows({
                     size="icon-micro"
                     aria-label={
                       pinned
-                        ? gt("Unpin {name}", { name: group.displayName })
-                        : gt("Pin {name}", { name: group.displayName })
+                        ? gt`Unpin ${{ name: group.displayName }}`
+                        : gt`Pin ${{ name: group.displayName }}`
                     }
                     aria-pressed={pinned}
                     onClick={() => model.toggleProjectGroupPin(group)}
@@ -230,7 +235,7 @@ export function ProjectPickerRows({
               >
                 {pinned ? <PinOffIcon /> : <PinIcon />}
               </TooltipTrigger>
-              <TooltipPopup side="top">{pinned ? gt("Unpin") : gt("Pin")}</TooltipPopup>
+              <TooltipPopup side="top">{pinned ? gt`Unpin` : gt`Pin`}</TooltipPopup>
             </Tooltip>
           ) : null
         }
@@ -241,7 +246,7 @@ export function ProjectPickerRows({
     <>
       {model.pinnedEntries.length > 0 ? (
         <>
-          {groupLabels ? <DraftProjectGroupLabel>{gt("Pinned")}</DraftProjectGroupLabel> : null}
+          {groupLabels ? <DraftProjectGroupLabel>{gt`Pinned`}</DraftProjectGroupLabel> : null}
           {model.pinnedEntries.map(renderProjectRow)}
         </>
       ) : null}
@@ -249,7 +254,7 @@ export function ProjectPickerRows({
         <>
           {groupLabels ? (
             <DraftProjectGroupLabel>
-              {gt("Recent", { $context: "recently used projects" })}
+              {gt({ context: "recently used projects" })`Recent`}
             </DraftProjectGroupLabel>
           ) : null}
           {model.recentEntries.map(renderProjectRow)}
@@ -258,7 +263,7 @@ export function ProjectPickerRows({
       {model.menuEntries.length > 0 ? (
         <DraftProjectRow
           icon={<FoldersIcon className="size-4 shrink-0 text-muted-foreground" />}
-          label={gt("All projects…")}
+          label={gt`All projects…`}
           detail={String(model.menuEntries.length)}
           onSelect={onAllProjects ?? model.openAllProjects}
         />
@@ -270,8 +275,8 @@ export function ProjectPickerRows({
         <DraftProjectRow
           selected={scratchSelected}
           icon={<MessageSquareDashedIcon className="size-4 shrink-0 text-muted-foreground" />}
-          label={gt("No project")}
-          detail={concise ? "" : gt("Its own folder, no git")}
+          label={gt`No project`}
+          detail={concise ? "" : gt`Its own folder, no git`}
           shortcut={model.noProjectShortcut}
           onSelect={onNoProject}
           {...(onFocusNoProject ? { onFocus: onFocusNoProject } : {})}
@@ -279,8 +284,8 @@ export function ProjectPickerRows({
       ) : null}
       <DraftProjectRow
         icon={<FolderPlusIcon className="size-4 shrink-0 text-muted-foreground" />}
-        label={gt("Add project…")}
-        detail={concise ? "" : gt("Open a folder or clone a repository")}
+        label={gt`Add project…`}
+        detail={concise ? "" : gt`Open a folder or clone a repository`}
         onSelect={model.openAddProject}
       />
     </>
@@ -293,12 +298,8 @@ export function DraftHeroHeadline({
   activeProjectTitle,
 }: DraftHeroHeadlineProps) {
   const gt = useGT();
-  const model = useProjectPickerModel(activeProjectRef);
+  const model = useProjectPickerModel(activeProjectRef, draftId);
   const { projects, environments, activeProjectKey, scratchTargetEnvironmentId } = model;
-  const setLogicalProjectDraftThreadId = useComposerDraftStore(
-    (store) => store.setLogicalProjectDraftThreadId,
-  );
-  const getComposerDraft = useComposerDraftStore((store) => store.getComposerDraft);
   // A boolean, so typing in a draft does not re-render the hero.
   const isTriageDraftPrompt = useComposerDraftStore((store) =>
     draftId ? isTriagePrompt(store.getComposerDraft(draftId)?.prompt ?? "") : false,
@@ -329,19 +330,14 @@ export function DraftHeroHeadline({
       ? `${session.environmentId}:${session.projectId}:${session.logicalProjectKey}`
       : null;
   };
-  // Retargeting an empty draft would overwrite the project's draft and strand browser tabs.
-  const selectProject = (project: (typeof projects)[number], logicalProjectKey: string) => {
+  const selectProject = (project: (typeof projects)[number]) => {
     if (!draftId) {
       return;
     }
     pendingScratchRef.current = null;
-    const projectRef = scopeProjectRef(project.environmentId, project.id);
-    if (!composerDraftHasUserContent(getComposerDraft(draftId))) {
-      void openProjectDraft(projectRef);
-      return;
+    if (!moveDraftToProject(draftId, project)) {
+      void openProjectDraft(scopeProjectRef(project.environmentId, project.id));
     }
-    setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId);
-    seedDraftModelSelection(draftId, projectRef);
   };
   const startScratch = async (): Promise<boolean> => {
     if (scratchTargetEnvironmentId === null || isScratchDraft) {
@@ -355,25 +351,22 @@ export function DraftHeroHeadline({
       return false;
     }
     pendingScratchRef.current = null;
-    selectProject(
-      project,
-      deriveLogicalProjectKeyFromSettings(project, model.projectGroupingSettings),
-    );
+    selectProject(project);
     return true;
   };
   const chooseEntry = (entry: ProjectPickerEntry) => {
     if (entry.group.projectKey === activeProjectKey && !isScratchDraft) return;
-    selectProject(entry.targetProject, entry.group.projectKey);
+    selectProject(entry.targetProject);
   };
 
   // The hero used to be a sentence; screen readers still get one.
   const headingLabel = isScratchDraft
-    ? gt("What should we work on?")
+    ? gt`What should we work on?`
     : hasResolvedProject
-      ? gt("What should we build in {project}?", { project: activeProjectTitle })
+      ? gt`What should we build in ${{ project: activeProjectTitle }}?`
       : model.canChooseProject
-        ? gt("Choose a project to start")
-        : gt("Add a project to start");
+        ? gt`Choose a project to start`
+        : gt`Add a project to start`;
 
   if (isScratchDraft && isTriageDraftPrompt) {
     const environment = environments.find(
@@ -392,7 +385,7 @@ export function DraftHeroHeadline({
       <h1 className="sr-only">{headingLabel}</h1>
       <div
         role="list"
-        aria-label={gt("Projects")}
+        aria-label={gt`Projects`}
         className="flex min-h-0 flex-col gap-0.5 overflow-y-auto"
       >
         <ProjectPickerRows
@@ -404,11 +397,7 @@ export function DraftHeroHeadline({
           onAllProjects={() =>
             openCommandPalette({
               open: "new-thread-in",
-              onSelectProject: (project) =>
-                selectProject(
-                  project,
-                  deriveLogicalProjectKeyFromSettings(project, model.projectGroupingSettings),
-                ),
+              onSelectProject: (project) => selectProject(project),
             })
           }
           onNoProject={() => void startScratch()}

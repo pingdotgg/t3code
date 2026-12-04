@@ -1,5 +1,5 @@
 import { workspaceAreaProps } from "../lib/workspaceFocus";
-import { Outlet, createFileRoute, redirect, useMatches, useNavigate } from "@tanstack/react-router";
+import { Outlet, createFileRoute, redirect, useNavigate, useRouter } from "@tanstack/react-router";
 import { useState, type ReactNode } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useMediaQuery } from "../hooks/useMediaQuery";
@@ -17,6 +17,7 @@ import { useEnvironments } from "../state/environments";
 import { SettingsScopeNotice } from "../components/settings/SettingsScopeNotice";
 import { SETTINGS_DEVICE_ONLY_PATHS } from "../components/settings/settingsScopeAxis";
 import { SettingsPageContainer } from "../components/settings/settingsLayout";
+import { useRenderedSettingsPathname } from "../components/settings/useRenderedSettingsPathname";
 import {
   retainSettingsScope,
   validateSettingsRouteSearch,
@@ -33,31 +34,47 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
   const { environments } = useEnvironments();
   const gt = useGT();
   const m = useMessages();
-  const { hash } = useLayoutPageLocation();
+  // A pending navigation's hash targets the page still loading, not the one on screen.
+  const location = useLayoutPageLocation();
+  const hash = location.pathname === pathname ? location.hash : "";
   const searchTarget = getSettingsSearchTargetScope(hash);
-  const autoSettlementAvailability = searchTarget?.requiresThreadAutoSettlement
-    ? getThreadAutoSettlementSearchAvailability(environments, scope)
+  const agentFeedbackAvailability = searchTarget?.agentFeedbackOnly
+    ? {
+        eligibleEnvironmentIds: environments
+          .filter(
+            (environment) =>
+              environment.connection.phase === "connected" &&
+              environment.serverConfig?.environment.capabilities.agentFeedback === true,
+          )
+          .map((environment) => environment.environmentId),
+        isTargetAvailable:
+          connectedEnvironments.length > 0 &&
+          connectedEnvironments.every(
+            (environment) =>
+              environment.serverConfig?.environment.capabilities.agentFeedback === true,
+          ),
+      }
     : null;
+  const targetAvailability =
+    agentFeedbackAvailability ??
+    (searchTarget?.requiresThreadAutoSettlement
+      ? getThreadAutoSettlementSearchAvailability(environments, scope)
+      : null);
   if (
     scope.kind !== "unavailable" &&
     searchTarget &&
-    autoSettlementAvailability &&
-    !autoSettlementAvailability.isTargetAvailable
+    targetAvailability &&
+    !targetAvailability.isTargetAvailable
   ) {
     return (
       <SettingsScopeNotice
         target="environment"
         targetId={hash}
-        eligibleEnvironmentIds={autoSettlementAvailability.eligibleEnvironmentIds}
+        eligibleEnvironmentIds={targetAvailability.eligibleEnvironmentIds}
       >
-        {autoSettlementAvailability.eligibleEnvironmentIds.length > 0
-          ? gt("{title} requires a supporting environment. Choose one to continue.", {
-              title: m(searchTarget.title),
-            })
-          : gt(
-              "{title} requires a supporting environment. Connect or update an environment to continue.",
-              { title: m(searchTarget.title) },
-            )}
+        {targetAvailability.eligibleEnvironmentIds.length > 0
+          ? gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Choose one to continue.`
+          : gt`${{ title: m(searchTarget.title) }} requires a supporting environment. Connect or update an environment to continue.`}
       </SettingsScopeNotice>
     );
   }
@@ -74,10 +91,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
         : "all";
     return (
       <SettingsScopeNotice target={target} targetId={hash}>
-        {gt(
-          "{title} is not available for the selected target. Choose its owning scope to continue.",
-          { title: m(searchTarget.title) },
-        )}
+        {gt`${{ title: m(searchTarget.title) }} is not available for the selected target. Choose its owning scope to continue.`}
       </SettingsScopeNotice>
     );
   }
@@ -107,8 +121,9 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
 function SettingsContentLayout({ children }: { children: ReactNode }) {
   const gt = useGT();
   const isMobile = useMediaQuery("max-md");
-  const contentArea = workspaceAreaProps("settings", 1, gt("Settings content"));
-  const pathname = useMatches({ select: (matches) => matches.at(-1)!.pathname });
+  const contentArea = workspaceAreaProps("settings", 1, gt`Settings content`);
+  const navPathname = useLayoutPageLocation().pathname;
+  const pathname = useRenderedSettingsPathname();
   const { search, environment } = useSettingsScope();
   const contentScopeKey =
     pathname === "/settings/diagnostics" || pathname === "/settings/providers"
@@ -116,9 +131,9 @@ function SettingsContentLayout({ children }: { children: ReactNode }) {
       : JSON.stringify(search);
   const [restoreSignal, setRestoreSignal] = useState(0);
   return (
-    <AppRouteModal label={gt("Settings")} variant="app-panel">
+    <AppRouteModal label={gt`Settings`} variant="app-panel">
       <div className="relative flex min-h-0 flex-1">
-        <SettingsSidebarNav pathname={pathname} />
+        <SettingsSidebarNav pathname={navPathname} />
         <div
           {...contentArea}
           data-app-modal-pane=""
@@ -139,7 +154,6 @@ function SettingsContentLayout({ children }: { children: ReactNode }) {
               <AppRouteModalClose />
             </div>
           </header>
-
           <div
             key={`${contentScopeKey}:${restoreSignal}`}
             className="min-h-0 flex flex-1 flex-col max-md:overflow-hidden"
@@ -157,7 +171,8 @@ function SettingsPage({ children }: { children?: ReactNode }) {
   const location = useLayoutPageLocation();
   const rawSearch = validateSettingsRouteSearch(location.search);
   const navigate = useNavigate({ from: "/settings" });
-  const pathname = location.pathname;
+  const router = useRouter();
+  const pathname = useRenderedSettingsPathname();
   const page = (
     <SettingsScopeProvider
       search={rawSearch}
@@ -166,7 +181,9 @@ function SettingsPage({ children }: { children?: ReactNode }) {
       onChange={(next) => {
         // Send every axis so retain middleware recognizes "all" as an explicit target.
         void navigate({
-          to: pathname,
+          // Read at call time: subscribing would hand every scope consumer a new context value on
+          // each click. A pending navigation's target wins over the page still on screen.
+          to: router.state.location.pathname,
           search: () => ({
             pane: rawSearch.pane,
             project: next.project,

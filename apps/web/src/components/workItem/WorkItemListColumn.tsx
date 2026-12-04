@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, type ReactNode, type Ref } from "react";
 
 import { cn } from "~/lib/utils";
 import { useLayoutPaneFocusedRef } from "~/layout/layoutPaneContext";
@@ -8,6 +8,9 @@ import { RefreshIcon } from "../ui/refresh-icon";
 import { SettingsPaneHeader, SettingsTabNotch } from "../settings/SettingsTabNotch";
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+
+const FIND_BLOCKER_SELECTOR =
+  '[role="dialog"], [role="alertdialog"], [role="menu"], [aria-modal="true"], dialog[open], [data-keybinding-capture]';
 
 /**
  * A list page's column, shared by Pull requests and Issues: the notch tab with the page's name,
@@ -49,17 +52,19 @@ export function WorkItemListColumn({
   /** Whether the list sits beside an open review as its own pane. */
   split: boolean;
   listBody: ReactNode;
-  scrollRef: RefObject<HTMLDivElement | null>;
+  scrollRef: Ref<HTMLDivElement>;
 }) {
   const contentArea = workspaceAreaProps(area, 1, title);
   const focusedRef = useLayoutPaneFocusedRef();
   const searchRef = useRef<HTMLDivElement | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- window keydown listener focuses the visible search input on Cmd/Ctrl+F
   useEffect(() => {
+    if (maximizedAway) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (!focusedRef.current || event.defaultPrevented) return;
       if (event.key.toLowerCase() !== "f" || !(event.metaKey || event.ctrlKey)) return;
       if (event.altKey || event.shiftKey) return;
+      if (event.target instanceof Element && event.target.closest(FIND_BLOCKER_SELECTOR)) return;
       event.preventDefault();
       const input = searchRef.current?.querySelector("input");
       input?.focus();
@@ -67,7 +72,7 @@ export function WorkItemListColumn({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusedRef]);
+  }, [focusedRef, maximizedAway]);
 
   return (
     <div
@@ -81,9 +86,9 @@ export function WorkItemListColumn({
         split && "overflow-hidden md:rounded-pane md:rounded-ss-none",
       )}
     >
-      {/* A closed right panel leaves this column full-width, so the header reserves native
-          window controls. */}
-      <SettingsPaneHeader transparent trailingEdge={!rightPanelOpen}>
+      {/* Beside an open review that pane holds the window's top-right corner; otherwise
+          the layout pane's own edge decides. */}
+      <SettingsPaneHeader transparent trailingEdge={split || rightPanelOpen ? false : undefined}>
         {/* Maximized away, the open review's notch holds the pane's tabs instead. */}
         {maximizedAway ? null : (
           <SettingsTabNotch title={title} icon={icon}>

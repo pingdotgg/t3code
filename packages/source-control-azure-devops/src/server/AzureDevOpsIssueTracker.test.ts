@@ -214,6 +214,30 @@ describe("AzureDevOpsIssueTracker", () => {
     }),
   );
 
+  it.effect("reads a Bug's text from Repro Steps when it has no Description", () =>
+    Effect.gen(function* () {
+      const { "System.Description": _description, ...fields } = WORK_ITEM.fields;
+      const bug = {
+        ...WORK_ITEM,
+        fields: { ...fields, "Microsoft.VSTS.TCM.ReproSteps": "<div>Open the composer.</div>" },
+      };
+      const writes: Array<string[]> = [];
+      const api = yield* tracker((args) => {
+        if (args[0] === "boards" && args[2] === "update") writes.push([...args]);
+        return args[0] === "boards" ? encode(bug) : answer(args);
+      });
+      const scope = { cwd: "/w", host: "dev.azure.com", scope: "acme/Web App", key: "7" };
+      const issue = yield* api.getIssue(scope);
+      expect(issue.body).toBe("<div>Open the composer.</div>");
+      yield* api.update!({ ...scope, body: "Close it.", labels: ["ui"] });
+      expect(
+        writes.map((args) =>
+          args.slice(args.indexOf("--id") + 2, args.indexOf("--only-show-errors")),
+        ),
+      ).toEqual([["--fields", "System.Tags=ui", "Microsoft.VSTS.TCM.ReproSteps=Close it."]]);
+    }),
+  );
+
   it.effect("filters open work items by the project's own finished states", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -532,6 +556,34 @@ describe("AzureDevOpsIssueTracker", () => {
       );
       expect(error.detail).toBe("Could not write the Azure DevOps request body.");
       expect(error.cause).toBe(denied);
+    }),
+  );
+  it.effect("lists team members as assignees when az writes isContainer as null", () =>
+    Effect.gen(function* () {
+      const api = yield* tracker((args) => {
+        if (args.includes("list-member")) {
+          // `az devops team list-member` writes the fields it has no value for as null.
+          return encode([
+            {
+              identity: {
+                displayName: "Octo Cat",
+                uniqueName: "octo@acme.test",
+                imageUrl: "https://dev.azure.com/acme/_api/_common/identityImage?id=1",
+                isContainer: null,
+                inactive: null,
+              },
+            },
+          ]);
+        }
+        if (args[1] === "team") return encode([{ id: "team-1" }]);
+        return encode({ value: [] });
+      });
+      const candidates = yield* api.listCandidates!({
+        cwd: "/w",
+        host: "dev.azure.com",
+        scope: "acme/Web App",
+      });
+      expect(candidates.assignees.map((assignee) => assignee.login)).toEqual(["octo@acme.test"]);
     }),
   );
 });

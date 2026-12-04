@@ -8,14 +8,17 @@ import {
   ThreadId,
   type PullRequestCheck,
   type ScopedThreadRef,
+  type ThreadIssueLink,
 } from "@t3tools/contracts";
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   issuesSupported: false,
   isDraft: false,
+  headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
   extraStatus: null as PullRequestCheck["status"] | null,
   mergeMethods: ["merge"] as Array<"merge" | "squash" | "rebase">,
@@ -58,6 +61,7 @@ const queryData = () => ({
   title: "Test PR",
   state: "open",
   isDraft: state.isDraft,
+  headSha: state.headSha,
   mergeability: "mergeable",
   headBranch: "feature",
   baseBranch: "main",
@@ -130,6 +134,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -177,19 +182,21 @@ it("merges with the last selected merge method", async () => {
   const { container } = screen;
   state.mergeMethods = ["merge", "squash"];
   useUiStateStore.getState().setPullRequestMergeMethod("squash");
-  await act(async () => {
-    await screen.rerender(
-      <ThreadDetailsPrRow
-        environmentId={EnvironmentId.make("environment")}
-        pr={null}
-        number={1}
-        status={null}
-        project={repositoryProject}
-        label="Test PR"
-        onOpen={vi.fn()}
-      />,
-    );
-  });
+  const rerender = () =>
+    act(async () => {
+      await screen.rerender(
+        <ThreadDetailsPrRow
+          environmentId={EnvironmentId.make("environment")}
+          pr={null}
+          number={1}
+          status={null}
+          project={repositoryProject}
+          label="Test PR"
+          onOpen={vi.fn()}
+        />,
+      );
+    });
+  await rerender();
   const clickMerge = async (scope: ParentNode) =>
     await act(async () => {
       [...scope.querySelectorAll("button")]
@@ -199,10 +206,17 @@ it("merges with the last selected merge method", async () => {
   await clickMerge(container);
   const dialog = document.querySelector('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("using squash");
+  // A push that a background refresh picks up while the confirmation is open.
+  state.headSha = "pushed-head";
+  await rerender();
   await clickMerge(dialog);
   expect(state.perform).toHaveBeenCalledWith(
     expect.objectContaining({
-      input: expect.objectContaining({ action: "merge", mergeMethod: "squash" }),
+      input: expect.objectContaining({
+        action: "merge",
+        mergeMethod: "squash",
+        expectedHeadSha: "shown-head",
+      }),
     }),
   );
 });
@@ -259,6 +273,7 @@ async function setup() {
   state.updateToast.mockReset();
 
   state.issuesSupported = false;
+  state.headSha = "shown-head";
   state.isDraft = false;
   state.status = "success";
   state.extraStatus = null;
@@ -387,29 +402,69 @@ it("names a linked pull request row by its kind, number and title, not its URL",
   expect(exposedNumbers).toHaveLength(0);
 });
 
-it("names a linked issue row by its kind, number and title, not its URL", async () => {
+it("folds linked pull requests per thread and folds them from the row that opened them", async () => {
   await using screen = await setup();
+  state.projects = [repositoryProject];
+  state.pullRequests = [1, 2].map((number) => ({
+    host: "github.com",
+    repository: "owner/repo",
+    number,
+    url: `https://github.com/owner/repo/pull/${number}`,
+    source: "manual",
+    linkedAt: `2026-10-3${number}T00:00:00.000Z`,
+    snapshot: null,
+    stack: null,
+  }));
+  const otherThread = { ...threadRef, threadId: ThreadId.make("other-thread") };
+  const show = (ref: ScopedThreadRef) =>
+    act(async () => {
+      await screen.rerender(
+        <ThreadDetailsThreadPrRows threadRef={ref} project={repositoryProject as never} />,
+      );
+    });
+  await show(threadRef);
+  await screen.getByRole("button", { name: "Show 1 more" }).click();
+  const less = screen.getByRole("button", { name: "Show less" });
+  await expect.element(less).toBeVisible();
+  const list = screen.container.querySelector("[data-thread-details-pr-list]")!;
+  expect(less.element().compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBe(
+    Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+
+  await show(otherThread);
+  await expect.element(screen.getByRole("button", { name: "Show 1 more" })).toBeVisible();
+  await show(threadRef);
+  await expect.element(screen.getByRole("button", { name: "Show less" })).toBeVisible();
+});
+
+it("names the first linked issue and reveals more issues on demand", async () => {
+  await using screen = await setup();
+  const issue: ThreadIssueLink = {
+    tracker: IssueTrackerKind.make("github"),
+    host: "github.com",
+    scope: "owner/repo",
+    key: "123",
+    projectId: ProjectId.make("repository"),
+    url: "https://github.com/owner/repo/issues/123",
+    source: "manual",
+    linkedAt: "2026-10-30T00:00:00.000Z",
+    displayKey: "#123",
+    title: "Sidebar flickers on resize",
+  };
   await act(async () => {
     await screen.rerender(
       <ThreadDetailsIssueRows
         links={[
+          issue,
           {
-            tracker: IssueTrackerKind.make("github"),
-            host: "github.com",
-            scope: "owner/repo",
-            key: "123",
-            projectId: ProjectId.make("repository"),
-            url: "https://github.com/owner/repo/issues/123",
-            source: "manual",
-            linkedAt: "2026-10-30T00:00:00.000Z",
-            displayKey: "#123",
-            title: "Sidebar flickers on resize",
+            ...issue,
+            key: "124",
+            displayKey: "#124",
+            url: "https://github.com/owner/repo/issues/124",
+            title: "Tab list jumps",
           },
         ]}
-        threadRef={{
-          environmentId: EnvironmentId.make("environment"),
-          threadId: ThreadId.make("thread"),
-        }}
+        threadRef={threadRef}
       />,
     );
   });
@@ -433,6 +488,14 @@ it("names a linked issue row by its kind, number and title, not its URL", async 
     row.dispatchEvent(externalClick);
   });
   expect(externalClick.defaultPrevented).toBe(false);
+  const extra = screen.getByRole("link", { name: "Issue #124: Tab list jumps" });
+  await expect.element(extra).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Show 1 more" }).click();
+  await expect.element(extra).toBeVisible();
+  // The details card leaves this list out of its density measurement.
+  expect(extra.element().closest("[data-thread-details-issue-list]")).not.toBeNull();
+  await screen.getByRole("button", { name: "Show less" }).click();
+  await expect.element(extra).not.toBeInTheDocument();
 });
 
 it("keeps Ready pending when refreshed detail becomes mergeable before the action settles", async () => {
@@ -476,4 +539,34 @@ it("keeps Ready pending when refreshed detail becomes mergeable before the actio
     await result;
   });
   await expect.element(screen.getByRole("button", { name: "Merge", exact: true })).toBeEnabled();
+});
+
+it("replaces the focused pull request card with the hovered action tooltip", async () => {
+  await using screen = await setup();
+  await screen.rerender(
+    <div style={{ width: 320, paddingTop: 320 }}>
+      <SharedTooltipProvider>
+        <ThreadDetailsPrRow
+          environmentId={EnvironmentId.make("environment")}
+          pr={null}
+          number={1}
+          status={null}
+          project={repositoryProject}
+          label="Test PR"
+          onOpen={vi.fn()}
+        />
+      </SharedTooltipProvider>
+    </div>,
+  );
+  const popups = () => document.querySelectorAll('[data-slot="tooltip-popup"]');
+
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("button", { name: /Test PR/ })).toHaveFocus();
+  await expect.element(page.getByText("main ← feature")).toBeVisible();
+  expect(popups()).toHaveLength(1);
+
+  await userEvent.hover(screen.getByRole("button", { name: "Merge", exact: true }));
+  await expect.element(page.getByText(/Merge this pull request/)).toBeVisible();
+  await expect.element(page.getByText("main ← feature")).not.toBeInTheDocument();
+  expect(popups()).toHaveLength(1);
 });

@@ -1,7 +1,6 @@
 import type { ChangeRequestTerminology } from "@t3tools/client-runtime/source-control-clients";
-import { Tooltip, TooltipTrigger, TooltipPopup } from "../ui/tooltip";
 import type { EnvironmentId, PullRequestRef, PullRequestStackMembership } from "@t3tools/contracts";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, Var, select } from "gt-react";
 import { useState } from "react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
 import { Menu, MenuTrigger, MenuPopup, MenuGroup, MenuGroupLabel, MenuItem } from "../ui/menu";
@@ -9,6 +8,7 @@ import { PullRequestStackLayers } from "./PullRequestStackLayers";
 import { PullRequestStackHeader } from "./PullRequestStackHeader";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { changeRequestTermKind } from "./changeRequestTerm";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 // Mount only on open to avoid per-row stack fetches.
 function StackBody({
@@ -57,11 +57,15 @@ function StackBody({
       <MenuGroupLabel>
         {query.error ??
           (query.isPending
-            ? gt("Loading stack…")
-            : gt(
-                "This {term, select, mr {merge request} cr {change request} other {pull request}} is no longer in a stack.",
+            ? gt`Loading stack…`
+            : gt`This ${select(
                 { term: changeRequestTermKind(terminology) },
-              ))}
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} is no longer in a stack.`)}
       </MenuGroupLabel>
     </>
   );
@@ -84,38 +88,34 @@ export function PullRequestStackPopover({
   const [open, setOpen] = useState(false);
   return (
     <Menu open={open} onOpenChange={setOpen}>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <MenuTrigger
-              nativeButton={false}
-              render={
-                <span
-                  role="button"
-                  tabIndex={0}
-                  className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-meta text-muted-foreground"
-                />
-              }
-              aria-label={gt("Stack {number}, layer {position} of {size}", {
-                number: membership.number,
-                position: membership.position,
-                size: membership.size,
-              })}
-              onClick={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
-            >
-              <PullRequestGlyph.stack aria-hidden className="size-3" />
-              {membership.position}/{membership.size}
-            </MenuTrigger>
-          }
-        />
-        <TooltipPopup>
-          <T>
-            View stack #<Var>{membership.number}</Var>, layer <Var>{membership.position}</Var> of{" "}
-            <Var>{membership.size}</Var>
-          </T>
-        </TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <MenuTrigger
+            nativeButton={false}
+            render={
+              <span
+                role="button"
+                tabIndex={0}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 text-meta text-muted-foreground"
+              />
+            }
+            aria-label={gt`Stack ${{ number: membership.number }}, layer ${{ position: membership.position }} of ${{ size: membership.size }}`}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            <PullRequestGlyph.stack aria-hidden className="size-3" />
+            {membership.position}/{membership.size}
+          </MenuTrigger>
+        }
+        label={
+          <>
+            <T>
+              View stack #<Var>{membership.number}</Var>, layer <Var>{membership.position}</Var> of{" "}
+              <Var>{membership.size}</Var>
+            </T>
+          </>
+        }
+      />
       <MenuPopup
         align="start"
         onClick={(event) => event.stopPropagation()}

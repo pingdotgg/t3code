@@ -19,6 +19,19 @@ import { PullRequestListGhost } from "./PullRequestGhosts";
 import { PullRequestGlyph } from "./pullRequestIcons";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
 
+const queryGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function shortQuery(query: string): string {
+  if (query.length <= 48) return query;
+  // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
+  let shown = "";
+  for (const { segment } of queryGraphemes.segment(query)) {
+    if (shown.length + segment.length > 48) break;
+    shown += segment;
+  }
+  return `${shown.trimEnd()}…`;
+}
+
 /** The list's one notice shape, shared with the page's unavailable and sign-in states. */
 export function PullRequestListNotice({
   icon: Icon,
@@ -79,7 +92,7 @@ function CheckAgainButton({
   return (
     <Button size="sm" variant="ghost" disabled={refreshing} onClick={onRefresh}>
       <RefreshIcon size="sm" refreshing={refreshing} />
-      {refreshing ? gt("Checking...") : gt("Check again")}
+      {refreshing ? gt`Checking...` : gt`Check again`}
     </Button>
   );
 }
@@ -128,7 +141,7 @@ export function PullRequestListEmptyState({
   onRefresh: () => void;
 }) {
   const gt = useGT();
-  const shownQuery = query.length > 48 ? `${query.slice(0, 48)}…` : query;
+  const shownQuery = shortQuery(query);
   if (!hasProjects) {
     return (
       <PullRequestPageEmpty
@@ -163,13 +176,10 @@ export function PullRequestListEmptyState({
   if (signIn) {
     return (
       <PullRequestPageEmpty
-        title={gt("Sign in to {host}", { host: signIn.hostLabel })}
+        title={gt`Sign in to ${{ host: signIn.hostLabel }}`}
         description={
           signIn.detail ??
-          gt("Sign in to {host} on this server to see {changeRequests}.", {
-            host: signIn.hostLabel,
-            changeRequests: signIn.changeRequestPlural,
-          })
+          gt`Sign in to ${{ host: signIn.hostLabel }} on this server to see ${{ changeRequests: signIn.changeRequestPlural }}.`
         }
         actions={<CheckAgainButton refreshing={refreshing} onRefresh={onRefresh} />}
       >
@@ -200,7 +210,7 @@ export function PullRequestListEmptyState({
     return (
       <PullRequestListGhost
         rows={5}
-        caption={gt("Searching every host for “{query}”", { query: shownQuery })}
+        caption={gt`Searching every host for “${{ query: shownQuery }}”`}
       />
     );
   }
@@ -242,7 +252,7 @@ export function PullRequestListEmptyState({
         {/* The filters were only applied to the pages read so far. */}
         {canLoadMore ? (
           <Button size="sm" variant="secondary" disabled={loadingMore} onClick={onLoadMore}>
-            {loadingMore ? gt("Loading...") : gt("Load more pull requests")}
+            {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
           </Button>
         ) : null}
       </PullRequestListNotice>
@@ -257,7 +267,7 @@ export function PullRequestListEmptyState({
         <>
           {canLoadMore ? (
             <Button size="sm" variant="ghost" disabled={loadingMore} onClick={onLoadMore}>
-              {loadingMore ? gt("Loading...") : gt("Load more pull requests")}
+              {loadingMore ? gt`Loading...` : gt`Load more pull requests`}
             </Button>
           ) : null}
           <CheckAgainButton refreshing={refreshing} onRefresh={onRefresh} />

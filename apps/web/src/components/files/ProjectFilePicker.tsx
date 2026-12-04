@@ -18,6 +18,7 @@ import { CommandPaletteResults } from "../CommandPaletteResults";
 import { Kbd } from "../ui/kbd";
 import {
   getProjectFilePickerMatches,
+  groupMatchRanges,
   PROJECT_FILE_PICKER_RESULT_LIMIT,
 } from "./ProjectFilePicker.logic";
 import { useProjectFilePickerQuery } from "./projectFilesQueryState";
@@ -50,17 +51,17 @@ function HighlightedFuzzyText(props: {
   if (!props.active) return props.value;
 
   const parts: ReactNode[] = [];
-  let start = 0;
-  for (const index of props.indices) {
-    if (start < index) parts.push(props.value.slice(start, index));
+  let cursor = 0;
+  for (const [start, end] of groupMatchRanges(props.indices)) {
+    if (cursor < start) parts.push(props.value.slice(cursor, start));
     parts.push(
-      <strong className="font-semibold text-foreground" key={index}>
-        {props.value[index]}
+      <strong className="font-semibold text-foreground" key={start}>
+        {props.value.slice(start, end)}
       </strong>,
     );
-    start = index + 1;
+    cursor = end;
   }
-  if (start < props.value.length) parts.push(props.value.slice(start));
+  if (cursor < props.value.length) parts.push(props.value.slice(cursor));
 
   return <span className="text-muted-foreground">{parts}</span>;
 }
@@ -84,10 +85,10 @@ function EmptyProjectFilePicker(props: { readonly escapeLabel: string }) {
   const gt = useGT();
   return (
     <CommandPaletteContent
-      aria-label={gt("File picker")}
+      aria-label={gt`File picker`}
       escapeLabel={props.escapeLabel}
-      footerActionLabel={gt("Open file")}
-      inputProps={{ ...FILE_PICKER_INPUT_PROPS, disabled: true, placeholder: gt("Search files…") }}
+      footerActionLabel={gt`Open file`}
+      inputProps={{ ...FILE_PICKER_INPUT_PROPS, disabled: true, placeholder: gt`Search files…` }}
       mode="none"
       testId="project-file-picker"
       value=""
@@ -165,12 +166,13 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
 
   return (
     <CommandPaletteContent
-      aria-label={gt("File picker")}
+      aria-label={gt`File picker`}
       autoHighlight="always"
       escapeLabel={props.escapeLabel}
-      footerActionLabel={gt("Open file")}
-      inputProps={{ ...FILE_PICKER_INPUT_PROPS, placeholder: gt("Search files…") }}
+      footerActionLabel={gt`Open file`}
+      inputProps={{ ...FILE_PICKER_INPUT_PROPS, placeholder: gt`Search files…` }}
       mode="none"
+      items={items.map((item) => item.value)}
       onItemHighlighted={(value) => {
         setHighlightedItemValue(typeof value === "string" ? value : null);
       }}
@@ -188,7 +190,7 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
         isActionsOnly={false}
         keybindings={keybindings}
         onExecuteItem={(item) => {
-          if (item.kind !== "action") return;
+          if (item.kind !== "action" || result.isPending) return;
           props.setOpen(false);
           void item.run();
         }}

@@ -1,7 +1,11 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import { it as effectIt } from "@effect/vitest";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type { PullRequestAnswerHandlers } from "@t3tools/client-runtime/state/pull-requests";
 import {
   EnvironmentId,
   ProjectId,
+  type PullRequestDetail,
   type PullRequestListEntry,
   type PullRequestListInput,
   PullRequestUnavailableError,
@@ -10,19 +14,26 @@ import {
   type PullRequestSummary,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const listAnswers = vi.hoisted(() => new Map<string, unknown>());
+const observations = vi.hoisted(() => ({
+  handlers: undefined as PullRequestAnswerHandlers | undefined,
+}));
+const registry = await vi.hoisted(async () =>
+  (await import("effect/reactivity")).AtomRegistry.make(),
+);
 
-vi.mock("@effect/atom-react", async (importOriginal) => {
-  const { AtomRegistry } = await import("effect/reactivity");
-  const registry = AtomRegistry.make();
-  return {
-    ...(await importOriginal<typeof import("@effect/atom-react")>()),
-    useAtomValue: (atom: Atom.Atom<unknown>) => registry.get(atom),
-  };
-});
+vi.mock("@effect/atom-react", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@effect/atom-react")>()),
+  useAtomValue: <A, B>(atom: Atom.Atom<A>, select?: (value: A) => B) => {
+    const value = registry.get(atom);
+    return select === undefined ? value : select(value);
+  },
+}));
+vi.mock("../rpc/atomRegistry", () => ({ appAtomRegistry: registry }));
 vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@t3tools/client-runtime/state/pull-requests")>();
@@ -30,14 +41,22 @@ vi.mock("@t3tools/client-runtime/state/pull-requests", async (importOriginal) =>
     ...actual,
     createPullRequestEnvironmentAtoms: (
       ...args: Parameters<typeof actual.createPullRequestEnvironmentAtoms>
-    ) => ({
-      ...actual.createPullRequestEnvironmentAtoms(...args),
-      list: ({ environmentId }: { readonly environmentId: string }) =>
-        listAnswers.get(environmentId),
-    }),
+    ) => {
+      observations.handlers = args[1];
+      return {
+        ...actual.createPullRequestEnvironmentAtoms(...args),
+        list: ({ environmentId }: { readonly environmentId: string }) =>
+          listAnswers.get(environmentId),
+      };
+    },
   };
 });
 
+import {
+  readPullRequestDetailSnapshot,
+  writePullRequestDetailSnapshot,
+} from "../components/pullRequest/pullRequestDetail.logic";
+import { environmentProjects } from "./projects";
 import {
   newestPullRequestObservation,
   observedPullRequestSummary,
@@ -51,6 +70,7 @@ import {
   threadPullRequestLinkToSummary,
   observeFailedPullRequestList,
   usePullRequestList,
+  useSharedPullRequestSummary,
 } from "./pullRequests";
 
 it("observes both typed list failures without changing their status or replaying cached timestamps", () => {
@@ -190,11 +210,14 @@ describe("pull request summary cache", () => {
     expect(newestPullRequestSummary(fresh, saved)).toBe(fresh);
     expect(threadPullRequestLinkToSummary({ ...link, snapshot: null }, stale.projectId)).toBeNull();
     expect(
-      threadPullRequestLinkToSummary(
-        { ...link, snapshot: { ...link.snapshot, updatedAt: null } },
-        stale.projectId,
+      newestPullRequestSummary(
+        stale,
+        threadPullRequestLinkToSummary(
+          { ...link, snapshot: { ...link.snapshot, state: "merged", updatedAt: null } },
+          stale.projectId,
+        ),
       ),
-    ).toBeNull();
+    ).toMatchObject({ state: "merged" });
   });
 });
 
@@ -257,6 +280,16 @@ describe("pull request observations", () => {
     expect(observedPullRequestSummary(state)?.checksState).toBe("passing");
     state = observePullRequestChecks(state, checksRead("failing", undefined, 1));
     expect(observedPullRequestSummary(state)?.checksState).toBe("passing");
+  });
+
+  it("keeps the summary object when a checks reread changes no state", () => {
+    let state = fromSummary(summary({ checksState: "pending", observedAt: 100 }), 1);
+    state = observePullRequestChecks(state, checksRead("passing", 300, 2));
+    const shown = observedPullRequestSummary(state);
+    state = observePullRequestChecks(state, checksRead("passing", 300, 3));
+    expect(observedPullRequestSummary(state)).toBe(shown);
+    state = observePullRequestChecks(state, checksRead("failing", 400, 4));
+    expect(observedPullRequestSummary(state)?.checksState).toBe("failing");
   });
 
   it("shows nothing until some read has described the pull request", () => {
@@ -326,6 +359,244 @@ describe("pull request list answers across a reload", () => {
   const local = EnvironmentId.make("env-local");
   const remote = EnvironmentId.make("env-remote");
   const input: PullRequestListInput = { state: "open", involvement: "all", limit: 99 };
+
+  const gitlabEnvironment = EnvironmentId.make("gitlab-checkout");
+  const openMergeRequest = {
+    ...listEntry(7),
+    provider: SourceControlProviderKind.make("gitlab"),
+    host: "gitlab.com",
+    url: "https://gitlab.com/pingdotgg/t3code/-/merge_requests/7",
+    workspaceRoot: "/repo",
+    body: "",
+    changedFiles: 1,
+    closedAt: null,
+    mergedAt: null,
+    reviewers: [],
+    checks: [],
+    mergeCapabilities: { merge: true, squash: true, rebase: false },
+    capabilities: {
+      diff: true,
+      comment: false,
+      search: true,
+      actions: [],
+      mergeMethods: [],
+      review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+      reviewers: { request: false, listCandidates: false },
+    },
+    viewerPermissions: {
+      actions: [],
+      comment: false,
+      resolve: false,
+      verdicts: [],
+      requestReviewers: false,
+    },
+  } satisfies PullRequestDetail & PullRequestListEntry;
+  const checkout = {
+    projectId: openMergeRequest.projectId,
+    repository: openMergeRequest.repository,
+    number: openMergeRequest.number,
+  };
+  const hosted = { ...checkout, host: openMergeRequest.host };
+  const mergedAt = "2026-07-03T00:00:00Z";
+  const mergedMergeRequest = {
+    ...openMergeRequest,
+    state: "merged",
+    updatedAt: mergedAt,
+    closedAt: mergedAt,
+    mergedAt,
+  } satisfies PullRequestDetail;
+  const project: EnvironmentProject = {
+    id: checkout.projectId,
+    environmentId: gitlabEnvironment,
+    title: "t3code",
+    workspaceRoot: "/repo",
+    repositoryIdentity: {
+      canonicalKey: "gitlab.com/pingdotgg/t3code",
+      locator: {
+        source: "git-remote",
+        remoteName: "origin",
+        remoteUrl: "https://gitlab.com/pingdotgg/t3code.git",
+      },
+      provider: openMergeRequest.provider,
+    },
+    defaultModelSelection: null,
+    scripts: [],
+    createdAt: openMergeRequest.createdAt,
+    updatedAt: openMergeRequest.updatedAt,
+  };
+
+  it.each([true, false])(
+    "reconciles checkout and hosted snapshots on reload (checkout merged: %s)",
+    (checkoutMerged) => {
+      const environmentId = EnvironmentId.make(`gitlab-reloaded-${checkoutMerged}`);
+      const storage = makeStorage();
+      writePullRequestDetailSnapshot(
+        storage,
+        environmentId,
+        hosted,
+        checkoutMerged ? openMergeRequest : mergedMergeRequest,
+      );
+      writePullRequestDetailSnapshot(
+        storage,
+        environmentId,
+        checkout,
+        checkoutMerged ? mergedMergeRequest : openMergeRequest,
+      );
+      const projectLookup = vi
+        .spyOn(environmentProjects, "projectAtom")
+        .mockReturnValue(Atom.make(project));
+      vi.stubGlobal("window", { localStorage: storage });
+      try {
+        expect(readPullRequestDetailSnapshot(storage, environmentId, hosted)?.state).toBe(
+          checkoutMerged ? "open" : "merged",
+        );
+        expect(
+          useSharedPullRequestSummary(environmentId, checkout, { restoreDetail: true })?.state,
+        ).toBe("merged");
+        expect(
+          useSharedPullRequestSummary(environmentId, hosted, { restoreDetail: true })?.state,
+        ).toBe("merged");
+      } finally {
+        vi.unstubAllGlobals();
+        projectLookup.mockRestore();
+      }
+    },
+  );
+
+  it("ignores a hostless cached detail left by the checkout's previous remote", () => {
+    const environmentId = EnvironmentId.make("gitlab-remote-changed");
+    const storage = makeStorage();
+    writePullRequestDetailSnapshot(storage, environmentId, checkout, {
+      ...mergedMergeRequest,
+      url: "https://gitlab.com/someone-else/fork/-/merge_requests/7",
+    });
+    const projectLookup = vi
+      .spyOn(environmentProjects, "projectAtom")
+      .mockReturnValue(Atom.make(project));
+    vi.stubGlobal("window", { localStorage: storage });
+    try {
+      expect(
+        useSharedPullRequestSummary(environmentId, checkout, { restoreDetail: true }),
+      ).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+      projectLookup.mockRestore();
+    }
+  });
+
+  effectIt.effect("shares live observations between GitLab checkout and hosted references", () =>
+    Effect.gen(function* () {
+      const projectLookup = vi
+        .spyOn(environmentProjects, "projectAtom")
+        .mockReturnValue(Atom.make(project));
+      try {
+        const detail = observations.handlers!.detail!;
+        yield* detail(
+          { environmentId: gitlabEnvironment, input: checkout },
+          openMergeRequest,
+          registry,
+        );
+        expect(useSharedPullRequestSummary(gitlabEnvironment, hosted)?.state).toBe("open");
+        yield* detail(
+          { environmentId: gitlabEnvironment, input: hosted },
+          mergedMergeRequest,
+          registry,
+        );
+        expect(useSharedPullRequestSummary(gitlabEnvironment, checkout)?.state).toBe("merged");
+        expect(
+          useSharedPullRequestSummary(gitlabEnvironment, { ...hosted, host: "gitlab.example.com" }),
+        ).toBeNull();
+      } finally {
+        projectLookup.mockRestore();
+      }
+    }),
+  );
+
+  effectIt.effect(
+    "shares Azure status between a bare checkout selector and the hosted repository path",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("azure-checkout");
+        const provider = SourceControlProviderKind.make("azure-devops");
+        const url = "https://dev.azure.com/acme/platform/_git/web/pullrequest/7";
+        const azureCheckout = { ...checkout, repository: "web" };
+        const azureHosted = {
+          ...hosted,
+          host: "dev.azure.com",
+          repository: "acme/platform/_git/web",
+        };
+        const azureProject: EnvironmentProject = {
+          ...project,
+          environmentId,
+          repositoryIdentity: {
+            provider,
+            canonicalKey: "dev.azure.com/acme/platform/_git/web",
+            name: "web",
+            locator: {
+              source: "git-remote",
+              remoteName: "origin",
+              remoteUrl: "https://dev.azure.com/acme/platform/_git/web",
+            },
+          },
+        };
+        const projectLookup = vi
+          .spyOn(environmentProjects, "projectAtom")
+          .mockReturnValue(Atom.make(azureProject));
+        try {
+          const detail = observations.handlers!.detail!;
+          yield* detail(
+            { environmentId, input: azureCheckout },
+            { ...openMergeRequest, provider, url, repository: azureCheckout.repository },
+            registry,
+          );
+          expect(useSharedPullRequestSummary(environmentId, azureHosted)?.state).toBe("open");
+          yield* detail(
+            { environmentId, input: azureHosted },
+            { ...mergedMergeRequest, provider, url, repository: azureHosted.repository },
+            registry,
+          );
+          expect(useSharedPullRequestSummary(environmentId, azureCheckout)?.state).toBe("merged");
+          expect(
+            useSharedPullRequestSummary(environmentId, { ...azureCheckout, repository: "other" }),
+          ).toBeNull();
+        } finally {
+          projectLookup.mockRestore();
+        }
+      }),
+  );
+
+  effectIt.effect(
+    "shares observed status across host aliases and keeps distinct hosts separate",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("multi-host-status");
+        const github = { ...listEntry(7), state: "merged" } satisfies PullRequestListEntry;
+        const bitbucket = {
+          ...github,
+          provider: SourceControlProviderKind.make("bitbucket"),
+          host: "bitbucket.org",
+          url: "https://bitbucket.org/pingdotgg/t3code/pull-requests/7",
+          state: "open",
+        } satisfies PullRequestListEntry;
+        yield* observations.handlers!.list!(
+          { environmentId, input: { state: "all", involvement: "all" } },
+          {
+            viewers: {},
+            providers: [],
+            entries: [github, bitbucket],
+            errors: [],
+            truncated: false,
+            nextCursors: {},
+          },
+          registry,
+        );
+        expect(useSharedPullRequestSummary(environmentId, github)?.state).toBe("merged");
+        expect(
+          useSharedPullRequestSummary(environmentId, { ...bitbucket, host: "altssh.bitbucket.org" })
+            ?.state,
+        ).toBe("open");
+      }),
+  );
 
   it("restores every environment's first page as one merged list without stale failures or cursors", () => {
     const storage = makeStorage();
@@ -549,6 +820,36 @@ describe("pull request list answers across a reload", () => {
       environmentId: remote,
       message: "Relay could not reach the environment endpoint (endpoint_request_failed).",
     });
+  });
+
+  it("retries only the environment whose list failed, leaving one still loading to finish", () => {
+    const requests: string[] = [];
+    const read = (environmentId: string, answer: Effect.Effect<never, string>) =>
+      Atom.make(
+        Effect.suspend(() => {
+          requests.push(environmentId);
+          return answer;
+        }),
+      );
+    const slow = EnvironmentId.make("env-slow");
+    const failing = EnvironmentId.make("env-failing");
+    const reads = [read(slow, Effect.never), read(failing, Effect.fail("Unreachable"))];
+    listAnswers.set(slow, reads[0]);
+    listAnswers.set(failing, reads[1]);
+    const unmounts = reads.map((atom) => registry.mount(atom));
+    try {
+      const view = usePullRequestList([
+        { environmentId: slow, input },
+        { environmentId: failing, input },
+      ]);
+      expect(view).toMatchObject({ isPending: true, error: { environmentId: failing } });
+
+      view.retry();
+
+      expect(requests).toEqual([slow, failing, failing]);
+    } finally {
+      for (const unmount of unmounts) unmount();
+    }
   });
 
   it("removes the composite snapshots it replaced", () => {

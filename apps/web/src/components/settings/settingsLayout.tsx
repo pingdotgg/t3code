@@ -43,6 +43,7 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Skeleton } from "../ui/skeleton";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import {
   isProjectScopedSettingKey,
@@ -224,7 +225,7 @@ export function PolicyTooltip({ children }: { readonly children: string }) {
           <Button
             size="icon-micro"
             variant="ghost-muted"
-            aria-label={gt("Background policy details")}
+            aria-label={gt`Background policy details`}
           >
             <InfoIcon className="size-3.5" />
           </Button>
@@ -292,9 +293,7 @@ export function SettingsSection({
   const gt = useGT();
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
   const lock = useSettingsSectionLock();
-  const environmentWideSectionMessage = gt(
-    "Environment-wide settings. Select an environment to change them.",
-  );
+  const environmentWideSectionMessage = gt`Environment-wide settings. Select an environment to change them.`;
   const lockIndicator = lock.locked ? (
     <Tooltip>
       <TooltipTrigger
@@ -547,10 +546,10 @@ export function SettingsRow({
         <SettingResetButton
           ariaLabel={
             typeof title === "string"
-              ? gt("Reset {title} to default", { title })
-              : gt("Reset override to default")
+              ? gt`Reset ${{ title }} to default`
+              : gt`Reset override to default`
           }
-          tooltip={gt("Reset to inherited value")}
+          tooltip={gt`Reset to inherited value`}
           onClick={() => (onResetOverride ? onResetOverride() : clearOverrides(scopedKeys))}
         />
       ) : null
@@ -558,24 +557,22 @@ export function SettingsRow({
       resetAction
     );
   const inertControl = (message: string) => (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <span
-            tabIndex={0}
-            className="flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[26rem]/settings-row:w-auto"
-          />
-        }
+    <SharedTooltipTrigger
+      render={
+        <span
+          tabIndex={0}
+          className="flex w-full items-center rounded-md outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring @min-[26rem]/settings-row:w-auto"
+        />
+      }
+      label={message}
+    >
+      <div
+        inert
+        className="flex w-full items-center gap-2 opacity-64 @min-[26rem]/settings-row:w-auto"
       >
-        <div
-          inert
-          className="flex w-full items-center gap-2 opacity-64 @min-[26rem]/settings-row:w-auto"
-        >
-          {control}
-        </div>
-      </TooltipTrigger>
-      <TooltipPopup side="top">{message}</TooltipPopup>
-    </Tooltip>
+        {control}
+      </div>
+    </SharedTooltipTrigger>
   );
   const lackingPermissionMessage = () => {
     const environments = context
@@ -585,30 +582,28 @@ export function SettingsRow({
           .join(", ")
       : primaryEnvironment?.label;
     return environments
-      ? gt("This connection lacks permission to change settings on {environments}.", {
-          environments,
-        })
+      ? gt`This connection lacks permission to change settings on ${{ environments }}.`
       : context
-        ? gt("This connection lacks permission to change settings on the selected environment.")
-        : gt("This connection lacks permission to change settings on the primary environment.");
+        ? gt`This connection lacks permission to change settings on the selected environment.`
+        : gt`This connection lacks permission to change settings on the primary environment.`;
   };
   const renderedControl =
     managed !== undefined && control
       ? inertControl(managed)
       : managedBy !== undefined && control
-        ? inertControl(gt("Managed by {organization}.", { organization: managedBy }))
+        ? inertControl(gt`Managed by ${{ organization: managedBy }}.`)
         : unavailable && control
           ? inertControl(
               !canWriteSettings
                 ? lackingPermissionMessage()
                 : context
-                  ? gt("Reconnect the selected environment to change this setting.")
+                  ? gt`Reconnect the selected environment to change this setting.`
                   : PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE,
             )
           : environmentWide && control && !sectionLocked
-            ? inertControl(gt("Environment-wide setting. Select an environment to change it."))
+            ? inertControl(gt`Environment-wide setting. Select an environment to change it.`)
             : deviceReadOnly && control
-              ? inertControl(gt("Saved on this device. Select All projects to change it."))
+              ? inertControl(gt`Saved on this device. Select All projects to change it.`)
               : control;
   const customized =
     context !== null &&
@@ -622,22 +617,22 @@ export function SettingsRow({
       }),
     );
   const inheritance: { state: SettingInheritanceState; summary: string } = mixed
-    ? { state: "mixed", summary: gt("Mixed across selected environments") }
+    ? { state: "mixed", summary: gt`Mixed across selected environments` }
     : source === "project"
-      ? { state: "overridden", summary: gt("Overridden for this project") }
+      ? { state: "overridden", summary: gt`Overridden for this project` }
       : source === "t3.json"
-        ? { state: "inherited", summary: gt("Inherited from the repository's t3.json") }
+        ? { state: "inherited", summary: gt`Inherited from the repository's t3.json` }
         : source === "environment" && scopedKeys.length > 0
           ? {
               state: "inherited",
               summary:
                 inheritedFrom === null
-                  ? gt("Inherited from environment")
-                  : gt("Inherited from {environment}", { environment: inheritedFrom }),
+                  ? gt`Inherited from environment`
+                  : gt`Inherited from ${{ environment: inheritedFrom }}`,
             }
           : customized
-            ? { state: "environment", summary: gt("Set on the environment") }
-            : { state: "default", summary: gt("Built-in default") };
+            ? { state: "environment", summary: gt`Set on the environment` }
+            : { state: "default", summary: gt`Built-in default` };
   // The indicator shows only where a value was set somewhere: a project or
   // environment value, t3.json, a mixed selection, or projects overriding it.
   // A row on its built-in default, or inheriting one, stays quiet.
@@ -686,7 +681,7 @@ export function SettingsRow({
     <div
       {...rowProps}
       ref={attachRow}
-      tabIndex={rowProps.id ? -1 : rowProps.tabIndex}
+      tabIndex={rowProps.tabIndex ?? -1}
       data-slot="settings-row"
       className={cn(
         "group/settings-row @container/settings-row rounded-card px-3 sm:px-4 aria-disabled:opacity-64 aria-disabled:[&_*]:text-muted-foreground",
@@ -822,7 +817,7 @@ export function SettingResetButton({
         }}
       >
         <RotateCcwIcon aria-hidden />
-        {tooltip ?? gt("Reset to default")}
+        {tooltip ?? gt`Reset to default`}
       </Button>
     );
   }
@@ -837,6 +832,11 @@ export function SettingResetButton({
             disabled={disabled}
             onClick={(event) => {
               event.stopPropagation();
+              // A reset usually unmounts this button. Keep focus beside the setting, or focus
+              // recovery sends it to the area's default control and scrolls that into view.
+              event.currentTarget.parentElement
+                ?.closest<HTMLElement>("[tabindex]")
+                ?.focus({ preventScroll: true });
               onClick();
             }}
           >
@@ -844,7 +844,7 @@ export function SettingResetButton({
           </Button>
         }
       />
-      <TooltipPopup side="top">{tooltip ?? gt("Reset to default")}</TooltipPopup>
+      <TooltipPopup side="top">{tooltip ?? gt`Reset to default`}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -924,15 +924,27 @@ export function SettingsSearchField({
       <InputGroupAddon>
         <SearchIcon aria-hidden />
       </InputGroupAddon>
+      {/* Native search inputs clear on Escape even during IME composition. */}
       <InputGroupInput
         ref={inputRef}
-        type="search"
+        type="text"
+        role="searchbox"
+        enterKeyHint="search"
         value={value}
         onChange={(event) => onChange(event.currentTarget.value)}
         onKeyDown={(event) => {
-          if (event.key !== "Escape") return;
+          if (
+            event.key !== "Escape" ||
+            event.shiftKey ||
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229
+          )
+            return;
           event.preventDefault();
-          if (value.length > 0) {
+          if (value.length > 0 || event.repeat) {
             event.stopPropagation();
             onChange("");
           } else event.currentTarget.blur();

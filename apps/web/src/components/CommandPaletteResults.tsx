@@ -1,5 +1,6 @@
 import { startPaletteThreadDrag } from "./CommandPalette.drag";
 import { useLegendListRef } from "~/hooks/useLegendListRef";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { type ResolvedKeybindingsConfig } from "@t3tools/contracts";
 import { LegendList, type LegendListRef } from "@legendapp/list/react";
 import { ChevronRightIcon } from "lucide-react";
@@ -101,6 +102,20 @@ export function scrollCommandPaletteRowIntoView(
   });
 }
 
+// Keeps a mounted row's old data when it shows the same item, so typing re-renders only the
+// rows whose item or position changed.
+function commandPaletteRowsAreEqual(previous: CommandPaletteRow, next: CommandPaletteRow) {
+  if (previous.kind === "label" || next.kind === "label") {
+    return (
+      previous.kind === "label" &&
+      next.kind === "label" &&
+      previous.label === next.label &&
+      previous.first === next.first
+    );
+  }
+  return previous.item === next.item && previous.itemIndex === next.itemIndex;
+}
+
 interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResultsProps, "groups"> {
   rows: ReadonlyArray<CommandPaletteRow>;
   listRef: RefObject<LegendListRef | null>;
@@ -110,6 +125,8 @@ interface CommandPaletteVirtualizedResultsProps extends Omit<CommandPaletteResul
  * unmounted rows. */
 export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualizedResultsProps) {
   const { listRef } = props;
+  // The palette rebuilds its handler every render; a stable one keeps rows from re-rendering.
+  const onExecuteItem = useStableCallback(props.onExecuteItem);
   const [scrollFade, setScrollFade] = useState({ top: false, bottom: false });
   const updateScrollFade = () => {
     const metrics = listRef.current?.getState();
@@ -121,6 +138,11 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
     );
   };
   const scrollRef = useLegendListRef(listRef, updateScrollFade);
+  // Kept rows re-render only when this changes, so it holds everything rows read besides their item.
+  const rowInputs = {
+    highlightedItemValue: props.highlightedItemValue,
+    keybindings: props.keybindings,
+  };
 
   if (props.rows.length === 0) {
     return <CommandPaletteEmptyState {...props} />;
@@ -133,8 +155,9 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
         data={props.rows}
         initialScrollOffset={0}
         keyExtractor={(row) => row.key}
+        itemsAreEqual={commandPaletteRowsAreEqual}
         getItemType={(row) => row.kind}
-        extraData={props.highlightedItemValue}
+        extraData={rowInputs}
         renderItem={({ item: row }) =>
           row.kind === "label" ? (
             <div className={row.first ? undefined : "pt-1.5"}>
@@ -148,7 +171,7 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
               item={row.item}
               keybindings={props.keybindings}
               isActive={props.highlightedItemValue === row.item.value}
-              onExecuteItem={props.onExecuteItem}
+              onExecuteItem={onExecuteItem}
             />
           )
         }
@@ -169,8 +192,18 @@ export function CommandPaletteVirtualizedResults(props: CommandPaletteVirtualize
   );
 }
 
-export function CommandPaletteTitleIcon(props: { children: ReactNode }) {
-  return <span className="flex h-5 shrink-0 items-center [&_svg]:size-3.5">{props.children}</span>;
+/** `firstLine` pins the icon to the title line of a two-line row instead of centering it on both. */
+export function CommandPaletteTitleIcon(props: { children: ReactNode; firstLine?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "flex h-5 shrink-0 items-center [&_svg]:size-3.5",
+        props.firstLine && "self-start",
+      )}
+    >
+      {props.children}
+    </span>
+  );
 }
 
 function CommandPaletteTitle({
@@ -242,7 +275,13 @@ function CommandPaletteRowContent({ item }: { item: CommandPaletteResultItem }) 
   const stacked = item.threadContentMatch || item.matchHint || item.descriptionBelow;
   return (
     <>
-      <CommandPaletteTitleIcon>{item.icon}</CommandPaletteTitleIcon>
+      <CommandPaletteTitleIcon
+        firstLine={Boolean(
+          item.threadContentMatch || item.matchHint || (stacked && item.description),
+        )}
+      >
+        {item.icon}
+      </CommandPaletteTitleIcon>
       {item.description || item.threadContentMatch || item.matchHint ? (
         <span className={cn("flex min-w-0 flex-1", stacked ? "flex-col" : "items-center gap-2")}>
           <span

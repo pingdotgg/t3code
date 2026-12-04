@@ -6,7 +6,7 @@ import { cn } from "../../lib/utils";
 import { hexToHsv, hsvToHex, type HsvColor } from "../../lib/color";
 import { ColorHueSlider, ColorSaturationValuePlane } from "../ui/color-picker";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const THEME_ROLE_LABELS: Partial<Record<ThemeColorRole, string>> = {
   canvas: msg("Background"),
   toolbar: msg("Toolbar background"),
@@ -62,6 +62,10 @@ function themeRgbToHex(value: string): string | null {
   }
 
   return `#${channels.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+}
+
+function isShortHexColor(value: string): boolean {
+  return /^#[0-9a-f]{3,4}$/i.test(value.trim());
 }
 
 function themeRgbValue(hex: string) {
@@ -181,7 +185,7 @@ function ThemeColorPickerPanel({
           onInteractionEnd={committer.flush}
         />
         <ColorHueSlider
-          label={gt("{label} hue", { label })}
+          label={gt`${{ label }} hue`}
           value={hsv.h}
           onChange={(h) => commitHsv({ ...hsv, h })}
           onInteractionEnd={committer.flush}
@@ -189,7 +193,7 @@ function ThemeColorPickerPanel({
         <div className="grid grid-cols-[1fr_1.2fr] gap-2">
           <label className="grid min-w-0 gap-1">
             <span className="px-1 text-3xs font-semibold text-muted-foreground">
-              {gt("Hex", { $context: "hexadecimal color value" })}
+              {gt({ context: "hexadecimal color value" })`Hex`}
             </span>
             <span className="flex min-w-0 items-center gap-2 rounded-lg border border-input bg-background px-2 focus-within:border-ring">
               <span
@@ -197,7 +201,7 @@ function ThemeColorPickerPanel({
                 style={{ backgroundColor: currentColor }}
               />
               <input
-                aria-label={gt("{label} picker hex value", { label })}
+                aria-label={gt`${{ label }} picker hex value`}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
                   setIsEditingText(false);
@@ -217,7 +221,7 @@ function ThemeColorPickerPanel({
             <span className="px-1 text-3xs font-semibold text-muted-foreground">RGB</span>
             <span className="flex min-w-0 items-center rounded-lg border border-input bg-background px-2 focus-within:border-ring">
               <input
-                aria-label={gt("{label} picker RGB value", { label })}
+                aria-label={gt`${{ label }} picker RGB value`}
                 className="h-8 min-w-0 flex-1 bg-transparent font-mono text-xs text-foreground outline-none"
                 onBlur={() => {
                   setIsEditingText(false);
@@ -268,6 +272,15 @@ export function ThemeColorPopover({
   return (
     <Popover
       onOpenChange={(open, eventDetails) => {
+        // Base UI's dismiss skips composing keys but not a bare keyCode 229 from an IME.
+        if (
+          !open &&
+          eventDetails.reason === "escape-key" &&
+          eventDetails.event instanceof KeyboardEvent &&
+          eventDetails.event.keyCode === 229
+        ) {
+          return eventDetails.cancel();
+        }
         cancelledRef.current = !open && eventDetails.reason === "escape-key";
         if (open) {
           onEditStart?.();
@@ -317,15 +330,31 @@ export function ThemeColorHexInput({
   const editorValue = value.trim().toLowerCase().startsWith("oklch(")
     ? (themeColorToHex(value) ?? value)
     : value;
+  // While focused the input shows the typed text, not the committed value: a guided palette
+  // rewrites the committed color, and echoing that mid-edit would replace the user's keystrokes.
+  const [hexDraft, setHexDraft] = useState<string | null>(null);
+  const hexText = hexDraft ?? editorValue;
   return (
     <input
-      aria-invalid={!isThemeColor(value)}
-      aria-label={gt("{label} hex value", { label })}
+      aria-invalid={!isThemeColor(hexText)}
+      aria-label={gt`${{ label }} hex value`}
       className="w-[8.5ch] min-w-0 shrink-0 rounded-sm bg-transparent font-mono text-meta text-dim-foreground uppercase tabular-nums outline-none placeholder:normal-case hover:text-muted-foreground focus-visible:text-foreground focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring aria-invalid:text-destructive"
-      onChange={(event) => onChange(event.currentTarget.value)}
-      onFocus={onFocus}
+      onBlur={() => {
+        if (hexDraft !== null && isShortHexColor(hexDraft)) onChange(hexDraft);
+        setHexDraft(null);
+      }}
+      onChange={(event) => {
+        const nextValue = event.currentTarget.value;
+        setHexDraft(nextValue);
+        // Shorthand is usually a longer hex mid-deletion, so commit it on blur instead.
+        if (!isShortHexColor(nextValue)) onChange(nextValue);
+      }}
+      onFocus={() => {
+        setHexDraft(editorValue);
+        onFocus?.();
+      }}
       spellCheck={false}
-      value={editorValue}
+      value={hexText}
     />
   );
 }
@@ -374,7 +403,7 @@ export const ThemeColorField = memo(function ThemeColorField({
         value={swatchValue}
         trigger={
           <button
-            aria-label={gt("Choose {label} color", { label })}
+            aria-label={gt`Choose ${{ label }} color`}
             className="group flex size-4.5 shrink-0 cursor-pointer outline-none"
             onFocus={() => onSelect?.(role)}
             onPointerDown={() => onSelect?.(role)}
@@ -392,30 +421,22 @@ export const ThemeColorField = memo(function ThemeColorField({
           </button>
         }
       />
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <button
-              aria-label={
-                selected ? gt("Hide {label} usage", { label }) : gt("Show {label} usage", { label })
-              }
-              aria-pressed={selected}
-              className="group flex min-w-0 flex-1 cursor-pointer text-left outline-none"
-              onClick={() => onToggleSelected?.(role)}
-              type="button"
-            >
-              <span className="truncate rounded-sm text-body text-foreground group-focus-visible:ring-2 group-focus-visible:ring-inset group-focus-visible:ring-ring">
-                {label}
-              </span>
-            </button>
-          }
-        />
-        <TooltipPopup side="top">
-          {selected
-            ? gt("Hide where {label} is used", { label })
-            : gt("Show where {label} is used", { label })}
-        </TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <button
+            aria-label={selected ? gt`Hide ${{ label }} usage` : gt`Show ${{ label }} usage`}
+            aria-pressed={selected}
+            className="group flex min-w-0 flex-1 cursor-pointer text-left outline-none"
+            onClick={() => onToggleSelected?.(role)}
+            type="button"
+          >
+            <span className="truncate rounded-sm text-body text-foreground group-focus-visible:ring-2 group-focus-visible:ring-inset group-focus-visible:ring-ring">
+              {label}
+            </span>
+          </button>
+        }
+        label={selected ? gt`Hide where ${{ label }} is used` : gt`Show where ${{ label }} is used`}
+      />
       <ThemeColorHexInput
         label={label}
         onChange={(nextValue) => onChange(role, nextValue)}

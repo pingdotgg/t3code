@@ -4,10 +4,11 @@ import {
   pullRequestLinkProject,
   resolveLinkPullRequestInput,
 } from "@t3tools/client-runtime/pull-request-link-input";
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useAtomValue } from "@effect/atom-react";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, select } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 import { m } from "~/i18n/messages";
 import { observeResize } from "~/lib/observeResize";
@@ -20,6 +21,7 @@ import { useDebouncedValue } from "~/state/queries";
 import { useEnvironmentQuery } from "~/state/query";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { registerThreadOverlay } from "../chat/threadOverlayRetention";
 import { Atom } from "effect/reactivity";
 import { SubmitKbd } from "../SubmitKbd";
 import { Badge } from "../ui/badge";
@@ -36,8 +38,17 @@ const linkPullRequestDialogThreadAtom = Atom.make<ScopedThreadRef | null>(null).
   Atom.withLabel("pull-requests:link-dialog-thread"),
 );
 
+registerThreadOverlay((threadKey) => {
+  const current = appAtomRegistry.get(linkPullRequestDialogThreadAtom);
+  if (current !== null && scopedThreadKey(current) !== threadKey) {
+    appAtomRegistry.set(linkPullRequestDialogThreadAtom, null);
+  }
+});
+
 export function openLinkPullRequestDialog(threadRef: ScopedThreadRef): void {
-  appAtomRegistry.set(linkPullRequestDialogThreadAtom, threadRef);
+  const current = appAtomRegistry.get(linkPullRequestDialogThreadAtom);
+  if (current !== null && scopedThreadKey(current) === scopedThreadKey(threadRef)) return;
+  appAtomRegistry.set(linkPullRequestDialogThreadAtom, { ...threadRef });
 }
 
 interface LinkPullRequestDialogProps {
@@ -65,7 +76,9 @@ export function LinkPullRequestDialogHost({ hostThreadRef }: { hostThreadRef?: S
       threadRef={threadRef}
       projectId={thread?.projectId ?? null}
       onOpenChange={(open) => {
-        if (!open) appAtomRegistry.set(linkPullRequestDialogThreadAtom, null);
+        if (!open && appAtomRegistry.get(linkPullRequestDialogThreadAtom) === threadRef) {
+          appAtomRegistry.set(linkPullRequestDialogThreadAtom, null);
+        }
       }}
     />
   );
@@ -145,7 +158,9 @@ function LinkPullRequestDialog({
   onOpenChange,
 }: LinkPullRequestDialogProps) {
   const gt = useGT();
+  const resolveMessage = useMessages();
   const inputRef = useRef<HTMLInputElement>(null);
+  const submittingRef = useRef(false);
   const [contentInset, setContentInset] = useState(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Align the portaled dialog with the actual content bounds, including a resized or collapsed sidebar.
   useLayoutEffect(() => {
@@ -185,30 +200,40 @@ function LinkPullRequestDialog({
     }
   }
 
-  const resolved = resolveLinkPullRequestInput({
-    reference,
-    project: ownProject,
-    hasProject: (reference) => linking.canLink(reference.url),
-  });
+  const resolved = resolveLinkPullRequestInput(
+    {
+      reference,
+      project: ownProject,
+      hasProject: (reference) => linking.canLink(reference.url),
+    },
+    resolveMessage,
+  );
 
   const submit = async () => {
+    if (submittingRef.current) return;
     setDirty(true);
     if (resolved === null || "error" in resolved) return;
+    submittingRef.current = true;
     setSubmitError(null);
     setPending(true);
     const result = await settlePromise(() =>
       linking.changeLink(threadRef, resolved.link.url, true),
     );
+    submittingRef.current = false;
     setPending(false);
     if (result._tag === "Failure") {
       const error = squashAtomCommandFailure(result);
       setSubmitError(
         thrownErrorMessage(error, m) ??
           m(
-            msg(
-              "Could not link the {term, select, mr {merge request} cr {change request} other {pull request}}.",
+            msg`Could not link the ${select(
               { term: changeRequestTermKind(terminology) },
-            ),
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )}.`,
           ),
       );
       return;
@@ -219,15 +244,23 @@ function LinkPullRequestDialog({
   const validation = !dirty
     ? null
     : reference.trim().length === 0
-      ? gt(
-          "Paste a {term, select, mr {merge request} cr {change request} other {pull request}} URL or enter 123 / #123.",
+      ? gt`Paste a ${select(
           { term: changeRequestTermKind(terminology) },
-        )
+          {
+            mr: "merge request",
+            cr: "change request",
+            other: "pull request",
+          },
+        )} URL or enter 123 / #123.`
       : resolved === null
-        ? gt(
-            "Use a {term, select, mr {merge request} cr {change request} other {pull request}} URL, 123, or #123.",
+        ? gt`Use a ${select(
             { term: changeRequestTermKind(terminology) },
-          )
+            {
+              mr: "merge request",
+              cr: "change request",
+              other: "pull request",
+            },
+          )} URL, 123, or #123.`
         : "error" in resolved
           ? resolved.error
           : null;
@@ -245,17 +278,25 @@ function LinkPullRequestDialog({
           <div className="flex flex-col gap-1">
             <div className="[--type-label:0.9375rem]">
               <DialogTitle>
-                {gt(
-                  "Link {term, select, mr {merge request} cr {change request} other {pull request}}",
+                {gt`Link ${select(
                   { term: changeRequestTermKind(terminology) },
-                )}
+                  {
+                    mr: "merge request",
+                    cr: "change request",
+                    other: "pull request",
+                  },
+                )}`}
               </DialogTitle>
             </div>
             <DialogDescription>
-              {gt(
-                "Paste a {term, select, mr {merge request} cr {change request} other {pull request}} URL or enter 123 / #123.",
+              {gt`Paste a ${select(
                 { term: changeRequestTermKind(terminology) },
-              )}
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} URL or enter 123 / #123.`}
             </DialogDescription>
           </div>
           <div className="flex flex-col gap-4">
@@ -267,22 +308,38 @@ function LinkPullRequestDialog({
                 ref={inputRef}
                 size="sm"
                 aria-invalid={validation !== null || submitError !== null}
-                aria-label={gt(
-                  "{term, select, mr {Merge request} cr {Change request} other {Pull request}} URL or number",
+                aria-label={gt`${select(
                   { term: changeRequestTermKind(terminology) },
-                )}
+                  {
+                    mr: "Merge request",
+                    cr: "Change request",
+                    other: "Pull request",
+                  },
+                )} URL or number`}
                 font="mono"
-                placeholder={gt(
-                  "{term, select, mr {Merge request} cr {Change request} other {Pull request}} URL or #42",
+                placeholder={gt`${select(
                   { term: changeRequestTermKind(terminology) },
-                )}
+                  {
+                    mr: "Merge request",
+                    cr: "Change request",
+                    other: "Pull request",
+                  },
+                )} URL or #42`}
                 value={reference}
+                readOnly={pending}
                 onChange={(event) => {
                   setDirty(true);
                   setReference(event.target.value);
                 }}
                 onKeyDown={(event) => {
-                  if (event.key !== "Enter") return;
+                  if (
+                    event.key !== "Enter" ||
+                    event.repeat ||
+                    event.nativeEvent.isComposing ||
+                    event.keyCode === 229
+                  ) {
+                    return;
+                  }
                   event.preventDefault();
                   void submit();
                 }}
@@ -316,7 +373,7 @@ function LinkPullRequestDialog({
               onClick={() => void submit()}
               disabled={pending || resolved === null || "error" in resolved}
             >
-              {pending ? gt("Linking...") : gt("Link", { $context: "verb, button" })}
+              {pending ? gt`Linking...` : gt({ context: "verb, button" })`Link`}
               <SubmitKbd />
             </Button>
           </div>

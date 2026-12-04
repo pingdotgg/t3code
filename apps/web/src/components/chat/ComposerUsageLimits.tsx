@@ -17,7 +17,7 @@ import {
   tightestSessionLimit,
 } from "@t3tools/shared/usageLimits";
 import { formatResetsIn, formatRunsOutIn, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useMessages, Var, plural, part as gtPart } from "gt-react";
 import { GaugeIcon, InfoIcon } from "lucide-react";
 import { useRef, useState } from "react";
 
@@ -56,9 +56,9 @@ function AccountSummary({ account }: { readonly account: UsageLimitsReport["acco
         <RedactedSensitiveText
           key={label}
           value={label}
-          ariaLabel={gt("Toggle account label visibility")}
-          revealTooltip={gt("Click to reveal account")}
-          hideTooltip={gt("Click to hide account")}
+          ariaLabel={gt`Toggle account label visibility`}
+          revealTooltip={gt`Click to reveal account`}
+          hideTooltip={gt`Click to hide account`}
           className="max-w-full wrap-anywhere font-sans text-meta"
         />
       ) : (
@@ -89,11 +89,7 @@ function formatLimitSummary(
   resolve: MessageResolver,
 ): string {
   return resolve(
-    msg("{provider} at {percent}% of the {window} window", {
-      provider: providerName(driver),
-      percent: 100 - remainingPercent(window),
-      window: window.label.toLowerCase(),
-    }),
+    msg`${{ provider: providerName(driver) }} at ${{ percent: 100 - remainingPercent(window) }}% of the ${{ window: window.label.toLowerCase() }} window`,
   );
 }
 
@@ -131,9 +127,13 @@ export function usageLimitsBannerItem(
     <AccountSummary account={single} />
   ) : (
     resolve(
-      msg("{count, plural, one {{count} account} other {{count} accounts}}", {
-        count: report.accounts.length,
-      }),
+      msg`${plural(
+        { count: report.accounts.length },
+        {
+          one: gtPart`${{ count: report.accounts.length }} account`,
+          other: gtPart`${{ count: report.accounts.length }} accounts`,
+        },
+      )}`,
     )
   );
   return {
@@ -172,14 +172,14 @@ export function modelFallbackBannerItem(
     id: "fallback-model",
     variant: "info",
     icon: <GaugeIcon />,
-    title: resolve(msg("Using {model}", { model: fallbackModelName })),
+    title: resolve(msg`Using ${{ model: fallbackModelName }}`),
     description: (
       <span className="inline-flex flex-col">
-        <span>{resolve(msg("{provider} is out of usage", { provider: defaultProviderName }))}</span>
+        <span>{resolve(msg`${{ provider: defaultProviderName }} is out of usage`)}</span>
         {resetsAt ? (
           <span>
             {resolve(
-              msg("Resets {time}", {
+              msg`Resets ${{
                 time: formatUpcomingTimestamp(
                   resetsAt,
                   timestampFormat,
@@ -187,15 +187,15 @@ export function modelFallbackBannerItem(
                   undefined,
                   resolve,
                 ),
-              }),
+              }}`,
             )}
           </span>
         ) : null}
       </span>
     ),
     actions: (
-      <Button size="xs" variant="ghost" onClick={onUseDefault}>
-        {resolve(msg("Use {model}", { model: defaultModelName }))}
+      <Button size="xs" variant="ghost-muted" onClick={onUseDefault}>
+        {resolve(msg`Use ${{ model: defaultModelName }}`)}
       </Button>
     ),
     dismissLabel: resolve(msg("Dismiss fallback model notice")),
@@ -212,9 +212,9 @@ function UsageLimitsBannerBody({
 }) {
   return (
     <ComposerBanner.Scroll>
-      <ComposerBanner.Body className="flex flex-col gap-3 ps-0 pt-0.5 pb-1.5 pe-2">
+      <div className="flex min-w-0 flex-col gap-3 pt-0.5 pe-2">
         <UsageLimitsAccounts report={report} environmentId={environmentId} />
-      </ComposerBanner.Body>
+      </div>
     </ComposerBanner.Scroll>
   );
 }
@@ -240,13 +240,13 @@ function UsageLimitsAccounts({
           <section
             key={String(unavailable)}
             className="flex min-w-0 flex-col gap-3"
-            aria-label={unavailable ? gt("Connections") : gt("Reported usage")}
+            aria-label={unavailable ? gt`Connections` : gt`Reported usage`}
           >
             {report.accounts.some(
               (account) => account.limits.unavailable?.reason === "unsupported",
             ) ? (
               <Text variant="meta" tone="dim">
-                {unavailable ? gt("Connections") : gt("Reported usage")}
+                {unavailable ? gt`Connections` : gt`Reported usage`}
               </Text>
             ) : null}
             {accounts.map((account) => {
@@ -255,7 +255,7 @@ function UsageLimitsAccounts({
                 (account.instanceId ? { instanceId: account.instanceId } : undefined);
               const notice =
                 account.limits.unavailable?.reason === "unsupported"
-                  ? gt("Usage unavailable for this API connection")
+                  ? gt`Usage unavailable for this API connection`
                   : limitsNotice(account.limits, messages);
               const externalUsage = account.limits.externalUsage;
               return (
@@ -269,7 +269,7 @@ function UsageLimitsAccounts({
                             <Button
                               size="icon-xs"
                               variant="ghost-muted"
-                              aria-label={gt("Account source and ID")}
+                              aria-label={gt`Account source and ID`}
                             />
                           }
                         >
@@ -523,11 +523,11 @@ function LowLimitTiming({ window }: { readonly window: ServerProviderUsageWindow
   return (
     <Tooltip>
       <TooltipTrigger render={<Badge size="lg" variant="warning" tabIndex={0} />}>
-        {gt("{percent}% left", { percent: remainingPercent(window) })}
+        {gt`${{ percent: remainingPercent(window) }}% left`}
       </TooltipTrigger>
       <TooltipPopup>
         <div className="flex flex-col gap-1">
-          <Text variant="meta">{gt("{window} window", { window: window.label })}</Text>
+          <Text variant="meta">{gt`${{ window: window.label }} window`}</Text>
           {[formatResetsIn(window, now, messages), formatRunsOutIn(window, now, messages)]
             .filter((part) => part !== null)
             .map((part) => (
@@ -553,13 +553,13 @@ function LimitsPopover({ source }: { readonly source: LimitsSource }) {
   const popupRef = useRef<HTMLDivElement>(null);
   return (
     <Popover>
-      <PopoverTrigger render={<Button size="xs" variant="ghost" />}>
-        {gt("Limits", { $context: "button that opens usage limits" })}
+      <PopoverTrigger render={<Button size="xs" variant="ghost-muted" />}>
+        {gt({ context: "button that opens usage limits" })`Limits`}
       </PopoverTrigger>
       <PopoverPopup
         ref={popupRef}
         initialFocus={popupRef}
-        aria-label={gt("Usage limits")}
+        aria-label={gt`Usage limits`}
         side="top"
         align="end"
         padding="compact"
@@ -618,7 +618,7 @@ export function lowLimitBannerItem({
     title: (
       <span className="inline-flex items-center gap-2">
         <Text variant="meta">
-          {resolve(msg("{provider} usage low", { provider: providerName(signal.driver) }))}
+          {resolve(msg`${{ provider: providerName(signal.driver) }} usage low`)}
         </Text>
         <LowLimitTiming window={signal.window} />
       </span>
@@ -627,11 +627,9 @@ export function lowLimitBannerItem({
       <>
         {limits ? <LimitsPopover source={limits} /> : null}
         {switchTarget ? (
-          <Button size="xs" variant="secondary" onClick={() => onSwitch(switchTarget)}>
+          <Button size="xs" variant="ghost-muted" onClick={() => onSwitch(switchTarget)}>
             {resolve(
-              msg("Switch to {provider}", {
-                provider: providerName(switchTarget.driver, switchTarget.displayName),
-              }),
+              msg`Switch to ${{ provider: providerName(switchTarget.driver, switchTarget.displayName) }}`,
             )}
           </Button>
         ) : null}

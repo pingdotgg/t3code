@@ -25,7 +25,7 @@ export function SettingsBreadcrumb({ pathname }: { pathname: string }) {
 
   return (
     <nav
-      aria-label={gt("Settings breadcrumb")}
+      aria-label={gt`Settings breadcrumb`}
       data-settings-breadcrumb
       className="flex min-w-0 items-center text-label"
     >

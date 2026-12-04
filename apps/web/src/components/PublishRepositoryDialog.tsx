@@ -16,7 +16,7 @@ import { useNavigate } from "@tanstack/react-router";
 import * as Option from "effect/Option";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { CheckIcon, ChevronDownIcon, GlobeIcon, LockIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 import { useOpenLink } from "~/browser/useOpenLink";
 import { m, type MessageResolver } from "~/i18n/messages";
@@ -46,7 +46,7 @@ import { Input } from "./ui/input";
 import { Label } from "./ui/label";
 import { Spinner } from "./ui/spinner";
 import { Toggle, ToggleGroup } from "./ui/toggle-group";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 /** Tile order and the short names narrow tiles use; hosts not listed follow in registry order. */
 const TILE_ORDER: ReadonlyArray<string> = [
@@ -114,12 +114,7 @@ function getPublishProviderReadiness(
       hint:
         Option.getOrNull(discovered.auth.detail) ??
         resolve(
-          msg(
-            "{provider} is not authenticated. Open Settings -> Source control & issues for setup guidance.",
-            {
-              provider: discovered.label,
-            },
-          ),
+          msg`${{ provider: discovered.label }} is not authenticated. Open Settings -> Source control & issues for setup guidance.`,
         ),
     };
   }
@@ -168,13 +163,12 @@ function PublishProviderTile(props: {
   );
   if (readiness.ready) return tile;
   return (
-    <Tooltip>
-      <TooltipTrigger render={tile} />
-      <TooltipPopup side="top">
-        {readiness.hint ??
-          gt("Open Settings -> Source control & issues to configure this provider.")}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={tile}
+      label={
+        readiness.hint ?? gt`Open Settings -> Source control & issues to configure this provider.`
+      }
+    />
   );
 }
 
@@ -216,6 +210,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const [publishResult, setPublishResult] = useState<SourceControlPublishRepositoryResult | null>(
     null,
   );
+  const openingRef = useRef(0);
   const sourceControlScope = { environmentId: props.environmentId, cwd: props.gitCwd };
   const publishRepositoryAction = useSourceControlPublishRepositoryAction(sourceControlScope);
   const discoveredProviders = sourceControlDiscovery.data?.sourceControlProviders;
@@ -250,6 +245,11 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const providerOption =
     PUBLISH_PROVIDER_OPTIONS.find((option) => option.value === provider) ??
     PUBLISH_PROVIDER_OPTIONS[0]!;
+  const publishedProvider = publishResult
+    ? (PUBLISH_PROVIDER_OPTIONS.find(
+        (option) => option.value === publishResult.repository.provider,
+      ) ?? providerOption)
+    : null;
   const providerReady = readinessByProvider(provider).ready;
 
   const signedInProvider = discoveredProviders?.find((entry) => entry.kind === provider);
@@ -268,6 +268,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const submit = () => {
     if (!canSubmit) return;
     setPublishError(null);
+    const opening = openingRef.current;
     void (async () => {
       const result = await publishRepositoryAction.run({
         provider,
@@ -276,10 +277,12 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
         remoteName: remoteName.trim() || "origin",
         protocol,
       });
+      // A dismissed attempt must not leak its outcome into the next opening.
+      if (opening !== openingRef.current) return;
       if (result._tag === "Failure") {
         if (!isAtomCommandInterrupted(result)) {
           const error = squashAtomCommandFailure(result);
-          setPublishError(thrownErrorMessage(error, m) ?? gt("An error occurred."));
+          setPublishError(thrownErrorMessage(error, m) ?? gt`An error occurred.`);
         }
         return;
       }
@@ -290,6 +293,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
   const handleOpenChange = (open: boolean) => {
     props.onOpenChange(open);
     if (open) return;
+    openingRef.current += 1;
     setOwnerOverride(null);
     setRepositoryName("");
     setRemoteName("origin");
@@ -316,30 +320,24 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
           submit();
         }}
       >
-        {publishResult ? (
+        {publishResult && publishedProvider ? (
           <>
             <DialogHeader>
               <DialogTitle>
                 {publishResult.status === "pushed"
-                  ? gt("Repository published")
-                  : gt("Repository created")}
+                  ? gt`Repository published`
+                  : gt`Repository created`}
               </DialogTitle>
               <DialogDescription>
                 {publishResult.status === "pushed"
-                  ? gt("{branch} is now live on {provider}.", {
-                      branch: publishResult.branch,
-                      provider: providerOption.label,
-                    })
-                  : gt(
-                      'Remote "{remote}" is set up. Make a commit and push it to share your code.',
-                      { remote: publishResult.remoteName },
-                    )}
+                  ? gt`${{ branch: publishResult.branch }} is now live on ${{ provider: publishedProvider.label }}.`
+                  : gt`Remote "${{ remote: publishResult.remoteName }}" is set up. Make a commit and push it to share your code.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
               <div className="flex items-center gap-2 rounded-control surface-well px-3 py-2">
                 <CheckIcon className="size-3.5 shrink-0 text-success-foreground" aria-hidden />
-                <providerOption.Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                <publishedProvider.Icon className="size-3.5 shrink-0 text-muted-foreground" />
                 <span className="min-w-0 flex-1 truncate font-mono text-meta text-foreground">
                   {publishResult.repository.nameWithOwner}
                 </span>
@@ -354,7 +352,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 }}
               >
                 <T>
-                  Open on <Var>{providerOption.label}</Var>
+                  Open on <Var>{publishedProvider.label}</Var>
                 </T>
               </Button>
               <Button size="standard" onClick={() => handleOpenChange(false)}>
@@ -365,9 +363,9 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
         ) : (
           <>
             <DialogHeader>
-              <DialogTitle>{gt("Publish repository")}</DialogTitle>
+              <DialogTitle>{gt`Publish repository`}</DialogTitle>
               <DialogDescription>
-                {gt("Pick where to host it, then point us at a repo to push to.")}
+                {gt`Pick where to host it, then point us at a repo to push to.`}
               </DialogDescription>
             </DialogHeader>
             <DialogPanel>
@@ -378,7 +376,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                 <div
                   className="grid grid-cols-3 gap-1.5 sm:grid-cols-6"
                   role="group"
-                  aria-label={gt("Provider")}
+                  aria-label={gt`Provider`}
                 >
                   {offeredProviderOptions.map((option) => (
                     <PublishProviderTile
@@ -407,7 +405,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                     size="sm"
                     value={owner}
                     onChange={(event) => setOwnerOverride(event.target.value)}
-                    placeholder={gt("owner", { $context: "placeholder, repository owner" })}
+                    placeholder={gt({ context: "placeholder, repository owner" })`owner`}
                     disabled={isPending}
                   />
                 </div>
@@ -426,7 +424,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                       event.preventDefault();
                       submit();
                     }}
-                    placeholder={gt("repository", { $context: "placeholder, repository name" })}
+                    placeholder={gt({ context: "placeholder, repository name" })`repository`}
                     disabled={isPending}
                   />
                 </div>
@@ -439,7 +437,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   </Label>
                   <ToggleGroup
                     className="w-full"
-                    aria-label={gt("Visibility")}
+                    aria-label={gt`Visibility`}
                     value={[visibility]}
                     onValueChange={(next) => {
                       const value = next[0];
@@ -448,10 +446,10 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                     disabled={isPending}
                   >
                     <Toggle className="flex-1" value="private">
-                      {gt("Private")}
+                      {gt`Private`}
                     </Toggle>
                     <Toggle className="flex-1" value="public">
-                      {gt("Public")}
+                      {gt`Public`}
                     </Toggle>
                   </ToggleGroup>
                 </div>
@@ -461,7 +459,7 @@ export function PublishRepositoryDialog(props: PublishRepositoryDialogProps) {
                   </Label>
                   <ToggleGroup
                     className="w-full"
-                    aria-label={gt("Remote protocol")}
+                    aria-label={gt`Remote protocol`}
                     value={[protocol]}
                     onValueChange={(next) => {
                       const value = next[0];

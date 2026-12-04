@@ -5,11 +5,10 @@ import {
   MAX_KEYBINDINGS_COUNT,
   MAX_WHEN_EXPRESSION_DEPTH,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  ResolvedKeybindingRule,
+  type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
-import * as Schema from "effect/Schema";
 
 export {
   EVENT_CODE_SHORTCUT_KEYS,
@@ -21,6 +20,7 @@ export {
   shortcutKeyFromEvent,
   type ShortcutEventLike,
   type ShortcutModifierStateLike,
+  type ShortcutKeyboardLayoutMap,
 } from "./keybindingMatching.ts";
 
 export const US_SHIFTED_TO_UNSHIFTED_KEYS: ReadonlyMap<string, string> = new Map([
@@ -70,12 +70,15 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+]", command: "navigation.forward", when: "!terminalFocus" },
   { key: "mod+j", command: "terminal.toggle" },
   { key: "mod+alt+b", command: "rightPanel.toggle" },
+  { key: "mod+alt+e", command: "rightPanel.toggleMaximized" },
   { key: "mod+shift+b", command: "threadPanel.toggle", when: "!terminalFocus" },
   { key: "mod+d", command: "terminal.split", when: "terminalFocus" },
   { key: "mod+shift+d", command: "terminal.splitVertical", when: "terminalFocus" },
   { key: "mod+shift+d", command: "composer.dictation", when: "!terminalFocus" },
   { key: "mod+n", command: "terminal.new", when: "terminalFocus" },
   { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
+  { key: "ctrl+alt+[", command: "terminal.previous", when: "terminalFocus && !isMac" },
+  { key: "ctrl+alt+]", command: "terminal.next", when: "terminalFocus && !isMac" },
   // cmd+W closes the focused tab.
   { key: "mod+w", command: "tab.close", when: "!terminalFocus" },
   { key: "mod+shift+t", command: "view.reopenClosed" },
@@ -117,8 +120,9 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+alt+end", command: "layout.focusLastColumn" },
   { key: "mod+alt+r", command: "layout.cycleColumnWidth" },
   { key: "mod+alt+c", command: "layout.centerColumn" },
-  { key: "mod+alt+[", command: "layout.pullLeft" },
-  { key: "mod+alt+]", command: "layout.pullRight" },
+  // Off macOS these are ctrl+alt+[ and ], which cycle terminals while one has focus.
+  { key: "mod+alt+[", command: "layout.pullLeft", when: "!terminalFocus || isMac" },
+  { key: "mod+alt+]", command: "layout.pullRight", when: "!terminalFocus || isMac" },
   { key: "mod+/", command: "layout.shortcutSheet" },
   // Workspaces stack vertically: U goes down to the next, I up (niri).
   { key: "mod+alt+u", command: "layout.focusWorkspaceDown" },
@@ -191,6 +195,8 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+o", command: "editor.openFavorite" },
   { key: "mod+shift+[", command: "thread.previous" },
   { key: "mod+shift+]", command: "thread.next" },
+  { key: "cmd+shift+[", command: "terminal.previous", when: "terminalFocus && isMac" },
+  { key: "cmd+shift+]", command: "terminal.next", when: "terminalFocus && isMac" },
   { key: "mod+shift+c", command: "thread.copyReference", when: "!terminalFocus" },
   { key: "mod+shift+s", command: "thread.settle", when: "!terminalFocus" },
   { key: "mod+shift+p", command: "thread.pin", when: "!terminalFocus" },
@@ -231,8 +237,10 @@ export function parseKeybindingShortcut(value: string): KeybindingShortcut | nul
     trailingEmptyCount += 1;
     tokens.pop();
   }
-  if (trailingEmptyCount > 0) {
+  if (trailingEmptyCount === 2) {
     tokens.push("+");
+  } else if (trailingEmptyCount !== 0) {
+    return null;
   }
   if (tokens.some((token) => token.length === 0)) {
     return null;
@@ -267,7 +275,7 @@ export function parseKeybindingShortcut(value: string): KeybindingShortcut | nul
         modKey = true;
         break;
       default: {
-        if (key !== null) return null;
+        if (key !== null || /\s/.test(token)) return null;
         key = normalizeKeyToken(token);
       }
     }
@@ -471,7 +479,42 @@ export const RETIRED_DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
 ];
 
 const retiredResolvedKeybindings = compileResolvedKeybindingsConfig(RETIRED_DEFAULT_KEYBINDINGS);
-const sameResolvedKeybinding = Schema.toEquivalence(ResolvedKeybindingRule);
+
+function sameWhenNode(
+  left: KeybindingWhenNode | undefined,
+  right: KeybindingWhenNode | undefined,
+): boolean {
+  if (left === right) return true;
+  if (!left || !right || left.type !== right.type) return false;
+  switch (left.type) {
+    case "identifier":
+      return left.name === (right as typeof left).name;
+    case "not":
+      return sameWhenNode(left.node, (right as typeof left).node);
+    case "and":
+    case "or":
+      return (
+        sameWhenNode(left.left, (right as typeof left).left) &&
+        sameWhenNode(left.right, (right as typeof left).right)
+      );
+  }
+}
+
+function sameResolvedKeybinding(
+  left: ResolvedKeybindingRule,
+  right: ResolvedKeybindingRule,
+): boolean {
+  return (
+    left.command === right.command &&
+    left.shortcut.key === right.shortcut.key &&
+    left.shortcut.metaKey === right.shortcut.metaKey &&
+    left.shortcut.ctrlKey === right.shortcut.ctrlKey &&
+    left.shortcut.shiftKey === right.shortcut.shiftKey &&
+    left.shortcut.altKey === right.shortcut.altKey &&
+    left.shortcut.modKey === right.shortcut.modKey &&
+    sameWhenNode(left.whenAst, right.whenAst)
+  );
+}
 
 export function mergeWithDefaultKeybindings(
   custom: ResolvedKeybindingsConfig,

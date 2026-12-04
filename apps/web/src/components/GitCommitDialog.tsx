@@ -1,8 +1,8 @@
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import type { VcsStatusResult } from "@t3tools/contracts";
-import { T, useGT } from "gt-react";
+import { T, useGT, plural, part } from "gt-react";
 import { FileDiffIcon, GitBranchIcon, GitBranchPlusIcon } from "lucide-react";
-import { useId, useState } from "react";
+import { type SetStateAction, useId, useState } from "react";
 
 import { cn } from "~/lib/utils";
 import { DialogSubmitKbd, isDialogSubmitShortcut } from "./DialogSubmitShortcut";
@@ -39,6 +39,73 @@ function splitFilePath(path: string): { readonly name: string; readonly director
     : { name: path.slice(separator + 1), directory: path.slice(0, separator) };
 }
 
+/** Its own component so the per-file labels are translated only while the dialog's popup is mounted. */
+function CommitFileRows({
+  files,
+  excludedFiles,
+  canOpenFiles,
+  onToggleFile,
+  onOpenFile,
+}: {
+  files: VcsStatusResult["workingTree"]["files"];
+  excludedFiles: ReadonlySet<string>;
+  canOpenFiles: boolean;
+  onToggleFile: (path: string) => void;
+  onOpenFile: (path: string) => void;
+}) {
+  const gt = useGT();
+  return (
+    <>
+      {files.map((file) => {
+        const isExcluded = excludedFiles.has(file.path);
+        const { name, directory } = splitFilePath(file.path);
+        return (
+          <div
+            key={file.path}
+            className={cn("flex h-8 min-w-0 items-center gap-2.5 px-2", isExcluded && "opacity-55")}
+          >
+            <Checkbox
+              checked={!isExcluded}
+              aria-label={gt`Include ${{ path: file.path }}`}
+              onCheckedChange={() => onToggleFile(file.path)}
+            />
+            <button
+              type="button"
+              className="flex min-w-0 flex-1 text-left enabled:cursor-pointer"
+              aria-label={gt`Open ${{ path: file.path }}`}
+              disabled={!canOpenFiles}
+              onClick={() => onOpenFile(file.path)}
+            >
+              <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                <FileDiffIcon aria-hidden className="size-3.5 shrink-0 text-diff-modified" />
+                <span className="min-w-0 shrink truncate text-body text-foreground">{name}</span>
+                {directory ? (
+                  <StartTruncatedPath
+                    path={directory}
+                    className="min-w-0 flex-1 text-meta text-dim-foreground"
+                  />
+                ) : (
+                  <span className="flex-1" />
+                )}
+              </span>
+            </button>
+            <span
+              className={cn(
+                "shrink-0 font-mono text-meta tabular-nums",
+                isExcluded ? "text-dim-foreground" : "text-muted-foreground",
+              )}
+            >
+              {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
+              {file.insertions > 0 && file.deletions > 0 ? " " : ""}
+              {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
+            </span>
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
 /**
  * Review and commit the working tree: pick the branch to commit on, include or exclude files,
  * and write an optional message. The caller runs the commit.
@@ -51,9 +118,12 @@ export function GitCommitDialog({
   canWriteSourceControl,
   canChangeThreadBranch,
   canOpenFiles,
+  folderName = null,
   onSubmit,
   onOpenFile,
   retainedMessage = "",
+  excludedFiles: controlledExcludedFiles,
+  onExcludedFilesChange,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -63,25 +133,34 @@ export function GitCommitDialog({
   /** A new branch also moves the thread onto it. */
   canChangeThreadBranch: boolean;
   canOpenFiles: boolean;
+  /** The folder the commit runs in, named when a project has several. */
+  folderName?: string | null;
   onSubmit: (submission: GitCommitDialogSubmission) => void;
   onOpenFile: (path: string) => void;
   /** A message a failed commit left behind, offered again when the dialog reopens. */
   retainedMessage?: string;
+  /** Controlled exclusion set when the caller retains it across failed commits. */
+  excludedFiles?: ReadonlySet<string>;
+  onExcludedFilesChange?: (next: SetStateAction<ReadonlySet<string>>) => void;
 }) {
   const gt = useGT();
   const branchFieldId = useId();
   const messageFieldId = useId();
   const [commitMessage, setCommitMessage] = useState("");
-  const [excludedFiles, setExcludedFiles] = useState<ReadonlySet<string>>(() => new Set());
+  const [uncontrolledExcludedFiles, setUncontrolledExcludedFiles] = useState<ReadonlySet<string>>(
+    () => new Set(),
+  );
+  const excludedFiles = controlledExcludedFiles ?? uncontrolledExcludedFiles;
+  const setExcludedFiles = onExcludedFilesChange ?? setUncontrolledExcludedFiles;
   const [branchTarget, setBranchTarget] = useState<CommitBranchTarget>("current");
 
-  // Every opening starts from the whole working tree on the current branch.
+  // Every opening starts from the current branch and any retained failed message.
   const [openSeen, setOpenSeen] = useState(open);
   if (openSeen !== open) {
     setOpenSeen(open);
     if (open) {
       setCommitMessage(retainedMessage);
-      setExcludedFiles(new Set());
+      if (controlledExcludedFiles === undefined) setUncontrolledExcludedFiles(new Set());
       setBranchTarget("current");
     }
   }
@@ -93,8 +172,8 @@ export function GitCommitDialog({
   const excludedCount = allFiles.length - selectedFiles.length;
   const refName = gitStatus?.refName ?? null;
   const branchItems = [
-    { value: "current", label: refName ?? gt("(detached HEAD)") },
-    { value: "new", label: gt("New branch") },
+    { value: "current", label: refName ?? gt`(detached HEAD)` },
+    { value: "new", label: gt`New branch` },
   ];
 
   const toggleFile = (path: string) => {
@@ -129,9 +208,17 @@ export function GitCommitDialog({
         }}
       >
         <DialogHeader>
-          <DialogTitle>{gt("Commit changes")}</DialogTitle>
+          <DialogTitle>{gt`Commit changes`}</DialogTitle>
         </DialogHeader>
         <DialogPanel>
+          {folderName ? (
+            <p className="mb-3 flex min-w-0 gap-1.5 text-meta">
+              <span className="shrink-0 text-muted-foreground">
+                <T context="the folder Git actions run in">Folder</T>
+              </span>
+              <span className="min-w-0 truncate">{folderName}</span>
+            </p>
+          ) : null}
           <div className="flex flex-col gap-1.5">
             <Label htmlFor={branchFieldId}>
               <T>Branch</T>
@@ -146,7 +233,7 @@ export function GitCommitDialog({
                 <SelectValue />
                 {branchTarget === "current" && isDefaultRef ? (
                   <Badge variant="warning">
-                    {gt("default", { $context: "git ref badge, the default branch" })}
+                    {gt({ context: "git ref badge, the default branch" })`default`}
                   </Badge>
                 ) : null}
               </SelectTrigger>
@@ -154,10 +241,10 @@ export function GitCommitDialog({
                 <SelectItem value="current">
                   <span className="flex min-w-0 items-center gap-2">
                     <GitBranchIcon />
-                    <span className="min-w-0 truncate">{refName ?? gt("(detached HEAD)")}</span>
+                    <span className="min-w-0 truncate">{refName ?? gt`(detached HEAD)`}</span>
                     {isDefaultRef ? (
                       <Badge variant="warning">
-                        {gt("default", { $context: "git ref badge, the default branch" })}
+                        {gt({ context: "git ref badge, the default branch" })`default`}
                       </Badge>
                     ) : null}
                   </span>
@@ -165,13 +252,12 @@ export function GitCommitDialog({
                 <SelectItem value="new">
                   <span className="flex min-w-0 items-center gap-2">
                     <GitBranchPlusIcon />
-                    <span className="shrink-0">{gt("New branch")}</span>
+                    <span className="shrink-0">{gt`New branch`}</span>
                     {refName ? (
                       <span className="min-w-0 truncate text-dim-foreground">
-                        {gt("from {branch}", {
-                          branch: refName,
-                          $context: "the branch a new branch starts from",
-                        })}
+                        {gt({
+                          context: "the branch a new branch starts from",
+                        })`from ${{ branch: refName }}`}
                       </span>
                     ) : null}
                   </span>
@@ -195,7 +281,7 @@ export function GitCommitDialog({
                       )
                     }
                   >
-                    {allSelected ? gt("Exclude all") : gt("Include all")}
+                    {allSelected ? gt`Exclude all` : gt`Include all`}
                   </InlineButton>
                 </span>
               ) : null}
@@ -206,60 +292,13 @@ export function GitCommitDialog({
               </p>
             ) : (
               <div className="max-h-52 overflow-y-auto">
-                {allFiles.map((file) => {
-                  const isExcluded = excludedFiles.has(file.path);
-                  const { name, directory } = splitFilePath(file.path);
-                  return (
-                    <div
-                      key={file.path}
-                      className={cn(
-                        "flex h-8 min-w-0 items-center gap-2.5 px-2",
-                        isExcluded && "opacity-55",
-                      )}
-                    >
-                      <Checkbox
-                        checked={!isExcluded}
-                        aria-label={gt("Include {path}", { path: file.path })}
-                        onCheckedChange={() => toggleFile(file.path)}
-                      />
-                      <button
-                        type="button"
-                        className="flex min-w-0 flex-1 text-left enabled:cursor-pointer"
-                        aria-label={gt("Open {path}", { path: file.path })}
-                        disabled={!canOpenFiles}
-                        onClick={() => onOpenFile(file.path)}
-                      >
-                        <span className="flex min-w-0 flex-1 items-center gap-2.5">
-                          <FileDiffIcon
-                            aria-hidden
-                            className="size-3.5 shrink-0 text-diff-modified"
-                          />
-                          <span className="min-w-0 shrink truncate text-body text-foreground">
-                            {name}
-                          </span>
-                          {directory ? (
-                            <StartTruncatedPath
-                              path={directory}
-                              className="min-w-0 flex-1 text-meta text-dim-foreground"
-                            />
-                          ) : (
-                            <span className="flex-1" />
-                          )}
-                        </span>
-                      </button>
-                      <span
-                        className={cn(
-                          "shrink-0 font-mono text-meta tabular-nums",
-                          isExcluded ? "text-dim-foreground" : "text-muted-foreground",
-                        )}
-                      >
-                        {file.insertions > 0 ? `+${formatDiffCount(file.insertions)}` : ""}
-                        {file.insertions > 0 && file.deletions > 0 ? " " : ""}
-                        {file.deletions > 0 ? `−${formatDiffCount(file.deletions)}` : ""}
-                      </span>
-                    </div>
-                  );
-                })}
+                <CommitFileRows
+                  files={allFiles}
+                  excludedFiles={excludedFiles}
+                  canOpenFiles={canOpenFiles}
+                  onToggleFile={toggleFile}
+                  onOpenFile={onOpenFile}
+                />
               </div>
             )}
           </div>
@@ -272,7 +311,7 @@ export function GitCommitDialog({
               id={messageFieldId}
               value={commitMessage}
               onChange={(event) => setCommitMessage(event.target.value)}
-              placeholder={gt("Leave empty to auto-generate")}
+              placeholder={gt`Leave empty to auto-generate`}
               size="sm"
             />
           </div>
@@ -280,17 +319,19 @@ export function GitCommitDialog({
         <DialogFooter variant="bare" className="sm:items-center">
           <p className="flex flex-col gap-0.5 text-meta text-dim-foreground sm:mr-auto">
             <span>
-              {gt(
-                "{total, plural, one {{selected} of {total} file} other {{selected} of {total} files}}",
-                { selected: selectedFiles.length, total: allFiles.length },
-              )}
+              {gt`${plural(
+                { total: allFiles.length },
+                {
+                  one: part`${{ selected: selectedFiles.length }} of ${{ total: allFiles.length }} file`,
+                  other: part`${{ selected: selectedFiles.length }} of ${{ total: allFiles.length }} files`,
+                },
+              )}`}
             </span>
             {excludedCount > 0 ? (
               <span>
-                {gt("{count} excluded", {
-                  count: excludedCount,
-                  $context: "number of files left out of the commit",
-                })}
+                {gt({
+                  context: "number of files left out of the commit",
+                })`${{ count: excludedCount }} excluded`}
               </span>
             ) : null}
           </p>

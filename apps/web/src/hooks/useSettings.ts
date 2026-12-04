@@ -61,7 +61,7 @@ import {
 import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
-import { msg } from "gt-react";
+import { msg, type Msg } from "gt-react";
 import { m } from "~/i18n/messages";
 import {
   environmentSession,
@@ -71,6 +71,10 @@ import {
 } from "~/state/session";
 import { environmentIdsKey } from "~/state/environmentAtomList";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import {
+  LEGACY_THREAD_DETAILS_ORDER_KEY,
+  legacyThreadDetailsOrder,
+} from "~/components/chat/threadDetailsItems";
 
 const CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE = "[CLIENT_SETTINGS]";
 
@@ -465,6 +469,52 @@ export function startLegacyLayoutSettingsMigration(): () => void {
   };
 }
 
+/**
+ * Carries the details card order the redesign kept in this browser into `threadDetailsOrder` once,
+ * while that setting is still empty, then drops the old key.
+ */
+export function startLegacyThreadDetailsOrderMigration(i18n: {
+  readonly whenLocaleReady: () => Promise<void>;
+  readonly translate: (message: string | Msg) => string;
+}): () => void {
+  let started = false;
+  const removeLegacyKey = () => {
+    try {
+      localStorage.removeItem(LEGACY_THREAD_DETAILS_ORDER_KEY);
+    } catch {}
+  };
+  const migrate = async () => {
+    if (started || clientSettingsHydrationStatus !== "ready") return;
+    started = true;
+    let saved: unknown = null;
+    try {
+      const raw = localStorage.getItem(LEGACY_THREAD_DETAILS_ORDER_KEY);
+      if (raw === null) return;
+      saved = JSON.parse(raw);
+    } catch {}
+    // The old order named cards by their translated titles.
+    await i18n.whenLocaleReady();
+    const order = legacyThreadDetailsOrder(saved, i18n.translate);
+    if (order !== null && order.length > 0) {
+      await persistClientSettingsUpdate((current) =>
+        current.threadDetailsOrder.length === 0 ? { ...current, threadDetailsOrder: order } : null,
+      );
+    }
+    removeLegacyKey();
+  };
+  const run = () => {
+    void migrate().catch((error) => {
+      console.error(`${CLIENT_SETTINGS_PERSISTENCE_ERROR_SCOPE} details order migration failed`, {
+        operation: "migrate-thread-details-order",
+        ...safeErrorLogAttributes(error),
+      });
+    });
+  };
+  const unsubscribe = subscribeClientSettingsHydration(run);
+  run();
+  return unsubscribe;
+}
+
 /** The device-local layout; legacy values come only from the primary environment. */
 export function useClientLayoutSettings(): LayoutSettings {
   return useClientSettings((settings) => settings.layout) ?? DEFAULT_LAYOUT_SETTINGS;
@@ -676,9 +726,7 @@ function deniedSettingsDescription(environmentLabel: string | null | undefined):
   return environmentLabel == null
     ? m(msg("This connection lacks permission to change settings on the selected environment."))
     : m(
-        msg("This connection lacks permission to change settings on {environments}.", {
-          environments: environmentLabel,
-        }),
+        msg`This connection lacks permission to change settings on ${{ environments: environmentLabel }}.`,
       );
 }
 
@@ -704,12 +752,11 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         type: "error",
         title: m(msg("Setting not saved")),
         description: m(
-          msg("Could not save on {label}: {error}", {
-            label,
+          msg`Could not save on ${{ label }}: ${{
             error:
               (error instanceof Error ? thrownErrorMessage(error, m) : null) ??
               m(msg("The save failed. Try reconnecting and saving again.")),
-          }),
+          }}`,
         ),
       });
     }
@@ -797,9 +844,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
           warnUnsaved(
             deniedLabels.length > 0
               ? m(
-                  msg("This connection lacks permission to change settings on {environments}.", {
-                    environments: deniedLabels.join(", "),
-                  }),
+                  msg`This connection lacks permission to change settings on ${{ environments: deniedLabels.join(", ") }}.`,
                 )
               : targets.size > 0
                 ? m(msg("Update older servers to save this setting."))
@@ -825,12 +870,11 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
               const error = squashAtomCommandFailure(result);
               return [
                 m(
-                  msg("Could not save on {label}: {error}", {
-                    label,
+                  msg`Could not save on ${{ label }}: ${{
                     error:
                       (error instanceof Error ? thrownErrorMessage(error, m) : null) ??
                       m(msg("The save failed. Try reconnecting and saving again.")),
-                  }),
+                  }}`,
                 ),
               ];
             });
@@ -853,7 +897,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
               description: [
                 ...failures,
                 ...(saved.length > 0
-                  ? [m(msg("Saved on {environments}.", { environments: saved.join(", ") }))]
+                  ? [m(msg`Saved on ${{ environments: saved.join(", ") }}.`)]
                   : []),
               ].join("\n"),
             });

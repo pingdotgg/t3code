@@ -13,9 +13,19 @@ import {
 // Separate keys: a stale window saving ordinary preferences must not restore either grant.
 const AUDIO_KEY = "t3code:voice-audio-grant:v1";
 const CLEANUP_KEY = "t3code:voice-cleanup-grant:v1";
-const Grant = Schema.Struct({ id: Schema.String, destination: VoiceTranscriptionDestination });
+// "device" is Apple Speech in the macOS desktop app. Audio stays on this device, so it stays out of the shared contract.
+const AudioDestination = Schema.Union([
+  VoiceTranscriptionDestination,
+  Schema.Struct({ kind: Schema.Literal("device") }),
+]);
+export type AudioDestination = typeof AudioDestination.Type;
+const Grant = Schema.Struct({ id: Schema.String, destination: AudioDestination });
 const AudioGrant = Schema.NullOr(Grant);
-const sameGrant = Schema.toEquivalence(AudioGrant);
+let sameGrantCached:
+  | ((left: typeof AudioGrant.Type, right: typeof AudioGrant.Type) => boolean)
+  | undefined;
+const sameGrant = (left: typeof AudioGrant.Type, right: typeof AudioGrant.Type) =>
+  (sameGrantCached ??= Schema.toEquivalence(AudioGrant))(left, right);
 const SavedChoice = Schema.Union([AudioGrant, Schema.Literal("off")]);
 const AudioChoice = Schema.Union([
   SavedChoice,
@@ -26,7 +36,9 @@ const savedKey = (id: string) => `${AUDIO_KEY}:saved:${id}`;
 const pendingGrant = (choice: AudioChoice) =>
   choice && choice !== "off" && "pending" in choice ? choice.pending : null;
 const CleanupGrant = Schema.NullOr(Schema.String);
-const decodeChoice = Schema.decodeSync(Schema.fromJsonString(AudioChoice));
+let decodeChoiceCached: ((input: string) => AudioChoice) | undefined;
+const decodeChoice = (input: string) =>
+  (decodeChoiceCached ??= Schema.decodeSync(Schema.fromJsonString(AudioChoice)))(input);
 const readChoice = () => readLocalStorageValue(AUDIO_KEY, null, AudioChoice);
 
 function readSaveMarker(id: string | undefined) {
@@ -62,7 +74,7 @@ function replaceChoice(choice: AudioChoice, previous = readChoice()) {
     window.localStorage.removeItem(savedKey(old.id));
 }
 
-export function chooseAudioDestination(destination: VoiceTranscriptionDestination | null) {
+export function chooseAudioDestination(destination: AudioDestination | null) {
   replaceChoice(destination ? { id: randomUUID(), destination } : "off");
 }
 

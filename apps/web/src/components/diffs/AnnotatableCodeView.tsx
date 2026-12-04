@@ -34,6 +34,7 @@ interface DiffCommentAnnotationEntry {
 
 interface DiffCommentAnnotationGroup {
   entries: DiffCommentAnnotationEntry[];
+  imagePath?: string;
 }
 
 type DiffCommentLineAnnotation = DiffLineAnnotation<DiffCommentAnnotationGroup>;
@@ -105,6 +106,9 @@ interface AnnotatableCodeViewProps {
   /** Told each time a comment from this view lands in the composer draft. */
   onCommentAdded?: (commentId: string) => void;
   onFileCollapsedChange: (fileKey: string, collapsed: boolean) => void;
+  /** Git sends no patch for an image, so its row can show the file at this path instead. */
+  imagePreviewPath?: (fileDiff: FileDiffMetadata) => string | null;
+  renderImagePreview?: (path: string) => ReactNode;
 }
 
 interface DiffSelectionContext {
@@ -131,6 +135,8 @@ export function AnnotatableCodeView({
   renderHeaderPrefix,
   onCommentAdded,
   onFileCollapsedChange,
+  imagePreviewPath,
+  renderImagePreview,
 }: AnnotatableCodeViewProps) {
   const gt = useGT();
   const addReviewComment = useComposerDraftStore((store) => store.addReviewComment);
@@ -188,7 +194,14 @@ export function AnnotatableCodeView({
             createdAt: comment.createdAt,
           });
         }, []);
-      const annotations = draft?.fileKey === fileKey ? [...persisted, draft.annotation] : persisted;
+      const imagePath = imagePreviewPath?.(fileDiff) ?? null;
+      const annotations = [
+        ...persisted,
+        ...(draft?.fileKey === fileKey ? [draft.annotation] : []),
+        ...(imagePath === null
+          ? []
+          : [{ side: "additions" as const, lineNumber: 0, metadata: { entries: [], imagePath } }]),
+      ];
       return {
         id: fileKey,
         type: "diff",
@@ -196,7 +209,7 @@ export function AnnotatableCodeView({
         annotations,
         collapsed,
         version: fnv1a32(
-          `${fileVersion}:${collapsed ? "1" : "0"}:${annotations
+          `${fileVersion}:${collapsed ? "1" : "0"}:${imagePath ?? ""}:${annotations
             .flatMap((annotation) =>
               annotation.metadata.entries.map(
                 (entry) => `${entry.id}:${entry.rangeLabel}:${entry.text}`,
@@ -232,7 +245,6 @@ export function AnnotatableCodeView({
       text,
     });
     if (comment) {
-      // oxlint-disable-next-line react/purity -- Submission timestamps are read in this event handler (oxc#27309).
       addReviewComment(composerDraftTarget, { ...comment, createdAt: new Date().toISOString() });
       onCommentAdded?.(comment.id);
     }
@@ -257,16 +269,19 @@ export function AnnotatableCodeView({
       text: "",
     });
     if (!comment) return;
+    const selection = comment.selection ?? range;
     setDraftText("");
     setDraft({
       fileKey: item.id,
       filePath,
       previousFilePath: resolveFileDiffPreviousPath(item.fileDiff),
       annotation: {
-        side: annotationSide(range),
-        lineNumber: range.end,
+        side: annotationSide(selection),
+        lineNumber: selection.end,
         metadata: {
-          entries: [{ id, kind: "draft", range, rangeLabel: comment.rangeLabel, text: "" }],
+          entries: [
+            { id, kind: "draft", range: selection, rangeLabel: comment.rangeLabel, text: "" },
+          ],
         },
       },
     });
@@ -306,6 +321,9 @@ export function AnnotatableCodeView({
           : null
       }
       renderAnnotation={(...[annotation]) => {
+        if (annotation.metadata.imagePath !== undefined) {
+          return renderImagePreview?.(annotation.metadata.imagePath) ?? null;
+        }
         return (
           <div className="flex flex-col gap-2 pt-1.5 pr-3 pb-2 pl-10">
             {annotation.metadata.entries.map((entry) => (
@@ -323,8 +341,8 @@ export function AnnotatableCodeView({
                 rangeLabel={entry.rangeLabel}
                 createdAt={entry.createdAt}
                 // Saved comments here are read back from the composer draft they live in.
-                stateLabel={entry.kind === "comment" ? gt("In composer") : undefined}
-                submitLabel={gt("Done", { $context: "button, saves a file comment" })}
+                stateLabel={entry.kind === "comment" ? gt`In composer` : undefined}
+                submitLabel={gt({ context: "button, saves a file comment" })`Done`}
                 text={entry.kind === "draft" ? draftText : entry.text}
                 onTextChange={setDraftText}
                 onCancel={() => removeEntry(entry.id)}

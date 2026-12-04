@@ -35,11 +35,12 @@ import { useEnvironmentScope } from "../../state/session";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { ChatComposer, type ChatComposerHandle } from "./ChatComposer";
 import { ComposerSurface } from "./ComposerSurface";
-import { NoProjectChip } from "./NoProjectChip";
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const EMPTY_ENTRIES = [] as const;
+const EMPTY_PROMPT_HISTORY = () => ({ entries: EMPTY_ENTRIES, earlier: null });
 const noop = () => {};
+const nothingQueued = () => false;
 // This page opens no terminal, preview or side pane, so only focus decides how Enter resolves.
 const getNoProjectsShortcutContext = (eventTarget: EventTarget | null): ShortcutMatchContext => ({
   terminalFocus: false,
@@ -60,7 +61,7 @@ export function NoProjectsComposer({
   startUnavailableReason,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly onStartWithoutProject: (() => void) | null;
+  readonly onStartWithoutProject: (() => Promise<void> | void) | null;
   readonly startUnavailableReason: string | null;
 }) {
   const gt = useGT();
@@ -103,8 +104,20 @@ export function NoProjectsComposer({
   const composerImagesRef = useRef<ComposerImageAttachment[]>([]);
   const composerFilesRef = useRef<ComposerFileAttachment[]>([]);
   const composerTerminalContextsRef = useRef<TerminalContextDraft[]>([]);
+  const startInFlightRef = useRef(false);
+  const [isStarting, setIsStarting] = useState(false);
   const [multipleModelSelections, setMultipleModelSelections] =
     useState<ReadonlyArray<ModelSelection> | null>(null);
+
+  const handleStartWithoutProject = () => {
+    if (!onStartWithoutProject || startInFlightRef.current) return;
+    startInFlightRef.current = true;
+    setIsStarting(true);
+    void Promise.resolve(onStartWithoutProject()).finally(() => {
+      startInFlightRef.current = false;
+      setIsStarting(false);
+    });
+  };
 
   const scheduleComposerFocus = () => {
     window.requestAnimationFrame(() => composerRef.current?.focusAtEnd());
@@ -147,7 +160,7 @@ export function NoProjectsComposer({
   };
 
   return (
-    <ComposerSurface.Shell contextRow={onStartWithoutProject !== null}>
+    <ComposerSurface.Shell>
       <ComposerSurface.Host>
         <ChatComposer
           composerRef={composerRef}
@@ -175,16 +188,16 @@ export function NoProjectsComposer({
           activeProjectId={null}
           activeThread={undefined}
           activeThreadRuns={EMPTY_ENTRIES}
-          promptHistoryEntries={EMPTY_ENTRIES}
+          readPromptHistory={EMPTY_PROMPT_HISTORY}
           forceExpandedOnMobile={false}
           projectSelectionRequired={false}
           phase="disconnected"
           canInterrupt={false}
-          isSendBusy={false}
+          isSendBusy={isStarting}
           canResume={false}
           sendDisabledReason={
             onStartWithoutProject === null
-              ? (startUnavailableReason ?? gt("Add a project first"))
+              ? (startUnavailableReason ?? gt`Add a project first`)
               : null
           }
           isPreparingWorktree={false}
@@ -227,7 +240,8 @@ export function NoProjectsComposer({
           editingQueuedAttachments={null}
           onRemoveEditingQueuedAttachment={noop}
           onCompactContext={noop}
-          onSend={onStartWithoutProject ?? noop}
+          onSend={onStartWithoutProject ? handleStartWithoutProject : noop}
+          onSteerNextQueuedMessage={nothingQueued}
           onResume={noop}
           onInterrupt={noop}
           onSelectActivePendingUserInputOption={noop}
@@ -246,11 +260,6 @@ export function NoProjectsComposer({
           onFileOpen={noop}
         />
       </ComposerSurface.Host>
-      {onStartWithoutProject === null ? null : (
-        <ComposerSurface.ContextStrip data-composer-context-control>
-          <NoProjectChip />
-        </ComposerSurface.ContextStrip>
-      )}
     </ComposerSurface.Shell>
   );
 }

@@ -21,7 +21,7 @@ import {
   ComboboxPopup,
   ComboboxStatus,
 } from "./ui/combobox";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 function BranchPickerSeparator() {
   return <div className="h-px" />;
@@ -40,6 +40,7 @@ export function BranchPicker({
   isFetchingNextPage,
   onLoadNext,
   statusText,
+  isLoadingRefs = false,
   notice,
   originControl,
   popupProps,
@@ -61,6 +62,7 @@ export function BranchPicker({
   isFetchingNextPage: boolean;
   onLoadNext: () => void;
   statusText: string | null;
+  isLoadingRefs?: boolean;
   notice?: string | null | undefined;
   originControl?: { checked: boolean; onCheckedChange: (checked: boolean) => void } | undefined;
   popupProps: Omit<ComponentProps<typeof ComboboxPopup>, "children">;
@@ -100,7 +102,7 @@ export function BranchPicker({
     <>
       <ComboboxSearchInput
         variant="inset"
-        placeholder={gt("Search refs...")}
+        placeholder={gt`Search refs...`}
         value={query}
         onChange={(event) => {
           highlightedValueRef.current = null;
@@ -126,9 +128,11 @@ export function BranchPicker({
         }}
       />
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <ComboboxEmpty>
-          <T>No refs found.</T>
-        </ComboboxEmpty>
+        {!isLoadingRefs ? (
+          <ComboboxEmpty>
+            <T>No refs found.</T>
+          </ComboboxEmpty>
+        ) : null}
         <div className="relative flex min-h-0 w-full max-h-56 flex-1 flex-col overflow-hidden">
           <ComboboxListVirtualized className="flex size-full min-h-0 min-w-0 flex-col">
             <LegendList<string>
@@ -169,37 +173,36 @@ export function BranchPicker({
           </ComboboxListVirtualized>
         </div>
         {originControl ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <label
-                  htmlFor={startFromOriginSwitchId}
-                  className="mx-1 mb-1 flex cursor-pointer items-center gap-2 border-t border-divider px-2 pt-2 pb-1 text-meta"
-                >
-                  <Switch
-                    id={startFromOriginSwitchId}
-                    checked={originControl.checked}
-                    size="sm"
-                    aria-label={gt("Start worktree from remote")}
-                    onCheckedChange={(checked) => originControl.onCheckedChange(Boolean(checked))}
-                  />
-                  <span className="min-w-0 flex-1 truncate">
-                    <T>Start from remote</T>
-                  </span>
-                  <span className="text-caption text-dim-foreground">
-                    <T>fetches first</T>
-                  </span>
-                </label>
-              }
-            />
-            <TooltipPopup side="top" className="max-w-72 whitespace-normal">
+          <SharedTooltipTrigger
+            render={
+              <label
+                htmlFor={startFromOriginSwitchId}
+                className="mx-1 mb-1 flex cursor-pointer items-center gap-2 border-t border-divider px-2 pt-2 pb-1 text-meta"
+              >
+                <Switch
+                  id={startFromOriginSwitchId}
+                  checked={originControl.checked}
+                  size="sm"
+                  aria-label={gt`Start worktree from remote`}
+                  onCheckedChange={(checked) => originControl.onCheckedChange(Boolean(checked))}
+                />
+                <span className="min-w-0 flex-1 truncate">
+                  <T>Start from remote</T>
+                </span>
+                <span className="text-caption text-dim-foreground">
+                  <T>fetches first</T>
+                </span>
+              </label>
+            }
+            label={
               <T>
                 Uses the latest commit of the base branch’s tracked remote branch, even if its name
                 differs. Otherwise uses the same-named branch on origin. Uses your local branch if
                 that remote branch is missing.
               </T>
-            </TooltipPopup>
-          </Tooltip>
+            }
+            className="max-w-72 whitespace-normal"
+          />
         ) : null}
         {notice ? <ComboboxStatus>{notice}</ComboboxStatus> : null}
         {statusText ? <ComboboxStatus>{statusText}</ComboboxStatus> : null}
@@ -273,9 +276,9 @@ export function BranchPickerRefItem({
   const hasSecondaryWorktree =
     refName.worktreePath && activeProjectCwd && refName.worktreePath !== activeProjectCwd;
   const badge = refName.current
-    ? gt("current", { $context: "git ref badge, the checked-out branch" })
+    ? gt({ context: "git ref badge, the checked-out branch" })`current`
     : hasSecondaryWorktree
-      ? gt("worktree", { $context: "git ref badge, checked out in another worktree" })
+      ? gt({ context: "git ref badge, checked out in another worktree" })`worktree`
       : null;
   const relative = useRelativeTimeState(
     refName.lastCommitAt === undefined ? null : new Date(refName.lastCommitAt * 1000).toISOString(),
@@ -283,7 +286,7 @@ export function BranchPickerRefItem({
   const age =
     relative.status === "relative"
       ? relative.suffix === null
-        ? gt("now", { $context: "relative time" })
+        ? gt({ context: "relative time" })`now`
         : relative.value
       : null;
   const RefIcon = refName.isRemote ? CloudIcon : GitBranchIcon;

@@ -16,7 +16,7 @@ const buttonVariants = cva(
       size: {
         chip: "h-5 [--button-gap:--spacing(1)] rounded-md px-[6px] text-meta before:rounded-md [&_svg:not([class*='size-'])]:size-3",
         compact:
-          "h-7 [--button-gap:--spacing(1)] rounded-md px-[calc(--spacing(2)-1px)] text-meta before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
+          "h-7 [--button-gap:--spacing(1.5)] rounded-md px-[calc(--spacing(2)-1px)] text-meta before:rounded-[calc(var(--radius-md)-1px)] [&_svg:not([class*='size-'])]:size-3.5",
         default: "h-9 px-[calc(--spacing(3)-1px)] sm:h-8",
         action: "h-8 [--button-gap:--spacing(1.5)] px-[calc(--spacing(2.5)-1px)]",
         standard: "h-7 [--button-gap:--spacing(1.5)] px-[calc(--spacing(3)-1px)] text-[0.8125rem]",
@@ -31,14 +31,14 @@ const buttonVariants = cva(
         "icon-xs":
           "size-7 sm:size-6 not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-4 sm:not-in-data-[slot=input-group]:[&_svg:not([class*='size-'])]:size-3.5",
         micro:
-          "h-5 [--button-gap:--spacing(1)] rounded-sm px-[calc(--spacing(1.5)-1px)] text-caption before:rounded-[calc(var(--radius-sm)-1px)] [&_svg:not([class*='size-'])]:size-3 sm:[&_svg:not([class*='size-'])]:size-3",
+          "h-5 [--button-gap:--spacing(1.5)] rounded-sm px-[calc(--spacing(1.5)-1px)] text-caption before:rounded-[calc(var(--radius-sm)-1px)] [&_svg:not([class*='size-'])]:size-3 sm:[&_svg:not([class*='size-'])]:size-3",
         multiline:
           "min-h-9 px-[calc(--spacing(3)-1px)] py-[calc(--spacing(1.5)-1px)] whitespace-normal sm:min-h-8",
         sm: "h-8 [--button-gap:--spacing(1.5)] px-[calc(--spacing(2.5)-1px)] sm:h-7 [&_svg:not([class*='size-'])]:[scale:calc(14/18)] sm:[&_svg:not([class*='size-'])]:[scale:calc(14/16)]",
         "sm-pill": "h-8 [--button-gap:--spacing(1.5)] rounded-full px-2.5 sm:h-7",
         "sm-multiline":
           "min-h-8 [--button-gap:--spacing(1.5)] px-[calc(--spacing(2.5)-1px)] py-[calc(--spacing(1)-1px)] whitespace-normal sm:min-h-7",
-        xs: "h-7 [--button-gap:--spacing(1)] px-[calc(--spacing(2)-1px)] text-meta sm:h-6 [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
+        xs: "h-7 [--button-gap:--spacing(1.5)] px-[calc(--spacing(2)-1px)] text-meta sm:h-6 [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
         "xs-pill":
           "h-5.5 [--button-gap:--spacing(1)] rounded-full px-[6px] text-meta before:rounded-full [&_svg:not([class*='size-'])]:size-3.5",
         "icon-xs-pill":
@@ -129,6 +129,29 @@ const contentButtonVariants = cva("outline-none", {
         "inline-flex h-7 min-w-0 cursor-pointer items-center gap-1.75 rounded-control px-2.5 text-left text-control [&>:first-child]:shrink-0 text-muted-foreground [-webkit-app-region:no-drag] hover:surface-ghost-hover hover:text-foreground focus-visible:inset-ring-2 focus-visible:inset-ring-ring",
       "tab-close":
         "flex size-4 cursor-pointer items-center justify-center rounded-kbd text-foreground opacity-0 [-webkit-app-region:no-drag] group-hover/tab:opacity-100 focus-visible:opacity-100 focus-visible:inset-ring-2 focus-visible:inset-ring-ring",
+      // The machines map (settings/EnvironmentsMap): its cards and the access names on its links.
+      "fleet-route-pill":
+        "flex cursor-pointer items-center gap-1.5 rounded-badge border border-border bg-(--map-canvas-background) px-1.5 text-caption leading-none outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:border-primary aria-pressed:text-primary data-on-demand:z-10 data-on-demand:shadow-sm/5 transition-colors duration-150 motion-reduce:transition-none data-faded:border-border/50 data-faded:text-muted-foreground/45 data-[health=expired]:text-destructive data-[health=failing]:text-destructive data-[health=unreachable]:text-muted-foreground data-[health=expiring]:text-warning data-[health=ok]:text-foreground/70",
+      "fleet-stack":
+        "flex cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2 data-drop-over:ring-2 data-drop-over:ring-primary data-drop-over:ring-inset transition-opacity duration-150 motion-reduce:transition-none data-faded:opacity-40 forced-colors:data-faded:opacity-60 data-appear:duration-200 data-appear:ease-out data-appear:starting:opacity-0 flex-col items-stretch overflow-clip rounded-lg border border-foreground/25 surface-card-settings hover:border-foreground/50 data-partial:border-warning/60 data-grouped:border-dashed data-holds-selection:ring-2 data-holds-selection:ring-primary data-holds-selection:ring-inset forced-colors:data-holds-selection:outline-2",
+      "fleet-toggle":
+        "flex size-5.5 cursor-pointer items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+      "fleet-more":
+        "flex cursor-pointer items-center rounded-md border border-dashed border-foreground/30 px-2 text-caption leading-none text-muted-foreground outline-none hover:border-foreground/55 hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset transition-opacity duration-200 ease-out starting:opacity-0 motion-reduce:transition-none",
+      "fleet-client":
+        "flex cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2 data-drop-over:ring-2 data-drop-over:ring-primary data-drop-over:ring-inset transition-opacity duration-150 motion-reduce:transition-none data-faded:opacity-40 forced-colors:data-faded:opacity-60 data-appear:duration-200 data-appear:ease-out data-appear:starting:opacity-0 gap-2 rounded-full border border-foreground/25 surface-card-settings px-3.5 text-foreground hover:border-foreground/50",
+      "fleet-target":
+        "flex cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2 data-drop-over:ring-2 data-drop-over:ring-primary data-drop-over:ring-inset transition-opacity duration-150 motion-reduce:transition-none data-faded:opacity-40 forced-colors:data-faded:opacity-60 data-appear:duration-200 data-appear:ease-out data-appear:starting:opacity-0 gap-2 rounded-lg border border-border surface-card-settings px-2.5 text-foreground/90 hover:border-foreground/50 hover:text-foreground data-compact:rounded-md data-compact:px-2 data-[health=expired]:border-dotted data-[health=expired]:border-destructive/70 data-[health=failing]:border-destructive/70 data-[health=unreachable]:border-dashed data-[health=unreachable]:border-foreground/35 data-[health=expiring]:border-warning/70",
+      "fleet-available":
+        "flex cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2 data-drop-over:ring-2 data-drop-over:ring-primary data-drop-over:ring-inset transition-opacity duration-150 motion-reduce:transition-none data-faded:opacity-40 forced-colors:data-faded:opacity-60 data-appear:duration-200 data-appear:ease-out data-appear:starting:opacity-0 gap-1.5 rounded-md border border-dashed border-foreground/25 surface-card-settings px-2 text-foreground/90 hover:border-foreground/50 hover:text-foreground",
+      "fleet-account":
+        "flex cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2 data-drop-over:ring-2 data-drop-over:ring-primary data-drop-over:ring-inset transition-opacity duration-150 motion-reduce:transition-none data-faded:opacity-40 forced-colors:data-faded:opacity-60 data-appear:duration-200 data-appear:ease-out data-appear:starting:opacity-0 gap-2 rounded-lg border border-dashed border-foreground/30 surface-card-settings px-2.5 hover:border-foreground/55",
+      "fleet-this":
+        "flex cursor-pointer items-center text-left outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset aria-pressed:ring-2 aria-pressed:ring-primary aria-pressed:ring-inset forced-colors:focus-visible:outline-2 forced-colors:aria-pressed:outline-2 data-drop-over:ring-2 data-drop-over:ring-primary data-drop-over:ring-inset transition-opacity duration-150 motion-reduce:transition-none data-faded:opacity-40 forced-colors:data-faded:opacity-60 data-appear:duration-200 data-appear:ease-out data-appear:starting:opacity-0 gap-2 rounded-lg border border-foreground/20 surface-card-settings px-2.5 text-foreground shadow-sm/5 hover:border-foreground/45 data-dimmed:border-dashed data-dimmed:border-foreground/25 data-over:border-primary",
+      "fleet-row":
+        "cursor-pointer items-center gap-x-3 rounded-md px-1.5 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+      "fleet-link-row":
+        "cursor-pointer items-center gap-x-3 rounded-md px-1.5 py-1 text-left outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
     },
   },
 });

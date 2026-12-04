@@ -179,6 +179,26 @@ const withSavedAge = (days: number) => {
   };
 };
 
+it.each([
+  { locale: "en", one: "day", other: "days" },
+  { locale: "de", one: "Tag", other: "Tage" },
+])(
+  "labels retention ages of 1 and 8 as $one and $other in $locale",
+  async ({ locale, one, other }) => {
+    setup();
+    setRetentionValues([1], [8]);
+    await using screen = await render(panel(), { locale });
+
+    const ageInput = (age: string) =>
+      Array.from(screen.container.querySelectorAll("input")).find((input) => input.value === age);
+    const unitBesideAge = (age: string) =>
+      ageInput(age)?.closest("[data-slot=input-group]")?.textContent;
+    // One day is a preset here, so its singular shows in the rule's picker, not beside a field.
+    await expect.poll(() => unitBesideAge("8")).toBe(other);
+    await expect.poll(() => screen.container.textContent).toContain(`1 ${one}`);
+  },
+);
+
 it("saves a newly enabled retention rule only once its age is committed", async () => {
   setup();
   await using screen = await render(panel());
@@ -190,6 +210,7 @@ it("saves a newly enabled retention rule only once its age is committed", async 
   await userEvent.fill(daysInput(screen), "30");
   await userEvent.keyboard("{Enter}");
   expect(saves()).toEqual([{ browserArtifactsAfterDays: 30 }]);
+  await expect.element(daysInput(screen)).toHaveFocus();
   await expect.element(ruleSelect(screen)).toHaveTextContent("Custom");
 });
 

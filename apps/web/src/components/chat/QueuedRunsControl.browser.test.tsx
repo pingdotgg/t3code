@@ -16,9 +16,9 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
-import { Profiler, useState, type ComponentProps } from "react";
+import { createRef, Profiler, useState, type ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
-import { page } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   threadState: null as unknown as Atom.Writable<AsyncResult.AsyncResult<EnvironmentThreadState>>,
@@ -90,10 +90,11 @@ vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
 import "~/index.css";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "@t3tools/client-runtime/state/threads";
 
-import { act, render as renderUi } from "../../../test/render";
+import { act, fakeTimers, render as renderUi } from "../../../test/render";
 import { makeStreamingTimelineFixture, makeThreadProjectionFixture } from "../../test-fixtures";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 import { ToastProvider } from "../ui/toast";
-import { QueuedRunsControl } from "./QueuedRunsControl";
+import { QueuedRunsControl, type QueuedRunsControlHandle } from "./QueuedRunsControl";
 import { ExpandedImageDialog } from "./ExpandedImageDialog";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 
@@ -120,6 +121,29 @@ const baseProps = {
 async function renderQueue(props: Partial<ComponentProps<typeof QueuedRunsControl>> = {}) {
   return renderUi(<QueuedRunsControl {...baseProps} {...props} />);
 }
+
+it("lays out mixed Hebrew and English queued text from right to left", async () => {
+  setup();
+  const text = "PR נפתח עם תיקון חשוב.";
+  state.workflow = {
+    activeRun: null,
+    queuedRuns: [
+      { run: { id: "run:queued", userMessageId: "message:queued" }, text, attachments: [] },
+    ],
+  };
+
+  await using _screen = await renderQueue();
+
+  const preview = page.getByText(text, { exact: true }).element();
+  const textNode = preview.firstChild!;
+  const range = document.createRange();
+  range.setStart(textNode, 0);
+  range.setEnd(textNode, 2);
+  const openingWord = range.getBoundingClientRect();
+  range.setStart(textNode, text.length - 1);
+  range.setEnd(textNode, text.length);
+  expect(range.getBoundingClientRect().right).toBeLessThan(openingWord.left);
+});
 
 it.each([false, true])(
   "opens queued images in the existing gallery, pending=%s",
@@ -181,18 +205,18 @@ it.each([false, true])(
     await expect.element(page.getByText("first.png (1/2)", { exact: true })).toBeVisible();
     await page.getByRole("option", { name: "second.png (2/2)", exact: true }).click();
     await expect.element(page.getByText("second.png (2/2)", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: "Back, close image preview", exact: true }).click();
+    await page.getByRole("button", { name: "Close image preview", exact: true }).click();
     await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
     await expect.element(page.getByText("Later", { exact: true })).toBeVisible();
   },
 );
 
-it("previews assistant quotes as readable text and preserves the citation when editing", async () => {
+it("links queued assistant quotes to their source and preserves the citation when editing", async () => {
   setup();
   const quotedText = "Cache the parsed config per worktree.";
-  const quote = serializeAssistantCitation({
+  const citation = {
     version: 1,
-    environmentId: EnvironmentId.make("environment:test"),
+    environmentId: EnvironmentId.make("environment:linked"),
     threadId: ThreadId.make("thread:test"),
     messageId: MessageId.make("message:assistant"),
     text: quotedText,
@@ -200,8 +224,11 @@ it("previews assistant quotes as readable text and preserves the citation when e
     end: quotedText.length,
     prefix: "",
     suffix: "",
-  });
-  const quoteAndText = `${quote}\n\nWhy per worktree?`;
+  } as const;
+  const quote = serializeAssistantCitation(citation);
+  const comment = "What happens when a worktree is removed?";
+  const commentedQuote = serializeAssistantCitation({ ...citation, comment });
+  const quoteAndText = `About this decision:\n\n${commentedQuote}\n\nWhy per worktree?`;
   const inlineImage = formatComposerContextReference({
     kind: "image",
     contextId: toComposerContextId("header"),
@@ -211,11 +238,6 @@ it("previews assistant quotes as readable text and preserves the citation when e
     activeRun: { id: "run:active" },
     canPromoteToSteer: true,
     queuedRuns: [
-      {
-        run: { id: "run:quote-only", userMessageId: "message:quote-only" },
-        text: quote,
-        attachments: [],
-      },
       {
         run: { id: "run:quote-and-text", userMessageId: "message:quote-and-text" },
         text: quoteAndText,
@@ -229,11 +251,20 @@ it("previews assistant quotes as readable text and preserves the citation when e
     ],
   };
   const onEditQueuedRun = vi.fn();
-  await using _screen = await renderQueue({ onEditQueuedRun });
+  await using _screen = await renderQueue({
+    onEditQueuedRun,
+    optimisticMessages: [
+      { id: MessageId.make("message:pending"), inputIntent: "queued_turn", text: quote },
+    ],
+  });
 
-  await expect.element(page.getByText(quotedText, { exact: true })).toBeVisible();
+  const commentedChip = page.getByRole("link", { name: `View cited assistant text: ${comment}` });
+  await expect.element(commentedChip).toBeVisible();
+  expect(commentedChip.element().getAttribute("href")).toMatch(
+    /^\/environment%3Alinked\/thread%3Atest#assistant-citation=/,
+  );
   await expect
-    .element(page.getByText(`${quotedText} Why per worktree?`, { exact: true }))
+    .element(page.getByRole("link", { name: `View cited assistant text: ${quotedText}` }))
     .toBeVisible();
   await expect
     .element(
@@ -241,7 +272,7 @@ it("previews assistant quotes as readable text and preserves the citation when e
     )
     .toBeVisible();
 
-  await page.getByRole("button", { name: "Edit queued message", exact: true }).nth(1).click();
+  await page.getByRole("button", { name: "Edit queued message", exact: true }).nth(0).click();
   expect(onEditQueuedRun).toHaveBeenCalledExactlyOnceWith(
     expect.objectContaining({ text: quoteAndText }),
   );
@@ -514,4 +545,71 @@ it("lets a message that is still saving be removed, on the same fill as a saved 
   await expect.element(remove).toBeEnabled();
   await remove.click();
   expect(onRemovePending).toHaveBeenCalledExactlyOnceWith("message:saving");
+});
+
+it("keeps the send shortcut from the composer while Stop blocks the queued message", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued" },
+        text: "Follow up",
+        attachments: [],
+        stopBlocksPromotion: true,
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using _screen = await renderQueue({ ref });
+
+  await expect.element(page.getByText("Follow up", { exact: true })).toBeVisible();
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.command).not.toHaveBeenCalled();
+});
+
+it("shares the hover tooltip between Remove and Edit and keeps it when Edit is disabled", async () => {
+  setup();
+  const reason = "Answer the question to edit queued messages";
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:queued", userMessageId: "message:queued" },
+        text: "Follow up",
+        attachments: [],
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    <SharedTooltipProvider>
+      <QueuedRunsControl {...baseProps} editBlockedReason={reason} />
+    </SharedTooltipProvider>,
+  );
+  using _timers = fakeTimers();
+
+  const editButton = screen.getByRole("button", { name: "Edit queued message", exact: true });
+  const removeButton = screen.getByRole("button", { name: "Remove queued message", exact: true });
+  expect(editButton.element()).toBeDisabled();
+
+  await userEvent.hover(editButton.element().parentElement!);
+  await act(() => vi.advanceTimersByTime(600));
+  expect(page.getByText(reason).element()).toBeVisible();
+
+  await userEvent.hover(removeButton);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(page.getByText("Remove from queue").element()).toBeVisible();
+  expect(page.getByText(reason).query()).toBeNull();
+
+  await screen.rerender(
+    <SharedTooltipProvider>
+      <QueuedRunsControl {...baseProps} />
+    </SharedTooltipProvider>,
+  );
+  await userEvent.hover(editButton);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(page.getByText("Edit in the composer").element()).toBeVisible();
+  expect(page.getByText("Remove from queue").query()).toBeNull();
 });

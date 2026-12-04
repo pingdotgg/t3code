@@ -1,5 +1,6 @@
 import type { AnyRouter } from "@tanstack/react-router";
-import { EnvironmentId } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { Atom, AtomRegistry } from "effect/reactivity";
@@ -16,6 +17,7 @@ const state = vi.hoisted(() => ({
   shells: null as unknown as { set: (id: string, value: unknown) => void },
   navigate: vi.fn(),
   sound: vi.fn(),
+  unlock: vi.fn(),
   badge: vi.fn(),
   settingsListeners: new Set<() => void>(),
 }));
@@ -80,10 +82,12 @@ vi.mock(import("../hooks/useSettings"), async (original) => ({
 vi.mock(import("../threadNotifications"), async (original) => ({
   ...(await original()),
   playNotificationSound: state.sound,
-  unlockNotificationAudio: vi.fn(),
+  unlockNotificationAudio: state.unlock,
   setNotificationBadge: state.badge,
 }));
 
+import { createLayoutState, findLayoutTab } from "../layout/layoutModel";
+import { useLayoutStore } from "../layout/layoutStore";
 import { startThreadNotifications } from "./ThreadNotificationCoordinator";
 
 let registry: AtomRegistry.AtomRegistry;
@@ -293,6 +297,19 @@ it("presents completion notifications and sound as soon as the shell completes",
   expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
 });
 
+it.each([
+  { client: "desktop app", when: "at startup", bridge: {}, beforeGesture: 1 },
+  { client: "browser", when: "on the first gesture", bridge: undefined, beforeGesture: 0 },
+])("readies notification sound in the $client $when", async ({ bridge, beforeGesture }) => {
+  await using app = setup();
+  using _bridge = stubGlobal("desktopBridge", bridge);
+  state.mode = "sound";
+  app.start();
+  expect(state.unlock).toHaveBeenCalledTimes(beforeGesture);
+  document.dispatchEvent(new Event("pointerdown"));
+  expect(state.unlock).toHaveBeenCalledTimes(beforeGesture + 1);
+});
+
 it.each([false, true])(
   "presents one completion when a monitor ends with a final wake (disconnected: %s)",
   async (disconnect) => {
@@ -452,4 +469,60 @@ it("opening a thread or removing its environment closes only its in-app toasts, 
   state.inApp = false;
   app.changeSettings();
   expect(state.closeToast.mock.calls.slice(3)).toEqual([["one-other"]]);
+});
+
+it("suppresses approval toasts for an on-screen sibling pane, but shows them when scrolled offscreen", async () => {
+  await using app = setup();
+  const previousLayout = useLayoutStore.getState().layout;
+  const previousScrolledOff = useLayoutStore.getState().scrolledOffTabIds;
+  using _restoreLayout = {
+    [Symbol.dispose]: () =>
+      useLayoutStore.setState({
+        layout: previousLayout,
+        scrolledOffTabIds: previousScrolledOff,
+      }),
+  };
+
+  state.inApp = true;
+  focused = true;
+  const envOne = EnvironmentId.make("one");
+  const chatA = {
+    kind: "chat" as const,
+    target: { kind: "server" as const, threadRef: scopeThreadRef(envOne, ThreadId.make("chat-a")) },
+  };
+  const chatB = {
+    kind: "chat" as const,
+    target: { kind: "server" as const, threadRef: scopeThreadRef(envOne, ThreadId.make("chat-b")) },
+  };
+  useLayoutStore.setState({ layout: createLayoutState(), scrolledOffTabIds: new Set() });
+  useLayoutStore.getState().openTab(chatA, { placement: "active-pane", position: "end" });
+  useLayoutStore.getState().openTab(chatB, { placement: "new-column", position: "end" });
+  const chatATab = findLayoutTab(useLayoutStore.getState().layout, (tab) => tab.content === chatA)!;
+  const chatBTab = findLayoutTab(useLayoutStore.getState().layout, (tab) => tab.content === chatB)!;
+  useLayoutStore.getState().focusTab(chatATab.tab.id);
+  app.openThread("one", "chat-a");
+
+  state.shells.set("one", shell({ id: "chat-a" }, { id: "chat-b" }));
+  app.start();
+
+  // On-screen sibling pane suppresses the in-app approval toast.
+  state.shells.set(
+    "one",
+    shell(
+      { id: "chat-a" },
+      { id: "chat-b", hasPendingApprovals: true, pendingRequestId: "req-onscreen" },
+    ),
+  );
+  expect(state.toast).not.toHaveBeenCalled();
+
+  // Once chat B scrolls offscreen, a new approval shows an in-app toast.
+  useLayoutStore.getState().setScrolledOffTabIds(new Set([chatBTab.tab.id]));
+  state.shells.set(
+    "one",
+    shell(
+      { id: "chat-a" },
+      { id: "chat-b", hasPendingApprovals: true, pendingRequestId: "req-offscreen" },
+    ),
+  );
+  expect(state.toast).toHaveBeenCalledTimes(1);
 });

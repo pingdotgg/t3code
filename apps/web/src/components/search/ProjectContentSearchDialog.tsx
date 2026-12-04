@@ -2,7 +2,7 @@ import { Badge } from "~/components/ui/badge";
 import { Spinner } from "~/components/ui/spinner";
 import { AuthFilesystemReadScope, type ProjectContentMatch } from "@t3tools/contracts";
 
-import { T, useGT, useMessages } from "gt-react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
 import { CaseSensitiveIcon, RegexIcon, WholeWordIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
@@ -17,8 +17,8 @@ import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { CommandPaletteContent } from "../CommandPaletteContent";
 import { ScrollArea } from "../ui/scroll-area";
 import { Toggle } from "../ui/toggle";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { HighlightedSearchLine } from "./HighlightedSearchLine";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 interface ProjectContentSearchDialogProps {
   readonly onOpenChange: (open: boolean) => void;
@@ -63,23 +63,22 @@ function SearchOptionButton(props: {
   readonly children: ReactNode;
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Toggle
-            aria-label={props.label}
-            disabled={props.disabled}
-            pressed={props.active}
-            size="segmented"
-            variant="segmented"
-            onClick={props.onClick}
-          />
-        }
-      >
-        {props.children}
-      </TooltipTrigger>
-      <TooltipPopup side="top">{props.label}</TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <Toggle
+          aria-label={props.label}
+          disabled={props.disabled}
+          pressed={props.active}
+          size="segmented"
+          variant="segmented"
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={props.onClick}
+        />
+      }
+      label={props.label}
+    >
+      {props.children}
+    </SharedTooltipTrigger>
   );
 }
 
@@ -87,10 +86,10 @@ function EmptyContentSearchDialog(props: { readonly escapeLabel: string }) {
   const gt = useGT();
   return (
     <CommandPaletteContent
-      aria-label={gt("Search project contents")}
+      aria-label={gt`Search project contents`}
       escapeLabel={props.escapeLabel}
-      footerActionLabel={gt("Open file")}
-      inputProps={{ disabled: true, placeholder: gt("Search project contents…"), iconSize: "sm" }}
+      footerActionLabel={gt`Open file`}
+      inputProps={{ disabled: true, placeholder: gt`Search project contents…`, iconSize: "sm" }}
       mode="none"
       panelSize="fill"
       testId="project-content-search"
@@ -174,36 +173,39 @@ function OpenContentSearchDialog(props: {
   const resultCount =
     search.canReadFiles && search.hasQuery && !showSearchStatus
       ? search.truncated
-        ? gt(
-            "{fileCount, plural, one {{results}+ results in {files} file} other {{results}+ results in {files} files}}",
+        ? gt`${plural(
+            { fileCount },
             {
-              fileCount,
-              results: matches.length.toLocaleString(),
-              files: fileCount.toLocaleString(),
+              one: part`${{ results: matches.length.toLocaleString() }}+ results in ${{ files: fileCount.toLocaleString() }} file`,
+              other: part`${{ results: matches.length.toLocaleString() }}+ results in ${{ files: fileCount.toLocaleString() }} files`,
             },
-          )
-        : gt(
-            "{resultCount, plural, one {{results} result} other {{results} results}} in {fileCount, plural, one {{files} file} other {{files} files}}",
+          )}`
+        : gt`${plural(
+            { resultCount: matches.length },
             {
-              resultCount: matches.length,
-              results: matches.length.toLocaleString(),
-              fileCount,
-              files: fileCount.toLocaleString(),
+              one: part`${{ results: matches.length.toLocaleString() }} result`,
+              other: part`${{ results: matches.length.toLocaleString() }} results`,
             },
-          )
+          )} in ${plural(
+            { fileCount },
+            {
+              one: part`${{ files: fileCount.toLocaleString() }} file`,
+              other: part`${{ files: fileCount.toLocaleString() }} files`,
+            },
+          )}`
       : null;
 
   return (
     <CommandPaletteContent
-      aria-label={gt("Search file contents in {project}", { project: target.projectName })}
+      aria-label={gt`Search file contents in ${{ project: target.projectName }}`}
       escapeLabel={props.escapeLabel}
-      footerActionLabel={gt("Open file")}
+      footerActionLabel={gt`Open file`}
       inputAccessory={
         <div className="absolute inset-e-2.5 top-1/2 flex shrink-0 -translate-y-1/2 items-center gap-0.5 rounded-control border border-border surface-well p-0.5">
           <SearchOptionButton
             active={caseSensitive}
             disabled={!search.canReadFiles}
-            label={gt("Match case")}
+            label={gt`Match case`}
             onClick={() => setCaseSensitive((current) => !current)}
           >
             <CaseSensitiveIcon aria-hidden="true" />
@@ -211,7 +213,7 @@ function OpenContentSearchDialog(props: {
           <SearchOptionButton
             active={wholeWord}
             disabled={!search.canReadFiles}
-            label={gt("Match whole word")}
+            label={gt`Match whole word`}
             onClick={() => setWholeWord((current) => !current)}
           >
             <WholeWordIcon aria-hidden="true" />
@@ -219,7 +221,7 @@ function OpenContentSearchDialog(props: {
           <SearchOptionButton
             active={useRegex}
             disabled={!search.canReadFiles}
-            label={gt("Use regular expression")}
+            label={gt`Use regular expression`}
             onClick={() => setUseRegex((current) => !current)}
           >
             <RegexIcon aria-hidden="true" />
@@ -230,7 +232,7 @@ function OpenContentSearchDialog(props: {
         iconSize: "sm",
         className: "pe-30",
         disabled: !search.canReadFiles,
-        placeholder: gt("Search in {project}", { project: target.projectName }),
+        placeholder: gt`Search in ${{ project: target.projectName }}`,
         onKeyDown: (event) => {
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "ArrowDown" && matches.length > 0) {
@@ -284,12 +286,12 @@ function OpenContentSearchDialog(props: {
       {matches.length === 0 ? (
         <div className="flex flex-1 items-center justify-center px-6 text-center text-body text-muted-foreground">
           {search.isCheckingAccess
-            ? gt("Checking file access…")
+            ? gt`Checking file access…`
             : !search.canReadFiles
               ? search.error
               : search.hasQuery && !search.isPending && !search.error
-                ? gt("No results found.")
-                : gt("Type to search across your project.")}
+                ? gt`No results found.`
+                : gt`Type to search across your project.`}
         </div>
       ) : (
         <ScrollArea className="min-h-0 flex-1" scrollFade>

@@ -12,6 +12,7 @@ import {
   submitServerAuthCredential,
 } from "../../environments/primary";
 import { readHostedPairingRequest } from "../../hostedPairing";
+import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { Alert, AlertAction, AlertDescription, AlertTitle } from "../ui/alert";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -34,8 +35,8 @@ export function PairingPendingSurface() {
         <Link2Icon />
       </StandalonePageIcon>
       <StandaloneCardHeader
-        title={gt("Pairing with this environment")}
-        description={gt("Validating the pairing link and preparing your session.")}
+        title={gt`Pairing with this environment`}
+        description={gt`Validating the pairing link and preparing your session.`}
       />
       <div className="flex justify-end">
         <Button disabled size="standard">
@@ -115,7 +116,7 @@ export function PairingRouteSurface({
         {failed ? <UnlinkIcon /> : <Link2Icon />}
       </StandalonePageIcon>
       <StandaloneCardHeader
-        title={failed ? gt("Pairing failed") : gt("Pairing backend")}
+        title={failed ? gt`Pairing failed` : gt`Pairing backend`}
         description={describeAuthGate(auth.bootstrapMethods, messages)}
       />
 
@@ -127,7 +128,7 @@ export function PairingRouteSurface({
             <AlertDescription>{failure.message}</AlertDescription>
             <AlertAction>
               <Button
-                aria-label={gt("Dismiss")}
+                aria-label={gt`Dismiss`}
                 onClick={() => setFailure(null)}
                 size="icon-xs"
                 variant="ghost-muted"
@@ -140,7 +141,7 @@ export function PairingRouteSurface({
 
         <Input
           id="pairing-token"
-          aria-label={gt("Pairing token")}
+          aria-label={gt`Pairing token`}
           font="mono"
           autoCapitalize="none"
           autoComplete="off"
@@ -148,7 +149,7 @@ export function PairingRouteSurface({
           disabled={isSubmitting}
           nativeInput
           onChange={(event) => setCredential(event.currentTarget.value)}
-          placeholder={gt("Paste a one-time token or pairing secret")}
+          placeholder={gt`Paste a one-time token or pairing secret`}
           spellCheck={false}
           value={credential}
         />
@@ -164,7 +165,7 @@ export function PairingRouteSurface({
           </Button>
           <Button disabled={isSubmitting} size="standard" type="submit">
             {isSubmitting ? <Spinner /> : null}
-            {isSubmitting ? gt("Pairing…") : failed ? gt("Try again") : gt("Continue")}
+            {isSubmitting ? gt`Pairing…` : failed ? gt`Try again` : gt`Continue`}
             {isSubmitting ? null : <Kbd>⏎</Kbd>}
           </Button>
         </div>
@@ -182,43 +183,58 @@ export function HostedPairingRouteSurface() {
     reportFailure: false,
   });
   const [request] = useState(readHostedPairingRequest);
+  // The origin shows the scheme along with the host.
+  const [origin] = useState(() => {
+    if (!request) return null;
+    try {
+      return new URL(
+        resolveRemotePairingTarget({ host: request.host, pairingCode: request.token }).httpBaseUrl,
+      ).origin;
+    } catch {
+      return null;
+    }
+  });
   const gt = useGT();
-  const [status, setStatus] = useState<"pairing" | "paired" | "error">(
-    request ? "pairing" : "error",
+  const [status, setStatus] = useState<"confirm" | "pairing" | "paired" | "error">(
+    origin ? "confirm" : "error",
   );
   const [message, setMessage] = useState(() =>
-    request
-      ? m(msg("Connecting to this backend."))
-      : m(msg("This pairing link is missing its backend host or token.")),
+    origin
+      ? m(msg("This link adds a backend to this browser. Continue only if you trust it."))
+      : request
+        ? m(msg("This pairing link has an invalid backend host."))
+        : m(msg("This pairing link is missing its backend host or token.")),
   );
   const [errorTitle, setErrorTitle] = useState(() => m(msg("Pairing link incomplete")));
   const [canRetry, setCanRetry] = useState(false);
-  const submitAttemptedRef = useRef(false);
+  // Nothing is sent to the link's host until the user confirms.
+  // The token stays in the URL until then: the root route picks this page from it.
   const tokenSubmittedRef = useRef(false);
 
   const submitHostedPairingRequest = async () => {
     if (!request) {
       setStatus("error");
-      setErrorTitle(gt("Pairing link incomplete"));
-      setMessage(gt("This pairing link is missing its backend host or token."));
+      setErrorTitle(gt`Pairing link incomplete`);
+      setMessage(gt`This pairing link is missing its backend host or token.`);
       setCanRetry(false);
       return;
     }
 
     if (tokenSubmittedRef.current) {
       setStatus("error");
-      setErrorTitle(gt("Token already used"));
+      setErrorTitle(gt`Token already used`);
       setMessage(
-        gt("This one-time pairing token was already submitted. Request a new pairing link."),
+        gt`This one-time pairing token was already submitted. Request a new pairing link.`,
       );
       setCanRetry(false);
       return;
     }
 
     setStatus("pairing");
-    setMessage(gt("Connecting to this backend."));
+    setMessage(gt`Connecting to this backend.`);
     setCanRetry(false);
     tokenSubmittedRef.current = true;
+    stripPairingTokenFromUrl();
 
     const result = await connectPairingEnvironment({
       host: request.host,
@@ -228,38 +244,20 @@ export function HostedPairingRouteSurface() {
       setStatus("paired");
       setMessage(
         request.label
-          ? gt("{environment} is saved in this browser.", { environment: request.label })
-          : gt("The environment is saved in this browser."),
+          ? gt`${{ environment: request.label }} is saved in this browser.`
+          : gt`The environment is saved in this browser.`,
       );
       return;
     }
 
     tokenSubmittedRef.current = false;
     setStatus("error");
-    setErrorTitle(gt("Could not pair"));
+    setErrorTitle(gt`Could not pair`);
     setCanRetry(true);
     setMessage(
-      gt(
-        "{error} If the backend accepted this one-time token, request a new pairing link before retrying.",
-        { error: errorMessageFromUnknown(squashAtomCommandFailure(result)) },
-      ),
+      gt`${{ error: errorMessageFromUnknown(squashAtomCommandFailure(result)) }} If the backend accepted this one-time token, request a new pairing link before retrying.`,
     );
   };
-
-  const submitOnMount = useEffectEvent(() => {
-    void submitHostedPairingRequest();
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- strips the pairing token from the URL and submits the hosted pairing request once on mount
-  useEffect(() => {
-    if (submitAttemptedRef.current) {
-      return;
-    }
-    submitAttemptedRef.current = true;
-
-    stripPairingTokenFromUrl();
-    submitOnMount();
-  }, []);
 
   return (
     <StandalonePage size="card">
@@ -269,13 +267,15 @@ export function HostedPairingRouteSurface() {
       <StandaloneCardHeader
         title={
           status === "paired"
-            ? gt("Backend paired")
+            ? gt`Backend paired`
             : status === "error"
-              ? gt("Pairing failed")
-              : gt("Pairing backend")
+              ? gt`Pairing failed`
+              : status === "confirm"
+                ? gt`Add this backend?`
+                : gt`Pairing backend`
         }
         description={
-          status === "error" ? gt("This browser could not pair with the backend.") : message
+          status === "error" ? gt`This browser could not pair with the backend.` : message
         }
       />
 
@@ -292,15 +292,31 @@ export function HostedPairingRouteSurface() {
           <T>
             Host:{" "}
             <span className="font-mono text-foreground">
-              <Var>{request.host}</Var>
+              <Var>{origin ?? request.host}</Var>
             </span>
           </T>
         </div>
       ) : null}
 
-      {status === "pairing" || canRetry || status === "paired" ? (
+      {status === "confirm" || status === "pairing" || canRetry || status === "paired" ? (
         <div className="flex flex-wrap justify-end gap-2">
-          {status === "pairing" ? (
+          {status === "confirm" ? (
+            <>
+              <Button
+                size="standard"
+                variant="secondary"
+                onClick={() => {
+                  stripPairingTokenFromUrl();
+                  window.location.href = "/";
+                }}
+              >
+                <T>Cancel</T>
+              </Button>
+              <Button size="standard" onClick={() => void submitHostedPairingRequest()}>
+                <T>Add backend</T>
+              </Button>
+            </>
+          ) : status === "pairing" ? (
             <Button disabled size="standard">
               <Spinner />
               <T>Pairing…</T>
@@ -368,7 +384,7 @@ function describePairingFailure(error: unknown): PairingFailure {
     case "PrimaryEnvironmentRequestError":
       return isPrimaryEnvironmentRequestError(error) && error.responded
         ? {
-            title: m(msg("Server error (HTTP {status})", { status: error.status })),
+            title: m(msg`Server error (HTTP ${{ status: error.status }})`),
             message: m(
               msg("This T3 Code server answered with an error. Try again, or check its logs."),
             ),

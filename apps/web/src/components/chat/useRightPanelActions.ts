@@ -9,13 +9,17 @@ import { useLayoutPane, useLayoutPaneOwnsThreadRef } from "../../layout/layoutPa
 import { registerLayoutOpenBesideAction, type LayoutBesideKind } from "../../layout/layoutActions";
 import { requestLayoutSurfacePlacement } from "../../layout/surfaceSync";
 import { getLayoutBehavior } from "../../layout/layoutBehavior";
-import { toggleThreadSidePane, toggleThreadSurfaceTab } from "../../layout/openRules";
+import {
+  toggleThreadSidePane,
+  toggleThreadSidePaneFill,
+  toggleThreadSurfaceTab,
+} from "../../layout/openRules";
 import type { useChatTerminalActions } from "./useChatTerminalActions";
 import { isPreviewSupportedInRuntime } from "../../previewStateStore";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import type { ThreadPreviewState } from "../../previewStateStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
-import { type ScopedThreadRef, type RunId } from "@t3tools/contracts";
+import { type ScopedThreadRef, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
@@ -24,6 +28,8 @@ import {
 import { useDiffPanelStore } from "../../diffPanelStore";
 import { type ThreadPanelPresentation } from "../../rightPanelLayout";
 import {
+  selectActiveRightPanel,
+  selectActiveRightPanelSurface,
   selectThreadPanelOpen,
   type RightPanelSurface,
   useRightPanelStore,
@@ -32,8 +38,12 @@ import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../../lib/w
 import { isBrowserSettingsReadError } from "../../browser/openFileInPreview";
 import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { subscribePreviewAction } from "../preview/previewActionBus";
-import { floatDeviceSurface } from "../preview/agentOpenedPreviews";
-import { browserMiniPlayerSource, usePreviewMiniPlayerStore } from "../../previewMiniPlayerStore";
+import {
+  dockFloatingPreviewInPanel,
+  floatPanelSurfaceOnClose,
+  panelSurfaceMiniPlayerSource,
+} from "../preview/agentOpenedPreviews";
+import { getClientSettings } from "../../hooks/useSettings";
 import type { threadPullRequestPanelTarget } from "../pullRequest/pullRequestDetail.logic";
 import type { useDeviceState } from "../../state/device";
 import { stackedThreadToast, toastManager } from "../ui/toast";
@@ -54,7 +64,8 @@ interface RightPanelActionsInput {
   readonly isServerThread: boolean;
   /** A side chat pane; the main view already answers preview bus actions. */
   readonly embedded: boolean;
-  readonly isGitRepo: boolean;
+  /** The thread has a diff to show: a Git folder, or turns that changed tracked repositories. */
+  readonly diffAvailable: boolean;
   readonly browserAvailable: boolean;
   readonly canOperatePreview: boolean;
   readonly diffOpen: boolean;
@@ -81,7 +92,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     threadPanelPresentation,
     isServerThread,
     embedded,
-    isGitRepo,
+    diffAvailable,
     browserAvailable,
     canOperatePreview,
     diffOpen,
@@ -100,9 +111,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   );
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const onToggleDiff = () => {
-    if (!isServerThread || !activeThreadRef) return;
+    if (!activeThreadRef) return;
     toggleThreadSurfaceTab(activeThreadRef, "diff", () => {
-      if (!diffOpen) onDiffPanelOpen?.();
+      const isDiffOpen =
+        diffOpen ||
+        selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, activeThreadRef) ===
+          "diff";
+      if (!isDiffOpen) onDiffPanelOpen?.();
       useRightPanelStore.getState().toggle(activeThreadRef, "diff");
     });
   };
@@ -112,12 +127,13 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       useRightPanelStore.getState().toggle(activeThreadRef, "pull-requests");
     });
   };
-  const createBrowserSurface = (profileId?: string) => {
+  const createBrowserSurface = (profileId?: string, duplicateFrom?: PreviewSessionSnapshot) => {
     if (!activeThreadRef || !canOperatePreview) return;
     void addBrowserSurface({
       threadRef: activeThreadRef,
       openPreview,
       ...(profileId === undefined ? {} : { profileId }),
+      ...(duplicateFrom === undefined ? {} : { duplicateFrom }),
     }).then((result) => {
       if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
       const error = squashAtomCommandFailure(result);
@@ -132,8 +148,14 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       }
     });
   };
+  const duplicateBrowserSurface = (surface: RightPanelSurface) => {
+    if (surface.kind !== "preview" || !surface.resourceId) return;
+    const snapshot = activePreviewState.sessions[surface.resourceId];
+    if (snapshot) createBrowserSurface(undefined, snapshot);
+  };
+  const duplicateBrowserSurfaceStable = useStableCallback(duplicateBrowserSurface);
   const addDiffSurface = () => {
-    if (!activeThreadRef || !isServerThread || !isGitRepo) return;
+    if (!activeThreadRef || !diffAvailable) return;
     useDiffPanelStore.getState().selectGitScope(activeThreadRef, "branch");
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
@@ -160,23 +182,27 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   };
   const closePreviewPanel = () => {
     if (activeThreadRef) {
-      if (activeRightPanelSurface?.kind === "preview" && activeRightPanelSurface.resourceId) {
-        usePreviewMiniPlayerStore
-          .getState()
-          .open(activeThreadRef, browserMiniPlayerSource(activeRightPanelSurface.resourceId));
-      } else if (activeRightPanelSurface?.kind === "device" && activeRightPanelSurface.target) {
-        floatDeviceSurface(
-          activeThreadRef,
-          { kind: "device", ...activeRightPanelSurface.target },
-          deviceStateLoaded ? deviceState : null,
-        );
+      const surface =
+        activeRightPanelSurface ??
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, activeThreadRef);
+      const source = panelSurfaceMiniPlayerSource(surface);
+      if (source) {
+        floatPanelSurfaceOnClose(activeThreadRef, source, {
+          autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
+          previewState: activePreviewState,
+          deviceState: deviceStateLoaded ? deviceState : null,
+        });
       }
       useRightPanelStore.getState().close(activeThreadRef);
     }
   };
   const togglePreviewPanel = () => {
     if (!activeThreadRef || !browserAvailable) return;
-    if (previewPanelOpen) {
+    const isPreviewOpen =
+      previewPanelOpen ||
+      selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, activeThreadRef) ===
+        "preview";
+    if (isPreviewOpen) {
       closePreviewPanel();
       return;
     }
@@ -184,6 +210,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     const activeTabId = activePreviewState.activeTabId;
     if (activeTabId) {
       useRightPanelStore.getState().openBrowser(activeThreadRef, activeTabId);
+      dockFloatingPreviewInPanel(activeThreadRef);
     } else {
       createBrowserSurface();
     }
@@ -216,7 +243,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   const openSidePaneDefault = (): boolean => {
     if (!activeThreadRef) return false;
     const opensOn = getLayoutBehavior().sidePaneOpensOn;
-    if ((opensOn === "diff" || opensOn === "last-used") && isServerThread && isGitRepo)
+    if ((opensOn === "diff" || opensOn === "last-used") && diffAvailable)
       return (addDiffSurface(), true);
     if ((opensOn === "files" || opensOn === "last-used") && activeProject)
       return (addFilesSurface(), true);
@@ -234,7 +261,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
   // "Open beside…" (palette, new tab page) reaches the focused chat's side
   // pane and terminal through this registration.
   const browserBesideAvailable = canOperatePreview && browserAvailable;
-  const diffBesideAvailable = isServerThread && isGitRepo;
+  const diffBesideAvailable = diffAvailable;
   const projectBesideAvailable = activeProject !== null;
   const besideAvailable = (() => {
     const available = new Set<LayoutBesideKind>();
@@ -270,25 +297,27 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
       );
   };
   const openBesideStable = useStableCallback(openBeside);
+  const fillSidePaneStable = useStableCallback(() => {
+    if (activeThreadRef !== null) {
+      toggleThreadSidePaneFill(activeThreadRef, openSidePaneDefaultStable);
+    }
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Expose only the focused pane actions to the imperative layout launcher and palette.
   useEffect(() => {
     if (!ownsThread) return;
-    return registerLayoutOpenBesideAction({ available: besideAvailable, open: openBesideStable });
-  }, [besideAvailable, ownsThread, openBesideStable]);
+    return registerLayoutOpenBesideAction({
+      available: besideAvailable,
+      open: openBesideStable,
+      fillSidePane: fillSidePaneStable,
+    });
+  }, [besideAvailable, ownsThread, openBesideStable, fillSidePaneStable]);
 
-  const onOpenTurnDiff = (runId: RunId, filePath?: string) => {
-    if (!isServerThread || !activeThreadRef) return;
-    useDiffPanelStore.getState().selectTurn(activeThreadRef, runId, filePath);
-    useRightPanelStore.getState().open(activeThreadRef, "diff");
-    onDiffPanelOpen?.();
-  };
   const onOpenToolDiffStable = useStableCallback((target: ToolCallDiffTarget) => {
     if (!isServerThread || !activeThreadRef) return;
     useDiffPanelStore.getState().selectToolCall(activeThreadRef, target);
     useRightPanelStore.getState().open(activeThreadRef, "diff");
     onDiffPanelOpen?.();
   });
-  const onOpenTurnDiffStable = useStableCallback(onOpenTurnDiff);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the preview action bus to toggle the preview panel
   useEffect(
     () =>
@@ -311,8 +340,8 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
 
   return {
     shortcuts,
+    duplicateBrowserSurfaceStable,
     onOpenToolDiffStable,
-    onOpenTurnDiffStable,
     openChangesFromThreadPanelStable,
     toggleThreadPanelStable,
   };

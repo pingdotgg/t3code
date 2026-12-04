@@ -49,8 +49,12 @@ export function getThreadErrorBannerMessage(error: string): string {
     : error;
 }
 
-export function getThreadErrorBannerKey(threadKey: string, error: string | null): string | null {
-  return error === null ? null : `${threadKey}\u0000${error}`;
+export function getThreadErrorBannerKey(
+  threadKey: string,
+  error: string | null,
+  source: string | null = null,
+): string | null {
+  return error === null ? null : `${threadKey}\u0000${source ?? ""}\u0000${error}`;
 }
 
 export function shouldShowThreadErrorBanner(
@@ -98,12 +102,13 @@ export function threadErrorBannerItem(
   },
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem | null {
-  if (!error || bannerKey === null) return null;
+  if (!error) return null;
   const message = getThreadErrorBannerMessage(error);
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   return {
-    id: `thread-error:${bannerKey}`,
+    // Only a server runtime error has a session dismissal key; a local one is cleared instead.
+    id: `thread-error:${bannerKey ?? error}`,
     variant: errorClass === "usage_limit" || chatGptLimit ? "warning" : "error",
     icon: chatGptLimit ? <OpenAI aria-hidden="true" /> : <CircleAlertIcon />,
     title: chatGptLimit ? resolve(msg("ChatGPT usage limit reached")) : resolve(msg("Run failed")),
@@ -121,13 +126,13 @@ export function threadErrorBannerItem(
         <span className="whitespace-pre-wrap">{error}</span>
       ) : undefined,
     actions: workspaceLimit ? (
-      <Button variant="default" size="xs" onClick={copyAdminRequest}>
+      <Button variant="ghost-muted" size="xs" onClick={copyAdminRequest}>
         {resolve(msg("Copy request for admin"))}
       </Button>
     ) : chatGptLimit ? (
-      <ChatGptUsageButton variant="secondary" size="xs" />
+      <ChatGptUsageButton variant="ghost-muted" size="xs" />
     ) : onRetry ? (
-      <Button size="xs" variant="default" disabled={retrying} onClick={onRetry}>
+      <Button size="xs" variant="ghost-muted" disabled={retrying} onClick={onRetry}>
         {retrying ? resolve(msg("Retrying...")) : resolve(msg("Retry"))}
       </Button>
     ) : undefined,

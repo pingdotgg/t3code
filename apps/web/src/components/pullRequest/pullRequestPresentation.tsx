@@ -8,6 +8,7 @@ import type {
   PullRequestMergeability,
   PullRequestReviewDecision,
   PullRequestState,
+  ScopedThreadRef,
 } from "@t3tools/contracts";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
 import {
@@ -22,15 +23,17 @@ import {
   UserRoundIcon,
   UserRoundXIcon,
 } from "lucide-react";
-import { msg, useGT, useMessages } from "gt-react";
+import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import { type CSSProperties, type ReactNode, useState } from "react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
+import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
 
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { PullRequestReviewOutcome } from "./pullRequestDetail.logic";
 import { pullRequestLabelColor } from "./pullRequestList.logic";
 import {
@@ -49,14 +52,14 @@ export function AddToChatIconButton({ onClick }: { onClick: () => void }) {
           <Button
             size="icon-xs"
             variant="ghost-muted"
-            aria-label={gt("Add to chat")}
+            aria-label={gt`Add to chat`}
             onClick={onClick}
           />
         }
       >
         <MessageSquarePlusIcon className="size-3" />
       </TooltipTrigger>
-      <TooltipPopup>{gt("Add to chat")}</TooltipPopup>
+      <TooltipPopup>{gt`Add to chat`}</TooltipPopup>
     </Tooltip>
   );
 }
@@ -92,12 +95,7 @@ export function PullRequestLabelChip({
     </Badge>
   );
   if (!label.description) return badge;
-  return (
-    <Tooltip>
-      <TooltipTrigger render={badge} />
-      <TooltipPopup>{label.description}</TooltipPopup>
-    </Tooltip>
-  );
+  return <SharedTooltipTrigger render={badge} label={label.description} />;
 }
 
 function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
@@ -105,7 +103,7 @@ function reviewDecisionPresentation(decision: PullRequestReviewDecision) {
     case "approved":
       return {
         Icon: UserCheckIcon,
-        label: msg("Approved", { $context: "review decision" }),
+        label: msg({ context: "review decision" })`Approved`,
         toneClassName: CHECK_STATUS_PRESENTATION.success.toneClassName,
       };
     case "changes-requested":
@@ -131,13 +129,13 @@ export function PullRequestReviewDecisionGlyph({
   const m = useMessages();
   const presentation = reviewDecisionPresentation(decision);
   return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-        <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
-        <span className="sr-only">{m(presentation.label)}</span>
-      </TooltipTrigger>
-      <TooltipPopup>{m(presentation.label)}</TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={<span className="inline-flex shrink-0" />}
+      label={m(presentation.label)}
+    >
+      <presentation.Icon aria-hidden className={cn("size-3.5", presentation.toneClassName)} />
+      <span className="sr-only">{m(presentation.label)}</span>
+    </SharedTooltipTrigger>
   );
 }
 
@@ -173,7 +171,7 @@ function resolvePullRequestConflict(
   }
   return {
     label: input.baseBranch
-      ? resolve(msg("Conflicts with {baseBranch}", { baseBranch: input.baseBranch }))
+      ? resolve(msg`Conflicts with ${{ baseBranch: input.baseBranch }}`)
       : resolve(msg("Has conflicts")),
     toneClassName: "text-destructive",
     Icon: PullRequestGlyph.conflicting,
@@ -192,16 +190,16 @@ export function PullRequestStateGlyph({
   const m = useMessages();
   const presentation = resolvePullRequestState({ state, isDraft }, m);
   return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-        <presentation.Icon
-          role="img"
-          aria-label={presentation.label}
-          className={cn("size-4 shrink-0", presentation.toneClassName, className)}
-        />
-      </TooltipTrigger>
-      <TooltipPopup>{presentation.label}</TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={<span className="inline-flex shrink-0" />}
+      label={presentation.label}
+    >
+      <presentation.Icon
+        role="img"
+        aria-label={presentation.label}
+        className={cn("size-4 shrink-0", presentation.toneClassName, className)}
+      />
+    </SharedTooltipTrigger>
   );
 }
 
@@ -230,22 +228,22 @@ export function PullRequestConflictGlyph({
   );
   if (presentation === null) return null;
   return (
-    <Tooltip>
-      <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
-        <presentation.Icon
-          role="img"
-          aria-label={presentation.label}
-          className={cn("size-4 shrink-0", presentation.toneClassName, className)}
-        />
-      </TooltipTrigger>
-      <TooltipPopup>{presentation.label}</TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={<span className="inline-flex shrink-0" />}
+      label={presentation.label}
+    >
+      <presentation.Icon
+        role="img"
+        aria-label={presentation.label}
+        className={cn("size-4 shrink-0", presentation.toneClassName, className)}
+      />
+    </SharedTooltipTrigger>
   );
 }
 
 const CHECK_STATUS_PRESENTATION = {
   pending: {
-    label: msg("Running", { $context: "check status" }),
+    label: msg({ context: "check status" })`Running`,
     Icon: Spinner,
     toneClassName: "text-warning-foreground",
   },
@@ -255,33 +253,33 @@ const CHECK_STATUS_PRESENTATION = {
     toneClassName: "text-warning-foreground",
   },
   success: {
-    label: msg("Passed", { $context: "check status" }),
+    label: msg({ context: "check status" })`Passed`,
     Icon: CircleCheckIcon,
     toneClassName: "text-success-foreground",
   },
   failure: {
-    label: msg("Failed", { $context: "check status" }),
+    label: msg({ context: "check status" })`Failed`,
     Icon: CircleXIcon,
     toneClassName: "text-destructive",
   },
   cancelled: {
-    label: msg("Cancelled", { $context: "check status" }),
+    label: msg({ context: "check status" })`Cancelled`,
     Icon: OctagonXIcon,
     toneClassName: "text-dim-foreground",
   },
   skipped: {
-    label: msg("Skipped", { $context: "check status" }),
+    label: msg({ context: "check status" })`Skipped`,
     Icon: CircleSlashIcon,
     toneClassName: "text-dim-foreground",
   },
   neutral: {
-    label: msg("Neutral", { $context: "check status" }),
+    label: msg({ context: "check status" })`Neutral`,
     Icon: CircleDashedIcon,
     toneClassName: "text-dim-foreground",
   },
 } as const satisfies Record<
   PullRequestCheckStatus,
-  { label: string; Icon: typeof CircleCheckIcon | typeof Spinner; toneClassName: string }
+  { label: string | Msg; Icon: typeof CircleCheckIcon | typeof Spinner; toneClassName: string }
 >;
 
 function isWorkflowApprovalCheck(check: Pick<PullRequestCheck, "status" | "url">): boolean {
@@ -352,11 +350,11 @@ export function pullRequestChecksState(
 
 const REVIEW_OUTCOME_PRESENTATION = {
   approved: {
-    label: msg("Approved", { $context: "review outcome" }),
-    verb: msg("approved", { $context: "review outcome, shown after the reviewer's name" }),
-    staleLabel: msg("Approved earlier changes", {
-      $context: "tooltip: this approval was given before the latest commits were pushed",
-    }),
+    label: msg({ context: "review outcome" })`Approved`,
+    verb: msg({ context: "review outcome, shown after the reviewer's name" })`approved`,
+    staleLabel: msg({
+      context: "tooltip: this approval was given before the latest commits were pushed",
+    })`Approved earlier changes`,
     Icon: CircleCheckIcon,
     toneClassName: "text-success-foreground",
     ringClassName: "ring-2 ring-success",
@@ -366,13 +364,11 @@ const REVIEW_OUTCOME_PRESENTATION = {
   },
   "changes-requested": {
     label: msg("Changes requested"),
-    verb: msg("requested changes", {
-      $context: "review outcome, shown after the reviewer's name",
-    }),
-    staleLabel: msg("Changes requested earlier changes", {
-      $context:
+    verb: msg({ context: "review outcome, shown after the reviewer's name" })`requested changes`,
+    staleLabel: msg({
+      context:
         "tooltip: the reviewer requested changes on an older version, before the latest commits",
-    }),
+    })`Changes requested earlier changes`,
     Icon: CircleXIcon,
     toneClassName: "text-destructive",
     ringClassName: "ring-2 ring-destructive",
@@ -382,12 +378,12 @@ const REVIEW_OUTCOME_PRESENTATION = {
   },
   dismissed: {
     label: msg("Review dismissed"),
-    verb: msg("had a review dismissed", {
-      $context: "review outcome, shown after the pull request author's name",
-    }),
-    staleLabel: msg("Review dismissed earlier changes", {
-      $context: "tooltip: a review of an older version, before the latest commits, was dismissed",
-    }),
+    verb: msg({
+      context: "review outcome, shown after the pull request author's name",
+    })`had a review dismissed`,
+    staleLabel: msg({
+      context: "tooltip: a review of an older version, before the latest commits, was dismissed",
+    })`Review dismissed earlier changes`,
     Icon: CircleDashedIcon,
     toneClassName: "text-dim-foreground",
     ringClassName: "ring-2 ring-muted-foreground/60",
@@ -399,9 +395,9 @@ const REVIEW_OUTCOME_PRESENTATION = {
 } as const satisfies Record<
   PullRequestReviewOutcome,
   {
-    label: string;
-    verb: string;
-    staleLabel: string;
+    label: string | Msg;
+    verb: string | Msg;
+    staleLabel: string | Msg;
     Icon: typeof CircleCheckIcon;
     toneClassName: string;
     ringClassName: string;
@@ -520,7 +516,7 @@ export function PullRequestActorAvatar({
         className,
       )}
     >
-      {login.slice(0, 1).toUpperCase()}
+      {[...login][0]?.toUpperCase()}
     </span>
   ) : (
     <img
@@ -540,14 +536,20 @@ export function PullRequestActorLabel({
   variant = "label",
   tooltip = true,
   profileUrl,
+  threadRef = null,
+  tooltipDetail,
 }: {
   actor: PullRequestActor | null;
   className?: string;
   variant?: "label" | "avatar";
   tooltip?: boolean;
   profileUrl?: string | null;
+  threadRef?: ScopedThreadRef | null;
+  /** A second tooltip line, for what sits beside the label until it gives way. */
+  tooltipDetail?: ReactNode;
 }) {
   const gt = useGT();
+  const openLink = useOpenLink(threadRef);
   const login = actor?.login ?? "ghost";
   const label = (
     <span className={cn("flex min-w-0 items-baseline", variant === "label" && "gap-1.5")}>
@@ -558,34 +560,44 @@ export function PullRequestActorLabel({
     </span>
   );
   const placement = cn("flex min-w-0 shrink", className);
+  const name = actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login;
   if (!tooltip) return <span className={placement}>{label}</span>;
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          profileUrl ? (
-            <InlineButton
-              className={placement}
-              render={
-                <a
-                  href={profileUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label={gt("Open {login}'s profile", { login })}
-                />
-              }
-            />
-          ) : (
-            <span className={placement} />
-          )
-        }
-      >
-        {label}
-      </TooltipTrigger>
-      <TooltipPopup side="top">
-        {actor?.name && actor.name !== login ? `${actor.name} (@${login})` : login}
-      </TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        profileUrl ? (
+          <InlineButton
+            className={placement}
+            render={
+              <a
+                href={profileUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label={gt`Open ${{ login }}'s profile`}
+              />
+            }
+            onClick={(event) => {
+              event.preventDefault();
+              void openLink(profileUrl, { event }).catch(console.error);
+            }}
+          />
+        ) : (
+          <span className={placement} />
+        )
+      }
+      label={
+        tooltipDetail === undefined ? (
+          name
+        ) : (
+          <span className="flex flex-col gap-0.5">
+            <span>{name}</span>
+            <span>{tooltipDetail}</span>
+          </span>
+        )
+      }
+    >
+      {label}
+    </SharedTooltipTrigger>
   );
 }
 
@@ -609,6 +621,52 @@ export function PullRequestDiffStat({
   );
 }
 
+/** The short label beside the checks icon; null when every check passed. */
+export function pullRequestChecksCountLabel(
+  checks: ReadonlyArray<PullRequestCheck>,
+  resolve: MessageResolver = m,
+): string | null {
+  const count = (statuses: ReadonlyArray<PullRequestCheckStatus>) =>
+    checks.filter((check) => statuses.includes(check.status)).length;
+  const failed = count(["failure", "cancelled"]);
+  if (failed > 0) {
+    return resolve(
+      msg`${plural(
+        { count: failed },
+        {
+          one: part`${{ count: failed }} failed`,
+          other: part`${{ count: failed }} failed`,
+        },
+      )}`,
+    );
+  }
+  const awaitingAction = count(["action-required"]);
+  if (awaitingAction > 0) {
+    return resolve(
+      msg`${plural(
+        { count: awaitingAction },
+        {
+          one: part`${{ count: awaitingAction }} awaiting action`,
+          other: part`${{ count: awaitingAction }} awaiting action`,
+        },
+      )}`,
+    );
+  }
+  const running = count(["pending"]);
+  if (running > 0) {
+    return resolve(
+      msg`${plural(
+        { count: running },
+        {
+          one: part`${{ count: running }} running`,
+          other: part`${{ count: running }} running`,
+        },
+      )}`,
+    );
+  }
+  return null;
+}
+
 export function summarizePullRequestChecks(
   checks: ReadonlyArray<PullRequestCheck>,
   resolve: MessageResolver = m,
@@ -622,35 +680,48 @@ export function summarizePullRequestChecks(
   ).length;
   const pending = checks.filter((check) => check.status === "pending").length;
   const passed = checks.filter((check) => check.status === "success").length;
-  if (failed > 0)
-    return resolve(msg("{failed} of {total} failing", { failed, total: checks.length }));
+  if (failed > 0) return resolve(msg`${{ failed }} of ${{ total: checks.length }} failing`);
   if (workflowApprovalRequired > 0 && otherActionRequired > 0) {
     return resolve(
-      msg(
-        "{workflows, plural, one {{workflows} workflow} other {{workflows} workflows}} and {checks, plural, one {{checks} check} other {{checks} checks}} awaiting action",
-        { workflows: workflowApprovalRequired, checks: otherActionRequired },
-      ),
+      msg`${plural(
+        { workflows: workflowApprovalRequired },
+        {
+          one: part`${{ workflows: workflowApprovalRequired }} workflow`,
+          other: part`${{ workflows: workflowApprovalRequired }} workflows`,
+        },
+      )} and ${plural(
+        { checks: otherActionRequired },
+        {
+          one: part`${{ checks: otherActionRequired }} check`,
+          other: part`${{ checks: otherActionRequired }} checks`,
+        },
+      )} awaiting action`,
     );
   }
   if (workflowApprovalRequired > 0) {
     return resolve(
-      msg(
-        "{count, plural, one {{count} workflow awaiting approval} other {{count} workflows awaiting approval}}",
+      msg`${plural(
         { count: workflowApprovalRequired },
-      ),
+        {
+          one: part`${{ count: workflowApprovalRequired }} workflow awaiting approval`,
+          other: part`${{ count: workflowApprovalRequired }} workflows awaiting approval`,
+        },
+      )}`,
     );
   }
   if (otherActionRequired > 0) {
     return resolve(
-      msg(
-        "{count, plural, one {{count} check awaiting action} other {{count} checks awaiting action}}",
+      msg`${plural(
         { count: otherActionRequired },
-      ),
+        {
+          one: part`${{ count: otherActionRequired }} check awaiting action`,
+          other: part`${{ count: otherActionRequired }} checks awaiting action`,
+        },
+      )}`,
     );
   }
-  if (pending > 0)
-    return resolve(msg("{pending} of {total} running", { pending, total: checks.length }));
+  if (pending > 0) return resolve(msg`${{ pending }} of ${{ total: checks.length }} running`);
   return passed === checks.length
     ? resolve(msg("All checks passed"))
-    : resolve(msg("{passed} of {total} passing", { passed, total: checks.length }));
+    : resolve(msg`${{ passed }} of ${{ total: checks.length }} passing`);
 }

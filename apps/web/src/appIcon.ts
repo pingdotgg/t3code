@@ -10,7 +10,7 @@ import { msg } from "gt-react";
 export const APP_ICON_OPTIONS = [
   {
     id: DEFAULT_APP_ICON,
-    label: msg("Default", { $context: "app icon option" }),
+    label: msg({ context: "app icon option" })`Default`,
     src: "/apple-touch-icon.png",
   },
   ...APP_ICONS.map(({ id, label }) => ({

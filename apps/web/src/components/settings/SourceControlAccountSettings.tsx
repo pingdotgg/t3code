@@ -6,7 +6,7 @@ import { T, useGT, Var } from "gt-react";
 import { useEnvironmentSettings } from "../../hooks/useSettings";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { groupHostAccounts, nextHostAccountChoices } from "./SourceControlAccountSettings.logic";
@@ -24,17 +24,35 @@ function RedactedLogin(props: {
   readonly account: string;
   readonly revealed: boolean;
   readonly label?: string;
+  readonly onToggle?: () => void;
 }) {
   const gt = useGT();
-  return props.revealed ? (
+  const content = props.revealed ? (
     <span className="min-w-0 truncate font-mono text-caption">{props.account}</span>
   ) : (
     <span className="min-w-0 truncate font-mono text-caption">
       <span className="select-none blur-xs" aria-hidden>
         {redactedPlaceholder(props.account)}
       </span>
-      <span className="sr-only">{props.label ?? gt("Hidden account")}</span>
+      <span className="sr-only">{props.label ?? gt`Hidden account`}</span>
     </span>
+  );
+  return props.onToggle ? (
+    <InlineButton
+      tone="ghost"
+      className="min-w-0 [--inline-button-text-align:left]"
+      aria-label={
+        props.revealed
+          ? gt`Toggle source control account visibility: ${{ account: props.account }}`
+          : gt`Toggle source control account visibility`
+      }
+      aria-pressed={props.revealed}
+      onClick={props.onToggle}
+    >
+      {content}
+    </InlineButton>
+  ) : (
+    content
   );
 }
 
@@ -113,11 +131,7 @@ export function SourceControlAccountSettings({
           size="icon-xs"
           variant="ghost-muted"
           onClick={() => setRevealed((current) => !current)}
-          aria-label={
-            revealed
-              ? gt("Hide {label} accounts", { label })
-              : gt("Reveal {label} accounts", { label })
-          }
+          aria-label={revealed ? gt`Hide ${{ label }} accounts` : gt`Reveal ${{ label }} accounts`}
           aria-pressed={revealed}
         >
           {revealed ? <EyeOffIcon /> : <EyeIcon />}
@@ -139,14 +153,18 @@ export function SourceControlAccountSettings({
                     <span>
                       <T>Signed in as</T>
                     </span>
-                    <RedactedLogin revealed={revealed} account={group.selectable[0]} />
+                    <RedactedLogin
+                      revealed={revealed}
+                      account={group.selectable[0]}
+                      onToggle={() => setRevealed((current) => !current)}
+                    />
                   </p>
                 ) : null}
               </div>
               <Switch
                 checked={enabled}
                 disabled={saving}
-                aria-label={gt("Use {label} on {host}", { label, host: group.host })}
+                aria-label={gt`Use ${{ label }} on ${{ host: group.host }}`}
                 onCheckedChange={(checked) => void save(group.host, { enabled: checked })}
               />
             </div>
@@ -169,7 +187,7 @@ export function SourceControlAccountSettings({
                     <SelectTrigger
                       variant="well"
                       size="sm"
-                      aria-label={gt("{label} account for {host}", { label, host: group.host })}
+                      aria-label={gt`${{ label }} account for ${{ host: group.host }}`}
                     >
                       <SelectValue>
                         {(value: string) =>
@@ -216,7 +234,7 @@ export function SourceControlAccountSettings({
                           <RedactedLogin
                             revealed={revealed}
                             account={account}
-                            label={gt("Account {number}", { number: index + 1 })}
+                            label={gt`Account ${{ number: index + 1 }}`}
                           />
                         </SelectItem>
                       ))}
@@ -250,14 +268,22 @@ export function SourceControlAccountSettings({
               >
                 {entry.error ? (
                   <T>
-                    <RedactedLogin revealed={revealed} account={entry.account} />{" "}
+                    <RedactedLogin
+                      revealed={revealed}
+                      account={entry.account}
+                      onToggle={() => setRevealed((current) => !current)}
+                    />{" "}
                     <span>
                       can&apos;t be used: <Var>{entry.error}</Var>
                     </span>
                   </T>
                 ) : (
                   <T>
-                    <RedactedLogin revealed={revealed} account={entry.account} />{" "}
+                    <RedactedLogin
+                      revealed={revealed}
+                      account={entry.account}
+                      onToggle={() => setRevealed((current) => !current)}
+                    />{" "}
                     <span>
                       can&apos;t be used: <Var>{cliName}</Var> reports this login as invalid.
                     </span>

@@ -37,7 +37,7 @@ import {
   useCanNavigateHistory,
   type HistoryDirection,
 } from "../navigationHistory";
-import { selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
+import { isRightPanelOpen, selectActiveRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -63,7 +63,11 @@ import { isModalDialogOpen } from "../lib/modalDialog";
 import { SidebarChromeBrand, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import type { SidebarRouteReveal } from "./sidebar/routeReveal";
 import { WorkspacePlane } from "../layout/WorkspacePlane";
-import { overviewZoomTransition, useOverviewPhase } from "../layout/Overview";
+import {
+  onOverviewBackgroundPointerDown,
+  overviewZoomTransition,
+  useOverviewPhase,
+} from "../layout/Overview";
 import { ChromeChannelArt, useSidebarStageBackdropVariant } from "./SidebarStageBackdrop";
 import {
   clampThreadSidebarWidth,
@@ -84,6 +88,7 @@ import {
   useSidebarVisibility,
 } from "./ui/sidebar";
 import { Button } from "./ui/button";
+import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "./ui/tooltip";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { registerCommands, registerMenuAction } from "../shortcuts/dispatcher";
@@ -160,7 +165,7 @@ function isKeybindingCaptureTarget(event: KeyboardEvent) {
 
 function readRoutePanelsOpen(router: AnyRouter) {
   const routeThreadRef = resolveThreadRouteRef(router.state.matches.at(-1)?.params ?? {});
-  if (!routeThreadRef) return { terminalOpen: false, previewOpen: false };
+  if (!routeThreadRef) return { terminalOpen: false, previewOpen: false, rightPanelOpen: false };
   return {
     terminalOpen: selectThreadTerminalUiState(
       useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
@@ -169,6 +174,7 @@ function readRoutePanelsOpen(router: AnyRouter) {
     previewOpen:
       selectActiveRightPanel(useRightPanelStore.getState().byThreadKey, routeThreadRef) ===
       "preview",
+    rightPanelOpen: isRightPanelOpen(routeThreadRef),
   };
 }
 
@@ -187,6 +193,7 @@ export function registerNavigationHistoryCommands(router: AnyRouter): () => void
       },
     },
     {
+      capture: true,
       when: (event) => !isKeybindingCaptureTarget(event),
       context: () => ({
         ...readRoutePanelsOpen(router),
@@ -233,14 +240,19 @@ function registerPullRequestsEscapeCommand(router: AnyRouter): () => void {
         if (consumed || event.repeat || event.isComposing || event.key !== "Escape") return;
         const page = router.state.location.pathname;
         if (
-          (page !== "/pull-requests" && page !== "/issues") ||
+          (page !== "/pull-requests" && page !== "/issues" && page !== "/workflows") ||
           isCommandPaletteOpen() ||
           isModalDialogOpen() ||
           isLayoutDragActive()
         )
           return;
         const focusedKind = selectFocusedTab(useLayoutStore.getState().layout)?.content.kind;
-        if (focusedKind !== "pull-requests" && focusedKind !== "issues") return;
+        if (
+          focusedKind !== "pull-requests" &&
+          focusedKind !== "issues" &&
+          focusedKind !== "workflows"
+        )
+          return;
         event.preventDefault();
         const activeElement = document.activeElement;
         if (activeElement instanceof HTMLElement) activeElement.blur();
@@ -449,25 +461,24 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
             ...(overviewShown && { opacity: 0 }),
           }}
         >
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <SidebarTrigger
-                  variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
-                  className={cn(
-                    "pointer-events-auto",
-                    isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
-                  )}
-                  aria-label={gt("Toggle main sidebar")}
-                />
-              }
-            />
-            <TooltipPopup side="bottom">
-              {shortcutLabel
-                ? gt("Toggle main sidebar ({shortcut})", { shortcut: shortcutLabel })
-                : gt("Toggle main sidebar")}
-            </TooltipPopup>
-          </Tooltip>
+          <SharedTooltipTrigger
+            render={
+              <SidebarTrigger
+                variant={isSidebarVisible && stageBackdropVariant ? "media-navigation" : "ghost"}
+                className={cn(
+                  "pointer-events-auto",
+                  isSidebarVisible && stageBackdropVariant && "relative top-auto translate-y-0",
+                )}
+                aria-label={gt`Toggle main sidebar`}
+              />
+            }
+            label={
+              shortcutLabel
+                ? gt`Toggle main sidebar (${{ shortcut: shortcutLabel }})`
+                : gt`Toggle main sidebar`
+            }
+            side="bottom"
+          />
         </div>
       ) : null}
       {showSidebar ? (
@@ -502,12 +513,12 @@ function SidebarControl({ showSidebar }: { readonly showSidebar: boolean }) {
 
 const NAVIGATION_HISTORY_BUTTONS = {
   back: {
-    label: msg("Back", { $context: "browser navigation" }),
+    label: msg({ context: "browser navigation" })`Back`,
     command: "navigation.back",
     Icon: ArrowLeftIcon,
   },
   forward: {
-    label: msg("Forward", { $context: "browser navigation" }),
+    label: msg({ context: "browser navigation" })`Forward`,
     command: "navigation.forward",
     Icon: ArrowRightIcon,
   },
@@ -550,7 +561,7 @@ function NavigationHistoryButton({
         <Icon className="size-4 text-sidebar-toggle" strokeWidth={2.25} />
       </TooltipTrigger>
       <TooltipPopup side="bottom">
-        {shortcutLabel ? gt("{label} ({shortcut})", { label, shortcut: shortcutLabel }) : label}
+        {shortcutLabel ? gt`${{ label }} (${{ shortcut: shortcutLabel }})` : label}
       </TooltipPopup>
     </Tooltip>
   );
@@ -573,7 +584,7 @@ export function AppSidebarLayout({
   showSidebar?: boolean;
 }) {
   const gt = useGT();
-  const sidebarArea = workspaceAreaProps("sidebar", 0, gt("Threads"));
+  const sidebarArea = workspaceAreaProps("sidebar", 0, gt`Threads`);
   const [sidebarRouteReveal] = useState<SidebarRouteReveal>(() => ({
     observedKey: null,
     pendingKey: null,
@@ -581,9 +592,8 @@ export function AppSidebarLayout({
   const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
     usePanelAnimationSettings();
   const pathname = useLocation({ select: (location) => location.pathname });
-  const panelAnimationsSuppressed = usePanelNavigationSuppression(pathname);
-  // Each chat suppresses its own panels (SurfaceHost). React propagates a context change past
-  // nested providers, so a flip here on a chat switch would re-render every mounted chat twice.
+  // Each chat suppresses its own panels (SurfaceHost). A flip here on a chat switch would
+  // re-render every mounted chat twice and restyle the shell, whose eased sizes stay put.
   const onChatRoute = useParams({
     strict: false,
     select: (params) => resolveThreadRouteTarget(params) !== null,
@@ -591,7 +601,7 @@ export function AppSidebarLayout({
   const pagePanelAnimationsSuppressed = usePanelNavigationSuppression(
     onChatRoute ? "chat" : pathname,
   );
-  const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
+  const routePanelAnimationsActive = panelAnimationsActive && !pagePanelAnimationsSuppressed;
   const isOnDesignSystem =
     DesignSystemSidebarNav !== null &&
     (pathname === "/design-system" || pathname.startsWith("/design-system/"));
@@ -626,7 +636,9 @@ export function AppSidebarLayout({
   const overviewPhase = useOverviewPhase();
   const overviewStaged = overviewPhase !== "closed" && !isMobileLayout;
   const overviewShown = overviewPhase === "opening" || overviewPhase === "open";
-  const overviewTransition = overviewStaged ? overviewZoomTransition() : {};
+  // Set on the app's root whether staged or not: an inherited variable that
+  // changes there restyles every element in the app.
+  const overviewTransition = overviewZoomTransition();
   const hideWindowControlsWhenSidebarCollapsed = useHideWindowControlsWhenSidebarCollapsed();
   const isWindowFullscreen = useSyncExternalStore(
     subscribeToWindowFullscreen,
@@ -698,10 +710,11 @@ export function AppSidebarLayout({
                 data-app-sidebar=""
                 {...sidebarArea}
                 role="navigation"
-                aria-label={isOnDesignSystem ? gt("Design system") : gt("Threads")}
+                aria-label={isOnDesignSystem ? gt`Design system` : gt`Threads`}
                 // Light, black chrome paints the sidebar with the dark tokens (index.css).
                 data-chrome-scope=""
                 resizable={{
+                  collapseOnResize: true,
                   maxWidth: sidebarMaximumWidth,
                   minWidth: sidebarMinimumWidth,
                   shouldAcceptWidth: ({ currentWidth, nextWidth, wrapper }) =>
@@ -712,7 +725,9 @@ export function AppSidebarLayout({
                 }}
                 className={cn(overviewStaged && "z-35")}
                 data-overview-zoom={overviewStaged ? overviewPhase : undefined}
-                inert={overviewStaged && overviewShown}
+                // Not inert: flipping inert restyles the whole thread list. The
+                // overview owns the keyboard, and the cover below takes presses.
+                aria-hidden={(overviewStaged && overviewShown) || undefined}
                 style={
                   overviewStaged
                     ? {
@@ -733,6 +748,14 @@ export function AppSidebarLayout({
                   <ThreadSidebar routeReveal={sidebarRouteReveal} />
                 )}
                 <SidebarRail onDoubleClick={resetSidebarWidth} />
+                {overviewStaged && overviewShown ? (
+                  // A press on the faded sidebar is a press on the overview's backdrop.
+                  <div
+                    aria-hidden
+                    className="absolute inset-0 z-50"
+                    onPointerDown={onOverviewBackgroundPointerDown}
+                  />
+                ) : null}
               </Sidebar>
             </>
           ) : null}

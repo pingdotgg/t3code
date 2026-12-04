@@ -35,6 +35,8 @@ type RecoveryProps = {
   snoozedUntil: string | null;
   recovery: OrchestrationV2LimitRecovery | null;
   timestampFormat: TimestampFormat;
+  resetPassed?: boolean;
+  displayPassed?: boolean;
   onChange: (recovery: OrchestrationV2LimitRecoveryUpdate) => Promise<void>;
   onDismiss?: () => void;
 };
@@ -47,8 +49,8 @@ function formatTimeUntil(ms: number, resolve: MessageResolver = m): string {
   const minutes = Math.max(1, Math.ceil(ms / 60_000));
   const hours = Math.floor(minutes / 60);
   return hours > 0
-    ? resolve(msg("in {hours}h {minutes}m", { hours, minutes: minutes % 60 }))
-    : resolve(msg("in {minutes}m", { minutes }));
+    ? resolve(msg`in ${{ hours }}h ${{ minutes: minutes % 60 }}m`)
+    : resolve(msg`in ${{ minutes }}m`);
 }
 
 /** Counts down to the reset. It re-renders once a minute, never per frame. */
@@ -59,46 +61,81 @@ function ResetCountdown({ resetAt }: { resetAt: string }) {
   const remainingMs = deadline - Date.parse(`${useNowMinute()}:00.000Z`);
   return !passed && remainingMs > 0
     ? formatTimeUntil(remainingMs, messages)
-    : messages(msg("now", { $context: "the usage limit resets now" }));
+    : messages(msg({ context: "the usage limit resets now" })`now`);
+}
+
+function parseEpochMs(isoDate: string | null): number | null {
+  if (isoDate === null) return null;
+  const parsed = Date.parse(isoDate);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function limitRecoveryScheduleState(
+  props: Pick<
+    RecoveryProps,
+    "runId" | "resetAt" | "stoppedAt" | "settled" | "requestPending" | "recovery" | "snoozedUntil"
+  >,
+) {
+  // The server refuses recovery changes while a request is pending.
+  const canSchedule =
+    !props.settled &&
+    !props.requestPending &&
+    props.resetAt !== null &&
+    Date.parse(props.resetAt) > Date.parse(props.stoppedAt);
+  const resumes =
+    canSchedule &&
+    props.recovery?.runId === props.runId &&
+    props.recovery.resetAt === props.resetAt &&
+    props.recovery.autoResume;
+  const displayAt =
+    resumes &&
+    props.resetAt &&
+    props.snoozedUntil &&
+    Date.parse(props.snoozedUntil) > Date.parse(props.resetAt)
+      ? props.snoozedUntil
+      : props.resetAt;
+  return { canSchedule, resumes, displayAt };
+}
+
+export function useUsageLimitRecoveryBannerItem(
+  props: RecoveryProps | null,
+  resolve: MessageResolver = m,
+): ComposerBannerStackItem | null {
+  const displayAt = props === null ? null : limitRecoveryScheduleState(props).displayAt;
+  const resetPassed = useDeadlinePassed(props === null ? null : parseEpochMs(props.resetAt));
+  const displayPassed = useDeadlinePassed(parseEpochMs(displayAt));
+  if (props === null) return null;
+  return usageLimitRecoveryBannerItem({ ...props, resetPassed, displayPassed }, resolve);
 }
 
 export function usageLimitRecoveryBannerItem(
   props: RecoveryProps,
   resolve: MessageResolver = m,
 ): ComposerBannerStackItem {
-  const {
-    runId,
-    errorCode,
-    resetAt,
-    stoppedAt,
-    settled,
-    requestPending,
-    recovery,
-    snoozedUntil,
-    timestampFormat,
-  } = props;
-  // The server refuses recovery changes while a request is pending.
-  const canSchedule =
-    !settled && !requestPending && resetAt !== null && Date.parse(resetAt) > Date.parse(stoppedAt);
-  const resumes =
-    canSchedule && recovery?.runId === runId && recovery.resetAt === resetAt && recovery.autoResume;
+  const { runId, errorCode, resetAt, timestampFormat } = props;
+  const { canSchedule, resumes, displayAt } = limitRecoveryScheduleState(props);
+  const resetAtMs = parseEpochMs(resetAt);
+  const displayAtMs = parseEpochMs(displayAt);
+  const resetPassed = props.resetPassed ?? (resetAtMs !== null && resetAtMs <= Date.now());
+  const displayPassed = props.displayPassed ?? (displayAtMs !== null && displayAtMs <= Date.now());
   const workspaceLimit = errorCode === CHATGPT_WORKSPACE_USAGE_LIMIT_CODE;
   const chatGptLimit = workspaceLimit || errorCode === CHATGPT_USAGE_LIMIT_CODE;
   const recoveryActions = canSchedule ? (
     <RecoveryActions key={`${runId}:${resetAt}`} {...props} />
   ) : null;
-  const displayAt =
-    resumes && resetAt && snoozedUntil && Date.parse(snoozedUntil) > Date.parse(resetAt)
-      ? snoozedUntil
-      : resetAt;
+  const resumesUpcoming = resumes && !displayPassed;
+  const shownAt = resumesUpcoming ? displayAt : resetAt;
+  const formattedTime = shownAt
+    ? formatUpcomingTimestamp(shownAt, timestampFormat, undefined, undefined, resolve)
+    : null;
   const resetDescription =
-    resumes && displayAt ? (
+    resumesUpcoming && displayAt ? (
       <ResetCountdown resetAt={displayAt} />
-    ) : displayAt ? (
-      resolve(
-        msg("Resets {time}", {
-          time: formatUpcomingTimestamp(displayAt, timestampFormat, undefined, undefined, resolve),
-        }),
+    ) : formattedTime !== null ? (
+      resetPassed ? (
+        resolve(msg`Reset ${{ time: formattedTime }}`)
+      ) : (
+        resolve(msg`Resets ${{ time: formattedTime }}`)
       )
     ) : (
       resolve(msg("Reset time unavailable; retry manually"))
@@ -111,11 +148,11 @@ export function usageLimitRecoveryBannerItem(
       id: `usage-limit-recovery:${runId}`,
       variant: "warning",
       group: "environment",
-      icon: resumes ? <TimerIcon /> : <GaugeIcon />,
+      icon: resumesUpcoming ? <TimerIcon /> : <GaugeIcon />,
       title:
-        resumes && displayAt
+        resumesUpcoming && displayAt
           ? resolve(
-              msg("Resumes {time}", {
+              msg`Resumes ${{
                 time: formatUpcomingTimestamp(
                   displayAt,
                   timestampFormat,
@@ -123,7 +160,7 @@ export function usageLimitRecoveryBannerItem(
                   undefined,
                   resolve,
                 ),
-              }),
+              }}`,
             )
           : resolve(msg("Usage limit reached")),
       description: resetDescription,
@@ -147,11 +184,11 @@ export function usageLimitRecoveryBannerItem(
       <>
         {recoveryActions}
         {workspaceLimit ? (
-          <Button size="xs" variant="ghost" onClick={copyAdminRequest}>
+          <Button size="xs" variant="ghost-muted" onClick={copyAdminRequest}>
             <T>Copy request for admin</T>
           </Button>
         ) : (
-          <ChatGptUsageButton size="xs" variant="ghost" />
+          <ChatGptUsageButton size="xs" variant="ghost-muted" />
         )}
       </>
     ),
@@ -203,25 +240,31 @@ function RecoveryActions(props: RecoveryProps) {
   }
   // Inline errors would widen the actions column and crush the title.
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-0.5">
       {/* An active snooze must stay reversible while auto-resume is scheduled. */}
       {snoozed || !scheduled ? (
         <Button
           size="xs"
-          variant="secondary"
+          variant="ghost-muted"
           disabled={pending || (!snoozed && resetPassed)}
           onClick={() => void toggle("snooze")}
         >
-          {pending ? gt("Saving...") : snoozed ? gt("Wake now") : gt("Snooze until reset")}
+          {pending ? gt`Saving...` : snoozed ? gt`Wake now` : gt`Snooze until reset`}
         </Button>
       ) : null}
       <Button
         size="xs"
-        variant={scheduled ? "secondary" : "default"}
+        variant="ghost-muted"
         disabled={pending}
         onClick={() => void toggle("resume")}
       >
-        {pending ? gt("Saving...") : scheduled ? gt("Cancel auto-resume") : gt("Resume at reset")}
+        {pending
+          ? gt`Saving...`
+          : scheduled
+            ? gt`Cancel auto-resume`
+            : resetPassed
+              ? gt`Resume now`
+              : gt`Resume at reset`}
       </Button>
     </div>
   );

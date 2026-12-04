@@ -26,7 +26,11 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { registerCommands } from "../shortcuts/dispatcher";
 import { MotionAnimation, playMotion, type MotionRun } from "../motion/animation";
 import { settleStripCamera } from "../motion/stripCamera";
-import { finishWorkspaceSwitch } from "../motion/workspaceSwitch";
+import {
+  finishWorkspaceSwitch,
+  rememberWorkspaceCamera,
+  workspaceCamera,
+} from "../motion/workspaceSwitch";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import {
   buildDraftThreadRouteParams,
@@ -175,6 +179,7 @@ export function LayoutOverview() {
             workspaceId: state.layout.focusedWorkspaceId,
             rowOffset: handoff.rowOffset,
           };
+          rememberWorkspaceCamera(entry.workspaceId, entry.scrollLeft);
           // The panes go inert under the overview; keys belong to it now.
           const active = document.activeElement;
           if (active instanceof HTMLElement && !inPopoverAbove(active)) active.blur();
@@ -187,6 +192,26 @@ export function LayoutOverview() {
   useOverviewKeys();
   const phaseNow = useOverviewPhase();
   const open = phaseNow === "open" || phaseNow === "opening";
+  const staged = phaseNow !== "closed";
+  // The panes and the sidebar under the overview are aria-hidden, not inert
+  // (flipping inert restyles all they hold): focus that reaches them goes nowhere.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- document focus listener held only while the overview covers the panes
+  useEffect(() => {
+    if (!staged) return;
+    const onFocusIn = (event: FocusEvent) => {
+      const target = event.target;
+      if (
+        target instanceof HTMLElement &&
+        target.closest(
+          '[data-layout-stage] > [aria-hidden="true"], [data-app-sidebar][aria-hidden="true"]',
+        )
+      ) {
+        target.blur();
+      }
+    };
+    document.addEventListener("focusin", onFocusIn, true);
+    return () => document.removeEventListener("focusin", onFocusIn, true);
+  }, [staged]);
   return (
     <>
       <LayoutHotCorner />
@@ -259,7 +284,10 @@ function useOverviewKeys(): void {
       event.stopPropagation();
       if (direction) useLayoutStore.getState().focusDirection(direction);
       else if (event.key === "Enter") choose(null);
-      else if (event.key === "Escape") setOverviewOpen(false);
+      else if (event.key === "Escape") {
+        if (stopOverviewGesture) stopOverviewGesture();
+        else setOverviewOpen(false);
+      }
     };
     return registerCommands(
       {},
@@ -293,16 +321,11 @@ function OverviewCloseHint() {
   const hint =
     focusPrefix !== null
       ? closeKey
-        ? gt(
-            "hjkl, arrows or {modifiers}arrows to move, Enter to open, {closeKey} or Esc to close",
-            { modifiers: focusPrefix, closeKey },
-          )
-        : gt("hjkl, arrows or {modifiers}arrows to move, Enter to open, Esc to close", {
-            modifiers: focusPrefix,
-          })
+        ? gt`hjkl, arrows or ${{ modifiers: focusPrefix }}arrows to move, Enter to open, ${{ closeKey }} or Esc to close`
+        : gt`hjkl, arrows or ${{ modifiers: focusPrefix }}arrows to move, Enter to open, Esc to close`
       : closeKey
-        ? gt("hjkl or arrows to move, Enter to open, {closeKey} or Esc to close", { closeKey })
-        : gt("hjkl or arrows to move, Enter to open, Esc to close");
+        ? gt`hjkl or arrows to move, Enter to open, ${{ closeKey }} or Esc to close`
+        : gt`hjkl or arrows to move, Enter to open, Esc to close`;
   return createPortal(
     <div
       // Its own row of window chrome (black chrome tokens too), above the stage,
@@ -512,13 +535,16 @@ export function overviewSlotStyle(
  */
 function exitScrollLeft(row: OverviewRow, width: number): number {
   const stripPx = row.stripWidth * width;
-  let scroll = row.workspace.id === entry.workspaceId ? entry.scrollLeft : 0;
+  let scroll =
+    row.workspace.id === entry.workspaceId
+      ? entry.scrollLeft
+      : (workspaceCamera(row.workspace.id) ?? 0);
   const slot = row.slots.find((candidate) => candidate.paneId === row.workspace.focusedPaneId);
   if (slot) {
     const left = slot.rect.left * stripPx;
     const right = left + slot.rect.width * stripPx;
-    if (left < scroll) scroll = left;
-    else if (right > scroll + width) scroll = Math.min(left, right - width);
+    if (left < scroll - 1) scroll = left;
+    else if (right > scroll + width + 1) scroll = Math.min(left, right - width);
   }
   return Math.max(0, Math.min(stripPx - width, scroll));
 }
@@ -1222,8 +1248,9 @@ export function OverviewStageOverlay({
     <div
       data-layout-overview=""
       role="dialog"
-      aria-label={gt("Workspaces overview")}
-      className={cn("absolute inset-0", !open && "pointer-events-none")}
+      aria-label={gt`Workspaces overview`}
+      // Zooming back in it still takes every press, so none reaches the panes under it.
+      className="absolute inset-0"
     >
       {rows.map((row) => {
         const focusedRow = row.workspace.id === focusedRowId;
@@ -1261,6 +1288,7 @@ export function OverviewStageOverlay({
                   data-overview-pane-focused={focused ? "true" : undefined}
                   className={cn(
                     "absolute cursor-pointer rounded-pane",
+                    !open && "pointer-events-none",
                     dragging && "bg-background/60",
                   )}
                   style={paneBox(slot)}

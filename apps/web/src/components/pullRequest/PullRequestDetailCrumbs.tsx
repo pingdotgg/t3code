@@ -1,14 +1,16 @@
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { useGT, useMessages } from "gt-react";
+import { useGT, useMessages, select } from "gt-react";
 import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
 import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 
 import { resolvePullRequestState } from "./pullRequestPresentation";
+import { useOpenLink } from "~/browser/useOpenLink";
 import { cn } from "~/lib/utils";
-import { readLocalApi } from "~/localApi";
 import { Badge } from "../ui/badge";
 import { Button, InlineButton } from "../ui/button";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -42,6 +44,7 @@ const openKeyContextMenu = (event: ReactMouseEvent, subject: WorkItemCrumbsSubje
     url: subject.url,
     openLabel: subject.openLabel,
     position: { x: event.clientX, y: event.clientY },
+    source: contextMenuSourceOf(event),
   });
 };
 
@@ -55,55 +58,54 @@ function BackButton({
   tooltip: string;
 }) {
   return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            size="icon-xs"
-            variant="ghost-muted"
-            onClick={onBack}
-            className="-ms-1.25"
-            aria-label={label}
-          >
-            <ArrowLeftIcon aria-hidden className="size-3.5" />
-          </Button>
-        }
-      />
-      <TooltipPopup side="top">{tooltip}</TooltipPopup>
-    </Tooltip>
+    <SharedTooltipTrigger
+      render={
+        <Button
+          size="icon-xs"
+          variant="ghost-muted"
+          onClick={onBack}
+          className="-ms-1.25"
+          aria-label={label}
+        >
+          <ArrowLeftIcon aria-hidden className="size-3.5" />
+        </Button>
+      }
+      label={tooltip}
+    />
   );
 }
 
 function KeyLink({
   subject,
+  threadRef = null,
   toneClassName,
   openOnHostText,
 }: {
   subject: WorkItemCrumbsSubject;
+  threadRef?: ScopedThreadRef | null;
   toneClassName: string;
   openOnHostText: string;
 }) {
+  const openLink = useOpenLink(threadRef);
   return (
     <span className={cn("inline-flex shrink-0", toneClassName)}>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <InlineButton
-              tone={null}
-              onClick={() => void readLocalApi()?.shell.openExternal(subject.url)}
-              onAuxClick={(event) => {
-                if (event.button === 1) void readLocalApi()?.shell.openExternal(subject.url);
-              }}
-              onContextMenu={(event) => openKeyContextMenu(event, subject)}
-              aria-label={subject.keyAriaLabel}
-            >
-              {subject.keyLabel}
-              <ExternalLinkIcon aria-hidden className="size-[13px]" />
-            </InlineButton>
-          }
-        />
-        <TooltipPopup side="top">{openOnHostText}</TooltipPopup>
-      </Tooltip>
+      <SharedTooltipTrigger
+        render={
+          <InlineButton
+            tone={null}
+            onClick={(event) => void openLink(subject.url, { event }).catch(console.error)}
+            onAuxClick={(event) => {
+              if (event.button === 1) void openLink(subject.url, { event }).catch(console.error);
+            }}
+            onContextMenu={(event) => openKeyContextMenu(event, subject)}
+            aria-label={subject.keyAriaLabel}
+          >
+            {subject.keyLabel}
+            <ExternalLinkIcon aria-hidden className="size-[13px]" />
+          </InlineButton>
+        }
+        label={openOnHostText}
+      />
     </span>
   );
 }
@@ -114,6 +116,7 @@ function KeyLink({
  */
 export function WorkItemDetailCrumbs({
   subject,
+  threadRef = null,
   toneClassName,
   openOnHostText,
   badge,
@@ -121,6 +124,7 @@ export function WorkItemDetailCrumbs({
   children,
 }: {
   subject: WorkItemCrumbsSubject | null;
+  threadRef?: ScopedThreadRef | null;
   toneClassName: string | null;
   openOnHostText: string;
   badge?: ReactNode;
@@ -128,44 +132,55 @@ export function WorkItemDetailCrumbs({
   children?: ReactNode;
 }) {
   const gt = useGT();
+  const openLink = useOpenLink(threadRef);
   return (
     <div className="mt-2 flex min-h-6 min-w-0 items-center gap-1.5 pl-4 text-label text-muted-foreground">
       {subject && toneClassName ? (
         <>
           {back ? <BackButton {...back} /> : null}
-          <Tooltip>
-            <TooltipTrigger
+          {/* Reversed, key first: once the scope no longer fits at its minimum width beside the key
+              and what follows it, it wraps onto a clipped second line. */}
+          <div className="flex h-6 min-w-0 grow flex-row-reverse flex-wrap items-center gap-x-1.5 gap-y-1 overflow-clip [overflow-clip-margin:2px]">
+            <SharedTooltipTrigger
               render={
                 subject.scopeUrl ? (
                   <InlineButton
                     tone="muted"
-                    className="min-w-16 shrink @max-sm/pr-header:hidden"
-                    onClick={() =>
-                      subject.scopeUrl && void readLocalApi()?.shell.openExternal(subject.scopeUrl)
-                    }
+                    className="min-w-16 max-w-max grow-1000 basis-16"
+                    onClick={(event) => {
+                      if (subject.scopeUrl)
+                        void openLink(subject.scopeUrl, { event }).catch(console.error);
+                    }}
+                    onAuxClick={(event) => {
+                      if (event.button === 1 && subject.scopeUrl)
+                        void openLink(subject.scopeUrl, { event }).catch(console.error);
+                    }}
                   >
                     <span className="truncate">{subject.scope}</span>
                   </InlineButton>
                 ) : (
-                  <span className="min-w-16 truncate @max-sm/pr-header:hidden">
+                  <span className="min-w-16 max-w-max grow-1000 basis-16 truncate">
                     {subject.scope}
                   </span>
                 )
               }
+              label={
+                subject.scopeUrl
+                  ? gt`Open ${{ repository: subject.scope }} repository`
+                  : subject.scope
+              }
             />
-            <TooltipPopup side="top">
-              {subject.scopeUrl
-                ? gt("Open {repository} repository", { repository: subject.scope })
-                : subject.scope}
-            </TooltipPopup>
-          </Tooltip>
-          <KeyLink
-            subject={subject}
-            toneClassName={toneClassName}
-            openOnHostText={openOnHostText}
-          />
-          {badge}
-          {children}
+            <span className="order-first flex h-full min-w-0 grow items-center gap-1.5">
+              <KeyLink
+                subject={subject}
+                threadRef={threadRef}
+                toneClassName={toneClassName}
+                openOnHostText={openOnHostText}
+              />
+              {badge}
+              {children}
+            </span>
+          </div>
         </>
       ) : null}
     </div>
@@ -174,6 +189,7 @@ export function WorkItemDetailCrumbs({
 
 export function PullRequestDetailCrumbs({
   detail,
+  threadRef = null,
   toneClassName,
   repositoryUrl,
   openOnHostText,
@@ -181,6 +197,7 @@ export function PullRequestDetailCrumbs({
   children,
 }: {
   detail: CrumbsPullRequest | null;
+  threadRef?: ScopedThreadRef | null;
   toneClassName: string | null;
   repositoryUrl: string | null;
   openOnHostText: string;
@@ -195,6 +212,7 @@ export function PullRequestDetailCrumbs({
     : null;
   return (
     <WorkItemDetailCrumbs
+      threadRef={threadRef}
       subject={
         detail && term
           ? {
@@ -202,10 +220,14 @@ export function PullRequestDetailCrumbs({
               scope: detail.repository,
               scopeUrl: repositoryUrl,
               keyLabel: `#${detail.number}`,
-              keyAriaLabel: gt(
-                "Open {term, select, mr {merge request} cr {change request} other {pull request}} #{number} on host",
-                { term, number: detail.number },
-              ),
+              keyAriaLabel: gt`Open ${select(
+                { term },
+                {
+                  mr: "merge request",
+                  cr: "change request",
+                  other: "pull request",
+                },
+              )} #${{ number: detail.number }} on host`,
               openLabel: openOnHostLabel(sourceControlClients.get(detail.provider)),
             }
           : null
@@ -216,14 +238,22 @@ export function PullRequestDetailCrumbs({
         ? {
             back: {
               onBack,
-              label: gt(
-                "Back to this thread's {term, select, mr {merge requests} cr {change requests} other {pull requests}}",
+              label: gt`Back to this thread's ${select(
                 { term },
-              ),
-              tooltip: gt(
-                "Back to {term, select, mr {merge requests} cr {change requests} other {pull requests}}",
+                {
+                  mr: "merge requests",
+                  cr: "change requests",
+                  other: "pull requests",
+                },
+              )}`,
+              tooltip: gt`Back to ${select(
                 { term },
-              ),
+                {
+                  mr: "merge requests",
+                  cr: "change requests",
+                  other: "pull requests",
+                },
+              )}`,
             },
           }
         : {})}

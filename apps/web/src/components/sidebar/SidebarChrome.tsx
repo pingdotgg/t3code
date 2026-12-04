@@ -1,4 +1,4 @@
-import { ArrowLeftIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import { ArrowLeftIcon, ChartNoAxesColumnIcon, SettingsIcon, WorkflowIcon } from "lucide-react";
 import type { PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -14,7 +14,6 @@ import {
   SidebarStageBackdrop,
   useEnvironmentStageLabel,
 } from "../SidebarStageBackdrop";
-import { TooltipProvider } from "../ui/tooltip";
 import { Badge } from "../ui/badge";
 import { T3Wordmark } from "../T3Wordmark";
 import {
@@ -23,15 +22,17 @@ import {
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarTrigger,
-  useSidebar,
+  useSidebarMobile,
 } from "../ui/sidebar";
 import { PullRequestGlyph } from "../pullRequest/pullRequestIcons";
 import { beginLayoutContentDrag } from "../../layout/layoutDrag";
 import { useOpenLayoutPage } from "../../layout/pageNavigation";
 import { IssueGlyph } from "../issue/issuePresentation";
+import { useWorkflowEnvironmentIds } from "../workflows/useWorkflowEnvironmentIds";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
+import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 
@@ -66,7 +67,7 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
   const gt = useGT();
   return (
     <Link
-      aria-label={gt("T3 Code home")}
+      aria-label={gt`T3 Code home`}
       className={cn(
         "pointer-events-auto relative z-10 hidden h-7 w-fit min-w-0 shrink-0 items-center overflow-hidden rounded-md outline-hidden ring-ring [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset md:flex",
         onBackdrop ? "text-white light:text-foreground" : "text-foreground",
@@ -120,7 +121,7 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
         <SidebarTrigger
           variant={backdropVariant ? "media-navigation" : "ghost"}
           className="relative top-auto translate-y-0"
-          aria-label={gt("Toggle main sidebar")}
+          aria-label={gt`Toggle main sidebar`}
         />
       </div>
       <div className="relative z-10 flex h-8 min-w-0 flex-1 flex-wrap content-start items-center gap-x-2 overflow-hidden py-0.5 md:hidden">
@@ -184,12 +185,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigateToMainApp = useNavigateToMainApp();
   const openLayoutPage = useOpenLayoutPage();
   const gt = useGT();
-  const { isMobile, setOpenMobile } = useSidebar();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -202,6 +204,10 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const handleIssuesClick = () => {
     closeMobileSidebar();
     void openLayoutPage("issues");
+  };
+  const handleWorkflowsClick = () => {
+    closeMobileSidebar();
+    void openLayoutPage("workflows");
   };
   const handleSettingsClick = () => {
     closeMobileSidebar();
@@ -221,62 +227,67 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    <TooltipProvider>
-      <SidebarMenu className="flex-row items-center">
-        {isOnUtilityPage ? (
-          <SidebarMenuItem className="min-w-0 flex-1">
-            <SidebarMenuButton size="control" onClick={handleBackClick}>
-              <ArrowLeftIcon />
-              <span>
-                <T>Back</T>
-              </span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ) : (
-          // Keep the utilities in the design's compact, icon-only row.
-          <SidebarMenuItem className="shrink-0">
-            <div className="flex gap-1">
+    <SidebarMenu className="flex-row items-center">
+      {isOnUtilityPage ? (
+        <SidebarMenuItem className="min-w-0 flex-1">
+          <SidebarMenuButton size="control" onClick={handleBackClick}>
+            <ArrowLeftIcon />
+            <span>
+              <T>Back</T>
+            </span>
+          </SidebarMenuButton>
+        </SidebarMenuItem>
+      ) : (
+        // Keep the utilities in the design's compact, icon-only row.
+        <SidebarMenuItem className="shrink-0">
+          <div className="flex gap-1">
+            <SidebarUtilityItem
+              icon={<SettingsIcon className="size-4" />}
+              label={gt`Settings`}
+              onClick={handleSettingsClick}
+            />
+            {pullRequestsSupported ? (
               <SidebarUtilityItem
-                icon={<SettingsIcon className="size-4" />}
-                label={gt("Settings")}
-                onClick={handleSettingsClick}
+                icon={<PullRequestGlyph.pullRequest className="size-4" />}
+                label={gt`Pull requests`}
+                onClick={handlePullRequestsClick}
+                onPointerDown={(event) => beginLayoutContentDrag(event, { kind: "pull-requests" })}
               />
-              {pullRequestsSupported ? (
-                <SidebarUtilityItem
-                  icon={<PullRequestGlyph.pullRequest className="size-4" />}
-                  label={gt("Pull requests")}
-                  onClick={handlePullRequestsClick}
-                  onPointerDown={(event) =>
-                    beginLayoutContentDrag(event, { kind: "pull-requests" })
-                  }
-                />
-              ) : null}
-              {issuesSupported ? (
-                <SidebarUtilityItem
-                  icon={<IssueGlyph.issue className="size-4" />}
-                  label={gt("Issues", { $context: "sidebar link to the list of issues" })}
-                  onClick={handleIssuesClick}
-                  onPointerDown={(event) => beginLayoutContentDrag(event, { kind: "issues" })}
-                />
-              ) : null}
+            ) : null}
+            {issuesSupported ? (
               <SidebarUtilityItem
-                icon={<ChartNoAxesColumnIcon className="size-4" />}
-                label={gt("Usage")}
-                onClick={handleUsageClick}
+                icon={<IssueGlyph.issue className="size-4" />}
+                label={gt({ context: "sidebar link to the list of issues" })`Issues`}
+                onClick={handleIssuesClick}
+                onPointerDown={(event) => beginLayoutContentDrag(event, { kind: "issues" })}
               />
-            </div>
-          </SidebarMenuItem>
-        )}
-        <SidebarThreadUndoNotice />
-        <SidebarUpdatePill />
-      </SidebarMenu>
-    </TooltipProvider>
+            ) : null}
+            {workflowsReachable ? (
+              <SidebarUtilityItem
+                icon={<WorkflowIcon className="size-4" />}
+                label={gt`Workflows`}
+                onClick={handleWorkflowsClick}
+                onPointerDown={(event) => beginLayoutContentDrag(event, { kind: "workflows" })}
+              />
+            ) : null}
+            <SidebarUtilityItem
+              icon={<ChartNoAxesColumnIcon className="size-4" />}
+              label={gt`Usage`}
+              onClick={handleUsageClick}
+            />
+          </div>
+        </SidebarMenuItem>
+      )}
+      <SidebarThreadUndoNotice />
+      <SidebarUpdatePill />
+    </SidebarMenu>
   );
 });
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
     <SidebarFooter>
+      <SidebarHostPressureWarning />
       <SidebarProviderUpdatePill />
       <SidebarUpdateArchitectureWarning />
       <SidebarUtilityMenu />

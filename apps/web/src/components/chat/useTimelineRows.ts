@@ -80,21 +80,31 @@ export function useStableRows(
     readonly source: MessagesTimelineRow[] | null;
     readonly input: StableTimelineRowsInput | null;
     readonly stable: StableMessagesTimelineRowsState;
-  }>({ identity, source: null, input: null, stable: { byId: new Map(), result: [] } });
+    readonly holdAnswers: boolean;
+  }>({
+    identity,
+    source: null,
+    input: null,
+    stable: { byId: new Map(), result: [] },
+    holdAnswers: false,
+  });
   if (state.identity === identity && state.source === rows && state.input !== null) {
     const {
       expandedWorkGroupIds: previousGroups,
       pendingApprovalRequestIds: previousApprovals,
+      childApprovalThreadIds: previousChildApprovals,
       ...previousInput
     } = state.input;
     const {
       expandedWorkGroupIds: nextGroups,
       pendingApprovalRequestIds: nextApprovals,
+      childApprovalThreadIds: nextChildApprovals,
       ...nextInput
     } = input;
     if (
       shallow(previousGroups, nextGroups) &&
       shallow(previousApprovals, nextApprovals) &&
+      shallow(previousChildApprovals, nextChildApprovals) &&
       shallow(previousInput, nextInput)
     ) {
       return state.stable.result;
@@ -104,7 +114,7 @@ export function useStableRows(
   // Labs fold off: the running turn streams in place and wake-ups keep their rows, like main.
   if (!input.turnWorkFold) {
     const stable = computeStableMessagesTimelineRows(rows, previous);
-    setState({ identity, source: rows, input, stable });
+    setState({ identity, source: rows, input, stable, holdAnswers: false });
     return stable.result;
   }
   const windowed = input.windowlessCitation
@@ -119,9 +129,18 @@ export function useStableRows(
     )
       ? rows
       : windowed;
-  const groupedRows = applyBackgroundActivityGroups(visibleRows, input, previous.result);
+  // Read when the timeline changes, so returning to the end does not pull an answer from view.
+  const holdAnswers =
+    state.identity === identity && state.input?.timelineEntries === input.timelineEntries
+      ? state.holdAnswers
+      : !input.following;
+  const groupedRows = applyBackgroundActivityGroups(
+    visibleRows,
+    { ...input, holdAnswers },
+    previous.result,
+  );
   const stable = computeStableMessagesTimelineRows(groupedRows, previous);
-  setState({ identity, source: rows, input, stable });
+  setState({ identity, source: rows, input, stable, holdAnswers });
   return stable.result;
 }
 
@@ -129,6 +148,7 @@ type StableTimelineRowsInput = Parameters<typeof applyBackgroundActivityGroups>[
   readonly pendingApprovalRequestIds: NonNullable<
     MessagesTimelineRowsInput["pendingApprovalRequestIds"]
   >;
+  readonly childApprovalThreadIds: NonNullable<MessagesTimelineRowsInput["childApprovalThreadIds"]>;
   readonly isWorking: boolean;
   readonly runlessWorkActive: boolean;
   readonly toolCallVisibility: Exclude<MessagesTimelineRowsInput["toolCallVisibility"], undefined>;
@@ -137,6 +157,7 @@ type StableTimelineRowsInput = Parameters<typeof applyBackgroundActivityGroups>[
   readonly windowlessCitation: boolean;
   readonly activeFindEntryId: string | null;
   readonly turnWorkFold: boolean;
+  readonly following: boolean;
 };
 
 export function useTimelineSlashCommandCatalog(

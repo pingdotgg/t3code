@@ -1,5 +1,6 @@
 import type { VoiceInputState } from "@t3tools/client-runtime/voice-input";
 import { useNavigate } from "@tanstack/react-router";
+import { speechModelDownloadPercent } from "@t3tools/shared/speech";
 import { msg, useGT, useMessages } from "gt-react";
 import { CircleAlertIcon, MicIcon } from "lucide-react";
 import { useEffect, useRef, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
@@ -9,13 +10,14 @@ import {
   COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME,
   COMPOSER_PILL_SLOT_BUTTON_UNAVAILABLE_CLASS_NAME,
 } from "./ComposerPrimaryActions";
+import { contextMenuSourceOf } from "~/contextMenuSource";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
 import { cn } from "~/lib/utils";
 import { Button } from "../ui/button";
 import { Spinner } from "../ui/spinner";
-import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 type DownloadProgress = { downloaded: number; total: number } | null;
 
@@ -36,16 +38,19 @@ export function resolveSpeechPresentation(
       return {
         status: progress
           ? resolve(
-              msg("Downloading model {percent}%", {
-                percent: Math.round((progress.downloaded / Math.max(1, progress.total)) * 100),
-              }),
+              msg`Downloading model ${{
+                percent: speechModelDownloadPercent(
+                  progress.downloaded,
+                  Math.max(1, progress.total),
+                ),
+              }}%`,
             )
           : resolve(msg("Starting…")),
         active: true,
       };
     case "recording":
       return {
-        status: resolve(msg("Recording", { $context: "voice input status" })),
+        status: resolve(msg({ context: "voice input status" })`Recording`),
         active: true,
       };
     case "transcribing":
@@ -139,25 +144,25 @@ export function ComposerSpeechButton(props: {
   const isBusy = phase === "preparing" || phase === "transcribing";
   const isActive = phase !== "idle" && !isError;
   const openSettings = isError && state.errorAction === "settings";
-  const errorMessage = state.error ?? gt("Voice input failed");
+  const errorMessage = state.error ?? gt`Voice input failed`;
 
   const label = isRecording
-    ? gt("Finish voice input")
+    ? gt`Finish voice input`
     : phase === "preparing"
-      ? gt("Preparing voice input")
+      ? gt`Preparing voice input`
       : phase === "transcribing"
-        ? gt("Transcribing")
+        ? gt`Transcribing`
         : phase === "post-processing"
-          ? gt("Skip post-processing")
+          ? gt`Skip post-processing`
           : openSettings
-            ? gt("Open voice settings")
+            ? gt`Open voice settings`
             : isError
               ? state.errorCode === "transcription-failed"
-                ? gt("Retry transcription")
-                : gt("Record again")
-              : gt("Start voice input");
+                ? gt`Retry transcription`
+                : gt`Record again`
+              : gt`Start voice input`;
   const showsShortcut = (phase === "idle" || isRecording) && !unavailable;
-  const cancelLabel = isError ? gt("Dismiss voice input error") : gt("Cancel voice input");
+  const cancelLabel = isError ? gt`Dismiss voice input error` : gt`Cancel voice input`;
 
   const glyph = isRecording ? (
     <ComposerSpeechBars level={dictation.level} inPill={inPill} />
@@ -195,10 +200,11 @@ export function ComposerSpeechButton(props: {
     if (!api) return;
     const clicked = await api.contextMenu.show(
       [
-        ...(isRecording ? ([{ id: "finish", label: gt("Finish voice input") }] as const) : []),
+        ...(isRecording ? ([{ id: "finish", label: gt`Finish voice input` }] as const) : []),
         { id: "cancel", label: cancelLabel },
       ] as const,
       { x: event.clientX, y: event.clientY },
+      contextMenuSourceOf(event),
     );
     if (clicked === "finish") dictation.onStop();
     else if (clicked === "cancel") dictation.onCancel();
@@ -214,61 +220,59 @@ export function ComposerSpeechButton(props: {
 
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            inPill ? (
-              <button
-                type="button"
-                {...accessibilityProps}
-                aria-pressed={isActive}
-                data-voice-phase={phase}
-                disabled={disabled}
-                onPointerDown={keepFocus}
-                onClick={onClick}
-                onContextMenu={(event) => void onContextMenu(event)}
-                onKeyDown={onKeyDown}
-                className={
-                  unavailable
-                    ? COMPOSER_PILL_SLOT_BUTTON_UNAVAILABLE_CLASS_NAME
-                    : isActive
-                      ? COMPOSER_PILL_SLOT_BUTTON_ACTIVE_CLASS_NAME
-                      : COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME
-                }
-              />
-            ) : (
-              <Button
-                type="button"
-                size={props.size === "compact" ? "icon-xs" : "icon-sm"}
-                variant={isActive ? "secondary" : "ghost"}
-                {...accessibilityProps}
-                aria-pressed={isActive}
-                data-voice-phase={phase}
-                disabled={disabled}
-                onPointerDown={keepFocus}
-                onClick={onClick}
-                onContextMenu={(event) => void onContextMenu(event)}
-                onKeyDown={onKeyDown}
-                className="shrink-0"
-              />
-            )
-          }
-        >
-          {glyph}
-        </TooltipTrigger>
-        <TooltipPopup side="top">
-          {isError ? <div>{errorMessage}</div> : null}
-          <div>
-            {unavailable ?? label}
-            {showsShortcut && props.shortcutLabel ? ` (${props.shortcutLabel})` : ""}
-          </div>
-          {phase !== "idle" ? (
+      <SharedTooltipTrigger
+        render={
+          inPill ? (
+            <button
+              type="button"
+              {...accessibilityProps}
+              aria-pressed={isActive}
+              data-voice-phase={phase}
+              disabled={disabled}
+              onPointerDown={keepFocus}
+              onClick={onClick}
+              onContextMenu={(event) => void onContextMenu(event)}
+              onKeyDown={onKeyDown}
+              className={
+                unavailable
+                  ? COMPOSER_PILL_SLOT_BUTTON_UNAVAILABLE_CLASS_NAME
+                  : isActive
+                    ? COMPOSER_PILL_SLOT_BUTTON_ACTIVE_CLASS_NAME
+                    : COMPOSER_PILL_SLOT_BUTTON_CLASS_NAME
+              }
+            />
+          ) : (
+            <Button
+              type="button"
+              size={props.size === "compact" ? "icon-xs" : "icon-sm"}
+              variant={isActive ? "secondary" : "ghost"}
+              {...accessibilityProps}
+              aria-pressed={isActive}
+              data-voice-phase={phase}
+              disabled={disabled}
+              onPointerDown={keepFocus}
+              onClick={onClick}
+              onContextMenu={(event) => void onContextMenu(event)}
+              onKeyDown={onKeyDown}
+              className="shrink-0"
+            />
+          )
+        }
+        label={
+          <>
+            {isError ? <div>{errorMessage}</div> : null}
             <div>
-              {isError ? gt("Dismiss ({shortcut})", { shortcut: "Esc" }) : `${cancelLabel} (Esc)`}
+              {unavailable ?? label}
+              {showsShortcut && props.shortcutLabel ? ` (${props.shortcutLabel})` : ""}
             </div>
-          ) : null}
-        </TooltipPopup>
-      </Tooltip>
+            {phase !== "idle" ? (
+              <div>{isError ? gt`Dismiss (${{ shortcut: "Esc" }})` : `${cancelLabel} (Esc)`}</div>
+            ) : null}
+          </>
+        }
+      >
+        {glyph}
+      </SharedTooltipTrigger>
       {/* The button's name says what a click does; this says what is happening. */}
       <span role="status" className="sr-only">
         {isError
