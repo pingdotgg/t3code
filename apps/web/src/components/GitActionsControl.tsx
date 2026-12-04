@@ -1036,8 +1036,8 @@ function PushRemoteDialog({
         </DialogHeader>
         <DialogPanel>
           <Select value={remoteName} onValueChange={setRemoteName}>
-            <SelectTrigger aria-label={gt("Remote")}>
-              <SelectValue placeholder={gt("Choose a remote")} />
+            <SelectTrigger aria-label={gt`Remote`}>
+              <SelectValue placeholder={gt`Choose a remote`} />
             </SelectTrigger>
             <SelectPopup>
               {choices?.map((choice) => (
