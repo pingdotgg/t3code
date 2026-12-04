@@ -23,6 +23,7 @@ import {
   antigravitySessionMeta,
   antigravitySessionMode,
   buildAntigravityPrompt,
+  isAntigravityEmptyModelCatalogError,
   waitForAntigravityProfileMcpServers,
 } from "./AntigravityAcpSupport.ts";
 
@@ -278,6 +279,7 @@ describe("applyAntigravityAcpModelSelection", () => {
           code: -32602,
           errorMessage: expect.stringContaining(`'${model}' is unavailable`),
         });
+        expect(isAntigravityEmptyModelCatalogError(error)).toBe(false);
         expect(selections).toEqual([]);
       }),
   );
@@ -323,6 +325,32 @@ describe("applyAntigravityAcpModelSelection", () => {
       expect(model).toBe("gemini-3.8-flash");
       expect(selections).toEqual(["model=gemini-3.8-flash-low (unlisted)"]);
     }),
+  );
+
+  it.effect.each([
+    { name: "missing model option", configOptions: [] },
+    {
+      name: "empty model options list",
+      configOptions: [{ ...modelConfig, currentValue: "", options: [] }],
+    },
+  ])(
+    "fails with an internal error instead of invalidParams when the runtime has $name",
+    ({ configOptions }) =>
+      Effect.gen(function* () {
+        const { runtime, selections } = makeModelRuntime(configOptions);
+        const error = yield* applyAntigravityAcpModelSelection({
+          runtime,
+          model: "gemini-saved",
+          mapError: (cause) => cause,
+        }).pipe(Effect.flip);
+
+        expect(error).toMatchObject({
+          _tag: "AcpRequestError",
+          code: -32603,
+        });
+        expect(isAntigravityEmptyModelCatalogError(error)).toBe(true);
+        expect(selections).toEqual([]);
+      }),
   );
 });
 

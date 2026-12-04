@@ -5537,3 +5537,357 @@ describe("AntigravityAdapterV2 failed edits", () => {
     }).pipe(Effect.provide(layerSession)),
   );
 });
+
+describe("AntigravityAdapterV2 empty model catalog recovery", () => {
+  // regression: #48385 an offline-booted Antigravity worker returns empty model configOptions;
+  // retrying after reconnect must restart that worker instead of failing locally forever.
+  it.live("restarts an offline-booted worker with empty model configOptions on the next turn", () =>
+    Effect.gen(function* () {
+      const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const path = yield* Path.Path;
+      const crypto = yield* SecureRandom.SecureRandom;
+      const mockAgentPath = yield* path.fromFileUrl(
+        new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+      );
+      const instanceId = ProviderInstanceId.make("antigravity-empty-catalog-recovery");
+      const threadId = ThreadId.make("thread-antigravity-empty-catalog");
+      const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: process.cwd(),
+      });
+      const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+      let spawns = 0;
+      let firstTermination: AntigravityAdapterV2RuntimeInput["onTermination"];
+      const adapter = yield* makeAntigravityAdapterV2({
+        instanceId,
+        selfInvocation: yield* resolveSelfInvocation(),
+        makeRuntime: (input) => {
+          spawns += 1;
+          const generation = spawns;
+          if (generation === 1) firstTermination = input.onTermination;
+          return makeAntigravityAcpRuntime({
+            ...input,
+            childProcessSpawner,
+            spawn: {
+              command: process.execPath,
+              args: [mockAgentPath],
+              cwd: input.cwd,
+              env: { T3_ACP_ANTIGRAVITY: "1" },
+            },
+          }).pipe(
+            Effect.provideService(SecureRandom.SecureRandom, crypto),
+            Effect.map((runtime) =>
+              generation !== 2
+                ? runtime
+                : {
+                    ...runtime,
+                    getConfigOptions: Effect.succeed([]),
+                    loadSession: (sessionId, options) =>
+                      runtime.loadSession(sessionId, options).pipe(
+                        Effect.map((loaded) => ({
+                          ...loaded,
+                          sessionSetupResult: {
+                            ...loaded.sessionSetupResult,
+                            configOptions: [],
+                          },
+                        })),
+                      ),
+                    resumeSession: (sessionId, options) =>
+                      runtime.resumeSession(sessionId, options).pipe(
+                        Effect.map((resumed) => ({
+                          ...resumed,
+                          sessionSetupResult: {
+                            ...resumed.sessionSetupResult,
+                            configOptions: [],
+                          },
+                        })),
+                      ),
+                  },
+            ),
+          );
+        },
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+      });
+      const session = yield* adapter.openSession({
+        threadId,
+        providerSessionId: ProviderSessionId.make("provider-session-antigravity-empty-catalog"),
+        modelSelection,
+        runtimePolicy,
+      });
+      const providerThread = yield* session.ensureThread({
+        threadId,
+        modelSelection,
+        runtimePolicy,
+      });
+      assert.equal(spawns, 1);
+
+      // Simulate the first online worker exiting when network drops.
+      yield* firstTermination!(
+        new EffectAcpErrors.AcpTransportError({ detail: "offline", cause: "offline" }),
+      );
+
+      // Turn 1 spawns replacement generation 2 while offline (empty model catalog).
+      const offlineError = yield* session
+        .startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            modelSelection,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "Retry while offline",
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(spawns, 2);
+      assert.instanceOf(offlineError, ProviderAdapter.ProviderAdapterTurnStartError);
+      const startError = offlineError as ProviderAdapter.ProviderAdapterTurnStartError;
+      assert.notEqual(startError.refusedBeforePrompt, true);
+      assert.equal((startError.cause as { _tag?: string })._tag, "AcpRequestError");
+      assert.equal((startError.cause as { code?: number }).code, -32603);
+
+      // Turn 2 retries after connectivity returns: must spawn generation 3 and succeed.
+      const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+      yield* session.events.pipe(
+        Stream.runForEach((event) => Queue.offer(events, event)),
+        Effect.forkScoped,
+      );
+      yield* session.startTurn(
+        makeTurnInput({
+          threadId,
+          providerThread,
+          instanceId,
+          modelSelection,
+          runtimePolicy,
+          now: yield* DateTime.now,
+          ordinal: 2,
+          messageText: "Retry after reconnect",
+        }),
+      );
+      assert.equal(spawns, 3);
+      let terminal:
+        | Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "turn.terminal" }>
+        | undefined;
+      while (terminal === undefined) {
+        const event = yield* Queue.take(events);
+        if (event.type === "turn.terminal") terminal = event;
+      }
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.live(
+    "restarts an offline-booted worker after resumeThread fails on empty model configOptions",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const instanceId = ProviderInstanceId.make("antigravity-empty-catalog-resume");
+        const threadId = ThreadId.make("thread-antigravity-empty-catalog-resume");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "gemini-test-low" } as const;
+        let spawns = 0;
+        let firstTermination: AntigravityAdapterV2RuntimeInput["onTermination"];
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) => {
+            spawns += 1;
+            const generation = spawns;
+            if (generation === 1) firstTermination = input.onTermination;
+            return makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, crypto),
+              Effect.map((runtime) =>
+                generation !== 2
+                  ? runtime
+                  : {
+                      ...runtime,
+                      getConfigOptions: Effect.succeed([]),
+                      loadSession: (sessionId, options) =>
+                        runtime.loadSession(sessionId, options).pipe(
+                          Effect.map((loaded) => ({
+                            ...loaded,
+                            sessionSetupResult: {
+                              ...loaded.sessionSetupResult,
+                              configOptions: [],
+                            },
+                          })),
+                        ),
+                      resumeSession: (sessionId, options) =>
+                        runtime.resumeSession(sessionId, options).pipe(
+                          Effect.map((resumed) => ({
+                            ...resumed,
+                            sessionSetupResult: {
+                              ...resumed.sessionSetupResult,
+                              configOptions: [],
+                            },
+                          })),
+                        ),
+                    },
+              ),
+            );
+          },
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-empty-resume"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(spawns, 1);
+
+        yield* firstTermination!(
+          new EffectAcpErrors.AcpTransportError({ detail: "offline", cause: "offline" }),
+        );
+
+        const resumeError = yield* session
+          .resumeThread({
+            providerThread,
+            modelSelection,
+            runtimePolicy,
+          })
+          .pipe(Effect.flip);
+        assert.equal(spawns, 2);
+        assert.instanceOf(resumeError, ProviderAdapter.ProviderAdapterResumeThreadError);
+        assert.equal((resumeError.cause as { _tag?: string })._tag, "AcpRequestError");
+        assert.equal((resumeError.cause as { code?: number }).code, -32603);
+
+        const resumed = yield* session.resumeThread({
+          providerThread,
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.equal(spawns, 3);
+        assert.equal(resumed.status, "idle");
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.live(
+    "keeps the worker alive when a populated catalog rejects an unavailable explicit model",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const path = yield* Path.Path;
+        const crypto = yield* SecureRandom.SecureRandom;
+        const mockAgentPath = yield* path.fromFileUrl(
+          new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+        );
+        const instanceId = ProviderInstanceId.make("antigravity-populated-catalog-refusal");
+        const threadId = ThreadId.make("thread-antigravity-populated-catalog");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const validSelection = { instanceId, model: "gemini-test-low" } as const;
+        const invalidSelection = { instanceId, model: "gemini-removed" } as const;
+        let spawns = 0;
+        const adapter = yield* makeAntigravityAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          makeRuntime: (input) => {
+            spawns += 1;
+            return makeAntigravityAcpRuntime({
+              ...input,
+              childProcessSpawner,
+              spawn: {
+                command: process.execPath,
+                args: [mockAgentPath],
+                cwd: input.cwd,
+                env: { T3_ACP_ANTIGRAVITY: "1" },
+              },
+            }).pipe(Effect.provideService(SecureRandom.SecureRandom, crypto));
+          },
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+        });
+        const session = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-antigravity-populated"),
+          modelSelection: validSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* session.ensureThread({
+          threadId,
+          modelSelection: validSelection,
+          runtimePolicy,
+        });
+        assert.equal(spawns, 1);
+
+        const refused = yield* session
+          .startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              modelSelection: invalidSelection,
+              runtimePolicy,
+              now: yield* DateTime.now,
+              ordinal: 1,
+              messageText: "Try an unavailable model",
+            }),
+          )
+          .pipe(Effect.flip);
+        assert.instanceOf(refused, ProviderAdapter.ProviderAdapterTurnStartError);
+        const startError = refused as ProviderAdapter.ProviderAdapterTurnStartError;
+        assert.isTrue(startError.refusedBeforePrompt);
+        assert.equal((startError.cause as { _tag?: string })._tag, "AcpModelSelectionError");
+        assert.equal(spawns, 1);
+
+        const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+        yield* session.events.pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        yield* session.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            modelSelection: validSelection,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 2,
+            messageText: "Back to an available model",
+          }),
+        );
+        assert.equal(spawns, 1);
+        let terminal:
+          | Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "turn.terminal" }>
+          | undefined;
+        while (terminal === undefined) {
+          const event = yield* Queue.take(events);
+          if (event.type === "turn.terminal") terminal = event;
+        }
+        assert.equal(terminal.status, "completed");
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
