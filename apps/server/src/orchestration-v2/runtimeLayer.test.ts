@@ -7535,7 +7535,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
   );
 
   it.effect.each([true, false])(
-    "reads activity on every sweep while the fingerprint lacks remark state (complete: %s)",
+    "rereads activity and thread tails on every sweep while the fingerprint lacks remark state (complete: %s)",
     (complete) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -7572,7 +7572,18 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
           link: { url: "https://github.com/pingdotgg/t3code/pull/94", source: "agent" },
         });
 
+        const visible: PullRequestComment = {
+          id: "partial-visible",
+          kind: "review-comment",
+          author: { login: "reviewer", name: null, avatarUrl: null },
+          body: "First remark.",
+          createdAt: "1900-01-01T00:00:00.000Z",
+          url: null,
+          path: "src/index.ts",
+          reviewState: null,
+        };
         let activityReads = 0;
+        let tailReads = 0;
         const host = Layer.mergeAll(
           NodeServices.layer,
           NodeCrypto.layer,
@@ -7600,8 +7611,29 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
                   comments: [],
                   commentCount: 0,
                   commentsTruncated: false,
-                  reviewThreads: [],
+                  // Count and visible comments stay put, so only dropping the cache refetches the tail.
+                  reviewThreads: [
+                    {
+                      id: "partial-thread",
+                      path: "src/index.ts",
+                      line: 1,
+                      side: "right",
+                      isResolved: false,
+                      isOutdated: false,
+                      comments: [visible],
+                      commentCount: 2,
+                      nextCommentsCursor: "after-1",
+                    },
+                  ],
                   commits: [],
+                };
+              }),
+            threadComments: (input) =>
+              Effect.sync(() => {
+                if (input.number === 94) tailReads++;
+                return {
+                  comments: [{ ...visible, id: "partial-tail", body: `Edit ${tailReads}.` }],
+                  nextCursor: null,
                 };
               }),
           }),
@@ -7612,9 +7644,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive lifecycle", (it) => {
 
         yield* sweep;
         const afterFirst = activityReads;
+        const tailsAfterFirst = tailReads;
         yield* sweep;
         yield* sweep;
         assert.equal(activityReads, complete ? afterFirst : afterFirst + 2);
+        assert.equal(tailReads, complete ? tailsAfterFirst : tailsAfterFirst + 2);
 
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
