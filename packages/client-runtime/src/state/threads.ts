@@ -57,12 +57,13 @@ import {
   applyHistoryPageMeta,
   applyHistoryRangeMeta,
   clearActiveHistoryLoading,
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
   holdsHistoryCursor,
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
+  nextEarlierHistoryContinuationBudget,
   oldestHistorySeam,
-  shouldContinueLoadingEarlierHistory,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import * as ThreadSnapshotLoader from "./threadSnapshotHttp.ts";
@@ -861,6 +862,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const runLoad = Effect.gen(function* () {
       const held: Array<OrchestrationV2ThreadHistoryPage> = [];
       let fetchCursor = requestCursor;
+      let continuationBudget = EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET;
       while (true) {
         const preparedOption = yield* SubscriptionRef.get(supervisor.prepared);
         if (Option.isNone(preparedOption) || Option.isNone(httpClient))
@@ -885,14 +887,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             (row) =>
               row.item.type !== "run_interrupt_request" && row.item.ordinal <= gap.afterOrdinal,
           );
+        const nextBudget =
+          workAnchorId !== undefined || jumping || closesGap
+            ? null
+            : nextEarlierHistoryContinuationBudget(page, continuationBudget);
         const keepPaging =
           workAnchorId !== undefined
             ? page.nextCursor !== null
             : page.detached !== true &&
               page.hasMoreHistory &&
-              (jumping
-                ? !page.items.some(({ item }) => reachesTarget(item))
-                : !closesGap && shouldContinueLoadingEarlierHistory(page));
+              (jumping ? !page.items.some(({ item }) => reachesTarget(item)) : nextBudget !== null);
         if (keepPaging && (page.nextCursor === null || page.nextCursor === fetchCursor))
           return yield* failLoad(
             workAnchorId === undefined
@@ -965,6 +969,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (result._tag !== "loaded") return result;
         yield* applyLock.withPermits(1)(remember);
         if (!keepPaging || page.nextCursor === null) return { _tag: "loaded" } as const;
+        if (nextBudget !== null) continuationBudget = nextBudget;
         requestCursor = fetchCursor = page.nextCursor;
       }
     });

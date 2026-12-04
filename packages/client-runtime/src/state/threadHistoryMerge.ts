@@ -409,21 +409,51 @@ function startsTurn(item: OrchestrationV2TurnItem): boolean {
   );
 }
 
+/** Per-click bounds on automatic "Load earlier" continuation to protect memory and host load. */
+export const MAX_AUTO_CONTINUE_HISTORY_PAGES = 16;
+export const MAX_AUTO_CONTINUE_HISTORY_ITEMS = 4_000;
+export const MAX_AUTO_CONTINUE_HISTORY_BYTES = 8 * 1_048_576;
+
+export interface EarlierHistoryContinuationBudget {
+  readonly pages: number;
+  readonly items: number;
+  readonly bytes: number;
+}
+
+export const EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET: EarlierHistoryContinuationBudget = {
+  pages: 0,
+  items: 0,
+  bytes: 0,
+};
+
 /**
- * Whether "Load earlier" should fetch another page to reach the preceding user message
- * (or, when none exists earlier, an agent turn or notification boundary).
+ * Advances the per-click continuation budget with `page` and returns the next budget when
+ * "Load earlier" should fetch another page to reach the preceding user message (or, when none
+ * exists earlier, an agent turn or notification boundary), or `null` when it should stop.
  */
-export function shouldContinueLoadingEarlierHistory(
+export function nextEarlierHistoryContinuationBudget(
   page: Pick<
     OrchestrationV2ThreadHistoryPage,
     "items" | "hasMoreHistory" | "detached" | "hasEarlierUserMessage"
   >,
-): boolean {
+  budget: EarlierHistoryContinuationBudget,
+): EarlierHistoryContinuationBudget | null {
   if (page.detached === true || !page.hasMoreHistory) {
-    return false;
+    return null;
   }
-  if (page.hasEarlierUserMessage === true) {
-    return true;
+  const wantsMore =
+    page.hasEarlierUserMessage === true || !page.items.some(({ item }) => startsTurn(item));
+  if (!wantsMore) {
+    return null;
   }
-  return !page.items.some(({ item }) => startsTurn(item));
+  const pages = budget.pages + 1;
+  const items = budget.items + page.items.length;
+  if (pages >= MAX_AUTO_CONTINUE_HISTORY_PAGES || items >= MAX_AUTO_CONTINUE_HISTORY_ITEMS) {
+    return null;
+  }
+  const bytes = budget.bytes + JSON.stringify(page.items).length;
+  if (bytes >= MAX_AUTO_CONTINUE_HISTORY_BYTES) {
+    return null;
+  }
+  return { pages, items, bytes };
 }

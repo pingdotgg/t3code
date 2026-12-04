@@ -17,6 +17,7 @@ import {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";
+import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "@t3tools/client-runtime/state/thread-history-merge";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -687,5 +688,82 @@ describe("GuestPage", () => {
     await userEvent.click(loadButton);
     await expect.element(screen.getByText("Recovered earlier prompt")).toBeInTheDocument();
     expect(requests).toBe(2);
+  });
+
+  it("caps guest loadEarlier auto-continuation per click and resumes on the next click", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const totalPages = MAX_AUTO_CONTINUE_HISTORY_PAGES + 2;
+    const prompt: OrchestrationV2TurnItem = {
+      ...itemBase("prompt-0", 0),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("prompt-0"),
+      inputIntent: "turn_start",
+      text: "Deep earlier prompt",
+      attachments: [],
+    };
+    const row = (item: OrchestrationV2TurnItem) => ({
+      position: 0,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    });
+    const cursors: string[] = [];
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
+        const cursor = new URL(url, window.location.origin).searchParams.get("cursor")!;
+        cursors.push(cursor);
+        const step = Number(cursor.replace("cursor-", ""));
+        const page: OrchestrationV2ThreadHistoryPage =
+          step === 1
+            ? {
+                snapshotSequence: 1,
+                items: [row(prompt)],
+                nextCursor: null,
+                hasMoreHistory: false,
+              }
+            : {
+                snapshotSequence: 1,
+                items: [row(reply(`step-${step}`, step, `Step ${step}`))],
+                nextCursor: `cursor-${step - 1}`,
+                hasMoreHistory: true,
+                hasEarlierUserMessage: true,
+              };
+        return new Response(encodeHistoryPage(page), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(null, { status: 204 });
+    });
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(
+        fakeEventSource(
+          opening(
+            [run("run-1", 1, "completed")],
+            [reply("tail", totalPages + 1, "Latest reply")],
+            `cursor-${totalPages}`,
+          ),
+        ) as never,
+      );
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("Latest reply")).toBeInTheDocument();
+
+    const expectedFirst = Array.from(
+      { length: MAX_AUTO_CONTINUE_HISTORY_PAGES },
+      (_, index) => `cursor-${totalPages - index}`,
+    );
+    const loadButton = screen.getByRole("button", { name: "Load earlier turns" });
+    await userEvent.click(loadButton);
+    await vi.waitFor(() => expect(cursors).toEqual(expectedFirst));
+    await expect.element(loadButton).toBeEnabled();
+
+    await userEvent.click(loadButton);
+    await expect.element(screen.getByText("Deep earlier prompt")).toBeInTheDocument();
+    expect(cursors).toEqual([...expectedFirst, "cursor-2", "cursor-1"]);
   });
 });

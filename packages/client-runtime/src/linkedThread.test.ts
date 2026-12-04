@@ -25,6 +25,7 @@ import {
   type LinkedThreadView,
 } from "./linkedThread.ts";
 import { v2MessageRow, v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
+import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./state/threadHistoryMerge.ts";
 
 const snapshot = (
   snapshotSequence: number,
@@ -317,6 +318,68 @@ it.effect(
       ]);
       expect(settled.thread.historyCursor).toBe("cursor-0");
     }).pipe(Effect.scoped),
+);
+
+it.effect("caps linked loadEarlier auto-continuation per click and resumes on the next click", () =>
+  Effect.gen(function* () {
+    const totalPages = MAX_AUTO_CONTINUE_HISTORY_PAGES + 2;
+    const prompt = v2MessageRow("Prompt", 1);
+    const asked: string[] = [];
+    const views = yield* Queue.unbounded<LinkedThreadView>();
+    yield* followLinkedThread({
+      items: Stream.make(snapshot(1, `cursor-${totalPages}`)).pipe(Stream.concat(Stream.never)),
+      historyPage: (cursor) =>
+        Effect.sync((): OrchestrationV2ThreadHistoryPage => {
+          asked.push(cursor);
+          const step = Number(cursor.replace("cursor-", ""));
+          if (step === 1) {
+            return {
+              snapshotSequence: 1,
+              items: [prompt],
+              nextCursor: null,
+              hasMoreHistory: false,
+            };
+          }
+          return {
+            snapshotSequence: 1,
+            items: [v2MessageRow(`Step-${step}`, step)],
+            nextCursor: `cursor-${step - 1}`,
+            hasMoreHistory: true,
+            hasEarlierUserMessage: true,
+          };
+        }),
+    }).pipe(
+      Stream.runForEach((view) => Queue.offer(views, view)),
+      Effect.forkScoped,
+    );
+
+    const shown = yield* Queue.take(views);
+    shown.loadEarlier();
+    let afterFirst = yield* Queue.take(views);
+    while (afterFirst.history.loading || asked.length < MAX_AUTO_CONTINUE_HISTORY_PAGES) {
+      afterFirst = yield* Queue.take(views);
+    }
+    const expectedFirst = Array.from(
+      { length: MAX_AUTO_CONTINUE_HISTORY_PAGES },
+      (_, index) => `cursor-${totalPages - index}`,
+    );
+    expect(asked).toEqual(expectedFirst);
+    expect(afterFirst.history).toEqual({ loading: false, failed: false });
+    expect(afterFirst.thread.historyCursor).toBe("cursor-2");
+
+    afterFirst.loadEarlier();
+    let afterSecond = yield* Queue.take(views);
+    while (afterSecond.history.loading || asked.length < totalPages) {
+      afterSecond = yield* Queue.take(views);
+    }
+    expect(asked).toEqual([...expectedFirst, "cursor-2", "cursor-1"]);
+    expect(afterSecond.thread.historyCursor).toBeNull();
+    expect(
+      afterSecond.thread.projection?.visibleTurnItems.some(
+        (row) => row.sourceItemId === prompt.sourceItemId,
+      ),
+    ).toBe(true);
+  }).pipe(Effect.scoped),
 );
 
 describe("connectLinkedEnvironment", () => {

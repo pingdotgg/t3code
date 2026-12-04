@@ -18,7 +18,11 @@ import {
   deriveRunlessWorkStartedAt,
   deriveThreadStructureRuntime,
 } from "./state/threadExecution.ts";
-import { shouldContinueLoadingEarlierHistory } from "./state/threadHistoryMerge.ts";
+import {
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+  nextEarlierHistoryContinuationBudget,
+  type EarlierHistoryContinuationBudget,
+} from "./state/threadHistoryMerge.ts";
 import {
   applyThreadHistoryPage,
   applyThreadStreamItem,
@@ -229,6 +233,7 @@ interface LinkedHistoryRequest {
   readonly window: LinkedHistoryWindow;
   readonly cursor: string;
   readonly kind: "earlier" | "restore";
+  readonly budget: EarlierHistoryContinuationBudget;
 }
 
 function includesHistoryAnchor(rows: ReadonlyArray<HistoryAnchor>, anchor: HistoryAnchor): boolean {
@@ -293,9 +298,10 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
         window: LinkedHistoryWindow,
         cursor: string,
         kind: LinkedHistoryRequest["kind"],
+        budget: EarlierHistoryContinuationBudget = EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
       ) => {
         requested = true;
-        Queue.offerUnsafe(requests, { window, cursor, kind });
+        Queue.offerUnsafe(requests, { window, cursor, kind, budget });
       };
       let view: LinkedThreadView = {
         thread: initialThreadStreamState,
@@ -443,10 +449,15 @@ export const followLinkedThread = <E, R, E2, R2>(source: {
           } else if (
             update.request.kind === "earlier" &&
             nextCursor !== null &&
-            nextCursor !== cursor &&
-            shouldContinueLoadingEarlierHistory(page.success)
+            nextCursor !== cursor
           ) {
-            requestPage(window, nextCursor, "earlier");
+            const nextBudget = nextEarlierHistoryContinuationBudget(
+              page.success,
+              update.request.budget,
+            );
+            if (nextBudget !== null) {
+              requestPage(window, nextCursor, "earlier", nextBudget);
+            }
           }
           return Result.succeed(
             show({

@@ -9,11 +9,15 @@ import * as DateTime from "effect/DateTime";
 import { v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import {
   applyHistoryRangeMeta,
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
   EMPTY_THREAD_HISTORY_META,
   historyGapSeamsByRow,
+  MAX_AUTO_CONTINUE_HISTORY_BYTES,
+  MAX_AUTO_CONTINUE_HISTORY_ITEMS,
+  MAX_AUTO_CONTINUE_HISTORY_PAGES,
   mergeOlderHistoryIntoProjection,
   mergeOlderSubagentsIntoProjection,
-  shouldContinueLoadingEarlierHistory,
+  nextEarlierHistoryContinuationBudget,
   type ThreadHistoryMeta,
 } from "./threadHistoryMerge.ts";
 import { applyOrchestrationV2ProjectionEvent } from "./orchestrationV2Projection.ts";
@@ -799,7 +803,7 @@ describe("threadHistoryMerge", () => {
     expect(hidden?.visibleTurnItems.map((entry) => String(entry.sourceItemId))).toEqual(["item-5"]);
   });
 
-  it("keeps paging across notifications and agent turns when hasEarlierUserMessage is set", () => {
+  it("keeps paging across notifications and agent turns when hasEarlierUserMessage is set, within per-click bounds", () => {
     const notification = {
       ...row(1),
       item: {
@@ -810,33 +814,107 @@ describe("threadHistoryMerge", () => {
         summary: "Checks finished",
       },
     };
-    expect(
-      shouldContinueLoadingEarlierHistory({
+    const next = nextEarlierHistoryContinuationBudget(
+      {
         items: [notification],
         hasMoreHistory: true,
         hasEarlierUserMessage: true,
-      }),
-    ).toBe(true);
+      },
+      EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+    );
+    expect(next).toEqual({
+      pages: 1,
+      items: 1,
+      bytes: JSON.stringify([notification]).length,
+    });
     expect(
-      shouldContinueLoadingEarlierHistory({
-        items: [notification],
-        hasMoreHistory: true,
-      }),
-    ).toBe(false);
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: MAX_AUTO_CONTINUE_HISTORY_PAGES - 2, items: 1, bytes: 1 },
+      ),
+    ).not.toBeNull();
     expect(
-      shouldContinueLoadingEarlierHistory({
-        items: [row(1)],
-        hasMoreHistory: true,
-        detached: true,
-        hasEarlierUserMessage: true,
-      }),
-    ).toBe(false);
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: MAX_AUTO_CONTINUE_HISTORY_PAGES - 1, items: 1, bytes: 1 },
+      ),
+    ).toBeNull();
     expect(
-      shouldContinueLoadingEarlierHistory({
-        items: [row(1)],
-        hasMoreHistory: false,
-        hasEarlierUserMessage: true,
-      }),
-    ).toBe(false);
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: 1, items: MAX_AUTO_CONTINUE_HISTORY_ITEMS - 2, bytes: 1 },
+      ),
+    ).not.toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: 1, items: MAX_AUTO_CONTINUE_HISTORY_ITEMS - 1, bytes: 1 },
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+          hasEarlierUserMessage: true,
+        },
+        { pages: 1, items: 1, bytes: MAX_AUTO_CONTINUE_HISTORY_BYTES - 1 },
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [notification],
+          hasMoreHistory: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [row(1)],
+          hasMoreHistory: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).not.toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [row(1)],
+          hasMoreHistory: true,
+          detached: true,
+          hasEarlierUserMessage: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
+    expect(
+      nextEarlierHistoryContinuationBudget(
+        {
+          items: [row(1)],
+          hasMoreHistory: false,
+          hasEarlierUserMessage: true,
+        },
+        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+      ),
+    ).toBeNull();
   });
 });
