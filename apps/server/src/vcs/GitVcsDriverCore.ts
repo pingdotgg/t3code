@@ -6026,6 +6026,137 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             }),
         ),
       );
+    // Share one 1 MiB content-hash budget and per-path caches across comparison sources in a
+    // single preview request so omitting `sourceKind` never doubles working-tree reads.
+    let unreservedHashBytes = REVIEW_FILE_FINGERPRINT_TOTAL_BYTES;
+    // Serialize reads that grow beyond their stat reservation so concurrent growing files
+    // cannot starve each other or overshoot the shared 1 MiB budget.
+    const growthSemaphore = Semaphore.makeUnsafe(1);
+    const workingTreeHashCache = new Map<string, Deferred.Deferred<string | null>>();
+    const symlinkTargetHashCache = new Map<string, Deferred.Deferred<string | null>>();
+    // Per-file helper covered by the enclosing GitVcsDriver.getReviewDiffPreview.fingerprints span.
+    const readBoundedFile = Effect.fnUntraced(function* (
+      fullPath: string,
+      reservation: { remaining: number },
+    ) {
+      const releaseUnusedBudget = () => {
+        if (reservation.remaining > 0) {
+          unreservedHashBytes += reservation.remaining;
+          reservation.remaining = 0;
+        }
+      };
+      const reserveUnreserved = (requested: number): number => {
+        const granted = Math.min(requested, unreservedHashBytes);
+        unreservedHashBytes -= granted;
+        reservation.remaining += granted;
+        return granted;
+      };
+      const refundOwned = (bytes: number) => {
+        const released = Math.min(bytes, reservation.remaining);
+        if (released > 0) {
+          reservation.remaining -= released;
+          unreservedHashBytes += released;
+        }
+      };
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* fileSystem.open(fullPath, { flag: "r" });
+          const chunks: Array<Uint8Array> = [];
+          let totalRead = 0;
+          let reachedEof = false;
+
+          while (reservation.remaining > 0) {
+            const readSize = Math.min(
+              reservation.remaining,
+              REVIEW_FILE_FINGERPRINT_READ_CHUNK_BYTES,
+            );
+            const chunk = new Uint8Array(readSize);
+            const bytesRead = yield* file.read(chunk);
+            if (bytesRead === 0) {
+              reachedEof = true;
+              releaseUnusedBudget();
+              break;
+            }
+            reservation.remaining -= bytesRead;
+            chunks.push(bytesRead === readSize ? chunk : chunk.subarray(0, bytesRead));
+            totalRead += bytesRead;
+          }
+
+          if (!reachedEof) {
+            const probeReserved = reserveUnreserved(1);
+            const probe = new Uint8Array(1);
+            const probeRead = yield* file.read(probe);
+            if (probeRead === 0) {
+              refundOwned(probeReserved);
+            } else {
+              // Charge only what this probe reserved so overflow checks cannot steal from peers.
+              reservation.remaining -= Math.min(reservation.remaining, probeRead);
+              if (totalRead >= REVIEW_FILE_FINGERPRINT_MAX_BYTES) {
+                return null;
+              }
+              const grewWithinBudget = yield* growthSemaphore.withPermits(1)(
+                Effect.gen(function* () {
+                  if (probeReserved < probeRead) {
+                    const deficit = probeRead - probeReserved;
+                    const deferredReserved = reserveUnreserved(deficit);
+                    if (deferredReserved < deficit) {
+                      refundOwned(deferredReserved);
+                      return false;
+                    }
+                    reservation.remaining -= deferredReserved;
+                  }
+                  chunks.push(probe.subarray(0, probeRead));
+                  totalRead += probeRead;
+
+                  let growthEof = false;
+                  while (totalRead < REVIEW_FILE_FINGERPRINT_MAX_BYTES) {
+                    const readSize = reserveUnreserved(
+                      Math.min(
+                        REVIEW_FILE_FINGERPRINT_MAX_BYTES - totalRead,
+                        REVIEW_FILE_FINGERPRINT_READ_CHUNK_BYTES,
+                      ),
+                    );
+                    if (readSize === 0) break;
+                    const chunk = new Uint8Array(readSize);
+                    const bytesRead = yield* file.read(chunk);
+                    reservation.remaining -= bytesRead;
+                    refundOwned(readSize - bytesRead);
+                    if (bytesRead === 0) {
+                      growthEof = true;
+                      break;
+                    }
+                    chunks.push(bytesRead === readSize ? chunk : chunk.subarray(0, bytesRead));
+                    totalRead += bytesRead;
+                  }
+                  if (growthEof) return true;
+                  const overflowReserved = reserveUnreserved(1);
+                  const overflowProbe = new Uint8Array(1);
+                  const extra = yield* file.read(overflowProbe);
+                  if (extra > 0) {
+                    reservation.remaining -= Math.min(reservation.remaining, extra);
+                    return false;
+                  }
+                  refundOwned(overflowReserved);
+                  return true;
+                }),
+              );
+              if (!grewWithinBudget) return null;
+            }
+          }
+
+          if (totalRead === 0) return new Uint8Array(0);
+          const [onlyChunk] = chunks;
+          if (chunks.length === 1 && onlyChunk !== undefined) return onlyChunk;
+          const combined = new Uint8Array(totalRead);
+          let offset = 0;
+          for (const chunk of chunks) {
+            combined.set(chunk, offset);
+            offset += chunk.byteLength;
+          }
+          return combined;
+        }),
+      ).pipe(Effect.ensuring(Effect.sync(releaseUnusedBudget)));
+    });
     const attachFileFingerprints = Effect.fn("GitVcsDriver.getReviewDiffPreview.fingerprints")(
       function* (parsed: ParsedReviewNumstat) {
         if (!input.includeFileFingerprints || input.file !== undefined) {
@@ -6059,22 +6190,45 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 return { _tag: "done" as const, file };
               }
               if (meta.newMode === "120000") {
-                const target = yield* fileSystem
-                  .readLink(fullPath)
-                  .pipe(Effect.orElseSucceed(() => null));
-                if (target === null) return { _tag: "done" as const, file };
-                const targetHash = yield* digest
-                  .digest(Digest.sha256, new TextEncoder().encode(target))
-                  .pipe(
-                    Effect.map((bytes) => Hex.encode(bytes).slice(0, 16)),
-                    Effect.orElseSucceed(() => null),
-                  );
+                const cachedLink = symlinkTargetHashCache.get(fullPath);
+                if (cachedLink !== undefined) {
+                  const targetHash = yield* Deferred.await(cachedLink);
+                  return {
+                    _tag: "done" as const,
+                    file:
+                      targetHash === null
+                        ? file
+                        : { ...file, fingerprint: `${oldTag}:link-${targetHash}:${meta.status}` },
+                  };
+                }
+                const linkDeferred = Deferred.makeUnsafe<string | null>();
+                symlinkTargetHashCache.set(fullPath, linkDeferred);
+                const targetHash = yield* fileSystem.readLink(fullPath).pipe(
+                  Effect.flatMap((target) =>
+                    digest
+                      .digest(Digest.sha256, new TextEncoder().encode(target))
+                      .pipe(Effect.map((bytes) => Hex.encode(bytes).slice(0, 16))),
+                  ),
+                  Effect.orElseSucceed(() => null),
+                  Effect.tap((hash) => Deferred.succeed(linkDeferred, hash)),
+                  Effect.ensuring(Deferred.succeed(linkDeferred, null)),
+                );
                 return {
                   _tag: "done" as const,
                   file:
                     targetHash === null
                       ? file
                       : { ...file, fingerprint: `${oldTag}:link-${targetHash}:${meta.status}` },
+                };
+              }
+              const cached = workingTreeHashCache.get(fullPath);
+              if (cached !== undefined) {
+                return {
+                  _tag: "cached" as const,
+                  file,
+                  oldTag,
+                  status: meta.status,
+                  deferred: cached,
                 };
               }
               const info = yield* fileSystem.stat(fullPath).pipe(Effect.orElseSucceed(() => null));
@@ -6090,137 +6244,94 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             }),
           { concurrency: 16 },
         );
-        // Allocate the content-hash byte budget in deterministic file order; files above the
-        // budget omit a fingerprint rather than falling back to lossy size+mtime metadata.
-        let unreservedHashBytes = REVIEW_FILE_FINGERPRINT_TOTAL_BYTES;
+        // Allocate the shared content-hash byte budget in deterministic file order; files above
+        // the budget omit a fingerprint rather than falling back to lossy size+mtime metadata.
         const planned = inspected.map((entry) => {
-          if (entry._tag === "done") return entry;
+          if (entry._tag !== "stat") return entry;
+          const cached = workingTreeHashCache.get(entry.fullPath);
+          if (cached !== undefined) {
+            return {
+              _tag: "cached" as const,
+              file: entry.file,
+              oldTag: entry.oldTag,
+              status: entry.status,
+              deferred: cached,
+            };
+          }
           const size = Number(entry.info.size);
           const shouldHash =
             entry.info.type === "File" &&
             size >= 0 &&
             size <= REVIEW_FILE_FINGERPRINT_MAX_BYTES &&
             unreservedHashBytes >= size;
-          if (shouldHash) unreservedHashBytes -= size;
-          return { ...entry, shouldHash, reservedBytes: shouldHash ? size : 0 };
-        });
-        // Serialize reads that grow beyond their stat reservation so concurrent growing files
-        // cannot starve each other or overshoot the shared 1 MiB budget.
-        const growthSemaphore = Semaphore.makeUnsafe(1);
-        // Per-file helper covered by the enclosing GitVcsDriver.getReviewDiffPreview.fingerprints span.
-        const readBoundedFile = Effect.fnUntraced(function* (
-          fullPath: string,
-          reservedBytes: number,
-        ) {
-          let ownedBudget = reservedBytes;
-          const releaseUnusedBudget = () => {
-            if (ownedBudget > 0) {
-              unreservedHashBytes += ownedBudget;
-              ownedBudget = 0;
-            }
+          if (!shouldHash) {
+            return { _tag: "done" as const, file: entry.file };
+          }
+          unreservedHashBytes -= size;
+          const deferred = Deferred.makeUnsafe<string | null>();
+          workingTreeHashCache.set(entry.fullPath, deferred);
+          return {
+            _tag: "hash" as const,
+            file: entry.file,
+            oldTag: entry.oldTag,
+            status: entry.status,
+            fullPath: entry.fullPath,
+            reservation: { remaining: size },
+            deferred,
           };
-          return yield* Effect.scoped(
-            Effect.gen(function* () {
-              const file = yield* fileSystem.open(fullPath, { flag: "r" });
-              const chunks: Array<Uint8Array> = [];
-              let totalRead = 0;
-              let reachedEof = false;
-
-              while (ownedBudget > 0) {
-                const readSize = Math.min(ownedBudget, REVIEW_FILE_FINGERPRINT_READ_CHUNK_BYTES);
-                const chunk = new Uint8Array(readSize);
-                const bytesRead = yield* file.read(chunk);
-                if (bytesRead === 0) {
-                  reachedEof = true;
-                  break;
-                }
-                ownedBudget -= bytesRead;
-                chunks.push(bytesRead === readSize ? chunk : chunk.subarray(0, bytesRead));
-                totalRead += bytesRead;
-              }
-
-              if (!reachedEof) {
-                const probe = new Uint8Array(1);
-                const probeRead = yield* file.read(probe);
-                if (probeRead > 0) {
-                  if (totalRead >= REVIEW_FILE_FINGERPRINT_MAX_BYTES) {
-                    unreservedHashBytes = Math.max(0, unreservedHashBytes - probeRead);
-                    return null;
-                  }
-                  const grewWithinBudget = yield* growthSemaphore.withPermits(1)(
-                    Effect.gen(function* () {
-                      if (unreservedHashBytes < probeRead) return false;
-                      unreservedHashBytes -= probeRead;
-                      chunks.push(probe.subarray(0, probeRead));
-                      totalRead += probeRead;
-
-                      let growthEof = false;
-                      while (
-                        totalRead < REVIEW_FILE_FINGERPRINT_MAX_BYTES &&
-                        unreservedHashBytes > 0
-                      ) {
-                        const readSize = Math.min(
-                          REVIEW_FILE_FINGERPRINT_MAX_BYTES - totalRead,
-                          unreservedHashBytes,
-                          REVIEW_FILE_FINGERPRINT_READ_CHUNK_BYTES,
-                        );
-                        const chunk = new Uint8Array(readSize);
-                        const bytesRead = yield* file.read(chunk);
-                        if (bytesRead === 0) {
-                          growthEof = true;
-                          break;
-                        }
-                        unreservedHashBytes -= bytesRead;
-                        chunks.push(bytesRead === readSize ? chunk : chunk.subarray(0, bytesRead));
-                        totalRead += bytesRead;
-                      }
-                      if (growthEof) return true;
-                      const overflowProbe = new Uint8Array(1);
-                      const extra = yield* file.read(overflowProbe);
-                      if (extra > 0) {
-                        unreservedHashBytes = Math.max(0, unreservedHashBytes - extra);
-                        return false;
-                      }
-                      return true;
-                    }),
-                  );
-                  if (!grewWithinBudget) return null;
-                }
-              }
-
-              if (totalRead === 0) return new Uint8Array(0);
-              const [onlyChunk] = chunks;
-              if (chunks.length === 1 && onlyChunk !== undefined) return onlyChunk;
-              const combined = new Uint8Array(totalRead);
-              let offset = 0;
-              for (const chunk of chunks) {
-                combined.set(chunk, offset);
-                offset += chunk.byteLength;
-              }
-              return combined;
-            }),
-          ).pipe(Effect.ensuring(Effect.sync(releaseUnusedBudget)));
         });
         return yield* Effect.forEach(
           planned,
           (entry) => {
             if (entry._tag === "done") return Effect.succeed(entry.file);
-            if (!entry.shouldHash) return Effect.succeed(entry.file);
-            return readBoundedFile(entry.fullPath, entry.reservedBytes).pipe(
+            if (entry._tag === "cached") {
+              return Deferred.await(entry.deferred).pipe(
+                Effect.map((contentHash): ReviewDiffFileStat =>
+                  contentHash === null
+                    ? entry.file
+                    : {
+                        ...entry.file,
+                        fingerprint: `${entry.oldTag}:wt-${contentHash}:${entry.status}`,
+                      },
+                ),
+              );
+            }
+            return readBoundedFile(entry.fullPath, entry.reservation).pipe(
               Effect.flatMap((bytes) =>
                 bytes === null
-                  ? Effect.succeed(entry.file)
-                  : digest.digest(Digest.sha256, bytes).pipe(
-                      Effect.map((digestBytes): ReviewDiffFileStat => ({
-                        ...entry.file,
-                        fingerprint: `${entry.oldTag}:wt-${Hex.encode(digestBytes).slice(0, 16)}:${entry.status}`,
-                      })),
-                    ),
+                  ? Effect.succeed(null)
+                  : digest
+                      .digest(Digest.sha256, bytes)
+                      .pipe(Effect.map((digestBytes) => Hex.encode(digestBytes).slice(0, 16))),
               ),
-              Effect.orElseSucceed(() => entry.file),
+              Effect.orElseSucceed(() => null),
+              Effect.tap((contentHash) => Deferred.succeed(entry.deferred, contentHash)),
+              Effect.ensuring(Deferred.succeed(entry.deferred, null)),
+              Effect.map((contentHash): ReviewDiffFileStat =>
+                contentHash === null
+                  ? entry.file
+                  : {
+                      ...entry.file,
+                      fingerprint: `${entry.oldTag}:wt-${contentHash}:${entry.status}`,
+                    },
+              ),
             );
           },
           { concurrency: 16 },
+        ).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              for (const entry of planned) {
+                if (entry._tag === "hash") {
+                  if (entry.reservation.remaining > 0) {
+                    unreservedHashBytes += entry.reservation.remaining;
+                    entry.reservation.remaining = 0;
+                  }
+                  Deferred.doneUnsafe(entry.deferred, Effect.succeed(null));
+                }
+              }
+            }),
+          ),
         );
       },
     );

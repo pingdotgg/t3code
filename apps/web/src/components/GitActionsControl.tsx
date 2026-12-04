@@ -1107,19 +1107,6 @@ function CheckoutGitActionsControl({
       : gt`vs ${{ ref: resolvedChangesTotals.baseRef }}`
     : null;
 
-  const [selectionBranch, setSelectionBranch] = useState(gitStatusForActions?.refName ?? null);
-  // Status can announce the checkout before the commit action reports its outcome.
-  if (
-    gitStatusForActions &&
-    selectionBranch !== gitStatusForActions.refName &&
-    featureCommitSelection?.createdBranch !== null
-  ) {
-    setSelectionBranch(gitStatusForActions.refName);
-    setFeatureCommitSelection(null);
-    if (featureCommitSelection?.createdBranch !== gitStatusForActions.refName) {
-      setExcludedFiles(new Set());
-    }
-  }
   const commitFilesStatusQuery = useEnvironmentQuery(
     isCommitDialogOpen && activeEnvironmentId !== null && gitCwd !== null
       ? vcsEnvironment.status({
@@ -1129,6 +1116,20 @@ function CheckoutGitActionsControl({
       : null,
   );
   const commitFilesStatus = commitFilesStatusQuery.data ?? gitStatusForActions;
+  const commitDialogIsDefaultRef = commitFilesStatus?.isDefaultRef ?? false;
+  const [selectionBranch, setSelectionBranch] = useState(commitFilesStatus?.refName ?? null);
+  // Status can announce the checkout before the commit action reports its outcome.
+  if (
+    commitFilesStatus &&
+    selectionBranch !== commitFilesStatus.refName &&
+    featureCommitSelection?.createdBranch !== null
+  ) {
+    setSelectionBranch(commitFilesStatus.refName);
+    setFeatureCommitSelection(null);
+    if (featureCommitSelection?.createdBranch !== commitFilesStatus.refName) {
+      setExcludedFiles(new Set());
+    }
+  }
   const hasFullCommitFiles =
     commitFilesStatus !== null && commitFilesStatus.workingTree.filesOmitted !== true;
   const rawCommitFilesError = isCommitDialogOpen
@@ -1234,7 +1235,7 @@ function CheckoutGitActionsControl({
       return false;
     const actionStatus = statusOverride ?? gitStatusForActions;
     const actionBranch = actionStatus?.refName ?? null;
-    const actionIsDefaultBranch = featureBranch ? false : isDefaultRef;
+    const actionIsDefaultBranch = featureBranch ? false : (actionStatus?.isDefaultRef ?? false);
     const actionCanCommit =
       action === "commit" || action === "commit_push" || action === "commit_push_pr";
     const includesCommit =
@@ -1370,6 +1371,7 @@ function CheckoutGitActionsControl({
       action: "commit",
       ...(commitMessage ? { commitMessage } : {}),
       ...(!allSelected ? { filePaths: selectedFiles.map((f) => f.path) } : {}),
+      statusOverride: commitFilesStatus,
       featureBranch,
       skipDefaultBranchPrompt: featureBranch,
     });
@@ -1840,9 +1842,9 @@ function CheckoutGitActionsControl({
                 </span>
                 <span className="flex items-center justify-between gap-2">
                   <span className="font-medium">
-                    {gitStatusForActions?.refName ?? gt`(detached HEAD)`}
+                    {commitFilesStatus?.refName ?? gt`(detached HEAD)`}
                   </span>
-                  {isDefaultRef && (
+                  {commitDialogIsDefaultRef && (
                     <span className="text-right text-warning">
                       <T>Default branch</T>
                     </span>

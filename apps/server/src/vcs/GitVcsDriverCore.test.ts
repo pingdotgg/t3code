@@ -4662,15 +4662,346 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const fingerprintedGrowing = growingSharedFiles.filter(
             (name) => sharedFp(name)?.includes(`:wt-${expectedGrowingHash}:`) === true,
           );
-          assert.isAtLeast(fingerprintedGrowing.length, 1);
-          assert.isAtMost(fingerprintedGrowing.length, 8);
-          assert.isTrue(growingSharedFiles.some((name) => sharedFp(name) === undefined));
+          assert.equal(fingerprintedGrowing.length, 8);
+          assert.equal(growingSharedFiles.filter((name) => sharedFp(name) === undefined).length, 2);
           const totalSharedBytesRead = ["stable.txt", ...growingSharedFiles].reduce(
             (sum, name) => sum + (bytesReadByName.get(name) ?? 0),
             0,
           );
           // Total read stays bounded by the 1 MiB shared budget plus at most one 1-byte overflow probe per growing file.
           assert.isAtMost(totalSharedBytesRead, 1024 * 1024 + growingSharedFiles.length);
+        }),
+    );
+
+    it.effect(
+      "shares one 1 MiB fingerprint budget and reuses per-path hashes across comparison sources",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          const { initialBranch } = yield* initRepoWithCommit(cwd);
+          const sharedFiles = Array.from(
+            { length: 8 },
+            (_, index) => `shared-${String(index).padStart(2, "0")}.txt`,
+          );
+          const wtOnlyFiles = Array.from(
+            { length: 6 },
+            (_, index) => `wt-only-${String(index).padStart(2, "0")}.txt`,
+          );
+          const brOnlyFiles = Array.from(
+            { length: 6 },
+            (_, index) => `br-only-${String(index).padStart(2, "0")}.txt`,
+          );
+          const chunk128KiB = (fillByte: number) => new Uint8Array(128 * 1024).fill(fillByte);
+
+          const delegate = yield* FileSystem.FileSystem;
+          for (const file of sharedFiles) {
+            yield* writeTextFile(cwd, file, "base\n");
+          }
+          for (const file of wtOnlyFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x41));
+          }
+          for (const file of brOnlyFiles) {
+            yield* writeTextFile(cwd, file, "base\n");
+          }
+          yield* git(cwd, ["add", ...sharedFiles, ...wtOnlyFiles, ...brOnlyFiles]);
+          yield* git(cwd, ["commit", "-m", "Add multi-source fingerprint fixtures"]);
+
+          yield* git(cwd, ["checkout", "-b", "feature/shared-budget"]);
+          yield* writeTextFile(cwd, sharedFiles[0]!, "committed-on-branch\n");
+          for (const file of wtOnlyFiles) {
+            yield* writeTextFile(cwd, file, "branch-edit\n");
+          }
+          for (const file of brOnlyFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x42));
+          }
+          yield* git(cwd, ["add", sharedFiles[0]!, ...wtOnlyFiles, ...brOnlyFiles]);
+          yield* git(cwd, ["commit", "-m", "Diverge branch from base"]);
+
+          const opensByName = new Map<string, number>();
+          const bytesReadByName = new Map<string, number>();
+          const wrappedFileSystem = FileSystem.FileSystem.of({
+            ...delegate,
+            open: (filePath, options) =>
+              delegate.open(filePath, options).pipe(
+                Effect.map((handle): FileSystem.File => {
+                  const name = NodePath.basename(filePath);
+                  opensByName.set(name, (opensByName.get(name) ?? 0) + 1);
+                  return {
+                    ...handle,
+                    read: (buffer, readOptions) =>
+                      handle.read(buffer, readOptions).pipe(
+                        Effect.tap((bytesRead) =>
+                          Effect.sync(() => {
+                            bytesReadByName.set(name, (bytesReadByName.get(name) ?? 0) + bytesRead);
+                          }),
+                        ),
+                      ),
+                  };
+                }),
+              ),
+          });
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(FileSystem.FileSystem, wrappedFileSystem),
+            Effect.provide(layerServerConfig),
+          );
+
+          // Part 1: 8 dirty 128 KiB files appearing in both sources are hashed once and reused.
+          for (const file of sharedFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x43));
+          }
+          const bothPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            baseRef: initialBranch,
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const wtSource = bothPreview.sources.find((source) => source.kind === "working-tree");
+          const brSource = bothPreview.sources.find((source) => source.kind === "branch-range");
+          assert.isDefined(wtSource);
+          assert.isDefined(brSource);
+
+          for (const file of sharedFiles) {
+            const wtFp = wtSource!.files?.find((entry) => entry.path === file)?.fingerprint;
+            const brFp = brSource!.files?.find((entry) => entry.path === file)?.fingerprint;
+            assert.include(wtFp ?? "", ":wt-");
+            assert.include(brFp ?? "", ":wt-");
+            assert.equal(opensByName.get(file), 1);
+          }
+          const wtShared0 = wtSource!.files?.find(
+            (entry) => entry.path === sharedFiles[0]!,
+          )?.fingerprint;
+          const brShared0 = brSource!.files?.find(
+            (entry) => entry.path === sharedFiles[0]!,
+          )?.fingerprint;
+          assert.notEqual(wtShared0, brShared0);
+          assert.equal(wtShared0?.split(":")[3], brShared0?.split(":")[3]);
+          const part1BytesRead = sharedFiles.reduce(
+            (sum, file) => sum + (bytesReadByName.get(file) ?? 0),
+            0,
+          );
+          assert.isAtMost(part1BytesRead, 1024 * 1024);
+
+          // Part 2: distinct dirty 128 KiB files across both sources share one 1 MiB budget,
+          // while single-source previews retain the full 1 MiB budget.
+          yield* git(cwd, ["checkout", "--", ...sharedFiles]);
+          for (const file of wtOnlyFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x41));
+          }
+          for (const file of brOnlyFiles) {
+            yield* writeTextFile(cwd, file, "staged-divergence\n");
+          }
+          yield* git(cwd, ["add", ...brOnlyFiles]);
+          for (const file of brOnlyFiles) {
+            yield* delegate.writeFile(NodePath.join(cwd, file), chunk128KiB(0x42));
+          }
+          opensByName.clear();
+          bytesReadByName.clear();
+
+          const splitPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            baseRef: initialBranch,
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const splitWt = splitPreview.sources.find((source) => source.kind === "working-tree")!;
+          const splitBr = splitPreview.sources.find((source) => source.kind === "branch-range")!;
+          const splitWtHashed = wtOnlyFiles.filter((file) =>
+            splitWt.files?.find((entry) => entry.path === file)?.fingerprint?.includes(":wt-"),
+          );
+          const splitBrHashed = brOnlyFiles.filter((file) =>
+            splitBr.files?.find((entry) => entry.path === file)?.fingerprint?.includes(":wt-"),
+          );
+          assert.equal(splitWtHashed.length + splitBrHashed.length, 8);
+          const part2BytesRead = [...wtOnlyFiles, ...brOnlyFiles].reduce(
+            (sum, file) => sum + (bytesReadByName.get(file) ?? 0),
+            0,
+          );
+          assert.isAtMost(part2BytesRead, 1024 * 1024);
+
+          const singleWtPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            baseRef: initialBranch,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          assert.equal(
+            wtOnlyFiles.filter((file) =>
+              singleWtPreview.sources[0]!.files?.find(
+                (entry) => entry.path === file,
+              )?.fingerprint?.includes(":wt-"),
+            ).length,
+            wtOnlyFiles.length,
+          );
+
+          const singleBrPreview = yield* driver.getReviewDiffPreview({
+            cwd,
+            baseRef: initialBranch,
+            sourceKind: "branch-range",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          assert.equal(
+            brOnlyFiles.filter((file) =>
+              singleBrPreview.sources[0]!.files?.find(
+                (entry) => entry.path === file,
+              )?.fingerprint?.includes(":wt-"),
+            ).length,
+            brOnlyFiles.length,
+          );
+        }),
+    );
+
+    it.effect(
+      "reserves growth bytes before reading so concurrent overflow probes cannot make budget negative",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const fillFiles = Array.from(
+            { length: 6 },
+            (_, index) => `fill-${String(index).padStart(2, "0")}.txt`,
+          );
+          const allTracked = [
+            ...fillFiles,
+            "grows-over-cap.txt",
+            "grows-last-byte.txt",
+            "shrinks.txt",
+            "after-refund.txt",
+          ];
+          for (const file of allTracked) {
+            yield* writeTextFile(cwd, file, "base\n");
+          }
+          yield* git(cwd, ["add", ...allTracked]);
+          yield* git(cwd, ["commit", "-m", "Add concurrent reservation fixtures"]);
+
+          const delegate = yield* FileSystem.FileSystem;
+          const digest = yield* Digest.Digest;
+          // 6*128 KiB + 128 KiB + (128 KiB - 102) + 100 + 0 leaves exactly 2 unreserved bytes.
+          for (const file of fillFiles) {
+            yield* delegate.writeFile(
+              NodePath.join(cwd, file),
+              new Uint8Array(128 * 1024).fill(0x51),
+            );
+          }
+          yield* delegate.writeFile(
+            NodePath.join(cwd, "grows-over-cap.txt"),
+            new Uint8Array(128 * 1024).fill(0x52),
+          );
+          yield* delegate.writeFile(
+            NodePath.join(cwd, "grows-last-byte.txt"),
+            new Uint8Array(128 * 1024 - 102).fill(0x53),
+          );
+          yield* delegate.writeFile(
+            NodePath.join(cwd, "shrinks.txt"),
+            new Uint8Array(100).fill(0x54),
+          );
+          yield* delegate.writeFile(NodePath.join(cwd, "after-refund.txt"), new Uint8Array(0));
+
+          const afterRefundBody = new Uint8Array(100).fill(0x55);
+          const expectedAfterRefundHash = Hex.encode(
+            yield* digest.digest(Digest.sha256, afterRefundBody),
+          ).slice(0, 16);
+          const mutated = new Set<string>();
+          let fillsClosed = 0;
+          const allFillsClosed = yield* Deferred.make<void>();
+          const growthReadStarted = yield* Deferred.make<void>();
+          const overflowProbeDone = yield* Deferred.make<void>();
+          const growsLastByteClosed = yield* Deferred.make<void>();
+          const shrinksClosed = yield* Deferred.make<void>();
+          let growsLastByteOneByteReads = 0;
+
+          const wrappedFileSystem = FileSystem.FileSystem.of({
+            ...delegate,
+            stat: Effect.fnUntraced(function* (filePath) {
+              const info = yield* delegate.stat(filePath);
+              const name = NodePath.basename(filePath);
+              if (!mutated.has(name)) {
+                mutated.add(name);
+                if (name === "grows-over-cap.txt") {
+                  yield* delegate.writeFile(filePath, new Uint8Array(128 * 1024 + 10).fill(0x52));
+                } else if (name === "grows-last-byte.txt") {
+                  // Grows by 2 bytes: 1 byte for the initial probe and 1 byte for the growth read.
+                  yield* delegate.writeFile(filePath, new Uint8Array(128 * 1024 - 100).fill(0x53));
+                } else if (name === "shrinks.txt") {
+                  yield* delegate.writeFile(filePath, new Uint8Array(0));
+                } else if (name === "after-refund.txt") {
+                  yield* delegate.writeFile(filePath, afterRefundBody);
+                }
+              }
+              return info;
+            }),
+            open: Effect.fnUntraced(function* (filePath, options) {
+              const name = NodePath.basename(filePath);
+              if (name === "grows-last-byte.txt") {
+                yield* Deferred.await(allFillsClosed);
+              } else if (name === "shrinks.txt") {
+                yield* Deferred.await(growsLastByteClosed);
+              } else if (name === "after-refund.txt") {
+                yield* Deferred.await(shrinksClosed);
+              }
+              const handle = yield* delegate.open(filePath, options);
+              if (fillFiles.includes(name)) {
+                yield* Effect.addFinalizer(() =>
+                  Effect.suspend(() => {
+                    fillsClosed += 1;
+                    return fillsClosed === fillFiles.length
+                      ? Deferred.succeed(allFillsClosed, undefined).pipe(Effect.asVoid)
+                      : Effect.void;
+                  }),
+                );
+              } else if (name === "grows-over-cap.txt") {
+                yield* Effect.addFinalizer(() =>
+                  Deferred.succeed(overflowProbeDone, undefined).pipe(Effect.asVoid),
+                );
+              } else if (name === "grows-last-byte.txt") {
+                yield* Effect.addFinalizer(() =>
+                  Deferred.succeed(growsLastByteClosed, undefined).pipe(Effect.asVoid),
+                );
+              } else if (name === "shrinks.txt") {
+                yield* Effect.addFinalizer(() =>
+                  Deferred.succeed(shrinksClosed, undefined).pipe(Effect.asVoid),
+                );
+              }
+              return {
+                ...handle,
+                read: (buffer, readOptions) =>
+                  Effect.gen(function* () {
+                    if (name === "grows-over-cap.txt" && buffer.byteLength === 1) {
+                      yield* Deferred.await(growthReadStarted);
+                    }
+                    if (name === "grows-last-byte.txt" && buffer.byteLength === 1) {
+                      growsLastByteOneByteReads += 1;
+                      if (growsLastByteOneByteReads === 2) {
+                        yield* Deferred.succeed(growthReadStarted, undefined);
+                        yield* Deferred.await(overflowProbeDone);
+                      }
+                    }
+                    return yield* handle.read(buffer, readOptions);
+                  }),
+              };
+            }),
+          });
+
+          const driver = yield* makeGitVcsDriverCore().pipe(
+            Effect.provideService(FileSystem.FileSystem, wrappedFileSystem),
+            Effect.provide(layerServerConfig),
+          );
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const fpOf = (filePath: string) =>
+            preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint;
+
+          assert.isTrue(Deferred.isDoneUnsafe(growthReadStarted));
+          assert.isTrue(Deferred.isDoneUnsafe(overflowProbeDone));
+          assert.isUndefined(fpOf("grows-over-cap.txt"));
+          assert.include(fpOf("grows-last-byte.txt") ?? "", ":wt-");
+          assert.include(fpOf("shrinks.txt") ?? "", ":wt-");
+          assert.include(fpOf("after-refund.txt") ?? "", `:wt-${expectedAfterRefundHash}:`);
         }),
     );
 
