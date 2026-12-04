@@ -702,6 +702,9 @@ it.effect.each([
         detail: "The device hub did not answer within 40 seconds.",
         incompletePlatforms,
       });
+      expect(
+        yield* service.locateDevice({ deviceId: DeviceId.make("emulator-5562") }).pipe(Effect.flip),
+      ).toMatchObject({ _tag: "DeviceListFailedError", hosts: [{ id: LOCAL_DEVICE_HOST_ID }] });
     }),
 );
 
@@ -1491,12 +1494,14 @@ describe("locating a device id across hosts", () => {
   const macMini = { id: "mac-mini", label: "Mac Mini" };
   const listingHost = (
     host: { readonly id: string; readonly label: string },
-    ids: ReadonlyArray<string>,
+    ids: ReadonlyArray<string | { readonly id: string; readonly name: string }>,
   ): DeviceHost.DeviceHost["Service"] => {
-    const devices = ids.map((id) => ({
-      id,
-      name: id,
-      platform: id.startsWith("Pixel") ? ("android" as const) : ("ios" as const),
+    const devices = ids.map((entry) => ({
+      ...(typeof entry === "string" ? { id: entry, name: entry } : entry),
+      platform:
+        typeof entry !== "string" || entry.startsWith("Pixel")
+          ? ("android" as const)
+          : ("ios" as const),
       version: "test",
       booted: true,
       physical: false,
@@ -1587,6 +1592,215 @@ describe("locating a device id across hosts", () => {
     ),
   );
 
+  it.effect(
+    "finds a running emulator by the AVD name it was opened with on local and remote hosts",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* DeviceService.makeWithHosts(
+          new Map([
+            [
+              thisMachine.id,
+              listingHost(thisMachine, [{ id: "emulator-5554", name: "Medium_Phone" }]),
+            ],
+            [macMini.id, listingHost(macMini, [{ id: "emulator-5556", name: "Remote_Fold" }])],
+          ]),
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        yield* service.list;
+        expect(
+          Option.getOrUndefined(
+            yield* service.locateDevice({ deviceId: DeviceId.make("Medium_Phone") }),
+          ),
+        ).toMatchObject({ hostId: LOCAL_DEVICE_HOST_ID, id: "emulator-5554" });
+        expect(
+          Option.getOrUndefined(
+            yield* service.locateDevice({
+              deviceId: DeviceId.make("Remote_Fold"),
+              hostId: "mac-mini",
+            }),
+          ),
+        ).toMatchObject({ hostId: "mac-mini", id: "emulator-5556" });
+      }).pipe(
+        Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
+        Effect.scoped,
+      ),
+  );
+
+  it.effect("opens a running emulator by its AVD name when it booted before open refreshed", () =>
+    Effect.gen(function* () {
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([
+          [
+            macMini.id,
+            listingHost(macMini, [{ id: "emulator-5554", name: "T3_Agent_Fold_API37" }]),
+          ],
+        ]),
+      ).pipe(Effect.provide(NodeCrypto.layer));
+      const opened = yield* service.open({
+        threadId,
+        hostId: "mac-mini",
+        deviceId: DeviceId.make("T3_Agent_Fold_API37"),
+        platform: "android",
+      });
+      expect(opened).toMatchObject({
+        hostId: "mac-mini",
+        deviceId: "emulator-5554",
+        platform: "android",
+      });
+    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })), Effect.scoped),
+  );
+
+  it.effect("does not guess between two emulators running the same AVD", () =>
+    Effect.gen(function* () {
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([
+          [
+            thisMachine.id,
+            listingHost(thisMachine, [
+              { id: "emulator-5554", name: "Medium_Phone" },
+              { id: "emulator-5556", name: "Medium_Phone" },
+            ]),
+          ],
+          [macMini.id, listingHost(macMini, [{ id: "emulator-5554", name: "Medium_Phone" }])],
+        ]),
+      ).pipe(Effect.provide(NodeCrypto.layer));
+      yield* service.list;
+      const deviceId = DeviceId.make("Medium_Phone");
+      expect(yield* service.locateDevice({ deviceId }).pipe(Effect.flip)).toMatchObject({
+        _tag: "DeviceHostAmbiguousError",
+      });
+      expect(yield* service.locateDevice({ deviceId, hostId: LOCAL_DEVICE_HOST_ID })).toEqual(
+        Option.none(),
+      );
+      expect(
+        Option.getOrUndefined(yield* service.locateDevice({ deviceId, hostId: "mac-mini" })),
+      ).toMatchObject({ hostId: "mac-mini", id: "emulator-5554" });
+      expect(
+        yield* service
+          .open({
+            threadId,
+            hostId: LOCAL_DEVICE_HOST_ID,
+            deviceId,
+            platform: "android",
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ _tag: "DeviceNotFoundError" });
+    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })), Effect.scoped),
+  );
+
+  it.effect("prefers a listed id to another host's emulator running that AVD", () =>
+    Effect.gen(function* () {
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([
+          [
+            thisMachine.id,
+            listingHost(thisMachine, [{ id: "Medium_Phone", name: "Medium_Phone" }]),
+          ],
+          [macMini.id, listingHost(macMini, [{ id: "emulator-5554", name: "Medium_Phone" }])],
+        ]),
+      ).pipe(Effect.provide(NodeCrypto.layer));
+      yield* service.list;
+      const deviceId = DeviceId.make("Medium_Phone");
+      expect(Option.getOrUndefined(yield* service.locateDevice({ deviceId }))).toMatchObject({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        id: "Medium_Phone",
+      });
+      expect(
+        Option.getOrUndefined(yield* service.locateDevice({ deviceId, hostId: "mac-mini" })),
+      ).toMatchObject({ hostId: "mac-mini", id: "emulator-5554" });
+    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })), Effect.scoped),
+  );
+
+  it.effect(
+    "reports a failed device list before matching another host or an AVD name, even after a readiness check",
+    () =>
+      Effect.gen(function* () {
+        const local = listingHost(thisMachine, [{ id: "emulator-5554", name: "Medium_Phone" }]);
+        let listed = false;
+        const failingOnRelist: DeviceHost.DeviceHost["Service"] = {
+          ...local,
+          ensureReady: (...args) =>
+            local.ensureReady(...args).pipe(
+              Effect.map((ready): DeviceHost.DeviceHostReady => ({
+                ...ready,
+                devices: {
+                  ...ready.devices,
+                  list: Effect.suspend(() => {
+                    if (!listed) {
+                      listed = true;
+                      return ready.devices.list;
+                    }
+                    return Effect.fail(
+                      new DeviceOperationError({
+                        operation: "list devices",
+                        reason: "request_failed",
+                        cause: null,
+                      }),
+                    );
+                  }),
+                },
+              })),
+            ),
+        };
+        const service = yield* DeviceService.makeWithHosts(
+          new Map([
+            [thisMachine.id, failingOnRelist],
+            [
+              macMini.id,
+              listingHost(macMini, ["MAC-UDID", { id: "emulator-5554", name: "Medium_Phone" }]),
+            ],
+          ]),
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        yield* service.list;
+        yield* service.list;
+        // A successful readiness check without a new listing must not erase the failed listing.
+        yield* service.readiness(LOCAL_DEVICE_HOST_ID);
+        for (const input of [
+          { deviceId: DeviceId.make("MAC-UDID"), hostId: LOCAL_DEVICE_HOST_ID },
+          { deviceId: DeviceId.make("Medium_Phone") },
+        ]) {
+          expect(yield* service.locateDevice(input).pipe(Effect.flip)).toMatchObject({
+            _tag: "DeviceListFailedError",
+            hosts: [{ id: LOCAL_DEVICE_HOST_ID }],
+          });
+        }
+      }).pipe(
+        Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
+        Effect.scoped,
+      ),
+  );
+
+  it.effect("does not treat an agent-readiness failure as a failed device listing", () =>
+    Effect.gen(function* () {
+      const local = listingHost(thisMachine, [{ id: "emulator-5554", name: "Medium_Phone" }]);
+      const failingAgent: DeviceHost.DeviceHost["Service"] = {
+        ...local,
+        ensureAgentReady: () =>
+          Effect.fail(
+            new DeviceHost.DeviceHostError({
+              hostId: LOCAL_DEVICE_HOST_ID,
+              step: "agent",
+              cause: new Error("agent daemon down"),
+            }),
+          ),
+      };
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([[thisMachine.id, failingAgent]]),
+      ).pipe(Effect.provide(NodeCrypto.layer));
+      yield* service.list;
+      yield* service.agentReadinessIfSupported(LOCAL_DEVICE_HOST_ID).pipe(Effect.ignore);
+      yield* service.retryHost(LOCAL_DEVICE_HOST_ID);
+      expect(
+        Option.getOrUndefined(
+          yield* service.locateDevice({ deviceId: DeviceId.make("Medium_Phone") }),
+        ),
+      ).toMatchObject({ hostId: LOCAL_DEVICE_HOST_ID, id: "emulator-5554" });
+    }).pipe(
+      Effect.provide(
+        ServerSettings.layerTest({ enableDeviceSupport: true, enableAgentDeviceAccess: true }),
+      ),
+      Effect.scoped,
+    ),
+  );
   it.effect("finds an open device by id on whichever host it is on", () =>
     withTwoHosts((service) =>
       Effect.gen(function* () {
