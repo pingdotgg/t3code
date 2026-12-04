@@ -11912,7 +11912,11 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           canResumeAfterRestart: canLoadSession || canResumeSession,
           get mcpCredentialRotation() {
             if (usesMcpOverAcp()) return "live" as const;
-            return canLoadSession || canResumeSession ? ("reload" as const) : ("none" as const);
+            const agent = (Ref.getUnsafe(activeSessionSetup) ?? started).initializeResult
+              .agentCapabilities;
+            return agent?.loadSession === true || agent?.sessionCapabilities?.resume != null
+              ? ("reload" as const)
+              : ("none" as const);
           },
           events: Stream.fromEffectRepeat(Queue.take(events)),
           ...(flavor.getModelContextWindow === undefined
@@ -12069,7 +12073,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     const activated = yield* activateSession(
                       sessionId,
                       threadInput.providerThread.appThreadId,
-                    ).pipe(Effect.tapError(() => restorePreviousItemIdentity));
+                    ).pipe(
+                      Effect.tapError(() => restorePreviousItemIdentity),
+                      // The session itself is fine; a fresh one would split the conversation.
+                      Effect.mapError((cause) =>
+                        mcpReloadRequired
+                          ? new ProviderAdapter.ProviderAdapterMcpRotationBlockedError({
+                              driver,
+                              providerSessionId: input.providerSessionId,
+                              providerThreadId: threadInput.providerThread.id,
+                              reason: "reload_failed",
+                            })
+                          : cause,
+                      ),
+                    );
                     yield* Ref.set(activeSessionId, activated.sessionId);
                     yield* Ref.set(loadingSessionId, null);
                     yield* setActiveSessionSetup(activated, {

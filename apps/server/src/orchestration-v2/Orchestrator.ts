@@ -13313,7 +13313,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // those runs completed and none was asked to stop: a stopped one may still be in flight.
         const receiver = active ?? run;
         const callerRun = projection.runs.find((candidate) => candidate.id === command.callerRunId);
-        let mayBeStale = callerRun === undefined || callerRun.ordinal >= receiver.ordinal;
+        let mayBeStale =
+          callerRun === undefined ||
+          callerRun.ordinal >= receiver.ordinal ||
+          // A replaced attempt's late call is not vouched for by its run's later completion.
+          (command.callerAttemptId !== undefined &&
+            callerRun.activeAttemptId !== command.callerAttemptId);
         for (const candidate of projection.runs) {
           if (
             mayBeStale ||

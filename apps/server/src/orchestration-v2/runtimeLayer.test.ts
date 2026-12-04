@@ -13773,6 +13773,16 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
         yield* settleRun("follow-up-c", "completed");
         yield* send("run-d", { type: "object" });
         const runD = yield* runOf("run-d");
+        const replacedAttemptOfC = yield* threadManagement
+          .submitRunOutput({
+            threadId,
+            commandId: CommandId.make("runtime-layer-run-scoped-submit-d-on-replaced-c-attempt"),
+            json: '{"from":"replaced-c-attempt"}',
+            callerRunId: followUpC.id,
+            callerAttemptId: RunAttemptId.make("attempt:replaced"),
+          })
+          .pipe(Effect.flip);
+        assert.include(replacedAttemptOfC.message, "no longer active");
         const acceptedOnHeldToken = yield* threadManagement.submitRunOutput({
           threadId,
           commandId: CommandId.make("runtime-layer-run-scoped-submit-d-on-c-token"),

@@ -3736,10 +3736,13 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           instanceId: options.instanceId,
           driver: OPENCODE_PROVIDER,
           providerSessionId: input.providerSessionId,
-          // Re-adding T3's server replaces OpenCode's MCP client and drops calls busy sessions have
-          // in flight, so a new token waits until they settle.
+          // Re-adding T3's server replaces OpenCode's MCP client and drops calls busy sessions or an
+          // offered wake have in flight, so a new token waits until they settle.
           get mcpCredentialRotation() {
-            return busySessionIds.size > 0 ? ("none" as const) : ("live" as const);
+            return busySessionIds.size > 0 ||
+              Array.from(threads.values()).some((state) => state.wake?.offered === true)
+              ? ("none" as const)
+              : ("live" as const);
           },
           providerSession: sessionEntity,
           events: Stream.fromEffectRepeat(Queue.take(events)),
