@@ -107,6 +107,20 @@ export default function Spreadsheet(props: {
           }
         }
         if (controller.signal.aborted) return;
+        // A reopened workbook keeps the sheet still on screen where the reader has scrolled it.
+        const root = sheetView.current;
+        if (resume && !opened.target && root?.dataset.sheet === `${opened.layout.info.activeSheet}`)
+          opened = {
+            ...opened,
+            layout: {
+              ...opened.layout,
+              info: {
+                ...opened.layout.info,
+                initialScrollX: root.scrollLeft,
+                initialScrollY: root.scrollTop,
+              },
+            },
+          };
         setPreview({ opened, error });
         onDetails(
           m(
@@ -808,6 +822,7 @@ function SpreadsheetGrid(props: {
         tabIndex={0}
         role="grid"
         aria-label={layout.info.sheetNames[layout.info.activeSheet]}
+        data-sheet={layout.info.activeSheet}
         aria-readonly="true"
         aria-multiselectable="true"
         aria-rowcount={lastCell.row + 1}
