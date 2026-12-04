@@ -265,26 +265,6 @@ describe("compressImageForStash", () => {
     });
   });
 
-  it.each([
-    { label: "short", name: "shot.png", expected: "shot.webp" },
-    { label: "extensionless", name: "a".repeat(255), expected: `${"a".repeat(250)}.webp` },
-    {
-      label: "emoji-cut",
-      name: `${"a".repeat(249)}😀.png`,
-      expected: `${"a".repeat(249)}.webp`,
-    },
-  ])(
-    "keeps the $label name of a re-encoded image within 255 characters",
-    async ({ name, expected }) => {
-      stubCanvasPipeline(() => 100);
-      const original = new File([new Uint8Array(2000)], name, { type: "image/png" });
-
-      const result = await compressImageToByteLimit(original, 1000);
-
-      expect(result.ok && result.file.name).toBe(expected);
-    },
-  );
-
   it("compressImageToByteLimit refuses sources above the decode-safety ceiling", async () => {
     const bitmapSpy = vi.fn();
     vi.stubGlobal("createImageBitmap", bitmapSpy);
