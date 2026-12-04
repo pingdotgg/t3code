@@ -592,6 +592,12 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           { openWork: { heldRun: true } },
         ],
         [
+          "a queued message edited a moment ago is still only queued",
+          { ...merged, latestUserMessageAt: now },
+          "queued",
+          { openWork: { queuedRun: true } },
+        ],
+        [
           "a held message edited a moment ago still starts no run",
           { ...merged, latestUserMessageAt: now },
           "queue_held",
@@ -796,6 +802,22 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "usage_limit_reset",
         ],
         [
+          "a recovery does not resume on another provider than the one that failed",
+          {
+            status: "failed",
+            lastErrorClass: "usage_limit",
+            usageLimitResetAt: resetAt,
+            limitRecovery: { runId: base.latestRunId!, resetAt, autoResume: true },
+          },
+          "usage_limit",
+          {
+            openWork: {
+              failedRunAt: hoursAgo(4),
+              failedRunProvider: ProviderInstanceId.make("claude"),
+            },
+          },
+        ],
+        [
           "a recovery left by an earlier run does not hide the merge",
           { ...merged, limitRecovery: { runId: RunId.make("earlier"), resetAt, autoResume: true } },
           "pull_request_merged",
@@ -973,6 +995,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             heldRun: false,
             liveRun: false,
             failedRunAt: null,
+            failedRunProvider: null,
             backgroundWakeRun: false,
             waitingCard: false,
             runtimeRequest: null,
@@ -1148,6 +1171,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       const facts = yield* store.getOpenWorkFacts([monitored, held, linkRewound]);
       assert.isTrue(facts.get(monitored)?.backgroundWakeRun);
       assert.isFalse(facts.get(held)?.backgroundWakeRun);
+      assert.isNull(facts.get(held)?.failedRunProvider);
       // A card in a run the user rewound is gone from the conversation, so it asks nothing. The
       // rewind itself leaves the thread not proven, and its reply is not quoted.
       assert.equal(reasonOf(rewound), "no_recorded_outcome");

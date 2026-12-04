@@ -83,6 +83,7 @@ export const SMART_CLEANUP_BUCKETS = [
 
 const NO_ROWS: ReadonlyMap<ThreadId, SmartCleanupRow> = new Map();
 const NO_DELTA: SmartCleanupLiveDelta = { changed: [], arrivals: 0 };
+const MAX_TIMER_MS = 24 * 60 * 60 * 1000;
 
 const isActive = (thread: OrchestrationV2ThreadShell) =>
   thread.deletedAt === null &&
@@ -99,6 +100,13 @@ const liveRevision = (thread: OrchestrationV2ThreadShell) => {
   liveRevisions.set(thread, revision);
   return revision;
 };
+
+/**
+ * When a snoozed row's snooze ends. No thread event marks that moment, so the digest stays the
+ * same while the row stops being true: a question the snooze held back now needs the user.
+ */
+const snoozeEndOf = (row: SmartCleanupRow) =>
+  row.reason === "snoozed" && row.reasonAt !== null ? DateTime.toEpochMillis(row.reasonAt) : null;
 
 /** A report's rows, with each later inspect replacing or removing its row. */
 export function mergeSmartCleanupRows(
@@ -229,6 +237,7 @@ export function withholdReadyForRemoteWork(
 export function smartCleanupLiveDelta(
   rows: ReadonlyMap<ThreadId, SmartCleanupRow>,
   liveThreads: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell> | null,
+  nowMs: number,
   isHidden: (threadId: ThreadId) => boolean = () => false,
 ): SmartCleanupLiveDelta {
   if (liveThreads === null) return NO_DELTA;
@@ -238,7 +247,7 @@ export function smartCleanupLiveDelta(
     const row = rows.get(threadId);
     if (row === undefined) {
       if (isActive(live) && !isHidden(threadId)) arrivals += 1;
-    } else if (liveRevision(live) !== row.revision) {
+    } else if (liveRevision(live) !== row.revision || (snoozeEndOf(row) ?? Infinity) <= nowMs) {
       changed.push(threadId);
     }
   }
@@ -477,14 +486,31 @@ export function createSmartCleanupAtoms<R, E>(
     let previous = NO_DELTA;
     return Atom.make((get) => {
       const rows = get(rowsAtom(environmentId));
+      // @effect-diagnostics-next-line globalDate:off - A snooze ends at a wall-clock time.
+      const nowMs = Date.now();
       const next =
         rows === null
           ? NO_DELTA
           : smartCleanupLiveDelta(
               rows,
               get(liveListAtom(environmentId)) ? get(options.liveThreadsAtom(environmentId)) : null,
+              nowMs,
               get(hiddenAtom(environmentId)),
             );
+      // Nothing else recomputes this when a snooze ends. A timer cannot wait longer than 24 days.
+      const nextSnoozeEnd = Math.min(
+        ...Array.from(rows?.values() ?? [], (row) => snoozeEndOf(row) ?? Infinity).filter(
+          (endMs) => endMs > nowMs,
+        ),
+      );
+      if (Number.isFinite(nextSnoozeEnd)) {
+        // @effect-diagnostics-next-line globalTimers:off - Runs in web and native clients, outside an Effect runtime.
+        const timer = setTimeout(
+          () => get.refreshSelf(),
+          Math.min(nextSnoozeEnd - nowMs, MAX_TIMER_MS),
+        );
+        get.addFinalizer(() => clearTimeout(timer));
+      }
       if (
         !arrayElementsEqual(previous.changed, next.changed) ||
         previous.arrivals !== next.arrivals

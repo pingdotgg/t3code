@@ -211,8 +211,11 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       (input.openWork?.liveRun === true ||
         thread.activityRunStatus != null ||
         LIVE_STATUSES.has(thread.status) ||
-        // A new message is given time to start its run. A held one starts no run.
-        (input.openWork?.heldRun !== true && threadHasQueuedTurnStart(thread, nowMs)))
+        // A new message is given time to start its run. One with a run recorded for it, queued
+        // or held, is past that: an edit moves its time and starts nothing.
+        (input.openWork?.heldRun !== true &&
+          input.openWork?.queuedRun !== true &&
+          threadHasQueuedTurnStart(thread, nowMs)))
     ) {
       return { reason: "running", at: thread.activityRunStartedAt ?? thread.latestRunStartedAt };
     }
@@ -244,12 +247,15 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     ) {
       return { reason: "background_work" };
     }
-    // A recovery record holds only for the failed run it was made for.
+    // A recovery record holds only for the failed run it was made for, and the resume runs only
+    // while the thread still uses that run's provider.
     const recovery = thread.limitRecovery;
+    const failedProvider = input.openWork?.failedRunProvider ?? null;
     if (
       recovery?.autoResume === true &&
       recovery.runId === thread.latestRunId &&
-      recovery.resetAt === thread.usageLimitResetAt
+      recovery.resetAt === thread.usageLimitResetAt &&
+      (failedProvider === null || failedProvider === thread.providerInstanceId)
     ) {
       // The recovery worker waits for a stored snooze time that is later than the reset, also
       // when the failure woke the thread.

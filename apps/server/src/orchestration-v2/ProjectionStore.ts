@@ -240,6 +240,8 @@ export interface ProjectionOpenWorkFacts {
   readonly liveRun: boolean;
   /** When the run that ended last failed. Null when it did not fail. */
   readonly failedRunAt: DateTime.Utc | null;
+  /** The provider of that failed run. Usage limit recovery resumes only on the same one. */
+  readonly failedRunProvider: ProviderInstanceId | null;
   /** The run that ended last was a wake from background work, behind any follow-up cancelled unstarted. */
   readonly backgroundWakeRun: boolean;
   /** A move or feedback card waits for the user's answer. No run holds these. */
@@ -9561,6 +9563,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly held_run: number;
         readonly live_run: number;
         readonly failed_run_at: string | null;
+        readonly failed_run_provider: string | null;
         readonly background_wake_run: number;
         readonly waiting_card: number;
         readonly runtime_request_payload_json: string | null;
@@ -9588,6 +9591,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ) AS live_run,
             CASE WHEN executed.status = 'failed'
               THEN coalesce(executed.completed_at, executed.requested_at) END AS failed_run_at,
+            CASE WHEN executed.status = 'failed'
+              THEN json_extract(executed.payload_json, '$.providerInstanceId') END
+              AS failed_run_provider,
             ${isBackgroundWakeShellRun("executed")} AS background_wake_run,
             EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items card
@@ -9669,6 +9675,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   liveRun: row.live_run === 1,
                   failedRunAt:
                     row.failed_run_at === null ? null : DateTime.makeUnsafe(row.failed_run_at),
+                  failedRunProvider:
+                    row.failed_run_provider === null
+                      ? null
+                      : ProviderInstanceId.make(row.failed_run_provider),
                   backgroundWakeRun: row.background_wake_run === 1,
                   waitingCard: row.waiting_card === 1,
                   runtimeRequest: pendingRuntimeRequestSummary(row.request_asked),

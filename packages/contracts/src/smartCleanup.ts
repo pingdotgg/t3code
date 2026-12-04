@@ -148,6 +148,7 @@ export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string
   const facts = JSON.stringify([
     thread.projectId,
     thread.title,
+    thread.providerInstanceId,
     thread.status,
     thread.activityRunStatus ?? null,
     thread.latestRunId,

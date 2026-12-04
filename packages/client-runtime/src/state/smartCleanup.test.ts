@@ -27,6 +27,7 @@ import {
 } from "./smartCleanup.ts";
 
 const assessedAt = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
+const assessedMs = DateTime.toEpochMillis(assessedAt);
 const desk = EnvironmentId.make("desk");
 const laptop = EnvironmentId.make("laptop");
 
@@ -83,6 +84,7 @@ const scanned = (
     ...smartCleanupLiveDelta(
       merged,
       liveThreads && new Map(liveThreads.map(([id, live]) => [ThreadId.make(id), live])),
+      assessedMs,
     ),
   };
 };
@@ -205,6 +207,7 @@ describe("visibleSmartCleanupRows", () => {
           [ThreadId.make("hidden"), thread()],
           [ThreadId.make("shown"), thread()],
         ]),
+        assessedMs,
         (threadId) => threadId === "hidden",
       ),
     ).toEqual({ changed: [], arrivals: 0 });
@@ -372,6 +375,21 @@ describe("currentSmartCleanupReport", () => {
     expect(currentSmartCleanupReport(failed)).toBeNull();
     expect(currentSmartCleanupReport(AsyncResult.success(report, { waiting: true }))).toBeNull();
     expect(currentSmartCleanupReport(AsyncResult.success(report))).toBe(report);
+  });
+});
+
+describe("smartCleanupLiveDelta", () => {
+  it("withdraws a snoozed row when its snooze ends, with no change to the thread", () => {
+    const wakeAt = DateTime.add(assessedAt, { hours: 1 });
+    const snoozed = { ...row("a", "snoozed"), reasonAt: wakeAt };
+    const rows = new Map([[snoozed.threadId, snoozed]]);
+    const live = new Map([[snoozed.threadId, thread()]]);
+    const changedAt = (at: DateTime.Utc) =>
+      smartCleanupLiveDelta(rows, live, DateTime.toEpochMillis(at)).changed.length;
+
+    expect(changedAt(assessedAt)).toBe(0);
+    // The question the snooze held back needs the user now, and no thread event says so.
+    expect(changedAt(wakeAt)).toBe(1);
   });
 });
 
