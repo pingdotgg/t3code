@@ -25,6 +25,7 @@ const cases = [
   { command: "code", entries: { "code.Cmd": "File" }, expected: "code.Cmd" },
   { command: "code", entries: { "code.Cmd": "File", "code.cmd": "File" }, expected: "code.cmd" },
   { command: "kiro", entries: { [KELVIN_KIRO]: "File" }, expected: null },
+  { command: "My Tool", entries: { "My Tool.Cmd": "File" }, expected: "My Tool.Cmd" },
 ] as const;
 // A fixed mtime keeps the listing current for the whole lookup.
 // @effect-diagnostics-next-line globalDate:off
@@ -80,12 +81,16 @@ effectIt.layer(NodeServices.layer)("case-sensitive Windows PATH directories", (i
         .spyOn(NodeFS.promises, "readdir")
         .mockResolvedValue(Object.keys(entries) as never);
       const resolve = SpawnExecutableResolution.defaultValue();
+      const explicit = yield* Effect.promise(async () =>
+        resolve(`${directory}\\${testCase.command}`, "win32", { PATHEXT: ".EXE;.CMD" }),
+      );
       const found = yield* Effect.promise(async () =>
         resolve(testCase.command, "win32", { PATH: directory, PATHEXT: ".EXE;.CMD" }),
       );
       expect(found).toBe(
         testCase.expected === null ? undefined : `${directory}\\${testCase.expected}`,
       );
+      expect(explicit).toBe(found);
     }),
   );
 });
