@@ -63,6 +63,7 @@ import { requestConfirmDialog } from "../../confirmDialog";
 import { webhookAddress } from "@t3tools/client-runtime/webhook-address";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
+import { useNowAfter } from "../../hooks/useDeadline";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import {
   useEnvironment,
@@ -859,6 +860,10 @@ function ScheduledTaskRow({
       );
     }
   };
+  const spent = isSpentOnceTask(
+    task,
+    useNowAfter(task.schedule.type === "once" ? Date.parse(task.schedule.runAt) : null),
+  );
   return (
     <SettingsRow
       title={task.title}
@@ -877,6 +882,8 @@ function ScheduledTaskRow({
             ·{" "}
             {task.blockedByPolicy !== undefined ? (
               task.blockedByPolicy
+            ) : spent ? (
+              gt`Finished`
             ) : !task.enabled ? (
               gt`Paused`
             ) : isWebhook ? (
@@ -902,7 +909,7 @@ function ScheduledTaskRow({
       }
       control={
         <div className="flex items-center gap-2">
-          {isSpentOnceTask(task) ? null : (
+          {spent ? null : (
             <Switch
               checked={task.enabled}
               disabled={busy || !canOperate}

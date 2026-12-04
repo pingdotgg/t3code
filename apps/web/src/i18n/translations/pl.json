@@ -23882,5 +23882,7 @@
   "08ec49219b8af68b": "Wyświetlenie zawartości tego obrazu dysku wymaga ponad 128 MB danych.",
   "4759a926847895e6": "Ten obraz dysku zawiera ponad 100 000 pozycji.",
   "329513aa4f6f5551": "Ten obraz dysku używa formatu kompresji, którego nie można wyświetlić w podglądzie. Obsługiwane są obrazy zlib i ADC.",
-  "9f09c8b236bb151d": "Ten plik jest zapisany w postaci skompresowanej i nie można go wyświetlić w podglądzie."
+  "9f09c8b236bb151d": "Ten plik jest zapisany w postaci skompresowanej i nie można go wyświetlić w podglądzie.",
+  "a566f3a686c0a46f": "zakończone",
+  "153dca26049e2574": "Zakończone"
 }

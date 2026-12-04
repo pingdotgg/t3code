@@ -1,13 +1,17 @@
 import type { ScheduledTask } from "@t3tools/contracts";
 
-/** Mirrors the server: a one-time task that started at or after its run time can never run again. */
+/**
+ * Mirrors the server: a one-time task whose run time has passed can't be scheduled again, so
+ * resuming it fails. A run in progress keeps its controls until it finishes.
+ */
 export function isSpentOnceTask(
-  task: Pick<ScheduledTask, "schedule" | "nextRunAt" | "lastRunAt">,
+  task: Pick<ScheduledTask, "schedule" | "nextRunAt" | "lastRunStatus">,
+  now: number,
 ): boolean {
   return (
     task.schedule.type === "once" &&
     task.nextRunAt === null &&
-    task.lastRunAt !== null &&
-    Date.parse(task.lastRunAt) >= Date.parse(task.schedule.runAt)
+    task.lastRunStatus !== "running" &&
+    Date.parse(task.schedule.runAt) <= now
   );
 }

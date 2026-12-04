@@ -20,6 +20,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
 import { ScheduledRelativeLabel } from "../settings/ScheduledTasksSettings";
@@ -49,12 +50,18 @@ function taskScheduleLine(
   timestampFormat: TimestampFormat,
   timeZone: string | undefined,
   resolve: MessageResolver,
+  spent: boolean,
 ) {
   return (
     <>
       {scheduleLabel(task.schedule, timestampFormat, timeZone, task.nextRunAt, resolve)}
       {task.blockedByPolicy !== undefined ? (
         ` · ${task.blockedByPolicy}`
+      ) : spent ? (
+        <>
+          {" · "}
+          <T context="automation state">finished</T>
+        </>
       ) : task.enabled && task.nextRunAt !== null ? (
         <>
           {" · "}
@@ -92,6 +99,7 @@ export function ThreadAutomationsPanel(props: {
     label: "thread automation run now",
   });
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const now = Date.parse(`${useNowMinute()}:00.000Z`);
   const navigate = useNavigate();
   const gt = useGT();
   const m = useMessages();
@@ -203,7 +211,13 @@ export function ThreadAutomationsPanel(props: {
                 <>
                   <p className="font-medium">{task.title}</p>
                   <p className="text-muted-foreground">
-                    {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
+                    {taskScheduleLine(
+                      task,
+                      timestampFormat,
+                      tasksQuery.data?.timeZone,
+                      m,
+                      isSpentOnceTask(task, now),
+                    )}
                   </p>
                 </>
               }
@@ -213,7 +227,13 @@ export function ThreadAutomationsPanel(props: {
                 {task.title}
               </span>
               <p className="truncate text-2xs text-muted-foreground">
-                {taskScheduleLine(task, timestampFormat, tasksQuery.data?.timeZone, m)}
+                {taskScheduleLine(
+                  task,
+                  timestampFormat,
+                  tasksQuery.data?.timeZone,
+                  m,
+                  isSpentOnceTask(task, now),
+                )}
               </p>
             </SharedTooltipTrigger>
             <SharedTooltipTrigger
@@ -263,7 +283,7 @@ export function ThreadAutomationsPanel(props: {
                 }
               />
             )}
-            {isSpentOnceTask(task) ? null : (
+            {isSpentOnceTask(task, now) ? null : (
               <Switch
                 checked={task.enabled}
                 disabled={!canOperate || busyTaskId !== null}

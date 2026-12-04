@@ -22274,5 +22274,7 @@
   "08ec49219b8af68b": "Para listar esta imagen de disco se necesitan más de 128 MB de datos.",
   "4759a926847895e6": "Esta imagen de disco contiene más de 100.000 entradas.",
   "329513aa4f6f5551": "Esta imagen de disco usa un formato de compresión que no se puede previsualizar. Se admiten imágenes zlib y ADC.",
-  "9f09c8b236bb151d": "Este archivo está almacenado comprimido y no se puede previsualizar."
+  "9f09c8b236bb151d": "Este archivo está almacenado comprimido y no se puede previsualizar.",
+  "a566f3a686c0a46f": "finalizada",
+  "153dca26049e2574": "Finalizada"
 }
