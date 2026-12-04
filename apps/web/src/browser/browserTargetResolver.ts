@@ -118,11 +118,14 @@ export const resolveReachableExternalServerUrl = (
 ): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
 
 /**
- * Whether this page's request to `url` fails outright, as when nothing there accepts the connection.
- * A slow answer, or an http URL an https page may not request, proves nothing.
+ * What this page learns by requesting `url`. Only http is probed: an untrusted certificate fails an
+ * https request the same way a refused connection does. An https page may not request http at all.
  */
-export const browserRefusesUrl = async (url: string): Promise<boolean> => {
-  if (globalThis.location?.protocol === "https:" && new URL(url).protocol === "http:") return false;
+export const probeBrowserRoute = async (
+  url: string,
+): Promise<"answers" | "refused" | "blocked" | "unknown"> => {
+  if (new URL(url).protocol !== "http:") return "unknown";
+  if (globalThis.location?.protocol === "https:") return "blocked";
   try {
     await fetch(url, {
       method: "HEAD",
@@ -131,8 +134,8 @@ export const browserRefusesUrl = async (url: string): Promise<boolean> => {
       credentials: "omit",
       signal: AbortSignal.timeout(1_000),
     });
-    return false;
+    return "answers";
   } catch (error) {
-    return !(error instanceof DOMException && error.name === "TimeoutError");
+    return error instanceof DOMException && error.name === "TimeoutError" ? "unknown" : "refused";
   }
 };

@@ -5932,6 +5932,15 @@
     ["port"],
     " may only accept connections from its own machine."
   ],
+  "7aff2507f11c1ae1": "This link may not load",
+  "438da6ea1406fb69": [
+    "An https page can't check ",
+    ["address"],
+    " before opening it. The server for localhost:",
+    ["port"],
+    " may only accept connections from its own machine."
+  ],
+  "6a0dfd9f2ccbc4bc": "Open anyway",
   "fe1dd442722d35a9": "Could not read T3 Connect link state.",
   "1bd3d2043eeca3bf": "Could not open DPoP key storage.",
   "2921b05cd53a6a10": "Could not read DPoP key.",

@@ -6005,6 +6005,15 @@
     ["port"],
     " kanske bara tar emot anslutningar från sin egen dator."
   ],
+  "7aff2507f11c1ae1": "Länken kanske inte laddas",
+  "438da6ea1406fb69": [
+    "En https-sida kan inte kontrollera ",
+    ["address"],
+    " innan den öppnas. Servern för localhost:",
+    ["port"],
+    " kanske bara tar emot anslutningar från sin egen dator."
+  ],
+  "6a0dfd9f2ccbc4bc": "Öppna ändå",
   "fe1dd442722d35a9": "Kunde inte läsa T3 Connect-länkens status.",
   "1bd3d2043eeca3bf": "Kunde inte öppna lagringen för DPoP-nycklar.",
   "2921b05cd53a6a10": "Kunde inte läsa DPoP-nyckeln.",

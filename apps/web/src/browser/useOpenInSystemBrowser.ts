@@ -13,9 +13,10 @@ import {
   useForwardLocality,
 } from "~/state/portForwards";
 import { useEnvironmentScope } from "~/state/session";
+import { toastManager } from "~/components/ui/toast";
 
 import {
-  browserRefusesUrl,
+  probeBrowserRoute,
   resolveReachableExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "./browserTargetResolver";
@@ -70,12 +71,33 @@ export function useOpenInSystemBrowser(
       }
       // The private address is a guess: a server bound only to its own loopback refuses it.
       const address = new URL(reachable);
-      if (!isLoopbackHost(address.hostname) && (await browserRefusesUrl(reachable))) {
+      const route = isLoopbackHost(address.hostname)
+        ? "unknown"
+        : await probeBrowserRoute(reachable);
+      if (route === "refused") {
         throw new Error(
           m(
             msg`Nothing answers at ${{ address: address.host }}. The server for localhost:${{ port }} may only accept connections from its own machine.`,
           ),
         );
+      }
+      if (route === "blocked") {
+        // The toast button is a fresh click, so the browser still lets it open a tab.
+        const id = toastManager.add({
+          type: "warning",
+          title: m(msg("This link may not load")),
+          description: m(
+            msg`An https page can't check ${{ address: address.host }} before opening it. The server for localhost:${{ port }} may only accept connections from its own machine.`,
+          ),
+          actionProps: {
+            children: m(msg("Open anyway")),
+            onClick: () => {
+              toastManager.close(id);
+              void api.shell.openExternal(reachable);
+            },
+          },
+        });
+        return;
       }
       await api.shell.openExternal(reachable);
       return;

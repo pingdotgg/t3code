@@ -6052,6 +6052,15 @@
     ["port"],
     " pode aceitar conexões apenas da própria máquina."
   ],
+  "7aff2507f11c1ae1": "Este link pode não carregar",
+  "438da6ea1406fb69": [
+    "Uma página https não consegue verificar ",
+    ["address"],
+    " antes de abri-lo. O servidor de localhost:",
+    ["port"],
+    " pode aceitar conexões apenas da própria máquina."
+  ],
+  "6a0dfd9f2ccbc4bc": "Abrir mesmo assim",
   "fe1dd442722d35a9": "Não foi possível ler o estado do vínculo com o T3 Connect.",
   "1bd3d2043eeca3bf": "Não foi possível abrir o armazenamento da chave DPoP.",
   "2921b05cd53a6a10": "Não foi possível ler a chave DPoP.",

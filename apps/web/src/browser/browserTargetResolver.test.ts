@@ -41,13 +41,22 @@ describe("browser target resolver", () => {
   });
 
   it("tells a refused address from one that answers before the system browser opens it", async () => {
-    const { browserRefusesUrl } = await import("./browserTargetResolver");
+    const { probeBrowserRoute } = await import("./browserTargetResolver");
     const server = NodeHttp.createServer((_request, response) => response.writeHead(404).end());
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const { port } = server.address() as NodeNet.AddressInfo;
-    expect(await browserRefusesUrl(`http://127.0.0.1:${port}/config.json`)).toBe(false);
+    expect(await probeBrowserRoute(`http://127.0.0.1:${port}/config.json`)).toBe("answers");
     await new Promise((resolve) => server.close(resolve));
-    expect(await browserRefusesUrl(`http://127.0.0.1:${port}/config.json`)).toBe(true);
+    expect(await probeBrowserRoute(`http://127.0.0.1:${port}/config.json`)).toBe("refused");
+    // An untrusted certificate fails like a refusal, so https is never called refused.
+    expect(await probeBrowserRoute(`https://127.0.0.1:${port}/config.json`)).toBe("unknown");
+    vi.stubGlobal("location", { protocol: "https:" });
+    try {
+      // An https page may not request http, so it cannot tell whether the address answers.
+      expect(await probeBrowserRoute(`http://127.0.0.1:${port}/config.json`)).toBe("blocked");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("normalizes schemeless localhost server-picker values", async () => {
