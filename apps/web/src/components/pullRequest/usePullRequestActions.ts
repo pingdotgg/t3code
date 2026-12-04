@@ -398,12 +398,14 @@ type DraftCheckoutResult = PreparedCheckout | { readonly _tag: "Cancelled" };
 export function prepareDraftCheckout(
   draftId: DraftId,
   projectRef: ScopedProjectRef,
+  mode: "local" | "worktree",
   checkout: Promise<PreparedCheckout>,
   signal?: AbortSignal,
 ): Promise<DraftCheckoutResult> {
   const { promise: result, resolve, reject } = Promise.withResolvers<DraftCheckoutResult>();
   const onAbort = () => resolve({ _tag: "Cancelled" });
-  signal?.addEventListener("abort", onAbort, { once: true });
+  // A local checkout keeps moving the project's own ref, so its draft waits for it even when dismissed.
+  if (mode === "worktree") signal?.addEventListener("abort", onAbort, { once: true });
   checkout
     .then(
       (prepared) => {
@@ -568,6 +570,7 @@ export function usePullRequestHandoffs({
     const prepared = await prepareDraftCheckout(
       opened.draftId,
       projectRef,
+      mode,
       checkout,
       cancel.signal,
     );

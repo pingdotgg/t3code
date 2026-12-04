@@ -1221,6 +1221,7 @@ export function PullRequestDetailPanel({
     const prepared = await prepareDraftCheckout(
       opened.draftId,
       projectRef,
+      mode,
       checkout,
       cancel.signal,
     );
