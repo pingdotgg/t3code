@@ -424,6 +424,14 @@ describe("pull request body segmentation", () => {
         'See [docs](https://example.test/ "a ` b"), `code\nhttps://example.test/a.mp4\nend`.',
       ),
     ).toEqual([]);
+    // A span may open or close past the lines looked at around the media line.
+    const filler = Array.from({ length: 17 }, (_, step) => `Line ${step}`).join("\n");
+    expect(attachments(`Use \`example\n${filler}\nhttps://example.test/a.mp4\nend\`.`)).toEqual(
+      [],
+    );
+    expect(attachments(`Use \`example\nhttps://example.test/a.mp4\n${filler}\nend\`.`)).toEqual(
+      [],
+    );
     // Paragraphs that need no parse leave its budget for the span after them.
     const compared = Array.from(
       { length: 40 },
@@ -442,6 +450,9 @@ describe("pull request body segmentation", () => {
       (_, step) => `Use \`example ${step}\`.\nhttps://example.test/${step}.mp4`,
     );
     expect(videos(closed.join("\n"))).toBe(100);
+    const filler = Array.from({ length: 17 }, (_, step) => `Line ${step}`).join("\n");
+    expect(videos(`Use \`example\`.\n${filler}\nhttps://example.test/a.mp4\nend.`)).toBe(1);
+    expect(videos(`Use \`example\nhttps://example.test/a.mp4\n${filler}\nend.`)).toBe(1);
     expect(videos("Use `example\nhttps://example.test/a.mp4\nend.")).toBe(1);
     expect(videos('A <span title="`">tag</span> `code`.\nhttps://example.test/a.mp4')).toBe(1);
     // A heading ends on its line, so its backtick cannot open a span over the next one.

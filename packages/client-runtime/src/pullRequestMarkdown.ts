@@ -147,6 +147,8 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   let start = index;
   const earliest = Math.max(first, index - CODE_SPAN_MAX_LINES);
   while (start > earliest && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) start -= 1;
+  // The paragraph runs back past the window, so a span may have opened before it.
+  if (start > first && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) return true;
   const before = lines.slice(start, index).join("\n");
   if (!before.includes("`")) return false;
   // Raw HTML, autolinks and link destinations or titles consume their backticks, which the
@@ -160,6 +162,7 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   let end = index + 1;
   const latest = Math.min(lines.length, end + CODE_SPAN_MAX_LINES);
   while (end < latest && !BLANK_LINE_PATTERN.test(lines[end]!)) end += 1;
+  const reachesPastWindow = end < lines.length && !BLANK_LINE_PATTERN.test(lines[end]!);
   const text = `${before}\n${lines.slice(index, end).join("\n")}`;
   // Each backtick run as its start and the index just past it.
   const runs: Array<readonly [start: number, end: number]> = [];
@@ -182,7 +185,11 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   }
   for (let run = 0; run < runs.length && runs[run]![0] < before.length;) {
     const closer = closers[run];
-    if (closer === undefined) run += 1;
+    // An unclosed run may still close in the paragraph past the window.
+    if (closer === undefined) {
+      if (reachesPastWindow) return true;
+      run += 1;
+    }
     else if (runs[closer]![0] > before.length) return true;
     else run = closer + 1;
   }
