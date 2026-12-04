@@ -31,9 +31,33 @@ class FakeBus extends NodeEvents.EventEmitter {
   boundId = "";
   foreignHandle = false;
   owner = ":1.2";
+  onVersionRequest: (() => void) | undefined;
+  onOwnerReply: (() => void) | undefined;
 
   send(message: Message) {
     this.sends.push(message);
+  }
+  restart(owner: string) {
+    const previous = this.owner;
+    this.owner = owner;
+    if (
+      this.calls.some(
+        (call) => call.member === "AddMatch" && String(call.body[0]).includes("NameOwnerChanged"),
+      )
+    ) {
+      for (const [from, to] of [
+        [previous, ""],
+        ["", owner],
+      ]) {
+        this.signal(
+          "org.freedesktop.DBus",
+          "NameOwnerChanged",
+          "/org/freedesktop/DBus",
+          ["org.freedesktop.portal.Desktop", from, to],
+          "org.freedesktop.DBus",
+        );
+      }
+    }
   }
   signal(
     iface: string,
@@ -88,8 +112,19 @@ class FakeBus extends NodeEvents.EventEmitter {
       if (this.registryError) throw this.registryError;
       return reply();
     }
-    if (message.member === "GetNameOwner") return reply([this.owner]);
-    if (message.member === "Get") return reply([new Variant("u", this.version)]);
+    if (message.member === "GetNameOwner") {
+      const owned = reply([this.owner]);
+      this.onOwnerReply?.();
+      return owned;
+    }
+    if (message.member === "Get") {
+      const onVersionRequest = this.onVersionRequest;
+      this.onVersionRequest = undefined;
+      onVersionRequest?.();
+      if (message.destination !== this.owner)
+        throw new DBusError("org.freedesktop.DBus.Error.NameHasNoOwner", "Portal restarted");
+      return reply([new Variant("u", this.version)]);
+    }
     if (message.member === "AddMatch" || message.member === "ConfigureShortcuts") return reply();
     const options = message.body.at(-1) as Record<string, Variant<string>>;
     const path = `${root}/request/1_23/${options.handle_token!.value}`;
@@ -111,9 +146,14 @@ class FakeBus extends NodeEvents.EventEmitter {
   }
 }
 
-function start(bus = new FakeBus(), shortcut = chord, managedByHyprland = false) {
+function start(
+  bus = new FakeBus(),
+  shortcut = chord,
+  managedByHyprland = false,
+  onStateChanged?: () => void,
+) {
   const capture = vi.fn();
-  const changed = vi.fn();
+  const changed = vi.fn(onStateChanged);
   const client = new PortalCaptureShortcut(
     "com.t3tools.T3Code",
     shortcut,
@@ -363,6 +403,28 @@ it("binds a new session when the portal restarts", async () => {
   expect(bus.calls.filter((call) => call.member === "CreateSession")).toHaveLength(2);
   bus.activate();
   expect(capture).toHaveBeenCalledOnce();
+});
+
+it("registers the capture shortcut when the portal restarts during startup", async () => {
+  const bus = new FakeBus();
+  bus.onVersionRequest = () => bus.restart(":1.3");
+  const settled = Promise.withResolvers<void>();
+  const { client } = start(bus, chord, false, () => {
+    if (!client.state.shortcutPending) settled.resolve();
+  });
+
+  await settled.promise;
+  expect(client.state.shortcutRegistered).toBe(true);
+});
+
+it("registers the capture shortcut when the portal restarts during the owner lookup", async () => {
+  const bus = new FakeBus();
+  bus.onOwnerReply = () => {
+    bus.onOwnerReply = undefined;
+    bus.restart(":1.3");
+  };
+  const { client } = start(bus);
+  await vi.waitFor(() => expect(client.state.shortcutRegistered).toBe(true));
 });
 
 it("accepts old portals without Registry but does not ignore permission denial", async () => {
