@@ -569,6 +569,8 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
     ),
 );
 
+export const UNDATED_PULL_REQUEST_UPDATED_AT = "1970-01-01T00:00:00.000Z";
+
 export function threadPullRequestLinkToSummary(
   link: ThreadPullRequestLink,
   projectId: ProjectId,
@@ -584,7 +586,7 @@ export function threadPullRequestLinkToSummary(
     number: link.number,
     url: link.url,
     // Undated links supply fallback fields and can still establish a final merged state.
-    updatedAt: link.snapshot.updatedAt ?? "1970-01-01T00:00:00.000Z",
+    updatedAt: link.snapshot.updatedAt ?? UNDATED_PULL_REQUEST_UPDATED_AT,
   };
 }
 
