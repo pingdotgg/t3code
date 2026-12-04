@@ -182,6 +182,23 @@ describe("HtmlRender", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("rejects viewport height units after abruptly closed or bang-closed comments", () =>
+    Effect.gen(function* () {
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      for (const page of [
+        "<!doctype html><html><head><!--><style>body { height: 100vh; }</style></head><body>Hi</body></html>",
+        "<!---><style>body{height:100vh}</style>",
+        '<!-- note --!><div style="height:100vh">hi</div>',
+      ]) {
+        const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
+      }
+      yield* htmlRender.prepare(
+        "<script>\n<!--> <div style=\"height:100vh\">\nconsole.log('ok');\n</script>",
+      );
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("inlines an SVG behind processing instructions and a doctype subset", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
