@@ -673,6 +673,11 @@ export const make = Effect.gen(function* () {
   });
 
   // Install refreshes before downloading, and a second check could pick a stale, older release.
+  const failDownload = Effect.fn("desktop.updates.failDownload")(function* (message: string) {
+    yield* updateState((current) => reduceDesktopUpdateStateOnDownloadFailure(current, message));
+    yield* logUpdaterWarning(message);
+  });
+
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
     refresh: boolean,
     minimumVersion?: string,
@@ -706,18 +711,24 @@ export const make = Effect.gen(function* () {
       if (refresh) {
         // electron-updater downloads what its last check found, which can be hours old.
         yield* logUpdaterInfo("checking for updates", { reason: "download" });
-        yield* runUpdaterCheck(
+        const checked = yield* runUpdaterCheck(
           offered.channel !== desktopUpdateChannelOf(environment.appVersion),
         ).pipe(
+          Effect.as(true),
           // A failed check keeps electron-updater's earlier result, so the known offer still downloads.
           Effect.catchTags({
             ElectronUpdaterCheckForUpdatesError: (error) =>
               logUpdaterWarning(error.message, {
                 errorTag: error._tag,
                 cause: describeUpdateErrorCause(error.cause),
-              }),
+              }).pipe(Effect.as(false)),
           }),
         );
+        // That earlier result can be older than the version a recovery must restore.
+        if (!checked && minimumVersion !== undefined) {
+          yield* failDownload(`Could not check for ${minimumVersion} again.`);
+          return { accepted: true, completed: false };
+        }
       }
       state = yield* Ref.get(updateStateRef);
       if (state.status !== "available") {
@@ -728,11 +739,7 @@ export const make = Effect.gen(function* () {
         (state.availableVersion === null ||
           compareSemverVersions(state.availableVersion, minimumVersion) < 0)
       ) {
-        const message = `The update feed no longer offers ${minimumVersion}.`;
-        yield* updateState((current) =>
-          reduceDesktopUpdateStateOnDownloadFailure(current, message),
-        );
-        yield* logUpdaterWarning(message, { offeredVersion: state.availableVersion });
+        yield* failDownload(`The update feed no longer offers ${minimumVersion}.`);
         return { accepted: true, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
@@ -1072,9 +1079,20 @@ export const make = Effect.gen(function* () {
           state: yield* Ref.get(updateStateRef),
         };
       }
-      if (expectedVersion !== undefined) {
-        installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
+      const replacementVersion = (yield* Ref.get(updateStateRef)).downloadedVersion;
+      if (
+        replacementVersion === null ||
+        compareSemverVersions(replacementVersion, retainedVersion) < 0
+      ) {
+        yield* failDownload(`The update feed no longer offers ${retainedVersion}.`);
+        return {
+          accepted: true,
+          completed: false,
+          failed: true,
+          state: yield* Ref.get(updateStateRef),
+        };
       }
+      if (expectedVersion !== undefined) installVersion = replacementVersion;
     } else if (
       // A download can be hours old: a release published since replaces it before restarting.
       retainsExpectedDownload &&
