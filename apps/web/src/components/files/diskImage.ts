@@ -45,19 +45,29 @@ async function readBody(response: Response, limit: number, tooLarge: () => Previ
   return new Uint8Array(await new Blob(chunks).arrayBuffer());
 }
 
-/** Reads ranges over HTTP. A server that ignores Range gets one bounded full download instead. */
+/**
+ * Reads ranges over HTTP. A server that ignores Range gets one bounded full download instead.
+ * `renew` mints a fresh URL when a later read is refused, since a preview outlives its grant.
+ */
 export async function httpByteSource(
   src: string,
   fullDownloadLimit: number,
-  signal?: AbortSignal,
+  options: { signal?: AbortSignal; renew?: () => Promise<string | null> } = {},
 ): Promise<ByteSource> {
+  let url = src;
   let fetched = 0;
+  const request = (range: string) =>
+    fetch(url, { headers: { Range: range }, cache: "no-store", signal: options.signal ?? null });
   const get = async (range: string) => {
-    const response = await fetch(src, {
-      headers: { Range: range },
-      cache: "no-store",
-      signal: signal ?? null,
-    });
+    let response = await request(range);
+    if (!response.ok && options.renew) {
+      await response.body?.cancel();
+      const renewed = await options.renew();
+      if (renewed) {
+        url = renewed;
+        response = await request(range);
+      }
+    }
     if (!response.ok) throw new PreviewError({ code: "file-load-failed" });
     return response;
   };

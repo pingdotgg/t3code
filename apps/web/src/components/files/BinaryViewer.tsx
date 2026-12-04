@@ -4,7 +4,7 @@ import { decodeFilePreviewText, filePreviewKind } from "@t3tools/shared/filePrev
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "~/i18n/messages";
@@ -113,6 +113,8 @@ export default function BinaryViewer(props: {
   readonly name: string;
   readonly kind: "archive" | "sqlite";
   readonly onRetry?: () => void;
+  /** Mints a fresh URL for `src` once its grant expires. */
+  readonly renewSrc?: () => Promise<string | null>;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -147,6 +149,7 @@ export default function BinaryViewer(props: {
     }, 15_000);
     workerRef.current?.postMessage(request);
   };
+  const renewSrc = useEffectEvent(async () => (props.renewSrc ? props.renewSrc() : null));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the binary fetch, archive or database worker, message subscription, and request timeout for this file.
   useEffect(() => {
     const controller = new AbortController();
@@ -173,6 +176,13 @@ export default function BinaryViewer(props: {
     worker.addEventListener("message", (event: MessageEvent<BinaryWorkerResult>) => {
       if (controller.signal.aborted) return;
       const result = event.data;
+      if (result.type === "renew") {
+        void renewSrc().then(
+          (src) => worker.postMessage({ type: "renewed", src } satisfies BinaryWorkerRequest),
+          () => worker.postMessage({ type: "renewed", src: null } satisfies BinaryWorkerRequest),
+        );
+        return;
+      }
       const replies = entryRepliesRef.current;
       if (replies.pending > 0 && (result.type === "entry" || result.type === "error")) {
         replies.pending -= 1;

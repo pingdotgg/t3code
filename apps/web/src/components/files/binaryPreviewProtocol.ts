@@ -47,11 +47,15 @@ export type BinaryWorkerRequest =
   /** Disk images run to gigabytes, so the worker reads only the ranges it needs. */
   | { type: "open"; kind: "archive"; name: string; src: string }
   | { type: "entry"; path: string }
-  | { type: "rows"; table: string; page: number };
+  | { type: "rows"; table: string; page: number }
+  /** Answers `renew` with a freshly minted URL for the disk image, or null. */
+  | { type: "renewed"; src: string | null };
 
 export type BinaryWorkerResult =
   | PreviewPassword
   | ({ type: "error" } & PreviewFailure)
+  /** The disk image URL was refused, so the viewer should mint a fresh one. */
+  | { type: "renew" }
   | { type: "archive"; entries: ArchiveEntry[]; volume?: string; sizeBytes?: number }
   | { type: "entry"; path: string; bytes: Uint8Array<ArrayBuffer> }
   | { type: "sqlite"; tables: { name: string; count: number }[] }

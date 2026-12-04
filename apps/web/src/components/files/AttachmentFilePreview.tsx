@@ -378,6 +378,7 @@ export function AttachmentFilePreview(props: {
       name={props.name}
       kind={kind}
       onRetry={() => setRevision((value) => value + 1)}
+      {...(props.file ? {} : { renewSrc: refresh })}
     />
   ) : kind === "font" ? (
     <Suspense fallback={<FileSurfaceLoading />}>
