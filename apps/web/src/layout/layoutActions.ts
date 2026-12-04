@@ -19,11 +19,13 @@ import {
   createLayoutLauncherContent,
   findLayoutTab,
   findLayoutTabByContent,
+  layoutTabContentKey,
   selectFocusedChatTab,
   selectFocusedTab,
   type LayoutLauncherContent,
   type LayoutOpenPlacement,
   type LayoutTabContent,
+  type LayoutTabLocation,
 } from "./layoutModel";
 import {
   clearPaneTabSelection,
@@ -38,6 +40,27 @@ import { followLayoutCompanions, restoreThreadSidePaneFill } from "./openRules";
 import type { LauncherSurfaceKind } from "../components/SurfaceLauncher";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
 import { threadlessSurfacesRef } from "../threadlessSurfaces";
+
+function closedTabPosition(location: LayoutTabLocation) {
+  const keys = (tabs: typeof location.pane.tabs) =>
+    tabs.flatMap(({ content }) =>
+      content.kind === "chat" ||
+      content.kind === "issues" ||
+      content.kind === "pull-requests" ||
+      content.kind === "workflows"
+        ? [layoutTabContentKey(content)]
+        : [],
+    );
+  // Surfaces reopen through their own placement rules, so only chats/pages anchor order.
+  return {
+    paneId: location.pane.id,
+    index: location.tabIndex,
+    anchors: {
+      before: keys(location.pane.tabs.slice(0, location.tabIndex)).toReversed(),
+      after: keys(location.pane.tabs.slice(location.tabIndex + 1)),
+    },
+  };
+}
 
 /** Remove a parked or discarded thread everywhere, without settling it again. */
 export function closeLayoutThread(threadRef: ScopedThreadRef): void {
@@ -182,8 +205,7 @@ export function closeLayoutTabByUser(tabId: string, options: { bulk?: boolean } 
       useClosedViewStore.getState().remember({
         kind: "chat",
         threadRef,
-        paneId: location.pane.id,
-        index: location.tabIndex,
+        ...closedTabPosition(location),
         ...(target.kind === "draft" ? { draftId: target.draftId } : {}),
       });
     const lineage =
@@ -224,8 +246,7 @@ export function closeLayoutTabByUser(tabId: string, options: { bulk?: boolean } 
             : WORKFLOWS_PAGE_REF,
       page: tab.content.kind,
       ...(tab.content.href === undefined ? {} : { href: tab.content.href }),
-      paneId: location.pane.id,
-      index: location.tabIndex,
+      ...closedTabPosition(location),
     });
   }
   store.closeTabByUser(tabId);
@@ -303,23 +324,8 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
         inactiveNonSurfaces.push(location);
       }
     }
-    const rememberedNonSurfaces: typeof locations = [];
     const rememberNonSurface = (location: (typeof locations)[number]) => {
       const { tab } = location;
-      // Later-restored tabs and tabs without a saved position are absent at insertion.
-      const index =
-        location.tabIndex -
-        locations.filter(
-          (earlier) =>
-            earlier.pane.id === location.pane.id &&
-            earlier.tabIndex < location.tabIndex &&
-            (rememberedNonSurfaces.includes(earlier) ||
-              (earlier.tab.content.kind !== "chat" &&
-                earlier.tab.content.kind !== "issues" &&
-                earlier.tab.content.kind !== "pull-requests" &&
-                earlier.tab.content.kind !== "workflows")),
-        ).length;
-      rememberedNonSurfaces.push(location);
       if (tab.content.kind === "chat") {
         const target = tab.content.target;
         const draft =
@@ -336,8 +342,7 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
           useClosedViewStore.getState().remember({
             kind: "chat",
             threadRef,
-            paneId: location.pane.id,
-            index,
+            ...closedTabPosition(location),
             ...(target.kind === "draft" ? { draftId: target.draftId } : {}),
           });
         }
@@ -356,8 +361,7 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
                 : WORKFLOWS_PAGE_REF,
           page: tab.content.kind,
           ...(tab.content.href === undefined ? {} : { href: tab.content.href }),
-          paneId: location.pane.id,
-          index,
+          ...closedTabPosition(location),
         });
       }
     };

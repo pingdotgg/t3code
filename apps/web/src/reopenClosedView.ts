@@ -2,10 +2,13 @@ import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 
 import type { OpenPreviewMutation } from "./browser/openFileInPreview";
 import type { ClosedView, ClosedViewEntry } from "./closedViewStore";
+import { readClosedTabAnchors } from "./closedViewStore";
 import { openPreviewSession } from "./components/preview/openPreviewSession";
 import {
   findLayoutPane,
+  findLayoutTab,
   findLayoutTabByContent,
+  layoutTabContentKey,
   type LayoutTabContent,
 } from "./layout/layoutModel";
 import { useLayoutStore } from "./layout/layoutStore";
@@ -124,9 +127,30 @@ export async function reopenClosedView(
   if (view.kind === "chat" || view.kind === "page") {
     const store = useLayoutStore.getState();
     const content = closedTabContent(view);
-    if (findLayoutPane(store.layout, view.paneId))
-      store.placeContent(content, { kind: "pane", paneId: view.paneId, index: view.index });
-    else store.openTab(content, { placement: "active-pane" });
+    const anchors = readClosedTabAnchors(view.anchors);
+    const savedPane = findLayoutPane(store.layout, view.paneId)?.pane;
+    const anchor = savedPane
+      ? null
+      : [...(anchors?.after ?? []), ...(anchors?.before ?? [])]
+          .map((key) =>
+            findLayoutTab(store.layout, (tab) => layoutTabContentKey(tab.content) === key),
+          )
+          .find((location) => location !== null);
+    const pane = savedPane ?? anchor?.pane;
+    if (pane) {
+      const liveIndices = new Map(
+        pane.tabs.map((tab, index) => [layoutTabContentKey(tab.content), index]),
+      );
+      const after = anchors?.after.find((key) => liveIndices.has(key));
+      const before = anchors?.before.find((key) => liveIndices.has(key));
+      const index =
+        after !== undefined
+          ? liveIndices.get(after)!
+          : before !== undefined
+            ? liveIndices.get(before)! + 1
+            : view.index;
+      store.placeContent(content, { kind: "pane", paneId: pane.id, index });
+    } else store.openTab(content, { placement: "active-pane" });
     return true;
   }
 

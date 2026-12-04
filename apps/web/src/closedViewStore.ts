@@ -22,17 +22,29 @@ export const WORKFLOWS_PAGE_REF = scopeThreadRef(
   ThreadId.make("workflows-page"),
 );
 
+const isTabAnchors = Schema.is(
+  Schema.Struct({ before: Schema.Array(Schema.String), after: Schema.Array(Schema.String) }),
+);
+
+export function readClosedTabAnchors(anchors: unknown) {
+  return isTabAnchors(anchors) ? anchors : undefined;
+}
+
+type ClosedTabPosition = {
+  paneId: string;
+  index: number;
+  anchors?: { before: string[]; after: string[] };
+};
+
 export type ClosedView =
-  | { kind: "chat"; threadRef: ScopedThreadRef; draftId?: DraftId; paneId: string; index: number }
+  | ({ kind: "chat"; threadRef: ScopedThreadRef; draftId?: DraftId } & ClosedTabPosition)
   /** A list page tab; `threadRef` is its list panel's sentinel ref. */
-  | {
+  | ({
       kind: "page";
       threadRef: ScopedThreadRef;
       page: "issues" | "pull-requests" | "workflows";
       href?: string;
-      paneId: string;
-      index: number;
-    }
+    } & ClosedTabPosition)
   | {
       kind: "panel-tab";
       threadRef: ScopedThreadRef;
