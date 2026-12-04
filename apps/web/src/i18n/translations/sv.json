@@ -8588,6 +8588,8 @@
   "e7948a6f2bea1555": "Det gick inte att ångra arkiveringen",
   "99a1e8b0fadf39c2": "Den här tråden är den enda som är länkad till den här worktree:n:",
   "82c8341b89d7abbf": "Ta bort worktree:n också?",
+  "1e7e0c8dc79ea8af": "Ta bort bara tråden",
+  "19c508aa674e7cb4": "Ta bort tråden och worktree:n",
   "0ee960d023f87dd9": "Den här anslutningen kan inte längre ta bort worktrees.",
   "e0cbb5c79ac6b295": "Det gick inte att ta bort worktree:n",
   "3599d3336a5a308f": "Worktree:n togs bort, men Git-statusen kunde inte uppdateras",
