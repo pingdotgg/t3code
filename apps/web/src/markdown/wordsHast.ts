@@ -293,15 +293,18 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
     const siblings = parent.children as ElementContent[];
     const at = siblings.indexOf(element);
-    // Not `splice(...flat)`: a long chain would pass more arguments than a call allows.
+    // Not `splice(...flat)`: a long chain passes more arguments than a call allows.
     if (at >= 0) parent.children = siblings.slice(0, at).concat(flat, siblings.slice(at + 1));
   }
   for (const anchor of anchors) {
     if (!anchor) continue;
     const siblings = anchor.parent.children as ElementContent[];
     const at = siblings.indexOf(anchor.element);
-    if (at >= 0)
-      siblings.splice(at, 1, { type: "text", value: anchor.tag }, ...anchor.element.children);
+    if (at < 0) continue;
+    const flat: ElementContent[] = [{ type: "text", value: anchor.tag }];
+    anchor.parent.children = siblings
+      .slice(0, at)
+      .concat(flat, anchor.element.children, siblings.slice(at + 1));
   }
   normalizeRawTables(root);
   // Words ends each block with a newline; hast from remark has none after the last.
