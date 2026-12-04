@@ -26,6 +26,11 @@ import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
 
 export const DAYTONA_V2_PROVIDER_KIND = "daytona_v2" as const;
 export const DAYTONA_V2_ENVIRONMENT_LABEL = "t3.environment_id";
+/**
+ * The relay account that may wake the sandbox. An environment id is self-asserted when an
+ * account links an environment, so the id alone does not prove who owns the sandbox.
+ */
+export const DAYTONA_V2_OWNER_LABEL = "t3.user_id";
 export const DAYTONA_V2_DEFAULT_REGION = "us-east-ash-1";
 export const DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS = 300;
 export const DAYTONA_V2_DEFAULT_MAX_SESSION_TIMEOUT_SECONDS = 86_400;

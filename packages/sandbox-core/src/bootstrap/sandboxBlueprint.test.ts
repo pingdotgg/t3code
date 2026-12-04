@@ -115,6 +115,7 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
     const createRequest = buildPlanaDaytonaCreateRequest({
       environmentId,
       orgId: "org_123",
+      ownerUserId: "user_123",
       providerInstanceId: "plana-prod-acme",
       relayUrl: "https://relay.planasolutions.ai",
     });
@@ -128,6 +129,7 @@ describe("sandbox blueprint and org provisioning scaffold", () => {
       labels: {
         "plana.org_id": "org_123",
         "t3.environment_id": "env-user-sandbox-1",
+        "t3.user_id": "user_123",
       },
     });
   });

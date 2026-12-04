@@ -10,14 +10,16 @@ import {
 import { DaytonaV2SandboxPool } from "./DaytonaV2SandboxPool.ts";
 import {
   DAYTONA_V2_ENVIRONMENT_LABEL,
+  DAYTONA_V2_OWNER_LABEL,
   DAYTONA_V2_PROVIDER_KIND,
 } from "./DaytonaV2SandboxProvider.ts";
 
 const GONE_STATUSES = new Set(["deleting", "deleted", "lost"]);
 
 /**
- * Resolves a T3 Connect environment to the Daytona v2 sandbox that the provider labelled with
- * its environment id, so the wake worker needs no mapping table of its own.
+ * Resolves a T3 Connect environment to the Daytona v2 sandbox labelled with its environment id
+ * and with the calling account, so the wake worker needs no mapping table of its own. Another
+ * account that links the same environment id finds nothing.
  */
 export const layer = (providerInstanceId: string) =>
   Layer.effect(
@@ -28,10 +30,20 @@ export const layer = (providerInstanceId: string) =>
         findByEnvironment: Effect.fn("DaytonaV2EnvironmentRegistry.findByEnvironment")(
           function* (target) {
             const { client, runtimeContext } = yield* pool.resolve(providerInstanceId);
+            const labels = {
+              [DAYTONA_V2_ENVIRONMENT_LABEL]: target.environmentId,
+              [DAYTONA_V2_OWNER_LABEL]: target.userId,
+            };
             const page = yield* client
-              .search({ labels: { [DAYTONA_V2_ENVIRONMENT_LABEL]: target.environmentId } })
+              .search({ labels })
               .pipe(Effect.provideService(Alchemy.RuntimeContext, runtimeContext));
-            const sandbox = page.sandboxes.find((s) => !GONE_STATUSES.has(s.status));
+            // Checked here as well: how the search combines several labels is Daytona's rule,
+            // and ownership must not depend on it.
+            const sandbox = page.sandboxes.find(
+              (s) =>
+                !GONE_STATUSES.has(s.status) &&
+                Object.entries(labels).every(([key, value]) => s.labels?.[key] === value),
+            );
             return sandbox === undefined
               ? Option.none()
               : Option.some({
