@@ -12986,6 +12986,67 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect("titles a Codex native subagent from the last segment of its agent path", () =>
+    Effect.gen(function* () {
+      const created = yield* Deferred.make<OrchestrationV2AppThread>();
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: RESUME_SCENARIO,
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId: RESUME_NATIVE_THREAD,
+              nativeTurnId: RESUME_NATIVE_TURN,
+              prompt: RESUME_PROMPT,
+            }),
+            {
+              type: "emit_inbound" as const,
+              frame: {
+                method: "item/completed",
+                params: {
+                  item: {
+                    type: "subAgentActivity",
+                    id: "call-codex-subagent-title",
+                    kind: "started",
+                    agentThreadId: RESUME_CHILD_THREAD,
+                    agentPath: "/root/review_example",
+                  },
+                  threadId: RESUME_NATIVE_THREAD,
+                  turnId: RESUME_NATIVE_TURN,
+                  completedAtMs: 1782622441000,
+                },
+              },
+            },
+          ],
+        }),
+        (event) =>
+          event.type === "app_thread.created"
+            ? Deferred.succeed(created, event.appThread)
+            : Effect.void,
+      );
+      yield* harness.runtime.startTurn(
+        makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make("attempt-subagent-title"),
+          text: RESUME_PROMPT,
+        }),
+      );
+      const child = yield* Deferred.await(created);
+      assert.equal(child.title, "Review example");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each(["activity", "spawn", "activity then spawn"] as const)(
     "creates a child from %s without the parent's effort",
     (source) =>
