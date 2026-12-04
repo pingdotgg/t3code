@@ -6,7 +6,7 @@ export function gitLabRemoteHost(remoteUrl: string): string | null {
   const authority = /^[a-z][a-z0-9+.-]*:\/\/([^/]+)/iu.exec(remoteUrl.trim())?.[1];
   const host = authority
     ? authority.slice(authority.lastIndexOf("@") + 1)
-    : remoteUrl.trim().replace(/^[^@:/]+@/u, "");
+    : remoteUrl.trim().replace(/^[^:/]*@/u, "");
   // glab's per-host configuration keys retain the remote's spelling, excluding SSH ports.
   return host.slice(0, remote.host.length);
 }
