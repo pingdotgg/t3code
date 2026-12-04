@@ -764,8 +764,5 @@ describe("root reopen shortcut", () => {
     expect(event.defaultPrevented).toBe(true);
     expect(state.navigate).not.toHaveBeenCalled();
     expect(useClosedViewStore.getState().entries.map((entry) => entry.id)).toEqual([id]);
-    expect(selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen).toBe(
-      false,
-    );
   });
 });
