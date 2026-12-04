@@ -1838,6 +1838,43 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect("drops a pinch zoom whose page navigated away while the debugger attached", () =>
+    withManager((manager) =>
+      Effect.gen(function* () {
+        const guest = makeAttachingGuest(51);
+        const attached = Promise.withResolvers<undefined>();
+        guest.sendCommand.mockImplementation((method) =>
+          method === "Emulation.setDefaultBackgroundColorOverride"
+            ? attached.promise
+            : Promise.resolve(undefined),
+        );
+        const preparing = yield* manager
+          .prepareWebview(guest.wc)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        const listener = <T>(calls: ReadonlyArray<ReadonlyArray<unknown>>, name: string) =>
+          calls.find(([channel]) => channel === name)?.[1] as T | undefined;
+        const onPageZoom = listener<(event: unknown, zoom: unknown) => void>(
+          vi.mocked(guest.wc.ipc.on).mock.calls,
+          "preview:page-zoom",
+        );
+        const onNavigation = listener<(event: unknown) => void>(
+          vi.mocked(guest.wc.on).mock.calls,
+          "did-start-navigation",
+        );
+
+        onPageZoom?.({}, { scale: 2, x: 10, y: 20 });
+        onNavigation?.({ isMainFrame: true, isSameDocument: false });
+        attached.resolve(undefined);
+        yield* Fiber.join(preparing);
+        yield* Effect.yieldNow;
+
+        expect(guest.sendCommand.mock.calls.map(([method]) => method)).toEqual([
+          "Emulation.setDefaultBackgroundColorOverride",
+        ]);
+      }),
+    ),
+  );
+
   effectIt.effect("reattaches a debugger that Chromium dropped on its own", () =>
     withManager((manager) =>
       Effect.gen(function* () {

@@ -167,12 +167,17 @@ describe("installPinchZoom", () => {
     expect(page.requests[2]!.scale).toBeCloseTo(2 * Math.sqrt(Math.E));
   });
 
-  it("resets to unzoomed on request", () => {
+  it("starts a pinch right after a reset from unzoomed, before the page shows the reset", () => {
     const page = makePage();
     page.pinch(-100);
     page.runFrames();
+    page.showZoom(page.requests[0]!);
     page.pinchZoom.reset();
     expect(page.requests.at(-1)).toBe(UNZOOMED);
+
+    page.pinch(-50 / Math.E);
+    page.runFrames();
+    expect(page.requests.at(-1)!.scale).toBeCloseTo(Math.sqrt(Math.E));
   });
 
   it("anchors a pinch over a same-origin frame at the pointer in the page", () => {

@@ -2182,8 +2182,11 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   const applyPageZoom = Effect.fn("PreviewManager.applyPageZoom")(function* (
     wc: Electron.WebContents,
     zoom: { readonly scale: number; readonly x: number; readonly y: number },
+    isCurrentPage: () => boolean,
   ) {
     const control = yield* ensureControlSession(wc);
+    // A new page starts at 100%; a zoom from the page it replaced must not reach it.
+    if (!isCurrentPage()) return;
     yield* attemptPromise({ operation: "applyPageZoom", webContentsId: wc.id }, () => {
       const scaled = control.debugger.sendCommand("Emulation.setPageScaleFactor", {
         pageScaleFactor: zoom.scale,
@@ -2205,12 +2208,18 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
   ) {
     yield* rendererHistory.register(wc, { surface: "preview" });
     const webContentsId = wc.id;
+    let pageNavigations = 0;
     wc.ipc.on(PAGE_ZOOM_CHANNEL, (_event, rawZoom: unknown) => {
       const zoom = decodePageZoom(rawZoom);
-      if (Option.isSome(zoom)) runFork(applyPageZoom(wc, zoom.value));
+      const page = pageNavigations;
+      if (Option.isSome(zoom)) {
+        runFork(applyPageZoom(wc, zoom.value, () => page === pageNavigations));
+      }
     });
     wc.on("did-start-navigation", (event) => {
-      if (event.isMainFrame && !event.isSameDocument) guestLoadFailures.delete(webContentsId);
+      if (!event.isMainFrame || event.isSameDocument) return;
+      guestLoadFailures.delete(webContentsId);
+      pageNavigations += 1;
     });
     wc.on("did-fail-load", (_event, code, description, validatedUrl, isMainFrame) => {
       if (code === -3 || !isMainFrame) return;
