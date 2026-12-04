@@ -163,6 +163,26 @@ describe("matchComposerEnvironmentItems", () => {
     { environmentId: EnvironmentId.make("env-mini"), label: "Mac mini", machine: "mac-mini" },
   ] as const;
 
+  const cafeId = EnvironmentId.make("other");
+
+  it.each([
+    {
+      source: "paired",
+      environments: [{ environmentId: cafeId, label: "Café", machine: "server" as const }],
+      linkedEnvironments: new Map<EnvironmentId, string>(),
+    },
+    {
+      source: "linked-only",
+      environments: [],
+      linkedEnvironments: new Map([[cafeId, "Café"]]),
+    },
+  ])("matches canonically equivalent queries for $source machine names", (input) => {
+    const fixture = { ...input, environmentId: EnvironmentId.make("home") };
+    const composed = matchComposerEnvironmentItems({ ...fixture, query: "Café" });
+    expect(composed.map(({ label }) => label)).toEqual(["Café"]);
+    expect(matchComposerEnvironmentItems({ ...fixture, query: "Cafe\u0301" })).toEqual(composed);
+  });
+
   it("offers the other machines matching the query, never the composer's own", () => {
     expect(
       matchComposerEnvironmentItems({
