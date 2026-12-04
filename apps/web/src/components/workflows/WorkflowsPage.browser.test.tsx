@@ -138,5 +138,6 @@ it("ignores right panel shortcuts while a select popup is open", async () => {
 
   await pressCloseShortcut();
   await expect.element(runHeading).not.toBeInTheDocument();
-  expect(runPanelIsOpen()).toBe(false);
+  // cmd+W closes the focused tab here: the Workflows page goes, its run panel with it.
+  await expect.element(screen.getByRole("combobox", { name: "Workflow" })).not.toBeInTheDocument();
 });
