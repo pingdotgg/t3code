@@ -363,6 +363,11 @@ function linkDestinationEnd(text: string, start: number): number {
   return -1;
 }
 
+// Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
+function footnoteLabelKey(label: string): string {
+  return label.toLowerCase().toUpperCase();
+}
+
 const TABLE_URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*>/y;
 const TABLE_EMAIL_AUTOLINK =
   /<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>/y;
@@ -804,7 +809,7 @@ function extractFootnoteRefs(
         const isDefAtLineStart = !tableCell && text[j + 1] === ":" && isAtLineStart(i);
         if (!isDefAtLineStart) {
           const label = text.slice(i + 2, j);
-          if (definedKeys.has(label.toLowerCase())) {
+          if (definedKeys.has(footnoteLabelKey(label))) {
             refs.push(label);
           }
         }
@@ -895,7 +900,7 @@ function splitMarkdownBlocks(
     if (activeFootnoteLabel !== null && activeFootnoteLines !== null) {
       const block = activeFootnoteLines.join("\n").trimEnd();
       if (footnoteChars + block.length < SHARED_FOOTNOTES_MAX_CHARS) {
-        capturedFootnoteKeys.add(activeFootnoteLabel.toLowerCase());
+        capturedFootnoteKeys.add(footnoteLabelKey(activeFootnoteLabel));
         capturedFootnoteLabels.push(activeFootnoteLabel);
         footnoteDefs.push(block);
         footnoteDefSpans.push([activeFootnoteOffset, block.length]);
@@ -1057,7 +1062,7 @@ function splitMarkdownBlocks(
           mayHaveFootnotes && line.includes("[^") ? FOOTNOTE_DEFINITION_START.exec(line) : null;
         if (fnMatch) {
           const label = fnMatch[1]!;
-          const key = label.toLowerCase();
+          const key = footnoteLabelKey(label);
           inFootnoteDef = true;
           if (!seenFootnoteKeys.has(key)) {
             seenFootnoteKeys.add(key);
@@ -1216,7 +1221,7 @@ function splitMarkdownBlocks(
           openedStandaloneBlock =
             Boolean(listCloser) ||
             (FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
-            (line.startsWith("<") && SPANNING_BLOCKS.some(([open]) => open.test(line)));
+            SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(line));
           closes = closer ?? null;
           closedBlock = closer === null;
           if (
@@ -1548,7 +1553,7 @@ export function findFootnoteRefChunkIndex(
     const refs = footnotes.chunkRefs[chunkIndex];
     if (!refs) continue;
     for (const label of refs) {
-      const key = label.toLowerCase();
+      const key = footnoteLabelKey(label);
       let num = numberByKey.get(key);
       if (num === undefined) {
         num = nextNumber++;
