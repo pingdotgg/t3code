@@ -35,9 +35,26 @@ describe("gitCafeHosts", () => {
     "https://git.cafe/versecafe/ashlar.git%20",
     "https://git.cafe/team/%E0%A4%A.git",
     "https://git.cafe/team/nested/project.git",
+    "https://git.cafe/acme/..",
+    "https://git.cafe/acme/..git",
+    "https://git.cafe/acme/...git",
+    "https://git.cafe/%2e%2e/admin",
+    "ssh@git.cafe:../admin.git",
+    "ssh://git.cafe/./.",
     "git.cafe://team/project.git",
     "team/project",
   ])("is not a GitCafe repository: %s", (url) => {
     assert.isNull(GitCafeHosts.parseGitCafeRemote(url));
+  });
+
+  it("rejects dot-segment owner and repository names in repository paths", () => {
+    for (const path of ["acme/.", "./project", "../admin"]) {
+      assert.isNull(GitCafeHosts.gitCafeRepositoryPath(path), path);
+    }
+    assert.strictEqual(
+      GitCafeHosts.gitCafeRepositoryPath("team/project.git.git"),
+      "team/project.git",
+    );
+    assert.strictEqual(GitCafeHosts.gitCafeRepositoryPath("team.v2/app.web"), "team.v2/app.web");
   });
 });

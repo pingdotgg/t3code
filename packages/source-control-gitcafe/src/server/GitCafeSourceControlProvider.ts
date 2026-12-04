@@ -29,6 +29,7 @@ import * as GitCafeCredentials from "./GitCafeCredentials.ts";
 import * as GitCafeHosts from "./gitCafeHosts.ts";
 
 const AUTH_HOST = "git.cafe";
+const INVALID_REPOSITORY = "A GitCafe repository is named owner/name or by its git.cafe URL.";
 const isGitCafeApiError = Schema.is(GitCafeApi.GitCafeApiError);
 const ADMISSION_TIMEOUT = "30 seconds";
 const ADMISSION_POLL_INTERVAL = "500 millis";
@@ -252,11 +253,7 @@ export const make = Effect.gen(function* () {
     const repository = GitCafeHosts.gitCafeRepositoryPath(input.repository);
     if (repository !== null)
       return { host: remote?.host ?? AUTH_HOST, repository } satisfies Target;
-    return yield* error(
-      operation,
-      input.cwd,
-      "A GitCafe repository is named owner/name or by its git.cafe URL.",
-    );
+    return yield* error(operation, input.cwd, INVALID_REPOSITORY);
   });
 
   const getPull = Effect.fn("GitCafeSourceControlProvider.getPull")(function* (input: {
@@ -365,6 +362,8 @@ export const make = Effect.gen(function* () {
           (source?.owner
             ? `${source.owner}/${target.repository.split("/")[1]}`
             : target.repository);
+        if (!GitCafeHosts.isGitCafeRepositoryPath(sourceRepository))
+          return yield* error("createChangeRequest", input.cwd, INVALID_REPOSITORY);
         const branch = SourceControlProvider.sourceBranch(input);
         // GitCafe names the head by its repository's id, so the head repository is looked up first.
         const head = yield* read(
