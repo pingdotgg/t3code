@@ -23764,5 +23764,8 @@
   "8a7fde7c3ead39fc": "Granskningsguiden är klar",
   "6d7f7e9d1c304fbf": "Granskningsguiden misslyckades",
   "3c0251c48f1b09b1": "Öppna guiden",
-  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide"
+  "f105ebba00bd4f07": "Kunde inte starta en granskningsguide",
+  "622b6426815e5d73": "Totalt utan testfiler",
+  "35fcdd965684b855": "Testfiler uteslutna",
+  "c2a7b55d489cdcd1": "Antalet testrader är inte tillgängligt. Hela totalen visas."
 }

@@ -25548,5 +25548,8 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "622b6426815e5d73": "Suma bez plików testowych",
+  "35fcdd965684b855": "Pliki testowe wykluczone",
+  "c2a7b55d489cdcd1": "Liczba wierszy testów jest niedostępna. Wyświetlana jest pełna suma."
 }

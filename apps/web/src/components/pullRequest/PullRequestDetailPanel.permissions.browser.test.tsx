@@ -7,11 +7,15 @@ import {
   SourceControlProviderKind,
   ThreadId,
   type PullRequestDetailView,
+  type PullRequestChangeBreakdown,
+  type PullRequestDiffResult,
 } from "@t3tools/contracts";
+import { summarizeChangedFiles } from "@t3tools/shared/changedFileKind";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { ToastProvider } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import appCss from "~/index.css?inline";
 import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { act, render } from "../../../test/render";
 
@@ -21,7 +25,11 @@ const { command, newThread, permissions, prepareThread, reads, shown } = vi.hois
   permissions: { checkout: true, operate: true },
   prepareThread: vi.fn(),
   reads: { diff: [] as unknown[] },
-  shown: { detail: null as PullRequestDetailView | null },
+  shown: {
+    detail: null as PullRequestDetailView | null,
+    breakdown: undefined as PullRequestChangeBreakdown | undefined,
+    diff: undefined as PullRequestDiffResult | undefined,
+  },
 }));
 
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
@@ -66,14 +74,27 @@ vi.mock(import("~/state/usePullRequestStack"), async (original) => ({
 }));
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  const diff = Atom.family((value: PullRequestDiffResult) => Atom.make(AsyncResult.success(value)));
+  const breakdown = Atom.family((value: PullRequestChangeBreakdown) =>
+    Atom.make(AsyncResult.success(value)),
+  );
   return {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
-      diff: ((target: unknown) => {
+      diff: (target: Parameters<typeof actual.pullRequestEnvironment.diff>[0]) => {
         reads.diff.push(target);
-        return actual.pullRequestEnvironment.diff(target as never);
-      }) as never,
+        return shown.diff === undefined
+          ? actual.pullRequestEnvironment.diff(target)
+          : diff(shown.diff);
+      },
+      changeBreakdown: (
+        target: Parameters<typeof actual.pullRequestEnvironment.changeBreakdown>[0],
+      ) =>
+        shown.breakdown === undefined
+          ? actual.pullRequestEnvironment.changeBreakdown(target)
+          : breakdown(shown.breakdown),
     },
   };
 });
@@ -162,6 +183,8 @@ function setup() {
   permissions.operate = true;
   reads.diff = [];
   shown.detail = detail;
+  shown.breakdown = undefined;
+  shown.diff = undefined;
   command.mockReset();
   newThread.mockReset();
   prepareThread.mockReset();
@@ -301,4 +324,74 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
       "",
     );
   });
+});
+
+it("updates the PR header line totals when test files and mocks are hidden", async () => {
+  setup();
+  shown.detail = { ...detail, additions: 19, deletions: 8, changedFiles: 3 };
+  const files = [
+    { path: "src/app.ts", additions: 5, deletions: 2 },
+    { path: "src/app.test.ts", additions: 5, deletions: 2 },
+    { path: "src/__mocks__/app.ts", additions: 9, deletions: 4 },
+  ];
+  shown.breakdown = summarizeChangedFiles(files);
+  shown.diff = {
+    patch: files
+      .map(({ path, additions, deletions }) =>
+        [
+          `diff --git a/${path} b/${path}`,
+          `--- a/${path}`,
+          `+++ b/${path}`,
+          `@@ -1,${deletions} +1,${additions} @@`,
+          ...Array.from({ length: deletions }, (_, i) => `-before${i + 1}()`),
+          ...Array.from({ length: additions }, (_, i) => `+after${i + 1}()`),
+          "",
+        ].join("\n"),
+      )
+      .join(""),
+    truncated: false,
+    nextCursor: null,
+  };
+
+  const storageKey = "t3code.diffHideTestFiles";
+  const previous = localStorage.getItem(storageKey);
+  localStorage.removeItem(storageKey);
+  using _storage = {
+    [Symbol.dispose]: () =>
+      previous === null
+        ? localStorage.removeItem(storageKey)
+        : localStorage.setItem(storageKey, previous),
+  };
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+
+  const view = () => <div className="flex h-[640px] w-[900px] flex-col">{panel()}</div>;
+  await using screen = await render(view());
+  await screen.getByRole("button", { name: "Code", exact: true }).click();
+  const filter = screen.getByRole("button", { name: "Hide test files", exact: true });
+  const header = () =>
+    Array.from(screen.container.querySelectorAll("[data-workspace-scroll-swap]:not([inert])"))
+      .map((section) => section.textContent)
+      .join(" ");
+  const expectTotals = (additions: number, deletions: number) =>
+    vi.waitFor(() => {
+      expect(header()).toContain(`+${additions}-${deletions}`);
+    });
+
+  await expectTotals(19, 8);
+  await filter.click();
+  await expectTotals(5, 2);
+  await expect.element(screen.getByText("2 test files hidden")).toBeVisible();
+
+  await filter.click();
+  await expectTotals(19, 8);
+
+  // A new detail can arrive before its line breakdown.
+  shown.detail = { ...shown.detail, additions: 20 };
+  await screen.rerender(view());
+  await filter.click();
+  await expectTotals(20, 8);
+  expect(header()).toContain("Test line counts unavailable. Showing full totals.");
 });

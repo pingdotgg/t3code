@@ -559,12 +559,14 @@ export function PullRequestDiffStat({
   additions,
   deletions,
   className,
+  showZero = false,
 }: {
   additions: number;
   deletions: number;
   className?: string;
+  showZero?: boolean;
 }) {
-  if (additions === 0 && deletions === 0) {
+  if (!showZero && additions === 0 && deletions === 0) {
     return null;
   }
   return (
