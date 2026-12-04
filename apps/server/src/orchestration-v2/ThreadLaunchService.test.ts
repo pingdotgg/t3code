@@ -4351,6 +4351,38 @@ it.effect.each(["origin/master", ":/initial"])(
     }),
 );
 
+it.effect("refuses a worktree in a project whose repository Git cannot use", () =>
+  Effect.gen(function* () {
+    const failure = new VcsProcessExitError({
+      operation: "GitVcsDriver.probeWorkTree",
+      command: "git rev-parse",
+      cwd: project.workspaceRoot,
+      exitCode: 0,
+      detail: "The repository's core.worktree points outside this folder.",
+    });
+    const harness = makeHarness({
+      git: { repositoryRoot: () => Effect.succeed(null) },
+      isGitRepository: () => Effect.fail(failure),
+    });
+    const result = yield* ThreadLaunch.ThreadLaunchService.pipe(
+      Effect.flatMap((launches) =>
+        launches.checkWorktreeBase({
+          projectId,
+          workspaceStrategy: { type: "worktree", baseRef: "HEAD" },
+        }),
+      ),
+      Effect.result,
+      Effect.provide(harness.layer),
+    );
+    assert.isTrue(Result.isFailure(result));
+    if (Result.isFailure(result)) {
+      assert.instanceOf(result.failure, ThreadLaunch.ThreadLaunchRepositoryUnusableError);
+      assert.strictEqual(result.failure.cause, failure);
+      assert.include(result.failure.message, "core.worktree");
+    }
+  }),
+);
+
 it.effect("runs a person's worktree request in a plain folder with nothing to check out", () =>
   Effect.gen(function* () {
     const harness = makeHarness({
