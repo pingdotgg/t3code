@@ -1,6 +1,7 @@
 import { FilePasswordPrompt } from "./FilePasswordPrompt";
 import { errorDisplayMessage, Marked } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
   ARCHIVE_MAX_BYTES,
@@ -72,17 +73,17 @@ interface ZipArchive {
   readonly fileCount: number;
 }
 
-// title and detail hold msg() strings; they resolve where they render.
+// title and detail hold msg() strings; they resolve where they render. TOO_LARGE has no
+// detail because its size must be formatted in the app's locale, which only render knows.
 const ZipFailure = Schema.Struct({
   title: Schema.String,
-  detail: Marked,
+  detail: Schema.optionalKey(Marked),
   retry: Schema.Boolean,
 });
 type ZipFailure = typeof ZipFailure.Type;
 
 const TOO_LARGE: ZipFailure = {
   title: msg("Too large to browse here"),
-  detail: msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES) }}. Save the ZIP to open it in another app.`,
   retry: false,
 };
 const CANCELLED: ZipFailure = {
@@ -283,6 +284,7 @@ function ZipTreeRowView(props: {
   const entry = node.entry;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const folder = entry ? null : zipFolderLabel(node.label);
   return (
     <Pressable
@@ -318,7 +320,7 @@ function ZipTreeRowView(props: {
       </Text>
       <Text className="text-xs text-foreground-muted">
         {entry
-          ? formatAttachmentSize(entry.sizeBytes, messages)
+          ? formatAttachmentSize(entry.sizeBytes, messages, locale)
           : props.collapsed
             ? gt`${plural(
                 { count: node.fileCount },
@@ -375,19 +377,20 @@ function ZipArchiveProgress(props: {
   const { timeLeft } = props;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   return (
     <View className="flex-1 justify-center gap-3 bg-sheet px-8">
       <Text className="text-xl font-t3-semibold text-foreground">
         {props.totalBytes > 0 ? (
           <T>
-            <Var>{formatAttachmentSize(props.receivedBytes, messages)}</Var>
+            <Var>{formatAttachmentSize(props.receivedBytes, messages, locale)}</Var>
             <Text className="text-xl text-foreground-muted">
               {" "}
-              of <Var>{formatAttachmentSize(props.totalBytes, messages)}</Var>
+              of <Var>{formatAttachmentSize(props.totalBytes, messages, locale)}</Var>
             </Text>
           </T>
         ) : (
-          formatAttachmentSize(props.receivedBytes, messages)
+          formatAttachmentSize(props.receivedBytes, messages, locale)
         )}
       </Text>
       <Progress
@@ -411,12 +414,17 @@ function ZipArchiveFailure(props: {
 }) {
   const gt = useGT();
   const resolveMessage = useMessages();
+  const locale = useFormattingLocale();
   return (
     <View className="flex-1 items-center justify-center bg-sheet px-6">
       <EmptyState
         variant="plain"
         title={resolveMessage(props.failure.title)}
-        detail={resolveMessage(props.failure.detail)}
+        detail={
+          props.failure.detail === undefined
+            ? gt`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES, resolveMessage, locale) }}. Save the ZIP to open it in another app.`
+            : resolveMessage(props.failure.detail)
+        }
         action={
           <View className="flex-row gap-3">
             {props.failure.retry ? (
@@ -551,6 +559,7 @@ export function ZipArchiveView(props: {
   const { state, unlock, retry, cancel } = useZipArchive(props);
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const [selection, setSelection] = useState<{
     readonly archive: ZipArchive;
     readonly entry: ZipEntry;
@@ -571,8 +580,8 @@ export function ZipArchiveView(props: {
                 ? gt`${plural(
                     { count: archive.fileCount },
                     {
-                      one: part`${{ count: archive.fileCount }} file · ${{ size: formatAttachmentSize(props.sizeBytes, messages) }}`,
-                      other: part`${{ count: archive.fileCount }} files · ${{ size: formatAttachmentSize(props.sizeBytes, messages) }}`,
+                      one: part`${{ count: archive.fileCount }} file · ${{ size: formatAttachmentSize(props.sizeBytes, messages, locale) }}`,
+                      other: part`${{ count: archive.fileCount }} files · ${{ size: formatAttachmentSize(props.sizeBytes, messages, locale) }}`,
                     },
                   )}`
                 : gt`${plural(
@@ -687,6 +696,7 @@ function ZipEntryView(props: {
   const { entry, draftKey, maxAttachmentBytes } = props;
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const { mimeType } = entry;
   const previewKind = filePreviewKind({ name: entry.name, mimeType });
   const isText = previewKind === "text" || previewKind === "markdown" || previewKind === "html";
@@ -797,7 +807,7 @@ function ZipEntryView(props: {
     rendered,
   });
   const folders = entry.path.split("/").slice(0, -1);
-  const subtitle = `${[props.archiveName, ...folders].join(" / ")} · ${formatAttachmentSize(entry.sizeBytes, messages)}`;
+  const subtitle = `${[props.archiveName, ...folders].join(" / ")} · ${formatAttachmentSize(entry.sizeBytes, messages, locale)}`;
   return (
     <View className="flex-1 bg-sheet">
       <AppBar
@@ -850,7 +860,7 @@ function ZipEntryView(props: {
             }
             detail={
               content.reason === "tooBig"
-                ? gt`Previews stop at ${{ size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, messages) }}. Save the file to open it in another app.`
+                ? gt`Previews stop at ${{ size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, messages, locale) }}. Save the file to open it in another app.`
                 : (content.detail ?? gt`Could not read this file.`)
             }
             action={
