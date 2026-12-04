@@ -153,7 +153,9 @@ function shouldDropMissingPartialTurnItem(
   if (projection.visibleTurnItems.some((row) => row.sourceItemId === item.id)) {
     return false;
   }
-  if (item.runId === null) return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
+  if (item.runId === null) {
+    return isBelowPartialWindow(projection, item, latestLocalTurnOrdinal);
+  }
   // A queued run keeps the ordinal it got when queued, so a steer sent later
   // can raise the watermark past it. Items of a run that has not finished are
   // new, not unloaded history: the first lands while the run is still queued,

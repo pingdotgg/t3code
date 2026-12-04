@@ -80,8 +80,9 @@ import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
 import {
-  IDLE_ONLY_PROJECTION_FILTER,
-  shouldSkipIdleOnlyWorktreeRestore,
+  loadThreadSendTarget,
+  resolveThreadSendDispatchMode,
+  shouldSkipIdleOnlyWorktreeRestoreEffect,
 } from "../fork/threadSend/threadSend.ts";
 import { routineSpan } from "@t3tools/shared/observability";
 
@@ -905,16 +906,7 @@ const make = Effect.gen(function* () {
   const sendToThread: ThreadManagementServiceShape["sendToThread"] = Effect.fn(
     "ThreadManagementService.sendToThread",
   )(function* (input) {
-    const idleOnlyTarget =
-      input.idleOnly === true
-        ? yield* getProjectThreadRecords(
-            input,
-            ["runs", "providerTurns", "turnItems", "runtimeRequests"],
-            IDLE_ONLY_PROJECTION_FILTER,
-          )
-        : undefined;
-    const target =
-      idleOnlyTarget ?? (yield* getProjectThreadRecords(input, ["runs", "providerTurns"]));
+    const { target, idleOnlyTarget } = yield* loadThreadSendTarget(input, getProjectThreadRecords);
     if (input.idleOnly !== true && target.thread.archivedAt !== null) {
       return yield* new ThreadManagementThreadArchivedError({
         threadId: input.threadId,
@@ -947,9 +939,7 @@ const make = Effect.gen(function* () {
       OrchestrationV2Command,
       { readonly type: "message.dispatch" }
     >["dispatchMode"];
-    if (input.idleOnly === true) {
-      dispatchMode = { type: "start_immediately" };
-    } else if (!startsNewTurn && (explicitSteer || mode === "auto") && steerableRun !== undefined) {
+    if (!startsNewTurn && (explicitSteer || mode === "auto") && steerableRun !== undefined) {
       dispatchMode = {
         type: mode === "restart" ? "restart_active" : "steer_active",
         targetRunId: steerableRun.id,
@@ -962,20 +952,20 @@ const make = Effect.gen(function* () {
             : "start_immediately",
       };
     }
+    const sendMode = resolveThreadSendDispatchMode(input, mode, dispatchMode);
 
     // Turn start would fail on its own after the send reported success; a replay keeps its answer.
     // A live steer and a receipt replay without a target turn need no workspace.
-    const skipWorktreeRestore =
-      idleOnlyTarget !== undefined &&
-      shouldSkipIdleOnlyWorktreeRestore(input, idleOnlyTarget, {
-        nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-        providerEnabled: resolveProjectProviderInstanceEnabled(
-          yield* serverSettings.getSettings.pipe(Effect.orDie),
-          idleOnlyTarget.thread.projectId,
-          (input.modelSelection ?? idleOnlyTarget.thread.modelSelection).instanceId,
-        ),
-      });
-    if (!missingSteeringTarget && dispatchMode.type !== "steer_active" && !skipWorktreeRestore) {
+    const skipWorktreeRestore = yield* shouldSkipIdleOnlyWorktreeRestoreEffect(
+      input,
+      idleOnlyTarget,
+      serverSettings,
+    );
+    if (
+      !missingSteeringTarget &&
+      sendMode.dispatchMode.type !== "steer_active" &&
+      !skipWorktreeRestore
+    ) {
       yield* worktreeRestore
         .restore(target.thread)
         .pipe(
@@ -1008,9 +998,9 @@ const make = Effect.gen(function* () {
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
       ...(input.idleOnly === true ? { idleOnly: true as const } : {}),
-      dispatchMode,
+      dispatchMode: sendMode.dispatchMode,
       ...(mode === "auto" ? { deliveryIntent: "auto" } : {}),
-      ...(mode === "queue" && input.idleOnly !== true ? { explicitQueue: true as const } : {}),
+      ...(sendMode.explicitQueue ? { explicitQueue: true as const } : {}),
       createdBy: input.createdBy,
       creationSource: input.creationSource,
     });

@@ -1241,9 +1241,15 @@ function acpMcpContext(
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
   resolveCommand: (server: string, command: string) => string = (_server, command) => command,
+  threadId: ThreadId | null = null,
 ): AcpMcpContext {
   if (session === undefined) {
-    return { servers: [], acpServers: [], httpServers: [] };
+    return {
+      servers: [],
+      acpServers: [],
+      httpServers: [],
+      ...(threadId === null ? {} : { processEnvironment: { T3CODE_THREAD_ID: threadId } }),
+    };
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
@@ -2614,6 +2620,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.deferMcpTools,
             callLauncher,
             (server, command) => commands.get(server) ?? command,
+            threadId,
           );
         });
   const driver = flavor.driver;

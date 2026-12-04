@@ -126,6 +126,10 @@ import * as PreviewBrowserMode from "./fork/previewBrowserMode.ts";
 import * as ChatModeHttp from "./fork/chatMode/http.ts";
 import * as HostFilesHttp from "./fork/hostFiles/http.ts";
 import * as ProcessRunner from "./processRunner.ts";
+import {
+  captureAndStripFyiForwardCommand,
+  FyiForwardCommand,
+} from "./fork/threadSend/fyiForwarder.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -1021,6 +1025,9 @@ const layerMakeServer = Layer.unwrap(
     const routesReady = yield* Deferred.make<void>();
     const layerLauncher = ServiceLauncherClient.layer;
 
+    // Capture and strip the FYI forwarder command before fixPath or any child process starts.
+    const fyiForwardCommand =
+      (yield* FyiForwardCommand) ?? (yield* captureAndStripFyiForwardCommand);
     // fixPath rewrites PATH, so pin the launcher the shell chose before it does.
     const invokedAs = (yield* resolveLauncherPath) ?? (yield* HostProcess.InvokedAs);
     yield* fixPath({ shellEnvironmentPrepared: config.shellEnvironmentPrepared });
@@ -1474,13 +1481,17 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerPlatformServices),
       Layer.provideMerge(FeatureFlags.layer),
       Layer.provide(Layer.succeed(HostProcess.InvokedAs, invokedAs)),
+      Layer.provide(Layer.succeed(FyiForwardCommand, fyiForwardCommand)),
     );
   }),
 ).pipe(Layer.provide(ProcessRunner.layer));
 
-export const runServer = Layer.launch(
-  // For the layers above whose spawner requirement is not met by one of them.
-  layerMakeServer.pipe(
-    Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(layerSpawner))),
+export const runServer = Effect.flatMap(captureAndStripFyiForwardCommand, (fyiForwardCommand) =>
+  Layer.launch(
+    // For the layers above whose spawner requirement is not met by one of them.
+    layerMakeServer.pipe(
+      Layer.provide(Layer.succeed(FyiForwardCommand, fyiForwardCommand)),
+      Layer.provide(ProcessLauncher.layerServer.pipe(Layer.provide(layerSpawner))),
+    ),
   ),
 );

@@ -280,4 +280,174 @@ describe("silent thread send triggers on Mobile", () => {
       "Finished mobile answer from Turn 1",
     );
   });
+
+  it("keeps silent steers out of Mobile run folds, activity groups, and Zen mode", () => {
+    const humanId = MessageId.make("msg-human-steer");
+    for (const inputIntent of ["steer", "promoted_queued_to_steer"] as const) {
+      const steerSilentId = silentTriggerMessageId(MessageId.make(`mobile-steer-${inputIntent}`));
+      const commandItem = (ordinal: number): OrchestrationV2TurnItem => ({
+        id: TurnItemId.make(`item-cmd-${inputIntent}-${ordinal}`),
+        threadId,
+        runId: run1,
+        nodeId: node1,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: `Run step-${ordinal}`,
+        ordinal,
+        type: "command_execution",
+        status: "completed",
+        startedAt: ts(ordinal),
+        updatedAt: ts(ordinal + 1),
+        completedAt: ts(ordinal + 1),
+        input: `echo step-${ordinal}`,
+        output: `step-${ordinal}`,
+        exitCode: 0,
+      });
+      const steerItem: OrchestrationV2TurnItem = {
+        id: TurnItemId.make(`item-steer-${inputIntent}`),
+        threadId,
+        runId: run1,
+        nodeId: node1,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        ordinal: 4,
+        type: "user_message",
+        status: "completed",
+        startedAt: ts(4),
+        updatedAt: ts(4),
+        completedAt: ts(4),
+        messageId: steerSilentId,
+        text: "Hidden steer",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "mcp",
+        inputIntent,
+      };
+      const humanItem: OrchestrationV2TurnItem = {
+        id: TurnItemId.make(`item-human-${inputIntent}`),
+        threadId,
+        runId: run1,
+        nodeId: node1,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        title: null,
+        ordinal: 1,
+        type: "user_message",
+        status: "completed",
+        startedAt: ts(1),
+        updatedAt: ts(1),
+        completedAt: ts(1),
+        messageId: humanId,
+        text: "Hello mobile",
+        attachments: [],
+        createdBy: "user",
+        creationSource: "mobile",
+        inputIntent: "turn_start",
+      };
+
+      const settledFeed = buildThreadFeed([
+        projected(0, humanItem),
+        projected(1, commandItem(2)),
+        projected(2, {
+          id: TurnItemId.make(`item-mid-asst-${inputIntent}`),
+          threadId,
+          runId: run1,
+          nodeId: node1,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 3,
+          type: "assistant_message",
+          status: "completed",
+          startedAt: ts(3),
+          updatedAt: ts(3),
+          completedAt: ts(3),
+          messageId: MessageId.make(`msg-mid-asst-${inputIntent}`),
+          text: "Intermediate update",
+          attachments: [],
+          streaming: false,
+        }),
+        projected(3, steerItem),
+        projected(4, commandItem(5)),
+        projected(5, {
+          id: TurnItemId.make(`item-final-asst-${inputIntent}`),
+          threadId,
+          runId: run1,
+          nodeId: node1,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 6,
+          type: "assistant_message",
+          status: "completed",
+          startedAt: ts(6),
+          updatedAt: ts(6),
+          completedAt: ts(6),
+          messageId: MessageId.make(`msg-final-asst-${inputIntent}`),
+          text: "Final answer",
+          attachments: [],
+          streaming: false,
+        }),
+      ]);
+
+      const presented = deriveThreadFeedPresentation(
+        settledFeed,
+        null,
+        new Set(),
+        new Set(),
+        null,
+        false,
+        undefined,
+        {
+          toolCallVisibility: "showAll",
+          revealedMessageId: null,
+          chatPresentation: false,
+        },
+      );
+      const folds = presented.filter((entry) => entry.type === "run-fold");
+      expect(folds).toHaveLength(1);
+      expect(folds[0]?.type === "run-fold" ? folds[0].runId : null).toBe(run1);
+
+      const zenPresented = deriveThreadFeedPresentation(
+        settledFeed,
+        null,
+        new Set(),
+        new Set(),
+        null,
+        false,
+        undefined,
+        {
+          toolCallVisibility: "zen",
+          revealedMessageId: null,
+          chatPresentation: false,
+        },
+      );
+      expect(
+        zenPresented.flatMap((entry) => (entry.type === "message" ? [entry.message.text] : [])),
+      ).toEqual(["Hello mobile", "Final answer"]);
+
+      const liveFeed = buildThreadFeed([
+        projected(0, humanItem),
+        projected(1, commandItem(2)),
+        projected(2, steerItem),
+        projected(3, commandItem(5)),
+      ]);
+      const activityGroups = liveFeed.filter((entry) => entry.type === "activity-group");
+      expect(activityGroups).toHaveLength(1);
+      expect(
+        activityGroups[0]?.type === "activity-group" ? activityGroups[0].activities : [],
+      ).toHaveLength(2);
+    }
+  });
 });

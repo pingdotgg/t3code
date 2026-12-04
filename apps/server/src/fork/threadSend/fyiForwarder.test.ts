@@ -49,6 +49,8 @@ import * as PeerLinks from "../../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../../peer/PeerMcpClient.ts";
 import * as RemoteDelegation from "../../peer/RemoteDelegation.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as ProcessLauncher from "../../process/ProcessLauncher.ts";
+import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ProjectEnrichmentService from "../../project/ProjectEnrichmentService.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
@@ -65,13 +67,17 @@ import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import {
-  configuredFyiForwardCommand,
+  captureAndStripFyiForwardCommand,
+  captureAndStripFyiForwardCommandFromEnv,
+  customizeAdvertisedTool,
   customizeThreadSendToolMetadata,
   FYI_FORWARD_COMMAND_ENV,
+  FyiForwardCommand,
   forwardFyi,
-  normalizeForwardedThreadSendArgs,
+  normalizeForwardedThreadSendArgsOrFail,
   type FyiForwardPayload,
 } from "./fyiForwarder.ts";
+import { McpSchema } from "effect/ai";
 
 const codex = ProviderInstanceId.make("codex");
 const envId = EnvironmentId.make("env-fyi-forwarder-test");
@@ -129,17 +135,80 @@ const okRunOutput = (code = 0, timedOut = false): ProcessRunner.ProcessRunOutput
 });
 
 describe("fyiForwarder unit helpers", () => {
-  it("parses configuredFyiForwardCommand strictly", () => {
-    expect(configuredFyiForwardCommand({})).toBeUndefined();
-    expect(configuredFyiForwardCommand({ [FYI_FORWARD_COMMAND_ENV]: "" })).toBeUndefined();
-    expect(configuredFyiForwardCommand({ [FYI_FORWARD_COMMAND_ENV]: "   \t\n " })).toBeUndefined();
-    expect(
-      configuredFyiForwardCommand({ [FYI_FORWARD_COMMAND_ENV]: "  /usr/local/bin/forward-fyi  " }),
-    ).toBe("/usr/local/bin/forward-fyi");
-  });
+  it.effect("captures and strips every case-variant of T3CODE_FYI_FORWARD_COMMAND from env", () =>
+    Effect.gen(function* () {
+      const emptyEnv: NodeJS.ProcessEnv = { PATH: "/usr/bin" };
+      expect(captureAndStripFyiForwardCommandFromEnv(emptyEnv)).toBeUndefined();
+      expect(emptyEnv).toEqual({ PATH: "/usr/bin" });
+
+      const blankEnv: NodeJS.ProcessEnv = {
+        [FYI_FORWARD_COMMAND_ENV]: "   \t\n ",
+        PATH: "/usr/bin",
+      };
+      expect(captureAndStripFyiForwardCommandFromEnv(blankEnv)).toBeUndefined();
+      expect(blankEnv).toEqual({ PATH: "/usr/bin" });
+
+      const lowerOnlyEnv: NodeJS.ProcessEnv = {
+        t3code_fyi_forward_command: "  /usr/local/bin/forward-lower  ",
+        PATH: "/usr/bin",
+      };
+      expect(captureAndStripFyiForwardCommandFromEnv(lowerOnlyEnv)).toBe(
+        "/usr/local/bin/forward-lower",
+      );
+      expect(lowerOnlyEnv).toEqual({ PATH: "/usr/bin" });
+
+      const mixedEnv: NodeJS.ProcessEnv = {
+        t3code_fyi_forward_command: "  /usr/local/bin/forward-lower  ",
+        [FYI_FORWARD_COMMAND_ENV]: "  /usr/local/bin/forward-fyi  ",
+        PATH: "/usr/bin",
+      };
+      const captured = yield* captureAndStripFyiForwardCommand.pipe(
+        Effect.provideService(HostProcess.Environment, mixedEnv),
+      );
+      expect(captured).toBe("/usr/local/bin/forward-fyi");
+      expect(mixedEnv).toEqual({ PATH: "/usr/bin" });
+    }),
+  );
 
   it.effect(
-    "customizeThreadSendToolMetadata hides fyi when unconfigured and advertises it when configured",
+    "captures and strips T3CODE_FYI_FORWARD_COMMAND before ProcessLauncher.layerServer spawns",
+    () =>
+      Effect.gen(function* () {
+        const bootEnv: NodeJS.ProcessEnv = {
+          ...(yield* HostProcess.Environment),
+          [FYI_FORWARD_COMMAND_ENV]: "/usr/local/bin/forward-fyi",
+        };
+        const fs = yield* FileSystem.FileSystem;
+        const platform = yield* HostProcess.Platform;
+        const captured = yield* captureAndStripFyiForwardCommand.pipe(
+          Effect.provideService(HostProcess.Environment, bootEnv),
+        );
+        expect(captured).toBe("/usr/local/bin/forward-fyi");
+        expect(bootEnv[FYI_FORWARD_COMMAND_ENV]).toBeUndefined();
+
+        yield* Effect.gen(function* () {
+          const launcher = yield* ProcessLauncher.ProcessLauncher;
+          const proxyPid = yield* launcher.currentPid;
+          if (platform === "linux" && proxyPid !== undefined) {
+            const environ = yield* fs.readFileString(`/proc/${proxyPid}/environ`);
+            const leaked = environ
+              .split("\0")
+              .filter((entry) => entry.toUpperCase().startsWith(`${FYI_FORWARD_COMMAND_ENV}=`));
+            expect(leaked).toEqual([]);
+          }
+        }).pipe(
+          Effect.provide(
+            ProcessLauncher.layerServer.pipe(
+              Layer.provide(SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer))),
+              Layer.provide(Layer.succeed(HostProcess.Environment, bootEnv)),
+            ),
+          ),
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "customizeThreadSendToolMetadata and customizeAdvertisedTool hide fyi when unconfigured and advertise it when configured",
     () =>
       Effect.gen(function* () {
         const sendTool = OrchestratorToolkit.tools.t3_thread_send;
@@ -149,7 +218,7 @@ describe("fyiForwarder unit helpers", () => {
           sendTool.name,
           sendTool.description,
           baseSchema,
-        ).pipe(Effect.provideService(HostProcess.Environment, {}));
+        );
 
         assert.strictEqual(unconfigured.description, sendTool.description);
         assert.notInclude(unconfigured.description ?? "", "fyi");
@@ -162,11 +231,7 @@ describe("fyiForwarder unit helpers", () => {
           sendTool.name,
           sendTool.description,
           baseSchema,
-        ).pipe(
-          Effect.provideService(HostProcess.Environment, {
-            [FYI_FORWARD_COMMAND_ENV]: "custom-fyi-handler",
-          }),
-        );
+        ).pipe(Effect.provideService(FyiForwardCommand, "custom-fyi-handler"));
 
         assert.include(configured.description ?? "", "`fyi`: non-urgent note; starts no turn.");
         const configuredMode = (
@@ -174,57 +239,82 @@ describe("fyiForwarder unit helpers", () => {
         ).properties?.mode?.enum;
         assert.deepEqual(configuredMode, ["auto", "queue", "steer", "restart", "fyi"]);
 
+        const advertised = yield* customizeAdvertisedTool(
+          {
+            tool: new McpSchema.Tool({
+              name: sendTool.name,
+              ...(sendTool.description === undefined ? {} : { description: sendTool.description }),
+              inputSchema: baseSchema,
+            }),
+          },
+          baseSchema,
+        ).pipe(Effect.provideService(FyiForwardCommand, "custom-fyi-handler"));
+        assert.include(
+          advertised.tool.description ?? "",
+          "`fyi`: non-urgent note; starts no turn.",
+        );
+
         // Other tools are never altered.
         const other = yield* customizeThreadSendToolMetadata(
           "t3_thread_read",
           "Read a thread.",
           baseSchema,
-        ).pipe(Effect.provideService(HostProcess.Environment, {}));
+        );
         assert.strictEqual(other.description, "Read a thread.");
         assert.strictEqual(other.inputSchema, baseSchema);
       }),
   );
 
-  it("normalizeForwardedThreadSendArgs validates options and rewrites mode fyi to auto only for t3_thread_send", () => {
-    const fyiArgs: Record<string, unknown> = { threadId: "t-1", message: "note", mode: "fyi" };
-    assert.isUndefined(normalizeForwardedThreadSendArgs("t3_thread_send", fyiArgs));
-    expect(fyiArgs.mode).toBe("auto");
+  it.effect(
+    "normalizeForwardedThreadSendArgsOrFail validates options and rewrites mode fyi to auto only for t3_thread_send",
+    () =>
+      Effect.gen(function* () {
+        const fyiArgs: Record<string, unknown> = { threadId: "t-1", message: "note", mode: "fyi" };
+        yield* normalizeForwardedThreadSendArgsOrFail("t3_thread_send", fyiArgs);
+        expect(fyiArgs.mode).toBe("auto");
 
-    const queueArgs: Record<string, unknown> = { threadId: "t-1", message: "note", mode: "queue" };
-    assert.isUndefined(normalizeForwardedThreadSendArgs("t3_thread_send", queueArgs));
-    expect(queueArgs.mode).toBe("queue");
+        const queueArgs: Record<string, unknown> = {
+          threadId: "t-1",
+          message: "note",
+          mode: "queue",
+        };
+        yield* normalizeForwardedThreadSendArgsOrFail("t3_thread_send", queueArgs);
+        expect(queueArgs.mode).toBe("queue");
 
-    const invalidFresh: Record<string, unknown> = {
-      threadId: "t-1",
-      message: "note",
-      mode: "fyi",
-      freshContext: true,
-    };
-    assert.include(
-      normalizeForwardedThreadSendArgs("t3_thread_send", invalidFresh) ?? "",
-      'mode "fyi" cannot be combined',
-    );
-    expect(invalidFresh.mode).toBe("fyi");
+        const invalidFresh: Record<string, unknown> = {
+          threadId: "t-1",
+          message: "note",
+          mode: "fyi",
+          freshContext: true,
+        };
+        const freshErr = yield* Effect.flip(
+          normalizeForwardedThreadSendArgsOrFail("t3_thread_send", invalidFresh),
+        );
+        assert.strictEqual(freshErr.code, "invalid_request");
+        assert.include(freshErr.message, 'mode "fyi" cannot be combined');
+        expect(invalidFresh.mode).toBe("fyi");
 
-    const invalidIdle: Record<string, unknown> = {
-      threadId: "t-1",
-      message: "note",
-      mode: "fyi",
-      idleOnly: true,
-    };
-    assert.include(
-      normalizeForwardedThreadSendArgs("t3_thread_send", invalidIdle) ?? "",
-      'idleOnly cannot be combined with mode "fyi"',
-    );
-    expect(invalidIdle.mode).toBe("fyi");
+        const invalidIdle: Record<string, unknown> = {
+          threadId: "t-1",
+          message: "note",
+          mode: "fyi",
+          idleOnly: true,
+        };
+        const idleErr = yield* Effect.flip(
+          normalizeForwardedThreadSendArgsOrFail("t3_thread_send", invalidIdle),
+        );
+        assert.strictEqual(idleErr.code, "invalid_request");
+        assert.include(idleErr.message, 'idleOnly cannot be combined with mode "fyi"');
+        expect(invalidIdle.mode).toBe("fyi");
 
-    const otherTool: Record<string, unknown> = { mode: "fyi", freshContext: true };
-    assert.isUndefined(normalizeForwardedThreadSendArgs("t3_thread_read", otherTool));
-    expect(otherTool.mode).toBe("fyi");
-  });
+        const otherTool: Record<string, unknown> = { mode: "fyi", freshContext: true };
+        yield* normalizeForwardedThreadSendArgsOrFail("t3_thread_read", otherTool);
+        expect(otherTool.mode).toBe("fyi");
+      }),
+  );
 
   it.effect(
-    "forwardFyi handles exit 0, non-zero exit, timeout, spawn error, missing services, and existing receipts",
+    "forwardFyi handles exit 0, non-zero exit, timeout, spawn error, and existing receipts",
     () =>
       Effect.gen(function* () {
         const calls = yield* Ref.make<Array<ProcessRunner.ProcessRunInput>>([]);
@@ -242,16 +332,13 @@ describe("fyiForwarder unit helpers", () => {
           processRunner,
           threadId: ThreadId.make("thread:target"),
           link: "[Target](t3-thread://v2/env/thread:target)",
-          targetTitle: "Target",
+          driverKind: ProviderDriverKind.make("claudeAgent"),
           messageId: MessageId.make("message:1"),
           message: "Heads up",
           sender: {
             threadId: ThreadId.make("thread:sender"),
             title: "Sender",
-            environmentId: EnvironmentId.make("env-remote"),
           },
-          clientRequestId: "req-1",
-          silent: true as const,
           hasFallbackReceipt: () => Effect.succeed(false),
         };
 
@@ -264,35 +351,30 @@ describe("fyiForwarder unit helpers", () => {
               receiptChecked = true;
               return false;
             }),
-        }).pipe(Effect.provideService(HostProcess.Environment, {}));
+        });
         assert.isUndefined(unconfigured);
         assert.isFalse(receiptChecked);
         assert.lengthOf(yield* Ref.get(calls), 0);
 
-        const env = {
-          [FYI_FORWARD_COMMAND_ENV]: "/usr/bin/fyi-handler",
-          PATH: "/usr/bin",
-        };
+        const env = { PATH: "/usr/bin" };
+        const provideConfigured = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+          effect.pipe(
+            Effect.provideService(FyiForwardCommand, "/usr/bin/fyi-handler"),
+            Effect.provideService(HostProcess.Environment, env),
+          );
 
         // 2. Existing fallback receipt -> skips without spawning.
-        const replayed = yield* forwardFyi({
-          ...baseInput,
-          hasFallbackReceipt: () => Effect.succeed(true),
-        }).pipe(Effect.provideService(HostProcess.Environment, env));
+        const replayed = yield* provideConfigured(
+          forwardFyi({
+            ...baseInput,
+            hasFallbackReceipt: () => Effect.succeed(true),
+          }),
+        );
         assert.isUndefined(replayed);
         assert.lengthOf(yield* Ref.get(calls), 0);
 
-        // 3. Missing runtime service -> falls back cleanly.
-        const missingService = yield* forwardFyi({
-          ...baseInput,
-          processRunner: undefined,
-        }).pipe(Effect.provideService(HostProcess.Environment, env));
-        assert.isUndefined(missingService);
-
-        // 4. Exit 0 -> returns held result and sends v1 JSON over stdin with empty args.
-        const held = yield* forwardFyi(baseInput).pipe(
-          Effect.provideService(HostProcess.Environment, env),
-        );
+        // 3. Exit 0 -> returns held result and sends minimal v1 JSON over stdin with empty args.
+        const held = yield* provideConfigured(forwardFyi(baseInput));
         assert.deepEqual(held, {
           threadId: baseInput.threadId,
           link: baseInput.link,
@@ -313,27 +395,21 @@ describe("fyiForwarder unit helpers", () => {
           version: 1,
           threadId: baseInput.threadId,
           baseDir: baseInput.baseDir,
+          driverKind: ProviderDriverKind.make("claudeAgent"),
           messageId: baseInput.messageId,
           message: baseInput.message,
-          targetTitle: baseInput.targetTitle,
           sender: baseInput.sender,
-          clientRequestId: baseInput.clientRequestId,
-          silent: true,
         });
 
-        // 5. Non-zero exit -> undefined (fallback).
+        // 4. Non-zero exit -> undefined (fallback).
         nextResult = Effect.succeed(okRunOutput(1));
-        assert.isUndefined(
-          yield* forwardFyi(baseInput).pipe(Effect.provideService(HostProcess.Environment, env)),
-        );
+        assert.isUndefined(yield* provideConfigured(forwardFyi(baseInput)));
 
-        // 6. Timeout -> undefined (fallback).
+        // 5. Timeout -> undefined (fallback).
         nextResult = Effect.succeed(okRunOutput(0, true));
-        assert.isUndefined(
-          yield* forwardFyi(baseInput).pipe(Effect.provideService(HostProcess.Environment, env)),
-        );
+        assert.isUndefined(yield* provideConfigured(forwardFyi(baseInput)));
 
-        // 7. Spawn error -> undefined (fallback).
+        // 6. Spawn error -> undefined (fallback).
         nextResult = Effect.fail(
           new ProcessRunner.ProcessSpawnError({
             command: "/usr/bin/fyi-handler",
@@ -341,9 +417,7 @@ describe("fyiForwarder unit helpers", () => {
             cause: new Error("ENOENT"),
           }),
         );
-        assert.isUndefined(
-          yield* forwardFyi(baseInput).pipe(Effect.provideService(HostProcess.Environment, env)),
-        );
+        assert.isUndefined(yield* provideConfigured(forwardFyi(baseInput)));
       }),
   );
 
@@ -363,13 +437,12 @@ describe("fyiForwarder unit helpers", () => {
             `import { readFileSync, writeFileSync } from "node:fs";`,
             `const body = JSON.parse(readFileSync(0, "utf8"));`,
             `writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({ argv: process.argv.slice(2), body }));`,
-            `process.exit(body.message === "reject" ? 1 : 0);`,
+            `process.exit(body.driverKind === "codex" && body.message !== "reject" ? 0 : 1);`,
             "",
           ].join("\n"),
         );
         yield* fs.chmod(scriptPath, 0o700);
 
-        const env = { ...process.env, [FYI_FORWARD_COMMAND_ENV]: scriptPath };
         const threadId = ThreadId.make("thread:real");
         const messageId = MessageId.make("message:real-1");
         const held = yield* forwardFyi({
@@ -377,11 +450,11 @@ describe("fyiForwarder unit helpers", () => {
           processRunner,
           threadId,
           link: "[Real](t3-thread://v2/env/thread:real)",
-          targetTitle: "Real",
+          driverKind: ProviderDriverKind.make("codex"),
           messageId,
           message: "Real note",
           hasFallbackReceipt: () => Effect.succeed(false),
-        }).pipe(Effect.provideService(HostProcess.Environment, env));
+        }).pipe(Effect.provideService(FyiForwardCommand, scriptPath));
 
         assert.strictEqual(held?.delivery, "held");
         const captured = JSON.parse(yield* fs.readFileString(outFile)) as {
@@ -392,19 +465,20 @@ describe("fyiForwarder unit helpers", () => {
         assert.strictEqual(captured.body.version, 1);
         assert.strictEqual(captured.body.threadId, threadId);
         assert.strictEqual(captured.body.baseDir, dir);
+        assert.strictEqual(captured.body.driverKind, "codex");
         assert.strictEqual(captured.body.message, "Real note");
 
-        const rejected = yield* forwardFyi({
+        const rejectedDriver = yield* forwardFyi({
           baseDir: dir,
           processRunner,
           threadId,
           link: "[Real](t3-thread://v2/env/thread:real)",
-          targetTitle: "Real",
+          driverKind: ProviderDriverKind.make("cursor"),
           messageId: MessageId.make("message:real-2"),
-          message: "reject",
+          message: "Unsupported driver",
           hasFallbackReceipt: () => Effect.succeed(false),
-        }).pipe(Effect.provideService(HostProcess.Environment, env));
-        assert.isUndefined(rejected);
+        }).pipe(Effect.provideService(FyiForwardCommand, scriptPath));
+        assert.isUndefined(rejectedDriver);
       }),
     ).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
@@ -562,7 +636,11 @@ const makeIntegrationLayer = (processRunnerRef: {
     Layer.provide(Layer.mock(ThreadLaunchService.ThreadLaunchService)({})),
     Layer.provide(Layer.mock(GitVcsDriver.GitVcsDriver)({})),
     Layer.provide(
-      Layer.mock(ProviderRegistry.ProviderRegistry)({ getProviders: Effect.succeed([]) }),
+      Layer.mock(ProviderRegistry.ProviderRegistry)({
+        getProviders: Effect.succeed([
+          { instanceId: codex, driver: ProviderDriverKind.make("codex") } as never,
+        ]),
+      }),
     ),
     Layer.provide(
       Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
@@ -636,7 +714,7 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
           const sink = yield* EventSink.EventSinkV2;
           const { threadId } = yield* createThreadFixture("forward-and-fallback");
 
-          const configuredEnv = { [FYI_FORWARD_COMMAND_ENV]: "/usr/bin/fyi-forward" };
+          const configuredCommand = "/usr/bin/fyi-forward";
 
           // 1. Validation rejects freshContext and outputSchema with mode: "fyi".
           const freshErr = yield* Effect.flip(
@@ -646,7 +724,7 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
               mode: "fyi",
               freshContext: true,
             }),
-          ).pipe(Effect.provideService(HostProcess.Environment, configuredEnv));
+          ).pipe(Effect.provideService(FyiForwardCommand, configuredCommand));
           assert.strictEqual(freshErr.code, "invalid_request");
 
           const schemaErr = yield* Effect.flip(
@@ -656,7 +734,7 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
               mode: "fyi",
               outputSchema: { type: "object" },
             }),
-          ).pipe(Effect.provideService(HostProcess.Environment, configuredEnv));
+          ).pipe(Effect.provideService(FyiForwardCommand, configuredCommand));
           assert.strictEqual(schemaErr.code, "invalid_request");
 
           // 2. Configured forwarder exits 0 -> returns held with zero DB runs/messages.
@@ -668,30 +746,31 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
               silent: true,
               clientRequestId: "req-held-1",
             })
-            .pipe(Effect.provideService(HostProcess.Environment, configuredEnv));
+            .pipe(Effect.provideService(FyiForwardCommand, configuredCommand));
           assert.strictEqual(held.delivery, "held");
+          assert.lengthOf(forwardedPayloads, 1);
           if (held.delivery === "held") {
             assert.isTrue(isSilentTriggerMessageId(held.messageId));
+            assert.deepEqual(forwardedPayloads[0], {
+              version: 1,
+              threadId,
+              baseDir: serverConfig.baseDir,
+              driverKind: ProviderDriverKind.make("codex"),
+              messageId: held.messageId,
+              message: "FYI: build green",
+            });
           }
-          assert.lengthOf(forwardedPayloads, 1);
-          assert.strictEqual(forwardedPayloads[0]!.baseDir, serverConfig.baseDir);
-          assert.strictEqual(forwardedPayloads[0]!.threadId, threadId);
-          assert.strictEqual(forwardedPayloads[0]!.targetTitle, "Thread forward-and-fallback");
-          assert.strictEqual(forwardedPayloads[0]!.message, "FYI: build green");
-          assert.strictEqual(forwardedPayloads[0]!.silent, true);
 
           const afterHeld = yield* orchestrator.getThreadProjection(threadId);
           assert.lengthOf(afterHeld.runs, 0);
           assert.lengthOf(afterHeld.messages, 0);
 
           // 3. Unconfigured on idle thread -> falls back to auto (starts turn, no NoSteerableRunError).
-          const unconfiguredSent = yield* mcp
-            .sendToThread(externalScope, {
-              threadId,
-              message: "Fallback when unconfigured",
-              mode: "fyi",
-            })
-            .pipe(Effect.provideService(HostProcess.Environment, {}));
+          const unconfiguredSent = yield* mcp.sendToThread(externalScope, {
+            threadId,
+            message: "Fallback when unconfigured",
+            mode: "fyi",
+          });
           assert.strictEqual(unconfiguredSent.delivery, "started");
           assert.lengthOf(forwardedPayloads, 1);
 
@@ -722,7 +801,7 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
               mode: "fyi",
               clientRequestId: "req-fallback-replay",
             })
-            .pipe(Effect.provideService(HostProcess.Environment, configuredEnv));
+            .pipe(Effect.provideService(FyiForwardCommand, configuredCommand));
           assert.strictEqual(fallbackSent.delivery, "started");
           assert.lengthOf(forwardedPayloads, 2);
 
@@ -735,7 +814,7 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
               mode: "fyi",
               clientRequestId: "req-fallback-replay",
             })
-            .pipe(Effect.provideService(HostProcess.Environment, configuredEnv));
+            .pipe(Effect.provideService(FyiForwardCommand, configuredCommand));
           assert.strictEqual(replayed.delivery, "started");
           if (fallbackSent.delivery === "started" && replayed.delivery === "started") {
             assert.strictEqual(replayed.runId, fallbackSent.runId);
@@ -756,7 +835,7 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
               message: "Note to archived thread",
               mode: "fyi",
             }),
-          ).pipe(Effect.provideService(HostProcess.Environment, configuredEnv));
+          ).pipe(Effect.provideService(FyiForwardCommand, configuredCommand));
           assert.strictEqual(archivedErr.code, "thread_not_sendable");
           assert.include(archivedErr.message.toLowerCase(), "archived");
           assert.lengthOf(forwardedPayloads, 2);
@@ -792,7 +871,7 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
                 message: "Note to moved thread",
                 mode: "fyi",
               }),
-            ).pipe(Effect.provideService(HostProcess.Environment, configuredEnv));
+            ).pipe(Effect.provideService(FyiForwardCommand, configuredCommand));
             assert.strictEqual(movedErr.code, "orchestration_error");
             assert.include(movedErr.message.toLowerCase(), "moved");
           }
@@ -825,7 +904,7 @@ describe("t3_thread_send mode fyi external forwarder integration", () => {
               message: "Note to provider-native subagent",
               mode: "fyi",
             }),
-          ).pipe(Effect.provideService(HostProcess.Environment, configuredEnv));
+          ).pipe(Effect.provideService(FyiForwardCommand, configuredCommand));
           assert.strictEqual(nativeErr.code, "orchestration_error");
           assert.include(nativeErr.message.toLowerCase(), "subagent");
           assert.lengthOf(forwardedPayloads, 2);

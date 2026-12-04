@@ -33,7 +33,6 @@ import {
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
-  isSilentTriggerMessageId,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -213,7 +212,7 @@ import {
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import {
   assertIdleOnlyCommandUnderLock,
-  IDLE_ONLY_PROJECTION_FILTER,
+  omitSilentSteerStopNotice,
   OrchestratorIdleOnlySkippedError,
 } from "../fork/threadSend/threadSend.ts";
 import { isStaleTransientRetryUnderLock } from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
@@ -3810,48 +3809,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
         const now = yield* DateTime.now;
-        const stopEvents = [
-          {
-            type: "turn-item.updated" as const,
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
-          },
-          {
-            type: "turn-item.updated" as const,
-            threadId,
-            runId: run.id,
-            ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
-            providerInstanceId: run.providerInstanceId,
-            occurredAt: now,
-            payload: {
-              id: idAllocator.derive.runSignalTurnItem({
-                runId: run.id,
-                signal: `unread-steer:${message.id}`,
-              }),
+        yield* writeSystemEvents(
+          omitSilentSteerStopNotice(message.id, [
+            {
+              type: "turn-item.updated",
               threadId,
               runId: run.id,
-              nodeId: item.nodeId,
-              providerThreadId: item.providerThreadId ?? null,
-              providerTurnId: item.providerTurnId ?? null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: item.ordinal,
-              type: "system_notice" as const,
-              status: "completed" as const,
-              title: "Steer delivery not confirmed",
-              message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
-              startedAt: now,
-              completedAt: now,
-              updatedAt: now,
+              ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
             },
-          },
-        ];
-        yield* writeSystemEvents(
-          isSilentTriggerMessageId(message.id) ? stopEvents.slice(0, 1) : stopEvents,
+            {
+              type: "turn-item.updated",
+              threadId,
+              runId: run.id,
+              ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
+              providerInstanceId: run.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: idAllocator.derive.runSignalTurnItem({
+                  runId: run.id,
+                  signal: `unread-steer:${message.id}`,
+                }),
+                threadId,
+                runId: run.id,
+                nodeId: item.nodeId,
+                providerThreadId: item.providerThreadId ?? null,
+                providerTurnId: item.providerTurnId ?? null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: item.ordinal,
+                type: "system_notice" as const,
+                status: "completed" as const,
+                title: "Steer delivery not confirmed",
+                message: `The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "${message.text}"`,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            },
+          ]),
         );
         continue;
       }
@@ -17490,28 +17488,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
     }
 
-    if (command.type === "message.dispatch" && command.idleOnly === true) {
-      yield* assertIdleOnlyCommandUnderLock({
-        command,
-        findThread,
-        getRecords: (threadId) =>
-          projectionStore
-            .getThreadRecords(
-              threadId,
-              ["runs", "turnItems", "runtimeRequests"],
-              IDLE_ONLY_PROJECTION_FILTER,
-            )
-            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
-        isProviderEnabled: (projectId, instanceId) =>
-          serverSettings.getSettings.pipe(
-            Effect.orDie,
-            Effect.map((settings) =>
-              resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
-            ),
-          ),
-        isWorktreeHeld: worktreeSetupTracker.workspaceIsHeld,
-      });
-    }
+    yield* assertIdleOnlyCommandUnderLock(command, {
+      projectionStore,
+      serverSettings,
+      worktreeSetupTracker,
+    }).pipe(
+      Effect.mapError((cause) =>
+        cause._tag === "OrchestratorIdleOnlySkippedError"
+          ? cause
+          : new OrchestratorProjectionError({ threadId: commandThreadId(command), cause }),
+      ),
+    );
 
     if (
       yield* isStaleTransientRetryUnderLock(command, { projectionStore, serverSettings }).pipe(
@@ -17579,8 +17566,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorIdleOnlySkippedError"
+            cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
           ) {
             return yield* cause;
           }

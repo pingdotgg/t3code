@@ -54,7 +54,7 @@ import {
   toolOutcome,
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
-import { customizeThreadSendToolMetadata } from "../fork/threadSend/fyiForwarder.ts";
+import { customizeAdvertisedTool } from "../fork/threadSend/fyiForwarder.ts";
 import * as McpClientInput from "./McpClientInput.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
@@ -1454,22 +1454,13 @@ const withAdvertisedSchemas = Effect.fn("McpHttpServer.withAdvertisedSchemas")(f
   const tools: Record<string, Tool.Any> = toolkit.tools;
   const advertisingServer = McpServer.McpServer.of({
     ...server,
-    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function* (options) {
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
       const tool = tools[options.tool.name];
-      if (tool === undefined) return yield* server.addTool(options);
-      const customized = yield* customizeThreadSendToolMetadata(
-        options.tool.name,
-        options.tool.description,
-        advertisedJsonSchema(tool),
-      );
-      return yield* server.addTool({
-        ...options,
-        tool: new McpSchema.Tool({
-          ...options.tool,
-          ...(customized.description === undefined ? {} : { description: customized.description }),
-          inputSchema: customized.inputSchema,
-        }),
-      });
+      return tool === undefined
+        ? server.addTool(options)
+        : customizeAdvertisedTool(options, advertisedJsonSchema(tool)).pipe(
+            Effect.flatMap(server.addTool),
+          );
     }),
   });
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, advertisingServer));

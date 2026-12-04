@@ -8884,9 +8884,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       LIMIT 1
     )`;
 
-    // Mirrors isBackgroundWakeRunForShell. Stored sources keep legacy encodings, where a
-    // command is background_command, a subagent is background_task with work "subagent",
-    // and historical fyi wakes decode via fallback to background_task.
+    // Mirrors isBackgroundWakeRunForShell. Stored sources keep the legacy encoding, where a
+    // command is background_command and a subagent is background_task with work "subagent".
+    // Historical 'fyi' rows also decode via fallback to background_task.
     const isBackgroundWakeShellRun = (alias: string) => {
       const run = sql.literal(alias);
       return sql`EXISTS (

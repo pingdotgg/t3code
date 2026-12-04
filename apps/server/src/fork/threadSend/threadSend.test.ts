@@ -8,6 +8,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  isHiddenSilentUserMessage,
   isSilentTriggerMessageId,
   MessageId,
   NodeId,
@@ -85,7 +86,6 @@ import * as ChatFind from "../chatMode/ChatFind.ts";
 import * as ChatGuestShare from "../chatMode/ChatGuestShare.ts";
 import {
   idleOnlyDispatchRefusal,
-  resolveThreadSendDispatchOptions,
   shouldSkipIdleOnlyWorktreeRestore,
   validateThreadSendOptions,
 } from "./threadSend.ts";
@@ -222,22 +222,21 @@ describe("threadSend options & pure helpers", () => {
     expect(validateThreadSendOptions({ mode: "steer" })).toBeUndefined();
 
     const baseId = MessageId.make("message:mcp:test:1");
-    const normal = resolveThreadSendDispatchOptions({}, baseId);
-    expect(normal).toEqual({ messageId: baseId, createdBy: "agent" });
-    expect(isSilentTriggerMessageId(normal.messageId)).toBe(false);
+    expect(isSilentTriggerMessageId(baseId)).toBe(false);
+    expect(isHiddenSilentUserMessage({ role: "user", id: baseId })).toBe(false);
 
-    const silent = resolveThreadSendDispatchOptions({ silent: true, idleOnly: true }, baseId);
-    expect(silent.createdBy).toBe("agent");
-    expect(silent.idleOnly).toBe(true);
-    expect(silent.messageId.startsWith(SILENT_TRIGGER_MESSAGE_ID_PREFIX)).toBe(true);
-    expect(isSilentTriggerMessageId(silent.messageId)).toBe(true);
-    expect(silentTriggerMessageId(silent.messageId)).toBe(silent.messageId);
+    const silentId = silentTriggerMessageId(baseId);
+    expect(silentId.startsWith(SILENT_TRIGGER_MESSAGE_ID_PREFIX)).toBe(true);
+    expect(isSilentTriggerMessageId(silentId)).toBe(true);
+    expect(isHiddenSilentUserMessage({ role: "user", id: silentId })).toBe(true);
+    expect(isHiddenSilentUserMessage({ role: "assistant", id: silentId })).toBe(false);
+    expect(silentTriggerMessageId(silentId)).toBe(silentId);
 
     // Silent triggers preserve target-agent provenance notes (including linkedSender).
     expect(
       withMessageSenderNote(
         {
-          createdBy: silent.createdBy,
+          createdBy: "agent",
           creationSource: "mcp",
           senderThreadId: ThreadId.make("thread:caller"),
         },
@@ -247,7 +246,7 @@ describe("threadSend options & pure helpers", () => {
     expect(
       withMessageSenderNote(
         {
-          createdBy: silent.createdBy,
+          createdBy: "agent",
           creationSource: "mcp",
           linkedSender: {
             environmentId: EnvironmentId.make("env-remote"),
@@ -476,7 +475,7 @@ describe("threadSend options & pure helpers", () => {
       text: "Silent trigger",
       attachments: [],
       streaming: false,
-      createdBy: "system" as const,
+      createdBy: "agent" as const,
       creationSource: "mcp" as const,
       createdAt: baseNow,
       updatedAt: baseNow,
@@ -500,15 +499,13 @@ describe("threadSend options & pure helpers", () => {
       messageId: silentId,
       text: "Silent trigger",
       attachments: [],
-      createdBy: "system" as const,
+      createdBy: "agent" as const,
       creationSource: "mcp" as const,
       inputIntent: "turn_start" as const,
     };
 
     expect(isChatVisibleMessage(message)).toBe(false);
-    expect(isChatVisibleMessage({ ...message, createdBy: "user" })).toBe(false);
     expect(isChatVisibleTurnItem(item)).toBe(false);
-    expect(isChatVisibleTurnItem({ ...item, createdBy: "user" })).toBe(false);
     expect(
       isChatVisibleDomainEvent({
         id: EventId.make("ev-1"),

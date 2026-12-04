@@ -22,7 +22,7 @@ import * as Schema from "effect/Schema";
 import type * as Tool from "effect/ai/Tool";
 
 import { runtimeModeRank } from "../mcp/delegatedTaskModes.ts";
-import { normalizeForwardedThreadSendArgs } from "../fork/threadSend/fyiForwarder.ts";
+import { normalizeForwardedThreadSendArgsOrFail } from "../fork/threadSend/fyiForwarder.ts";
 import { assertNotLinked } from "../mcp/linkOrigin.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { readCaller, unavailable } from "../mcp/threadAccess.ts";
@@ -179,13 +179,7 @@ const make = Effect.gen(function* () {
       params,
     ).pipe(Effect.mapError(unavailable))) as Record<string, unknown>;
     const { environmentId: _target, ...args } = encoded;
-    const threadSendProblem = normalizeForwardedThreadSendArgs(toolName, args);
-    if (threadSendProblem !== undefined) {
-      return yield* new OrchestratorMcpFailure({
-        code: "invalid_request",
-        message: threadSendProblem,
-      });
-    }
+    yield* normalizeForwardedThreadSendArgsOrFail(toolName, args);
     yield* assertWithinLinkAccess(environmentId, args.runtimeMode);
     // A pending upload lives here, so it cannot go with the call.
     if (Array.isArray(args.attachments) && args.attachments.length > 0) {

@@ -8,7 +8,6 @@ import {
   isChatReplyMessageId,
   isChatReplyTurnItemId,
   isChatThread,
-  isSilentTriggerMessageId,
   type ChatAttachment,
   type OrchestrationV2Actor,
   type OrchestrationV2ConversationMessage,
@@ -40,7 +39,6 @@ interface ChatUserRecordFields {
 }
 
 function isHiddenInternalUserRecord(record: ChatUserRecordFields): boolean {
-  if (isSilentTriggerMessageId(record.id)) return true;
   if (record.idleCompaction != null) return true;
   if (
     idleCompactionOf({
@@ -226,8 +224,7 @@ export const chatThreadTagSql = (column: string): string => `(
  * `NOT (...)` is safe under SQLite three-valued logic).
  */
 export const chatHiddenUserRecordSql = (idExpr: string, payloadExpr: string): string => `(
-  ${sqlGlobPrefix(idExpr, SILENT_TRIGGER_MESSAGE_ID_PREFIX)}
-  OR json_extract(${payloadExpr}, '$.idleCompaction') IS NOT NULL
+  json_extract(${payloadExpr}, '$.idleCompaction') IS NOT NULL
   OR (
     json_type(${payloadExpr}, '$.text') IS 'text'
     AND lower(trim(json_extract(${payloadExpr}, '$.text'), ${JS_TRIM_WHITESPACE_SQL})) IS ${quoteSqlLiteral(IDLE_COMPACTION_TEXT)}

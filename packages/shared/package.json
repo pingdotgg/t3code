@@ -491,6 +491,10 @@
       "types": "./src/fork/hostFileLinks.ts",
       "import": "./src/fork/hostFileLinks.ts"
     },
+    "./agentEnvironment": {
+      "types": "./src/fork/agentEnvironment.ts",
+      "import": "./src/fork/agentEnvironment.ts"
+    },
     "./taskboardCitations": {
       "types": "./src/fork/taskboardCitations.ts",
       "import": "./src/fork/taskboardCitations.ts"

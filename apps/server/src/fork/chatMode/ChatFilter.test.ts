@@ -745,6 +745,8 @@ describe("ChatFilter", () => {
             msg: baseMessage(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}1`, {
               threadId: chatThreadId,
               text: "hello",
+              createdBy: "agent",
+              creationSource: "mcp",
             }),
             expectedVisible: false,
           },

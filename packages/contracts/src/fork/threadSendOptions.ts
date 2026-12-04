@@ -15,6 +15,40 @@ export function silentTriggerMessageId(base: MessageId): MessageId {
     : MessageId.make(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}${base}`);
 }
 
+export function isHiddenSilentUserMessage(message: {
+  readonly role: string;
+  readonly id: string;
+}): boolean {
+  return message.role === "user" && isSilentTriggerMessageId(message.id);
+}
+
+export function isHiddenSilentSteerTurnItem(item: {
+  readonly type: string;
+  readonly messageId?: string | null | undefined;
+  readonly inputIntent?: string | null | undefined;
+}): boolean {
+  return (
+    item.type === "user_message" &&
+    isSilentTriggerMessageId(item.messageId) &&
+    (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+  );
+}
+
+export const IdleOnlySkipReason = Schema.Literals([
+  "deleted",
+  "archived",
+  "settled",
+  "snoozed",
+  "queued_run",
+  "live_run",
+  "pending_request",
+  "worktree_missing",
+  "worktree_preparing",
+  "provider_disabled",
+  "usage_limit",
+]);
+export type IdleOnlySkipReason = typeof IdleOnlySkipReason.Type;
+
 export const ThreadSendOptionFields = {
   idleOnly: Schema.optional(
     Schema.Boolean.annotate({
@@ -47,7 +81,7 @@ export const OrchestratorMcpThreadSendSkippedResult = Schema.Struct({
   threadId: ThreadId,
   link: Schema.optional(Schema.String),
   delivery: Schema.Literal("skipped"),
-  reason: Schema.String,
+  reason: IdleOnlySkipReason,
 });
 export type OrchestratorMcpThreadSendSkippedResult =
   typeof OrchestratorMcpThreadSendSkippedResult.Type;

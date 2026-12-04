@@ -58,8 +58,8 @@ import { type ChatMessage, type ProposedPlan, type TurnDiffSummary } from "../..
 import {
   idleCompactionOf,
   isCompactionCommandMessage,
+  isHiddenSilentUserMessage,
   isOrchestrationV2WorkActive,
-  isSilentTriggerMessageId,
   type MessageId,
   type IdleCompactionLevel,
   type WorktreeSetupSnapshot,
@@ -2347,10 +2347,7 @@ export function deriveMessagesTimelineRows(
       continue;
     }
 
-    if (
-      timelineEntry.message.role === "user" &&
-      isSilentTriggerMessageId(timelineEntry.message.id)
-    ) {
+    if (isHiddenSilentUserMessage(timelineEntry.message)) {
       continue;
     }
 

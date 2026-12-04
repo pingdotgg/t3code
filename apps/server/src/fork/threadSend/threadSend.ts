@@ -1,17 +1,19 @@
 import {
   CommandId,
-  silentTriggerMessageId,
+  IdleOnlySkipReason,
+  isSilentTriggerMessageId,
+  resolveProjectProviderInstanceEnabled,
   ThreadId,
   type MessageId,
-  type OrchestrationV2Actor,
-  type OrchestrationV2AppThread,
+  type ModelSelection,
   type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
+  type OrchestrationV2ServerCommand,
   type OrchestrationV2ThreadProjection,
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendSkippedResult,
   type ProjectId,
-  type ProviderInstanceId,
 } from "@t3tools/contracts";
 import {
   latestExecutedRun,
@@ -21,10 +23,15 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import type * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+import type { ThreadManagementSendMode } from "../../orchestration-v2/ThreadManagementService.ts";
+import type * as WorktreeSetupTracker from "../../project/WorktreeSetupTracker.ts";
+import type * as ServerSettings from "../../serverSettings.ts";
+
 /** Recorded as no receipt, so an idle-only send skips without creating a message or run. */
 export class OrchestratorIdleOnlySkippedError extends Schema.TaggedError<OrchestratorIdleOnlySkippedError>()(
   "OrchestratorIdleOnlySkippedError",
-  { commandId: CommandId, threadId: ThreadId, reason: Schema.String },
+  { commandId: CommandId, threadId: ThreadId, reason: IdleOnlySkipReason },
 ) {
   override get message(): string {
     return `Thread ${this.threadId} is not idle (${this.reason}).`;
@@ -42,7 +49,7 @@ type IdleOnlyProjectionSlice = Pick<
 >;
 
 /** Narrow record filter carrying every item needed to evaluate `idleOnlyDispatchRefusal`. */
-export const IDLE_ONLY_PROJECTION_FILTER = {
+const IDLE_ONLY_PROJECTION_FILTER = {
   turnItemTypes: ["error", "user_message"] as const,
   turnItemStatuses: ["failed", "pending"] as const,
   runtimeRequestStatuses: ["pending"] as const,
@@ -55,19 +62,6 @@ const ENDED_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
   "interrupted",
   "rolled_back",
 ]);
-
-export type IdleOnlySkipReason =
-  | "deleted"
-  | "archived"
-  | "settled"
-  | "snoozed"
-  | "queued_run"
-  | "live_run"
-  | "pending_request"
-  | "worktree_missing"
-  | "worktree_preparing"
-  | "provider_disabled"
-  | "usage_limit";
 
 const epochMs = (iso: string | null) => {
   if (iso === null) return undefined;
@@ -91,20 +85,51 @@ export function validateThreadSendOptions(
   return undefined;
 }
 
-export function resolveThreadSendDispatchOptions(
-  input: Pick<OrchestratorMcpThreadSendInput, "idleOnly" | "silent">,
-  baseMessageId: MessageId,
+/** Keeps the cancel update for an unread silent steer while omitting the user-visible Stop notice. */
+export function omitSilentSteerStopNotice(
+  messageId: MessageId,
+  events: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>,
+): ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> {
+  return isSilentTriggerMessageId(messageId) ? events.slice(0, 1) : events;
+}
+
+export function loadThreadSendTarget<E>(
+  input: { readonly projectId: ProjectId; readonly threadId: ThreadId; readonly idleOnly?: true },
+  getProjectThreadRecords: <K extends ProjectionStore.ProjectionRecordField>(
+    target: { readonly projectId: ProjectId; readonly threadId: ThreadId },
+    fields: ReadonlyArray<K>,
+    filter?: ProjectionStore.ProjectionRecordFilter,
+  ) => Effect.Effect<ProjectionStore.ProjectionRecords<K>, E>,
+): Effect.Effect<
+  {
+    readonly target: ProjectionStore.ProjectionRecords<"runs" | "providerTurns">;
+    readonly idleOnlyTarget: IdleOnlyProjectionSlice | undefined;
+  },
+  E
+> {
+  if (input.idleOnly === true) {
+    return getProjectThreadRecords(
+      input,
+      ["runs", "providerTurns", "turnItems", "runtimeRequests"],
+      IDLE_ONLY_PROJECTION_FILTER,
+    ).pipe(Effect.map((records) => ({ target: records, idleOnlyTarget: records })));
+  }
+  return getProjectThreadRecords(input, ["runs", "providerTurns"]).pipe(
+    Effect.map((target) => ({ target, idleOnlyTarget: undefined })),
+  );
+}
+
+export function resolveThreadSendDispatchMode(
+  input: { readonly idleOnly?: true },
+  mode: ThreadManagementSendMode,
+  dispatchMode: MessageDispatchCommand["dispatchMode"],
 ): {
-  readonly messageId: MessageId;
-  readonly createdBy: OrchestrationV2Actor;
-  readonly idleOnly?: true;
+  readonly dispatchMode: MessageDispatchCommand["dispatchMode"];
+  readonly explicitQueue: boolean;
 } {
-  const silent = input.silent === true;
-  return {
-    messageId: silent ? silentTriggerMessageId(baseMessageId) : baseMessageId,
-    createdBy: "agent",
-    ...(input.idleOnly === true ? { idleOnly: true as const } : {}),
-  };
+  return input.idleOnly === true
+    ? { dispatchMode: { type: "start_immediately" }, explicitQueue: false }
+    : { dispatchMode, explicitQueue: mode === "queue" };
 }
 
 export function shouldSkipIdleOnlyWorktreeRestore(
@@ -124,6 +149,30 @@ export function shouldSkipIdleOnlyWorktreeRestore(
     }) !== undefined
   );
 }
+
+export const shouldSkipIdleOnlyWorktreeRestoreEffect = (
+  input: {
+    readonly idleOnly?: true | undefined;
+    readonly modelSelection?: ModelSelection | undefined;
+  },
+  idleOnlyTarget: IdleOnlyProjectionSlice | undefined,
+  serverSettings: ServerSettings.ServerSettingsService["Service"],
+): Effect.Effect<boolean> => {
+  if (idleOnlyTarget === undefined) return Effect.succeed(false);
+  return Effect.gen(function* () {
+    const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+    const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
+    const instanceId = (input.modelSelection ?? idleOnlyTarget.thread.modelSelection).instanceId;
+    return shouldSkipIdleOnlyWorktreeRestore(input, idleOnlyTarget, {
+      nowMs,
+      providerEnabled: resolveProjectProviderInstanceEnabled(
+        settings,
+        idleOnlyTarget.thread.projectId,
+        instanceId,
+      ),
+    });
+  });
+};
 
 /**
  * Orchestrator-side under-lock guard for `idleOnly: true` dispatches: skips whenever the thread
@@ -208,35 +257,51 @@ function assertIdleOnlyDispatch(
   );
 }
 
+const checkIdleOnlyCommandUnderLock = Effect.fn("threadSend.assertIdleOnlyUnderLock")(function* (
+  command: MessageDispatchCommand,
+  deps: {
+    readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
+    readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
+    readonly worktreeSetupTracker: WorktreeSetupTracker.WorktreeSetupTracker["Service"];
+  },
+) {
+  const existing = yield* deps.projectionStore.findThread(command.threadId);
+  if (existing === null) return;
+  const records = yield* deps.projectionStore.getThreadRecords(
+    command.threadId,
+    ["runs", "turnItems", "runtimeRequests"],
+    IDLE_ONLY_PROJECTION_FILTER,
+  );
+  const settings = yield* deps.serverSettings.getSettings.pipe(Effect.orDie);
+  const instanceId = (command.modelSelection ?? records.thread.modelSelection).instanceId;
+  yield* assertIdleOnlyDispatch(command, records, {
+    nowMs: DateTime.toEpochMillis(yield* DateTime.now),
+    providerEnabled: resolveProjectProviderInstanceEnabled(
+      settings,
+      records.thread.projectId,
+      instanceId,
+    ),
+    worktreePreparing:
+      records.thread.worktreePath === null &&
+      (yield* deps.worktreeSetupTracker.workspaceIsHeld(command.threadId)),
+  });
+});
+
 /**
  * Evaluates `idleOnly` under the thread lock before queue reconciliation or unread-steer requeue,
  * so a skipped probe causes zero mutations on the thread.
  */
-export const assertIdleOnlyCommandUnderLock = Effect.fn("threadSend.assertIdleOnlyUnderLock")(
-  function* <E>(input: {
-    readonly command: MessageDispatchCommand;
-    readonly findThread: (threadId: ThreadId) => Effect.Effect<OrchestrationV2AppThread | null, E>;
-    readonly getRecords: (threadId: ThreadId) => Effect.Effect<IdleOnlyProjectionSlice, E>;
-    readonly isProviderEnabled: (
-      projectId: ProjectId,
-      instanceId: ProviderInstanceId,
-    ) => Effect.Effect<boolean>;
-    readonly isWorktreeHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
-  }) {
-    const { command } = input;
-    if (command.idleOnly !== true) return;
-    const existing = yield* input.findThread(command.threadId);
-    if (existing === null) return;
-    const records = yield* input.getRecords(command.threadId);
-    const instanceId = (command.modelSelection ?? records.thread.modelSelection).instanceId;
-    yield* assertIdleOnlyDispatch(command, records, {
-      nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-      providerEnabled: yield* input.isProviderEnabled(records.thread.projectId, instanceId),
-      worktreePreparing:
-        records.thread.worktreePath === null && (yield* input.isWorktreeHeld(command.threadId)),
-    });
+export const assertIdleOnlyCommandUnderLock = (
+  command: OrchestrationV2ServerCommand,
+  deps: {
+    readonly projectionStore: ProjectionStore.ProjectionStoreV2["Service"];
+    readonly serverSettings: ServerSettings.ServerSettingsService["Service"];
+    readonly worktreeSetupTracker: WorktreeSetupTracker.WorktreeSetupTracker["Service"];
   },
-);
+) =>
+  command.type === "message.dispatch" && command.idleOnly === true
+    ? checkIdleOnlyCommandUnderLock(command, deps)
+    : Effect.void;
 
 export const catchIdleOnlySkipped = (threadId: ThreadId, link: string) =>
   Effect.catchTags({

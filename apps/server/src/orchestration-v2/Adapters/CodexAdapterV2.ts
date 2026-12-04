@@ -59,6 +59,7 @@ import {
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { SKILL_MENTION_PATTERN } from "@t3tools/shared/composerInlineTokens";
 import { AgentScope } from "@t3tools/shared/AgentScope";
+import { AGENT_BASE_DIR_ENV } from "@t3tools/shared/agentEnvironment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   COMPUTER_USE_TOOL_SOURCE,
@@ -2287,7 +2288,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                     }),
                 ),
               );
-        const clientEnvironment = resolvedRuntime?.environment ?? adapterOptions.environment;
+        const clientEnvironment: NodeJS.ProcessEnv = {
+          ...(resolvedRuntime?.environment ?? adapterOptions.environment),
+          [AGENT_BASE_DIR_ENV]: serverConfig.baseDir,
+        };
         const clientSettings = resolvedRuntime?.config ?? adapterOptions.settings;
         const authPath = pathService.join(
           clientSettings.homePath ||

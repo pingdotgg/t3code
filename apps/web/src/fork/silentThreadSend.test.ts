@@ -60,7 +60,7 @@ function userItem(
     readonly runId?: RunId;
     readonly nodeId?: NodeId;
     readonly createdBy?: "user" | "system" | "agent";
-    readonly inputIntent?: "turn_start" | "steer" | "queued_turn";
+    readonly inputIntent?: "turn_start" | "steer" | "queued_turn" | "promoted_queued_to_steer";
   },
 ): OrchestrationV2TurnItem {
   const time = ts(ordinal);
@@ -138,7 +138,7 @@ describe("silent thread send triggers on Web", () => {
         userItem(3, silentId, "Internal system check", {
           runId: run2,
           nodeId: node2,
-          createdBy: "system",
+          createdBy: "agent",
         }),
       ),
       projected(
@@ -163,7 +163,7 @@ describe("silent thread send triggers on Web", () => {
           text: "Anchored silent trigger",
           runId: null,
           streaming: false,
-          createdBy: "system",
+          createdBy: "agent",
           creationSource: "mcp",
           createdAt: "2026-12-04T00:00:05.000Z",
           updatedAt: "2026-12-04T00:00:05.000Z",
@@ -337,26 +337,94 @@ describe("silent thread send triggers on Web", () => {
       }).get(laterId),
     ).toBe(2);
 
-    // (d) Silent steer is omitted from timelineEntries so it never splits turn folds.
-    const steerSilentId = silentTriggerMessageId(MessageId.make("mcp:silent-steer"));
-    const steerEntries = deriveTimelineEntriesFromVisibleTurnItems({
-      visibleTurnItems: [
-        projected(0, userItem(1, humanId, "Hi")),
-        projected(
-          1,
-          userItem(2, steerSilentId, "Hidden steer", {
-            runId: run1,
-            nodeId: node1,
-            createdBy: "agent",
-            inputIntent: "steer",
-          }),
-        ),
-      ],
-      plans: [],
-      attempts: [],
-      optimisticMessages: [],
-    });
-    expect(steerEntries.map((entry) => entry.id)).not.toContain(steerSilentId);
+    // (d) Silent steers stay hidden, never split Turn 1's fold or live work group, and never expose
+    // intermediate assistant commentary in Zen mode.
+    for (const inputIntent of ["steer", "promoted_queued_to_steer"] as const) {
+      const steerSilentId = silentTriggerMessageId(MessageId.make(`mcp:silent-${inputIntent}`));
+      const steerEntries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          projected(0, userItem(1, humanId, "Hi")),
+          projected(1, commandItem(2, run1, node1)),
+          projected(2, assistantItem(3, `r1-mid-${inputIntent}`, "Working on it.")),
+          projected(
+            3,
+            userItem(4, steerSilentId, "Hidden steer", {
+              runId: run1,
+              nodeId: node1,
+              createdBy: "agent",
+              inputIntent,
+            }),
+          ),
+          projected(4, commandItem(5, run1, node1)),
+          projected(5, assistantItem(6, `r1-steered-${inputIntent}`, "Done after steer.")),
+        ],
+        plans: [],
+        attempts: [],
+        optimisticMessages: [],
+      });
+      const steerRows = deriveMessagesTimelineRows({
+        timelineEntries: steerEntries,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        isWorking: false,
+        activeTurnStartedAt: null,
+        toolCallVisibility: "showAll",
+      });
+      expect(
+        steerRows.some((row) => row.kind === "message" && row.message.id === steerSilentId),
+      ).toBe(false);
+      const allTurnFolds = steerRows.filter((row) => row.kind === "turn-fold");
+      expect(allTurnFolds).toHaveLength(1);
+      expect(allTurnFolds[0]?.runId).toBe(run1);
+
+      const zenRows = deriveMessagesTimelineRows({
+        timelineEntries: steerEntries,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        isWorking: false,
+        activeTurnStartedAt: null,
+        toolCallVisibility: "zen",
+      });
+      expect(zenRows.flatMap((row) => (row.kind === "message" ? [row.message.text] : []))).toEqual([
+        "Hi",
+        "Done after steer.",
+      ]);
+
+      const liveEntries = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          projected(0, userItem(1, humanId, "Hi")),
+          projected(1, commandItem(2, run1, node1)),
+          projected(
+            2,
+            userItem(3, steerSilentId, "Hidden steer", {
+              runId: run1,
+              nodeId: node1,
+              createdBy: "agent",
+              inputIntent,
+            }),
+          ),
+          projected(3, commandItem(4, run1, node1)),
+        ],
+        plans: [],
+        attempts: [],
+        optimisticMessages: [],
+      });
+      const liveRows = deriveMessagesTimelineRows({
+        timelineEntries: liveEntries,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        isWorking: true,
+        runningRunId: run1,
+        activeTurnStartedAt: "2026-12-04T00:00:01.000Z",
+        toolCallVisibility: "showAll",
+      });
+      const liveWorkRows = liveRows.filter(
+        (row): row is Extract<(typeof liveRows)[number], { kind: "work" | "work-live" }> =>
+          row.kind === "work" || row.kind === "work-live",
+      );
+      expect(liveWorkRows).toHaveLength(1);
+      expect(liveWorkRows[0]?.groupedEntries).toHaveLength(2);
+    }
   });
 
   it("drops a silent user entry passed directly to deriveMessagesTimelineRows", () => {
@@ -373,7 +441,7 @@ describe("silent thread send triggers on Web", () => {
             text: "Hidden prompt",
             runId: run1,
             streaming: false,
-            createdBy: "system",
+            createdBy: "agent",
             creationSource: "mcp",
             createdAt: "2026-12-04T00:00:01.000Z",
             updatedAt: "2026-12-04T00:00:01.000Z",
@@ -414,7 +482,7 @@ describe("silent thread send triggers on Web", () => {
         id: silentId,
         role: "user",
         text: "System trigger",
-        createdBy: "system",
+        createdBy: "agent",
         creationSource: "mcp",
       }).attribution,
     ).toBe("t3code");
@@ -431,7 +499,7 @@ describe("silent thread send triggers on Web", () => {
         id: silentId,
         role: "user",
         text: "System trigger",
-        createdBy: "system",
+        createdBy: "agent",
         creationSource: "mcp",
       },
     ]);
@@ -439,7 +507,7 @@ describe("silent thread send triggers on Web", () => {
 
     const grouping = resolveUserMessageGrouping(
       { id: humanId, role: "user", text: "User message", createdBy: "user" },
-      { id: silentId, role: "user", text: "System trigger", createdBy: "system" },
+      { id: silentId, role: "user", text: "System trigger", createdBy: "agent" },
       undefined,
     );
     expect(grouping.groupedWithPrevious).toBe(false);
