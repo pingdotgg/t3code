@@ -2,6 +2,7 @@ import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@t3tools
 import {
   applyShellEnvironment,
   buildEnvironmentCaptureCommand,
+  listExistingPosixCliDirs,
   listLoginShellCandidates,
   mergePathValues,
   readUserLoginShell,
@@ -401,8 +402,12 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
     options: WindowsProbeOptions,
     env: NodeJS.ProcessEnv,
     budget: ProbeBudget,
-  ): Effect.fn.Return<EnvironmentPatch, never, ChildProcessSpawner.ChildProcessSpawner> {
-    if (names.length === 0) return {};
+  ): Effect.fn.Return<
+    { readonly environment: EnvironmentPatch; readonly fromFallback: boolean },
+    never,
+    ChildProcessSpawner.ChildProcessSpawner
+  > {
+    if (names.length === 0) return { environment: {}, fromFallback: false };
 
     const args = [
       "-NoLogo",
@@ -412,30 +417,52 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
       captureWindowsEnvironmentCommand(names),
     ];
 
+    // A missing pwsh fails fast. One that timed out is installed but slow, so a later shell's
+    // answer is only a fallback until pwsh itself answers.
+    let fromFallback = false;
+    let waitedForSlowShell = false;
     for (const command of WINDOWS_SHELL_CANDIDATES) {
-      const output = yield* runCommandOutput({
-        probe: options.loadProfile ? "powershell-profile" : "powershell-no-profile",
-        command,
-        args,
-        env,
-        timeout: budget.timeout,
-        terminateGrace: budget.terminateGrace,
-      }).pipe(orEmptyOnTimeout);
+      const read = (timeout: Duration.Duration) =>
+        runCommandOutput({
+          probe: options.loadProfile ? "powershell-profile" : "powershell-no-profile",
+          command,
+          args,
+          env,
+          timeout,
+          terminateGrace: budget.terminateGrace,
+        });
+      const output = yield* read(budget.timeout).pipe(
+        Effect.catchTags({
+          DesktopShellEnvironmentCommandTimeoutError: (error) => {
+            const slowTimeout = waitedForSlowShell ? undefined : budget.slowTimeout;
+            waitedForSlowShell = true;
+            return slowTimeout
+              ? logShellEnvironmentCommandError(error).pipe(Effect.andThen(read(slowTimeout)))
+              : Effect.fail(error);
+          },
+        }),
+        Effect.catchTags({
+          DesktopShellEnvironmentCommandTimeoutError: (error) => {
+            fromFallback = true;
+            return logShellEnvironmentCommandError(error).pipe(Effect.as(""));
+          },
+        }),
+      );
       const environment = extractEnvironment(output, names);
       if (Object.keys(environment).length > 0) {
-        return environment;
+        return { environment, fromFallback };
       }
     }
 
-    return {};
+    return { environment: {}, fromFallback };
   },
 );
 
 const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWindowsEnvironment")(
   function* (
     config: ShellEnvironmentConfig,
-  ): Effect.fn.Return<boolean, never, ChildProcessSpawner.ChildProcessSpawner> {
-    const [noProfile, profile] = yield* Effect.all(
+  ): Effect.fn.Return<ShellDiscovery, never, ChildProcessSpawner.ChildProcessSpawner> {
+    const [{ environment: noProfile }, { environment: profile, fromFallback }] = yield* Effect.all(
       [
         readWindowsEnvironment(["PATH"], { loadProfile: false }, config.env, config.budget),
         readWindowsEnvironment(
@@ -468,7 +495,8 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
         config.env[name] = profile[name];
       }
     }
-    return Boolean(noProfile.PATH && profile.PATH);
+    const prepared = Boolean(noProfile.PATH && profile.PATH);
+    return { prepared, fromUserShell: prepared && !fromFallback };
   },
 );
 
@@ -526,9 +554,13 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
       config.platform === "darwin" && !shellEnvironment.PATH
         ? yield* readLaunchctlPath(config.env)
         : Option.none<string>();
+    const probedPath = nonEmptyPath(shellEnvironment.PATH).pipe(Option.orElse(() => launchctlPath));
     const mergedPath = mergePaths(config.platform, [
-      nonEmptyPath(shellEnvironment.PATH).pipe(Option.orElse(() => launchctlPath)),
+      probedPath,
       readEnvPath(config.env),
+      Option.isNone(probedPath)
+        ? nonEmptyPath(listExistingPosixCliDirs(config.env, config.platform).join(":"))
+        : Option.none(),
     ]);
 
     if (Option.isSome(mergedPath)) {
@@ -648,9 +680,7 @@ const installShellEnvironment = (
   ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem
 > => {
   if (config.platform === "win32") {
-    return installWindowsEnvironment(config).pipe(
-      Effect.map((prepared) => ({ prepared, fromUserShell: prepared })),
-    );
+    return installWindowsEnvironment(config);
   }
   if (config.platform === "darwin" || config.platform === "linux") {
     return installPosixEnvironment(config);
@@ -663,6 +693,8 @@ const ShellEnvironmentCache = Schema.fromJsonString(
     version: Schema.Literal(1),
     key: Schema.String,
     environment: ShellEnvironmentPatch,
+    // Written while only a fallback shell answered, so a later fallback answer may replace it.
+    fromFallback: Schema.optionalKey(Schema.Literal(true)),
   }),
 );
 const encodeCacheKey = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -720,6 +752,8 @@ export const make = Effect.gen(function* () {
   const latest = yield* Ref.make<Option.Option<DesktopShellEnvironmentSnapshot>>(Option.none());
   const discovered = yield* Deferred.make<ShellDiscovery>();
   const settledDiscovery = yield* Deferred.make<void>();
+  // The last environment from the user's own shell (or a cache of it), which a fallback must not erase.
+  const trusted = yield* Ref.make<Option.Option<ShellEnvironmentPatch>>(Option.none());
   const publish = Effect.fn("desktop.shellEnvironment.publish")(function* (
     patch: ShellEnvironmentPatch,
     discovered = false,
@@ -735,6 +769,10 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(latest, Option.some(message));
     yield* PubSub.publish(changes, message);
   });
+  // A fallback shell's PATH can miss folders the user's own shell adds, so keep asking that shell.
+  const awaitsUserShell = environment.platform === "win32" || listUserShells(inherited).length > 0;
+  const settled = ({ prepared, fromUserShell }: ShellDiscovery) =>
+    fromUserShell || (prepared && !awaitsUserShell);
   const probe = Effect.fn("desktop.shellEnvironment.refresh")(
     function* (budget: ProbeBudget) {
       // Refresh from the inherited baseline so removed cached paths and values do not survive.
@@ -745,17 +783,41 @@ export const make = Effect.gen(function* () {
         budget,
       });
       const { prepared } = discovery;
+      const final = settled(discovery);
       stripAppImagePaths(fresh);
-      const patch = Object.fromEntries(
+      const patch: ShellEnvironmentPatch = Object.fromEntries(
         Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
       );
-      if (prepared || Option.isNone(yield* Ref.get(latest))) yield* publish(patch, prepared);
-      if (prepared) {
+      const kept = final ? Option.none() : yield* Ref.get(trusted);
+      if (final) yield* Ref.set(trusted, Option.some(patch));
+      if (Option.isSome(kept) && prepared) {
+        // A fallback only adds to the trusted result: its PATH folders and values that one lacks.
+        const path = mergePaths(environment.platform, [
+          nonEmptyPath(kept.value.PATH),
+          nonEmptyPath(patch.PATH),
+        ]);
+        yield* publish(
+          {
+            ...patch,
+            ...Object.fromEntries(Object.entries(kept.value).filter(([, value]) => value != null)),
+            ...(Option.isSome(path) ? { PATH: path.value } : {}),
+          },
+          prepared,
+        );
+      } else if (prepared || Option.isNone(yield* Ref.get(latest))) {
+        yield* publish(patch, prepared);
+      }
+      if (prepared && Option.isNone(kept)) {
         const cached = Object.fromEntries(
           CACHED_ENV_NAMES.flatMap((name) => (fresh[name] ? [[name, fresh[name]]] : [])),
         );
         const persist = Effect.gen(function* () {
-          const encoded = yield* encodeCache({ version: 1, key, environment: cached });
+          const encoded = yield* encodeCache({
+            version: 1,
+            key,
+            environment: cached,
+            ...(final ? {} : { fromFallback: true as const }),
+          });
           yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
           yield* fileSystem.writeFileString(cachePath + ".tmp", encoded, { mode: 0o600 });
           yield* fileSystem.rename(cachePath + ".tmp", cachePath);
@@ -769,10 +831,6 @@ export const make = Effect.gen(function* () {
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
-  // A fallback shell's PATH can miss folders the user's own shell adds, so keep asking that shell.
-  const awaitsUserShell = listUserShells(inherited).length > 0;
-  const settled = ({ prepared, fromUserShell }: ShellDiscovery) =>
-    fromUserShell || (prepared && !awaitsUserShell);
   const refresh = probe(STARTUP_PROBE).pipe(
     Effect.onExit((exit) => Deferred.done(discovered, exit)),
     Effect.flatMap((discovery) =>
@@ -817,11 +875,11 @@ export const make = Effect.gen(function* () {
           );
         }
         applyShellEnvironment(baseline, cached, environment.platform);
-        yield* publish(
-          Object.fromEntries(
-            Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
-          ),
+        const restored: ShellEnvironmentPatch = Object.fromEntries(
+          Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
         );
+        if (!cache.value.fromFallback) yield* Ref.set(trusted, Option.some(restored));
+        yield* publish(restored);
       }
       yield* Effect.forkIn(refresh, scope);
       return true;

@@ -1533,25 +1533,16 @@ useRightPanelStore.subscribe((next, previous) => {
   }
 });
 
-export function closeWorkflowRunTab() {
-  const panels = useRightPanelStore.getState();
-  const panel = selectThreadRightPanelState(panels.byThreadKey, WORKFLOWS_PANEL_REF);
-  const surface = panel.surfaces[0];
-  if (!panel.isOpen || surface?.kind !== "workflow-run") return;
-  useClosedViewStore.getState().remember({
-    kind: "panel-tab",
-    threadRef: WORKFLOWS_PANEL_REF,
-    surface,
-  });
-  panels.close(WORKFLOWS_PANEL_REF);
-}
-
 export function selectThreadRightPanelState(
   byThreadKey: Record<string, ThreadRightPanelState>,
   ref: ScopedThreadRef | null | undefined,
 ): ThreadRightPanelState {
   if (!ref) return EMPTY_THREAD_STATE;
   return byThreadKey[scopedThreadKey(ref)] ?? EMPTY_THREAD_STATE;
+}
+
+export function isRightPanelOpen(ref: ScopedThreadRef | null): boolean {
+  return selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref).isOpen;
 }
 
 export function selectThreadPanelVisibility(

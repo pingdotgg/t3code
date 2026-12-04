@@ -549,6 +549,11 @@ export function SettingsRow({
             <h3 id={titleId} className="text-sm font-medium text-foreground">
               {title}
             </h3>
+            {renderedReset ? (
+              <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
+                {renderedReset}
+              </span>
+            ) : null}
             {renderedInheritance ? (
               <span
                 className={cn(
@@ -562,9 +567,6 @@ export function SettingsRow({
                 {renderedInheritance}
               </span>
             ) : null}
-            <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
-              {renderedReset}
-            </span>
           </div>
           {description ? (
             <p className="max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">

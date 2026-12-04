@@ -22,8 +22,11 @@ import {
 
 const TABLE_PREVIEW_MAX_ROWS = 500;
 const TABLE_PREVIEW_MAX_COLUMNS = 50;
-// Window-title (OSC) controls; terminalOutputPlainText strips only CSI.
-const NOTEBOOK_OSC_PATTERN = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)/gu;
+// Window-title (OSC) controls, ended by BEL or 7- or 8-bit ST; terminalOutputPlainText strips only CSI.
+const NOTEBOOK_OSC_PATTERN =
+  /(?:\u001b\]|\u009d)[^\u0007\u001b\u009c\u009d]*(?:\u0007|\u001b\\|\u009c)/gu;
+const notebookPlainText = (text: string) =>
+  terminalOutputPlainText(text.replaceAll(NOTEBOOK_OSC_PATTERN, ""));
 
 function base64ImageFits(base64: string) {
   return (
@@ -60,6 +63,8 @@ async function imageData(archive: JSZip, path: string | null): Promise<string> {
 }
 let markupBytes = 0;
 const odfNotes: string[] = [];
+// Impress saves a slide number field in a slide shape as the placeholder "<number>".
+let odfSlide = 0;
 function reserveMarkup(size: number) {
   markupBytes += size;
   if (markupBytes > 16 * 1024 * 1024) throw new PreviewError({ code: "rendered-too-large" });
@@ -156,16 +161,18 @@ async function odfHtml(
   // Wraps text rather than the span, so an explicit baseline inside raised text can reset it.
   script: "sup" | "sub" | null = null,
 ): Promise<string> {
+  const slideNumber = node.name === "text:page-number" && odfSlide && text(node) === "<number>";
   if (
     hidden &&
-    ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
-      node.name,
-    )
+    (slideNumber ||
+      ["#text", "text:s", "text:tab", "text:line-break", "text:note", "draw:image"].includes(
+        node.name,
+      ))
   )
     return "";
-  if (node.name === "#text")
+  if (node.name === "#text" || slideNumber)
     return pipe(
-      text(node),
+      slideNumber ? String(odfSlide) : text(node),
       escape,
       (value) => (script && value ? `<${script}>${value}</${script}>` : value),
       boundedMarkup,
@@ -562,6 +569,7 @@ export async function openDocument(
     }
   const rendered = [];
   for (const page of pages) {
+    odfSlide = kind === "odp" ? rendered.length + 1 : 0;
     const html = await odfHtml(page, archive, listStyles);
     rendered.push({
       title: page.attrs["draw:name"]?.trim() ? page.attrs["draw:name"] : undefined,
@@ -592,7 +600,7 @@ function tracebackLines(value: unknown): unknown {
   if (!Array.isArray(value)) return value;
   const frames = value
     .filter((frame): frame is string => typeof frame === "string")
-    .map(terminalOutputPlainText);
+    .map(notebookPlainText);
   return frames.map((frame, index) =>
     index && !frames[index - 1]!.endsWith("\n") ? `\n${frame}` : frame,
   );
@@ -607,12 +615,12 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const explicitLanguage = [record(metadata.language_info).name, kernelspec.language].find(
     (value): value is string => typeof value === "string" && value !== "",
   );
+  const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
+  // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
   const language =
     (
       explicitLanguage ??
-      (typeof kernelspec.name === "string" && kernelspec.name.toLowerCase() === "python3"
-        ? "python"
-        : "")
+      (kernelName === "python3" ? "python" : /^julia(?:-|$)/.test(kernelName) ? "julia" : "")
     )
       .replaceAll(/[^a-z\d+#-]/gi, "")
       .slice(0, 40) || "text";
@@ -630,7 +638,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         if (group.kind === "stream") {
           return {
             kind: "text" as const,
-            text: notebookStreamText(group.text),
+            text: notebookStreamText(group.text, notebookPlainText),
           };
         }
         const output = record(group.output);
@@ -645,9 +653,7 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
         const html = notebookText(data["text/html"]);
         if (html.trim() && htmlImagesFit(html)) return { kind: "html" as const, text: html };
         // Jupyter writes an empty or control-only text/plain beside the Markdown it renders.
-        const plainIsBlank = !terminalOutputPlainText(notebookText(data["text/plain"]))
-          .replaceAll(NOTEBOOK_OSC_PATTERN, "")
-          .trim();
+        const plainIsBlank = !notebookPlainText(notebookText(data["text/plain"])).trim();
         const raw = notebookText(
           output.text ??
             (plainIsBlank ? undefined : data["text/plain"]) ??
@@ -655,11 +661,13 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
             tracebackLines(output.traceback),
         );
         const text =
-          output.output_type === "stream" ? notebookStreamText(raw) : terminalOutputPlainText(raw);
+          output.output_type === "stream"
+            ? notebookStreamText(raw, notebookPlainText)
+            : notebookPlainText(raw);
         if (text.trim() || output.output_type !== "error") return { kind: "text" as const, text };
         const summary = [output.ename, output.evalue]
           .filter((part) => typeof part === "string")
-          .map((part) => terminalOutputPlainText(notebookText(part)))
+          .map((part) => notebookPlainText(notebookText(part)))
           .filter((part) => part.trim().length > 0)
           .join(": ");
         return { kind: "text" as const, text: summary };
@@ -726,6 +734,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
     deleted: false,
     hiddenText: false,
     inTable: false,
+    pageBreakBefore: false,
     bold: false,
     italic: false,
     underline: false,
@@ -763,6 +772,17 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let nestedRowEnd = -1;
   let run = "";
   let fallback = 0;
+  // \pagebb lasts until \pard or the end of its group, so a paragraph that still has it when its
+  // first output arrives starts a page.
+  let pageBreakDue = false;
+  const startParagraph = () => {
+    if (!pageBreakDue || noteDepth !== undefined) return;
+    pageBreakDue = false;
+    if (html && state.pageBreakBefore) finishPage();
+  };
+  const endParagraph = () => {
+    if (noteDepth === undefined) pageBreakDue = true;
+  };
   const hidden = () => state.skip || state.deleted || state.hiddenText;
   // A table cell's lines share its column, so the row stays on one line.
   const lineBreak = () => (state.inTable ? " " : "<br>");
@@ -795,6 +815,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       return;
     }
     if (skip) return;
+    startParagraph();
     decodeBytes();
     run += escape(value);
     if (completedLength + html.length + run.length > 8 * 1024 * 1024)
@@ -802,7 +823,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   };
   const emitByte = (value: number) => {
     if (fallback > 0) fallback--;
-    else if (!hidden()) encoded[encodedLength++] = value;
+    else if (!hidden()) {
+      startParagraph();
+      encoded[encodedLength++] = value;
+    }
   };
   const nestedTablePropertiesHeader = /[\r\n]*\\\*[\r\n]*\\nesttableprops(?![A-Za-z])/y;
   const keptOptionalDestination = /\*[\r\n]*\\(?:shpinst|footnote)(?![A-Za-z])/y;
@@ -877,7 +901,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         // A backslash before a line break is \par; TextEdit ends paragraphs this way.
         else if (next === "\n" || next === "\r") {
           if (fallback > 0) fallback--;
-          else if (!hidden()) html += lineBreak();
+          else if (!hidden()) {
+            startParagraph();
+            html += lineBreak();
+            endParagraph();
+          }
         }
         i++;
         continue;
@@ -983,8 +1011,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       else if (word === "deleted") state.deleted = arg !== 0;
       else if (word === "v") state.hiddenText = arg !== 0;
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
-      else if (word === "intbl" || word === "pard") state.inTable = word === "intbl";
-      else if (word === "plain")
+      else if (word === "intbl" || word === "pard") {
+        state.inTable = word === "intbl";
+        if (word === "pard") state.pageBreakBefore = false;
+      } else if (word === "plain")
         state = {
           ...state,
           deleted: false,
@@ -996,27 +1026,33 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           script: null,
           font: defaultFont,
         };
-      else if (word === "uc") state.uc = Math.max(0, Math.min(10, arg));
+      else if (word === "uc") state.uc = Math.max(0, arg);
       else if (word === "u") {
         fallback = 0;
         // TextEdit writes a soft line break as U+2028, where Chromium does not break the line.
         if (arg !== 0x2028) emit(String.fromCharCode(arg < 0 ? arg + 65536 : arg));
         else if (!hidden()) {
           flush();
+          startParagraph();
           html += lineBreak();
         }
         fallback = state.uc;
       } else if (word === "footnote") {
         if (hidden() || noteDepth !== undefined) state.skip = true;
-        else [noteDepth, noteParent, html] = [stack.length, html, ""];
-      } else if (word === "chftn" && !hidden())
+        else {
+          [noteDepth, noteParent, html] = [stack.length, html, ""];
+          state.inTable = false;
+        }
+      } else if (word === "chftn" && !hidden()) {
+        startParagraph();
         html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
-      else if (!hidden() && word === "page") finishPage();
+      } else if (!hidden() && word === "page" && noteDepth === undefined) finishPage();
       // \pagebb starts the paragraph on a new page; the first paragraph has no page to leave,
       // and inside a footnote html holds the note, not the page.
-      else if (!hidden() && word === "pagebb" && arg !== 0 && html && noteDepth === undefined)
-        finishPage();
-      else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
+      else if (word === "pagebb" && noteDepth === undefined) {
+        state.pageBreakBefore = arg !== 0;
+        if (!hidden() && arg !== 0 && html) finishPage();
+      } else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
       else if (word === "nestrow" && (!state.skip || state.nestedTableProperties)) {
         html += "<br>";
         nestedRowEnd = html.length;
@@ -1026,9 +1062,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           html = html.slice(0, nestedRowEnd);
         else html += "<br>";
         nestedRowEnd = -1;
-      } else if (!hidden() && (word === "par" || word === "line")) html += lineBreak();
+      } else if (!hidden() && (word === "par" || word === "line")) {
+        startParagraph();
+        html += lineBreak();
+        if (word === "par") endParagraph();
+      }
       // Writers usually end the paragraph before these breaks; a second break would add a blank line.
-      else if (!hidden() && (word === "sect" || word === "column")) {
+      // A footnote has no page of its own, so its \page is one of these breaks.
+      else if (!hidden() && (word === "sect" || word === "column" || word === "page")) {
         if (html && !html.endsWith("<br>")) html += "<br>";
       } else {
         const character = RTF_CHARACTERS.get(word!);
@@ -1038,6 +1079,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   }
   if (stack.length) throw new PreviewError({ code: "rtf-damaged" });
   flush();
-  if (html || !pages.length) finishPage();
+  if (html || notes || !pages.length) finishPage();
   return { type: "document", navigation: "page", pages };
 }
