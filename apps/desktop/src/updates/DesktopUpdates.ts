@@ -1173,8 +1173,26 @@ export const make = Effect.gen(function* () {
           state: yield* Ref.get(updateStateRef),
         };
       }
+      const redownloadedVersion = (yield* Ref.get(updateStateRef)).downloadedVersion;
+      // The re-download re-reads the feed. A quiet install's server decision covers only the
+      // probed release, so a different release waits for its own probe on the next quiet check.
+      if (quietOptions !== undefined && redownloadedVersion !== retainedVersion) {
+        yield* logUpdaterWarning(
+          "the feed moved past the probed release; deferring quiet install",
+          {
+            probedVersion: retainedVersion,
+            downloadedVersion: redownloadedVersion,
+          },
+        );
+        return {
+          accepted: false,
+          completed: false,
+          failed: false,
+          state: yield* Ref.get(updateStateRef),
+        };
+      }
       if (expectedVersion !== undefined) {
-        installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
+        installVersion = redownloadedVersion ?? expectedVersion;
       }
     } else if (
       // Quiet relaunch installs the already-verified download directly without re-polling the network.
