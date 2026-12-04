@@ -40,6 +40,7 @@ function runRemoteUpdatesTest(
   harness: ReturnType<typeof makeHarness>,
   body: (context: {
     readonly reports: DesktopUpdateStatusReport[];
+    readonly takeTerminalReport: Effect.Effect<DesktopUpdateStatusReport>;
     readonly requests: Queue.Queue<DesktopTelemetryRequestDesktopUpdate>;
     readonly commits: Queue.Queue<DesktopTelemetryCommitDesktopUpdate>;
     readonly cancellations: Queue.Queue<DesktopTelemetryCancelDesktopUpdate>;
@@ -51,6 +52,7 @@ function runRemoteUpdatesTest(
       const commits = yield* Queue.unbounded<DesktopTelemetryCommitDesktopUpdate>();
       const cancellations = yield* Queue.unbounded<DesktopTelemetryCancelDesktopUpdate>();
       const reports: DesktopUpdateStatusReport[] = [];
+      const terminals = yield* Queue.unbounded<DesktopUpdateStatusReport>();
       const publisher = DesktopTelemetryPublisher.DesktopTelemetryPublisher.of({
         latest: Effect.succeedNone,
         changes: Stream.empty,
@@ -60,7 +62,12 @@ function runRemoteUpdatesTest(
         publishUpdateReport: (report) =>
           Effect.sync(() => {
             reports.push(report);
-          }),
+          }).pipe(
+            Effect.andThen(
+              report.outcome === undefined ? Effect.void : Queue.offer(terminals, report),
+            ),
+            Effect.asVoid,
+          ),
         updateRequests: Stream.fromQueue(requests),
         updateCommits: Stream.fromQueue(commits),
         updateCancellations: Stream.fromQueue(cancellations),
@@ -72,7 +79,13 @@ function runRemoteUpdatesTest(
         Effect.provideService(DesktopTelemetryPublisher.DesktopTelemetryPublisher, publisher),
       );
       yield* settle;
-      yield* body({ reports, requests, commits, cancellations });
+      yield* body({
+        reports,
+        takeTerminalReport: Queue.take(terminals),
+        requests,
+        commits,
+        cancellations,
+      });
     }),
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 }
@@ -991,6 +1004,49 @@ describe("DesktopRemoteUpdates", () => {
             .map((report) => report.outcome),
           ["ready-to-install", "failed", "failed"],
         );
+      }),
+    );
+  });
+
+  it.effect("prepares the replacement for a release that did not apply before restart", () => {
+    let published = "1.2.4";
+    const harness = makeHarness({
+      installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: published })),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const checked = yield* updates.check("poll");
+        assert.equal(checked.state.notAppliedVersion, "1.2.4");
+        assert.equal(checked.state.availableVersion, "1.2.4");
+
+        published = "1.2.5";
+        yield* Queue.offer(requests, request("req-retry-after-failed-install"));
+        yield* TestClock.adjust(Duration.seconds(1));
+        const retry = yield* takeTerminalReport;
+        assert.isUndefined(retry.reason);
+        assert.equal(retry.outcome, "ready-to-install");
+        assert.equal(retry.state.downloadedVersion, "1.2.5");
+      }),
+    );
+  });
+
+  it.effect("refuses a remote retry while the feed still offers the failed release", () => {
+    const harness = makeHarness({
+      installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+    });
+    return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
+      Effect.gen(function* () {
+        yield* (yield* DesktopUpdates.DesktopUpdates).check("poll");
+        yield* Queue.offer(requests, request("req-retry-same-release"));
+        yield* TestClock.adjust(Duration.seconds(1));
+        const retry = yield* takeTerminalReport;
+        assert.deepEqual([retry.outcome, harness.downloadCount()], ["failed", 0]);
+        assert.include(retry.reason ?? "", "1.2.4 did not apply");
       }),
     );
   });
