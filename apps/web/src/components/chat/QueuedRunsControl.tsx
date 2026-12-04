@@ -355,7 +355,11 @@ export function QueuedRunsControl({
           },
         )}`}
       </span>
-      <ol ref={queueListRef} className="flex flex-col" id={queueListId}>
+      <ol
+        ref={queueListRef}
+        className="flex max-h-[min(24rem,40dvh)] flex-col overflow-y-auto"
+        id={queueListId}
+      >
         {visibleItems.map((item, position) => {
           const previewText = isAttachmentOnlyBootstrapPrompt(item.text)
             ? ""
