@@ -432,6 +432,7 @@ function parsedLinkSource(markdown: string) {
   const scanCode =
     markdown.includes("]:") ||
     INDENTED_CODE_LINE.test(markdown) ||
+    (text !== markdown && FENCE_LIKE_LINE.test(markdown)) ||
     (LIST_ITEM_LINE.test(markdown) && FENCE_LIKE_LINE.test(markdown));
   const scanLabels = mayHaveComplexLabel(markdown);
   const source = threadLinkSource(text);
