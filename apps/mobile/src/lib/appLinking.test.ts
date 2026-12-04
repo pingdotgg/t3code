@@ -29,6 +29,14 @@ describe("shouldHandleAppLink", () => {
     expect(shouldHandleAppLink(url, true)).toBe(true);
   });
 
+  it.each([
+    "t3code://sso-callback?rotating_token_nonce=x",
+    "t3code-dev://sso-callback",
+    "exp://192.168.1.2:8081/--/sso-callback",
+  ])("ignores the Clerk SSO redirect %s", (url) => {
+    expect(shouldHandleAppLink(url, true)).toBe(false);
+  });
+
   it.each(["t3code://expo-development-client/?url=x", "t3code://expo-sharing/anything"])(
     "ignores lifecycle URL %s",
     (url) => {
