@@ -244,6 +244,31 @@ export function hardenWorkspaceMcpHtml(html: string, metaUi: unknown): string | 
   );
 }
 
+/** The app's UI document at `uri`, hardened as T3 puts it in the frame. */
+export const readWorkspaceMcpAppHtml = Effect.fn("WorkspaceMcpApps.readAppHtml")(function* (
+  request: WorkspaceMcpClient.WorkspaceMcpClient["request"],
+  cfg: McpEndpointConfig,
+  uri: string,
+) {
+  const res = yield* request(cfg, "resources/read", { uri });
+  const contents = Array.isArray(res.contents) ? res.contents : [];
+  const first = contents[0] as
+    | { text?: string; _meta?: { ui?: unknown; version?: unknown } }
+    | undefined;
+  if (!first || typeof first.text !== "string") {
+    return yield* new WorkspaceMcpRequestError({
+      message: `No HTML returned by MCP resources/read ${uri}`,
+    });
+  }
+  const hardened = hardenWorkspaceMcpHtml(first.text, first._meta?.ui);
+  if (hardened === null) {
+    return yield* new WorkspaceMcpRequestError({
+      message: `MCP app HTML for ${uri} is empty or exceeds size limit`,
+    });
+  }
+  return { html: hardened, version: readResourceVersion(first._meta) };
+});
+
 export function buildWorkspaceAppsPayload(cache: DiscoveryCache): WorkspaceMcpAppsPayload {
   const sorted = [...cache.apps].sort((a, b) => {
     const aHasItems = (cache.sidebarItemsBySlug[a.slug]?.length ?? 0) > 0 ? 0 : 1;
@@ -650,30 +675,7 @@ const routes = HttpRouter.use((router) =>
           );
         }
 
-        const uri = appEntry.uri;
-        const result = yield* mcpRequest(cfg, "resources/read", { uri }).pipe(
-          Effect.flatMap((res) => {
-            const contents = Array.isArray(res.contents) ? res.contents : [];
-            const first = contents[0] as
-              | { text?: string; _meta?: { ui?: unknown; version?: unknown } }
-              | undefined;
-            if (!first || typeof first.text !== "string") {
-              return Effect.fail(
-                new WorkspaceMcpRequestError({
-                  message: `No HTML returned by MCP resources/read ${uri}`,
-                }),
-              );
-            }
-            const hardened = hardenWorkspaceMcpHtml(first.text, first._meta?.ui);
-            if (hardened === null) {
-              return Effect.fail(
-                new WorkspaceMcpRequestError({
-                  message: `MCP app HTML for ${uri} is empty or exceeds size limit`,
-                }),
-              );
-            }
-            return Effect.succeed({ html: hardened, version: readResourceVersion(first._meta) });
-          }),
+        const result = yield* readWorkspaceMcpAppHtml(mcpRequest, cfg, appEntry.uri).pipe(
           Effect.catch((err) => Effect.succeed({ error: err.message })),
         );
 
