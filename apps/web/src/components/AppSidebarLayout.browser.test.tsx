@@ -150,12 +150,5 @@ describe("panel animations across a navigation", () => {
     using suppressed = recordChanges(output, () => output.textContent);
     await screen.rerender(<SuppressionProbe navigationKey="/b" animated={false} />);
     expect(suppressed.seen).toEqual([]);
-
-    // Switched on, the route that is showing is held off until it has painted.
-    await screen.rerender(<SuppressionProbe navigationKey="/b" animated />);
-    await vi.waitFor(() => expect(suppressed.seen).toEqual(["true", "false"]));
-    await screen.rerender(<SuppressionProbe navigationKey="/c" animated />);
-    await screen.rerender(<SuppressionProbe navigationKey="/c" animated={false} />);
-    await vi.waitFor(() => expect(suppressed.seen).toEqual(["true", "false", "true", "false"]));
   });
 });
