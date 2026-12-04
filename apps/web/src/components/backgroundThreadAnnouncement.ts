@@ -1,6 +1,6 @@
 import type { OrchestrationV2RunStatus, RunId } from "@t3tools/contracts";
 import {
-  backgroundWorkHoldsCompletion,
+  backgroundWorkHoldsUserCompletion,
   monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
@@ -50,14 +50,20 @@ export function resolveBackgroundThreadRunStatus(thread: {
   readonly pendingBackgroundTasks: SidebarThreadSummary["pendingBackgroundTasks"];
   readonly source: Pick<
     SidebarThreadSummary["source"],
-    "latestRunBackgroundWake" | "latestRunStopRequested" | "pendingBackgroundTasks"
+    | "latestRunBackgroundWake"
+    | "latestRunNotifyUser"
+    | "latestRunStopRequested"
+    | "pendingBackgroundTasks"
   >;
 }): OrchestrationV2RunStatus | null {
   const status = thread.latestRun?.status ?? null;
   if (
     status === "completed" &&
     (thread.source.latestRunStopRequested === true ||
-      backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks) ||
+      backgroundWorkHoldsUserCompletion({
+        pendingBackgroundTasks: thread.pendingBackgroundTasks,
+        latestRunNotifyUser: thread.source.latestRunNotifyUser,
+      }) ||
       monitorHoldsWakeCompletion(thread.source))
   ) {
     return null;

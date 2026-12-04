@@ -12615,5 +12615,40 @@
   "0ee67c40e79362f8": "Workspace folder missing",
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder"
+  "6837963e9a802a65": "Current folder",
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Notified the user ", ["count"], " time"],
+        "other": ["Notified the user ", ["count"], " times"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to notify the user ", ["count"], " time"],
+        "other": ["Tried to notify the user ", ["count"], " times"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Notified the user",
+        "declined": "Declined to notify the user",
+        "failed": "Failed to notify the user",
+        "inProgress": "Notifying the user",
+        "other": "Notifying the user",
+        "stopped": "Stopped notifying the user"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Notify the user"
 }

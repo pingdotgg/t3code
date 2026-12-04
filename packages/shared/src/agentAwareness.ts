@@ -10,7 +10,7 @@ import {
 import * as DateTime from "effect/DateTime";
 
 import {
-  backgroundWorkHoldsCompletion,
+  backgroundWorkHoldsUserCompletion,
   monitorHoldsWakeCompletion,
 } from "./orchestrationV2PendingBackgroundWork.ts";
 
@@ -91,6 +91,7 @@ export interface ProjectThreadAwarenessV2Input {
     | "id"
     | "lineage"
     | "latestRunBackgroundWake"
+    | "latestRunNotifyUser"
     | "latestRunStopRequested"
     | "modelSelection"
     | "pendingBackgroundTasks"
@@ -126,7 +127,7 @@ export function projectThreadAwarenessV2(
     (phase === "completed" ||
       phase === "failed" ||
       (phase === "running" && runStatus === "completed")) &&
-    !backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])
+    !backgroundWorkHoldsUserCompletion(thread)
   ) {
     return null;
   }
@@ -180,8 +181,7 @@ function resolveThreadAwarenessPhaseV2(
     case "waiting":
       return "running";
     case "completed":
-      return backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
-        monitorHoldsWakeCompletion(thread)
+      return backgroundWorkHoldsUserCompletion(thread) || monitorHoldsWakeCompletion(thread)
         ? "running"
         : "completed";
     case "failed":

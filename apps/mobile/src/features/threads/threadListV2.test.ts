@@ -293,18 +293,40 @@ describe("resolveThreadListV2Status", () => {
   });
 
   it.each([
-    { roster: "dev server", task: { kind: "command" }, status: "ready" },
-    { roster: "dev server watchdog", task: { kind: "monitor" }, status: "ready" },
-    { roster: "awaited command", task: { kind: "command", awaited: true }, status: "waiting" },
+    {
+      roster: "dev server",
+      task: { kind: "command" },
+      latestRunNotifyUser: undefined,
+      status: "ready",
+    },
+    {
+      roster: "dev server watchdog",
+      task: { kind: "monitor" },
+      latestRunNotifyUser: undefined,
+      status: "ready",
+    },
+    {
+      roster: "awaited command",
+      task: { kind: "command", awaited: true },
+      latestRunNotifyUser: undefined,
+      status: "waiting",
+    },
+    {
+      roster: "awaited command when run notifies user",
+      task: { kind: "command", awaited: true },
+      latestRunNotifyUser: true,
+      status: "ready",
+    },
   ] as const)(
     "presents an unseen completion with a $roster roster as $status",
-    ({ task, status }) => {
+    ({ task, latestRunNotifyUser, status }) => {
       const thread = presentThreadShell(
         environmentId,
         makeRawThreadShell({
           latestRunId: RunId.make("run-background-completion"),
           status: "completed",
           latestRunCompletedAt: DateTime.makeUnsafe(NOW),
+          ...(latestRunNotifyUser === undefined ? {} : { latestRunNotifyUser }),
           lastVisitedAt: DateTime.makeUnsafe("2026-06-01T23:59:00.000Z"),
           pendingBackgroundTasks: [{ taskId: "background-work", ...task }],
         }),

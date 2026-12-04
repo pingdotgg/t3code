@@ -917,3 +917,37 @@ describe("provider-thread.updated", () => {
     ]);
   });
 });
+
+describe("run.notify-user-updated", () => {
+  it("records notifyUser on the run and preserves it across subsequent run.updated events", () => {
+    const withRun = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: "event-run-created",
+      type: "run.created",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: { ...run, status: "running", completedAt: null },
+    } as OrchestrationV2DomainEvent);
+
+    const notified = applyOrchestrationV2ProjectionEvent(withRun, {
+      id: "event-run-notify",
+      type: "run.notify-user-updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: { runId, notifyUser: true },
+    } as OrchestrationV2DomainEvent);
+    expect(notified?.runs[0]?.notifyUser).toBe(true);
+
+    const completed = applyOrchestrationV2ProjectionEvent(notified, {
+      id: "event-run-completed",
+      type: "run.updated",
+      threadId,
+      runId,
+      occurredAt: now,
+      payload: run,
+    } as OrchestrationV2DomainEvent);
+    expect(completed?.runs[0]?.status).toBe("completed");
+    expect(completed?.runs[0]?.notifyUser).toBe(true);
+  });
+});

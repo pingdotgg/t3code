@@ -1085,9 +1085,26 @@ describe("unseen completion with background work", () => {
     {
       roster: "awaited command",
       task: { kind: "command", awaited: true },
+      latestRunNotifyUser: false,
       status: "waiting",
       receded: true,
       pill: "Waiting",
+    },
+    {
+      roster: "awaited command when run notifies user",
+      task: { kind: "command", awaited: true },
+      latestRunNotifyUser: true,
+      status: "ready",
+      receded: false,
+      pill: "Completed",
+    },
+    {
+      roster: "subagent when run notifies user",
+      task: { kind: "subagent" },
+      latestRunNotifyUser: true,
+      status: "ready",
+      receded: false,
+      pill: "Completed",
     },
   ] as const)("presents a completed thread with a $roster roster", (expected) => {
     const thread = presentThreadShell(localEnvironmentId, {
@@ -1095,6 +1112,9 @@ describe("unseen completion with background work", () => {
       latestRunId: RunId.make("run-background-completion"),
       status: "completed",
       latestRunCompletedAt: DateTime.makeUnsafe("2026-06-20T01:00:00.000Z"),
+      ...("latestRunNotifyUser" in expected
+        ? { latestRunNotifyUser: expected.latestRunNotifyUser }
+        : {}),
       lastVisitedAt: DateTime.makeUnsafe("2026-06-20T00:59:00.000Z"),
       pendingBackgroundTasks: [{ taskId: "background-work", ...expected.task }],
     });

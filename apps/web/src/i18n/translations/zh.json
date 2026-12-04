@@ -20905,5 +20905,38 @@
         "other": ["此筛选之外还有 ", ["count"], " 个在等待。"]
       }
     ]
-  ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["已通知用户 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "other": ["尝试通知用户 ", ["count"], " 次"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "已通知用户",
+        "declined": "已拒绝通知用户",
+        "failed": "通知用户失败",
+        "inProgress": "正在通知用户",
+        "other": "正在通知用户",
+        "stopped": "已停止通知用户"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "通知用户"
 }

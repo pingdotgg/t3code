@@ -938,6 +938,11 @@ export const OrchestrationV2Run = Schema.Struct({
    * the turn started, and their updates must not put an unanswered run back.
    */
   output: Schema.optional(OrchestrationV2RunOutput),
+  /**
+   * Its own field, written by its own event: lifecycle writers hold a copy of the run from when
+   * the turn started, and their updates must not drop a user-notification request.
+   */
+  notifyUser: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -946,6 +951,12 @@ export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
   output: OrchestrationV2RunOutput,
 });
 export type OrchestrationV2RunOutputSubmitted = typeof OrchestrationV2RunOutputSubmitted.Type;
+
+export const OrchestrationV2RunNotifyUserUpdated = Schema.Struct({
+  runId: RunId,
+  notifyUser: Schema.Boolean,
+});
+export type OrchestrationV2RunNotifyUserUpdated = typeof OrchestrationV2RunNotifyUserUpdated.Type;
 
 export function orchestrationV2RunWorkStartedAt(
   run: Pick<OrchestrationV2Run, "workStartedAt" | "startedAt" | "requestedAt">,
@@ -2368,6 +2379,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("run.notify-user-updated"),
+    payload: OrchestrationV2RunNotifyUserUpdated,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run-attempt.created"),
     payload: OrchestrationV2RunAttempt,
   }),
@@ -2553,6 +2569,8 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   latestRunStopRequested: Schema.optional(Schema.Boolean),
   /** The latest run answers a background-work progress wake, like a Monitor line, not a terminal one. Absent from older servers. */
   latestRunBackgroundWake: Schema.optional(Schema.Boolean),
+  /** The agent asked to notify the user and surface this thread when the latest run finishes, even while background work stays awaited. Absent from older servers. */
+  latestRunNotifyUser: Schema.optional(Schema.Boolean),
   activeRunId: Schema.NullOr(RunId),
   activityRunStartedAt: Schema.optional(Schema.NullOr(Schema.DateTimeUtc)),
   activityRunStatus: Schema.optional(
@@ -3343,6 +3361,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("run.notify-user-updated"),
+    payload: OrchestrationV2RunNotifyUserUpdated,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run-attempt.created"),
     payload: OrchestrationV2RunAttemptJson,
   }),
@@ -3994,6 +4017,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     runId: RunId,
     value: Schema.Json,
+  }),
+  // The server issues this when an agent marks whether the current turn should notify the user.
+  Schema.Struct({
+    type: Schema.Literal("run.notify-user.set"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    runId: Schema.optional(RunId),
+    notifyUser: Schema.Boolean,
   }),
   // Guest share commands the server issues after checking T3 Connect and the guest token.
   Schema.Struct({

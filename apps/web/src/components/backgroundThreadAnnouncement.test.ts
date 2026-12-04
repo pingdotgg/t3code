@@ -198,6 +198,7 @@ describe("resolveBackgroundThreadRunStatus", () => {
       readonly awaited?: true;
     }>;
     readonly latestRunBackgroundWake?: boolean;
+    readonly latestRunNotifyUser?: boolean;
     readonly latestRunStopRequested?: boolean;
   }) => {
     const pendingBackgroundTasks = overrides?.pendingBackgroundTasks ?? [];
@@ -207,6 +208,7 @@ describe("resolveBackgroundThreadRunStatus", () => {
       source: {
         pendingBackgroundTasks,
         latestRunBackgroundWake: overrides?.latestRunBackgroundWake ?? false,
+        latestRunNotifyUser: overrides?.latestRunNotifyUser ?? false,
         latestRunStopRequested: overrides?.latestRunStopRequested ?? false,
       },
     });
@@ -255,5 +257,21 @@ describe("resolveBackgroundThreadRunStatus", () => {
         latestRunStopRequested: true,
       }),
     ).toBe("interrupted");
+    expect(
+      threadStatus({
+        latestRunNotifyUser: true,
+        pendingBackgroundTasks: [
+          { taskId: "cmd-1", kind: "command", awaited: true },
+          { taskId: "sub-1", kind: "subagent" },
+        ],
+      }),
+    ).toBe("completed");
+    expect(
+      threadStatus({
+        latestRunBackgroundWake: true,
+        latestRunNotifyUser: true,
+        pendingBackgroundTasks: [{ taskId: "mon-1", kind: "monitor" }],
+      }),
+    ).toBe("completed");
   });
 });

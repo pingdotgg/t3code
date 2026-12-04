@@ -15109,14 +15109,28 @@
     "+ resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3a11ba8042e776cd": [
     ["results"],
     " resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
@@ -22268,5 +22282,40 @@
         "other": [["count"], " till väntar utanför det här filtret."]
       }
     ]
-  ]
+  ],
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Meddelade användaren ", ["count"], " gång"],
+        "other": ["Meddelade användaren ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte meddela användaren ", ["count"], " gång"],
+        "other": ["Försökte meddela användaren ", ["count"], " gånger"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Meddelade användaren",
+        "declined": "Avböjde att meddela användaren",
+        "failed": "Kunde inte meddela användaren",
+        "inProgress": "Meddelar användaren",
+        "other": "Meddelar användaren",
+        "stopped": "Slutade meddela användaren"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Meddela användaren"
 }

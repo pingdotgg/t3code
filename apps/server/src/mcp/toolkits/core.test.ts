@@ -1432,12 +1432,16 @@ it.effect.each(["t3_thread_interrupt", "t3_workflow_stop"])(
 );
 
 it.effect(
-  "t3_background_wait marks work from a turn Claude started before T3 started its run and reports unmatched tasks as task_not_found",
-  () =>
-    Effect.gen(function* () {
+  "t3_background_wait marks work from a turn Claude started before T3 started its run, forwards notifyUser, and reports unmatched tasks as task_not_found",
+  () => {
+    const notifyCalls: Array<boolean> = [];
+    return Effect.gen(function* () {
       const server = yield* McpServer.McpServer;
-      const callWait = (taskIds: ReadonlyArray<string>) =>
-        server.callTool({ name: "t3_background_wait", arguments: { taskIds } }).pipe(
+      const callWait = (args: {
+        readonly taskIds: ReadonlyArray<string>;
+        readonly notifyUser?: boolean;
+      }) =>
+        server.callTool({ name: "t3_background_wait", arguments: args }).pipe(
           Effect.provideService(McpInvocationContext.McpInvocationContext, {
             ...scope,
             capabilities: new Set<McpInvocationContext.McpCapability>([
@@ -1447,10 +1451,32 @@ it.effect(
           }),
           Effect.provideService(McpSchema.McpServerClient, client),
         );
-      const result = yield* callWait(["checks"]);
+      const callNotify = (args: { readonly notify?: boolean }) =>
+        server
+          .callTool({ name: "notify_user", arguments: args })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      const result = yield* callWait({ taskIds: ["checks"] });
       expect(result.structuredContent).toEqual({ matched: ["checks"], unmatched: [] });
-      const missing = yield* callWait(["missing"]);
+      const notified = yield* callWait({ taskIds: ["checks"], notifyUser: true });
+      expect(notified.structuredContent).toEqual({
+        matched: ["checks"],
+        unmatched: [],
+        notifyUser: true,
+      });
+      const missing = yield* callWait({ taskIds: ["missing"] });
       expect(declaredFailure(missing)).toMatchObject({ code: "task_not_found" });
+      expect(yield* callNotify({})).toMatchObject({
+        isError: false,
+        structuredContent: { notifyUser: true },
+      });
+      expect(yield* callNotify({ notify: false })).toMatchObject({
+        isError: false,
+        structuredContent: { notifyUser: false },
+      });
+      expect(notifyCalls).toEqual([true, false]);
     }).pipe(
       Effect.provide(
         layerOrchestratorToolkit.pipe(
@@ -1460,15 +1486,23 @@ it.effect(
             Layer.mock(ThreadManagement.ThreadManagementService)({
               getThreadShell: (id) =>
                 Effect.succeed(McpToolAccessTestkit.liveThreadShell(id, { activeRunId: null })),
-              awaitBackgroundTasks: ({ threadId, taskIds }) =>
+              awaitBackgroundTasks: ({ threadId, taskIds, notifyUser }) =>
                 taskIds.includes("checks")
-                  ? Effect.succeed({ matched: taskIds, unmatched: [] })
+                  ? Effect.succeed({
+                      matched: taskIds,
+                      unmatched: [],
+                      ...(notifyUser === undefined ? {} : { notifyUser }),
+                    })
                   : Effect.fail(
                       new ThreadManagement.ThreadManagementBackgroundWaitError({
                         threadId,
                         reason: "unmatched",
                       }),
                     ),
+              setRunNotifyUser: ({ notifyUser }) => {
+                notifyCalls.push(notifyUser);
+                return Effect.succeed({ notifyUser });
+              },
             }),
           ),
           Layer.provide(ServerSettings.layerTest()),
@@ -1488,7 +1522,8 @@ it.effect(
           Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
         ),
       ),
-    ),
+    );
+  },
 );
 
 it.effect("discovers workflow stop targets and requires orchestration capability", () => {

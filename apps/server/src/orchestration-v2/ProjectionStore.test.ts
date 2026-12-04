@@ -8752,6 +8752,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         occurredAt: now,
         payload: { runId, output },
       });
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-delegated-completion:notify-user"),
+        type: "run.notify-user-updated",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        providerInstanceId,
+        occurredAt: now,
+        payload: { runId, notifyUser: true },
+      });
 
       // Lifecycle writers hold the run as it was when the turn started.
       const { delegatedCompletion: _delegatedCompletion, ...staleRun } = run;
@@ -8768,6 +8778,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ...staleRun,
           // An earlier submission, read before the latest one landed.
           output: { value: { verdict: "fix-first" }, submittedAt: "2026-11-10T00:00:00.000Z" },
+          notifyUser: false,
           status: "interrupted",
           completedAt: later,
         },
@@ -8792,6 +8803,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const projection = yield* projectionStore.getThreadProjection(threadId);
       assert.deepEqual(projection.runs[0]?.delegatedCompletion, run.delegatedCompletion);
       assert.deepEqual(projection.runs[0]?.output, output);
+      assert.strictEqual(projection.runs[0]?.notifyUser, true);
+      assert.strictEqual(
+        (yield* projectionStore.getThreadShell(threadId))?.latestRunNotifyUser,
+        true,
+      );
+      assert.strictEqual(
+        ProjectionStore.threadShellFromProjection(projection).latestRunNotifyUser,
+        true,
+      );
       assert.deepEqual(projection.subagents[0]?.completionDelivery, task.completionDelivery);
       assert.deepEqual(
         (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {

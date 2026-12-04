@@ -13859,5 +13859,44 @@
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "6837963e9a802a65": "Bieżący folder",
+  "fc2d0ff1ecbcc05e": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Powiadomiono użytkownika ", ["count"], " razy"],
+        "many": ["Powiadomiono użytkownika ", ["count"], " razy"],
+        "one": ["Powiadomiono użytkownika ", ["count"], " raz"],
+        "other": ["Powiadomiono użytkownika ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "270535ede02d5a14": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Próbowano powiadomić użytkownika ", ["count"], " razy"],
+        "many": ["Próbowano powiadomić użytkownika ", ["count"], " razy"],
+        "one": ["Próbowano powiadomić użytkownika ", ["count"], " raz"],
+        "other": ["Próbowano powiadomić użytkownika ", ["count"], " razy"]
+      }
+    ]
+  ],
+  "d98137e526dfbb4d": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Powiadomiono użytkownika",
+        "declined": "Odrzucono powiadomienie użytkownika",
+        "failed": "Nie udało się powiadomić użytkownika",
+        "inProgress": "Powiadamianie użytkownika",
+        "other": "Powiadamianie użytkownika",
+        "stopped": "Zatrzymano powiadamianie użytkownika"
+      }
+    ]
+  ],
+  "2fce775a0c15d898": "Powiadom użytkownika"
 }

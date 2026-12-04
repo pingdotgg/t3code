@@ -1,7 +1,9 @@
 import type {
   OrchestrationV2ContextHandoff,
+  OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { ContextHandoffBudgetError } from "@t3tools/provider-core/server/failure";
 import * as Effect from "effect/Effect";
@@ -24,6 +26,22 @@ export const isSlashCommandMessage = (message: {
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
+
+/**
+ * Reminds the agent on a follow-up turn when awaited background commands or Monitors from an
+ * earlier turn are still holding the thread in Working, so it can call `notify_user` if needed.
+ */
+export function activeBackgroundHoldNote(
+  tasks: ReadonlyArray<OrchestrationV2PendingBackgroundTask>,
+): string {
+  const held = tasks.filter(
+    (task) =>
+      (task.kind === "command" || task.kind === "monitor") && backgroundWorkHoldsCompletion([task]),
+  );
+  if (held.length === 0) return "";
+  const ids = held.map((task) => task.taskId).join(", ");
+  return `[T3: awaited background work (${ids}) is holding this thread in Working, so your reply will stay hidden in Working without notifying the user unless you call \`notify_user\`. Call \`notify_user\` before finishing if the user must act or read your answer now; skip it only if no user response is needed.]`;
+}
 
 /** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
