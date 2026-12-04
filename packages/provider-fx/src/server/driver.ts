@@ -167,11 +167,13 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       readonly authKey: string | undefined;
       readonly usageLimits: ServerProviderUsageLimits | undefined;
       readonly needsBackgroundRefresh: boolean;
+      readonly retryOnNextHealthCheck: boolean;
     }>({
       generation: 0,
       authKey: undefined,
       usageLimits: undefined,
       needsBackgroundRefresh: false,
+      retryOnNextHealthCheck: false,
     });
     const autoUsageRefreshStateRef = yield* Ref.make<{
       readonly ownerToken: number | null;
@@ -187,6 +189,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
               authKey: undefined,
               usageLimits: undefined,
               needsBackgroundRefresh: false,
+              retryOnNextHealthCheck: false,
             }));
             return draft;
           }
@@ -199,6 +202,7 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
                 authKey: nextAuthKey,
                 usageLimits: undefined,
                 needsBackgroundRefresh: true,
+                retryOnNextHealthCheck: false,
               };
               return [next, next] as const;
             }
@@ -210,7 +214,14 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
               previous.usageLimits === undefined ||
               !Number.isFinite(checkedAtMs) ||
               nowMs - checkedAtMs >= USAGE_CACHE_STALE_MS;
-            const next = stale ? { ...previous, needsBackgroundRefresh: true } : previous;
+            const next =
+              stale || previous.retryOnNextHealthCheck
+                ? {
+                    ...previous,
+                    needsBackgroundRefresh: true,
+                    retryOnNextHealthCheck: false,
+                  }
+                : previous;
             return [next, next] as const;
           });
           return cached.usageLimits === undefined
@@ -251,7 +262,10 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
             ...previous,
             authKey: nextAuthKey,
             usageLimits: retained ? previous.usageLimits : result.usageLimits,
-            needsBackgroundRefresh: result.hadPartialFailure === true,
+            // Defer partial-failure recovery to the next periodic health check so
+            // `refreshUsage`'s own snapshot publication never triggers a tight retry loop.
+            needsBackgroundRefresh: false,
+            retryOnNextHealthCheck: result.hadPartialFailure === true,
           },
         ] as const;
       });
