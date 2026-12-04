@@ -2232,6 +2232,40 @@ describe("MessagesTimeline messages", () => {
     expect(promptOffset()).toBeLessThan(120);
   });
 
+  it("does not count undrawn HTML renders as tall as a tall one that was drawn", async () => {
+    setup();
+    const props = baseProps();
+    const render = (id: string): Entry => ({
+      id,
+      kind: "html-render",
+      createdAt: CREATED_AT,
+      runId: null,
+      htmlRender: { attachmentId: id, title: id, height: 200 },
+    });
+    // A render at the 20,000 px fit cap, drawn at the end, among many short ones above it.
+    const entries = [
+      ...Array.from({ length: 30 }, (_, index) => [
+        render(`render-${index}`),
+        message(`Reply ${index}`, { role: "assistant" }, `reply-${index}`),
+      ]).flat(),
+      render("render-tall"),
+    ];
+    await using _screen = await renderElement(
+      <MessagesTimeline
+        {...props}
+        renderHtmlRender={(row) => (
+          <div style={{ height: row.id === "render-tall" ? 20_000 : 200 }}>{row.id}</div>
+        )}
+        timelineEntries={entries}
+      />,
+    );
+    const list = props.listRef.current!;
+    await vi.waitFor(() =>
+      expect(list.getState().sizeAtIndex(entries.length - 1)).toBeGreaterThan(19_000),
+    );
+    expect(list.getState().contentLength).toBeLessThan(20_000 + 30 * 400);
+  });
+
   it("puts rows back in item order soon after a continuous scroll stops", async () => {
     setup();
     const props = baseProps();

@@ -2137,7 +2137,10 @@ function keyExtractor(item: MessagesTimelineRow) {
 
 // LegendList estimates unmeasured rows from their type's average. Long messages of equal length
 // can differ in height by orders of magnitude, so each gets its own type to avoid nested-update loops.
+// HTML renders range from 80 px to the 20,000 px fit cap, so one tall render would make every
+// later one count as that tall until it is drawn.
 function getItemType(item: MessagesTimelineRow) {
+  if (item.kind === "html-render") return `html-render:${item.id}`;
   if (item.kind !== "message") return item.kind;
   const lengthBucket = Math.max(0, Math.floor(Math.log2(item.message.text.length / 1000)));
   const switchNote =
