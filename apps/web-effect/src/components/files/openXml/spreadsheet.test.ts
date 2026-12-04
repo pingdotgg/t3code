@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import type { Selection } from "@betteroffice/xlsx/headless";
 
 import { messagesFor } from "../../../i18n/messages.ts";
 import { openWorkbook, sheetTabFor, type SheetLayout, type WorkbookEngine } from "./spreadsheet.ts";
@@ -48,6 +49,8 @@ const fakeEngine = (): WorkbookEngine => {
 it("other sheets still open after a sheet times out", async () => {
   const shown: Array<number> = [];
   const scrolls: Array<number> = [];
+  const selections: Array<Selection | undefined> = [];
+  const selected = { anchor: { row: 199, col: 3 }, focus: { row: 198, col: 2 } };
   const notices: Array<string> = [];
   let engines = 0;
   let laidOut = () => {};
@@ -65,13 +68,14 @@ it("other sheets still open after a sheet times out", async () => {
     m: messagesFor("en"),
     signal: new AbortController().signal,
     opened: () => {},
-    showLayout: (_engine, layout) => {
+    showLayout: (_engine, layout, _target, selection) => {
       shown.push(layout.info.activeSheet);
       scrolls.push(layout.info.initialScrollY);
+      selections.push(selection);
       laidOut();
     },
-    // The reader has scrolled sheet 0 down before switching.
-    scrollOf: (sheet) => (sheet === 0 ? { x: 0, y: 400 } : undefined),
+    // The reader has scrolled sheet 0 down and selected cells before switching.
+    keptOf: (sheet) => (sheet === 0 ? { x: 0, y: 400, selection: selected } : undefined),
     notice: (text) => notices.push(text),
     fail: (cause) => assert.fail(String(cause)),
   });
@@ -82,13 +86,16 @@ it("other sheets still open after a sheet times out", async () => {
   // The stopped worker is replaced, back on the sheet that was shown, with the failure noted.
   assert.strictEqual(engines, 2);
   assert.strictEqual(notices.at(-1), "This sheet could not be opened.");
-  // The reopened sheet stays where the reader had scrolled it.
+  // The reopened sheet stays where the reader had scrolled and selected it.
   assert.deepStrictEqual(scrolls, [0, 400]);
+  assert.deepStrictEqual(selections, [undefined, selected]);
 
   const switched = nextLayout();
   workbook.show(2);
   await switched;
   assert.deepStrictEqual(shown, [0, 0, 2]);
+  // Another sheet opens on its own first cell.
+  assert.strictEqual(selections.at(-1), undefined);
   workbook.close();
 });
 

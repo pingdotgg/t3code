@@ -480,10 +480,11 @@ function mountGrid(
     readonly m: M;
     readonly setNotice: (text: string) => void;
     readonly initialCell: CellAddr | undefined;
+    readonly initialSelection: Selection | undefined;
     readonly navigate: (sheet: string, cell: CellAddr) => void;
   },
 ) {
-  const { m, setNotice, initialCell } = options;
+  const { m, setNotice, initialCell, initialSelection } = options;
   const controller = new AbortController();
   let info = layout.info;
   let chartWidth = layout.chartWidth;
@@ -519,7 +520,7 @@ function mountGrid(
   parent.append(root);
   const context = canvas.getContext("2d");
 
-  let selection: Selection = selectionAt(initialCell ?? { row: 0, col: 0 });
+  let selection: Selection = initialSelection ?? selectionAt(initialCell ?? { row: 0, col: 0 });
   let painted: Painted | undefined;
   let grid: GridMeta | undefined;
   let drawn = { x: 0, y: 0 };
@@ -1058,7 +1059,7 @@ function mountGrid(
   schedule();
   return {
     sheet,
-    scroll: () => ({ x: root.scrollLeft, y: root.scrollTop }),
+    kept: () => ({ x: root.scrollLeft, y: root.scrollTop, selection }),
     close: () => {
       controller.abort();
       readController?.abort();
@@ -1101,9 +1102,16 @@ export function openWorkbook<E extends WorkbookEngine>(options: {
   readonly m: M;
   readonly signal: AbortSignal;
   readonly opened: (tabs: ReadonlyArray<SheetTab>) => void;
-  readonly showLayout: (engine: E, layout: SheetLayout, target: CellAddr | undefined) => void;
-  /** Where the reader has scrolled `sheet`, while it is still on screen. */
-  readonly scrollOf: (sheet: number) => { readonly x: number; readonly y: number } | undefined;
+  readonly showLayout: (
+    engine: E,
+    layout: SheetLayout,
+    target: CellAddr | undefined,
+    selection: Selection | undefined,
+  ) => void;
+  /** Where the reader has scrolled and selected `sheet`, while it is still on screen. */
+  readonly keptOf: (
+    sheet: number,
+  ) => { readonly x: number; readonly y: number; readonly selection: Selection } | undefined;
   readonly notice: (text: string) => void;
   readonly fail: (cause: unknown) => void;
 }) {
@@ -1142,8 +1150,8 @@ export function openWorkbook<E extends WorkbookEngine>(options: {
             }
           }
         }
-        // A reopened workbook keeps the sheet still on screen where the reader has scrolled it.
-        const kept = resume && !target ? options.scrollOf(layout.info.activeSheet) : undefined;
+        // A reopened workbook keeps the sheet still on screen where the reader has scrolled and selected it.
+        const kept = resume && !target ? options.keptOf(layout.info.activeSheet) : undefined;
         if (kept)
           layout = {
             ...layout,
@@ -1155,7 +1163,7 @@ export function openWorkbook<E extends WorkbookEngine>(options: {
           options.opened(opened.tabs);
         }
         active = layout.info.activeSheet;
-        options.showLayout(current, layout, target);
+        options.showLayout(current, layout, target, kept?.selection);
         options.notice(notice);
       })
       .catch((cause: unknown) => {
@@ -1186,7 +1194,7 @@ export function openWorkbook<E extends WorkbookEngine>(options: {
       .then((layout) => {
         if (request.signal.aborted) return;
         active = layout.info.activeSheet;
-        options.showLayout(current, layout, target);
+        options.showLayout(current, layout, target, undefined);
       })
       .catch(() => {
         if (request.signal.aborted || signal.aborted) return;
@@ -1318,13 +1326,14 @@ export function mountSpreadsheet(
         ),
       );
     },
-    showLayout: ({ engine }, layout, target) => {
+    showLayout: ({ engine }, layout, target, selection) => {
       shownGrid?.close();
       setStatus("");
       shownGrid = mountGrid(gridSlot, engine, layout, {
         m,
         setNotice: setStatus,
         initialCell: target,
+        initialSelection: selection,
         navigate: (name, cell) => {
           const tab = tabs.find((item) => item.name.toLowerCase() === name.toLowerCase());
           if (tab) workbook.show(tab.index, cell);
@@ -1339,7 +1348,7 @@ export function mountSpreadsheet(
         button.tabIndex = selected ? 0 : -1;
       });
     },
-    scrollOf: (sheet) => (shownGrid?.sheet === sheet ? shownGrid.scroll() : undefined),
+    keptOf: (sheet) => (shownGrid?.sheet === sheet ? shownGrid.kept() : undefined),
     notice: (text) => {
       notice.textContent = text;
       notice.hidden = text.length === 0;
