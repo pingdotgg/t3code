@@ -386,6 +386,16 @@ describe("placementSelectionOutOfUsage", () => {
       false,
     );
   });
+
+  it("counts the sliver a provider leaves when it stops serving as spent", () => {
+    // Antigravity's Gemini bucket read 99.768% for hours on 2026-12-04 and served nothing.
+    const sliver = hub([
+      account("claude-david.json", david.model, windows(10, 99.768, 1)),
+      account("claude-1.json", one.model, windows(10, 99.4, 1)),
+    ]);
+    expect(placementSelectionOutOfUsage(david, [provider], sliver, now)).toBe(true);
+    expect(placementSelectionOutOfUsage(one, [provider], sliver, now)).toBe(false);
+  });
 });
 
 describe("placementMoveTarget", () => {

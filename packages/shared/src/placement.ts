@@ -21,7 +21,7 @@ import {
 
 import * as DateTime from "effect/DateTime";
 
-import { modelUsageWindows } from "./usageLimits.ts";
+import { isUsageSpent, modelUsageWindows } from "./usageLimits.ts";
 
 const HOUR = 3_600_000;
 const SESSION_HOURS = 5;
@@ -261,7 +261,7 @@ export function placementSelectionOutOfUsage(
   now: number,
 ) {
   const reading = worst(placementWindows(selection, providers, sources, now) ?? [], now);
-  return reading !== undefined && reading.usedPercent >= 100;
+  return reading !== undefined && isUsageSpent(reading.usedPercent);
 }
 
 export function placementWindowReadings(
@@ -423,7 +423,7 @@ function decideEntry(entry: PlacementEntry, input: PlacementRankInput): Placemen
     ...(session === undefined ? {} : { session }),
     ...(weekly === undefined ? {} : { weekly }),
   };
-  if (all !== undefined && all.usedPercent >= 100) {
+  if (all !== undefined && isUsageSpent(all.usedPercent)) {
     return {
       ...base,
       ...readings,
