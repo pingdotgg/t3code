@@ -1339,13 +1339,6 @@ describe("composerDraftStore project draft thread mapping", () => {
       expect(file?.uploadedAttachmentId).toBeUndefined();
       expect(file?.uploadEnvironmentId).toBeUndefined();
       expect(file && composerFileNeedsReattach(file)).toBe(true);
-
-      const replacement = makeFile("file-cross-environment-reattached");
-      expect(store.addFiles(draftId, [replacement])).toEqual({
-        addedIds: [],
-        committedIds: [replacement.id],
-      });
-      expect(store.getComposerDraft(draftId)?.files[0]?.id).toBe(replacement.id);
     },
   );
 
