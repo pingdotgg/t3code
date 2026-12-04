@@ -67,6 +67,7 @@ const PI_ARGUMENTS_WITHOUT_VALUES = new Set([
   "-nc",
   "--no-extensions",
   "-ne",
+  "--no-mcp",
   "--no-prompt-templates",
   "-np",
   "--no-skills",
@@ -100,9 +101,19 @@ function normalizePiBuiltInEqualsArguments(args: ReadonlyArray<string>): Readonl
   });
 }
 
+// The tokenizer splits on ASCII whitespace only, so pasted padding such as U+00A0 would
+// become a token. A trailing backslash-escaped space stays part of the last argument.
+function trimUnescapedEdges(launchArgs: string): string {
+  const start = launchArgs.trimStart();
+  const trimmed = start.trimEnd();
+  return trimmed.length < start.length && trimmed.endsWith("\\")
+    ? start.slice(0, trimmed.length + 1)
+    : trimmed;
+}
+
 export function resolvePiLaunchArgs(launchArgs: string): PiLaunchArgsResolution {
   // Pi treats equals-form tokens as extension flags; split only known built-ins.
-  const args = normalizePiBuiltInEqualsArguments(tokenizeCliArgs(launchArgs));
+  const args = normalizePiBuiltInEqualsArguments(tokenizeCliArgs(trimUnescapedEdges(launchArgs)));
   let hasProvider = false;
   let hasModel = false;
   for (let index = 0; index < args.length; index += 1) {

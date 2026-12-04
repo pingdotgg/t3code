@@ -68,9 +68,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SynchronizedRef from "effect/SynchronizedRef";
 
@@ -127,6 +129,7 @@ const QUIET_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 30;
 const STEADY_SUBPROCESS_SNAPSHOT_EVERY_TICKS = 5;
 const DEFAULT_PROCESS_KILL_GRACE_MS = 1_000;
 const DEFAULT_MAX_RETAINED_INACTIVE_SESSIONS = 128;
+const MAX_PENDING_TERMINAL_METADATA_CHANGES = 256;
 const DEFAULT_OPEN_COLS = 120;
 const DEFAULT_OPEN_ROWS = 30;
 // The tmux/screen/Zellij keys name the multiplexer pane that launched the server,
@@ -190,8 +193,10 @@ export class TerminalCwdRecovery extends Context.Reference<
 export class TerminalManager extends Context.Service<
   TerminalManager,
   {
+    /** `closeOnInterrupt` closes what a cancelled open started before another open can reuse it. */
     readonly open: (
       input: TerminalOpenInput,
+      options?: { readonly closeOnInterrupt?: boolean },
     ) => Effect.Effect<TerminalSessionSnapshot, TerminalError>;
 
     readonly getShell: (input: TerminalObserveInput) => Effect.Effect<string, TerminalError>;
@@ -230,7 +235,7 @@ export class TerminalManager extends Context.Service<
     ) => Effect.Effect<() => void, TerminalError>;
 
     /**
-     * Attached viewers share one reply owner per PTY until it detaches. Marked replies
+     * Attached viewers share one reply owner per PTY until it detaches or falls behind. Marked replies
      * from other or detached viewer IDs are dropped; identity-free writes do not claim ownership.
      */
     readonly write: (
@@ -261,6 +266,8 @@ export class TerminalManager extends Context.Service<
       listener: (event: TerminalEvent) => Effect.Effect<void>,
       registerCleanup?: (stop: () => void) => void,
     ) => Effect.Effect<() => void>;
+
+    readonly listMetadata: Effect.Effect<ReadonlyArray<TerminalSummary>>;
 
     readonly subscribeMetadata: (
       listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
@@ -352,6 +359,8 @@ interface TerminalViewer {
   streams: number;
   grid: TerminalGrid | null;
   answersQueries: boolean;
+  /** Output streams that overflowed and have not resumed; such a viewer misses queries. */
+  behindStreams: number;
 }
 
 interface PersistHistoryRequest {
@@ -387,6 +396,12 @@ interface TerminalManagerState {
   sessions: Map<string, TerminalSessionState>;
   killFibers: Map<PtyAdapter.PtyProcess, Fiber.Fiber<void, never>>;
 }
+
+type TerminalMetadataChange = {
+  readonly type: "changed" | "removed";
+  readonly threadId: string;
+  readonly terminalId: string;
+};
 
 function truncateTerminalWireLabel(value: string): string {
   if (value.length <= MAX_TERMINAL_LABEL_LENGTH) return value;
@@ -465,10 +480,11 @@ function shouldPublishTerminalMetadataEvent(event: TerminalEvent): boolean {
     case "started":
     case "restarted":
     case "exited":
-    case "closed":
     case "error":
     case "activity":
       return true;
+    // Close and eviction queue removals together with the state change.
+    case "closed":
     case "output":
     case "cleared":
       return false;
@@ -1805,6 +1821,7 @@ interface TerminalManagerOptions {
     TerminalSubprocessCheckError
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
+  canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -2010,6 +2027,31 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => null),
             ));
+  // Whether the kernel still line-buffers the terminal's input, which no PTY library reports.
+  const canonicalInput =
+    options.canonicalInput ??
+    ((process: PtyAdapter.PtyProcess) =>
+      process.device === undefined
+        ? Effect.undefined
+        : processRunner
+            .run({
+              command: "stty",
+              args: [platform === "linux" ? "-F" : "-f", process.device, "-a"],
+              timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+              timeoutBehavior: "timedOutResult",
+            })
+            .pipe(
+              Effect.map((result) => {
+                const flags =
+                  result.code === 0 && !result.timedOut ? result.stdout.split(/[\s;]+/) : [];
+                return flags.includes("-icanon")
+                  ? false
+                  : flags.includes("icanon")
+                    ? true
+                    : undefined;
+              }),
+              Effect.orElseSucceed(() => undefined),
+            ));
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (
     fallbackTimeout: Duration.Input,
@@ -2066,8 +2108,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   });
   // Keep close markers in memory so unknown IDs recover after a server restart.
   const closedSessionKeys = new Set<string>();
+  const reservedSessions = new Set<TerminalSessionState>();
   const threadLocks = yield* KeyedLock.make<string>();
   const terminalEventListeners = new Set<(event: TerminalEvent) => Effect.Effect<void>>();
+  const metadataListeners = new Set<(change: TerminalMetadataChange) => void>();
+  const enqueueMetadataChange = (change: TerminalMetadataChange) => {
+    for (const listener of metadataListeners) listener(change);
+  };
   const workerScope = yield* Scope.make("sequential");
   yield* Effect.addFinalizer(() => Scope.close(workerScope, Exit.void));
 
@@ -2093,9 +2140,82 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     Deferred.doneUnsafe(paste.finished, Effect.void);
   };
 
+  // A terminal nobody reads raw yet keeps this many bytes of an input line and drops the rest
+  // (Linux N_TTY, MAX_CANON elsewhere), so a longer command typed into a starting shell is cut.
+  const canonicalLineBytes = platform === "win32" ? undefined : platform === "linux" ? 4095 : 1023;
+  const exceedsCanonicalLine = (data: string) =>
+    canonicalLineBytes !== undefined &&
+    // A UTF-16 code unit is at most three UTF-8 bytes, so keystrokes skip the scan.
+    data.length * 3 > canonicalLineBytes &&
+    data.split(/[\r\n]/).some((line) => Buffer.byteLength(line) > canonicalLineBytes);
+  // `true` once a shell reads raw; a Deferred while a write watches for that, which resolves
+  // `false` when the shell is still reading whole lines at the deadline.
+  const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
+  // Shells whose first input already started a watch, so later short input skips it.
+  const watchedInputs = new WeakSet<PtyAdapter.PtyProcess>();
+  // A held line resolves `true` once written; input typed after a failed one is dropped with it.
+  const heldLines = new WeakMap<
+    PtyAdapter.PtyProcess,
+    { readonly written: Deferred.Deferred<boolean>; readonly cancel: Deferred.Deferred<void> }
+  >();
+  // Output that keeps arriving would otherwise start a probe as soon as the last one ends.
+  const rawInputProbeSpacing = "250 millis";
+  // Long enough for slow startup files; a shell with no line editor never reads raw.
+  const rawInputWait = "60 seconds";
+
+  const watchRawInput = Effect.fnUntraced(function* (
+    session: TerminalSessionState,
+    process: PtyAdapter.PtyProcess,
+  ) {
+    const raw = Deferred.makeUnsafe<boolean>();
+    firstInputs.set(process, raw);
+    watchedInputs.add(process);
+    let changed = Deferred.makeUnsafe<void>();
+    const wake = () => Deferred.doneUnsafe(changed, Effect.void);
+    // A line editor enters raw mode and then draws its prompt, so output is when to look again;
+    // the interval covers one that draws nothing.
+    const stopData = process.onData(wake);
+    let exited = false;
+    const stopExit = process.onExit(() => {
+      exited = true;
+      wake();
+    });
+    yield* Effect.gen(function* () {
+      while (!exited && session.process === process && session.status === "running") {
+        const next = Deferred.makeUnsafe<void>();
+        changed = next;
+        if ((yield* canonicalInput(process)) !== true) return;
+        yield* Deferred.await(next).pipe(Effect.timeoutOption("1 second"));
+        if (!exited) yield* Effect.sleep(rawInputProbeSpacing);
+      }
+    }).pipe(
+      Effect.timeoutOption(rawInputWait),
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          stopData();
+          stopExit();
+          const ready = Exit.isSuccess(exit) && Option.isSome(exit.value);
+          // A write that gave up leaves the next overlong one to look again.
+          if (ready) firstInputs.set(process, true);
+          else firstInputs.delete(process);
+          Deferred.doneUnsafe(raw, Effect.succeed(ready));
+        }),
+      ),
+      Effect.forkIn(workerScope),
+    );
+    return raw;
+  });
+
   const publishEvent =
     /* Provider events include streaming deltas; avoid a span for each update. */
     Effect.fnUntraced(function* (event: TerminalEvent) {
+      if (shouldPublishTerminalMetadataEvent(event)) {
+        enqueueMetadataChange({
+          type: "changed",
+          threadId: event.threadId,
+          terminalId: event.terminalId,
+        });
+      }
       for (const listener of terminalEventListeners) {
         yield* listener(event).pipe(Effect.ignoreCause({ log: true }));
       }
@@ -2173,7 +2293,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       // After a viewer's first size, resizes own it; attach retries resend the original size.
       viewer.grid ??= grid;
     } else {
-      viewers.set(viewerId, { streams: 1, grid, answersQueries: false });
+      viewers.set(viewerId, { streams: 1, grid, answersQueries: false, behindStreams: 0 });
     }
   };
 
@@ -2189,15 +2309,16 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     return true;
   };
 
-  // The first attached viewer to answer a query keeps answering until it detaches.
+  // The first attached viewer to answer a query keeps answering until it detaches or falls behind.
   const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
-    if (viewerId !== undefined && !viewer) return false;
+    if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
     if (viewer?.answersQueries) return true;
     for (const other of viewers?.values() ?? []) {
-      if (other.answersQueries) return false;
+      if (other.answersQueries && other.behindStreams === 0) return false;
     }
+    for (const other of viewers?.values() ?? []) other.answersQueries = false;
     if (viewer) viewer.answersQueries = true;
     return true;
   };
@@ -2406,6 +2527,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   });
 
   const persistedHistory = new WeakMap<BoundedTerminalHistory, TerminalHistoryPersistenceCursor>();
+  // Flushes run outside the worker's dispatcher; writes stay one at a time, as when it ran them
+  // all. Distinct terminal ids can also share a file on case-insensitive filesystems.
+  const historyWrites = yield* Semaphore.make(1);
   const persistWorker = yield* makeKeyedCoalescingWorker<
     string,
     PersistHistoryRequest,
@@ -2438,6 +2562,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           flag: update.append ? "a" : "w",
         })
         .pipe(
+          historyWrites.withPermits(1),
           Effect.tap(() => Effect.sync(() => persistedHistory.set(request.history, update.cursor))),
           Effect.catch((error) =>
             Effect.logWarning("failed to persist terminal history", {
@@ -2477,7 +2602,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       history,
       immediate: true,
     });
-    yield* flushPersist(threadId, terminalId);
+    yield* persistWorker.flushKey(toSessionKey(threadId, terminalId));
   });
 
   const readHistoryTail = Effect.fn("terminal.readHistoryTail")(function* (filePath: string) {
@@ -2694,12 +2819,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     );
   });
 
+  const canEvictSession = (session: TerminalSessionState) =>
+    (session.status === "exited" || session.status === "error") && !reservedSessions.has(session);
+
   const evictInactiveSessionsIfNeeded = Effect.fn("terminal.evictInactiveSessionsIfNeeded")(
     function* () {
       yield* modifyManagerState((state) => {
-        const inactiveSessions = [...state.sessions.values()].filter(
-          (session) => session.status !== "running",
-        );
+        const inactiveSessions = [...state.sessions.values()].filter(canEvictSession);
         if (inactiveSessions.length <= maxRetainedInactiveSessions) {
           return [undefined, state] as const;
         }
@@ -2714,10 +2840,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const sessions = new Map(state.sessions);
 
         const toEvict = inactiveSessions.length - maxRetainedInactiveSessions;
-        for (const session of inactiveSessions.slice(0, toEvict)) {
-          const key = toSessionKey(session.threadId, session.terminalId);
+        for (const { threadId, terminalId } of inactiveSessions.slice(0, toEvict)) {
+          const key = toSessionKey(threadId, terminalId);
           sessions.delete(key);
           closedSessionKeys.add(key);
+          enqueueMetadataChange({ type: "removed", threadId, terminalId });
         }
 
         return [undefined, { ...state, sessions }] as const;
@@ -3192,6 +3319,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       }
       const sessions = new Map(state.sessions);
       sessions.delete(key);
+      enqueueMetadataChange({ type: "removed", threadId, terminalId });
       return [true, { ...state, sessions }] as const;
     });
 
@@ -3444,8 +3572,21 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
     const sessionKey = toSessionKey(requestedInput.threadId, terminalId);
     const input = withSharedGrid(sessionKey, requestedInput);
-    const existing = yield* getSession(input.threadId, terminalId);
-    if (Option.isNone(existing)) {
+    // A reopen can await history writes while its session still appears inactive.
+    const existing = yield* Effect.acquireRelease(
+      modifyManagerState((state) => {
+        const session = state.sessions.get(sessionKey);
+        if (session) reservedSessions.add(session);
+        return [session, state] as const;
+      }),
+      (session) =>
+        Effect.gen(function* () {
+          if (!session) return;
+          reservedSessions.delete(session);
+          if (canEvictSession(session)) yield* evictInactiveSessionsIfNeeded();
+        }),
+    );
+    if (!existing) {
       yield* flushPersist(input.threadId, terminalId);
       const inherited = yield* readHistory(input.threadId, terminalId);
       const history = new BoundedTerminalHistory(
@@ -3497,7 +3638,6 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         closedSessionKeys.delete(sessionKey);
         return [undefined, { ...state, sessions }] as const;
       }).pipe(
-        Effect.andThen(() => evictInactiveSessionsIfNeeded()),
         Effect.andThen(() =>
           startSession(
             session,
@@ -3515,7 +3655,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return session;
     }
 
-    const liveSession = existing.value;
+    const liveSession = existing;
     if (input.stopOnSettle !== undefined) liveSession.stopOnSettle = input.stopOnSettle;
     const nextRuntimeEnv = normalizedRuntimeEnv(input.env);
     const currentRuntimeEnv = liveSession.runtimeEnv;
@@ -3576,14 +3716,22 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     withWorkspaceLease(
       path.resolve(input.worktreePath ?? input.cwd),
       openWithWorkspaceLease(input).pipe(
+        Effect.scoped,
         Effect.map((session) => snapshot(session, supportsSnapshotSequenceState)),
       ),
     );
 
-  const open: TerminalManager["Service"]["open"] = (input) =>
+  const open: TerminalManager["Service"]["open"] = (input, options) =>
     withThreadLock(
       input.threadId,
-      resolveLaunchInputEnvironment(input).pipe(Effect.flatMap(openLocked)),
+      resolveLaunchInputEnvironment(input).pipe(
+        Effect.flatMap(openLocked),
+        options?.closeOnInterrupt
+          ? Effect.onInterrupt(() =>
+              closeSession(input.threadId, input.terminalId, false).pipe(Effect.ignore),
+            )
+          : (effect) => effect,
+      ),
     );
 
   const getShell = Effect.fn("terminal.getShell")(function* (input: TerminalObserveInput) {
@@ -3643,30 +3791,25 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       yield* resizeSession(session, session.process, targetCols, targetRows);
     }
 
+    // Resuming replays the original attach input, which can predate a newer setting.
+    if (!input.resume && input.stopOnSettle !== undefined) {
+      session.stopOnSettle = input.stopOnSettle;
+    }
     return snapshot(session, input.supportsSnapshotSequenceState);
   });
 
-  const readAllTerminalMetadata = () =>
-    readManagerState.pipe(
-      Effect.map((state) =>
-        [...state.sessions.values()]
-          .map(summary)
-          .sort(
-            (left, right) =>
-              right.updatedAt.localeCompare(left.updatedAt) ||
-              left.threadId.localeCompare(right.threadId) ||
-              left.terminalId.localeCompare(right.terminalId),
-          ),
-      ),
-    );
-
-  const readTerminalMetadata = (input: {
-    readonly threadId: string;
-    readonly terminalId: string;
-  }) =>
-    getSession(input.threadId, input.terminalId).pipe(
-      Effect.map((session) => (Option.isSome(session) ? summary(session.value) : null)),
-    );
+  const listMetadata = readManagerState.pipe(
+    Effect.map((state) =>
+      [...state.sessions.values()]
+        .map(summary)
+        .sort(
+          (left, right) =>
+            right.updatedAt.localeCompare(left.updatedAt) ||
+            left.threadId.localeCompare(right.threadId) ||
+            left.terminalId.localeCompare(right.terminalId),
+        ),
+    ),
+  );
 
   const subscribe: TerminalManager["Service"]["subscribe"] = (listener, registerCleanup) =>
     Effect.sync(() => {
@@ -3867,230 +4010,306 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               },
             });
           };
+    const sessionKey = toSessionKey(input.threadId, input.terminalId);
+    let behind = false;
+    let ended = false;
+    const setBehind = (value: boolean) => {
+      if (ended || behind === value) return;
+      behind = value;
+      const viewer = terminalViewers.get(sessionKey)?.get(viewerId);
+      if (!viewer) return;
+      viewer.behindStreams += value ? 1 : -1;
+    };
+    // The output queue stops a subscription when it overflows or the stream ends; the viewer is
+    // live again once it pulls far enough to start the resync. Ending only marks it behind until
+    // the release below, and ownership moves only when another viewer answers meanwhile.
+    const stopsBehind = (registerCleanup: (stop: () => void) => void) => (stop: () => void) =>
+      registerCleanup(() => {
+        stop();
+        setBehind(true);
+      });
     return Stream.unwrap(
       Effect.acquireRelease(
         Effect.sync(() => retainViewerOnce(input, viewerId, null)),
-        (release) => Effect.sync(release),
+        (release) =>
+          Effect.sync(() => {
+            setBehind(false);
+            ended = true;
+            release();
+          }),
       ).pipe(
         Effect.as(
           terminalOutputStream(
             (listener, registerCleanup) =>
-              attachStream(input, retained(listener), registerCleanup, viewerId),
-            (listener, registerCleanup) => resyncStream(input, retained(listener), registerCleanup),
+              attachStream(input, retained(listener), stopsBehind(registerCleanup), viewerId),
+            (listener, registerCleanup) =>
+              Effect.suspend(() => {
+                setBehind(false);
+                return resyncStream(input, retained(listener), stopsBehind(registerCleanup));
+              }),
           ),
         ),
       ),
     );
   };
 
-  const metadataEventFromTerminalEvent = (
-    event: TerminalEvent,
-  ): Effect.Effect<TerminalMetadataStreamEvent | null> => {
-    if (!shouldPublishTerminalMetadataEvent(event)) {
-      return Effect.succeed(null);
+  const subscribeMetadata: TerminalManager["Service"]["subscribeMetadata"] = (listener) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const queue = yield* Queue.dropping<TerminalMetadataChange>(
+          MAX_PENDING_TERMINAL_METADATA_CHANGES,
+        );
+        let needsSnapshot = false;
+        const offer = (change: TerminalMetadataChange) => {
+          if (!Queue.offerUnsafe(queue, change)) needsSnapshot = true;
+        };
+        const stop = () => {
+          metadataListeners.delete(offer);
+          Queue.shutdownUnsafe(queue);
+        };
+        metadataListeners.add(offer);
+
+        // Buffer changes during snapshot delivery and drain them before later arrivals.
+        const snapshot = listMetadata.pipe(
+          Effect.flatMap((terminals) => listener({ type: "snapshot", terminals, managerId })),
+        );
+
+        yield* restore(snapshot).pipe(Effect.onError(() => Effect.sync(stop)));
+        const recover = Queue.clear(queue).pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              // Drops before this point are covered by the snapshot. Later drops require another.
+              needsSnapshot = false;
+              return snapshot;
+            }),
+          ),
+          Effect.onError(() =>
+            Effect.sync(() => {
+              needsSnapshot = true;
+            }),
+          ),
+        );
+        const deliverChange = ({ type, threadId, terminalId }: TerminalMetadataChange) =>
+          getSession(threadId, terminalId).pipe(
+            Effect.flatMap((session) => {
+              if (type === "removed") {
+                return Option.isNone(session)
+                  ? listener({ type: "remove", threadId, terminalId })
+                  : Effect.void;
+              }
+              return Option.isSome(session)
+                ? listener({ type: "upsert", terminal: summary(session.value) })
+                : Effect.void;
+            }),
+          );
+        const delivery = Queue.take(queue).pipe(
+          Effect.flatMap((change) =>
+            (needsSnapshot ? recover : deliverChange(change)).pipe(
+              Effect.ignoreCause({ log: true }),
+            ),
+          ),
+        );
+
+        const worker = yield* Effect.forever(delivery).pipe(
+          Effect.ensuring(Effect.sync(stop)),
+          Effect.interruptible,
+          Effect.forkIn(workerScope),
+        );
+        return () => {
+          worker.interruptUnsafe();
+          stop();
+        };
+      }),
+    );
+
+  const writeInput = Effect.fnUntraced(function* (
+    input: TerminalWriteInput,
+    viewerId: string | undefined,
+    hold: { release?: (written: boolean) => void },
+  ) {
+    const terminalId = input.terminalId;
+    const phase = input.bracketedPaste ?? input.plainWrite;
+    const bracketed = input.bracketedPaste !== undefined;
+    const found = yield* getSession(input.threadId, terminalId);
+    if (Option.isNone(found)) {
+      if (input.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
+      return yield* new TerminalSessionLookupError({ threadId: input.threadId, terminalId });
     }
-
-    if (event.type === "closed") {
-      return Effect.succeed({
-        type: "remove" as const,
-        threadId: event.threadId,
-        terminalId: event.terminalId,
+    const session = found.value;
+    const process = session.process;
+    if (
+      input.expectedPid !== undefined &&
+      (process?.pid !== input.expectedPid || session.status !== "running")
+    ) {
+      return yield* new TerminalProcessChangedError();
+    }
+    if (!process || session.status !== "running") {
+      if (session.status === "exited") return;
+      return yield* new TerminalNotRunningError({
+        threadId: input.threadId,
+        terminalId,
       });
     }
-
-    return readTerminalMetadata({
-      threadId: event.threadId,
-      terminalId: event.terminalId,
-    }).pipe(
-      Effect.map((terminal) =>
-        terminal
-          ? {
-              type: "upsert" as const,
-              terminal,
-            }
-          : null,
-      ),
-    );
-  };
-
-  const offerMetadataEvent = (
-    listener: (event: TerminalMetadataStreamEvent) => Effect.Effect<void>,
-    event: TerminalEvent,
-  ) =>
-    metadataEventFromTerminalEvent(event).pipe(
-      Effect.flatMap((metadataEvent) => (metadataEvent ? listener(metadataEvent) : Effect.void)),
-    );
-
-  const subscribeMetadata: TerminalManager["Service"]["subscribeMetadata"] = (listener) => {
-    let unsubscribe: (() => void) | null = null;
-
-    return Effect.gen(function* () {
-      const bufferedEvents: TerminalEvent[] = [];
-      let deliverLive = false;
-
-      unsubscribe = yield* subscribe((event) => {
-        if (!deliverLive) {
-          bufferedEvents.push(event);
-          return Effect.void;
-        }
-
-        return offerMetadataEvent(listener, event);
+    if (input.reply && !acceptsQueryReply(toSessionKey(input.threadId, terminalId), viewerId)) {
+      return;
+    }
+    const writeError = (cause: unknown) =>
+      new TerminalWriteError({
+        threadId: input.threadId,
+        terminalId,
+        terminalPid: process.pid,
+        cause,
       });
-
-      const terminals = yield* readAllTerminalMetadata();
-      yield* listener({
-        type: "snapshot",
-        terminals,
-        managerId,
+    const writeData = (data: string, binary?: boolean) =>
+      Effect.try({
+        try: () => {
+          session.inputCount += 1;
+          process.write(PtyAdapter.ptyInput(data, binary));
+        },
+        catch: writeError,
       });
-
-      for (const event of bufferedEvents) {
-        yield* offerMetadataEvent(listener, event);
+    if (
+      phase &&
+      (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
+    ) {
+      return yield* writeError("Invalid split terminal write");
+    }
+    if (phase === "continue" || phase === "end" || phase === "abort") {
+      const paste = activePastes.get(process);
+      if (!paste || paste.owner !== viewerId || paste.bracketed !== bracketed) {
+        if (phase === "abort") return;
+        return yield* writeError("Split terminal write is no longer active");
       }
-
-      deliverLive = true;
-      return () => {
-        unsubscribe?.();
-        unsubscribe = null;
-      };
-    }).pipe(
-      Effect.catchCause((cause) =>
-        Effect.flatMap(
-          Effect.sync(() => {
-            unsubscribe?.();
-            unsubscribe = null;
-          }),
-          () => Effect.failCause(cause),
-        ),
-      ),
-    );
-  };
-
-  const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(
-    function* (input, viewerId) {
-      const terminalId = input.terminalId;
-      const phase = input.bracketedPaste ?? input.plainWrite;
-      const bracketed = input.bracketedPaste !== undefined;
-      const found = yield* getSession(input.threadId, terminalId);
-      if (Option.isNone(found)) {
-        if (input.expectedPid !== undefined) return yield* new TerminalProcessChangedError();
-        return yield* new TerminalSessionLookupError({ threadId: input.threadId, terminalId });
-      }
-      const session = found.value;
-      const process = session.process;
       if (
-        input.expectedPid !== undefined &&
-        (process?.pid !== input.expectedPid || session.status !== "running")
+        bracketed &&
+        phase === "end" &&
+        !(paste.trailingData + input.data).endsWith(TERMINAL_BRACKETED_PASTE_END)
       ) {
-        return yield* new TerminalProcessChangedError();
+        return yield* writeError("Missing end of bracketed paste");
       }
-      if (!process || session.status !== "running") {
-        if (session.status === "exited") return;
-        return yield* new TerminalNotRunningError({
-          threadId: input.threadId,
-          terminalId,
-        });
-      }
-      if (input.reply && !acceptsQueryReply(toSessionKey(input.threadId, terminalId), viewerId)) {
+      paste.lastWrite = clock.currentTimeMillisUnsafe();
+      if (phase === "continue") {
+        yield* writeData(input.data);
+        paste.trailingData = (paste.trailingData + input.data).slice(-pasteEndOverlap);
         return;
       }
-      const writeError = (cause: unknown) =>
-        new TerminalWriteError({
-          threadId: input.threadId,
-          terminalId,
-          terminalPid: process.pid,
-          cause,
-        });
-      const writeData = (data: string, binary?: boolean) =>
-        Effect.try({
-          try: () => {
-            session.inputCount += 1;
-            process.write(PtyAdapter.ptyInput(data, binary));
-          },
-          catch: writeError,
-        });
-      if (
-        phase &&
-        (viewerId === undefined || input.binary || input.reply || (bracketed && input.plainWrite))
-      ) {
-        return yield* writeError("Invalid split terminal write");
+      if (phase !== "abort" || bracketed) {
+        yield* writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
       }
-      if (phase === "continue" || phase === "end" || phase === "abort") {
-        const paste = activePastes.get(process);
-        if (!paste || paste.owner !== viewerId || paste.bracketed !== bracketed) {
-          if (phase === "abort") return;
-          return yield* writeError("Split terminal write is no longer active");
-        }
-        if (
-          bracketed &&
-          phase === "end" &&
-          !(paste.trailingData + input.data).endsWith(TERMINAL_BRACKETED_PASTE_END)
-        ) {
-          return yield* writeError("Missing end of bracketed paste");
-        }
-        paste.lastWrite = clock.currentTimeMillisUnsafe();
-        if (phase === "continue") {
-          yield* writeData(input.data);
-          paste.trailingData = (paste.trailingData + input.data).slice(-pasteEndOverlap);
-          return;
-        }
-        if (phase !== "abort" || bracketed) {
-          yield* writeData(phase === "abort" ? TERMINAL_BRACKETED_PASTE_END : input.data);
-        }
-        return releasePaste(process);
-      }
+      return releasePaste(process);
+    }
 
-      // A write that waits for a paste belongs to the same PTY even if its session restarts.
-      let active = activePastes.get(process);
-      while (active) {
-        if (phase === "start" && active.owner === viewerId) {
-          return yield* writeError("Split terminal write already active");
-        }
-        yield* Deferred.await(active.finished);
+    // A command can reach a new shell before its line editor reads raw. Only a line the kernel
+    // would cut waits for that, so a startup prompt can still be answered.
+    if (!input.reply && canonicalLineBytes !== undefined) {
+      // Input after a held line that has no Enter yet continues that line, so it keeps its place.
+      let held = heldLines.get(process);
+      // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
+      if (held && /[\x03\x04]/.test(input.data)) {
+        Deferred.doneUnsafe(held.cancel, Effect.void);
+        held = undefined;
+      }
+      while (held) {
+        const written = yield* Deferred.await(held.written);
         if (session.process !== process || session.status !== "running") {
           return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
         }
-        active = activePastes.get(process);
+        if (!written) return;
+        held = heldLines.get(process);
       }
-      if (phase !== "start" || viewerId === undefined) {
-        return yield* writeData(input.data, input.binary);
+      const overlong = exceedsCanonicalLine(input.data);
+      const raw =
+        firstInputs.get(process) ??
+        (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
+      if (overlong && raw !== true) {
+        const line = /[\r\n]$/.test(input.data)
+          ? undefined
+          : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
+        if (line) {
+          heldLines.set(process, line);
+          hold.release = (written) => {
+            if (heldLines.get(process) === line) heldLines.delete(process);
+            Deferred.doneUnsafe(line.written, Effect.succeed(written));
+          };
+        }
+        const ready = yield* line
+          ? Effect.raceFirst(
+              Deferred.await(raw),
+              Deferred.await(line.cancel).pipe(Effect.as("cancelled" as const)),
+            )
+          : Deferred.await(raw);
+        if (ready === "cancelled") {
+          return yield* writeError("Input cancelled before the shell was ready");
+        }
+        if (session.process !== process || session.status !== "running") {
+          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+        }
+        if (!ready) {
+          return yield* writeError("The shell reads whole lines and would cut this input");
+        }
       }
-      if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
-        return yield* writeError("Missing start of bracketed paste");
-      }
+    }
 
-      const paste = {
-        owner: viewerId,
-        bracketed,
-        finished: Deferred.makeUnsafe<void>(),
-        lastWrite: clock.currentTimeMillisUnsafe(),
-        trailingData: input.data.slice(-pasteEndOverlap),
-      };
-      // A disconnected sender cannot close its bracket. Close it on the original PTY
-      // before releasing queued input, even when the rest of the paste never arrives.
-      yield* Effect.uninterruptible(
-        Effect.gen(function* () {
-          yield* writeData(input.data);
-          activePastes.set(process, paste);
-          yield* Effect.gen(function* () {
-            while (activePastes.get(process) === paste && session.process === process) {
-              const remaining = paste.lastWrite + pasteIdleMillis - clock.currentTimeMillisUnsafe();
-              if (remaining <= 0) {
-                if (bracketed) {
-                  yield* writeData(TERMINAL_BRACKETED_PASTE_END).pipe(
-                    Effect.ignoreCause({ log: true }),
-                  );
-                }
-                break;
+    // A write that waits for a paste belongs to the same PTY even if its session restarts.
+    let active = activePastes.get(process);
+    while (active) {
+      if (phase === "start" && active.owner === viewerId) {
+        return yield* writeError("Split terminal write already active");
+      }
+      yield* Deferred.await(active.finished);
+      if (session.process !== process || session.status !== "running") {
+        return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+      }
+      active = activePastes.get(process);
+    }
+    if (phase !== "start" || viewerId === undefined) {
+      return yield* writeData(input.data, input.binary);
+    }
+    if (bracketed && !input.data.startsWith(TERMINAL_BRACKETED_PASTE_START)) {
+      return yield* writeError("Missing start of bracketed paste");
+    }
+
+    const paste = {
+      owner: viewerId,
+      bracketed,
+      finished: Deferred.makeUnsafe<void>(),
+      lastWrite: clock.currentTimeMillisUnsafe(),
+      trailingData: input.data.slice(-pasteEndOverlap),
+    };
+    // A disconnected sender cannot close its bracket. Close it on the original PTY
+    // before releasing queued input, even when the rest of the paste never arrives.
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* writeData(input.data);
+        activePastes.set(process, paste);
+        yield* Effect.gen(function* () {
+          while (activePastes.get(process) === paste && session.process === process) {
+            const remaining = paste.lastWrite + pasteIdleMillis - clock.currentTimeMillisUnsafe();
+            if (remaining <= 0) {
+              if (bracketed) {
+                yield* writeData(TERMINAL_BRACKETED_PASTE_END).pipe(
+                  Effect.ignoreCause({ log: true }),
+                );
               }
-              const finished = yield* Deferred.await(paste.finished).pipe(
-                Effect.timeoutOption(Duration.millis(remaining)),
-              );
-              if (Option.isSome(finished)) return;
+              break;
             }
-            if (activePastes.get(process) === paste) releasePaste(process);
-          }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
-        }),
+            const finished = yield* Deferred.await(paste.finished).pipe(
+              Effect.timeoutOption(Duration.millis(remaining)),
+            );
+            if (Option.isSome(finished)) return;
+          }
+          if (activePastes.get(process) === paste) releasePaste(process);
+        }).pipe(Effect.interruptible, Effect.forkIn(workerScope));
+      }),
+    );
+  });
+
+  const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(
+    function* (input, viewerId) {
+      const hold: { release?: (written: boolean) => void } = {};
+      // A held line lets later input through only once it is written or has failed.
+      return yield* writeInput(input, viewerId, hold).pipe(
+        Effect.onExit((exit) => Effect.sync(() => hold.release?.(Exit.isSuccess(exit)))),
       );
     },
   );
@@ -4296,6 +4515,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     closeOnSettle,
     hasActiveSubprocess,
     subscribe,
+    listMetadata,
     subscribeMetadata,
   });
 });

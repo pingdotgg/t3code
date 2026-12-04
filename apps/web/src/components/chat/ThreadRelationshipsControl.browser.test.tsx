@@ -1,6 +1,15 @@
 import "~/index.css";
 import * as DateTime from "effect/DateTime";
-import { EnvironmentId, NodeId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2ThreadFamily,
+  type OrchestrationV2ThreadProjection,
+  type ServerProvider,
+} from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -12,6 +21,11 @@ const state = vi.hoisted(() => ({
   projection: null as unknown,
   commandSucceeds: false,
   relatedShells: [] as unknown[],
+  remoteShells: new Map<string, { title: string }>(),
+  connectedEnvironment: null as EnvironmentId | null,
+  family: null as OrchestrationV2ThreadFamily | null,
+  familyQuery: {},
+  providers: new Map<EnvironmentId, ReadonlyArray<ServerProvider>>(),
   threadTitles: {} as Record<string, string>,
   archivedThreads: [] as unknown[],
 }));
@@ -21,8 +35,23 @@ vi.mock(import("../../state/query"), async (original) => ({
   useEnvironmentQuery: ((atom: unknown) =>
     atom === null
       ? { data: null, isSuccess: false, isPending: false }
-      : { data: state.threadTitles, isSuccess: true, isPending: false }) as never,
+      : {
+          data: atom === state.familyQuery ? state.family : state.threadTitles,
+          isSuccess: true,
+          isPending: false,
+        }) as never,
 }));
+
+vi.mock(import("../../state/orchestration"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    orchestrationEnvironment: {
+      ...actual.orchestrationEnvironment,
+      threadFamily: () => state.familyQuery as never,
+    },
+  };
+});
 
 vi.mock(import("@effect/atom-react"), async (original) => ({
   ...(await original()),
@@ -30,7 +59,9 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 }));
 
 vi.mock(import("../../state/entities"), () => ({
-  useQuietThreadShell: (() => null) as never,
+  useReopenedRemoteTasks: () => new Set(),
+  useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
+    ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null) as never,
   useQuietThreadProjection: ((ref: unknown) =>
     ref === null ? null : { projection: state.projection }) as never,
   useThreadRelationshipShells: (() =>
@@ -45,8 +76,11 @@ vi.mock(import("../../state/environments"), () => ({
   // The click rule reads the client setting, whose module asks for these.
   useEnvironments: (() => []) as never,
   usePrimaryEnvironment: (() => null) as never,
-  useEnvironment: (() => null) as never,
-  useEnvironmentProviders: (() => new Map()) as never,
+  useEnvironment: ((id: EnvironmentId | null) =>
+    id !== null && id === state.connectedEnvironment
+      ? { label: "Linked machine", connection: { phase: "connected" } }
+      : null) as never,
+  useEnvironmentProviders: () => state.providers,
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
   peerLinkEnvironment: { readThread: {} } as never,
@@ -66,10 +100,10 @@ vi.mock(import("../../state/use-atom-command"), () => ({
 
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 
-import { fakeTimers, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 import { isMacPlatform } from "../../lib/utils";
 import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
-import { makeThreadProjectionFixture } from "../../test-fixtures";
+import { makeThreadFixture, makeThreadProjectionFixture } from "../../test-fixtures";
 import { ScrollArea } from "../ui/scroll-area";
 import { ToastProvider } from "../ui/toast";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
@@ -81,6 +115,10 @@ function setup() {
   useRightPanelStore.setState(useRightPanelStore.getInitialState());
   state.commandSucceeds = false;
   state.relatedShells = [];
+  state.remoteShells.clear();
+  state.connectedEnvironment = null;
+  state.family = null;
+  state.providers = new Map();
   state.threadTitles = { source: "Source" };
   state.archivedThreads = [];
   state.projection = {
@@ -303,6 +341,122 @@ it("shows a lineage thread's full title in its tooltip", async () => {
   );
 });
 
+it("shows the current Fast mode while a child runs and after its shell is omitted", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const childId = ThreadId.make("opus-child");
+  const instanceId = ProviderInstanceId.make("claudeAgent");
+  const model = "claude-opus-5-5";
+  const title = "Opus child";
+  const selection = (fastMode: boolean) => ({
+    instanceId,
+    model,
+    options: [{ id: "fastMode", value: fastMode }],
+  });
+  const provider: ServerProvider = {
+    instanceId,
+    driver: ProviderDriverKind.make("claudeAgent"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: DateTime.formatIso(projection.thread.updatedAt),
+    models: [
+      {
+        slug: model,
+        name: "Opus 5.5",
+        isCustom: false,
+        capabilities: {
+          optionDescriptors: [{ id: "fastMode", label: "Fast", type: "boolean" }],
+        },
+      },
+    ],
+    slashCommands: [],
+    skills: [],
+  };
+  state.providers.set(environmentId, [provider]);
+  const running = {
+    ...projection,
+    subagents: [
+      {
+        id: NodeId.make("agent"),
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("parent"),
+        childThreadId: childId,
+        providerThreadId: null,
+        nativeTaskRef: null,
+        prompt: "Inspect the change",
+        title,
+        origin: "app_owned",
+        createdBy: "agent",
+        status: "running",
+        driver: provider.driver,
+        providerInstanceId: instanceId,
+        model,
+        modelSelection: selection(false),
+        result: null,
+        startedAt: projection.thread.updatedAt,
+        completedAt: null,
+        updatedAt: projection.thread.updatedAt,
+      },
+    ],
+  } satisfies OrchestrationV2ThreadProjection;
+  state.projection = running;
+  const childShell = (fastMode: boolean) =>
+    makeThreadFixture({
+      id: childId,
+      title,
+      providerInstanceId: instanceId,
+      modelSelection: selection(fastMode),
+      lineage: {
+        parentThreadId: projection.thread.id,
+        rootThreadId: projection.thread.id,
+        relationshipToParent: "subagent",
+      },
+    }).source;
+  const panel = () => (
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />
+  );
+
+  state.relatedShells = [childShell(true)];
+  await using screen = await render(panel());
+  await userEvent.hover(screen.getByText(title, { exact: true }));
+  const popup = page.getByText("Opus 5.5", { exact: true });
+  const fast = page.getByText("Fast mode on", { exact: true });
+  await expect.element(fast).toBeInTheDocument();
+
+  state.relatedShells = [childShell(false)];
+  await screen.rerender(panel());
+  await expect.element(popup).toBeVisible();
+  await expect.element(fast).not.toBeInTheDocument();
+
+  state.relatedShells = [childShell(true)];
+  await screen.rerender(panel());
+  await expect.element(fast).toBeInTheDocument();
+
+  state.projection = {
+    ...running,
+    subagents: running.subagents.map((agent) => ({
+      ...agent,
+      status: "completed",
+      completedAt: projection.thread.updatedAt,
+    })),
+  } satisfies OrchestrationV2ThreadProjection;
+  state.relatedShells = [];
+  state.family = { snapshotSequence: 1, threads: [childShell(true)] };
+  await screen.rerender(panel());
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await userEvent.hover(screen.getByText(title, { exact: true }));
+  await expect.element(fast).toBeInTheDocument();
+});
+
 it("shows a side chat's full title in its tooltip", async () => {
   setup();
   const longTitle = "Side chat question with a title that the side chat row truncates";
@@ -333,7 +487,7 @@ it("shows a side chat's full title in its tooltip", async () => {
   );
 });
 
-it("shows a remote subagent's full title in its tooltip even when its environment is unavailable", async () => {
+it("shows a remote subagent's current title and falls back when disconnected", async () => {
   setup();
   const longTitle = "Investigate a remote subagent issue across linked environments";
   const remoteEnvId = EnvironmentId.make("remote-env");
@@ -370,7 +524,7 @@ it("shows a remote subagent's full title in its tooltip even when its environmen
       },
     ],
   };
-  await using screen = await render(
+  const panel = () => (
     <div style={{ width: 320 }}>
       <ThreadRelationshipsPanel
         environmentId={environmentId}
@@ -378,9 +532,9 @@ it("shows a remote subagent's full title in its tooltip even when its environmen
         showLineage
         showSideChats={false}
       />
-    </div>,
-    { router: "/environment/fork" },
+    </div>
   );
+  await using screen = await render(panel(), { router: "/environment/fork" });
 
   // A finished remote task sits with the other finished agents, not in its own list.
   await expect
@@ -403,6 +557,25 @@ it("shows a remote subagent's full title in its tooltip even when its environmen
 
   await row.click({ force: true });
   expect(screen.router?.state.location.pathname).toBe("/environment/fork");
+
+  const renamed = "Renamed remote child";
+  state.connectedEnvironment = remoteEnvId;
+  state.remoteShells.set(`${remoteEnvId}/${remoteThreadId}`, { title: renamed });
+  await screen.rerender(panel());
+  const renamedRow = screen.getByRole("button", { name: new RegExp(renamed) });
+  await expect.element(renamedRow).toBeVisible();
+  await userEvent.hover(screen.getByRole("button", { name: /Previous agents/ }));
+  await userEvent.hover(renamedRow);
+  await vi.waitFor(() =>
+    expect(document.querySelector('[data-slot="tooltip-popup"]')?.textContent).toContain(renamed),
+  );
+
+  state.remoteShells.clear();
+  state.threadTitles[remoteThreadId] = "Renamed idle remote child";
+  await screen.rerender(panel());
+  await expect
+    .element(screen.getByRole("button", { name: /Renamed idle remote child/ }))
+    .toBeVisible();
 });
 
 it("shows how long a running remote subagent has been running, as a local one does", async () => {
@@ -554,6 +727,35 @@ it("hides a deleted fork and keeps unloaded and archived forks with their curren
   await expect.element(screen.getByText("deleted-fork", { exact: true })).not.toBeInTheDocument();
 });
 
+it("shares the hover delay between adjacent lineage rows", async () => {
+  setup();
+  state.relatedShells = [
+    { id: "source", title: "First agent", lineage: { parentThreadId: null } },
+    {
+      id: "child",
+      title: "Second agent",
+      lineage: { parentThreadId: threadId, relationshipToParent: "fork", sideChat: false },
+    },
+  ];
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+  using _timers = fakeTimers();
+  const first = screen.getByRole("button", { name: /^First agent/ });
+  const second = screen.getByRole("button", { name: /^Second agent/ });
+  await userEvent.hover(first);
+  await act(() => vi.advanceTimersByTime(200));
+  expect(first.element()).toHaveAttribute("data-popup-open");
+  await userEvent.hover(second);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(second.element()).toHaveAttribute("data-popup-open");
+});
+
 it.each([1, 18])("continues scrolling the panel past a list of %i subagents", async (count) => {
   setup();
   const projection = makeThreadProjectionFixture();
@@ -593,4 +795,147 @@ it.each([1, 18])("continues scrolling the panel past a list of %i subagents", as
   viewport.scrollTop = 0;
   await userEvent.wheel(list, { delta: { y: 300 } });
   await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(0));
+});
+
+function makeSwitchedProviders() {
+  const claudeId = ProviderInstanceId.make("claude_pool");
+  const gemini1Id = ProviderInstanceId.make("antigravity");
+  const gemini2Id = ProviderInstanceId.make("antigravity_2");
+  const providers: ReadonlyArray<ServerProvider> = [
+    {
+      instanceId: claudeId,
+      driver: ProviderDriverKind.make("claudeAgent"),
+      displayName: "Claude",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: "claude-opus-5-5", name: "Claude Opus 5.5", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+    {
+      instanceId: gemini1Id,
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Gemini 1",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+    {
+      instanceId: gemini2Id,
+      driver: ProviderDriverKind.make("antigravity"),
+      displayName: "Gemini 2",
+      enabled: true,
+      installed: true,
+      version: "1.0.0",
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models: [
+        { slug: "gemini-4-neon", name: "Gemini 4 Neon", isCustom: false, capabilities: null },
+      ],
+      slashCommands: [],
+      skills: [],
+    },
+  ];
+  return { claudeId, gemini2Id, providers };
+}
+
+it("updates the lineage row icon, badge, and hover card when a delegated child switches providers, including when omitted from the shell", async () => {
+  setup();
+  const projection = makeThreadProjectionFixture();
+  const childId = ThreadId.make("switched-child");
+  const title = "Switched child";
+  const { claudeId, gemini2Id, providers } = makeSwitchedProviders();
+  state.providers.set(environmentId, providers);
+  const completedOnClaude = {
+    ...projection,
+    subagents: [
+      {
+        id: NodeId.make("task:switched"),
+        threadId: projection.thread.id,
+        runId: null,
+        parentNodeId: NodeId.make("node:parent"),
+        createdBy: "agent",
+        prompt: "Work",
+        origin: "app_owned",
+        driver: ProviderDriverKind.make("claudeAgent"),
+        providerInstanceId: claudeId,
+        providerThreadId: null,
+        childThreadId: childId,
+        nativeTaskRef: null,
+        title,
+        model: "claude-opus-5-5",
+        modelSelection: { instanceId: claudeId, model: "claude-opus-5-5" },
+        status: "completed",
+        result: "done",
+        startedAt: projection.thread.createdAt,
+        completedAt: projection.thread.updatedAt,
+        updatedAt: projection.thread.updatedAt,
+      },
+    ],
+  } satisfies OrchestrationV2ThreadProjection;
+  const switchedChildShell = (status: "running" | "completed") => ({
+    ...makeThreadFixture({
+      id: childId,
+      title,
+      providerInstanceId: gemini2Id,
+      modelSelection: { instanceId: gemini2Id, model: "gemini-4-neon" },
+      lineage: {
+        parentThreadId: projection.thread.id,
+        rootThreadId: projection.thread.id,
+        relationshipToParent: "subagent",
+      },
+    }).source,
+    status,
+    activityRunStatus: status === "running" ? ("running" as const) : null,
+  });
+
+  state.projection = completedOnClaude;
+  state.relatedShells = [switchedChildShell("running")];
+  const panel = () => (
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={projection.thread.id}
+      showLineage
+      showSideChats={false}
+    />
+  );
+  await using screen = await render(panel());
+
+  const activeRow = screen.getByRole("button", { name: new RegExp(title) });
+  await expect.element(activeRow).toBeVisible();
+  expect(activeRow.element().textContent).toContain("G2");
+  expect(activeRow.element().querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
+
+  // Once idle and omitted from the shell, expanding Previous agents loads the family
+  // so the row icon, badge, and hover card reflect Antigravity (G2) instead of Claude.
+  state.relatedShells = [];
+  state.family = { snapshotSequence: 2, threads: [switchedChildShell("completed")] };
+  await screen.rerender(panel());
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  const previousRow = screen.getByRole("button", { name: new RegExp(title) });
+  await expect.element(previousRow).toBeVisible();
+  expect(previousRow.element().textContent).toContain("G2");
+  expect(previousRow.element().querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
+
+  await userEvent.hover(previousRow);
+  await vi.waitFor(() => {
+    const popup = document.querySelector('[data-slot="tooltip-popup"]');
+    expect(popup?.textContent).toContain("4 Neon · Gemini 2");
+    expect(popup?.querySelector('svg[viewBox="0 0 128 128"] image')).not.toBeNull();
+  });
 });

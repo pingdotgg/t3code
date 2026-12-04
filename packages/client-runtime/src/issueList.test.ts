@@ -10,10 +10,14 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   continueIssuePage,
+  createIssuePageRereader,
   groupIssues,
   holdIssuePages,
   issueCursorsForHost,
   issueFilterScopes,
+  issueMoreFailureForHost,
+  rereadIssuePage,
+  type HeldIssuePage,
 } from "./issueList.ts";
 
 const environmentId = "env-1" as EnvironmentId;
@@ -62,9 +66,12 @@ describe("continueIssuePage", () => {
       cursors,
     );
     expect(failed.errors.map((error) => error.message)).toEqual(["boom", "rate limited"]);
+    // The server keeps a failed scope's cursor, so only a retry may ask for that page again.
+    expect(failed.moreFailed).toBe(true);
     const retried = continueIssuePage(failed, answer({ entries: [entry({ key: "2" })] }), cursors);
     // The first page's failure has no cursor, so no continuation retried it.
     expect(retried.errors.map((error) => error.message)).toEqual(["boom"]);
+    expect(retried.moreFailed).toBe(false);
   });
 
   it("moves only the cursors asked for and keeps the other trackers' errors", () => {
@@ -90,6 +97,130 @@ describe("continueIssuePage", () => {
       issueCursorsForHost(next.nextCursors, "github.com"),
     );
     expect(done.nextCursors).toEqual({ "linear.app ENG": "l1" });
+  });
+
+  it("shows a failed Load more only under the tracker it asked for", () => {
+    const both = { "github.com owner/repo": "g2", "linear.app team": "l2" };
+    const first = hold(answer({ nextCursors: both }));
+    const githubFailed = continueIssuePage(
+      first,
+      { failure: "GitHub page failed" },
+      issueCursorsForHost(both, "github.com"),
+    );
+    expect(issueMoreFailureForHost(githubFailed, "github.com")).toBe("GitHub page failed");
+    expect(issueMoreFailureForHost(githubFailed, "linear.app")).toBeNull();
+    const linearFailed = continueIssuePage(
+      githubFailed,
+      { failure: "Linear page failed" },
+      issueCursorsForHost(both, "linear.app"),
+    );
+    const linearRetried = continueIssuePage(
+      linearFailed,
+      answer({}),
+      issueCursorsForHost(both, "linear.app"),
+    );
+    expect(issueMoreFailureForHost(linearRetried, "github.com")).toBe("GitHub page failed");
+    expect(issueMoreFailureForHost(linearRetried, "linear.app")).toBeNull();
+  });
+});
+
+describe("holdIssuePages", () => {
+  it("keeps the loaded pages when a refresh after a ticket action changes the first page", () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const first = answer({ entries: [entry({ key: "3" })], nextCursors: cursors });
+    const continued = continueIssuePage(
+      hold(first),
+      answer({ entries: [entry({ key: "2" }), entry({ key: "1" })] }),
+      cursors,
+    );
+    // Closing #1 moves it to the top of the first page the refresh reads.
+    const refreshed = answer({
+      entries: [entry({ key: "1", updatedAt: "2026-10-02T00:00:00.000Z" }), entry({ key: "3" })],
+      nextCursors: cursors,
+    });
+    const held = holdIssuePages(
+      [[environmentId, refreshed]],
+      new Map([[environmentId, continued]]),
+    ).get(environmentId)!;
+    expect(held.entries.map((issue) => issue.key)).toContain("2");
+  });
+
+  it("starts over when the list's filters change", () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const first = holdIssuePages(
+      [[environmentId, answer({ entries: [entry({ key: "3" })], nextCursors: cursors })]],
+      new Map(),
+      "open",
+    ).get(environmentId)!;
+    const continued = continueIssuePage(first, answer({ entries: [entry({ key: "2" })] }), cursors);
+    const closed = answer({ entries: [entry({ key: "1" })], nextCursors: cursors });
+    const held = holdIssuePages(
+      [[environmentId, closed]],
+      new Map([[environmentId, continued]]),
+      "closed",
+    ).get(environmentId)!;
+    expect(held.entries.map((issue) => issue.key)).toEqual(["1"]);
+    expect(held.nextCursors).toEqual(cursors);
+  });
+
+  it("reads the loaded pages again, dropping a continuation ticket closed out of an open list", async () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const firstPage = [entry({ key: "4" }), entry({ key: "3" })];
+    const continued = continueIssuePage(
+      hold(answer({ entries: firstPage, nextCursors: cursors })),
+      answer({ entries: [entry({ key: "2" }), entry({ key: "1" })] }),
+      cursors,
+    );
+    // Closing #2 leaves the open first page as it was.
+    const refreshed = answer({ entries: firstPage, nextCursors: cursors });
+    const held = holdIssuePages(
+      [[environmentId, refreshed]],
+      new Map([[environmentId, continued]]),
+    ).get(environmentId)!;
+    expect(held.rereading).toBe(refreshed);
+    const asked: unknown[] = [];
+    const reread = await rereadIssuePage({ ...held, rereading: refreshed }, async (next) => {
+      asked.push(next);
+      return answer({ entries: [entry({ key: "1" })] });
+    });
+    expect(asked).toEqual([cursors]);
+    expect(reread.entries.map((issue) => issue.key)).toEqual(["4", "3", "1"]);
+    expect(reread.nextCursors).toEqual({});
+    expect(
+      holdIssuePages([[environmentId, refreshed]], new Map([[environmentId, reread]])).get(
+        environmentId,
+      ),
+    ).toBe(reread);
+  });
+});
+
+describe("createIssuePageRereader", () => {
+  it("keeps the newest refresh when an older reread answers after it", async () => {
+    const cursors = { "github.com acme/api": "page-2" };
+    const continued = continueIssuePage(
+      hold(answer({ entries: [entry({ key: "4" }), entry({ key: "3" })], nextCursors: cursors })),
+      answer({ entries: [entry({ key: "2" }), entry({ key: "1" })] }),
+      cursors,
+    );
+    // Closing #4, then #3: B still pages, C fits on one page.
+    const b = answer({ entries: [entry({ key: "3" }), entry({ key: "2" })], nextCursors: cursors });
+    const c = answer({ entries: [entry({ key: "2" }), entry({ key: "1" })] });
+    let pages: ReadonlyMap<EnvironmentId, HeldIssuePage> = new Map([[environmentId, continued]]);
+    const reread = createIssuePageRereader();
+    const commit = (id: EnvironmentId, page: HeldIssuePage) => {
+      pages = new Map(pages).set(id, page);
+    };
+    let answerB: (value: IssueListResult) => void = () => {};
+    const slow = new Promise<IssueListResult>((resolve) => (answerB = resolve));
+    reread(holdIssuePages([[environmentId, b]], pages), () => slow, commit);
+    reread(holdIssuePages([[environmentId, c]], pages), () => slow, commit);
+    await Promise.resolve();
+    answerB(answer({ entries: [entry({ key: "1" })] }));
+    await slow;
+    await Promise.resolve();
+    const held = holdIssuePages([[environmentId, c]], pages).get(environmentId)!;
+    expect(held.rereading).toBeNull();
+    expect(held.entries.map((issue) => issue.key)).toEqual(["2", "1"]);
   });
 });
 
@@ -213,6 +344,49 @@ describe("groupIssues", () => {
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
+  });
+
+  it("shows a repository's errors once when two environments hold it", () => {
+    const github = {
+      tracker: "github",
+      host: "github.com",
+      projectCount: 1,
+      capabilities: { labels: true, assignees: true },
+      configured: true,
+      detail: null,
+    } as IssueTrackerSummary;
+    const failing = (projectId: ProjectId) =>
+      answer({
+        trackers: [github],
+        // A fork fails its own and its upstream's scope separately.
+        errors: [
+          { projectId, projectTitle: "api (me/api)", message: "Repository not found." },
+          { projectId, projectTitle: "api (acme/api)", message: "Repository not found." },
+        ],
+      });
+    const other = "env-2" as EnvironmentId;
+    const repositoryIdentity = {
+      canonicalKey: "github.com/acme/api",
+      provider: "github",
+      displayName: "acme/api",
+      locator: { source: "git-remote", remoteName: "origin", remoteUrl: "git@github.com:acme/api" },
+    };
+    const held = holdIssuePages(
+      [
+        [environmentId, failing(api)],
+        [other, failing("other" as ProjectId)],
+      ],
+      new Map(),
+    );
+    const projects = [
+      { id: api, environmentId, repositoryIdentity },
+      { id: "other", environmentId: other, repositoryIdentity },
+    ] as never;
+    const [group] = groupIssues(held, "", projects);
+    expect(group!.errors.map((error) => `${error.projectTitle}: ${error.message}`)).toEqual([
+      "api (me/api): Repository not found.",
+      "api (acme/api): Repository not found.",
+    ]);
   });
 
   it("keeps same-keyed issues from two Linear workspaces apart", () => {

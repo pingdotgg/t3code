@@ -49,6 +49,22 @@ vi.mock("~/state/queries", async (original) => ({
   useProjectContentSearch: () => search,
 }));
 
+it.each([
+  { lines: 1, truncated: false, status: "1 result in 1 file" },
+  { lines: 2, truncated: false, status: "2 results in 1 file" },
+  { lines: 2, truncated: true, status: "2+ results in 1 file" },
+])("shows $status for matches in one file", async ({ lines, truncated, status }) => {
+  const previous = { ...search };
+  search.matches = search.matches.slice(0, lines).map((match) => ({ ...match, path: "a.ts" }));
+  search.truncated = truncated;
+  try {
+    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+    expect(page.getByText(/results? in/).element().textContent).toBe(status);
+  } finally {
+    Object.assign(search, previous);
+  }
+});
+
 it("ignores composing keys in the search", async () => {
   using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
   const onOpenChange = vi.fn();
@@ -71,4 +87,21 @@ it("ignores composing keys in the search", async () => {
   await userEvent.keyboard("{Enter}");
   expect(onOpenChange).toHaveBeenCalledExactlyOnceWith(false);
   expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "a.ts", 1);
+});
+
+it("keeps typing in the search after clicking an option toggle", async () => {
+  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+  const input = page.getByRole("combobox");
+  const matchCase = page.getByRole("button", { name: "Match case" });
+
+  await input.fill("alph");
+  await userEvent.click(matchCase);
+  await expect.element(matchCase).toHaveAttribute("aria-pressed", "true");
+  await userEvent.keyboard("a");
+  await expect.element(input).toHaveValue("alpha");
+
+  await userEvent.tab();
+  await expect.element(matchCase).toHaveFocus();
+  await userEvent.keyboard(" ");
+  await expect.element(matchCase).toHaveAttribute("aria-pressed", "false");
 });

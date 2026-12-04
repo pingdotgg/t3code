@@ -10,7 +10,7 @@ import {
 } from "@t3tools/client-runtime/source-control-clients";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import * as Schema from "effect/Schema";
-import { decodeMsg, msg, useMessages } from "gt-react";
+import { mFallback, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
@@ -52,7 +52,7 @@ export type SettingsSearchScope =
 
 export interface SettingsSearchItem {
   readonly id: string;
-  readonly title: string;
+  readonly title: string | Msg;
   readonly to: SettingsPath;
   readonly targetId?: string;
   readonly searchTerms?: ReadonlyArray<string>;
@@ -123,12 +123,10 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
 };
 
 /** Sidebar labels; an entry of its own lets a translator shorten one below its page title. */
-export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string>> = {
+export const SETTINGS_NAV_LABELS: Readonly<Record<SettingsPath, string | Msg>> = {
   ...SETTINGS_SECTION_LABELS,
-  "/settings/source-control": msg("Source control & issues", {
-    $context: "settings navigation item",
-  }),
-  "/settings/access": msg("Sharing & access", { $context: "settings navigation item" }),
+  "/settings/source-control": msg({ context: "settings navigation item" })`Source control & issues`,
+  "/settings/access": msg({ context: "settings navigation item" })`Sharing & access`,
 };
 
 type SettingsNavGroup = {
@@ -229,8 +227,8 @@ export function sourceControlHostSearchItems(
       {
         id: sourceControlHostSettingsSearchId(definition.kind),
         title: credentials
-          ? msg("{label} accounts and token", { label: definition.label })
-          : msg("{label} credentials", { label: definition.label }),
+          ? msg`${{ label: definition.label }} accounts and token`
+          : msg`${{ label: definition.label }} credentials`,
         to: "/settings/source-control" as const,
         searchTerms: [
           credentials
@@ -398,6 +396,16 @@ export const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [
       msg(
         "customize show hide panel card environment editor scripts branch pull request git changes servers automations lineage usage limits 5 hour weekly quota tokens context window",
+      ),
+    ],
+  },
+  {
+    id: "sidebar-row-layout",
+    title: msg("Sidebar thread rows"),
+    to: "/settings/appearance",
+    searchTerms: [
+      msg(
+        "customize layout sidebar thread row card line branch worktree environment machine project pull request issues terminals agents hide move",
       ),
     ],
   },
@@ -653,6 +661,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/voice",
     scope: "project-defaults",
     searchTerms: [
+      msg("Shared dictionary"),
       msg("speech voice transcription vocabulary shared dictionary team environment glossary"),
     ],
   },
@@ -685,7 +694,10 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "speech-post-processing",
     title: msg("Clean up transcripts"),
     to: "/settings/voice",
-    searchTerms: [msg("speech transcription polish clean provider prompt post-processing")],
+    searchTerms: [
+      msg("Cleanup"),
+      msg("speech transcription polish clean provider prompt post-processing"),
+    ],
   },
   {
     id: "speech-models",
@@ -1294,6 +1306,8 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/source-control",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Version Control"),
+      msg("Server environment"),
       `version control git ${SOURCE_CONTROL_HOST_TERMS} hosting integrations credentials scan server environment`,
     ],
   },
@@ -1583,24 +1597,24 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/archived": "project-defaults",
 };
 
-const RENAMED_SETTINGS_PATHS: Readonly<Record<string, SettingsPath>> = {
-  "/settings/integrations": "/settings/browser",
-  "/settings/storage": "/settings/maintenance",
-  "/settings/beta": "/settings/labs",
-};
+const RENAMED_SETTINGS_PATHS: ReadonlyMap<string, SettingsPath> = new Map([
+  ["/settings/integrations", "/settings/browser"],
+  ["/settings/storage", "/settings/maintenance"],
+  ["/settings/beta", "/settings/labs"],
+]);
 const SPLIT_SETTINGS_PATHS: ReadonlySet<string> = new Set([
   "/settings/general",
   "/settings/appearance",
   "/settings/source-control",
   "/settings/connections",
-  ...Object.keys(RENAMED_SETTINGS_PATHS),
+  ...RENAMED_SETTINGS_PATHS.keys(),
 ]);
 // Section anchors that moved but are not search results themselves.
-const MOVED_SECTION_ANCHORS: Readonly<Record<string, SettingsPath>> = {
-  "authorized-clients": "/settings/access",
-  "text-generation": "/settings/threads",
-  about: "/settings/about",
-};
+const MOVED_SECTION_ANCHORS: ReadonlyMap<string, SettingsPath> = new Map([
+  ["authorized-clients", "/settings/access"],
+  ["text-generation", "/settings/threads"],
+  ["about", "/settings/about"],
+]);
 
 /** Where an old settings link now lives. Its anchor finds the page its row moved to. */
 export function movedSettingsPath(pathname: string, hash: string): SettingsPath | null {
@@ -1610,7 +1624,7 @@ export function movedSettingsPath(pathname: string, hash: string): SettingsPath 
     ? (items.find((item) => item.id === hash) ?? items.find((item) => item.targetId === hash))
     : undefined;
   const to =
-    anchored?.to ?? MOVED_SECTION_ANCHORS[hash] ?? RENAMED_SETTINGS_PATHS[pathname] ?? null;
+    anchored?.to ?? MOVED_SECTION_ANCHORS.get(hash) ?? RENAMED_SETTINGS_PATHS.get(pathname) ?? null;
   return to === pathname ? null : to;
 }
 
@@ -1684,7 +1698,7 @@ export function isSettingsSearchScopeAvailable(
 
 function searchableSetting(id: SettingsSearchItemId): {
   readonly id: string;
-  readonly title: string;
+  readonly title: string | Msg;
 } {
   const { id: anchorId, title } = SEARCH_ITEMS_BY_ID.get(id)!;
   return { id: anchorId, title };
@@ -1747,7 +1761,7 @@ function titleMatchRank(title: string, query: string, queryTokens: ReadonlyArray
 export function searchSettings(
   query: string,
   items: ReadonlyArray<SettingsSearchItem> = SETTINGS_SEARCH_ITEMS,
-  translate: (message: string) => string = (message) => message,
+  translate: (message: string | Msg) => string = mFallback,
 ): ReadonlyArray<SettingsSearchItem> {
   const normalizedQuery = normalizeSearchText(query);
   if (normalizedQuery.length === 0) return [];
@@ -1755,7 +1769,7 @@ export function searchSettings(
 
   return settingsForThisPlatform(items)
     .flatMap((item, index) => {
-      const title = normalizeSearchText(decodeMsg(item.title));
+      const title = normalizeSearchText(mFallback(item.title));
       // The title as displayed, so search also works in the active language.
       const displayedTitle = normalizeSearchText(translate(item.title));
       const navLabel = SETTINGS_NAV_LABELS[item.to];
@@ -1765,10 +1779,7 @@ export function searchSettings(
         normalizeSearchText(SETTINGS_SECTION_LABELS[item.to]),
         displayedTitle,
         normalizeSearchText(translate(SETTINGS_SECTION_LABELS[item.to])),
-        // Decode only the untranslated label: decodeMsg truncates a translation at its first colon.
-        normalizeSearchText(
-          displayedNavLabel === navLabel ? decodeMsg(navLabel) : displayedNavLabel,
-        ),
+        normalizeSearchText(displayedNavLabel),
         ...(item.searchTerms ?? []).map(normalizeSearchText),
         ...(item.searchTerms ?? []).map((term) => normalizeSearchText(translate(term))),
       ];

@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   applyShellEnvironment,
+  buildEnvironmentCaptureCommand,
   pathSetup,
   pathSetupCommand,
   CommandAvailability,
@@ -71,6 +72,19 @@ const withWindowsEnvironmentMocks = <A, E, R>(
     ),
     Effect.provideService(CommandAvailability, commandAvailable),
   );
+
+describe("buildEnvironmentCaptureCommand", () => {
+  it("escapes backslashes and quotes in the inherited PATH for fish", () => {
+    vi.stubEnv("PATH", "/opt/a\\b'c\\");
+    try {
+      expect(buildEnvironmentCaptureCommand("/usr/bin/fish", ["PATH"])).toContain(
+        " t3 '/opt/a\\\\b\\'c\\\\'); ",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
 
 describe("readEnvironmentFromLoginShell", () => {
   // Opt in with an explicit binary, like the provider live probes; CI need not install Nu.
@@ -164,6 +178,57 @@ describe("readEnvironmentFromLoginShell", () => {
       }
     },
   );
+
+  it.runIf(NodeFS.existsSync("/usr/bin/fish"))(
+    "captures values from fish when the inherited PATH has backslashes and quotes",
+    () => {
+      const path = process.env.PATH ?? "";
+      vi.stubEnv("PATH", `${path}:/opt/a\\b'c\\`);
+      try {
+        expect(
+          readEnvironmentFromLoginShell(
+            "/usr/bin/fish",
+            ["PATH"],
+            (file, [, command = ""], options) =>
+              NodeChildProcess.execFileSync(file, ["--no-config", "-c", command], {
+                ...options,
+                env: { PATH: path },
+              }),
+          ),
+        ).toEqual({ PATH: path });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
+  it.runIf(NodeFS.existsSync("/bin/bash"))(
+    "keeps PATH entries that contain the capture end marker",
+    () => {
+      const path = "/opt/__T3CODE_ENV_PATH_END__/bin:/usr/bin:/bin";
+      expect(
+        readEnvironmentFromLoginShell("/bin/bash", ["PATH"], (file, [, command = ""], options) =>
+          NodeChildProcess.execFileSync(file, ["--noprofile", "--norc", "-c", command], {
+            ...options,
+            env: { PATH: path },
+          }),
+        ),
+      ).toEqual({ PATH: path });
+    },
+  );
+
+  it("reads CRLF-framed values that contain the capture end marker", () => {
+    const output = [
+      "__T3CODE_ENV_PATH_START__",
+      "/opt/__T3CODE_ENV_PATH_END__/bin:/usr/bin",
+      "__T3CODE_ENV_PATH_END__",
+      "",
+    ].join("\r\n");
+
+    expect(readEnvironmentFromLoginShell("/bin/zsh", ["PATH"], () => output)).toEqual({
+      PATH: "/opt/__T3CODE_ENV_PATH_END__/bin:/usr/bin",
+    });
+  });
 
   it("extracts multiple environment variables from a login shell command", () => {
     const execFile = vi.fn<
@@ -715,6 +780,25 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
           expect(resolved).toBe(executable);
         }
       }),
+  );
+
+  it.effect("returns the listed casing of a Windows executable found by case folding", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-listed-casing-" });
+      const executable = path.join(cwd, "audit-command.cmd");
+      yield* fs.writeFileString(executable, "@echo off\n");
+
+      const resolved = yield* resolveCommandPath("audit-command", {
+        env: { PATH: cwd, PATHEXT: ".CMD" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+      );
+      expect(resolved).toBe(executable);
+    }),
   );
 
   // Seconds; the tests below run their clock a minute later, past the window in which a listing is not kept.

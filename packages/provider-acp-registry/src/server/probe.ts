@@ -1,8 +1,10 @@
 import { resolveProviderProbeTimeoutMs } from "@t3tools/provider-core/server/snapshotProbe";
 import {
+  ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
+  ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH,
   AcpRegistryListProvidersResult,
   AcpRegistryOperationError,
-  AcpRegistryListSessionsResult,
+  type AcpRegistryListSessionsResult,
   AcpRegistryProbeResult,
   type AcpRegistryProbeAuthMethod,
   type AcpRegistryProbeModel,
@@ -48,9 +50,10 @@ const MAX_NAME_LENGTH = 160;
 const MAX_DESCRIPTION_LENGTH = 1_024;
 const MAX_COMMAND_LINE_LENGTH = 2_048;
 const PROBE_TIMEOUT_MS = 60_000;
-const COMMAND_ADVERTISEMENT_GRACE = "500 millis";
-// Agents that fetch their catalog after session setup (Qoder CLI, OpenCode)
-// settle it in seconds, not milliseconds; commands arrive much sooner.
+// Agents that fetch their catalog after session setup (Qoder CLI, OpenCode) settle it in
+// seconds, and agents that load many skills on startup can advertise commands as late.
+// The probe session is deleted afterwards, so anything later is lost until a turn runs.
+const COMMAND_ADVERTISEMENT_GRACE = "5 seconds";
 const MODEL_ADVERTISEMENT_GRACE = "5 seconds";
 const PROBE_SESSION_DELETE_TIMEOUT = "5 seconds";
 const MODEL_DISCOVERY_BATCH_TIMEOUT = "30 seconds";
@@ -63,6 +66,9 @@ const boundedText = (value: string, maximumLength: number): string =>
 
 const boundedOpaqueValue = (value: string, maximumLength: number): string | undefined =>
   value.length > 0 && value === value.trim() && value.length <= maximumLength ? value : undefined;
+
+const boundedNonBlankPath = (value: string, maximumLength: number): string | undefined =>
+  value.length <= maximumLength && value.trim().length > 0 ? value : undefined;
 
 /**
  * The session's reasoning option with the levels a model advertises in `_meta`, in the
@@ -868,9 +874,16 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
     const runtime = yield* makeAcpRegistryManagementRuntime(input);
     const initialized = yield* runtime.initialize();
     const listed = yield* runtime.listSessions(input.cursor);
-    const sessions = listed.sessions.slice(0, 256).flatMap((session) => {
+    // Cursors are opaque, so one that does not fit is rejected rather than altered or dropped.
+    if ((listed.nextCursor?.length ?? 0) > ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH) {
+      return yield* new AcpRegistryOperationError({
+        reason: "probe_failed",
+        message: "The ACP agent returned a session page cursor that is too long.",
+      });
+    }
+    const sessions = listed.sessions.flatMap((session) => {
       const sessionId = boundedOpaqueValue(session.sessionId, 1_024);
-      const cwd = boundedOpaqueValue(session.cwd, 4_096);
+      const cwd = boundedNonBlankPath(session.cwd, 4_096);
       if (sessionId === undefined || cwd === undefined) return [];
       return [
         {
@@ -878,8 +891,8 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
           cwd,
           additionalDirectories: (session.additionalDirectories ?? [])
             .flatMap((directory) => {
-              const normalized = boundedOpaqueValue(directory, 4_096);
-              return normalized === undefined ? [] : [normalized];
+              const path = boundedNonBlankPath(directory, 4_096);
+              return path === undefined ? [] : [path];
             })
             .slice(0, 32),
           title:
@@ -894,16 +907,20 @@ export const listAcpRegistrySessions = Effect.fn("AcpRegistryProbe.listSessions"
         },
       ];
     });
-    return AcpRegistryListSessionsResult.make({
+    // ACP marks a later page by the presence of `nextCursor`, so an empty one still continues.
+    const nextCursor = listed.nextCursor ?? null;
+    const isLong =
+      nextCursor !== null && nextCursor.length > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH;
+    // Uncapped: the driver's session pages split a large agent page into list results.
+    const result: AcpRegistryListSessionsResult = {
       sessions,
-      nextCursor:
-        listed.nextCursor === undefined || listed.nextCursor === null
-          ? null
-          : boundedText(listed.nextCursor, 2_048) || null,
+      nextCursor: isLong ? null : nextCursor,
+      ...(isLong ? { longNextCursor: nextCursor } : {}),
       canLoad: initialized.agentCapabilities?.loadSession === true,
       canResume: initialized.agentCapabilities?.sessionCapabilities?.resume != null,
       canDelete: initialized.agentCapabilities?.sessionCapabilities?.delete != null,
-    });
+    };
+    return result;
   },
   (effect) =>
     effect.pipe(
