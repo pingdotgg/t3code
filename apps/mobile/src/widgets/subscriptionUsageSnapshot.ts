@@ -3,6 +3,7 @@ import {
   collectLimitAccounts,
   collectLimitPools,
   remainingPercent,
+  usageAccountEmailInitials,
   type LimitAccount,
   type LimitPoolWindow,
   type LimitPresentations,
@@ -98,8 +99,7 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
   const email = account.email ?? account.displayName;
   if (!email?.includes("@"))
     return resolve(msg({ context: "an unnamed provider account" })`Account`);
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
+  return usageAccountEmailInitials(email);
 }
 
 function clockLabel(at: number, from: number) {

@@ -10,6 +10,7 @@ import {
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  usageAccountEmailInitials,
   type LimitAccount,
   type LimitPoolWindow,
 } from "@t3tools/shared/usageLimits";
@@ -48,13 +49,9 @@ function accountName(account: LimitAccount, resolve: MessageResolver) {
   if (account.displayName) return account.displayName;
   if (!account.email) return providerClients.get(account.driver)?.label ?? account.driver;
   return (
-    emailInitials(account.email) || resolve(msg({ context: "fallback account name" })`Account`)
+    usageAccountEmailInitials(account.email) ||
+    resolve(msg({ context: "fallback account name" })`Account`)
   );
-}
-
-function emailInitials(email: string) {
-  const [local = "", domain = ""] = email.split("@");
-  return `${local[0] ?? ""}${domain[0] ?? ""}`.toUpperCase();
 }
 
 function accountHue(email: string) {
@@ -74,7 +71,7 @@ function AccountChip({ email }: { readonly email: string }) {
       style={{ backgroundColor: `hsl(${hue}, 45%, 82%)` }}
     >
       <Text className="text-[9px] font-t3-bold" style={{ color: `hsl(${hue}, 45%, 28%)` }}>
-        {emailInitials(email)}
+        {usageAccountEmailInitials(email)}
       </Text>
     </View>
   );
