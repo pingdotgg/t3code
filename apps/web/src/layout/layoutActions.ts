@@ -303,8 +303,17 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
         inactiveNonSurfaces.push(location);
       }
     }
+    const rememberedNonSurfaces: typeof locations = [];
     const rememberNonSurface = (location: (typeof locations)[number]) => {
       const { tab } = location;
+      // Tabs remembered earlier reopen later and are still absent at insertion.
+      const index =
+        location.tabIndex -
+        rememberedNonSurfaces.filter(
+          (earlier) =>
+            earlier.pane.id === location.pane.id && earlier.tabIndex < location.tabIndex,
+        ).length;
+      rememberedNonSurfaces.push(location);
       if (tab.content.kind === "chat") {
         const target = tab.content.target;
         const draft =
@@ -322,7 +331,7 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
             kind: "chat",
             threadRef,
             paneId: location.pane.id,
-            index: location.tabIndex,
+            index,
             ...(target.kind === "draft" ? { draftId: target.draftId } : {}),
           });
         }
@@ -342,7 +351,7 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
           page: tab.content.kind,
           ...(tab.content.href === undefined ? {} : { href: tab.content.href }),
           paneId: location.pane.id,
-          index: location.tabIndex,
+          index,
         });
       }
     };
