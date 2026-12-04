@@ -275,9 +275,15 @@ export function selectHistory(input: {
     selected.add(index);
     remaining -= cost;
   };
-  tryAdd(messages.findLastIndex((message) => message.role === "user"));
-  tryAdd(messages.findLastIndex((message) => message.role === "assistant"));
-  tryAdd(messages.findIndex((message) => message.role === "user"));
+  // Tool items also carry role "assistant"; conversation turns go first so long output cannot crowd them out.
+  const isTurn = (message: OrchestrationV2HistoricalMessage) =>
+    message.kind === "user_message" || message.kind === "assistant_message";
+  tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
+  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
+  tryAdd(messages.findIndex((message) => message.kind === "user_message"));
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (isTurn(messages[index]!)) tryAdd(index);
+  }
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
