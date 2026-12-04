@@ -1,5 +1,5 @@
 import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
-import { use, useState } from "react";
+import { use, useRef, useState } from "react";
 import { useKeyboardState } from "react-native-keyboard-controller";
 import { Platform, View } from "react-native";
 import { useGT } from "gt-react-native";
@@ -60,6 +60,8 @@ export function ThreadUndoNotice(props: {
       : 8;
   // Replacing a notice must also cancel the native gesture tracking the old one.
   const [instance, setInstance] = useState({ notice, key: 0 });
+  // Kept while the undo notice stands in for the pill; cleared once the slot is empty.
+  const pillHeight = useRef<number | null>(null);
   if (instance.notice !== notice) setInstance({ notice, key: instance.key + 1 });
   if (!props.visible) return null;
   const foldedResting =
@@ -91,6 +93,8 @@ export function ThreadUndoNotice(props: {
       : floatingTabsEnabled && keyboardHeight === 0
         ? Math.max(insets.bottom + 12, workspace?.bottomClearance ?? 0)
         : Math.max(insets.bottom, fabTop ?? 0) + 12;
+  const reportClearance = () =>
+    props.onClearanceChange(pillHeight.current === null ? 0 : bottom + pillHeight.current + 8);
   return (
     <View
       key={instance.key}
@@ -98,14 +102,19 @@ export function ThreadUndoNotice(props: {
       className="absolute z-[100]"
       style={{ bottom, ...horizontalInsets }}
       pointerEvents="box-none"
+      // Also fires when the slot moves, such as above the keyboard, so the clearance follows it.
       onLayout={(event) => {
-        if (event.nativeEvent.layout.height === 0) props.onClearanceChange(0);
+        if (event.nativeEvent.layout.height === 0) pillHeight.current = null;
+        reportClearance();
       }}
     >
       {notice === null ? (
         <HostPressurePill
           onOpenThread={props.onOpenThread}
-          onCollapsedHeightChange={(height) => props.onClearanceChange(bottom + height + 8)}
+          onCollapsedHeightChange={(height) => {
+            pillHeight.current = height;
+            reportClearance();
+          }}
         />
       ) : (
         <Toast
