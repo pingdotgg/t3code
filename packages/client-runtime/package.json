@@ -39,6 +39,10 @@
       "types": "./src/threadRowLayout.ts",
       "default": "./src/threadRowLayout.ts"
     },
+    "./thread-row-preview-threads": {
+      "types": "./src/threadRowPreviewThreads.ts",
+      "default": "./src/threadRowPreviewThreads.ts"
+    },
     "./saved-views": {
       "types": "./src/savedViews.ts",
       "default": "./src/savedViews.ts"
