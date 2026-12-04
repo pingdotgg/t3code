@@ -187,8 +187,13 @@ export function layoutThreadListV2RowMenuActions(
   if (!input.nested) {
     return [...input.direct, ...input.reorder, ...input.pin, ...input.secondary];
   }
+  // Rename is used often enough to sit in the main menu; Copy thread ID makes room for it.
+  const rename = input.secondary.filter((action) => action.id === "rename");
+  const demoted = input.direct.filter((action) => action.id === "copy-thread-id");
+  const secondary = input.secondary.filter((action) => action.id !== "rename");
   return [
-    ...input.direct,
+    ...input.direct.filter((action) => action.id !== "copy-thread-id"),
+    ...rename,
     ...input.pin,
     {
       id: "more",
@@ -205,7 +210,8 @@ export function layoutThreadListV2RowMenuActions(
               },
             ]
           : input.reorder),
-        ...input.secondary,
+        ...secondary,
+        ...demoted,
       ],
     },
   ];

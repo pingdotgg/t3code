@@ -145,19 +145,19 @@ describe("layoutThreadListV2RowMenuActions", () => {
     expect(nested.map((action) => action.id)).toEqual([
       "new-thread-on-branch",
       "copy-thread",
-      "copy-thread-id",
       "settle",
       "snooze",
+      "rename",
       "unpin",
       "more",
     ]);
     expect(nested.at(-1)?.subactions?.map((action) => action.id)).toEqual([
       "arrange-menu",
-      "rename",
       "regenerate-title",
       "turn-into-project",
       "archive",
       "delete",
+      "copy-thread-id",
     ]);
     expect(leafIds(nested).toSorted()).toEqual(leafIds(flat).toSorted());
 

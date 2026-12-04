@@ -107,8 +107,8 @@ function parseToken(stored: string): Omit<SidebarRowToken, "key"> | null {
 export const MOBILE_DEFAULT_STORED_LAYOUT: DefaultStoredLayout = {
   top: ["projectIcon", "title:wrap", "time"],
   middle: [],
-  bottom: ["environment:wide", "spacer", "pullRequest", "agents"],
-  hidden: ["projectName", "branch:wide", "terminals", "subagents", "issues"],
+  bottom: ["projectName", "environment:wide", "spacer", "pullRequest", "agents"],
+  hidden: ["branch:wide", "terminals", "subagents", "issues"],
   keep: ["middle", "bottom"],
 };
 
