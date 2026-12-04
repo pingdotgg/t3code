@@ -1,31 +1,63 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import type { AnyRouter } from "@tanstack/react-router";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { type PanelAnimationDurationMs } from "@t3tools/contracts/settings";
 
 import { useMediaQuery } from "./hooks/useMediaQuery";
 import { useClientSettings } from "./hooks/useSettings";
 
-const PanelAnimationSuppressionContext = createContext(false);
+// Navigation suppression lives outside React. Readers take it when they render a transition
+// their own state starts, so lifting it after the new route paints re-renders nothing but the
+// layout's `data-panel-animations` attribute.
+let navigationSuppressed = true;
+let releaseFrames: [number, number] = [0, 0];
+const suppressionListeners = new Set<() => void>();
 
-export const PanelAnimationSuppressionProvider = PanelAnimationSuppressionContext.Provider;
+function setNavigationSuppressed(next: boolean) {
+  window.cancelAnimationFrame(releaseFrames[0]);
+  window.cancelAnimationFrame(releaseFrames[1]);
+  if (navigationSuppressed === next) return;
+  navigationSuppressed = next;
+  for (const listener of suppressionListeners) listener();
+}
 
-export function usePanelNavigationSuppression(navigationKey: string): boolean {
-  const [paintedNavigationKey, setPaintedNavigationKey] = useState<string | null>(null);
-  const suppressed = paintedNavigationKey !== navigationKey;
+/** Lifts suppression two browser frames from now, once the current route has painted. */
+function releaseAfterPaint() {
+  window.cancelAnimationFrame(releaseFrames[0]);
+  window.cancelAnimationFrame(releaseFrames[1]);
+  releaseFrames[0] = window.requestAnimationFrame(() => {
+    releaseFrames[1] = window.requestAnimationFrame(() => setNavigationSuppressed(false));
+  });
+}
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Wait two browser frames so the new route paints before panel animations are re-enabled; cancel the frames on change or unmount.
-  useEffect(() => {
-    if (!suppressed) return;
-    let releaseFrame = 0;
-    const paintFrame = window.requestAnimationFrame(() => {
-      releaseFrame = window.requestAnimationFrame(() => setPaintedNavigationKey(navigationKey));
-    });
-    return () => {
-      window.cancelAnimationFrame(paintFrame);
-      window.cancelAnimationFrame(releaseFrame);
-    };
-  }, [navigationKey, suppressed]);
+/** Suppresses panel animations from a path change until the new route paints. */
+export function subscribePanelNavigationSuppression(router: AnyRouter): () => void {
+  if (navigationSuppressed) releaseAfterPaint();
+  const unsubscribeNavigate = router.subscribe("onBeforeNavigate", (event) => {
+    if (event.pathChanged) setNavigationSuppressed(true);
+  });
+  const unsubscribeResolved = router.subscribe("onResolved", () => {
+    if (navigationSuppressed) releaseAfterPaint();
+  });
+  return () => {
+    unsubscribeNavigate();
+    unsubscribeResolved();
+  };
+}
 
-  return suppressed;
+function readNavigationSuppressed() {
+  return navigationSuppressed;
+}
+
+function subscribeNavigationSuppressed(listener: () => void) {
+  suppressionListeners.add(listener);
+  return () => suppressionListeners.delete(listener);
+}
+
+const subscribeNever = () => () => {};
+
+/** For the element whose attribute gates panel transitions in CSS. */
+export function usePanelNavigationSuppressed(): boolean {
+  return useSyncExternalStore(subscribeNavigationSuppressed, readNavigationSuppressed);
 }
 
 export function usePanelAnimationSettings(): {
@@ -34,7 +66,7 @@ export function usePanelAnimationSettings(): {
 } {
   const durationMs = useClientSettings((settings) => settings.panelAnimationDurationMs);
   const prefersReducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const suppressed = useContext(PanelAnimationSuppressionContext);
+  const suppressed = useSyncExternalStore(subscribeNever, readNavigationSuppressed);
   return { active: durationMs > 0 && !prefersReducedMotion && !suppressed, durationMs };
 }
 
