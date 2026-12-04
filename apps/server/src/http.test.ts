@@ -8,6 +8,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -382,7 +383,11 @@ describe("desktop readiness proof", () => {
   );
 });
 
-const layerFileResponse = Layer.mergeAll(NodeHttpPlatform.layer, NodeServices.layer);
+const layerFileResponse = Layer.mergeAll(
+  NodeHttpPlatform.layer,
+  NodeServices.layer,
+  NodeCrypto.layerDigest,
+);
 
 const makeStaticRequest = Effect.fn("HttpTest.makeStaticRequest")(function* (staticDir: string) {
   const config = yield* ServerConfig.ServerConfig;
@@ -779,62 +784,174 @@ describe("asset conditional requests", () => {
     }).pipe(Effect.scoped, Effect.provide(layerFileResponse)),
   );
 
-  it.effect("revalidates file-preview HTML with no-cache and returns 304 until edited", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-file-preview-304-" });
-      const page = path.join(directory, "report.html");
-      const firstModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"));
-      const secondModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-02-02T00:00:00.000Z"));
-      yield* fs.writeFileString(page, "<h1>v1</h1>");
-      yield* fs.utimes(page, firstModified, firstModified);
+  it.effect(
+    "revalidates file-preview HTML from rendered bytes across same-size same-mtime edits and script changes",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const digest = yield* Digest.Digest;
+        const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-file-preview-304-" });
+        const page = path.join(directory, "report.html");
+        const firstModified = DateTime.toDateUtc(DateTime.makeUnsafe("2026-02-01T00:00:00.000Z"));
+        const expectedEtag = (html: string, script = FILE_PREVIEW_SCROLL_SCRIPT) =>
+          digest
+            .digestHex(Digest.sha256, new TextEncoder().encode(html + script))
+            .pipe(Effect.map((hash) => `W/"fp-${hash.slice(0, 32)}"`));
 
-      const initial = HttpServerResponse.toWeb(
-        yield* assetFileResponse({ path: page, renderIntent: "file-preview" }),
-      );
-      expect(initial.status).toBe(200);
-      expect(initial.headers.get("cache-control")).toBe("private, no-cache");
-      const etag = initial.headers.get("etag");
-      expect(etag).toMatch(/^W\/"fp-[0-9a-f]+-[0-9a-f]+"$/);
-      expect(yield* Effect.promise(() => initial.text())).toBe(
-        "<h1>v1</h1>" + FILE_PREVIEW_SCROLL_SCRIPT,
-      );
+        yield* fs.writeFileString(page, "<h1>v1</h1>");
+        yield* fs.utimes(page, firstModified, firstModified);
 
-      const unchanged = HttpServerResponse.toWeb(
-        yield* assetFileResponse(
-          { path: page, renderIntent: "file-preview" },
-          undefined,
-          undefined,
-          "GET",
-          false,
-          { ifNoneMatch: etag! },
-        ),
-      );
-      expect(unchanged.status).toBe(304);
-      expect(unchanged.headers.get("cache-control")).toBe("private, no-cache");
-      expect(unchanged.headers.get("etag")).toBe(etag);
-      expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
-      expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+        const initial = HttpServerResponse.toWeb(
+          yield* assetFileResponse({ path: page, renderIntent: "file-preview" }),
+        );
+        expect(initial.status).toBe(200);
+        expect(initial.headers.get("cache-control")).toBe("private, no-cache");
+        expect(initial.headers.get("last-modified")).toBeNull();
+        const etagV1 = initial.headers.get("etag");
+        expect(etagV1).toMatch(/^W\/"fp-[0-9a-f]{32}"$/);
+        expect(etagV1).toBe(yield* expectedEtag("<h1>v1</h1>"));
+        expect(etagV1).not.toBe(yield* expectedEtag("<h1>v1</h1>", ""));
+        expect(yield* Effect.promise(() => initial.text())).toBe(
+          "<h1>v1</h1>" + FILE_PREVIEW_SCROLL_SCRIPT,
+        );
 
-      yield* fs.writeFileString(page, "<h1>v2 updated</h1>");
-      yield* fs.utimes(page, secondModified, secondModified);
-      const updated = HttpServerResponse.toWeb(
-        yield* assetFileResponse(
-          { path: page, renderIntent: "file-preview" },
-          undefined,
-          undefined,
-          "GET",
-          false,
-          { ifNoneMatch: etag! },
-        ),
-      );
-      expect(updated.status).toBe(200);
-      expect(updated.headers.get("etag")).not.toBe(etag);
-      expect(yield* Effect.promise(() => updated.text())).toBe(
-        "<h1>v2 updated</h1>" + FILE_PREVIEW_SCROLL_SCRIPT,
-      );
-    }).pipe(Effect.provide(layerFileResponse)),
+        const head = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            { path: page, renderIntent: "file-preview" },
+            undefined,
+            undefined,
+            "HEAD",
+          ),
+        );
+        expect(head.status).toBe(200);
+        expect(head.headers.get("etag")).toBe(etagV1);
+        expect(head.headers.get("content-length")).toBe(
+          String(new TextEncoder().encode("<h1>v1</h1>" + FILE_PREVIEW_SCROLL_SCRIPT).byteLength),
+        );
+        expect(yield* Effect.promise(() => head.text())).toBe("");
+
+        for (const [method, ifNoneMatch] of [
+          ["GET", etagV1!],
+          ["GET", etagV1!.replace(/^W\//, "")],
+          ["GET", `"other", ${etagV1!}`],
+          ["GET", "*"],
+          ["HEAD", etagV1!],
+        ] as const) {
+          const unchanged = HttpServerResponse.toWeb(
+            yield* assetFileResponse(
+              { path: page, renderIntent: "file-preview" },
+              undefined,
+              undefined,
+              method,
+              false,
+              { ifNoneMatch },
+            ),
+          );
+          expect(unchanged.status).toBe(304);
+          expect(unchanged.headers.get("cache-control")).toBe("private, no-cache");
+          expect(unchanged.headers.get("etag")).toBe(etagV1);
+          expect(unchanged.headers.get("last-modified")).toBeNull();
+          expect(unchanged.headers.get("vary")).toBe("Accept-Encoding");
+          expect(yield* Effect.promise(() => unchanged.text())).toBe("");
+        }
+
+        // Synthesized preview HTML does not validate by timestamp alone.
+        const ifModifiedOnly = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            { path: page, renderIntent: "file-preview" },
+            undefined,
+            undefined,
+            "GET",
+            false,
+            { ifModifiedSince: firstModified.toUTCString() },
+          ),
+        );
+        expect(ifModifiedOnly.status).toBe(200);
+        expect(ifModifiedOnly.headers.get("etag")).toBe(etagV1);
+
+        // Changing the injected script invalidates cached ETags even when the file on disk is unchanged.
+        const differentScriptEtag = yield* expectedEtag(
+          "<h1>v1</h1>",
+          FILE_PREVIEW_SCROLL_SCRIPT.replace("scrollY", "scrollX"),
+        );
+        expect(differentScriptEtag).not.toBe(etagV1);
+        const scriptChanged = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            { path: page, renderIntent: "file-preview" },
+            undefined,
+            undefined,
+            "GET",
+            false,
+            { ifNoneMatch: differentScriptEtag },
+          ),
+        );
+        expect(scriptChanged.status).toBe(200);
+        expect(scriptChanged.headers.get("etag")).toBe(etagV1);
+        expect(yield* Effect.promise(() => scriptChanged.text())).toBe(
+          "<h1>v1</h1>" + FILE_PREVIEW_SCROLL_SCRIPT,
+        );
+
+        // Same-length replacement with an unchanged mtime must still invalidate the ETag.
+        yield* fs.writeFileString(page, "<h1>v2</h1>");
+        yield* fs.utimes(page, firstModified, firstModified);
+        const statAfterEdit = yield* fs.stat(page);
+        expect(statAfterEdit.size).toBe(BigInt(Buffer.byteLength("<h1>v1</h1>")));
+        expect(Option.getOrUndefined(statAfterEdit.mtime)?.getTime()).toBe(firstModified.getTime());
+
+        const updated = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            { path: page, renderIntent: "file-preview" },
+            undefined,
+            undefined,
+            "GET",
+            false,
+            { ifNoneMatch: etagV1!, ifModifiedSince: firstModified.toUTCString() },
+          ),
+        );
+        expect(updated.status).toBe(200);
+        const etagV2 = updated.headers.get("etag");
+        expect(etagV2).toBe(yield* expectedEtag("<h1>v2</h1>"));
+        expect(etagV2).not.toBe(etagV1);
+        expect(yield* Effect.promise(() => updated.text())).toBe(
+          "<h1>v2</h1>" + FILE_PREVIEW_SCROLL_SCRIPT,
+        );
+
+        const unchangedV2 = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            { path: page, renderIntent: "file-preview" },
+            undefined,
+            undefined,
+            "GET",
+            false,
+            { ifNoneMatch: etagV2! },
+          ),
+        );
+        expect(unchangedV2.status).toBe(304);
+        expect(unchangedV2.headers.get("etag")).toBe(etagV2);
+        expect(yield* Effect.promise(() => unchangedV2.text())).toBe("");
+
+        // Oversized preview HTML falls through without stat-based validators or 304 responses.
+        const oversizedPage = path.join(directory, "huge.html");
+        yield* fs.writeFileString(
+          oversizedPage,
+          "x".repeat(MCP_APP_MAX_HTML_BYTES + 128 * 1024 + 1),
+        );
+        const oversized = HttpServerResponse.toWeb(
+          yield* assetFileResponse(
+            { path: oversizedPage, renderIntent: "file-preview" },
+            undefined,
+            undefined,
+            "GET",
+            false,
+            { ifNoneMatch: "*" },
+          ),
+        );
+        expect(oversized.status).toBe(200);
+        expect(oversized.headers.get("cache-control")).toBe("private, no-cache");
+        expect(oversized.headers.get("etag")).toBeNull();
+        expect(oversized.headers.get("last-modified")).toBeNull();
+      }).pipe(Effect.provide(layerFileResponse)),
   );
 
   it.effect("keeps audio and video assets no-store without validators or 304 responses", () =>

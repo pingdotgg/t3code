@@ -9,7 +9,6 @@ import {
   injectMcpAppCookieBootstrap,
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
-  MCP_APP_MAX_HTML_BYTES,
 } from "@t3tools/shared/mcpApp";
 import {
   FILE_PREVIEW_SCROLL_SCRIPT,
@@ -234,46 +233,32 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
       ? HttpServerResponse.empty({ status: 200, headers })
       : HttpServerResponse.uint8Array(body, { headers });
   }
-  if (
+  const isFilePreviewHtml =
     asset.renderIntent === "file-preview" &&
     !asset.download &&
-    headers["Content-Type"] === "text/html; charset=utf-8"
-  ) {
-    const fs = yield* FileSystem.FileSystem;
-    const info = yield* fs.stat(asset.path);
+    headers["Content-Type"] === "text/html; charset=utf-8";
+  if (isFilePreviewHtml) {
+    const bytes = yield* readMcpAppHtml(asset.path);
     // A page too large to buffer falls through and is served as is, without scroll restoration.
-    if (info.size <= BigInt(MCP_APP_MAX_HTML_BYTES + 128 * 1024)) {
-      const modifiedAt = Option.getOrUndefined(info.mtime);
-      if (modifiedAt !== undefined) {
-        headers["Last-Modified"] = modifiedAt.toUTCString();
-        headers.ETag = weakFileEtag(info.size, modifiedAt.getTime(), "fp-");
-        if (
-          matchesConditionalHeaders({
-            ifNoneMatch: conditionalHeaders?.ifNoneMatch,
-            ifModifiedSince: conditionalHeaders?.ifModifiedSince,
-            etag: headers.ETag,
-            lastModified: headers["Last-Modified"],
-          })
-        ) {
-          return HttpServerResponse.empty({
-            status: 304,
-            headers: { ...headers, Vary: "Accept-Encoding" },
-          });
-        }
+    if (bytes !== null) {
+      const script = new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT);
+      const body = new Uint8Array(bytes.byteLength + script.byteLength);
+      body.set(bytes);
+      body.set(script, bytes.byteLength);
+      const digest = yield* Digest.Digest;
+      const hash = yield* digest.digestHex(Digest.sha256, body);
+      const etag = `W/"fp-${hash.slice(0, 32)}"`;
+      headers.ETag = etag;
+      if (matchesIfNoneMatch(conditionalHeaders?.ifNoneMatch, etag)) {
+        return HttpServerResponse.empty({
+          status: 304,
+          headers: { ...headers, Vary: "Accept-Encoding" },
+        });
       }
-      const bytes = yield* readMcpAppHtml(asset.path);
-      if (bytes !== null) {
-        const script = new TextEncoder().encode(FILE_PREVIEW_SCROLL_SCRIPT);
-        const body = new Uint8Array(bytes.byteLength + script.byteLength);
-        body.set(bytes);
-        body.set(script, bytes.byteLength);
-        headers["Content-Length"] = String(body.byteLength);
-        return method === "HEAD"
-          ? HttpServerResponse.empty({ status: 200, headers })
-          : HttpServerResponse.uint8Array(body, { headers });
-      }
-      delete headers.ETag;
-      delete headers["Last-Modified"];
+      headers["Content-Length"] = String(body.byteLength);
+      return method === "HEAD"
+        ? HttpServerResponse.empty({ status: 200, headers })
+        : HttpServerResponse.uint8Array(body, { headers });
     }
   }
   if (
@@ -298,7 +283,7 @@ export const assetFileResponse = Effect.fn("assetFileResponse")(function* (
     headers["Cache-Control"] = "private, no-store";
   }
   let fileInfo: FileSystem.File.Info | undefined;
-  if (!isMedia) {
+  if (!isMedia && !isFilePreviewHtml) {
     if (mediaInfo) {
       headers["Last-Modified"] = mediaInfo.mtime.toUTCString();
       headers.ETag = weakFileEtag(mediaInfo.size, mediaInfo.mtimeMs);
