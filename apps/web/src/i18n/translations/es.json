@@ -22537,5 +22537,15 @@
     },
     ". Los hilos de otros entornos no se pueden vincular aquí."
   ],
-  "a50be788ea7f39dd": "Esta hoja tiene valores más allá de las columnas mostradas en la vista previa."
+  "a50be788ea7f39dd": "Esta hoja tiene valores más allá de las columnas mostradas en la vista previa.",
+  "2c50aed59a4f08c7": [["value"], " min"],
+  "7fd6e543b3d475d1": [["value"], " h"],
+  "ce02217e83bceb77": "Esta imagen de disco está dañada.",
+  "e18015e452847023": "La vista previa admite imágenes de disco con un volumen HFS+.",
+  "9e9790c111ff47b6": "Esta imagen de disco usa APFS, que aún no se puede previsualizar.",
+  "77d412cf9a4857cc": "Esta imagen de disco está cifrada.",
+  "08ec49219b8af68b": "Para listar esta imagen de disco se necesitan más de 128 MB de datos.",
+  "4759a926847895e6": "Esta imagen de disco contiene más de 100.000 entradas.",
+  "329513aa4f6f5551": "Esta imagen de disco usa un formato de compresión que no se puede previsualizar. Se admiten imágenes zlib y ADC.",
+  "9f09c8b236bb151d": "Este archivo está almacenado comprimido y no se puede previsualizar."
 }
