@@ -4,6 +4,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Ref from "effect/Ref";
+import * as Scope from "effect/Scope";
 
 const REFRESH_TIMEOUT = Duration.seconds(30);
 
@@ -19,7 +20,7 @@ type Entry<A> =
 
 // Shared scans survive caller cancellation; monotonic TTL bounds cache age.
 // Warm reads return stale data while a scope-owned, bounded refresh runs;
-// `settled` waits for that refresh, so a caller served stale data can follow up.
+// `settled` waits for it, so a caller served stale data can follow up.
 export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(function* <A>(
   discover: Effect.Effect<A>,
   ttl: Duration.Input,
@@ -56,43 +57,61 @@ export const makeStaleWhileRevalidate = Effect.fn("StaleWhileRevalidate.make")(f
     );
   const refresh = fork(discover.pipe(Effect.onExit(settle), Effect.timeoutOption(REFRESH_TIMEOUT)));
 
-  const read = Effect.gen(function* () {
-    const now = yield* Clock.monotonicTimeNanos;
-    // Claiming a scan and starting it are one uninterruptible step: a caller
-    // interrupted between them would leave a claimed scan that never runs.
-    const result = yield* Ref.modify(
-      state,
-      (entry): readonly [readonly [Effect.Effect<unknown>, Effect.Effect<A>], Entry<A>] => {
-        switch (entry._tag) {
-          case "Empty": {
-            const scan = Deferred.makeUnsafe<A>();
-            return [[firstScan(scan), Deferred.await(scan)], { _tag: "Scanning", scan }];
-          }
-          case "Scanning":
-            return [[Effect.void, Deferred.await(entry.scan)], entry];
-          case "Ready":
-            return entry.refresh !== undefined || entry.expiresAtNanos > now
-              ? [[Effect.void, Effect.succeed(entry.value)], entry]
-              : [
-                  [refresh, Effect.succeed(entry.value)],
-                  { ...entry, refresh: Deferred.makeUnsafe<void>() },
-                ];
-        }
-      },
-    ).pipe(
-      Effect.flatMap(([start, result]) => Effect.as(start, result)),
-      Effect.uninterruptible,
-    );
-    return yield* result;
-  });
+  // A refresh interrupted by scope close before it starts never settles; release its waiters.
+  yield* Scope.addFinalizer(
+    scope,
+    Ref.get(state).pipe(
+      Effect.flatMap((entry) =>
+        entry._tag === "Ready" && entry.refresh !== undefined
+          ? Deferred.succeed(entry.refresh, undefined)
+          : Effect.void,
+      ),
+    ),
+  );
 
-  const settled = Effect.gen(function* () {
-    const entry = yield* Ref.get(state);
-    if (entry._tag !== "Ready" || entry.refresh === undefined) return yield* read;
-    yield* Deferred.await(entry.refresh);
-    const next = yield* Ref.get(state);
-    return next._tag === "Ready" ? next.value : entry.value;
-  });
+  const currentValue = (fallback: A) =>
+    Ref.get(state).pipe(Effect.map((entry) => (entry._tag === "Ready" ? entry.value : fallback)));
+
+  // `settled` joins or claims an expired entry's refresh and waits for that one attempt.
+  const lookup = (settled: boolean) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.monotonicTimeNanos;
+      // Claiming a scan and starting it are one uninterruptible step: a caller
+      // interrupted between them would leave a claimed scan that never runs.
+      const result = yield* Ref.modify(
+        state,
+        (entry): readonly [readonly [Effect.Effect<unknown>, Effect.Effect<A>], Entry<A>] => {
+          switch (entry._tag) {
+            case "Empty": {
+              const scan = Deferred.makeUnsafe<A>();
+              return [[firstScan(scan), Deferred.await(scan)], { _tag: "Scanning", scan }];
+            }
+            case "Scanning":
+              return [[Effect.void, Deferred.await(entry.scan)], entry];
+            case "Ready": {
+              const awaitRefresh = (pending: Deferred.Deferred<void>) =>
+                settled
+                  ? Deferred.await(pending).pipe(Effect.andThen(currentValue(entry.value)))
+                  : Effect.succeed(entry.value);
+              if (entry.refresh !== undefined) {
+                return [[Effect.void, awaitRefresh(entry.refresh)], entry];
+              }
+              if (entry.expiresAtNanos > now) {
+                return [[Effect.void, Effect.succeed(entry.value)], entry];
+              }
+              const pending = Deferred.makeUnsafe<void>();
+              return [[refresh, awaitRefresh(pending)], { ...entry, refresh: pending }];
+            }
+          }
+        },
+      ).pipe(
+        Effect.flatMap(([start, result]) => Effect.as(start, result)),
+        Effect.uninterruptible,
+      );
+      return yield* result;
+    });
+  const read = lookup(false);
+  const settled = lookup(true);
 
   return { read, settled };
 });
