@@ -1519,10 +1519,22 @@ const imageToolRegistration = <Tools extends Record<string, Tool.Any>, A, E, R, 
     Layer.provide(McpToolAccess.HandlersLayer.layer(handlers)),
   );
 
-export const layerHtmlToolkit = Layer.mergeAll(
-  toolkitRegistration(HtmlRenderToolkit, HtmlHandlers.layerRender),
-  imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview),
-).pipe(Layer.provide(HtmlRender.layer));
+/**
+ * Merges `next` in after `self` is built. `tools/list` lists tools in registration order, and
+ * `Layer.mergeAll` builds concurrently, so with it that order would follow build timing.
+ */
+export const followedBy =
+  <A, E, R>(next: Layer.Layer<A, E, R>) =>
+  <A2, E2, R2>(self: Layer.Layer<A2, E2, R2>) =>
+    Layer.provideMerge(next, self);
+
+export const layerHtmlToolkit = toolkitRegistration(
+  HtmlRenderToolkit,
+  HtmlHandlers.layerRender,
+).pipe(
+  followedBy(imageToolRegistration(registerHtmlPreview(), HtmlHandlers.layerPreview)),
+  Layer.provide(HtmlRender.layer),
+);
 
 const layerPreviewStandardToolkitRegistration = toolkitRegistration(
   PreviewStandardToolkit,
@@ -1534,9 +1546,8 @@ const layerPreviewSnapshotRegistration = imageToolRegistration(
   PreviewHandlers.layerSnapshot,
 );
 
-export const layerPreviewToolkit = Layer.mergeAll(
-  layerPreviewStandardToolkitRegistration,
-  layerPreviewSnapshotRegistration,
+export const layerPreviewToolkit = layerPreviewStandardToolkitRegistration.pipe(
+  followedBy(layerPreviewSnapshotRegistration),
 );
 
 export const layerOrchestratorToolkit = toolkitRegistration(
@@ -1603,9 +1614,8 @@ const layerDeviceScreenshotRegistration = imageToolRegistration(
   DeviceHandlers.layerScreenshot,
 );
 
-export const layerDeviceToolkit = Layer.mergeAll(
-  layerDeviceStandardToolkitRegistration,
-  layerDeviceScreenshotRegistration,
+export const layerDeviceToolkit = layerDeviceStandardToolkitRegistration.pipe(
+  followedBy(layerDeviceScreenshotRegistration),
 );
 
 /**
@@ -1638,27 +1648,26 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
 /**
- * Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set.
- * Core project/thread lifecycle tools come first so MCP clients that truncate long tool lists
- * still surface `t3_thread_launch`, `t3_project_list`, and thread controls.
+ * Every tool the T3 MCP server advertises, in `tools/list` order. AgentContextBudget.test.ts
+ * measures this set. Project and thread tools come first so clients that truncate long tool
+ * lists still show `t3_thread_launch` and `t3_project_list`.
  */
-export const layerTools = Layer.mergeAll(
-  layerProjectRegistration,
-  layerOrchestratorToolkit,
-  layerThreadToolkit,
-  layerEnvironmentToolkit,
-  layerPullRequestsToolkit,
-  layerIssuesToolkit,
-  layerWorktreeToolkitRegistration,
-  layerAttachmentToolkit,
-  layerWorkflowToolkit,
-  layerThemeToolkit,
-  layerFeedbackToolkit,
-  layerPreviewToolkit,
-  layerPreviewControlsRegistration,
-  layerDeviceToolkit,
-  layerHtmlToolkit,
-  layerMessageToolkit,
+export const layerTools = layerProjectRegistration.pipe(
+  followedBy(layerOrchestratorToolkit),
+  followedBy(layerThreadToolkit),
+  followedBy(layerEnvironmentToolkit),
+  followedBy(layerPullRequestsToolkit),
+  followedBy(layerIssuesToolkit),
+  followedBy(layerWorktreeToolkitRegistration),
+  followedBy(layerAttachmentToolkit),
+  followedBy(layerWorkflowToolkit),
+  followedBy(layerThemeToolkit),
+  followedBy(layerFeedbackToolkit),
+  followedBy(layerPreviewToolkit),
+  followedBy(layerPreviewControlsRegistration),
+  followedBy(layerDeviceToolkit),
+  followedBy(layerHtmlToolkit),
+  followedBy(layerMessageToolkit),
 );
 
 const enabledWhenFallbackClient = {
@@ -1851,11 +1860,14 @@ const layerDeferredListing = McpServer.visibility(
 );
 
 /** Outside layerTools: the clients its budget measures never list `tool_search` or `tool_call`. */
-export const layerToolSearch = Layer.mergeAll(
-  toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
-  Layer.effectDiscard(registerToolCall()),
-  layerDeferredListing,
-).pipe(Layer.provide(layerToolExposure));
+export const layerToolSearch = toolkitRegistration(
+  ToolSearchToolkit,
+  ToolSearchHandlers.layer,
+).pipe(
+  followedBy(Layer.effectDiscard(registerToolCall())),
+  followedBy(layerDeferredListing),
+  Layer.provide(layerToolExposure),
+);
 
 /**
  * A webhook subscription belongs to the outside client's session. Its id is the same for the
@@ -1919,7 +1931,9 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  layerTools.pipe(
+    followedBy(layerToolSearch),
+    followedBy(layerMilestoneEvents),
     Layer.provide(ToolFailures.layer),
   ),
 );
