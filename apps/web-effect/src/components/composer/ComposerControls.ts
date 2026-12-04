@@ -91,7 +91,7 @@ type H = Html.H<ComposerMessage>;
 
 /** apps/web's ComposerControl: the footer's text and icon buttons. */
 export const COMPOSER_CONTROL =
-  "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-(--control-radius) border border-transparent px-2 text-sm font-medium text-foreground/80 outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground";
+  "relative inline-flex h-7 cursor-pointer items-center gap-1.5 rounded-(--control-radius) border border-transparent px-2 text-base font-medium text-foreground/80 sm:text-sm outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-popup-open:bg-accent data-popup-open:text-foreground disabled:pointer-events-none disabled:opacity-64 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg]:text-muted-foreground [&_svg:not([class*='size-'])]:size-4.5 sm:[&_svg:not([class*='size-'])]:size-4";
 
 /**
  * apps/web's ComposerControl at `size="xs"`: the resting phone composer's quieter controls.

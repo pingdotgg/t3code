@@ -7136,9 +7136,10 @@ export const ComposerNoDeps = ComposerDef.make({
     const providers = model.catalog?.providers ?? [];
     // apps/web: the suggestion menu opens above the floating preview player.
     const stack = menuOpen ? "z-30" : "";
+    // apps/web's .chat-composer-lane and bottom spacer: 0.75rem and 1rem on phones.
     return h.div
       .attrs(workspaceAreaAttrs("composer", 2))
-      .class("px-5 pb-5 pt-2")
+      .class("px-3 pb-4 pt-2 sm:px-5 sm:pb-5")
       .children(
         h.div
           .class(

@@ -32,12 +32,22 @@ const labelTextWidth = (label: HTMLElement, range: Range) => {
   return Number.isFinite(maxWidth) ? Math.min(width, maxWidth) : width;
 };
 
+/** A `display: contents` wrapper has no box of its own; its children are laid out in its place. */
+const laidOutChildren = (element: Element): ReadonlyArray<HTMLElement> =>
+  [...element.children].flatMap((child) =>
+    !(child instanceof HTMLElement)
+      ? []
+      : getComputedStyle(child).display === "contents"
+        ? laidOutChildren(child)
+        : [child],
+  );
+
 const contentWidth = (parent: Element) => {
   const gap = px(getComputedStyle(parent).columnGap);
   let width = 0;
   let counted = 0;
-  for (const child of parent.children) {
-    if (!(child instanceof HTMLElement) || child.offsetWidth === 0) continue;
+  for (const child of laidOutChildren(parent)) {
+    if (child.offsetWidth === 0) continue;
     const style = getComputedStyle(child);
     if (style.position === "absolute" || style.position === "fixed") continue;
     width += child.offsetWidth + px(style.marginInlineStart) + px(style.marginInlineEnd);

@@ -4083,7 +4083,7 @@ export const NewThreadViewNoDeps = Html.component({
           .class(
             // apps/web's draft hero: the composer starts 5rem above the canvas middle (less the
             // composer's own pt-2), lower in short windows, in the chat lane beside the details
-            // card. The lane's padding holds the composer's own 1.25rem inset.
+            // card. The lane's padding holds the composer's own inset (1.25rem, 0.75rem on phones).
             "flex min-h-0 flex-1 flex-col items-center ps-[max(0px,var(--chat-lane-pad)-1.25rem)] pe-[max(0px,var(--chat-lane-pad)-1.25rem+var(--chat-lane-inset-end))] before:basis-[max(0px,calc(50%-5.5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12.5rem))]",
           )
           .children(
@@ -4091,7 +4091,7 @@ export const NewThreadViewNoDeps = Html.component({
               .key("lane")
               .class("relative w-full max-w-[calc(46rem+2.5rem)]")
               .children(
-                h.div.class("absolute inset-x-0 bottom-full px-5").children(
+                h.div.class("absolute inset-x-0 bottom-full px-3 sm:px-5").children(
                   h.div.class("pb-2").children(
                     h.div.class("mx-auto flex w-full max-w-5xl flex-col items-center").children(
                       headline,
@@ -4188,7 +4188,7 @@ export const NewThreadViewNoDeps = Html.component({
                   }),
                   // apps/web's BranchToolbar strip: a new thread always names its permissions.
                   project &&
-                    h.div.class("@container/composer-surface -mt-5 px-5").children(
+                    h.div.class("@container/composer-surface -mt-4 px-3 sm:-mt-5 sm:px-5").children(
                       h.div
                         .attr("data-slot", "composer-context-strip")
                         .class(
@@ -4216,25 +4216,34 @@ export const NewThreadViewNoDeps = Html.component({
                                 workspaces && workspaceControl,
                                 repositoriesControl,
                               ),
-                          h.div
-                            .class("ml-auto flex min-w-0 items-center justify-end gap-1")
-                            .children(
-                              workspaces && isRepo && branchPicker,
-                              // A plain folder has no branch of its own; its repositories start from theirs.
-                              workspaces &&
+                          // apps/web: the branch joins Full access at the end only in a wide
+                          // composer; narrower, it follows the run context.
+                          workspaces &&
+                            (isRepo || startsNewWorktree) &&
+                            h.div
+                              .class(
+                                "flex min-w-0 items-center justify-end gap-1 @xl/composer-surface:ml-auto",
+                              )
+                              .children(
+                                isRepo && branchPicker,
+                                // A plain folder has no branch of its own; its repositories start from theirs.
                                 !isRepo &&
-                                startsNewWorktree &&
-                                h.span
-                                  .class("min-w-0 truncate px-1.75")
-                                  .children(
-                                    plainBaseBranch === ""
-                                      ? m(msg("Each repository starts from its own default branch"))
-                                      : m(
-                                          msg`Repositories start from ${{ branch: plainBaseBranch }} where they have it`,
-                                        ),
-                                  ),
-                              permissionsMenu,
-                            ),
+                                  startsNewWorktree &&
+                                  h.span
+                                    .class("min-w-0 truncate px-1.75")
+                                    .children(
+                                      plainBaseBranch === ""
+                                        ? m(
+                                            msg(
+                                              "Each repository starts from its own default branch",
+                                            ),
+                                          )
+                                        : m(
+                                            msg`Repositories start from ${{ branch: plainBaseBranch }} where they have it`,
+                                          ),
+                                    ),
+                              ),
+                          permissionsMenu,
                         ),
                     ),
                   // apps/web's composer banners: below the composer, out of flow so the composer never
@@ -4242,7 +4251,7 @@ export const NewThreadViewNoDeps = Html.component({
                   (model.error || fileCopyFailure !== null) &&
                     h.div
                       .class(
-                        "absolute inset-x-0 top-full flex flex-col gap-1 px-5 pt-4 [@media(max-height:34rem)]:static",
+                        "absolute inset-x-0 top-full flex flex-col gap-1 px-3 pt-4 sm:px-5 [@media(max-height:34rem)]:static",
                       )
                       .children(
                         model.error &&
