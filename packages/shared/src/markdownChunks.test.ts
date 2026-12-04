@@ -892,6 +892,19 @@ describe("chunked Markdown footnotes", () => {
     },
   );
 
+  it("routes back-links across chunks for escaped space and tab footnote labels", () => {
+    const spaceLabel = "a\\ b";
+    const tabLabel = "a\\\tb";
+    const pad = "lead ".repeat(900);
+    const source = `First[^${spaceLabel}] ${pad}\n\n# Two\n\nSecond[^${tabLabel}] ${pad}\n\n# Three\n\nThird[^real].\n\n[^${spaceLabel}]: One\n\n[^${tabLabel}]: Redundant\n\n[^real]: Real`;
+    const { footnotes } = splitMarkdown(source);
+    expect(footnotes?.chunkRefs).toEqual([[spaceLabel], [tabLabel], ["real"]]);
+    expect([
+      findFootnoteRefChunkIndex(footnotes!, 1, 2),
+      findFootnoteRefChunkIndex(footnotes!, 2, 1),
+    ]).toEqual([1, 2]);
+  });
+
   it.each([" \t", "  \t", "   \t"])(
     "keeps a footnote paragraph indented with %j as a continuation",
     (indent) => {
