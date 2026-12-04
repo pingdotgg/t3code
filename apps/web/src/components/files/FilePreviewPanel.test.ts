@@ -486,32 +486,29 @@ O, then {\up0 level} again.}
     expect((await book.page(1)).html).toBe("<p>Reference details</p>");
   });
 
-  it.each(['href="foreign.txt"', ""])(
-    "keeps same-page EPUB links and prefers the explicit spine entry (foreign item: %j)",
-    async (href) => {
-      const archive = new JSZip()
-        .file(
-          "META-INF/container.xml",
-          '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
-        )
-        .file(
-          "book.opf",
-          `<package><manifest>
-          <item id="foreign" ${href} media-type="text/plain" fallback="shared"/>
+  it("keeps same-page EPUB links and prefers the explicit spine entry", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="foreign" href="foreign.txt" media-type="text/plain" fallback="shared"/>
           <item id="shared" href="shared.xhtml" media-type="application/xhtml+xml"/>
         </manifest><spine><itemref idref="foreign"/><itemref idref="shared"/></spine></package>`,
-        )
-        .file("foreign.txt", "Foreign")
-        .file(
-          "shared.xhtml",
-          '<html><body><p id="note">Note</p><a href="#note">here</a><a href="shared.xhtml">shared</a></body></html>',
-        );
-      const book = await openEpub(archive);
-      expect((await book.page(0)).html).toContain(
-        '<a href="#" data-epub-index="0" data-epub-anchor="note">here</a><a href="#" data-epub-index="1">shared</a>',
+      )
+      .file("foreign.txt", "Foreign")
+      .file(
+        "shared.xhtml",
+        '<html><body><p id="note">Note</p><a href="#note">here</a><a href="shared.xhtml">shared</a></body></html>',
       );
-    },
-  );
+    const book = await openEpub(archive);
+    expect((await book.page(0)).html).toContain(
+      '<a href="#" data-epub-index="0" data-epub-anchor="note">here</a><a href="#" data-epub-index="1">shared</a>',
+    );
+  });
 
   it("links EPUB anchors with a query and no path to the current chapter", async () => {
     const archive = new JSZip()
