@@ -71,8 +71,8 @@ function ConfiguredSettingsAuthRouteScreen() {
 /**
  * AuthView's Google button uses Android Credential Manager. On phones with many
  * Google accounts its account picker can die with TransactionTooLargeException
- * before reporting anything back, so the button silently does nothing (#48487,
- * #19948). The browser OAuth flow never touches Credential Manager.
+ * before reporting anything back, so the button silently does nothing. The
+ * browser OAuth flow never touches Credential Manager.
  */
 function GoogleBrowserSignIn() {
   const gt = useGT();
@@ -80,17 +80,16 @@ function GoogleBrowserSignIn() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const signIn = async () => {
+  const signIn = () => {
     setPending(true);
     setError(null);
-    try {
-      const { createdSessionId, setActive } = await startSSOFlow({ strategy: "oauth_google" });
-      if (createdSessionId && setActive) await setActive({ session: createdSessionId });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : gt`Try again.`);
-    } finally {
-      setPending(false);
-    }
+    void signInWithGoogleInBrowser(startSSOFlow).then(
+      () => setPending(false),
+      (cause: unknown) => {
+        setPending(false);
+        setError(cause instanceof Error ? cause.message : gt`Try again.`);
+      },
+    );
   };
 
   return (
@@ -100,7 +99,7 @@ function GoogleBrowserSignIn() {
         label={gt`Continue with Google in browser`}
         description={gt`Use this if the Google button does nothing.`}
         loading={pending}
-        onPress={() => void signIn()}
+        onPress={signIn}
       />
       {error ? (
         <Text accessibilityRole="alert" className="px-4 pb-3 text-danger-foreground">
@@ -109,4 +108,9 @@ function GoogleBrowserSignIn() {
       ) : null}
     </View>
   );
+}
+
+async function signInWithGoogleInBrowser(startSSOFlow: ReturnType<typeof useSSO>["startSSOFlow"]) {
+  const { createdSessionId, setActive } = await startSSOFlow({ strategy: "oauth_google" });
+  if (createdSessionId && setActive) await setActive({ session: createdSessionId });
 }
