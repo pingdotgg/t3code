@@ -13154,5 +13154,7 @@
   "a47b4493cfad3433": "从 {environment} 上的 T3 Code 中移除…",
   "0ad8139b912ad4fa": "从 T3 Code 中移除…",
   "aed763efb0a6d555": "新建会话",
-  "6e84ecf5a4e51f07": "{count, plural, other {至少 {count} 个会话}}"
+  "6e84ecf5a4e51f07": "{count, plural, other {至少 {count} 个会话}}",
+  "035b0115bf807d00": "上移",
+  "2b6c4d8b81e325b5": "下移"
 }
