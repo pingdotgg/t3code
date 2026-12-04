@@ -5517,24 +5517,28 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               `;
             case "runtime":
               return sql`
+                -- Startup waits on this query. Each arm's WHERE is spelled as a partial
+                -- index's (RecoveryIndexes, 098, 130) so it reads live rows, never whole tables.
                 WITH pending_provider_threads AS MATERIALIZED (
                   SELECT provider_thread_id, thread_id, owner_node_id
                   FROM orchestration_v2_projection_provider_threads
                   WHERE status = 'active'
-                    OR CASE WHEN json_valid(payload_json)
-                      THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
-                      ELSE 0 END
+                  UNION ALL
+                  SELECT provider_thread_id, thread_id, owner_node_id
+                  FROM orchestration_v2_projection_provider_threads
+                    INDEXED BY orchestration_v2_projection_provider_threads_pending_tasks_idx
+                  WHERE CASE WHEN json_valid(payload_json)
+                    THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0
+                    ELSE 0 END
                 )
                 SELECT thread_id FROM orchestration_v2_projection_runs
-                WHERE status IN ('preparing', 'starting', 'running', 'waiting')
-                UNION
-                -- A held queue already went through recovery; rereading it on
-                -- every boot costs a projection read per held thread.
-                SELECT thread_id FROM orchestration_v2_projection_runs
-                WHERE status = 'queued'
-                  AND CASE WHEN json_valid(payload_json)
+                  INDEXED BY orchestration_v2_projection_runs_recovery_idx
+                WHERE status IN ('queued', 'preparing', 'starting', 'running', 'waiting')
+                  -- A held queue already went through recovery; rereading it on
+                  -- every boot costs a projection read per held thread.
+                  AND (status <> 'queued' OR CASE WHEN json_valid(payload_json)
                     THEN json_extract(payload_json, '$.queueHeld') IS NOT 1
-                    ELSE 1 END
+                    ELSE 1 END)
                 UNION
                 SELECT thread_id FROM orchestration_v2_projection_runtime_requests
                 WHERE status = 'pending'
@@ -5550,15 +5554,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     AND threads.deleted_at IS NULL
                   ORDER BY bindings.thread_id LIMIT 1
                 )
-                FROM orchestration_v2_projection_provider_sessions AS sessions
-                WHERE sessions.status NOT IN ('stopped', 'error')
-                  OR (sessions.status = 'error' AND CASE WHEN json_valid(sessions.payload_json)
-                    THEN json_array_length(sessions.payload_json, '$.extensionStatuses') > 0
-                    ELSE 0 END)
+                FROM (
+                  SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions
+                  WHERE status NOT IN ('stopped', 'error')
+                  UNION ALL
+                  SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions
+                  WHERE status = 'error' AND CASE WHEN json_valid(payload_json)
+                    THEN json_array_length(payload_json, '$.extensionStatuses') > 0
+                    ELSE 0 END
+                ) AS sessions
                 UNION
                 -- A detach drops the binding but keeps the session's status.
                 SELECT sessions.thread_id
                 FROM orchestration_v2_projection_provider_sessions AS sessions
+                  INDEXED BY orchestration_v2_projection_provider_sessions_live_idx
                 WHERE sessions.status NOT IN ('stopped', 'error')
                   AND sessions.thread_id IS NOT NULL
                   AND NOT EXISTS (

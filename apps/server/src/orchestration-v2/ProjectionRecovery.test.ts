@@ -515,6 +515,22 @@ it.effect("selects unfinished recovery work without reading settled thread histo
         plan.some((row) => row.detail.includes(index)),
         JSON.stringify(plan),
       );
+      if (kind === "runtime") {
+        // Startup waits on this read: every table it scans must be a partial index of live rows.
+        const scans = plan
+          .map((row) => row.detail)
+          .filter(
+            (detail) => detail.startsWith("SCAN ") && !detail.includes("pending_provider_threads"),
+          );
+        assert.isNotEmpty(scans);
+        for (const detail of scans) {
+          assert.match(
+            detail,
+            /USING (COVERING )?INDEX \w+_(recovery|live|live_native|extension_error|active|pending_tasks)_idx$/,
+            JSON.stringify(plan),
+          );
+        }
+      }
     }
     const recoveryState = yield* projections.getRuntimeRecoveryProjection(queued);
     assert.deepEqual(

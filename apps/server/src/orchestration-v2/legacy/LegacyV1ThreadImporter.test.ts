@@ -817,10 +817,29 @@ it.layer(layerTest)("LegacyV1ThreadImporter", (it) => {
       `;
       assert.equal(eventsBeforeRetry.length, 4);
       assert.isTrue(eventsBeforeRetry.some((event) => event.event_id === previousRepairId));
-      assert.deepStrictEqual(yield* importer.reconcileShells, {
-        importedThreadCount: 0,
-        importedMessageCount: 0,
-      });
+      const statements: Array<ReturnType<Statement.Statement<unknown>["compile"]>> = [];
+      assert.deepStrictEqual(
+        yield* importer.reconcileShells.pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            statements.push(statement.compile());
+            return Effect.succeed(statement);
+          }),
+        ),
+        { importedThreadCount: 0, importedMessageCount: 0 },
+      );
+      // Startup runs this repair read on every launch: it must visit legacy threads only.
+      const [repairQuery, repairParams] = statements.find(([query]) =>
+        query.includes("FROM orchestration_v2_legacy_imports AS legacy_import"),
+      )!;
+      const repairPlan = (yield* sql.unsafe<{ detail: string }>(
+        `EXPLAIN QUERY PLAN ${repairQuery}`,
+        repairParams,
+      )).map((row) => row.detail);
+      assert.match(repairPlan[0]!, /^SCAN legacy_import\b/, JSON.stringify(repairPlan));
+      assert.isFalse(
+        repairPlan.some((detail) => /^SCAN (projection|thread)\b/.test(detail)),
+        JSON.stringify(repairPlan),
+      );
 
       assert.isTrue((yield* maintenance.rebuild).valid);
       const replayed = yield* projections.getThreadProjection(threadId);
