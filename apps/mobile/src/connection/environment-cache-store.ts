@@ -160,9 +160,9 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
         select: (stored) =>
           stored.environmentId === environmentId
             ? Option.some(
-                stored.originV2 === undefined
+                stored.origin === undefined
                   ? stored.snapshot
-                  : { ...stored.snapshot, origin: stored.originV2 },
+                  : { ...stored.snapshot, origin: stored.origin },
               )
             : Option.none(),
       }).pipe(
@@ -180,7 +180,7 @@ export const make = Effect.fn("MobileEnvironmentCacheStore.make")(function* () {
           schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
           environmentId,
           snapshot,
-          ...(origin === undefined ? {} : { originV2: origin }),
+          ...(origin === undefined ? {} : { origin }),
         }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
         yield* waitUntilScrollIdle;
         yield* database

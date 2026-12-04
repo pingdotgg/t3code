@@ -906,9 +906,9 @@ export const layer = Layer.effectContext(
                 Effect.map((stored) =>
                   stored.environmentId === environmentId
                     ? Option.some(
-                        stored.originV2 === undefined
+                        stored.origin === undefined
                           ? stored.snapshot
-                          : { ...stored.snapshot, origin: stored.originV2 },
+                          : { ...stored.snapshot, origin: stored.origin },
                       )
                     : Option.none(),
                 ),
@@ -925,7 +925,7 @@ export const layer = Layer.effectContext(
             schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
             environmentId,
             snapshot,
-            ...(origin === undefined ? {} : { originV2: origin }),
+            ...(origin === undefined ? {} : { origin }),
           }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
           yield* writeDatabaseValue(database, SHELL_STORE_NAME, environmentId, encoded);
         },
