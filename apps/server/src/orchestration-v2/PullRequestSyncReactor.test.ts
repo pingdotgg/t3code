@@ -47,6 +47,7 @@ import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as PullRequestSyncReactor from "./PullRequestSyncReactor.ts";
+import { resolveThreadPullRequestChains } from "../sourceControl/threadPullRequests.ts";
 import { type PullRequestTestThread, v2PullRequestThread } from "./testkit/pullRequestFixtures.ts";
 
 const NOW = "2026-08-28T12:00:00.000Z";
@@ -1135,6 +1136,71 @@ describe("PullRequestSyncReactor", () => {
         assert.strictEqual((yield* Ref.get(fixture.summaryCalls)).length, 1);
       }).pipe(Effect.provide(fixture.layer));
     }),
+  );
+
+  it.effect(
+    "reads a creation time once for a settled thread's saved snapshots that predate it",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse(NOW));
+        const merged = (number: number, headBranch: string, baseBranch: string, mergedAt: string) =>
+          makeLink(number, { state: "merged", headBranch, baseBranch, mergedAt });
+        const reportsCreatedAt = yield* Ref.make(false);
+        const fixture = yield* makeHarness({
+          snapshot: makeSnapshot([
+            makeThread("promoted", {
+              settledAt: "2026-08-20T00:00:00.000Z",
+              pullRequests: [
+                merged(1, "feature-a", "staging", "2026-01-02T00:00:00.000Z"),
+                merged(2, "feature-b", "staging", "2026-01-03T00:00:00.000Z"),
+                merged(3, "staging", "main", "2026-01-05T00:00:00.000Z"),
+              ],
+            }),
+          ]),
+          summary: (input) =>
+            Ref.get(reportsCreatedAt).pipe(
+              Effect.map((reports) =>
+                makeSummary(input, {
+                  state: "merged",
+                  headBranch: "staging",
+                  mergedAt: "2026-01-05T00:00:00.000Z",
+                  ...(reports ? { createdAt: "2026-01-04T00:00:00.000Z" } : {}),
+                }),
+              ),
+            ),
+        });
+        const chains = Effect.map(Ref.get(fixture.snapshots), (snapshot) =>
+          resolveThreadPullRequestChains(snapshot.threads[0]!.pullRequests).map((chain) =>
+            chain.layers.map((layer) => layer.number),
+          ),
+        );
+
+        yield* Effect.gen(function* () {
+          assert.deepStrictEqual(yield* chains, [[3, 1, 2]]);
+          // A host that does not report the time is asked once, not on every sweep.
+          const reactor = yield* startAndSweep(fixture);
+          for (let index = 0; index < 5; index += 1) yield* sweepAgain(fixture, reactor);
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number),
+            [3],
+          );
+        }).pipe(Effect.provide(fixture.layer));
+
+        // After a restart the host reports it: only the promotion PR is read, and the feature
+        // PRs merged before it existed stop being its layers.
+        yield* Ref.set(reportsCreatedAt, true);
+        yield* Ref.set(fixture.summaryCalls, []);
+        yield* Effect.gen(function* () {
+          yield* startAndSweep(fixture);
+          assert.deepStrictEqual(
+            (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number),
+            [3],
+          );
+          const synced = yield* Ref.get(fixture.syncCommands);
+          yield* Ref.update(fixture.snapshots, (snapshot) => applySync(snapshot, synced));
+          assert.deepStrictEqual(yield* chains, [[1], [2], [3]]);
+        }).pipe(Effect.provide(fixture.layer));
+      }),
   );
 
   it.effect("syncs a pull request a reader saw merge without waiting for the sweep", () =>

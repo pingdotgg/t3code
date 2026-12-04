@@ -876,12 +876,18 @@ export function resolveDisplayedThreadPr(input: {
   linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
   linkedPullRequestStatus?: LinkedThreadPullRequestStatus | null | undefined;
   pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  /**
+   * A started thread without a worktree. The project checkout's branch is shared, so only the
+   * server, which sees every thread's links, says whether its pull request is this thread's.
+   */
+  sharesProjectCheckout?: boolean | undefined;
 }): ThreadPr | null {
   const { threadBranch, gitStatus, linkedPullRequest, linkedPullRequestStatus } = input;
   if (linkedPullRequest != null) {
     return linkedPullRequestStatus?.pr ?? null;
   }
   if (
+    input.sharesProjectCheckout !== true &&
     threadBranch !== null &&
     gitStatus !== null &&
     gitStatus.refName === threadBranch &&
@@ -899,6 +905,7 @@ export function resolveDisplayedThreadPrProvider(input: {
   gitStatus: VcsStatusResult | null;
   linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
   linkedPullRequestStatus?: LinkedThreadPullRequestStatus | null | undefined;
+  sharesProjectCheckout?: boolean | undefined;
 }): VcsStatusResult["sourceControlProvider"] | undefined {
   const { gitStatus, linkedPullRequest, linkedPullRequestStatus } = input;
   if (linkedPullRequest != null) {
@@ -1117,6 +1124,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequest: thread.linkedPullRequest,
     linkedPullRequestStatus: linkedPullRequest,
     pullRequests: thread.pullRequests,
+    sharesProjectCheckout: thread.worktreePath === null,
   };
   const pr = linkedPullRequest?.pr ?? resolveDisplayedThreadPr(displayedPrInput);
   const prStatus = prStatusIndicator(

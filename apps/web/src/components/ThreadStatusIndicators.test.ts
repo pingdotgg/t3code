@@ -116,6 +116,10 @@ describe("resolveDisplayedThreadPr", () => {
       expect(resolveDisplayedThreadPrProvider(input)).toEqual(
         state === "open" ? provider : undefined,
       );
+      // In the shared checkout the open PR may be another thread's, so git status does not decide.
+      const shared = { ...input, sharesProjectCheckout: true };
+      expect(resolveDisplayedThreadPr(shared)).toBeNull();
+      expect(resolveDisplayedThreadPrProvider(shared)).toBeUndefined();
     },
   );
 

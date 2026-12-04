@@ -466,6 +466,9 @@ export const make = Effect.gen(function* () {
   // Group keys the host answered not-found for, or this server cannot read (no CLI, signed out,
   // unsupported host); they are read on the slow cadence until a read succeeds.
   const missing = new Set<string>();
+  // Group keys already read for a creation time their saved snapshot lacks. Kept for the life of
+  // the server, so a host that does not report one is asked once, not on every sweep.
+  const createdAtRequested = new Set<string>();
   // Pause per project and host because credentials are project-specific; leave paused PRs due until reset.
   const pausedUntil = new Map<string, number>();
 
@@ -528,10 +531,34 @@ export const make = Effect.gen(function* () {
     }
     pendingRequests.clear();
 
+    // Snapshots saved before creation times were recorded cannot tell a stack from a pull request
+    // merged into a branch before another was opened from it. Merged ones are final and never
+    // reread, in settled threads too, so the would-be parent of a merged link is requested once.
+    for (const thread of threads) {
+      const links = visibleThreadPullRequests(thread.pullRequests ?? []);
+      for (const parent of links) {
+        if (parent.snapshot === null || parent.snapshot.createdAt !== undefined) continue;
+        const key = `${thread.projectId}\0${threadPullRequestKeyOf(parent)}`;
+        if (createdAtRequested.has(key)) continue;
+        const { host, repository } = normalizeThreadPullRequestKey(parent);
+        const hasMergedChild = links.some((child) => {
+          if (child === parent || child.snapshot?.state !== "merged") return false;
+          if (child.snapshot.mergedAt == null) return false;
+          if (child.snapshot.baseBranch !== parent.snapshot?.headBranch) return false;
+          const childKey = normalizeThreadPullRequestKey(child);
+          return childKey.host === host && childKey.repository === repository;
+        });
+        if (!hasMergedChild) continue;
+        createdAtRequested.add(key);
+        requested.add(key);
+      }
+    }
+
     for (const key of lastSyncedAt.keys()) if (!groups.has(key)) lastSyncedAt.delete(key);
     for (const key of retryStacks) if (!groups.has(key)) retryStacks.delete(key);
     for (const key of failedReads.keys()) if (!groups.has(key)) failedReads.delete(key);
     for (const key of missing) if (!groups.has(key)) missing.delete(key);
+    for (const key of createdAtRequested) if (!groups.has(key)) createdAtRequested.delete(key);
     for (const key of requested.keys()) if (!groups.has(key)) requested.delete(key);
 
     const linkedThisSweep = new Set<string>();
