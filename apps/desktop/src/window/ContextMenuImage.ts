@@ -9,9 +9,9 @@ export async function copyContextMenuImage(
   contents: Electron.WebContents,
   params: Electron.ContextMenuParams,
 ): Promise<void> {
-  const copy = ++latestCopy;
   const frame = params.frame;
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
+  const copy = ++latestCopy;
   if (frame === contents.mainFrame) {
     contents.copyImageAt(params.x, params.y);
     return;
