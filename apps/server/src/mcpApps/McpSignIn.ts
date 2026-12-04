@@ -57,8 +57,11 @@ const make = Effect.gen(function* () {
         Effect.map((current) => current.mcpGatewayEnabled),
         Effect.orElseSucceed(() => false),
       );
-  /** Who runs each sign-in, fixed when it starts, so completion can't switch owners. */
-  const owners = new Map<string, "t3" | "agent">();
+  /**
+   * Who runs each sign-in, fixed when it starts, so completion can't switch owners. Each start
+   * stores a new entry, so a completion clears only its own, never a newer attempt's.
+   */
+  const owners = new Map<string, { readonly owner: "t3" | "agent" }>();
   const ownerKey = (input: ProviderMcpSignInStartInput) =>
     `${input.threadId}\u0000${input.providerThreadId}\u0000${input.server}`;
 
@@ -206,7 +209,7 @@ const make = Effect.gen(function* () {
       if (target !== undefined) {
         const started = yield* target.oauth.start(target.server).pipe(Effect.result);
         if (started._tag === "Success") {
-          owners.set(key, "t3");
+          owners.set(key, { owner: "t3" });
           return { authorizationUrl: started.success.authorizationUrl, signedInAt: null };
         }
         // T3 refused where the server sends its sign-in: nothing else may sign it in either.
@@ -219,7 +222,7 @@ const make = Effect.gen(function* () {
         if (Option.isNone(native)) return yield* fail(input.server, started.failure.detail);
       }
       const { providerThread, mcpSignIn } = yield* resolve(input);
-      owners.set(key, "agent");
+      owners.set(key, { owner: "agent" });
       const { authorizationUrl } = yield* mcpSignIn.start({
         providerThread,
         server: input.server,
@@ -237,18 +240,22 @@ const make = Effect.gen(function* () {
 
   const complete = Effect.fn("McpSignIn.complete")(
     function* (input: ProviderMcpSignInCompleteInput) {
-      const owner = owners.get(ownerKey(input));
-      if (owner === "t3") {
+      const key = ownerKey(input);
+      const attempt = owners.get(key);
+      const forget = () => {
+        if (owners.get(key) === attempt) owners.delete(key);
+      };
+      if (attempt?.owner === "t3") {
         // Labs, the provider instance and the server must all still route through T3.
         const target = yield* gatewayTarget(input);
         if (target === undefined) {
-          owners.delete(ownerKey(input));
+          forget();
           return yield* fail(input.server, `Start the sign-in to ${input.server} again.`);
         }
         yield* target.oauth
           .complete(target.server, input.callbackUrl)
           .pipe(Effect.mapError((error) => fail(input.server, error.detail)));
-        owners.delete(ownerKey(input));
+        forget();
         // A server already routed takes the new grant on its next request, but a provider that
         // failed it at startup has to connect it again, in the same session. One the agent still
         // holds natively needs its session reopened through the gateway.

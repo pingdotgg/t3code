@@ -801,17 +801,27 @@ export const layerWithOptions = (
                     (resolved.thread.subagent === true) === subagent
                   ) {
                     // The credential stays; the user's tools are re-read on
-                    // every prepare so a reopened process picks up an edit.
-                    yield* mcpSessions.set({
-                      ...existing,
-                      ...gatewaySignInRequiredFor(threadId),
-                      tools: yield* routeThroughGateway(
-                        threadId,
-                        providerInstanceId,
-                        existing,
-                        tools,
+                    // every prepare so a reopened process picks up an edit. Routing reads the
+                    // secret store, so an interruption before the caller gets the credential
+                    // releases the reservation, as during resolution.
+                    yield* Effect.gen(function* () {
+                      yield* mcpSessions.set({
+                        ...existing,
+                        ...gatewaySignInRequiredFor(threadId),
+                        tools: yield* routeThroughGateway(
+                          threadId,
+                          providerInstanceId,
+                          existing,
+                          tools,
+                        ),
+                      });
+                    }).pipe(
+                      Effect.onInterrupt(() =>
+                        Effect.sync(() =>
+                          dropMcpCredentialReservation(threadId, existing.providerSessionId),
+                        ),
                       ),
-                    });
+                    );
                     return { mcpCredentialId: existing.providerSessionId, issued: false };
                   }
                   dropMcpCredentialReservation(threadId, existing.providerSessionId);
@@ -3995,6 +4005,18 @@ export const layerWithOptions = (
                 }),
               );
             }
+            // Detaching ends the gateway routes this attachment's credential holds, even when a
+            // shared provider keeps it. A detach of an attachment already gone touches nothing, so
+            // a replacement keeps its route. It runs with the removal, uninterruptibly, because a
+            // retry finds no attachment left to revoke.
+            const revokeDetached = (
+              result: Option.Option<{ readonly mcpCredentialId: string | undefined }>,
+            ) => {
+              const credential = Option.getOrUndefined(result)?.mcpCredentialId;
+              return Option.isSome(mcpGateway) && credential !== undefined
+                ? mcpGateway.value.revokeCredential(credential)
+                : Effect.void;
+            };
             const detachResult = yield* Ref.modify(sessions, (current) => {
               const entry = current.get(key);
               if (entry === undefined || !entry.attachedThreadIds.has(input.threadId)) {
@@ -4048,19 +4070,11 @@ export const layerWithOptions = (
                 }),
                 updated,
               ] as const;
-            });
+            }).pipe(Effect.tap(revokeDetached), Effect.uninterruptible);
             if (Option.isSome(detachResult)) {
               yield* Effect.forEach(detachResult.value.idleUnloadFibers, cancelIdleFiber, {
                 discard: true,
               });
-            }
-            // Detaching this attachment ends the gateway routes its credential holds, even when a
-            // shared provider keeps the credential: a tool change or handoff must not leave an
-            // upstream reachable on the old terms. A detach of an attachment already gone (a
-            // duplicate, or one replaced since) touches nothing, so a replacement keeps its route.
-            const detachedCredential = Option.getOrUndefined(detachResult)?.mcpCredentialId;
-            if (Option.isSome(mcpGateway) && detachedCredential !== undefined) {
-              yield* mcpGateway.value.revokeCredential(detachedCredential);
             }
             // Plain detaches preserve credentials held by live shared providers across workspace handoffs.
             if (input.revokeMcpCredential === true) {
