@@ -888,12 +888,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Array.from({ length: RESUME_HOST_CHECKS }, (_, turn) =>
         Effect.sleep(Duration.times(RESUME_HOST_CHECK_EVERY, turn)).pipe(
           Effect.andThen(driver.checkHost(lease.prepared)),
-          Effect.flatMap((check) => (check === "silent" ? Effect.never : Effect.void)),
+          Effect.filterOrFail((check) => check !== "silent"),
         ),
       ),
-    ).pipe(Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
+    ).pipe(Effect.ignore, Effect.timeoutOption(RESUME_HOST_CHECK_LIMIT));
     const scope = yield* Scope.make();
-    yield* Ref.set(replacementSynchronizedRoutes, 0);
     // Progress is not published, so the live session stays the one on screen.
     const dial = driver.connect(yield* Ref.get(currentEntry), (progress) =>
       progress.stage === "synchronizing"
@@ -906,20 +905,27 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       Effect.onExit((exit) => (Exit.isSuccess(exit) ? Effect.void : Scope.close(scope, exit))),
     );
   });
+  // Uninterruptible: an interrupt between taking the fiber and closing its
+  // scope would leave a connected session that nothing owns.
   const closeReplacement = (running: Replacement) =>
     Fiber.interrupt(running).pipe(
       Effect.andThen(Fiber.await(running)),
       Effect.flatMap((exit) =>
         Exit.isSuccess(exit) ? Scope.close(exit.value.scope, Exit.void) : Effect.void,
       ),
+      Effect.uninterruptible,
     );
   const keepOrClearLease = Effect.suspend(() => (replacementReady ? Effect.void : clearLease));
   const dropReplacement = Effect.suspend(() => {
     const running = replacement;
+    // A lease kept for a handover that will not happen is cleared with it.
+    const kept = replacementReady;
     replacement = undefined;
     replacementReady = false;
-    return running === undefined ? Effect.void : closeReplacement(running);
-  });
+    return (running === undefined ? Effect.void : closeReplacement(running)).pipe(
+      Effect.andThen(kept ? clearLease : Effect.void),
+    );
+  }).pipe(Effect.uninterruptible);
 
   const waitForEstablishmentInterrupt = Effect.fnUntraced(function* (ignoreOffline: boolean) {
     // A primary attempt keeps running through an offline report, so the
@@ -1216,12 +1222,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ]);
         if (probeEvent._tag === "ReplacementDue") {
           replacementDue = undefined;
+          yield* Ref.set(replacementSynchronizedRoutes, 0);
           replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
-          replacementReady = true;
           yield* stopSilentSocketCheck;
+          replacementReady = true;
           return true;
         }
         if (probeEvent._tag === "SocketAlive") {
@@ -1619,9 +1626,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             Effect.catchCause((cause) => logUnexpectedFailure("release", cause)),
           );
           // A dead socket takes a second to close, and its replacement need not wait for it.
+          // Detached, so the close still finishes when the supervisor ends meanwhile.
           return replacement === undefined
             ? close
-            : close.pipe(Effect.forkIn(supervisorScope), Effect.asVoid);
+            : close.pipe(Effect.forkDetach({ uninterruptible: true }), Effect.asVoid);
         },
       );
       replacing = false;
