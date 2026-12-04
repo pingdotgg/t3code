@@ -326,8 +326,8 @@ type BookmarkTarget = { readonly index: number; readonly y: number };
 
 /**
  * apps/web's WordDocument bookmark following: the latest followed bookmark wins, and one followed
- * before layout reaches its page is retried once layout finishes, unless the reader has scrolled
- * away from where they followed it (`top`).
+ * before layout reaches its page is retried once layout finishes, unless the reader moves from
+ * where they followed it (`top`), even if they later return there.
  */
 export function followBookmarks(options: {
   readonly find: (name: string) => Promise<BookmarkTarget | undefined>;
@@ -356,6 +356,12 @@ export function followBookmarks(options: {
       pending = undefined;
       if (name === undefined) return;
       jump(current, await options.find(name));
+    },
+    /** The pages scrolled, by the reader or by a jump. */
+    scrolled: () => {
+      if (options.scrollTop() === top) return;
+      request += 1;
+      pending = undefined;
     },
     follow: async (name: string) => {
       const current = ++request;
@@ -493,6 +499,8 @@ export function mountWord(
     overlay: textLayer,
     onError: fail,
   });
+  // Scroll events reach this capture listener from the pages scroller, including native scrollbar drags.
+  surface.addEventListener("scroll", bookmarks.scrolled, { capture: true });
 
   const buffer = bytes.slice(0);
   void engine
