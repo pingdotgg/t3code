@@ -3,6 +3,9 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Sink from "effect/Sink";
+import * as Stream from "effect/Stream";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import { makeAntigravityUsageProbe } from "./antigravityUsageLimits.ts";
@@ -55,7 +58,7 @@ const USAGE_OUTPUT = {
 const shellQuote = (value: string) => `'${value.replaceAll("'", `'\\''`)}'`;
 
 const probeWith = Effect.fn("probeWith")(function* (input: {
-  readonly script: string;
+  readonly script?: string;
   readonly version?: string | null;
   readonly signedIn?: boolean;
 }) {
@@ -71,8 +74,10 @@ const probeWith = Effect.fn("probeWith")(function* (input: {
     );
   }
   const executablePath = path.join(root, "agy");
-  yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
-  yield* fs.chmod(executablePath, 0o755);
+  if (input.script !== undefined) {
+    yield* fs.writeFileString(executablePath, `#!/bin/sh\n${input.script}\n`);
+    yield* fs.chmod(executablePath, 0o755);
+  }
   const usage = yield* makeAntigravityUsageProbe({
     profileDirectory,
     authMethod: "oauth-personal",
@@ -162,6 +167,51 @@ describe("Antigravity usage limits", () => {
         expect(limits.windows).toEqual([]);
         expect(limits.unavailable).toMatchObject(expected);
       }).pipe(Effect.scoped),
+    );
+
+    it.effect(
+      "asks the user to verify their Google account when the quota read requires it",
+      () => {
+        const code = ChildProcessSpawner.ExitCode(1);
+        const stderr = Stream.encodeText(
+          Stream.make(
+            "Error: Eligibility check failed: Your current account is not eligible for Antigravity. Verify your account to continue.\n",
+            "Alternatively, try signing in with another personal Google account.\n",
+            "Please verify your account in your browser to continue:\n",
+            "https://accounts.google.com/v3/signin/continue?plt=synthetic-test-value\n",
+          ),
+        );
+        const spawner = ChildProcessSpawner.make(() =>
+          Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.succeed(code),
+              exitStatus: Effect.succeed({ _tag: "Exited", code }),
+              isRunning: Effect.succeed(false),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.empty,
+              stderr,
+              all: stderr,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          ),
+        );
+
+        return Effect.gen(function* () {
+          const limits = yield* probeWith({ version: "1.5.23" });
+          expect(limits.windows).toEqual([]);
+          expect(limits.unavailable).toEqual({
+            reason: "unsupported",
+            message: "Verify your Google account to see Antigravity limits.",
+          });
+        }).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.scoped,
+        );
+      },
     );
 
     it.effect("asks for sign-in without running agy when the instance has no token", () =>
