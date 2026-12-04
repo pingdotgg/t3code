@@ -83,7 +83,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as VcsProcess from "./vcs/VcsProcess.ts";
 import * as ProviderInstallationGate from "./provider/ProviderInstallationGate.ts";
 import * as Ws from "./ws.ts";
-import { RpcGroup, RpcMessage, RpcServer } from "effect/rpc";
+import { type Rpc, RpcGroup, RpcMessage, RpcServer } from "effect/rpc";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -3475,6 +3475,53 @@ const compactConfigRpcs = WsRpcGroup.omit(
     > => !(compactConfigTags as ReadonlyArray<string>).includes(tag),
   ),
 );
+type CompactConfigRpcError = Rpc.ErrorExit<RpcGroup.Rpcs<typeof compactConfigRpcs>>;
+
+const makeCompactConfigResponseHandler =
+  (
+    streamQueues: ReadonlyMap<
+      RpcMessage.RequestId,
+      Queue.Queue<ServerConfigStreamEvent, CompactConfigRpcError>
+    >,
+    unaryReplies: Queue.Queue<readonly [string, unknown], CompactConfigRpcError>,
+  ) =>
+  (
+    response: RpcMessage.FromServer<RpcGroup.Rpcs<typeof compactConfigRpcs>>,
+  ): Effect.Effect<void> => {
+    if (response._tag === "Chunk") {
+      const target = streamQueues.get(response.requestId);
+      return target
+        ? Effect.forEach(
+            response.values,
+            (event) => Queue.offer(target, event as ServerConfigStreamEvent),
+            { discard: true },
+          )
+        : Effect.void;
+    }
+    if (response._tag === "Exit") {
+      const streamTarget = streamQueues.get(response.requestId);
+      if (streamTarget) {
+        return response.exit._tag === "Failure"
+          ? Queue.failCause(streamTarget, response.exit.cause).pipe(Effect.asVoid)
+          : Queue.failCause(
+              streamTarget,
+              Cause.die(`Subscription ${String(response.requestId)} ended unexpectedly`),
+            ).pipe(Effect.asVoid);
+      }
+      return response.exit._tag === "Success"
+        ? Queue.offer(unaryReplies, [String(response.requestId), response.exit.value]).pipe(
+            Effect.asVoid,
+          )
+        : Queue.failCause(unaryReplies, response.exit.cause).pipe(Effect.asVoid);
+    }
+    if (response._tag === "Defect") {
+      const cause = Cause.die(response.defect);
+      return Effect.forEach(streamQueues.values(), (queue) => Queue.failCause(queue, cause), {
+        discard: true,
+      }).pipe(Effect.andThen(Queue.failCause(unaryReplies, cause)), Effect.asVoid);
+    }
+    return Effect.void;
+  };
 
 it.effect(
   "compact ServerConfig cuts bootstrap and settings-edit RX bytes while keeping exact parity with legacy clients",
@@ -3590,11 +3637,21 @@ it.effect(
       const providerChanges = yield* PubSub.unbounded<ReadonlyArray<ServerProvider>>();
       const providerSubscribed = yield* Queue.unbounded<void>();
       const providerPulled = yield* Queue.unbounded<void>();
-      const legacyEvents = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const compactEvents = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const unaryReplies = yield* Queue.unbounded<readonly [string, unknown]>();
+      const legacyEvents = yield* Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
+      const compactEvents = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        CompactConfigRpcError
+      >();
+      const unaryReplies = yield* Queue.unbounded<
+        readonly [string, unknown],
+        CompactConfigRpcError
+      >();
       const legacyRequestId = RpcMessage.RequestId("legacy-config");
       const compactRequestId = RpcMessage.RequestId("compact-config");
+      const streamQueues = new Map([
+        [legacyRequestId, legacyEvents],
+        [compactRequestId, compactEvents],
+      ]);
       const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
@@ -3649,20 +3706,7 @@ it.effect(
       );
       const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
         ...WS_RPC_SERVER_OPTIONS,
-        onFromServer: (response) => {
-          if (response._tag === "Chunk") {
-            const target = response.requestId === compactRequestId ? compactEvents : legacyEvents;
-            return Effect.forEach(
-              response.values,
-              (event) => Queue.offer(target, event as ServerConfigStreamEvent),
-              { discard: true },
-            );
-          }
-          if (response._tag === "Exit" && response.exit._tag === "Success") {
-            return Queue.offer(unaryReplies, [String(response.requestId), response.exit.value]);
-          }
-          return Effect.void;
-        },
+        onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
       }).pipe(
         Effect.provide(
           layerWsRpc(
@@ -3796,9 +3840,20 @@ it.effect(
       );
       assert.deepEqual(afterSecondPatch, legacySettingsEvent2.payload.settings);
 
-      const legacyReplyWire = JSON.stringify(
+      const legacyFirstReplyWire = JSON.stringify(
         encodeServerSettingsUpdateResultJson(legacyReplyValue as never),
       );
+      assert.isUndefined((JSON.parse(legacyFirstReplyWire) as Record<string, unknown>)._tag);
+      assert.deepEqual(
+        decodeServerSettingsUpdateResultJson(JSON.parse(legacyFirstReplyWire)),
+        legacySettingsEvent.payload.settings,
+      );
+
+      // Encode an unmarked full reply for the same second edit so the size ratio isolates compaction.
+      const legacyReplyWire = JSON.stringify(
+        encodeServerSettingsUpdateResultJson(legacySettingsEvent2.payload.settings),
+      );
+      assert.isUndefined((JSON.parse(legacyReplyWire) as Record<string, unknown>)._tag);
       const compactReplyWire = JSON.stringify(
         encodeServerSettingsUpdateResultJson(compactReplyValue as never),
       );
@@ -3956,11 +4011,24 @@ it.effect(
         },
       ];
 
-      const missingEvents = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const mismatchedEvents = yield* Queue.unbounded<ServerConfigStreamEvent>();
-      const unaryReplies = yield* Queue.unbounded<readonly [string, unknown]>();
+      const missingEvents = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        CompactConfigRpcError
+      >();
+      const mismatchedEvents = yield* Queue.unbounded<
+        ServerConfigStreamEvent,
+        CompactConfigRpcError
+      >();
+      const unaryReplies = yield* Queue.unbounded<
+        readonly [string, unknown],
+        CompactConfigRpcError
+      >();
       const missingRequestId = RpcMessage.RequestId("missing-digest-config");
       const mismatchedRequestId = RpcMessage.RequestId("mismatched-digest-config");
+      const streamQueues = new Map([
+        [missingRequestId, missingEvents],
+        [mismatchedRequestId, mismatchedEvents],
+      ]);
       const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
       const services = Layer.mergeAll(
         layerUnusedConfigRpcServices,
@@ -4006,21 +4074,7 @@ it.effect(
       );
       const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
         ...WS_RPC_SERVER_OPTIONS,
-        onFromServer: (response) => {
-          if (response._tag === "Chunk") {
-            const target =
-              response.requestId === mismatchedRequestId ? mismatchedEvents : missingEvents;
-            return Effect.forEach(
-              response.values,
-              (event) => Queue.offer(target, event as ServerConfigStreamEvent),
-              { discard: true },
-            );
-          }
-          if (response._tag === "Exit" && response.exit._tag === "Success") {
-            return Queue.offer(unaryReplies, [String(response.requestId), response.exit.value]);
-          }
-          return Effect.void;
-        },
+        onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
       }).pipe(
         Effect.provide(
           layerWsRpc(

@@ -494,28 +494,29 @@ function groupByCommand(
   return grouped;
 }
 
-function shortcutChordKey(shortcut: KeybindingShortcut, isMac: boolean): string {
+// Group by modifiers only: resolveEventKeys can match one event to distinct key strings (e.g. "ü"/"[", "!"/"1").
+function shortcutModifierKey(shortcut: KeybindingShortcut, isMac: boolean): string {
   const meta = shortcut.metaKey || (isMac && shortcut.modKey);
   const ctrl = shortcut.ctrlKey || (!isMac && shortcut.modKey);
-  return `${shortcut.key}|${meta ? 1 : 0}|${ctrl ? 1 : 0}|${shortcut.shiftKey ? 1 : 0}|${shortcut.altKey ? 1 : 0}`;
+  return `${meta ? 1 : 0}|${ctrl ? 1 : 0}|${shortcut.shiftKey ? 1 : 0}|${shortcut.altKey ? 1 : 0}`;
 }
 
-function groupByShortcutChord(
+function groupByShortcutModifiers(
   bindings: ReadonlyArray<ResolvedKeybindingRule>,
   isMac: boolean,
   composerRequiresModifier: boolean,
 ): Map<string, Array<ResolvedKeybindingRule>> {
   const grouped = new Map<string, Array<ResolvedKeybindingRule>>();
   for (const binding of bindings) {
-    const chord = shortcutChordKey(
+    const modifiers = shortcutModifierKey(
       resolveShortcutForComposerModifier(binding, composerRequiresModifier),
       isMac,
     );
-    const entries = grouped.get(chord);
+    const entries = grouped.get(modifiers);
     if (entries) {
       entries.push(binding);
     } else {
-      grouped.set(chord, [binding]);
+      grouped.set(modifiers, [binding]);
     }
   }
   return grouped;
@@ -589,20 +590,20 @@ export function extractKeybindingOverrides(
     merged.length === resolved.length &&
     sameGroupedRules(groupByCommand(merged), resolvedByCommand) &&
     sameGroupedRules(
-      groupByShortcutChord(merged, true, false),
-      groupByShortcutChord(resolved, true, false),
+      groupByShortcutModifiers(merged, true, false),
+      groupByShortcutModifiers(resolved, true, false),
     ) &&
     sameGroupedRules(
-      groupByShortcutChord(merged, true, true),
-      groupByShortcutChord(resolved, true, true),
+      groupByShortcutModifiers(merged, true, true),
+      groupByShortcutModifiers(resolved, true, true),
     ) &&
     sameGroupedRules(
-      groupByShortcutChord(merged, false, false),
-      groupByShortcutChord(resolved, false, false),
+      groupByShortcutModifiers(merged, false, false),
+      groupByShortcutModifiers(resolved, false, false),
     ) &&
     sameGroupedRules(
-      groupByShortcutChord(merged, false, true),
-      groupByShortcutChord(resolved, false, true),
+      groupByShortcutModifiers(merged, false, true),
+      groupByShortcutModifiers(resolved, false, true),
     )
   ) {
     return overrides;

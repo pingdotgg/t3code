@@ -12,6 +12,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   compileResolvedKeybindingsConfig,
   extractKeybindingOverrides,
+  matchesKeybindingShortcut,
   mergeWithDefaultKeybindings,
   resolveShortcutForComposerModifier,
 } from "./keybindings.ts";
@@ -44,19 +45,14 @@ describe("extractKeybindingOverrides", () => {
   });
 
   it("extracts only overridden commands including unbinds, sibling defaults, and scripts", () => {
-    const editedRules: KeybindingRule[] = [
-      ...DEFAULT_KEYBINDINGS.filter(
-        (rule) =>
-          rule.command !== "terminal.toggle" &&
-          rule.command !== "diff.toggle" &&
-          !(rule.command === "chat.new" && rule.key === "mod+n"),
-      ),
+    const customOverrides: KeybindingRule[] = [
+      { key: "mod+shift+o", command: "chat.new", when: "!terminalFocus" },
       { key: "mod+alt+y", command: "terminal.toggle" },
       { key: "mod+d", command: "diff.toggle", when: "false" },
       { key: "mod+alt+n", command: "chat.new" },
       { key: "mod+shift+b", command: "script.build.run" },
     ];
-    const resolved = compileResolvedKeybindingsConfig(editedRules);
+    const resolved = mergeWithDefaultKeybindings(compileResolvedKeybindingsConfig(customOverrides));
     const overrides = extractKeybindingOverrides(resolved);
 
     // `chat.new` carries both its retained sibling default and its new binding because
@@ -70,29 +66,28 @@ describe("extractKeybindingOverrides", () => {
     ]);
 
     const merged = mergeWithDefaultKeybindings(overrides);
-    expect(merged).toHaveLength(resolved.length);
-    for (const command of new Set(resolved.map((rule) => rule.command))) {
-      expect(merged.filter((rule) => rule.command === command)).toEqual(
-        resolved.filter((rule) => rule.command === command),
-      );
-    }
-    const chordKey = (
+    expect(merged).toEqual(resolved);
+    const modifierKey = (
       rule: ResolvedKeybindingsConfig[number],
       isMac: boolean,
       composerRequiresModifier: boolean,
     ) => {
       const shortcut = resolveShortcutForComposerModifier(rule, composerRequiresModifier);
-      return `${shortcut.key}|${shortcut.metaKey || (isMac && shortcut.modKey)}|${shortcut.ctrlKey || (!isMac && shortcut.modKey)}|${shortcut.shiftKey}|${shortcut.altKey}`;
+      return `${shortcut.metaKey || (isMac && shortcut.modKey)}|${shortcut.ctrlKey || (!isMac && shortcut.modKey)}|${shortcut.shiftKey}|${shortcut.altKey}`;
     };
     for (const isMac of [true, false]) {
       for (const composerRequiresModifier of [false, true]) {
-        for (const chord of new Set(
-          resolved.map((rule) => chordKey(rule, isMac, composerRequiresModifier)),
+        for (const modifiers of new Set(
+          resolved.map((rule) => modifierKey(rule, isMac, composerRequiresModifier)),
         )) {
           expect(
-            merged.filter((rule) => chordKey(rule, isMac, composerRequiresModifier) === chord),
+            merged.filter(
+              (rule) => modifierKey(rule, isMac, composerRequiresModifier) === modifiers,
+            ),
           ).toEqual(
-            resolved.filter((rule) => chordKey(rule, isMac, composerRequiresModifier) === chord),
+            resolved.filter(
+              (rule) => modifierKey(rule, isMac, composerRequiresModifier) === modifiers,
+            ),
           );
         }
       }
@@ -101,6 +96,23 @@ describe("extractKeybindingOverrides", () => {
     const legacyBytes = Buffer.byteLength(JSON.stringify(resolved));
     const compactBytes = Buffer.byteLength(JSON.stringify(overrides));
     expect(compactBytes / legacyBytes).toBeLessThan(0.1);
+
+    // Replacing single-rule defaults in place (appending the override to the end) also compacts.
+    const singleRuleEdited = compileResolvedKeybindingsConfig([
+      ...DEFAULT_KEYBINDINGS.filter(
+        (rule) => rule.command !== "terminal.toggle" && rule.command !== "diff.toggle",
+      ),
+      { key: "mod+alt+y", command: "terminal.toggle" },
+      { key: "mod+d", command: "diff.toggle", when: "false" },
+      { key: "mod+shift+b", command: "script.build.run" },
+    ]);
+    const singleRuleOverrides = extractKeybindingOverrides(singleRuleEdited);
+    expect(singleRuleOverrides.map((rule) => rule.command)).toEqual([
+      "terminal.toggle",
+      "diff.toggle",
+      "script.build.run",
+    ]);
+    expect(mergeWithDefaultKeybindings(singleRuleOverrides)).toEqual(singleRuleEdited);
   });
 
   it("falls back to the full list when re-merging would invert same-key precedence", () => {
@@ -185,5 +197,74 @@ describe("extractKeybindingOverrides", () => {
     const compactCustomSteerWhen = extractKeybindingOverrides(customSteerWhen);
     expect(compactCustomSteerWhen).toHaveLength(1);
     expect(mergeWithDefaultKeybindings(compactCustomSteerWhen)).toEqual(customSteerWhen);
+  });
+
+  it("falls back to the full list when re-merging would reorder rules matched by one event across distinct keys", () => {
+    const reorderedNavigationBack = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([
+        { key: "mod+ü", command: "script.build.run" },
+        { key: "mod+[", command: "navigation.back", when: "!terminalFocus" },
+      ]),
+    );
+    const extractedNavigationBack = extractKeybindingOverrides(reorderedNavigationBack);
+    expect(extractedNavigationBack).toBe(reorderedNavigationBack);
+    const mergedNavigationBack = mergeWithDefaultKeybindings(extractedNavigationBack);
+    expect(mergedNavigationBack).toEqual(reorderedNavigationBack);
+
+    const germanBracketEvent = {
+      key: "ü",
+      code: "BracketLeft",
+      metaKey: true,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+    };
+    expect(
+      mergedNavigationBack
+        .filter((rule) => matchesKeybindingShortcut(germanBracketEvent, rule.shortcut, "MacIntel"))
+        .map((rule) => rule.command),
+    ).toEqual(["script.build.run", "navigation.back"]);
+
+    const reorderedUsageDay = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([
+        { key: "mod+shift+!", command: "sidebar.toggle" },
+        { key: "mod+shift+1", command: "usage.period.day", when: "usagePageOpen" },
+      ]),
+    );
+    const extractedUsageDay = extractKeybindingOverrides(reorderedUsageDay);
+    expect(extractedUsageDay).toBe(reorderedUsageDay);
+    const mergedUsageDay = mergeWithDefaultKeybindings(extractedUsageDay);
+    expect(mergedUsageDay).toEqual(reorderedUsageDay);
+
+    const shiftedDigitOneEvent = {
+      key: "!",
+      code: "Digit1",
+      metaKey: true,
+      ctrlKey: false,
+      shiftKey: true,
+      altKey: false,
+    };
+    expect(
+      mergedUsageDay
+        .filter((rule) =>
+          matchesKeybindingShortcut(shiftedDigitOneEvent, rule.shortcut, "MacIntel"),
+        )
+        .map((rule) => rule.command),
+    ).toEqual(["sidebar.toggle", "usage.period.day"]);
+
+    // Standard overrides without re-declaring defaults after them still compact cleanly.
+    const standardScriptOverride = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([{ key: "mod+ü", command: "script.build.run" }]),
+    );
+    const compactScriptOverride = extractKeybindingOverrides(standardScriptOverride);
+    expect(compactScriptOverride.map((rule) => rule.command)).toEqual(["script.build.run"]);
+    expect(mergeWithDefaultKeybindings(compactScriptOverride)).toEqual(standardScriptOverride);
+
+    const standardSidebarOverride = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig([{ key: "mod+shift+!", command: "sidebar.toggle" }]),
+    );
+    const compactSidebarOverride = extractKeybindingOverrides(standardSidebarOverride);
+    expect(compactSidebarOverride.map((rule) => rule.command)).toEqual(["sidebar.toggle"]);
+    expect(mergeWithDefaultKeybindings(compactSidebarOverride)).toEqual(standardSidebarOverride);
   });
 });
