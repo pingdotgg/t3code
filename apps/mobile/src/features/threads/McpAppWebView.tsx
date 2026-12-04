@@ -498,10 +498,13 @@ export function ThreadMcpApp(props: {
       ? null
       : { html: mcpAppRelayDocument(uri, mcpAppAllowAttribute(app.permissions), secret) };
 
+  // React Native draws the border inside the height, so a framed row adds it back.
+  const framedHeight = app.prefersBorder === true ? height + 2 : height;
+
   if (presentedFullscreen) {
     return (
       <View
-        style={{ height, marginBottom: ROW_BOTTOM_MARGIN }}
+        style={{ height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
         className="items-center justify-center rounded-lg border border-border"
       >
         <Text className="text-sm text-foreground-muted">
@@ -516,7 +519,7 @@ export function ThreadMcpApp(props: {
   if (closed) {
     return (
       <View
-        style={{ height, marginBottom: ROW_BOTTOM_MARGIN }}
+        style={{ height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
         className="items-center justify-center gap-2 rounded-lg border border-border"
       >
         <Text className="text-sm text-foreground-muted">
@@ -538,8 +541,12 @@ export function ThreadMcpApp(props: {
     );
   }
 
+  const framed = app.prefersBorder === true && !fullscreen && !bridgeMissing;
   return (
-    <View style={fullscreen ? { flex: 1 } : { height, marginBottom: ROW_BOTTOM_MARGIN }}>
+    <View
+      style={fullscreen ? { flex: 1 } : { height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
+      className={framed ? "overflow-hidden rounded-lg border border-border bg-card" : undefined}
+    >
       {bridgeMissing ? (
         // Only a server that binds the app to its document gets a bridge; without one the app cannot run.
         <View className="flex-1 items-center justify-center rounded-lg border border-border px-4">

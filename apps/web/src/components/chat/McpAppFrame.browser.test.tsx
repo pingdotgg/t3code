@@ -187,6 +187,33 @@ describe("McpAppFrame", () => {
     expect(commands.labels).toEqual([]);
   });
 
+  it.each([
+    [true, "1px"],
+    [undefined, "0px"],
+    [false, "0px"],
+  ])("frames an app whose prefersBorder is %s with a %s border", async (prefersBorder, width) => {
+    setup(NAVIGATING_APP_HTML);
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+          ...(prefersBorder === undefined ? {} : { prefersBorder }),
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const row = screen.getByTitle("Demo app").element().parentElement!.parentElement!;
+    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: width });
+  });
+
   it("answers an app whose document carries the bootstrap", async () => {
     setup(injectMcpAppDocumentBootstrap(`<script>${HOST_REQUESTS}</script>`));
     await using screen = await render(
