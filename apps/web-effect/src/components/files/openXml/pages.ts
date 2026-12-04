@@ -82,7 +82,9 @@ function mountPages(
   let batch: ReturnType<typeof setTimeout> | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
   // A page laid out or mounted after the request takes the scroll when its row mounts, unless the reader moves first.
-  let pendingScroll: { readonly index: number; readonly y: number } | undefined;
+  let pendingScroll:
+    | { readonly index: number; readonly y: number; readonly top: number }
+    | undefined;
   const cancelPendingScroll = () => {
     pendingScroll = undefined;
   };
@@ -173,9 +175,10 @@ function mountPages(
     rows.push(item);
     layout(item);
     observer.observe(row);
-    if (pendingScroll?.index !== index) return;
-    scrollToRow(item, pendingScroll.y);
+    const pending = pendingScroll;
+    if (pending?.index !== index) return;
     pendingScroll = undefined;
+    if (scroller.scrollTop === pending.top) scrollToRow(item, pending.y);
   };
 
   // Rows mount in batches so long documents do not block the window.
@@ -246,9 +249,10 @@ function mountPages(
     },
     scrollTo: (index: number, y = 0) => {
       const row = rows.find((item) => item.index === index);
-      pendingScroll = row ? undefined : { index, y };
+      pendingScroll = row ? undefined : { index, y, top: scroller.scrollTop };
       if (row) scrollToRow(row, y);
     },
+    scrollTop: () => scroller.scrollTop,
     close: () => {
       clear();
       clearTimeout(settle);
@@ -322,15 +326,22 @@ type BookmarkTarget = { readonly index: number; readonly y: number };
 
 /**
  * apps/web's WordDocument bookmark following: the latest followed bookmark wins, and one followed
- * before layout reaches its page is retried once layout finishes.
+ * before layout reaches its page is retried once layout finishes, unless the reader has scrolled
+ * away from where they followed it (`top`).
  */
 export function followBookmarks(options: {
   readonly find: (name: string) => Promise<BookmarkTarget | undefined>;
   readonly scrollTo: (index: number, y: number) => void;
+  readonly scrollTop: () => number;
 }) {
   let request = 0;
   let laidOut = false;
   let pending: string | undefined;
+  let top: number | undefined;
+  const jump = (current: number, target: BookmarkTarget | undefined) => {
+    if (target && current === request && top === options.scrollTop())
+      options.scrollTo(target.index, target.y);
+  };
   return {
     /** A new document is laying out; earlier follows are dropped. */
     opened: (done: boolean) => {
@@ -344,12 +355,12 @@ export function followBookmarks(options: {
       const current = request;
       pending = undefined;
       if (name === undefined) return;
-      const target = await options.find(name);
-      if (target && current === request) options.scrollTo(target.index, target.y);
+      jump(current, await options.find(name));
     },
     follow: async (name: string) => {
       const current = ++request;
       pending = undefined;
+      top = options.scrollTop();
       const wasLaidOut = laidOut;
       const found = await options.find(name);
       if (current !== request) return;
@@ -358,8 +369,7 @@ export function followBookmarks(options: {
         return;
       }
       // Layout finished while this lookup waited, so the destination may be laid out now.
-      const target = found ?? (wasLaidOut ? undefined : await options.find(name));
-      if (target && current === request) options.scrollTo(target.index, target.y);
+      jump(current, found ?? (wasLaidOut ? undefined : await options.find(name)));
     },
   };
 }
@@ -415,6 +425,7 @@ export function mountWord(
   const bookmarks = followBookmarks({
     find: (name) => engine.call("bookmark", { name }),
     scrollTo: (index, y) => pages.scrollTo(index, y),
+    scrollTop: () => pages.scrollTop(),
   });
   const follow = (link: WordLink) => {
     if (link.kind === "external") {
