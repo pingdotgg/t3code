@@ -1,5 +1,6 @@
 import {
   type ChatAttachment,
+  isChatThread,
   isCompactionCommandMessage,
   isSilentTriggerMessageId,
   type OrchestrationV2ProjectedTurnItem,
@@ -168,23 +169,27 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
 }
 
 export function getUserQueuedThreadRuns(
-  projection: Pick<Projection, "runs" | "messages">,
+  projection: Pick<Projection, "runs" | "messages"> & {
+    readonly thread?: Pick<Projection["thread"], "tags"> | undefined;
+  },
 ): ReadonlyArray<Run> {
   if (!projection.runs.some((run) => run.status === "queued")) return [];
 
-  const automaticCompletionMessageIds = new Set(
-    projection.messages
-      .filter(
-        (message) =>
-          message.delegatedCompletion !== undefined || message.notification !== undefined,
-      )
-      .map((message) => message.id),
-  );
+  const visibleMessageIds = isChatThread(projection.thread) ? new Set<Message["id"]>() : null;
+  const automaticCompletionMessageIds = new Set<Message["id"]>();
+  for (const message of projection.messages) {
+    if (message.delegatedCompletion !== undefined || message.notification !== undefined) {
+      automaticCompletionMessageIds.add(message.id);
+    } else if (visibleMessageIds !== null) {
+      visibleMessageIds.add(message.id);
+    }
+  }
   return projection.runs.filter(
     (run) =>
       run.status === "queued" &&
       !automaticCompletionMessageIds.has(run.userMessageId) &&
-      !isSilentTriggerMessageId(run.userMessageId),
+      !isSilentTriggerMessageId(run.userMessageId) &&
+      (visibleMessageIds === null || visibleMessageIds.has(run.userMessageId)),
   );
 }
 
