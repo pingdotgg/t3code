@@ -656,6 +656,25 @@ function ScaledRows(
       tabIndex={0}
       className="min-h-0 flex-1 overflow-auto"
       onKeyDown={(event) => {
+        if (event.defaultPrevented) return;
+        const isAltArrow =
+          event.altKey &&
+          !event.ctrlKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          (event.key === "ArrowDown" || event.key === "ArrowUp");
+        const isCtrlHomeEnd =
+          event.ctrlKey &&
+          !event.altKey &&
+          !event.metaKey &&
+          !event.shiftKey &&
+          (event.key === "Home" || event.key === "End");
+        if (
+          ((event.altKey || event.ctrlKey || event.metaKey) && !isAltArrow && !isCtrlHomeEnd) ||
+          (event.shiftKey && event.key !== " ")
+        ) {
+          return;
+        }
         const node = event.currentTarget;
         const delta =
           event.key === "ArrowDown"
@@ -666,10 +685,7 @@ function ScaledRows(
                 ? node.clientHeight
                 : event.key === "PageUp"
                   ? -node.clientHeight
-                  : event.key === " " &&
-                      event.target === node &&
-                      !event.defaultPrevented &&
-                      !(event.altKey || event.ctrlKey || event.metaKey)
+                  : event.key === " " && event.target === node
                     ? (event.shiftKey ? -1 : 1) * node.clientHeight
                     : null;
         if (delta !== null) {
