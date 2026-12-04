@@ -1150,6 +1150,8 @@ const ANTIGRAVITY_TOOL_TITLE = /^Run(?:ning)? (?<name>[^\s?]+)\??$/;
 
 const T3_MCP_TOOL_CALL_PROXY = "tool_call";
 
+const t3ToolCallProxyTargets = new WeakSet<AcpMcpToolCallIdentity>();
+
 function unwrapT3ToolCallProxy(
   identity: AcpMcpToolCallIdentity,
   rawInput: Record<string, unknown> | undefined,
@@ -1173,11 +1175,9 @@ function unwrapT3ToolCallProxy(
     return identity;
   }
   const delegatedInput = isRecord(innerRaw?.arguments) ? innerRaw.arguments : {};
-  return {
-    server: "t3-code",
-    tool: delegated,
-    input: delegatedInput,
-  };
+  const target = { server: "t3-code", tool: delegated, input: delegatedInput };
+  t3ToolCallProxyTargets.add(target);
+  return target;
 }
 
 /** ACP lacks typed MCP calls; recognize provider metadata and terminal fallback commands. */
@@ -1319,10 +1319,13 @@ export function extractMcpToolCallIdentity(
     const match = ACP_MCP_FALLBACK_CALL.exec(command);
     if (match?.[1] !== undefined) {
       const input = acpMcpFallbackInput(match[2]);
-      return unwrapT3ToolCallProxy(
+      const identity = unwrapT3ToolCallProxy(
         { server: "t3-code", tool: match[1], ...(input === undefined ? {} : { input }) },
         input,
       );
+      // A shell line may run other commands beside the proxy call, so its approval keeps the whole line.
+      t3ToolCallProxyTargets.delete(identity);
+      return identity;
     }
   }
   return undefined;
@@ -1483,7 +1486,14 @@ export function parsePermissionRequest(
   // The person approves the command or title as the agent sent it, so the card gets its edges too:
   // a trailing carriage return is part of what would run.
   const sentTitle = params.toolCall.title ?? undefined;
+  const mcpIdentity = toolCall === undefined ? undefined : extractMcpToolCallIdentity(toolCall);
+  // The proxy's own title names only `tool_call`; approve the T3 tool and arguments that will run.
+  const proxyTarget =
+    mcpIdentity !== undefined && t3ToolCallProxyTargets.has(mcpIdentity)
+      ? `${mcpIdentity.tool} ${JSON.stringify(mcpIdentity.input ?? {})}`
+      : undefined;
   const detail =
+    proxyTarget ??
     (toolCall?.command === undefined
       ? undefined
       : (extractToolCallCommand(params.toolCall.rawInput, sentTitle, toolCall.kind, true) ??
