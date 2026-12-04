@@ -1,8 +1,11 @@
 import { expect, it } from "@effect/vitest";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
+  NodeId,
   type OrchestrationV2Command,
   type OrchestrationV2Run,
   type OrchestrationV2ProviderThread,
@@ -24,6 +27,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -32,8 +36,10 @@ import { AgentScope } from "@t3tools/shared/AgentScope";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
@@ -327,17 +333,90 @@ it.effect.each([
 
 it.effect("waitForThread follows a restart continuation instead of the cut run", () =>
   Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
     const projectId = ProjectId.make("project:thread-management:wait-restart");
     const threadId = ThreadId.make("thread:thread-management:wait-restart");
     const runId = RunId.make("run:thread-management:wait-restart");
     const continuationId = RunId.make("run:thread-management:wait-restart:2");
+    const lastRunId = RunId.make("run:thread-management:wait-restart:3");
+    const providerInstanceId = ProviderInstanceId.make("codex");
+    const modelSelection = { instanceId: providerInstanceId, model: "gpt-5" };
+    const now = yield* DateTime.now;
+    yield* store.apply({
+      type: "thread.created",
+      id: EventId.make("event:wait-restart:thread"),
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: threadId,
+        projectId,
+        title: "Restart wait",
+        providerInstanceId,
+        modelSelection,
+        createdBy: "user",
+        creationSource: "web",
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+      },
+    });
+    const putRun = (
+      run: Pick<OrchestrationV2Run, "id" | "ordinal" | "status" | "restartContinuationOfRunId">,
+      type: "run.created" | "run.updated" = "run.created",
+    ) =>
+      store.apply({
+        type,
+        id: EventId.make(`event:wait-restart:${run.id}:${run.status}`),
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: {
+          ...run,
+          threadId,
+          providerInstanceId,
+          modelSelection,
+          providerThreadId: null,
+          userMessageId: MessageId.make(`message:${run.id}`),
+          rootNodeId: NodeId.make(`node:${run.id}`),
+          activeAttemptId: null,
+          requestedAt: now,
+          startedAt: now,
+          completedAt: run.status === "running" ? null : now,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      });
+    yield* putRun({ id: runId, ordinal: 1, status: "cancelled" });
+    const historySize = 10;
+    yield* sql`
+      WITH RECURSIVE history(ordinal) AS (
+        SELECT 2 UNION ALL SELECT ordinal + 1 FROM history WHERE ordinal < ${historySize}
+      )
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, provider_instance_id, provider_thread_id,
+        status, requested_at, completed_at, payload_json
+      )
+      SELECT 'run:wait-history:' || history.ordinal, thread_id, history.ordinal, provider,
+        provider_instance_id, provider_thread_id, 'completed', requested_at, completed_at,
+        json_set(payload_json, '$.id', 'run:wait-history:' || history.ordinal,
+          '$.ordinal', history.ordinal, '$.status', 'completed')
+      FROM history CROSS JOIN orchestration_v2_projection_runs WHERE run_id = ${runId}
+    `;
     const subscribed = yield* Deferred.make<void>();
     const events = yield* Queue.unbounded<OrchestrationV2StoredEvent>();
-    let runs: Array<{
-      id: RunId;
-      status: OrchestrationV2Run["status"];
-      restartContinuationOfRunId?: RunId;
-    }> = [{ id: runId, status: "cancelled" }];
+    const reads = yield* Queue.unbounded<number>();
     let pending = true;
     const stored = (sequence: number, event: object) =>
       ({ sequence, event: { threadId, ...event } }) as unknown as OrchestrationV2StoredEvent;
@@ -355,13 +434,17 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
                   Stream.concat(Stream.fromQueue(events)),
                 )
               : Stream.never,
-          getThreadRecords: () =>
-            Effect.sync(
-              () =>
-                ({
-                  thread: { id: threadId, projectId, deletedAt: null },
-                  runs,
-                }) as unknown as OrchestrationV2ThreadProjection,
+          getThreadRecords: (id, fields, filter) =>
+            store.getThreadRecords(id, fields, filter).pipe(
+              Effect.mapError(
+                (cause) => new Orchestrator.OrchestratorProjectionError({ threadId: id, cause }),
+              ),
+              Effect.tap((records) =>
+                Queue.offer(
+                  reads,
+                  "runs" in records && Array.isArray(records.runs) ? records.runs.length : 0,
+                ),
+              ),
             ),
         }),
       ),
@@ -371,29 +454,70 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
     const service = yield* ThreadManagementService.ThreadManagementService.pipe(
       Effect.provide(layerTest),
     );
-    const fiber = yield* service
-      .waitForThread({ projectId, threadId, runId, timeoutMs: 60 * 60 * 1_000 })
-      .pipe(Effect.forkChild);
+    const { queries, trace } = traceSqlRouting();
+    const fiber = yield* trace(
+      service.waitForThread({ projectId, threadId, runId, timeoutMs: 60 * 60 * 1_000 }),
+    ).pipe(Effect.forkChild);
     yield* Deferred.await(subscribed);
-    const continuation = { id: continuationId, restartContinuationOfRunId: runId };
-    runs = [...runs, { ...continuation, status: "running" }];
+    const initialRows = yield* Queue.take(reads);
+    const continuation = {
+      id: continuationId,
+      ordinal: historySize + 1,
+      restartContinuationOfRunId: runId,
+      status: "running",
+    } as const;
+    yield* putRun(continuation);
+    yield* putRun({
+      ...continuation,
+      id: RunId.make("run:wait-restart:later-branch"),
+      ordinal: historySize + 2,
+      status: "failed",
+    });
     pending = false;
-    yield* Queue.offer(
-      events,
-      stored(1, { type: "run.updated", payload: { ...continuation, status: "running" } }),
-    );
-    runs = [runs[0]!, { ...continuation, status: "completed" }];
-    yield* Queue.offer(
-      events,
-      stored(2, { type: "run.updated", payload: { ...continuation, status: "completed" } }),
-    );
+    yield* Queue.offer(events, stored(1, { type: "run.updated", payload: continuation }));
+    const continuationRows = yield* Queue.take(reads);
+    yield* putRun({ ...continuation, status: "cancelled" }, "run.updated");
+    const lastRun = {
+      id: lastRunId,
+      ordinal: historySize + 3,
+      restartContinuationOfRunId: continuationId,
+      status: "completed",
+    } as const;
+    yield* putRun(lastRun);
+    yield* Queue.offer(events, stored(2, { type: "run.updated", payload: lastRun }));
     const result = yield* Fiber.join(fiber);
+    const lastRows = yield* Queue.take(reads);
 
     expect(result).toMatchObject({
       timedOut: false,
-      run: { id: continuationId, status: "completed" },
+      run: { id: lastRunId, status: "completed" },
     });
-  }),
+    expect([initialRows, continuationRows, lastRows]).toEqual([1, 2, 3]);
+    const statement = queries.find(({ query }) =>
+      query.includes("orchestration_v2_projection_runs"),
+    );
+    expect(statement).toBeDefined();
+    const plan = yield* sql.unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${statement!.query}`, [
+      threadId,
+      threadId,
+      JSON.stringify([runId]),
+      threadId,
+    ]);
+    const planDetails = plan.map(({ detail }) => detail).join("\n");
+    expect(planDetails).toMatch(
+      /SEARCH orchestration_v2_projection_runs USING INDEX \w+ \(run_id=\?\)/,
+    );
+    expect(planDetails).toMatch(
+      /SEARCH continuation USING INDEX orchestration_v2_projection_runs_restart_continuation_idx \(thread_id=\? AND <expr>=\?\)/,
+    );
+  }).pipe(
+    Effect.provide(
+      ProjectionStore.layer.pipe(
+        Layer.provide(NodeCrypto.layerDigest),
+        Layer.provideMerge(SqlitePersistence.layerMemory),
+      ),
+    ),
+  ),
 );
 
 it.effect(

@@ -774,14 +774,14 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let fallback = 0;
   // \pagebb lasts until \pard or the end of its group, so a paragraph that still has it when its
   // first output arrives starts a page.
-  let pageBreakDue = false;
+  let paragraphStarted = false;
   const startParagraph = () => {
-    if (!pageBreakDue || noteDepth !== undefined) return;
-    pageBreakDue = false;
+    if (paragraphStarted || noteDepth !== undefined) return;
+    paragraphStarted = true;
     if (html && state.pageBreakBefore) finishPage();
   };
   const endParagraph = () => {
-    if (noteDepth === undefined) pageBreakDue = true;
+    if (noteDepth === undefined) paragraphStarted = false;
   };
   const hidden = () => state.skip || state.deleted || state.hiddenText;
   // A table cell's lines share its column, so the row stays on one line.
@@ -1047,11 +1047,10 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         startParagraph();
         html += `<sup>${noteDepth === undefined ? ++noteCount : noteCount}</sup>`;
       } else if (!hidden() && word === "page" && noteDepth === undefined) finishPage();
-      // \pagebb starts the paragraph on a new page; the first paragraph has no page to leave,
-      // and inside a footnote html holds the note, not the page.
+      // \pagebb starts the paragraph on a new page when its first output arrives, so a group that
+      // closes first leaves the page alone; inside a footnote html holds the note, not the page.
       else if (word === "pagebb" && noteDepth === undefined) {
         state.pageBreakBefore = arg !== 0;
-        if (!hidden() && arg !== 0 && html) finishPage();
       } else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
       else if (word === "nestrow" && (!state.skip || state.nestedTableProperties)) {
         html += "<br>";
@@ -1062,6 +1061,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           html = html.slice(0, nestedRowEnd);
         else html += "<br>";
         nestedRowEnd = -1;
+        endParagraph();
       } else if (!hidden() && (word === "par" || word === "line")) {
         startParagraph();
         html += lineBreak();
@@ -1071,6 +1071,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       // A footnote has no page of its own, so its \page is one of these breaks.
       else if (!hidden() && (word === "sect" || word === "column" || word === "page")) {
         if (html && !html.endsWith("<br>")) html += "<br>";
+        endParagraph();
       } else {
         const character = RTF_CHARACTERS.get(word!);
         if (character) emit(character);

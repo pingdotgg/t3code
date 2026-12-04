@@ -554,6 +554,7 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
   const plist = new TextDecoder().decode(await source.read(plistOffset, plistLength));
   const partitions = parsePartitions(plist, u64(trailerView, 24));
   let apfs = false;
+  let empty = false;
   let failure: unknown;
   for (const partition of partitions) {
     // UDIF names end in "(<type> : <index>)". A name without one is only a volume label, so
@@ -576,13 +577,19 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
       failure ??= error;
       continue;
     }
-    if (opened) return readCatalog(opened.volume, opened.catalog);
+    if (!opened) continue;
+    const listing = await readCatalog(opened.volume, opened.catalog);
+    // An empty volume, such as a blank scratch partition, must not hide a later one.
+    if (listing) return listing;
+    empty = true;
   }
+  if (empty) throw new PreviewError({ code: "archive-empty" });
   if (apfs) throw new PreviewError({ code: "disk-image-apfs" });
   throw failure ?? new PreviewError({ code: "disk-image-unsupported" });
 }
 
-async function readCatalog(volume: HfsVolume, catalog: Fork): Promise<DiskImageListing> {
+/** Lists a volume's catalog, or null when it holds no entries. */
+async function readCatalog(volume: HfsVolume, catalog: Fork): Promise<DiskImageListing | null> {
   const folders = new Map<number, { parentId: number; name: string; modified: string | null }>();
   const files: CatalogFile[] = [];
   let volumeName = "";
@@ -677,7 +684,7 @@ async function readCatalog(volume: HfsVolume, catalog: Fork): Promise<DiskImageL
   }
   if (entries.length > DISK_IMAGE_MAX_ENTRIES)
     throw new PreviewError({ code: "disk-image-too-many-entries" });
-  if (entries.length === 0) throw new PreviewError({ code: "archive-empty" });
+  if (entries.length === 0) return null;
 
   // Show where top-level symlinks lead, such as the usual Applications shortcut.
   for (const entry of entries) {
