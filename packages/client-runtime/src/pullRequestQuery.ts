@@ -57,10 +57,10 @@ function authorKey(login: string): string {
 }
 
 function boundedNames(names: ReadonlyArray<string>): string[] {
-  return names
-    .slice(0, MAX_QUALIFIER_VALUES)
-    .map((name) => boundedText(name, MAX_QUALIFIER_LENGTH))
-    .filter((name) => name.length > 0);
+  return uniqueBy(
+    names.map((name) => boundedText(name, MAX_QUALIFIER_LENGTH)).filter((name) => name.length > 0),
+    labelKey,
+  ).slice(0, MAX_QUALIFIER_VALUES);
 }
 
 export function parsePullRequestQuery(raw: string): {
@@ -145,10 +145,12 @@ export function parsePullRequestQuery(raw: string): {
   return {
     text: boundedText(text.join(" "), MAX_TEXT_LENGTH),
     filters: {
-      ...(labels.length === 0 ? {} : { labels: labels.slice(0, MAX_QUALIFIER_VALUES) }),
+      ...(labels.length === 0
+        ? {}
+        : { labels: uniqueBy(labels, labelGroupKey).slice(0, MAX_QUALIFIER_VALUES) }),
       ...(excludedLabels.length === 0
         ? {}
-        : { excludedLabels: excludedLabels.slice(0, MAX_QUALIFIER_VALUES) }),
+        : { excludedLabels: uniqueBy(excludedLabels, labelKey).slice(0, MAX_QUALIFIER_VALUES) }),
       ...(typeof author === "string" ? { author } : {}),
       ...(draft === undefined ? {} : { draft }),
       ...(review === undefined ? {} : { review }),
@@ -164,6 +166,8 @@ function uniqueBy<T>(values: ReadonlyArray<T>, key: (value: T) => string): T[] {
 }
 
 const labelKey = (name: string) => name.trim().toLowerCase();
+const labelGroupKey = (group: ReadonlyArray<string>) =>
+  JSON.stringify([...new Set(group.map(labelKey))].sort());
 
 /**
  * Typed qualifiers outrank the menu's values, but label groups from both apply together. Not
@@ -173,9 +177,7 @@ export function combinePullRequestFilters(
   menuFilters: PullRequestListFilters,
   typed: PullRequestListFilters,
 ): PullRequestListFilters {
-  const labels = uniqueBy([...(menuFilters.labels ?? []), ...(typed.labels ?? [])], (group) =>
-    JSON.stringify([...new Set(group.map(labelKey))].sort()),
-  );
+  const labels = uniqueBy([...(menuFilters.labels ?? []), ...(typed.labels ?? [])], labelGroupKey);
   const excludedLabels = uniqueBy(
     [...(menuFilters.excludedLabels ?? []), ...(typed.excludedLabels ?? [])],
     labelKey,
