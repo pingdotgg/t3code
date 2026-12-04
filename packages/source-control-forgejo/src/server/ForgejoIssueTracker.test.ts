@@ -575,7 +575,6 @@ describe("ForgejoIssueTracker", () => {
           scope: "acme/web",
           state: "open",
           involvement: "all",
-          viewer: "julius",
           sort: "updated",
           limit: 50,
         }),
