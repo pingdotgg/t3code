@@ -17,7 +17,9 @@ import {
 } from "@t3tools/client-runtime/state/threads";
 import {
   arrayElementsEqual,
+  parseProjectKey,
   parseThreadKey,
+  projectKey,
   threadKey,
 } from "@t3tools/client-runtime/state/entities";
 import type { ScopedProjectRef, ScopedThreadRef } from "@t3tools/contracts";
@@ -41,6 +43,7 @@ import {
   allEnvironmentShellsBootstrappedAtom,
 } from "./shell";
 import { environmentThreadDetails, environmentThreadShells } from "./threads";
+import { sharedCheckoutPullRequestKeys } from "../sharedCheckoutPullRequests";
 import { waitForAtomValue } from "./waitForAtomValue";
 import { m } from "../i18n/messages";
 
@@ -150,6 +153,38 @@ export function useThreadShellsForProjectRefs(
   refs: ReadonlyArray<ScopedProjectRef>,
 ): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(environmentThreadShells.threadShellsForProjectRefsAtom(refs));
+}
+
+const EMPTY_PULL_REQUEST_KEYS: ReadonlySet<string> = new Set();
+const EMPTY_PULL_REQUEST_KEYS_ATOM = Atom.make(EMPTY_PULL_REQUEST_KEYS).pipe(
+  Atom.withLabel("web-shared-checkout-pull-requests:empty"),
+);
+const sharedCheckoutPullRequestKeysAtom = Atom.family((key: string) => {
+  const { environmentId, projectId } = parseProjectKey(key);
+  let previous = EMPTY_PULL_REQUEST_KEYS;
+  return Atom.make((get) => {
+    const next = sharedCheckoutPullRequestKeys(
+      get(environmentThreadShells.environmentThreadsAtom(environmentId)),
+      projectId,
+    );
+    // Thread shells change on every streamed event; the set is replaced only when it differs.
+    if (next.size === previous.size && [...next].every((entry) => previous.has(entry))) {
+      return previous;
+    }
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`web-shared-checkout-pull-requests:${key}`));
+});
+
+/** Pull requests linked by the threads working in a project's own checkout; empty for null. */
+export function useSharedCheckoutPullRequestKeys(
+  ref: ScopedProjectRef | null,
+): ReadonlySet<string> {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_PULL_REQUEST_KEYS_ATOM
+      : sharedCheckoutPullRequestKeysAtom(projectKey(ref)),
+  );
 }
 
 export function useProject(ref: ScopedProjectRef | null): EnvironmentProject | null {

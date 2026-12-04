@@ -24,12 +24,14 @@ import { FolderGit2Icon, TerminalIcon } from "lucide-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { useEnvironment, usePrimaryEnvironmentId } from "../state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
-import { useProject } from "../state/entities";
+import { useProject, useSharedCheckoutPullRequestKeys } from "../state/entities";
 import {
   isThreadPullRequestDismissed,
   pullRequestListLines,
   resolveThreadCurrentPullRequestLink,
   resolveThreadPullRequestChains,
+  threadPullRequestKeyOf,
+  visibleThreadPullRequests,
   type ThreadPullRequestBadge,
 } from "@t3tools/client-runtime/thread-pull-requests";
 import { useRender } from "@base-ui/react/use-render";
@@ -870,6 +872,26 @@ function PrStatusTooltipContent({ status }: { status: PrStatusIndicator }) {
   );
 }
 
+function isLinkedByAnotherSharedCheckoutThread(
+  input: {
+    readonly pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+    readonly sharedCheckoutPullRequestKeys?: ReadonlySet<string> | undefined;
+  },
+  url: string,
+): boolean {
+  const owned = input.sharedCheckoutPullRequestKeys;
+  if (owned === undefined || owned.size === 0) return false;
+  const parsed = sourceControlClients.parseChangeRequestUrl(url)?.link;
+  if (parsed === undefined) return false;
+  const key = threadPullRequestKeyOf(parsed);
+  return (
+    owned.has(key) &&
+    !visibleThreadPullRequests(input.pullRequests ?? []).some(
+      (link) => threadPullRequestKeyOf(link) === key,
+    )
+  );
+}
+
 export function resolveDisplayedThreadPr(input: {
   threadBranch: string | null;
   gitStatus: VcsStatusResult | null;
@@ -877,22 +899,22 @@ export function resolveDisplayedThreadPr(input: {
   linkedPullRequestStatus?: LinkedThreadPullRequestStatus | null | undefined;
   pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
   /**
-   * A started thread without a worktree. The project checkout's branch is shared, so only the
-   * server, which sees every thread's links, says whether its pull request is this thread's.
+   * For a started thread without a worktree: the pull requests linked by the threads in the
+   * project checkout. Its branch is shared, so one linked there is shown only by its linkers.
    */
-  sharesProjectCheckout?: boolean | undefined;
+  sharedCheckoutPullRequestKeys?: ReadonlySet<string> | undefined;
 }): ThreadPr | null {
   const { threadBranch, gitStatus, linkedPullRequest, linkedPullRequestStatus } = input;
   if (linkedPullRequest != null) {
     return linkedPullRequestStatus?.pr ?? null;
   }
   if (
-    input.sharesProjectCheckout !== true &&
     threadBranch !== null &&
     gitStatus !== null &&
     gitStatus.refName === threadBranch &&
     gitStatus.pr?.state === "open" &&
-    !isThreadPullRequestDismissed(input.pullRequests ?? [], gitStatus.pr.url)
+    !isThreadPullRequestDismissed(input.pullRequests ?? [], gitStatus.pr.url) &&
+    !isLinkedByAnotherSharedCheckoutThread(input, gitStatus.pr.url)
   ) {
     return gitStatus.pr;
   }
@@ -905,7 +927,8 @@ export function resolveDisplayedThreadPrProvider(input: {
   gitStatus: VcsStatusResult | null;
   linkedPullRequest?: ThreadLinkedPullRequest | null | undefined;
   linkedPullRequestStatus?: LinkedThreadPullRequestStatus | null | undefined;
-  sharesProjectCheckout?: boolean | undefined;
+  pullRequests?: ReadonlyArray<ThreadPullRequestLink> | undefined;
+  sharedCheckoutPullRequestKeys?: ReadonlySet<string> | undefined;
 }): VcsStatusResult["sourceControlProvider"] | undefined {
   const { gitStatus, linkedPullRequest, linkedPullRequestStatus } = input;
   if (linkedPullRequest != null) {
@@ -1114,6 +1137,9 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
         })
       : null,
   );
+  const sharedCheckoutPullRequestKeys = useSharedCheckoutPullRequestKeys(
+    thread.worktreePath === null ? scopeProjectRef(thread.environmentId, thread.projectId) : null,
+  );
   const visibleGitStatus = useRetainedValue(
     JSON.stringify([thread.environmentId, gitCwd]),
     gitStatus.data,
@@ -1124,7 +1150,7 @@ export function ThreadRowLeadingStatus({ thread }: { thread: SidebarThreadSummar
     linkedPullRequest: thread.linkedPullRequest,
     linkedPullRequestStatus: linkedPullRequest,
     pullRequests: thread.pullRequests,
-    sharesProjectCheckout: thread.worktreePath === null,
+    sharedCheckoutPullRequestKeys,
   };
   const pr = linkedPullRequest?.pr ?? resolveDisplayedThreadPr(displayedPrInput);
   const prStatus = prStatusIndicator(

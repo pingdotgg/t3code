@@ -1,5 +1,12 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
-import { ProjectId, type PullRequestSummary, type VcsStatusResult } from "@t3tools/contracts";
+import {
+  ProjectId,
+  ThreadId,
+  type PullRequestSummary,
+  type ThreadPullRequestLink,
+  type VcsStatusResult,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "@effect/vitest";
 
 import {
@@ -7,6 +14,7 @@ import {
   resolveDisplayedThreadPrProvider,
 } from "./ThreadStatusIndicators";
 import { newestPullRequestSummary } from "../state/pullRequests";
+import { sharedCheckoutPullRequestKeys } from "../sharedCheckoutPullRequests";
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
@@ -116,12 +124,66 @@ describe("resolveDisplayedThreadPr", () => {
       expect(resolveDisplayedThreadPrProvider(input)).toEqual(
         state === "open" ? provider : undefined,
       );
-      // In the shared checkout the open PR may be another thread's, so git status does not decide.
-      const shared = { ...input, sharesProjectCheckout: true };
-      expect(resolveDisplayedThreadPr(shared)).toBeNull();
-      expect(resolveDisplayedThreadPrProvider(shared)).toBeUndefined();
     },
   );
+
+  it("hides a shared-checkout branch PR only from threads that did not link it", () => {
+    const branchPr = { ...mergedPr, state: "open" as const };
+    const link: ThreadPullRequestLink = {
+      host: "github.com",
+      repository: "pingdotgg/t3code",
+      number: branchPr.number,
+      url: branchPr.url,
+      source: "agent",
+      linkedAt: "2026-09-03T00:00:00.000Z",
+      snapshot: null,
+      stack: null,
+    };
+    const shell = (overrides: {
+      worktreePath?: string | null;
+      archivedAt?: DateTime.Utc | null;
+      relationshipToParent?: "subagent" | null;
+      pullRequests?: ReadonlyArray<ThreadPullRequestLink>;
+    }) => ({
+      projectId: linkedPullRequest.projectId,
+      worktreePath: overrides.worktreePath ?? null,
+      archivedAt: overrides.archivedAt ?? null,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: overrides.relationshipToParent ?? null,
+        rootThreadId: ThreadId.make("thread"),
+      },
+      pullRequests: overrides.pullRequests ?? [],
+    });
+    const keysOf = (threads: ReadonlyArray<ReturnType<typeof shell>>) =>
+      sharedCheckoutPullRequestKeys(threads, linkedPullRequest.projectId);
+    const displayed = (
+      keys: ReadonlySet<string>,
+      pullRequests: ReadonlyArray<ThreadPullRequestLink> = [],
+    ) =>
+      resolveDisplayedThreadPr({
+        threadBranch: featureBranch,
+        gitStatus: status({ pr: branchPr, sourceControlProvider: provider }),
+        pullRequests,
+        sharedCheckoutPullRequestKeys: keys,
+      });
+
+    // Opened outside the app and linked by nobody: every thread on the branch still shows it.
+    expect(displayed(keysOf([shell({}), shell({})]))).toEqual(branchPr);
+    const owned = keysOf([shell({ pullRequests: [link] }), shell({})]);
+    expect(displayed(owned)).toBeNull();
+    expect(displayed(owned, [link])).toEqual(branchPr);
+    // Only unarchived threads of this project that work in its own checkout own a pull request.
+    for (const other of [
+      shell({ pullRequests: [link], worktreePath: "/worktrees/a" }),
+      shell({ pullRequests: [link], archivedAt: DateTime.makeUnsafe("2026-09-04T00:00:00.000Z") }),
+      shell({ pullRequests: [link], relationshipToParent: "subagent" }),
+      { ...shell({ pullRequests: [link] }), projectId: ProjectId.make("project-2") },
+      shell({ pullRequests: [{ ...link, source: "stack-dismissed" as const }] }),
+    ]) {
+      expect(displayed(keysOf([other]))).toEqual(branchPr);
+    }
+  });
 
   it("hides the open branch PR once it is unlinked from the thread", () => {
     const branchPr = { ...mergedPr, state: "open" as const };

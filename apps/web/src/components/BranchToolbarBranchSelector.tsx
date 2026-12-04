@@ -36,7 +36,12 @@ import { readLocalApi } from "../localApi";
 import { useOpenPrLink } from "../lib/openPullRequestLink";
 import { usePaginatedBranches } from "../state/queries";
 import { useProjectClone } from "../state/projectClones";
-import { readThreadShell, useProject, useQuietThreadShell } from "../state/entities";
+import {
+  readThreadShell,
+  useProject,
+  useQuietThreadShell,
+  useSharedCheckoutPullRequestKeys,
+} from "../state/entities";
 import { useEnvironmentQuery } from "../state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { threadEnvironment } from "../state/threads";
@@ -767,11 +772,16 @@ export function BranchToolbarBranchSelector({
     activeThreadBranch,
     resolvedActiveBranch,
   });
+  const sharedCheckoutPullRequestKeys = useSharedCheckoutPullRequestKeys(
+    serverThread !== null && serverThread.worktreePath === null
+      ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
+      : null,
+  );
   const branchPr = resolveDisplayedThreadPr({
     threadBranch: branchPrBranch,
     gitStatus: branchStatusQuery.data,
     pullRequests: serverThread?.pullRequests,
-    sharesProjectCheckout: serverThread !== null && serverThread.worktreePath === null,
+    sharedCheckoutPullRequestKeys,
   });
   const {
     badge: prBadge,
