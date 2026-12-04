@@ -238,7 +238,7 @@ export function groupIssues(
     }
   >();
   const listed = new Set<string>();
-  const reported = new Set<string>();
+  const reported = new Map<string, EnvironmentId>();
   const needle = query.toLowerCase();
   for (const [environmentId, page] of held) {
     for (const tracker of page.answer.trackers) {
@@ -279,8 +279,10 @@ export function groupIssues(
         [...byTracker.values()][0];
       const repository = project?.repositoryIdentity?.canonicalKey ?? error.projectTitle;
       const reportedKey = `${repository}\n${error.message}`;
-      if (!group || reported.has(reportedKey)) continue;
-      reported.add(reportedKey);
+      const reportedBy = reported.get(reportedKey) ?? environmentId;
+      // One environment can fail a repository's scopes separately (a fork and its upstream).
+      if (!group || reportedBy !== environmentId) continue;
+      reported.set(reportedKey, environmentId);
       group.errors.push({ ...error, environmentId });
     }
   }

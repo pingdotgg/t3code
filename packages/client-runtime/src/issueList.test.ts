@@ -346,7 +346,7 @@ describe("groupIssues", () => {
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
   });
 
-  it("shows a repository's error once when two environments hold it", () => {
+  it("shows a repository's errors once when two environments hold it", () => {
     const github = {
       tracker: "github",
       host: "github.com",
@@ -358,7 +358,11 @@ describe("groupIssues", () => {
     const failing = (projectId: ProjectId) =>
       answer({
         trackers: [github],
-        errors: [{ projectId, projectTitle: "api", message: "Repository not found." }],
+        // A fork fails its own and its upstream's scope separately.
+        errors: [
+          { projectId, projectTitle: "api (me/api)", message: "Repository not found." },
+          { projectId, projectTitle: "api (acme/api)", message: "Repository not found." },
+        ],
       });
     const other = "env-2" as EnvironmentId;
     const repositoryIdentity = {
@@ -380,7 +384,8 @@ describe("groupIssues", () => {
     ] as never;
     const [group] = groupIssues(held, "", projects);
     expect(group!.errors.map((error) => `${error.projectTitle}: ${error.message}`)).toEqual([
-      "api: Repository not found.",
+      "api (me/api): Repository not found.",
+      "api (acme/api): Repository not found.",
     ]);
   });
 
