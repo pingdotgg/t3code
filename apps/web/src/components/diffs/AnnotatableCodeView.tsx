@@ -11,6 +11,7 @@ import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contrac
 import { useState, type ReactNode, type Ref } from "react";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { fnv1a32, resolveFileDiffPath, resolveFileDiffPreviousPath } from "~/lib/diffRendering";
 import {
   buildDiffReviewComment,
@@ -211,7 +212,8 @@ export function AnnotatableCodeView({
     },
   );
 
-  const removeEntry = (entryId: string) => {
+  // Stable so a file patch arriving (new `files`) does not hand every file's slots a new renderAnnotation.
+  const removeEntry = useStableCallback((entryId: string) => {
     setSelectedLines(null);
     if (draft?.annotation.metadata.entries.some((entry) => entry.id === entryId)) {
       setDraft(null);
@@ -219,9 +221,9 @@ export function AnnotatableCodeView({
     } else {
       removeReviewComment(composerDraftTarget, entryId);
     }
-  };
+  });
 
-  const submitEntry = (entryId: string, text: string) => {
+  const submitEntry = useStableCallback((entryId: string, text: string) => {
     const entry = draft?.annotation.metadata.entries.find((candidate) => candidate.id === entryId);
     const file = draft ? filesByKey.get(draft.fileKey) : undefined;
     if (!entry || !file) return;
@@ -238,7 +240,7 @@ export function AnnotatableCodeView({
     setSelectedLines(null);
     setDraft(null);
     setDraftText("");
-  };
+  });
 
   const beginComment = (range: SelectedLineRange | null, context: DiffSelectionContext) => {
     if (!range) return;
