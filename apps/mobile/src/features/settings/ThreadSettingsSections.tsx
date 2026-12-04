@@ -299,24 +299,22 @@ export function HostCapacitySettingsRows(props: {
     admission !== undefined && (settings.paceNewTurnsByHostLoad || maxRunningTurns !== null);
 
   return (
-    <SettingsSection title={gt("Host capacity")}>
+    <SettingsSection title={gt`Host capacity`}>
       <SettingsSwitchRow
         icon="clock"
-        label={gt("Pace new turns by host load")}
-        subtitle={gt(
-          "Holds new turns while memory is critically low and starts them one at a time while the host is busy.",
-        )}
+        label={gt`Pace new turns by host load`}
+        subtitle={gt`Holds new turns while memory is critically low and starts them one at a time while the host is busy.`}
         value={settings.paceNewTurnsByHostLoad}
         disabled={disabledFor("paceNewTurnsByHostLoad")}
         onValueChange={(value) => props.write({ paceNewTurnsByHostLoad: value })}
       />
       <SettingsSwitchRow
         icon="bolt.circle"
-        label={gt("Limit running turns")}
+        label={gt`Limit running turns`}
         subtitle={
           showCounts
             ? hostAdmissionCounts(admission, messages)
-            : gt("Further turns wait until a running one finishes. Running turns are never paused.")
+            : gt`Further turns wait until a running one finishes. Running turns are never paused.`
         }
         value={maxRunningTurns !== null}
         disabled={disabledFor("maxRunningTurns")}

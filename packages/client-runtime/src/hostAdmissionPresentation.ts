@@ -1,20 +1,16 @@
 import type { HostAdmissionState, OrchestrationV2AdmissionWait } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, part, plural, type M } from "gt-i18n";
 
 /** Why a queued run waits for the host; counts are omitted when the host's state is unknown. */
 export function hostAdmissionWaitReason(
   wait: OrchestrationV2AdmissionWait | undefined,
   admission: HostAdmissionState | undefined,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   if (wait === "capacity") {
     return admission?.maxRunningTurns
       ? resolve(
-          msg("Waiting for a free slot ({running}/{max} running)", {
-            running: admission.runningTurns,
-            max: admission.maxRunningTurns,
-          }),
+          msg`Waiting for a free slot (${{ running: admission.runningTurns }}/${{ max: admission.maxRunningTurns }} running)`,
         )
       : resolve(msg("Waiting for a free slot"));
   }
@@ -29,7 +25,7 @@ export function hostAdmissionWaitReason(
 /** Why the host holds new turns right now; the cap comes first, as on the server. */
 export function hostAdmissionHoldReason(
   admission: HostAdmissionState,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   const atCap =
     admission.maxRunningTurns !== null && admission.runningTurns >= admission.maxRunningTurns;
@@ -42,48 +38,30 @@ export function hostAdmissionHoldReason(
 
 export function hostAdmissionWaitingLabel(
   admission: HostAdmissionState,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return resolve(
-    msg("{count, plural, one {{count} turn waiting} other {{count} turns waiting}}", {
-      count: admission.waitingTurns,
-    }),
+    msg`${plural({ count: admission.waitingTurns }, { one: part`${{ count: admission.waitingTurns }} turn waiting`, other: part`${{ count: admission.waitingTurns }} turns waiting` })}`,
   );
 }
 
 /** "2 turns waiting · 4/4 running" */
 export function hostAdmissionSummary(
   admission: HostAdmissionState,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return admission.maxRunningTurns === null
     ? resolve(
-        msg(
-          "{count, plural, one {{count} turn waiting} other {{count} turns waiting}} · {running} running",
-          { count: admission.waitingTurns, running: admission.runningTurns },
-        ),
+        msg`${plural({ count: admission.waitingTurns }, { one: part`${{ count: admission.waitingTurns }} turn waiting`, other: part`${{ count: admission.waitingTurns }} turns waiting` })} · ${{ running: admission.runningTurns }} running`,
       )
     : resolve(
-        msg(
-          "{count, plural, one {{count} turn waiting} other {{count} turns waiting}} · {running}/{max} running",
-          {
-            count: admission.waitingTurns,
-            running: admission.runningTurns,
-            max: admission.maxRunningTurns,
-          },
-        ),
+        msg`${plural({ count: admission.waitingTurns }, { one: part`${{ count: admission.waitingTurns }} turn waiting`, other: part`${{ count: admission.waitingTurns }} turns waiting` })} · ${{ running: admission.runningTurns }}/${{ max: admission.maxRunningTurns }} running`,
       );
 }
 
 /** "4 running · 2 waiting" */
-export function hostAdmissionCounts(
-  admission: HostAdmissionState,
-  resolve: MFunctionType = mFallback,
-): string {
+export function hostAdmissionCounts(admission: HostAdmissionState, resolve: M = mFallback): string {
   return resolve(
-    msg("{running} running · {waiting} waiting", {
-      running: admission.runningTurns,
-      waiting: admission.waitingTurns,
-    }),
+    msg`${{ running: admission.runningTurns }} running · ${{ waiting: admission.waitingTurns }} waiting`,
   );
 }

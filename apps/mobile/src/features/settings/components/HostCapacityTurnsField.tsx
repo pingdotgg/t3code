@@ -1,5 +1,5 @@
 import { MAX_MAX_RUNNING_TURNS, MIN_MAX_RUNNING_TURNS } from "@t3tools/contracts";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import type { ComponentProps } from "react";
 import { NumberField } from "../../../components/ui/NumberField";
 
@@ -15,9 +15,9 @@ export function HostCapacityTurnsField(props: HostCapacityTurnsFieldProps) {
       {...props}
       min={MIN_MAX_RUNNING_TURNS}
       max={MAX_MAX_RUNNING_TURNS}
-      label={gt("Maximum running turns")}
+      label={gt`Maximum running turns`}
       formatValue={(value) =>
-        gt("{count, plural, one {{count} turn} other {{count} turns}}", { count: value })
+        gt`${plural({ count: value }, { one: part`${{ count: value }} turn`, other: part`${{ count: value }} turns` })}`
       }
     />
   );

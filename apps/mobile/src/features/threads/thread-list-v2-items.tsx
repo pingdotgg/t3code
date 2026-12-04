@@ -194,7 +194,7 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     iconTintClassName: "accent-adaptive-sky-600-400",
   },
   queued: {
-    label: msg("Queued", { $context: "thread status" }),
+    label: msg({ context: "thread status" })`Queued`,
     icon: "clock",
     className: "text-foreground-muted",
     iconTintClassName: "accent-foreground-muted",

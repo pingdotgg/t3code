@@ -1,7 +1,7 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { hostAdmissionSummary } from "@t3tools/client-runtime/host-admission-presentation";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { useGT, useMessages } from "gt-react-native";
+import { part, plural, useGT, useMessages } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
@@ -41,10 +41,7 @@ export function HostAdmissionCard() {
                 className="min-w-0 flex-1 font-t3-medium text-foreground"
               >
                 {configs.size > 1
-                  ? gt("{environment}: {status}", {
-                      environment: config.environment.label,
-                      status: summary,
-                    })
+                  ? gt`${{ environment: config.environment.label }}: ${{ status: summary }}`
                   : summary}
               </AppText>
             </View>
@@ -57,9 +54,7 @@ export function HostAdmissionCard() {
             ))}
             {hidden > 0 ? (
               <AppText textRole="caption" className="text-muted-foreground">
-                {gt("{count, plural, one {and {count} more} other {and {count} more}}", {
-                  count: hidden,
-                })}
+                {gt`${plural({ count: hidden }, { other: part`and ${{ count: hidden }} more` })}`}
               </AppText>
             ) : null}
           </View>
@@ -83,7 +78,7 @@ function HostAdmissionThreadRow(props: {
       className="active:opacity-70"
     >
       <AppText textRole="footnote" numberOfLines={1} className="text-foreground">
-        {thread?.title ?? gt("Thread")}
+        {thread?.title ?? gt`Thread`}
       </AppText>
     </Pressable>
   );

@@ -884,14 +884,12 @@ function HostCapacitySettings(props: { readonly environmentId: EnvironmentId }) 
     admission !== undefined &&
     (settings.paceNewTurnsByHostLoad || settings.maxRunningTurns !== null);
   return (
-    <SettingsSection id="host-capacity" title={gt("Host capacity")}>
+    <SettingsSection id="host-capacity" title={gt`Host capacity`}>
       <SettingsRow
         serverScoped
         settingKeys={["paceNewTurnsByHostLoad"]}
         {...setting("pace-new-turns-by-host-load")}
-        description={gt(
-          "Holds new turns while memory is critically low and starts them one at a time while the host is busy.",
-        )}
+        description={gt`Holds new turns while memory is critically low and starts them one at a time while the host is busy.`}
         control={
           <ScopedSwitch
             settingKeys={["paceNewTurnsByHostLoad"]}
@@ -899,7 +897,7 @@ function HostCapacitySettings(props: { readonly environmentId: EnvironmentId }) 
             onCheckedChange={(checked) =>
               updateSettings({ paceNewTurnsByHostLoad: Boolean(checked) })
             }
-            aria-label={gt("Pace new turns by host load")}
+            aria-label={gt`Pace new turns by host load`}
           />
         }
       />
@@ -910,7 +908,7 @@ function HostCapacitySettings(props: { readonly environmentId: EnvironmentId }) 
         description={
           showCounts
             ? hostAdmissionCounts(admission, m)
-            : gt("Further turns wait until a running one finishes. Running turns are never paused.")
+            : gt`Further turns wait until a running one finishes. Running turns are never paused.`
         }
         control={
           <ScopedSwitch
@@ -919,7 +917,7 @@ function HostCapacitySettings(props: { readonly environmentId: EnvironmentId }) 
             onCheckedChange={(checked) =>
               updateSettings({ maxRunningTurns: checked ? DEFAULT_MAX_RUNNING_TURNS : null })
             }
-            aria-label={gt("Limit running turns")}
+            aria-label={gt`Limit running turns`}
           />
         }
       />
@@ -933,7 +931,7 @@ function HostCapacitySettings(props: { readonly environmentId: EnvironmentId }) 
               value={settings.maxRunningTurns}
               min={MIN_MAX_RUNNING_TURNS}
               max={MAX_MAX_RUNNING_TURNS}
-              label={gt("Maximum running turns")}
+              label={gt`Maximum running turns`}
               onCommit={(turns, options) => updateSettings({ maxRunningTurns: turns }, options)}
             />
           }
@@ -2327,7 +2325,7 @@ export function ThreadsSettingsPanel() {
                   value={settings.sidebarAutoSettleAfterDays}
                   min={MIN_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
                   max={MAX_SIDEBAR_AUTO_SETTLE_AFTER_DAYS}
-                  label={gt("Days of inactivity before auto-settle")}
+                  label={gt`Days of inactivity before auto-settle`}
                   onCommit={(days, options) =>
                     updateSettings({ sidebarAutoSettleAfterDays: days }, options)
                   }
