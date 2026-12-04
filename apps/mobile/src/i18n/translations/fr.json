@@ -7872,9 +7872,9 @@
   "248998a27f8071ad": "Toute personne disposant de ce code peut se connecter. Il fonctionne une seule fois et n’est plus affiché une fois cette page quittée.",
   "ba804d5da65a41af": "Il est déconnecté immédiatement. S’il s’agit d’un autre appareil, il doit être approuvé ici avant de pouvoir se reconnecter.",
   "69b9a667f6add019": ["Référence dans ", ["source"]],
-  "ea8ce1c79f81b25d": "Modification du dépôt distant de push",
-  "18cf05cd2cd7dd0e": "Dépôt distant de push",
-  "8ba218cd9a65f767": "Non choisi",
-  "00c1e5d0b43e70be": "Ce dépôt a plusieurs dépôts distants et la branche n’en a pas encore choisi. Elle suivra celui que vous choisissez.",
-  "db3369af717edbfb": "Vers quel dépôt distant pousser ?"
+  "a2ae39d9e5617123": "Modification du dépôt distant de push",
+  "ed3724ee16d8c070": "Dépôt distant de push",
+  "c5a52704929406cd": "Non choisi",
+  "ecfe742567c6195d": "Ce dépôt a plusieurs dépôts distants et la branche n’en a pas encore choisi. Elle suivra celui que vous choisissez.",
+  "65f0163041d1347c": "Vers quel dépôt distant pousser ?"
 }

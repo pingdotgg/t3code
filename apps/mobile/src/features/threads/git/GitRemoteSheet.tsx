@@ -103,9 +103,7 @@ export function GitRemoteSheet(props: GitRemoteSheetProps) {
           <ListSection
             {...(action
               ? {
-                  footer: gt(
-                    "This repository has several remotes and the branch has none chosen yet. It will track the one you pick.",
-                  ),
+                  footer: gt`This repository has several remotes and the branch has none chosen yet. It will track the one you pick.`,
                 }
               : {})}
           >
@@ -122,7 +120,7 @@ export function GitRemoteSheet(props: GitRemoteSheetProps) {
         </ScrollView>
       </ScreenContent>
       <SheetHeader
-        title={action ? gt("Push to which remote?") : gt("Push remote")}
+        title={action ? gt`Push to which remote?` : gt`Push remote`}
         onClose={() => navigation.goBack()}
       />
     </View>
