@@ -431,6 +431,7 @@ describe("splitMarkdown", () => {
       "+\n2. ~~~md\n\n   [fake]: /wrong\n   ~~~",
       "1. First\n2.\n3. ~~~md\n\n   [fake]: /wrong\n   ~~~",
       "- ```md\n\tcode\n\n  [fake]: /wrong\n  ```",
+      "- item\n> quote\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
     ]) {
       expect(splitMarkdown(`${listFence}\n\n[fake]`).definitions).toBe("");
     }
@@ -442,7 +443,6 @@ describe("splitMarkdown", () => {
     for (const text of [
       "- item\n<pre></pre>\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
       "- item\n<!-- comment -->\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
-      "- item\n> quote\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
       "1. First\n\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
       "1. First\n   --\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
       "paragraph\n+\n2. ~~~md\n\n   [real]: /right\n\n[real]",
@@ -588,12 +588,15 @@ describe("splitMarkdown", () => {
         "[code]: /inside-a-fence-after-a-comment",
         "```",
         "",
-        "<!-- Links",
-        "[hidden]: /inside-a-comment",
-        "-->",
+        `${indent}<!-- Links`,
+        `${indent}[hidden]: /inside-a-comment`,
+        `${indent}-->`,
         "[html]: /after-an-html-block",
         "",
-        "<pre></pre>",
+        `${indent}<!-- Links -->`,
+        "[one-line]: /after-a-one-line-comment",
+        "",
+        `${indent}<pre></pre>`,
         "[pre]: /after-a-one-line-html-block",
         "",
         "- ```md",
@@ -603,7 +606,7 @@ describe("splitMarkdown", () => {
         "  ```",
       ].join("\n");
       expect(splitMarkdown(text).definitions).toBe(
-        "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment\n[html]: /after-an-html-block\n[pre]: /after-a-one-line-html-block",
+        "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment\n[html]: /after-an-html-block\n[one-line]: /after-a-one-line-comment\n[pre]: /after-a-one-line-html-block",
       );
       const frontmatter = ["---", "title: x", "...", "[fm]: /after-frontmatter", "", "# A"];
       expect(splitMarkdown(frontmatter.join("\n")).definitions).toBe("[fm]: /after-frontmatter");
@@ -649,6 +652,9 @@ describe("withMarkdownDefinitions", () => {
   it.each([
     ["a wrapped label with an inline destination", "[release\nnotes]: /first", "/first", ""],
     ["a wrapped label with a next-line destination", "[release\nnotes]:\n  /first", "/first", ""],
+    ["an empty list item", "-\n[release notes]: /first", "/first", ""],
+    ["HTML after a lazy list item", "- x\n<n>\n[release notes]: /first", "/first", ""],
+    ["HTML after a lazy quote", ">x\n</e>\n[release notes]: /first", "/first", ""],
     [
       "a definition after indented code",
       "    [release notes]: /example\n[release notes]: /first",
@@ -755,6 +761,61 @@ describe("withMarkdownDefinitions", () => {
       .children.find((node) => node.type === "list");
     const marker = taskListMarkerOffset(rendered, list!.position!.start.offset!);
     expect(marker! - (definitions.length + 2)).toBe(text.indexOf("[ ]"));
+  });
+
+  it.each([
+    ["a blockquote", "> [release]: /quoted", 'href="/quoted"'],
+    ["a list item", "- [release]: /listed", 'href="/listed"'],
+    ["a quote in a list item", "1. > [release]:\n   > /nested", 'href="/nested"'],
+    [
+      "a quote with escapes",
+      '> [release]: <a\\<b&amp;c> "T \\"q\\" &amp;"',
+      'href="a%3Cb&#x26;c" title="T &#x22;q&#x22; &#x26;"',
+    ],
+    ["a label wrapped across quoted lines", "> [\n> release]: /wrapped", 'href="/wrapped"'],
+    ["a quote indented in a list item", "10. Intro\n\n    > [release]: /item", 'href="/item"'],
+    [
+      "a title with encoded line endings",
+      '> [release]: /quoted "a&#10;&#10;[release]: /wrong"',
+      'href="/quoted" title="a\n\n[release]: /wrong"',
+    ],
+    [
+      "a quote ending in a long line",
+      `> [release]: /quoted\n> ${"y".repeat(66_000)}`,
+      'href="/quoted"',
+    ],
+    ["a quoted paragraph", "> Text\n> [release]: /quoted", 'href="/later"'],
+    [
+      "a quoted fence in a list item",
+      "- item\n\n    > ```\n  > [release]: /no\n  > ```",
+      'href="/later"',
+    ],
+    ["a quoted fence", "> ```\n> [release]: /fenced\n> ```", 'href="/later"'],
+  ])("resolves references from definitions in %s", (_, sources, expected) => {
+    const text = `[Release notes][release]\n\n${"x".repeat(4100)}\n\n## Sources\n\n${sources}\n\n[release]: /later`;
+    const { chunks, definitions } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(html(withMarkdownDefinitions(chunks[0]!.text, definitions))).toContain(expected);
+    expect(html(text)).toContain(expected);
+  });
+
+  it.each(["> [^n]: [release]: /note", "[^n]: Note\n\n    [release]: /note"])(
+    "shares a definition inside the footnote %j",
+    (footnote) => {
+      const text = `[Release notes][release]\n\n${footnote}\n\nSee[^n]\n\n[release]: /later`;
+      expect(splitMarkdown(text).definitions).toBe("[release]: </note>");
+    },
+  );
+
+  it("keeps a quoted definition local when its quote is too long to parse", () => {
+    const text = `[Release notes][release]\n\n${"x".repeat(4100)}\n\n> ${"y".repeat(70_000)}\n>\n> [release]: /quoted\n\n[release]: /later`;
+    expect(splitMarkdown(text).definitions).toBe("");
+  });
+
+  it("spends the shared budget only on the first definition of a label", () => {
+    const repeats = Array.from({ length: 10 }, () => `> [dup]: /d "${"t".repeat(1800)}"`);
+    const { definitions } = splitMarkdown(`${repeats.join("\n>\n")}\n\n[other]: /other`);
+    expect(definitions).toBe(`[dup]: </d> "${"t".repeat(1800)}"\n[other]: /other`);
   });
 
   it("keeps shared definitions out of a trailing unclosed code fence", () => {
@@ -869,6 +930,39 @@ describe("chunked Markdown footnotes", () => {
     expect(findFootnoteRefChunkIndex(footnotes!, 1, 3)).toBeNull();
   });
 
+  it.each([
+    { firstLabel: "ς", secondLabel: "Σ", definitionLabel: "σ" },
+    { firstLabel: "ß", secondLabel: "ẞ", definitionLabel: "ss" },
+    { firstLabel: "ı", secondLabel: "I", definitionLabel: "i" },
+  ])(
+    "matches footnote citations $firstLabel and $secondLabel to $definitionLabel across chunks",
+    ({ firstLabel, secondLabel, definitionLabel }) => {
+      const definition = `[^${definitionLabel}]: Shared note`;
+      const source = `First[^${firstLabel}] ${"lead ".repeat(900).trimEnd()}\n\n# Second\n\nAgain[^${secondLabel}].\n\n${definition}\n\n[^${secondLabel}]: Duplicate ignored.`;
+      const { chunks, definitions, footnotes } = splitMarkdown(source);
+      expect(chunks).toHaveLength(2);
+      expect(footnotes?.stubs).toBe(`[^${definitionLabel}]: .`);
+      expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toBe(
+        `[^${firstLabel}] [^${secondLabel}]\n\n${definition}`,
+      );
+      expect(findFootnoteRefChunkIndex(footnotes!, 1, 1)).toBe(0);
+      expect(findFootnoteRefChunkIndex(footnotes!, 1, 2)).toBe(1);
+    },
+  );
+
+  it("routes back-links across chunks for escaped space and tab footnote labels", () => {
+    const spaceLabel = "a\\ b";
+    const tabLabel = "a\\\tb";
+    const pad = "lead ".repeat(900);
+    const source = `First[^${spaceLabel}] ${pad}\n\n# Two\n\nSecond[^${tabLabel}] ${pad}\n\n# Three\n\nThird[^real].\n\n[^${spaceLabel}]: One\n\n[^${tabLabel}]: Redundant\n\n[^real]: Real`;
+    const { footnotes } = splitMarkdown(source);
+    expect(footnotes?.chunkRefs).toEqual([[spaceLabel], [tabLabel], ["real"]]);
+    expect([
+      findFootnoteRefChunkIndex(footnotes!, 1, 2),
+      findFootnoteRefChunkIndex(footnotes!, 2, 1),
+    ]).toEqual([1, 2]);
+  });
+
   it.each([" \t", "  \t", "   \t"])(
     "keeps a footnote paragraph indented with %j as a continuation",
     (indent) => {
@@ -879,6 +973,86 @@ describe("chunked Markdown footnotes", () => {
       expect(footnotes?.definitions).toBe(definition);
     },
   );
+
+  it.each([
+    ["a quoted line", "> [^b]: Quoted note", "", ""],
+    ["a lazy continuation", "> [^b]: Quoted\nnote", "", ""],
+    ["a later quote paragraph", "> [^b]: Quoted note", "\n>\n> Other text", ""],
+    ["a later definition", "> [^b]: Quoted note", "\n\n[^c]: Plain note", "\n\n[^c]: Plain note"],
+    ["a quoted second paragraph", "> [^b]: Quoted\n>\n>     note", "", ""],
+    ["a list item in a quote", "> - [^b]: Quoted note", "", ""],
+    ["a quote in a list item", "- > [^b]: Quoted note", "", ""],
+    ["a list item's second paragraph", "- [^b]: Listed\n\n      note", "", ""],
+    ["a quote before a long heading", "> [^b]: Quoted note", `\n# ${"h".repeat(66_000)}`, ""],
+  ])("collects a footnote definition from %s", (_name, definition, after, collectedAfter) => {
+    const source = `Real[^b] and[^c]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${definition}${after}`;
+    const { chunks, definitions, footnotes } = splitMarkdown(source);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs[0]).toEqual(collectedAfter ? ["b", "c"] : ["b"]);
+    expect(footnotes?.chunkRefs.flat()).toEqual(footnotes?.chunkRefs[0]);
+    const section = buildMarkdownFootnotesSection(definitions, footnotes);
+    expect(section?.text).toBe(
+      `${collectedAfter ? "[^b] [^c]" : "[^b]"}\n\n${definition}${collectedAfter}`,
+    );
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+    const footnotesHtml = (text: string) =>
+      /<section data-footnotes[\s\S]*/.exec(toHtml(parser.runSync(parser.parse(text))))?.[0];
+    expect(footnotesHtml(section!.text)).toBe(footnotesHtml(source));
+  });
+
+  it.each([
+    ["a numbered item", "100. Source details\n\n     [^b]: Numbered\n     note"],
+    ["a wide nested item", "- Sources\n\n  100. Details\n\n        [^b]: Nested note"],
+    ["a deep item", "- a\n  - b\n    - c\n\n      100. d\n\n           [^b]: Deep note"],
+    ["a second paragraph", "100. Sources\n\n     [^b]: First\n\n         Second"],
+    ["trailing item text", "100. Sources\n\n     [^b]: Note\n\n     More item text"],
+    ["sibling definitions", "100. Sources\n\n     [^b]: First\n     [^c]: Second"],
+  ])("collects a footnote definition from a later paragraph of %s", (_name, list) => {
+    const source = `Real[^b][^c]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${list}`;
+    const { chunks, definitions, footnotes } = splitMarkdown(source);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(footnotes?.chunkRefs.flat()).toEqual(list.includes("[^c]") ? ["b", "c"] : ["b"]);
+    const section = buildMarkdownFootnotesSection(definitions, footnotes)!;
+    const definitionStart = section.text.indexOf("[^b]:");
+    expect(section.fileOffset(definitionStart)).toBe(source.indexOf("[^b]:"));
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkRehype);
+    const footnotesHtml = (text: string) =>
+      /<section data-footnotes[\s\S]*/.exec(toHtml(parser.runSync(parser.parse(text))))?.[0];
+    expect(footnotesHtml(section.text)).toBe(footnotesHtml(source));
+  });
+
+  it.each([
+    ["indented code", "100. Code\n\n         [^b]: fake"],
+    ["an HTML block", "100. Sources\n\n     <div>\n     [^b]: fake\n     </div>"],
+    ["display math", "100. Sources\n\n     $$\n     [^b]: fake\n     $$"],
+  ])("ignores a footnote-like definition in a list item's %s", (_name, list) => {
+    const source = `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${list}\n\n[^b]: Real`;
+    const { definitions, footnotes } = splitMarkdown(source);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["b"]);
+    expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toBe("[^b]\n\n[^b]: Real");
+  });
+
+  it.each([
+    ["a fence", "> ```\n> [^b]: fake\n> ```"],
+    ["display math block", "> $$\n> [^b]: fake\n> $$"],
+  ])("ignores a footnote-like definition in a quoted %s", (_name, quote) => {
+    const { footnotes } = splitMarkdown(
+      `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${quote}`,
+    );
+    expect(footnotes).toBeUndefined();
+  });
+
+  it("does not count a quoted definition too long to share as a reference", () => {
+    const source = `${"lead ".repeat(900)}\n\n> [^a]: ${"x".repeat(66_000)}\n\n# Next\nReal[^b]\n\n[^a]: A\n[^b]: B`;
+    expect(splitMarkdown(source).footnotes?.chunkRefs.flat()).toEqual(["b"]);
+  });
+
+  it("keeps every byte when a quoted definition is nested too deeply to parse", () => {
+    const source = `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${"> ".repeat(8000)}[^b]: note`;
+    const { chunks, footnotes } = splitMarkdown(source);
+    expect(joinMarkdownChunks(chunks)).toBe(source);
+    expect(footnotes).toBeUndefined();
+  });
 
   it.each([" \t", "  \t", "   \t"])(
     "keeps a footnote-like reference in indented code after a list dedented with %j literal",
@@ -954,7 +1128,11 @@ describe("chunked Markdown footnotes", () => {
       "",
       `[^c] ${"<!-- ](<".repeat(16_000)}`,
       "",
-      "Literal ](see[^b]) but [link](x[^a]) is a destination.",
+      "Literal ](see[^b]) but [link](x[^a]), [link]([^a]\u00a0), [link](x[^c]\u0000), and [link]([^b]<) are destinations.",
+      "",
+      "x\n\t[^a]:",
+      "",
+      "- x\n    [^a]: note",
       "",
       filler,
       "",
@@ -965,7 +1143,7 @@ describe("chunked Markdown footnotes", () => {
 
     const { chunks, footnotes } = splitMarkdown(text);
     expect(chunks.length).toBeGreaterThan(1);
-    expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b", "c", "b", "c", "a", "c", "b"]);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b", "c", "b", "c", "a", "c", "b", "a"]);
   });
 
   it("ignores footnote look-alikes inside inline HTML tags but not between or in malformed tags", () => {
@@ -1193,6 +1371,8 @@ describe("chunked Markdown footnotes", () => {
     ["a thematic break", "***\nText[^a]`"],
     ["an equals Setext underline", "===\nText[^a]`"],
     ["a dash Setext underline", "---\nText[^a]`"],
+    ["a different list after a list item", "- `[^a]\n2. `"],
+    ["a list after a lazy quote continuation", ">x\n`[^a]\n2. `"],
   ])(
     "scans %s that interrupts a paragraph apart from the surrounding code spans",
     (_name, block) => {
@@ -1217,6 +1397,8 @@ describe("chunked Markdown footnotes", () => {
   it.each([
     ["a continued quote line", "> `open\n> Quote[^a]`"],
     ["a list marker that cannot interrupt", "`open\n2. Item[^a]`"],
+    ["a list paragraph after a quote", "> x\n2. `[^a]\n   3. `"],
+    ["a list marker after a quote and a definition", "> x\n[^n]: note\n\n`[^a]\n2. `"],
   ])("keeps code spans paired across %s", (_name, block) => {
     const text = [
       `Filler ${"x".repeat(4100)}`,
@@ -1232,5 +1414,40 @@ describe("chunked Markdown footnotes", () => {
     const { chunks, footnotes } = splitMarkdown(text);
     expect(chunks.length).toBeGreaterThan(1);
     expect(footnotes?.chunkRefs.flat()).toEqual(["b"]);
+  });
+
+  it("keeps a footnote label with an escaped closing bracket across chunks", () => {
+    const label = "a\\]";
+    const source = `First[^${label}] ${"lead ".repeat(900).trimEnd()}\n\n# Second\n\n[^${label}]: Escaped note`;
+    const { chunks, definitions, footnotes } = splitMarkdown(source);
+    expect(chunks).toHaveLength(2);
+    expect(footnotes?.stubs).toBe(`[^${label}]: .`);
+    expect(footnotes?.chunkRefs).toEqual([[label], []]);
+    expect(footnotes?.definitions).toBe(`[^${label}]: Escaped note`);
+    expect(prepareMarkdownChunk(chunks[0]!.text, 0, definitions, footnotes).text).toContain(
+      `[^${label}]: .`,
+    );
+    expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toBe(
+      `[^${label}]\n\n[^${label}]: Escaped note`,
+    );
+  });
+
+  it("honors backslash parity before a closing bracket in footnote labels", () => {
+    const padding = "lead ".repeat(900).trimEnd();
+    const oddSlash = `First[^a\\] ${padding}\n\n# Second\n\n[^a\\]: Escaped closing bracket`;
+    expect(splitMarkdown(oddSlash).footnotes).toBeUndefined();
+
+    const escapedSpace = `First[^a\\ b] ${padding}\n\n# Second\n\n[^a\\ b]: Escaped space`;
+    expect(splitMarkdown(escapedSpace).footnotes?.chunkRefs).toEqual([["a\\ b"], []]);
+
+    const invalidDef = `First[^a\\\\]] ${padding}\n\n# Second\n\n[^a\\\\]]: Not a definition`;
+    expect(splitMarkdown(invalidDef).footnotes).toBeUndefined();
+
+    const validWithTrailingBracket = `First[^a\\\\]] ${padding}\n\n# Second\n\n[^a\\\\]: Slash note`;
+    const { chunks, footnotes } = splitMarkdown(validWithTrailingBracket);
+    expect(chunks).toHaveLength(2);
+    expect(footnotes?.stubs).toBe("[^a\\\\]: .");
+    expect(footnotes?.chunkRefs).toEqual([["a\\\\"], []]);
+    expect(footnotes?.definitions).toBe("[^a\\\\]: Slash note");
   });
 });
