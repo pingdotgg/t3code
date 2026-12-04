@@ -10,7 +10,7 @@
 #   fork        node --test on the fork's own tests
 # <out> is <checkout>/test-out. With --release it is <checkout>/gate-out/<sha>, the commit .fork-tree names (fork/sync-ultra.sh
 # --gate made the folder new for it), and `complete` there lists every suite once all have run: fork/ultra/gate.sh reads it.
-# TESTS_SHARDS (4) and TESTS_NICE (10) for a busy machine.
+# TESTS_SHARDS (12) and TESTS_NICE (10) for a busy machine.
 set -uo pipefail
 case "$(id -un)" in invbuild|invci) ;; *) echo "as invbuild or invci, not $(id -un)" >&2; exit 1;; esac
 # INVAPP_NODE=/opt/invincible-app/node-v<version>: a candidate tried on a Node in place beside the one the server runs.
@@ -30,7 +30,7 @@ else
   rm -rf "$OUT"
 fi
 mkdir -p "$OUT"
-NICE=${TESTS_NICE:-10} SHARDS=${TESTS_SHARDS:-4}
+NICE=${TESTS_NICE:-10} SHARDS=${TESTS_SHARDS:-12}
 echo "node $(node -v), pnpm $(pnpm --version), $(nproc) cores, out $OUT"
 
 # What the tests run with, as CI readies it: Electron's runtime, and the headless Chromium of the browser tests.
@@ -77,8 +77,12 @@ mapfile -t workspaces < <(node -e '
   }')
 [ ${#workspaces[@]} -gt 20 ] || { echo "only ${#workspaces[@]} workspaces with tests listed" >&2; exit 1; }
 export -f run; export OUT NICE NET NET_SUITES TMPDIR
-printf '%s\n' "${workspaces[@]}" | xargs -P 4 -I{} bash -c 'run "pkg-$(echo {} | tr / -)" {} pnpm run --silent test' | sort
+# The web's browser tests first, alone, as before: beside the workspaces' tests one timed out (VoiceSettingsPanel's benchmark
+# tier, 23 s against a 15 s limit, where alone it takes 4), and beside the server's shards it took 11.5 s (4 Dec).
 run web apps/web pnpm run --silent test
+# Then the workspaces' tests and the server's shards side by side: one after the other they took 7.5 minutes on Ultra's 32
+# threads, the server's 4 shards 6 of them, while most of the machine sat idle (gate of 88f7494d4b, 3 Dec).
+printf '%s\n' "${workspaces[@]}" | xargs -P 4 -I{} bash -c 'run "pkg-$(echo {} | tr / -)" {} pnpm run --silent test' | sort &
 for n in $(seq 1 "$SHARDS"); do run "server$n" apps/server pnpm exec vp test run --shard="$n/$SHARDS" & done
 wait
 
