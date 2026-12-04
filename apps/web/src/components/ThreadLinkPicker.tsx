@@ -47,16 +47,12 @@ export function ThreadLinkPicker({
   const { candidates, matchesElsewhere } = threadLinkCandidates(threads, environmentId, (thread) =>
     matches(`${thread.title} ${projectNameFor(thread) ?? ""}`),
   );
-  // Older matches elsewhere reach the shells an effect after the search answers, so its own
-  // matches tell first; the search leaves out archived threads, as candidates do.
-  const isElsewhere =
-    matchesElsewhere ||
-    (candidates.length === 0 && !otherSearch.isPending && otherSearch.matches.length > 0);
+  // An older match elsewhere only reaches the shells once its environment's search answers.
   const searchStatus = localSearch.isPending
     ? gt`Searching…`
     : localSearch.failed
       ? gt`Search failed`
-      : otherSearch.isPending && !isElsewhere
+      : otherSearch.isPending && !matchesElsewhere
         ? gt`Searching…`
         : null;
   return (
@@ -66,7 +62,7 @@ export function ThreadLinkPicker({
         {candidates.length === 0 ? (
           <div role="status" className="px-3 py-6 text-center text-sm text-muted-foreground">
             {searchStatus ??
-              (isElsewhere ? (
+              (matchesElsewhere ? (
                 query.trim() === "" ? (
                   <T>
                     No active threads on <Var>{environmentLabel}</Var>. Threads on other

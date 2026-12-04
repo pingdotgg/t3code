@@ -61,24 +61,12 @@ it("keeps searching while another environment may still hold a match", async () 
   using _environments = vi
     .spyOn(environments, "useConnectedEnvironmentIds")
     .mockReturnValue([here, remote]);
-  let remoteSearch: "pending" | "settled" | "matched" = "pending";
+  let remotePending = true;
   let localFailed = false;
   using _search = vi.spyOn(queries, "useThreadSearch").mockImplementation((ids, query) => ({
-    matches:
-      ids.includes(remote) && remoteSearch === "matched"
-        ? [
-            {
-              environmentId: remote,
-              threadId: ThreadId.make("older"),
-              projectId: ProjectId.make("application"),
-              source: "user",
-              snippet: "Older notes",
-              messageCreatedAt: null,
-            },
-          ]
-        : [],
+    matches: [],
     query,
-    isPending: ids.includes(remote) && query !== "" && remoteSearch === "pending",
+    isPending: ids.includes(remote) && query !== "" && remotePending,
     failed: ids.includes(here) && query !== "" && localFailed,
   }));
   const picker = () => (
@@ -91,25 +79,13 @@ it("keeps searching while another environment may still hold a match", async () 
   );
   await using screen = await render(picker());
   await screen.getByPlaceholder("Search threads or projects...").fill("older notes");
-  await vi.waitFor(() => {
-    expect(screen.getByRole("status").element().textContent).toBe("Searching…");
-  });
-
-  remoteSearch = "settled";
-  await screen.rerender(picker());
-  await expect.element(screen.getByRole("status")).toHaveTextContent("No active threads found.");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Searching…");
 
   localFailed = true;
-  remoteSearch = "pending";
   await screen.rerender(picker());
   await expect.element(screen.getByRole("status")).toHaveTextContent("Search failed");
 
   localFailed = false;
-  remoteSearch = "matched";
-  await screen.rerender(picker());
-  await expect.element(screen.getByText(/No matching active threads on/)).toBeVisible();
-
-  remoteSearch = "pending";
   _threads.mockReturnValue([
     {
       environmentId: remote,
@@ -122,4 +98,9 @@ it("keeps searching while another environment may still hold a match", async () 
   ]);
   await screen.rerender(picker());
   await expect.element(screen.getByText(/No matching active threads on/)).toBeVisible();
+
+  _threads.mockReturnValue([]);
+  remotePending = false;
+  await screen.rerender(picker());
+  await expect.element(screen.getByRole("status")).toHaveTextContent("No active threads found.");
 });
