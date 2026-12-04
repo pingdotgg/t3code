@@ -290,7 +290,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
           flow.fiber = yield* Effect.gen(function* () {
             const methods = yield* options.methods;
             yield* publish(flow, { methods });
-            // A saved default can outlive an agent update; fall back like the provider card does.
+            // A saved default can outlive an agent update that drops it; an explicit selection stays strict.
             const defaultMethodId = methods.some((method) => method.id === options.defaultMethodId)
               ? options.defaultMethodId
               : methods[0]?.id;
