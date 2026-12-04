@@ -173,7 +173,8 @@ interface CachedNativeReviewDiffData {
 interface PreparedNativeReviewFileRows {
   readonly fileId: string;
   readonly filePath: string;
-  readonly lines: ReadonlyArray<ReviewRenderableLineRow>;
+  /** One diff marker per source line, to match a note's excerpt against. */
+  readonly changeMarkers: string;
   readonly lineCount: number;
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
@@ -495,7 +496,7 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
   const prepared: PreparedNativeReviewFileRows = {
     fileId: file.id,
     filePath: file.path,
-    lines: lineRows,
+    changeMarkers: lineRows.map((line) => diffChangeMarker(line.change)).join(""),
     lineCount: lineRows.length,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
@@ -595,24 +596,41 @@ function prepareNativeReviewDiffData(parsedDiff: ReviewParsedDiff): PreparedNati
   };
 }
 
+/**
+ * A git type change (file to symlink) emits two blocks for one path. The note's excerpt keeps
+ * the +/- side it was written on, so it goes to the one block whose rows still start that way.
+ * Prefix match: the block may have lost trailing rows since. Otherwise it shows once, first.
+ */
+function pickCommentedFile(
+  files: ReadonlyArray<PreparedNativeReviewFileRows>,
+  comment: ReviewInlineComment,
+): PreparedNativeReviewFileRows {
+  const sides = Array.from(comment.diff.matchAll(/^[ +-]/gm), (match) => match[0]).join("");
+  const matches = files.filter((file) => {
+    const prefix = file.changeMarkers.slice(comment.startIndex, comment.endIndex + 1);
+    return prefix.length > 0 && sides.startsWith(prefix);
+  });
+  return matches.length === 1 ? matches[0]! : files[0]!;
+}
+
 function buildCommentedNativeReviewDiffData(
   prepared: PreparedNativeReviewDiffData,
   comments: ReadonlyArray<ReviewInlineComment>,
 ): NativeReviewDiffData {
-  const { fileRows } = prepared;
-  const filesByPath = Arr.groupBy(comments.length ? fileRows : [], (file) => file.filePath);
+  const filesByPath = new Map<string, PreparedNativeReviewFileRows[]>();
+  for (const file of comments.length > 0 ? prepared.fileRows : []) {
+    const existing = filesByPath.get(file.filePath);
+    if (existing) {
+      existing.push(file);
+    } else {
+      filesByPath.set(file.filePath, [file]);
+    }
+  }
   const commentsByFile = new Map<PreparedNativeReviewFileRows, ReviewInlineComment[]>();
   for (const comment of comments) {
-    if (!Object.hasOwn(filesByPath, comment.filePath)) continue;
-    const files = filesByPath[comment.filePath]!;
-    const sides = files.length > 1 ? comment.diff.match(/^[ +-]/gm)?.join("") : undefined;
-    const [file, other] = files.filter((file) => {
-      if (files.length === 1) return true;
-      const lines = file.lines.slice(comment.startIndex, comment.endIndex + 1);
-      const prefix = lines.map((line) => diffChangeMarker(line.change)).join("");
-      return prefix.length > 0 && sides?.startsWith(prefix);
-    });
-    if (!file || other) continue;
+    const files = filesByPath.get(comment.filePath);
+    if (!files) continue;
+    const file = files.length === 1 ? files[0]! : pickCommentedFile(files, comment);
     const existing = commentsByFile.get(file);
     if (existing) {
       existing.push(comment);

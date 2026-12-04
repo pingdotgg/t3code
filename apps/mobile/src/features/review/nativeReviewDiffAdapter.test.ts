@@ -1,7 +1,3 @@
-import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { diffWordsWithSpace } from "diff";
 import { AsyncResult } from "effect/reactivity";
@@ -17,12 +13,7 @@ import {
   getCachedNativeReviewDiffData,
   reviewCommentDiffText,
 } from "./nativeReviewDiffAdapter";
-import {
-  buildReviewCommentTarget,
-  parseReviewInlineComments,
-  reviewCommentComposerDraft,
-  type ReviewInlineComment,
-} from "./reviewCommentSelection";
+import type { ReviewInlineComment } from "./reviewCommentSelection";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 vi.mock("diff", { spy: true });
@@ -148,52 +139,47 @@ describe("buildNativeReviewDiffData languages", () => {
 
 describe("getCachedNativeReviewDiffData", () => {
   it.each([
-    { scenario: "regular file to symlink", anchor: "target", shrinks: false },
-    { scenario: "symlink to file with shortened range", anchor: "new 2", shrinks: true },
-  ])("anchors a type-change draft: $scenario", ({ anchor, shrinks }) => {
-    using directory = NodeFS.mkdtempDisposableSync(
-      NodePath.join(NodeOS.tmpdir(), "mobile-review-"),
-    );
-    const git = (...args: string[]) =>
-      NodeChildProcess.execFileSync("git", ["-c", "core.symlinks=true", ...args], {
-        cwd: directory.path,
-        encoding: "utf8",
-      });
-    const path = NodePath.join(directory.path, "entry");
-    git("init", "--quiet");
-    if (shrinks) NodeFS.symlinkSync("target", path);
-    else NodeFS.writeFileSync(path, "old 1\nold 2\n");
-    git("add", "entry");
-    NodeFS.unlinkSync(path);
-    if (shrinks) NodeFS.writeFileSync(path, "new 1\nnew 2\nnew 3\n");
-    else NodeFS.symlinkSync("target", path);
+    {
+      scenario: "regular file to symlink",
+      blocks: [["-old 1", "-old 2"], ["+target"]],
+      comment: { startIndex: 0, endIndex: 0, diff: "@@ -0,0 +1 @@\n+target" },
+      anchor: "target",
+    },
+    {
+      scenario: "symlink to file that lost a selected line",
+      blocks: [["-target"], ["+new 1", "+new 2"]],
+      comment: { startIndex: 0, endIndex: 2, diff: "@@ -0,0 +1,3 @@\n+new 1\n+new 2\n+new 3" },
+      anchor: "new 2",
+    },
+    {
+      scenario: "excerpt matching neither block",
+      blocks: [["-old 1", "-old 2"], ["+target"]],
+      comment: { startIndex: 0, endIndex: 0, diff: "" },
+      anchor: "old 1",
+    },
+  ])("shows a note on one block of a git type change: $scenario", ({ blocks, comment, anchor }) => {
+    const patch = blocks
+      .map((lines) =>
+        [
+          "diff --git a/entry b/entry",
+          lines[0]!.startsWith("-") ? "--- a/entry\n+++ /dev/null" : "--- /dev/null\n+++ b/entry",
+          lines[0]!.startsWith("-")
+            ? `@@ -1,${lines.length} +0,0 @@`
+            : `@@ -0,0 +1,${lines.length} @@`,
+          ...lines,
+        ].join("\n"),
+      )
+      .join("\n");
+    const { rows } = getCachedNativeReviewDiffData({
+      parsedDiff: buildReviewParsedDiff(patch, "git:working-tree"),
+      comments: [{ ...makeComment("On the link"), filePath: "entry", ...comment }],
+    });
 
-    const sectionId = "git:working-tree";
-    const readDiff = () =>
-      buildReviewParsedDiff(git("diff", "--no-ext-diff", "--no-textconv"), sectionId);
-    const original = getCachedNativeReviewDiffData({ parsedDiff: readDiff() });
-    const selectedRow = original.rows.find(
-      (row) => row.change === "add" && row.content === anchor,
-    )!;
-    const source = original.commentTargetsByRowId.get(selectedRow.id)!;
-    const target = buildReviewCommentTarget(
-      { ...source, sectionId, sectionTitle: "Uncommitted" },
-      source.lineIndex,
-      source.lineIndex + Number(shrinks),
-    );
-    const draft = reviewCommentComposerDraft(target, "On the new link");
-    const comments = parseReviewInlineComments(draft.text, { version: 1, records: draft.records });
-    expect(comments).toHaveLength(1);
-
-    if (shrinks) NodeFS.writeFileSync(path, "new 1\nnew 2\n");
-    const { rows } = getCachedNativeReviewDiffData({ parsedDiff: readDiff(), comments });
     expect(
       rows.flatMap((row, index) =>
-        row.kind === "comment"
-          ? [[row.id, row.commentText, rows[index - 1]?.change, rows[index - 1]?.content]]
-          : [],
+        row.kind === "comment" ? [[row.commentText, rows[index - 1]?.content]] : [],
       ),
-    ).toEqual([[comments[0]!.id, "On the new link", "add", anchor]]);
+    ).toEqual([["On the link", anchor]]);
   });
 
   it("keeps compact identities aligned through page append, filtering, comments, and source lookup", async () => {
