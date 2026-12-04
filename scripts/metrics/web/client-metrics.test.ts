@@ -1,3 +1,5 @@
+import * as NodeModule from "node:module";
+
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -24,6 +26,7 @@ import {
   END_LABEL,
   MARK_PREFIX,
   normalizeSource,
+  originalPosition,
   packageOf,
   type TraceEvent,
 } from "./trace.ts";
@@ -387,6 +390,21 @@ describe("source names", () => {
     expect(packageOf("nm:react-dom/cjs/react-dom.js")).toBe("nm:react-dom");
     expect(packageOf("apps/web/src/components/ChatView.tsx")).toBe("apps/web");
     expect(packageOf("(garbage collector)")).toBe("(garbage collector)");
+  });
+
+  it("leaves a generated-only segment unmapped", () => {
+    // Bundles like the diff worker open a line with code that maps to no source.
+    const map = new NodeModule.SourceMap({
+      version: 3,
+      file: "app.js",
+      sourceRoot: "",
+      sources: ["src/app.ts"],
+      sourcesContent: [],
+      names: [],
+      mappings: "A,UAAA",
+    });
+    expect(originalPosition(map, 0, 2)).toBeUndefined();
+    expect(originalPosition(map, 0, 12)).toEqual({ source: "src/app.ts", line: 0 });
   });
 });
 
