@@ -673,7 +673,8 @@ describe("project settings scope", () => {
     await expect.element(match).toBeVisible();
     await page.getByPlaceholder("Search projects").fill("Pre\u0301prod");
 
-    expect(match.query()).not.toBeNull();
+    await expect.element(page.getByRole("option", { name: /^Project 0/ })).not.toBeInTheDocument();
+    await expect.element(match).toBeVisible();
   });
 
   it("offers every environment while no project is selected", async () => {
