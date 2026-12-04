@@ -245,6 +245,7 @@ import {
   extractFenceLanguage,
   extractFenceTitle,
   extractPreCodeMeta,
+  hasFenceRunMarker,
   isClosedCodeFence,
   nodeToPlainText,
 } from "./chat/MarkdownCodeBlock.logic";
@@ -2037,6 +2038,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
             ? onRunShellCommand
             : undefined
         }
+        runMarker={hasFenceRunMarker(extractPreCodeMeta(node))}
         isStreaming={isStreaming}
       >
         {highlightedCode}

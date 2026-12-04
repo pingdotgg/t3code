@@ -1,5 +1,6 @@
 import { Children, isValidElement, type ReactNode } from "react";
 import type { Element } from "hast";
+import { TERMINAL_WRITE_MAX_LENGTH } from "@t3tools/contracts";
 
 import type { DiffThemeName } from "../../lib/diffRendering";
 
@@ -24,6 +25,73 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   const attrTitle = attrMatch?.[1] ?? attrMatch?.[2] ?? attrMatch?.[3];
   if (attrTitle) return attrTitle;
   return meta.split(/\s+/).find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ?? null;
+}
+
+const FENCE_ATTRIBUTE_REGEX = /\S+=(?:"[^"]*"|'[^']*'|\S*)/g;
+
+/** A bare `run` token in the fence info string, as in ```` ```bash run ````. */
+export function hasFenceRunMarker(meta: string | undefined): boolean {
+  return meta?.replace(FENCE_ATTRIBUTE_REGEX, " ").split(/\s+/).includes("run") ?? false;
+}
+
+const RUNNABLE_SHELL_LANGUAGE_REGEX = /^(?:sh|bash|zsh|fish|shell|powershell|pwsh)$/;
+const SCRIPT_SHELL_BY_LANGUAGE: Partial<Record<string, ScriptShell>> = {
+  sh: "sh",
+  shell: "sh",
+  bash: "bash",
+  zsh: "zsh",
+};
+
+type ScriptShell = "sh" | "bash" | "zsh";
+
+/**
+ * The terminal input a shell block's Run button types, or null when it gets no button. A block
+ * marked `run` may span lines; it runs as one `sh`/`bash`/`zsh` process, so a line that reads
+ * stdin cannot swallow the lines after it.
+ */
+export function runnableShellCommand(
+  code: string,
+  language: string,
+  runMarker: boolean,
+): string | null {
+  if (!RUNNABLE_SHELL_LANGUAGE_REGEX.test(language)) return null;
+  const command = code.trim();
+  if (!code.endsWith("\n") || command.length === 0 || command.endsWith("\\")) return null;
+  // Control and invisible format characters (bidi overrides, zero-width) can
+  // make the rendered command differ from what the terminal would receive.
+  if (!/[\p{Cc}\p{Cf}]/u.test(code.slice(0, -1))) return command;
+
+  const shell = runMarker ? SCRIPT_SHELL_BY_LANGUAGE[language] : undefined;
+  const source = command.replace(/\r\n/g, "\n");
+  // Newlines and tabs are the only control characters a marked script may hold.
+  if (!shell || /[^\P{Cc}\t\n]|\p{Cf}/u.test(source)) return null;
+  const scriptCommand = shellScriptCommand(shell, source);
+  // One terminal write carries the line and its Enter.
+  return scriptCommand.length < TERMINAL_WRITE_MAX_LENGTH ? scriptCommand : null;
+}
+
+// Printable ASCII that every common interactive shell (POSIX, fish, nu, PowerShell, csh) keeps
+// literal inside single quotes; `!` is history expansion in csh even there.
+const SCRIPT_LITERAL_CHARACTER_REGEX = /^[ #-&(-[\]-~]$/;
+const utf8 = new TextEncoder();
+
+/**
+ * One line the user's interactive shell passes to `shell` unchanged, whichever shell that is.
+ * Every other byte travels as a `printf %b` octal escape, so the line holds no newline, quote,
+ * or backslash of the script's own.
+ */
+export function shellScriptCommand(shell: ScriptShell, source: string): string {
+  let payload = "";
+  for (const character of source) {
+    if (SCRIPT_LITERAL_CHARACTER_REGEX.test(character)) {
+      payload += character;
+      continue;
+    }
+    for (const byte of utf8.encode(character)) {
+      payload += `\\0${byte.toString(8).padStart(3, "0")}`;
+    }
+  }
+  return `${shell} -c 'eval "$(printf %b "$1")"' ${shell} '${payload}'`;
 }
 
 export function extractPreCodeMeta(node: unknown): string | undefined {

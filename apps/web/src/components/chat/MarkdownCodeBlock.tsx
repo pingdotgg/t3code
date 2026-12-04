@@ -24,6 +24,7 @@ import {
   createHighlightCacheKey,
   estimateHighlightedSize,
   extractFenceLanguage,
+  runnableShellCommand,
 } from "./MarkdownCodeBlock.logic";
 import { reportMarkdownActionFailure } from "./markdownActionFailure";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -135,6 +136,7 @@ export function MarkdownCodeBlock({
   fenceTitle,
   theme,
   onRunShellCommand,
+  runMarker = false,
   isStreaming,
   viewToggle,
   canWrap = true,
@@ -146,6 +148,7 @@ export function MarkdownCodeBlock({
   fenceTitle: string | null;
   theme: "light" | "dark";
   onRunShellCommand?: ((command: string) => void) | undefined;
+  runMarker?: boolean;
   isStreaming: boolean;
   viewToggle?: ReactNode;
   canWrap?: boolean;
@@ -170,17 +173,10 @@ export function MarkdownCodeBlock({
   const wrapped = wrapOverride ?? defaultWrapped;
   const wrapLabel = wrapped ? gt`Disable line wrap` : gt`Wrap lines`;
   const copyLabel = copied ? gt`Copied` : gt`Copy code`;
-  const command = code.trim();
-  const canRun =
-    onRunShellCommand !== undefined &&
-    !isStreaming &&
-    /^(?:sh|bash|zsh|fish|shell|powershell|pwsh)$/.test(language) &&
-    code.endsWith("\n") &&
-    command.length > 0 &&
-    !command.endsWith("\\") &&
-    // Control and invisible format characters (bidi overrides, zero-width) can
-    // make the rendered command differ from what the terminal would receive.
-    !/[\p{Cc}\p{Cf}]/u.test(code.slice(0, -1));
+  const command =
+    onRunShellCommand !== undefined && !isStreaming
+      ? runnableShellCommand(code, language, runMarker)
+      : null;
 
   const handleCopy = () => copyToClipboard(code.endsWith("\n") ? code.slice(0, -1) : code);
 
@@ -243,7 +239,7 @@ export function MarkdownCodeBlock({
               <WrapTextIcon className="size-3" />
             </SharedTooltipTrigger>
           ) : null}
-          {canRun ? (
+          {command !== null ? (
             <SharedTooltipTrigger
               label={gt`Run in terminal`}
               render={
@@ -251,7 +247,7 @@ export function MarkdownCodeBlock({
                   type="button"
                   variant="ghost-muted"
                   size="icon-xs"
-                  onClick={() => onRunShellCommand(command)}
+                  onClick={() => onRunShellCommand?.(command)}
                   aria-label={gt`Run in terminal`}
                 />
               }

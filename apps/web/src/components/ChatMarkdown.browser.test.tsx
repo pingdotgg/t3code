@@ -196,6 +196,7 @@ import {
   readAloudHighlightRoot,
   readAloudSourceAt,
 } from "../speech/readAloudHighlight";
+import { shellScriptCommand } from "./chat/MarkdownCodeBlock.logic";
 
 it("paints the block and the repeated word being read aloud, and clears them on stop", async () => {
   const markdown = "Intro.\n\n- The cat saw the **cat** nap.\n  - nested cat";
@@ -592,6 +593,35 @@ describe("ChatMarkdown streaming", () => {
       await rerender(message(text));
       expect(runButtons()).toHaveLength(0);
     }
+  });
+
+  it("runs a multi-line shell block marked run as one script", async () => {
+    setup();
+    const onRunShellCommand = vi.fn();
+    const source = "cat > /tmp/check.py <<'EOF'\nprint(1)\nEOF\npython3 /tmp/check.py";
+    const message = (text: string, isStreaming = false) => (
+      <ChatMarkdown
+        cwd="/tmp/project"
+        text={text}
+        isStreaming={isStreaming}
+        onRunShellCommand={onRunShellCommand}
+      />
+    );
+    const marked = `\`\`\`bash run title="check.sh"\n${source}\n\`\`\``;
+    await using screen = await render(message(marked, true));
+    const { container, rerender } = screen;
+    const runButtons = () => buttonsLabelled(container, "Run in terminal");
+    expect(runButtons()).toHaveLength(0);
+
+    await rerender(message(marked));
+    const header = container.querySelector(".chat-markdown-codeblock-header")!;
+    expect(header.textContent).toContain("check.sh");
+    expect(header.textContent).not.toMatch(/\brun\b/);
+    await act(async () => runButtons()[0]!.click());
+    expect(onRunShellCommand).toHaveBeenCalledExactlyOnceWith(shellScriptCommand("bash", source));
+
+    await rerender(message("```bash run\necho one\necho two"));
+    expect(runButtons()).toHaveLength(0);
   });
 
   it("edits the current task text and marker after reusing a renderer", async () => {
