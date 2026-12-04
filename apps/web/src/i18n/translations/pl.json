@@ -19329,6 +19329,8 @@
   "5316e9d9a5da0eb9": [["value"], "s"],
   "0c53d0b57b217d4b": [["value"], "m"],
   "23fe7d8dce85d3f8": [["value"], "h"],
+  "2c50aed59a4f08c7": [["value"], " min"],
+  "7fd6e543b3d475d1": [["value"], " godz."],
   "f0d5a188e60dd51a": "Próbkowanie na żądanie",
   "b0e5817c14c6f615": ["Próbkowanie co ", ["ms"], " ms"],
   "bc3ae76f5d649085": [
@@ -23872,5 +23874,13 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "ce02217e83bceb77": "Ten obraz dysku jest uszkodzony.",
+  "e18015e452847023": "Podgląd obsługuje obrazy dysków z woluminem HFS+.",
+  "9e9790c111ff47b6": "Ten obraz dysku używa systemu APFS, którego nie można jeszcze wyświetlić w podglądzie.",
+  "77d412cf9a4857cc": "Ten obraz dysku jest zaszyfrowany.",
+  "08ec49219b8af68b": "Wyświetlenie zawartości tego obrazu dysku wymaga ponad 128 MB danych.",
+  "4759a926847895e6": "Ten obraz dysku zawiera ponad 100 000 pozycji.",
+  "329513aa4f6f5551": "Ten obraz dysku używa formatu kompresji, którego nie można wyświetlić w podglądzie. Obsługiwane są obrazy zlib i ADC.",
+  "9f09c8b236bb151d": "Ten plik jest zapisany w postaci skompresowanej i nie można go wyświetlić w podglądzie."
 }
