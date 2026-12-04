@@ -169,24 +169,27 @@ describe("parseElicitationForm", () => {
           targets: { type: "array", minItems: 1, items },
           extras: { type: "array", items },
           platforms: { type: "array", minItems: 1, items },
+          pair: { type: "array", minItems: 2, items },
         },
-        required: ["targets"],
+        required: ["targets", "pair"],
       },
       "Choose",
     );
     assert(form !== undefined);
     assert.deepStrictEqual(
-      form.questions.map((question) => [question.id, question.required]),
+      form.questions.map((question) => [question.id, question.required, question.minSelections]),
       [
-        ["targets", true],
-        ["extras", undefined],
-        ["platforms", undefined],
+        ["targets", true, undefined],
+        ["extras", undefined, undefined],
+        ["platforms", undefined, undefined],
+        ["pair", true, 2],
       ],
     );
-    assert.deepStrictEqual(form.content({ targets: ["web"], extras: [], platforms: [] }), {
-      targets: ["web"],
-      extras: [],
-    });
+    assert.isUndefined(form.content({ targets: ["web"], pair: ["web"] }));
+    assert.deepStrictEqual(
+      form.content({ targets: ["web"], extras: [], platforms: [], pair: ["web", "mobile"] }),
+      { targets: ["web"], extras: [], pair: ["web", "mobile"] },
+    );
   });
 
   it("marks optional number and integer fields as not required and omits blank answers", () => {
