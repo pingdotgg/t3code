@@ -463,6 +463,112 @@ describe("buildResourceTelemetryHistory", () => {
     expect(delta.buckets[1]!.ioWriteBytes).toBe(4_000);
   });
 
+  it("includes interior buckets whose per-process baselines aged out before an absent preceding snapshot", () => {
+    const bucketMs = 2_000;
+    const windowMs = 14_000;
+    const firstReadAtMs = STARTED_AT_MS + 16_500;
+    const secondReadAtMs = STARTED_AT_MS + 18_500;
+    const withoutChild = (sample: ResourceMonitorSnapshotEvent): ResourceMonitorSnapshotEvent => ({
+      ...sample,
+      processes: sample.processes.filter((process) => process.pid !== CHILD_PID),
+    });
+    const snapshots = [
+      snapshot(1, STARTED_AT_MS + 2_000, 100, 1_000),
+      withoutChild(snapshot(2, STARTED_AT_MS + 4_000, 0, 0)),
+      withoutChild(snapshot(3, STARTED_AT_MS + 5_000, 0, 0)),
+      snapshot(4, STARTED_AT_MS + 6_000, 350, 5_000),
+      snapshot(5, STARTED_AT_MS + 10_000, 450, 6_000),
+      snapshot(6, STARTED_AT_MS + 14_000, 550, 7_000),
+      snapshot(7, STARTED_AT_MS + 16_000, 650, 8_000),
+      snapshot(8, STARTED_AT_MS + 18_000, 750, 9_000),
+    ];
+
+    const first = buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(firstReadAtMs),
+      windowMs,
+      bucketMs,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.none(),
+      desktopSnapshot: Option.none(),
+      snapshots: snapshots.slice(0, 7),
+      health,
+    });
+    const lastStartedAtMs = DateTime.toEpochMillis(
+      first.buckets[first.buckets.length - 1]!.startedAt,
+    );
+
+    const mergeBuckets = (
+      previous: typeof first.buckets,
+      incoming: typeof first.buckets,
+      windowStartMs: number,
+    ) => {
+      const bySlot = new Map<number, (typeof first.buckets)[number]>();
+      for (const bucket of incoming) {
+        const startMs = DateTime.toEpochMillis(bucket.startedAt);
+        bySlot.set(Math.floor(startMs / bucketMs) * bucketMs, bucket);
+      }
+      for (const bucket of previous) {
+        const startMs = DateTime.toEpochMillis(bucket.startedAt);
+        if (startMs < windowStartMs) continue;
+        const slot = Math.floor(startMs / bucketMs) * bucketMs;
+        if (!bySlot.has(slot)) {
+          bySlot.set(slot, bucket);
+        }
+      }
+      return [...bySlot.values()].toSorted(
+        (left, right) =>
+          DateTime.toEpochMillis(left.startedAt) - DateTime.toEpochMillis(right.startedAt),
+      );
+    };
+
+    for (const secondSnapshots of [snapshots, snapshots.slice(1)]) {
+      const delta = buildResourceTelemetryHistory({
+        readAt: DateTime.makeUnsafe(secondReadAtMs),
+        windowMs,
+        bucketMs,
+        sinceTimestamp: lastStartedAtMs,
+        sampleIntervalMs: 1_000,
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        desktopSnapshot: Option.none(),
+        snapshots: secondSnapshots,
+        health,
+      });
+      const fullAtSecond = buildResourceTelemetryHistory({
+        readAt: DateTime.makeUnsafe(secondReadAtMs),
+        windowMs,
+        bucketMs,
+        sampleIntervalMs: 1_000,
+        serverPid: SERVER_PID,
+        sidecarPid: Option.none(),
+        desktopSnapshot: Option.none(),
+        snapshots: secondSnapshots,
+        health,
+      });
+
+      const sixSecondFirst = first.buckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 6_000,
+      );
+      const sixSecondDelta = delta.buckets.find(
+        (bucket) => DateTime.toEpochMillis(bucket.startedAt) === STARTED_AT_MS + 6_000,
+      );
+      expect(sixSecondFirst?.ioWriteBytes).toBe(4_000);
+      expect(delta.incremental).toBe(true);
+      expect(sixSecondDelta?.ioWriteBytes).toBe(0);
+      expect(mergeBuckets(first.buckets, delta.buckets, secondReadAtMs - windowMs)).toEqual(
+        fullAtSecond.buckets,
+      );
+      expect(
+        mergeBuckets(
+          first.legacyBackendBuckets,
+          delta.legacyBackendBuckets,
+          secondReadAtMs - windowMs,
+        ),
+      ).toEqual(fullAtSecond.legacyBackendBuckets);
+    }
+  });
+
   it("falls back to a full window when sinceTimestamp is outside [windowStart, readAt]", () => {
     const readAtMs = STARTED_AT_MS + 60_000;
     const windowMs = 30_000;

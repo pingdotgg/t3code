@@ -3299,6 +3299,29 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
   expect(pullRequestRefreshMatchesRef(p2Turn, crossProjectRef, p2)).toBe(true);
   expect(pullRequestRefreshMatchesRef(p2Turn, pr1, p1)).toBe(false);
 
+  // Stack reader without a known serving project conservatively matches same-host project events,
+  // excludes other hosts, and narrows once the serving project is known.
+  const externalStackRef = {
+    projectId: p1,
+    host: "github.com",
+    repository: "external/oss",
+    number: 9,
+  };
+  const gitlabP3Turn = {
+    revision: 4,
+    scope: {
+      projectId: p3,
+      projectIds: [p3],
+      repositories: [{ host: "gitlab.com", repository: "acme/ops" }],
+    },
+    reason: "turn" as const,
+  };
+  expect(pullRequestRefreshMatchesStack(p2RepoTurn, externalStackRef)).toBe(true);
+  expect(pullRequestRefreshMatchesStack(gitlabP3Turn, externalStackRef)).toBe(false);
+  expect(pullRequestRefreshMatchesStack(p2RepoTurn, externalStackRef, p1)).toBe(false);
+  expect(pullRequestRefreshMatchesStack(p2RepoTurn, externalStackRef, p2)).toBe(true);
+  expect(pullRequestRefreshMatchesStack(p2RepoTurn, pr1WithoutHost)).toBe(false);
+
   // Mounted query ignores >64 unrelated events; quiet reconnect replays do not bump revision.
   let log = EMPTY_PULL_REQUEST_REFRESH_LOG;
   let mountedState = advanceScopedPullRequestRefreshState(undefined, log, (event) =>
@@ -3373,6 +3396,36 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
     pullRequestRefreshMatchesRef(event, pr1),
   );
   expect(afterNext.matchingRevision).toBe(76);
+
+  // Revision gap followed by an unscoped plain turn clears `reason` as well as `scope` so mounted
+  // lists catch missed mutations, while a consecutive unscoped plain turn still skips lists.
+  let listLog = appendPullRequestRefreshLog(EMPTY_PULL_REQUEST_REFRESH_LOG, {
+    revision: 1,
+    scope: { projectId: p1 },
+    reason: "turn",
+  });
+  let listState = advanceScopedPullRequestRefreshState(undefined, listLog, (event) =>
+    pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  expect(listState.matchingRevision).toBe(0);
+
+  listLog = appendPullRequestRefreshLog(listLog, {
+    revision: 3,
+    reason: "turn",
+  });
+  listState = advanceScopedPullRequestRefreshState(listState, listLog, (event) =>
+    pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  expect(listState.matchingRevision).toBe(3);
+
+  listLog = appendPullRequestRefreshLog(listLog, {
+    revision: 4,
+    reason: "turn",
+  });
+  listState = advanceScopedPullRequestRefreshState(listState, listLog, (event) =>
+    pullRequestRefreshMatchesList(event, { projectId: p1 }),
+  );
+  expect(listState.matchingRevision).toBe(3);
 });
 
 it.effect(
@@ -3769,6 +3822,133 @@ it.effect(
           crossDetail: 2,
           crossActivity: 2,
         });
+      }),
+    ),
+);
+
+it.effect(
+  "refreshes standalone cross-project stack readers before detail answers and narrows once serving project is known",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const p1 = ProjectId.make("project-1");
+        const p2 = ProjectId.make("project-2");
+        const p3 = ProjectId.make("project-3");
+        const p4 = ProjectId.make("project-4");
+        const crossRef = {
+          projectId: p1,
+          host: "github.example.com",
+          repository: "external/oss",
+          number: 9,
+        };
+        let stackReads = 0;
+        let detailReads = 0;
+        const waiters: Array<{
+          readonly check: () => boolean;
+          readonly done: Deferred.Deferred<void>;
+        }> = [];
+        const notify = () => {
+          for (let index = waiters.length - 1; index >= 0; index -= 1) {
+            const waiter = waiters[index]!;
+            if (waiter.check()) {
+              waiters.splice(index, 1);
+              Deferred.doneUnsafe(waiter.done, Exit.void);
+            }
+          }
+        };
+        const waitUntil = (check: () => boolean) =>
+          Effect.suspend(() => {
+            if (check()) return Effect.void;
+            const done = Deferred.makeUnsafe<void>();
+            waiters.push({ check, done });
+            return Deferred.await(done);
+          });
+        const client = actionReplyClient({
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromPubSub(signals),
+          [WS_METHODS.pullRequestsStack]: () =>
+            Effect.sync(() => {
+              stackReads += 1;
+              notify();
+              return null;
+            }),
+          [WS_METHODS.pullRequestsDetail]: () =>
+            Effect.sync(() => {
+              detailReads += 1;
+              notify();
+              return {
+                ...actionReference,
+                projectId: p2,
+                repository: crossRef.repository,
+                number: crossRef.number,
+                state: "open",
+                observedAt: 100,
+              };
+            }),
+        });
+        const { atoms, registry, runtime } = yield* makeTestRuntime(client);
+        const stacks = createPullRequestStackAtomFamily(runtime, atoms.refreshes);
+        const stackAtom = stacks({ environmentId: TARGET.environmentId, input: crossRef });
+        const unmountStack = registry.mount(stackAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmountStack));
+        yield* Effect.promise(() => executeAtomQuery(registry, stackAtom));
+        expect(stackReads).toBe(1);
+
+        // Before detail answers, a same-host project turn (p2) refreshes the stack reader.
+        yield* PubSub.publish(signals, {
+          revision: 1,
+          scope: {
+            projectId: p2,
+            projectIds: [p2],
+            repositories: [{ host: "github.example.com", repository: "acme/api" }],
+          },
+          reason: "turn",
+        });
+        yield* waitUntil(() => stackReads === 2);
+
+        // A different-host project turn (p4 on gitlab) is excluded even before detail answers.
+        yield* PubSub.publish(signals, {
+          revision: 2,
+          scope: {
+            projectId: p4,
+            projectIds: [p4],
+            repositories: [{ host: "gitlab.example.com", repository: "acme/ops" }],
+          },
+          reason: "turn",
+        });
+        yield* Effect.yieldNow;
+        expect(stackReads).toBe(2);
+
+        // Once detail answers with serving project p2, unrelated same-host p3 is excluded while p2 still matches.
+        const detailAtom = atoms.detail({ environmentId: TARGET.environmentId, input: crossRef });
+        const unmountDetail = registry.mount(detailAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmountDetail));
+        yield* Effect.promise(() => executeAtomQuery(registry, detailAtom));
+        expect(detailReads).toBe(1);
+
+        yield* PubSub.publish(signals, {
+          revision: 3,
+          scope: {
+            projectId: p3,
+            projectIds: [p3],
+            repositories: [{ host: "github.example.com", repository: "acme/other" }],
+          },
+          reason: "turn",
+        });
+        yield* Effect.yieldNow;
+        expect(stackReads).toBe(2);
+
+        yield* PubSub.publish(signals, {
+          revision: 4,
+          scope: {
+            projectId: p2,
+            projectIds: [p2],
+            repositories: [{ host: "github.example.com", repository: "acme/api" }],
+          },
+          reason: "turn",
+        });
+        yield* waitUntil(() => stackReads === 3 && detailReads === 2);
+        expect(stackReads).toBe(3);
       }),
     ),
 );

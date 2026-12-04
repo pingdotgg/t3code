@@ -870,12 +870,11 @@ export function appendPullRequestRefreshLog(
     previousSignal !== undefined &&
     (raw.revision <= previousSignal.revision || raw.revision > previousSignal.revision + 1);
   const nextRevision = raw.revision > log.latestRevision ? raw.revision : log.latestRevision + 1;
-  const recorded: PullRequestRefreshEvent =
-    missedIntermediate && raw.scope !== undefined
-      ? { revision: nextRevision }
-      : nextRevision === raw.revision
-        ? raw
-        : { ...raw, revision: nextRevision };
+  const recorded: PullRequestRefreshEvent = missedIntermediate
+    ? { revision: nextRevision }
+    : nextRevision === raw.revision
+      ? raw
+      : { ...raw, revision: nextRevision };
   if (log.events.length >= PULL_REQUEST_REFRESH_LOG_LIMIT) {
     const dropCount = log.events.length - PULL_REQUEST_REFRESH_LOG_LIMIT + 1;
     const dropped = log.events[dropCount - 1];
@@ -1035,7 +1034,18 @@ export function pullRequestRefreshMatchesStack(
     return true;
   }
   if (scope.projectIds !== undefined || scope.projectId !== undefined) {
-    return scopeMatchesProject(scope, target.projectId, resolvedProjectId);
+    if (scopeMatchesProject(scope, target.projectId, resolvedProjectId)) {
+      return true;
+    }
+    // Without a known serving project, cross-project reads can route through any same-host checkout.
+    if (resolvedProjectId === undefined && target.host !== undefined) {
+      if (scope.repositories === undefined || scope.repositories.length === 0) {
+        return true;
+      }
+      const targetHost = target.host.toLowerCase();
+      return scope.repositories.some((entry) => entry.host.toLowerCase() === targetHost);
+    }
+    return false;
   }
   return true;
 }
@@ -1131,10 +1141,6 @@ function recordServingProject(
 ): void {
   const map = servingProjectsFor(refreshes);
   const key = refRefreshKey(environmentId, input);
-  if (resolvedProjectId === input.projectId) {
-    map.delete(key);
-    return;
-  }
   map.delete(key);
   map.set(key, resolvedProjectId);
   if (map.size > SERVING_PROJECT_CACHE_LIMIT) {

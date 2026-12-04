@@ -24048,16 +24048,15 @@
     ]
   ],
   "34bb5bc6948a02bf": [
-    "Nie udało się wczytać ",
+    "Nie udało się wczytać aktywności ",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "merge request",
-        "other": "pull request"
+        "cr": "zgłoszenia zmian",
+        "mr": "merge requesta",
+        "other": "pull requesta"
       }
-    ],
-    " aktywności"
+    ]
   ]
 }

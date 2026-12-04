@@ -12,6 +12,7 @@ import * as Option from "effect/Option";
 
 import {
   emptyTelemetryCounters,
+  MAX_DELTA_INTERVAL_MS,
   mergeProcesses,
   processIdentityKey,
   type ProcessState,
@@ -194,7 +195,8 @@ export function buildResourceTelemetryHistory(
   const previous = new Map<string, ProcessState>();
   const counters = emptyTelemetryCounters();
   let previousSnapshotAtMs: number | undefined;
-  let firstProratedSampleAtMs: number | undefined;
+  const baselineHorizonMs = precedingSnapshot?.sampledAtUnixMs ?? windowStartMs;
+  const recomputedSlotStarts = new Set<number>([alignedBucketStart(windowStartMs, bucketMs)]);
 
   for (const snapshot of snapshots) {
     const deltaWindowFraction =
@@ -230,6 +232,28 @@ export function buildResourceTelemetryHistory(
         process.startTimeMs === undefined ? [] : [[process.pid, process.startTimeMs] as const],
       ),
     );
+    const inWindow = snapshot.sampledAtUnixMs >= windowStartMs;
+    if (inWindow) {
+      const slotMs = alignedBucketStart(snapshot.sampledAtUnixMs, bucketMs);
+      if (deltaWindowFraction < 1) {
+        recomputedSlotStarts.add(slotMs);
+      } else {
+        for (const process of snapshot.processes) {
+          const identityKey = processIdentityKey(process.pid, process.startTimeMs);
+          const previousState = previous.get(identityKey);
+          if (
+            (previousState === undefined &&
+              snapshot.sampledAtUnixMs - baselineHorizonMs <= MAX_DELTA_INTERVAL_MS) ||
+            (electronRootPids.has(process.pid) &&
+              !electronRootStartTimes.has(process.pid) &&
+              previousState?.process.category !== "electron-main")
+          ) {
+            recomputedSlotStarts.add(slotMs);
+            break;
+          }
+        }
+      }
+    }
     const merged = mergeProcesses({
       serverPid: input.serverPid,
       sidecarPid: input.sidecarPid,
@@ -247,11 +271,8 @@ export function buildResourceTelemetryHistory(
     for (const [identityKey, state] of merged.previous) {
       previous.set(identityKey, state);
     }
-    if (snapshot.sampledAtUnixMs < windowStartMs) {
+    if (!inWindow) {
       continue;
-    }
-    if (deltaWindowFraction < 1 && firstProratedSampleAtMs === undefined) {
-      firstProratedSampleAtMs = snapshot.sampledAtUnixMs;
     }
     const deltas =
       deltaWindowFraction === 1
@@ -323,20 +344,11 @@ export function buildResourceTelemetryHistory(
     bucketMs,
     startMs: windowStartMs,
   });
-  const leadingSlotMs = alignedBucketStart(windowStartMs, bucketMs);
-  const proratedSlotMs =
-    firstProratedSampleAtMs === undefined
-      ? undefined
-      : alignedBucketStart(firstProratedSampleAtMs, bucketMs);
   const sliceIncremental = (buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>) =>
     buckets.filter((bucket) => {
       const startedAtMs = DateTime.toEpochMillis(bucket.startedAt);
       const slotMs = alignedBucketStart(startedAtMs, bucketMs);
-      return (
-        slotMs === leadingSlotMs ||
-        (proratedSlotMs !== undefined && slotMs === proratedSlotMs) ||
-        startedAtMs >= tailStartMs
-      );
+      return recomputedSlotStarts.has(slotMs) || startedAtMs >= tailStartMs;
     });
   const slicedBuckets = incrementalRequested ? sliceIncremental(fullBuckets) : fullBuckets;
   const isIncremental = incrementalRequested && slicedBuckets.length < fullBuckets.length;

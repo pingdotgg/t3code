@@ -20907,16 +20907,16 @@
     ]
   ],
   "34bb5bc6948a02bf": [
-    "无法加载 ",
+    "无法加载",
     [
       "term",
       "select",
       {
-        "cr": "change request",
-        "mr": "MR",
-        "other": "PR"
+        "cr": "变更请求",
+        "mr": " MR ",
+        "other": " PR "
       }
     ],
-    " 活动"
+    "活动"
   ]
 }
