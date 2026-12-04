@@ -896,6 +896,48 @@ it.layer(
     }),
   );
 
+  it.effect("hands query replies to a live viewer when the answering viewer falls behind", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      const stalled = yield* Stream.toPull(manager.attachOutputStream(input, "stalled"));
+      yield* stalled;
+      let liveBytes = 0;
+      const burstSeen = yield* Deferred.make<void>();
+      const block = "\x7f".repeat(1024 * 1024);
+      const blocks = 9;
+      const stopLive = yield* manager.attachStream(
+        input,
+        (event) => {
+          if (event.type !== "output") return Effect.void;
+          liveBytes += event.data.length;
+          return liveBytes >= block.length * blocks
+            ? Deferred.succeed(burstSeen, undefined).pipe(Effect.asVoid)
+            : Effect.void;
+        },
+        undefined,
+        "live",
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(stopLive));
+      const process = ptyAdapter.processes[0]!;
+      const write = (viewerId: string, data: string) =>
+        manager.write(
+          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data, reply: true },
+          viewerId,
+        );
+
+      yield* write("stalled", "\x1b[1;1R");
+      yield* write("live", "\x1b[1;2R");
+      expect(process.writes).toEqual(["\x1b[1;1R"]);
+
+      for (let index = 0; index < blocks; index += 1) process.emitData(block);
+      yield* Deferred.await(burstSeen);
+      yield* write("live", "\x1b[2;2R");
+      yield* write("stalled", "\x1b[2;1R");
+      expect(process.writes).toEqual(["\x1b[1;1R", "\x1b[2;2R"]);
+    }),
+  );
+
   it.effect.each(["complete", "abort", "timeout", "close"] as const)(
     "releases pending terminal input after paste %s",
     (interruption) =>
