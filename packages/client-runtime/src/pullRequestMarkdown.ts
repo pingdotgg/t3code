@@ -57,6 +57,8 @@ const VIDEO_TAG_MAX_LINES = 8;
 // A tab after up to three spaces still reaches the fourth column.
 const INDENTED_CODE_PATTERN = /^(?: {4}| {0,3}\t)/u;
 const HTML_COMMENT_START_PATTERN = /^ {0,3}<!--/u;
+const HTML_PRE_START_PATTERN = /^ {0,3}<pre(?=[ \t>]|\r?$)/iu;
+const HTML_PRE_END_PATTERN = /<\/pre>/iu;
 const BARE_URL_PATTERN = /^<?(https?:\/\/\S+?)>?$/u;
 const IMAGE_EXTENSION_PATTERN = /\.(?:png|jpe?g|gif|webp|avif|heic|heif|svg)$/iu;
 // A destination unescapes backslashed ASCII punctuation and decodes character references
@@ -364,6 +366,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     readonly itemIndent: number;
   } | null = null;
   let openComment = false;
+  let openPre = false;
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
@@ -389,6 +392,11 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
     if (markdown.length === 0) markdownStart = lineStart;
+    if (openPre) {
+      openPre = !HTML_PRE_END_PATTERN.test(line);
+      markdown.push(line);
+      continue;
+    }
     if (openComment) {
       if (line.includes("-->")) {
         openComment = false;
@@ -467,6 +475,11 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
     if (HTML_COMMENT_START_PATTERN.test(line)) {
       openComment = !line.includes("-->");
+      markdown.push(line);
+      continue;
+    }
+    if (HTML_PRE_START_PATTERN.test(index === 0 ? line.replace(/^\uFEFF/u, "") : line)) {
+      openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
       continue;
     }
