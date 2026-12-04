@@ -68,7 +68,6 @@ import {
   contextUsageForHandoff,
   historicalMessage,
   latestNativeContextUsage,
-  limitCommandOutput,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
   deliverContextHandoffs,
@@ -1487,6 +1486,13 @@ export const layer: Layer.Layer<
         const deliveredItemIds = new Set(
           settledHandoffs.flatMap((handoff) => handoff.delivery?.itemIds ?? []),
         );
+        const deliveredText = new Map(
+          settledHandoffs.flatMap((handoff) =>
+            (handoff.history?.messages ?? [])
+              .filter((message) => deliveredItemIds.has(message.itemId))
+              .map((message) => [message.itemId, message.text] as const),
+          ),
+        );
         const coveredItemIds = new Set([
           ...deliveredItemIds,
           ...settledHandoffs.flatMap((handoff) => handoff.delivery?.omittedItemIds ?? []),
@@ -1545,17 +1551,16 @@ export const layer: Layer.Layer<
                       !legacyRecoveredRunIds.has(item.runId)));
                 if (item.runId === run.id || (!acceptedNatively && !deliveredItemIds.has(item.id)))
                   return sum;
-                const historical = historicalMessage(
-                  acceptedNatively ? item : limitCommandOutput(item),
-                );
+                // Handed-off items occupy the text the handoff stored, not the full turn item.
+                const text = acceptedNatively
+                  ? historicalMessage(item)?.text
+                  : (deliveredText.get(item.id) ?? historicalMessage(item)?.text);
                 const nativeAttachments =
                   item.type === "user_message" && acceptedNatively
                     ? attachmentTokenAllowance(item.attachments)
                     : 0;
                 return (
-                  sum +
-                  (historical === null ? 0 : estimateTextTokens(historical.text)) +
-                  nativeAttachments
+                  sum + (text === undefined ? 0 : estimateTextTokens(text)) + nativeAttachments
                 );
               }, 0)
             : 0;
