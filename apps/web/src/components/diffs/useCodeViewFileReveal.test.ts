@@ -212,6 +212,36 @@ describe("createCodeViewFileReveal", () => {
     reveal.flush();
     expect(remounted.scrolls).toEqual([{ type: "range", id: "a", range, align: "center" }]);
 
+    // A remounted viewer starts at the top, so an off-screen file must be scrolled into view again.
+    const virtualized = () => {
+      const view = viewer(["a"]);
+      let rendered = false;
+      const file = { getLinePosition: () => ({ top: 100, height: 20 }) };
+      const instance = { getRenderedItems: () => (rendered ? [{ id: "a", instance: file }] : []) };
+      return {
+        ...view,
+        show: () => {
+          rendered = true;
+        },
+        getInstance: () => instance,
+      };
+    };
+    const beforeRemount = virtualized();
+    const afterRemount = virtualized();
+    reveal.attach(beforeRemount);
+    reveal.request("a", range);
+    beforeRemount.show();
+    reveal.flush();
+    reveal.attach(null);
+    reveal.attach(afterRemount);
+    expect(afterRemount.scrolls).toEqual([{ type: "item", id: "a", align: "start" }]);
+    afterRemount.show();
+    reveal.flush();
+    expect(afterRemount.scrolls).toEqual([
+      { type: "item", id: "a", align: "start" },
+      { type: "range", id: "a", range, align: "center" },
+    ]);
+
     // Scrolling away before that second pass keeps the user where they went.
     const scrolledAway = viewer(["a"]);
     reveal.request("a", range);
