@@ -39,6 +39,7 @@ interface RateLimitEntry {
   readonly attempt: number;
   readonly generation: number;
   readonly retryAt: number;
+  readonly unauthenticatedDetail?: string | undefined;
 }
 
 export class SourceControlRateLimitPausedError extends Schema.TaggedError<SourceControlRateLimitPausedError>()(
@@ -47,10 +48,14 @@ export class SourceControlRateLimitPausedError extends Schema.TaggedError<Source
     provider: SourceControlProviderKindSchema,
     host: Schema.String,
     retryAt: Schema.Number,
+    unauthenticatedDetail: Schema.optional(Schema.String),
   },
 ) {
   get detail(): string {
-    return `${this.provider} requests to ${this.host} are paused until the rate limit resets.`;
+    return (
+      this.unauthenticatedDetail ??
+      `${this.provider} requests to ${this.host} are paused until the rate limit resets.`
+    );
   }
 
   override get message(): string {
@@ -66,7 +71,10 @@ export class SourceControlRateLimit extends Context.Service<
       options?: { readonly allowPaused: boolean },
     ) => Effect.Effect<number, SourceControlRateLimitPausedError>;
     readonly recordRateLimit: (
-      input: RateLimitLease & { readonly retryAt?: number | undefined },
+      input: RateLimitLease & {
+        readonly retryAt?: number | undefined;
+        readonly unauthenticatedDetail?: string | undefined;
+      },
     ) => Effect.Effect<void>;
     readonly recordSuccess: (input: RateLimitLease) => Effect.Effect<void>;
   }
@@ -110,6 +118,7 @@ export const make = Effect.gen(function* () {
         provider: input.provider,
         host: input.host.trim().toLowerCase(),
         retryAt: entry.retryAt,
+        unauthenticatedDetail: entry.unauthenticatedDetail,
       });
     }
     return entry?.generation ?? 0;
@@ -132,7 +141,12 @@ export const make = Effect.gen(function* () {
             : previous.retryAt;
         if (retryAt === previous.retryAt) return current;
         const next = new Map(current);
-        next.set(key, { ...previous, retryAt });
+        next.set(key, {
+          ...previous,
+          retryAt,
+          unauthenticatedDetail:
+            previous.retryAt > now ? previous.unauthenticatedDetail : input.unauthenticatedDetail,
+        });
         return next;
       }
 
@@ -150,6 +164,10 @@ export const make = Effect.gen(function* () {
         attempt,
         generation: Math.max(previous?.generation ?? 0, input.lease) + 1,
         retryAt,
+        unauthenticatedDetail:
+          previous !== undefined && previous.retryAt > now
+            ? previous.unauthenticatedDetail
+            : input.unauthenticatedDetail,
       });
       return next;
     });

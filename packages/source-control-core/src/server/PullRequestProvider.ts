@@ -381,7 +381,7 @@ export interface PullRequestProviderApi {
    */
   readonly unavailableRequirement?: {
     readonly missing: string;
-    readonly unauthenticated: string;
+    readonly unauthenticated: string | ((error: PullRequestProviderError) => string);
   };
   readonly mergeMessageRewrite?: (message: string) => string;
   /** Use matching checkout keys instead of `owner/name`. */

@@ -6,6 +6,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import type { Scope } from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import {
   GitRefName,
@@ -117,6 +118,36 @@ export class BitbucketRequestError extends Schema.TaggedError<BitbucketRequestEr
   }
 }
 
+export class BitbucketAuthenticationError extends Schema.TaggedError<
+  BitbucketAuthenticationError,
+  { readonly brand: unique symbol }
+>()("BitbucketAuthenticationError", {
+  operation: BitbucketApiOperation,
+  status: Schema.Literals([401, 403, 429]),
+  credentialed: Schema.Boolean,
+  retryAt: Schema.optional(Schema.Number),
+}) {
+  get detail(): string {
+    if (!this.credentialed) {
+      return "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.";
+    }
+    if (this.status === 403) {
+      return "Your Bitbucket token can't access this repository or action.";
+    }
+    return "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.";
+  }
+
+  override get message(): string {
+    return `Bitbucket API failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
+function responseDetail(status: number): string {
+  return status === 429
+    ? "Bitbucket's rate limit was reached. Try again later."
+    : `Bitbucket returned HTTP ${status}.`;
+}
+
 export class BitbucketResponseError extends Schema.TaggedError<BitbucketResponseError>()(
   "BitbucketResponseError",
   {
@@ -128,7 +159,7 @@ export class BitbucketResponseError extends Schema.TaggedError<BitbucketResponse
   },
 ) {
   get detail(): string {
-    return `Bitbucket returned HTTP ${this.status}.`;
+    return responseDetail(this.status);
   }
 
   override get message(): string {
@@ -146,7 +177,7 @@ export class BitbucketResponseBodyReadError extends Schema.TaggedError<Bitbucket
   },
 ) {
   get detail(): string {
-    return `Bitbucket returned HTTP ${this.status}.`;
+    return responseDetail(this.status);
   }
 
   override get message(): string {
@@ -273,6 +304,7 @@ export const BitbucketApiError = Schema.Union([
   BitbucketUntrustedUrlError,
   BitbucketRepositoryLocatorError,
   BitbucketRequestError,
+  BitbucketAuthenticationError,
   BitbucketResponseError,
   BitbucketResponseBodyReadError,
   BitbucketResponseDecodeError,
@@ -629,8 +661,16 @@ const responseError = Effect.fn("BitbucketApi.responseError")(function* (
   operation: BitbucketApiOperation,
   response: HttpClientResponse.HttpClientResponse,
 ): Effect.fn.Return<never, BitbucketApiError> {
+  const status = response.status;
+  const credentialed = response.request.headers.authorization !== undefined;
+  if (status === 401 || status === 403) {
+    return yield* new BitbucketAuthenticationError({ operation, status, credentialed });
+  }
   const now = yield* Clock.currentTimeMillis;
   const retryAt = SourceControlRateLimit.retryAtFromHeader(response.headers["retry-after"], now);
+  if (status === 429 && !credentialed) {
+    return yield* new BitbucketAuthenticationError({ operation, status, credentialed, retryAt });
+  }
   const collected = yield* collectUint8StreamText({
     stream: response.stream,
     maxBytes: DEFAULT_MAX_RESPONSE_BYTES,
@@ -658,11 +698,11 @@ export const make = Effect.gen(function* () {
   const config = yield* BitbucketApiEnvConfig;
   const host = yield* SourceControlHost.SourceControlHost;
   const git = host.git;
-  const httpClient = yield* HttpClient.HttpClient;
+  const httpClient = HttpClient.withScope(yield* HttpClient.HttpClient);
   const fileSystem = yield* FileSystem.FileSystem;
   const limits = yield* SourceControlRateLimit.SourceControlRateLimit;
   const slots = yield* Semaphore.make(CONCURRENCY);
-  // The repository host PullRequestService keys its own backoff under, so both share one pause.
+  // Authenticated requests share the repository-host pause that PullRequestService checks.
   const rateLimitKey = {
     provider: SourceControlProviderKind.make("bitbucket"),
     host: "bitbucket.org",
@@ -699,42 +739,78 @@ export const make = Effect.gen(function* () {
     ),
   );
 
-  const withAuth = (request: HttpClientRequest.HttpClientRequest) =>
-    currentCredential.pipe(
-      Effect.map((credential) =>
-        credential === null
-          ? request
-          : credential.kind === "access-token"
-            ? request.pipe(HttpClientRequest.bearerToken(credential.accessToken))
-            : request.pipe(HttpClientRequest.basicAuth(credential.email, credential.apiToken)),
-      ),
-    );
+  const withAuth = (
+    request: HttpClientRequest.HttpClientRequest,
+    credential: BitbucketCredential | null,
+  ) =>
+    credential === null
+      ? request
+      : credential.kind === "access-token"
+        ? request.pipe(HttpClientRequest.bearerToken(credential.accessToken))
+        : request.pipe(HttpClientRequest.basicAuth(credential.email, credential.apiToken));
 
   /**
-   * Every request waits for one of the shared slots, then honors the pause a 429 starts for the
-   * whole host. Each queued lookup would otherwise spend its own 429 and keep the quota exhausted.
-   * Background reads fail at once while paused; a write or an interactive read has a user waiting
-   * on it, so it still goes out.
+   * Background reads honor the pause for their credential scope. Writes and interactive reads
+   * have a user waiting on them, so they still go out.
    */
   const throttled = Effect.fn("BitbucketApi.throttled")(
-    function* <A, R>(method: string, effect: Effect.Effect<A, BitbucketApiError, R>) {
+    function* <A, R>(
+      operation: BitbucketApiOperation,
+      method: string,
+      run: (credential: BitbucketCredential | null) => Effect.Effect<A, BitbucketApiError, R>,
+    ) {
+      const credential = yield* currentCredential;
       const interactive = yield* SourceControlRateLimit.Interactive;
-      const lease = yield* limits.check(
-        rateLimitKey,
-        interactive || method !== "GET" ? { allowPaused: true } : undefined,
-      );
-      return yield* effect.pipe(
-        Effect.tap(() => limits.recordSuccess({ ...rateLimitKey, lease })),
-        Effect.tapError((error) =>
-          (error._tag === "BitbucketResponseError" ||
-            error._tag === "BitbucketResponseBodyReadError") &&
-          error.status === 429
-            ? limits.recordRateLimit({ ...rateLimitKey, lease, retryAt: error.retryAt })
-            : Effect.void,
+      return yield* Effect.gen(function* () {
+        const lease = yield* limits
+          .check(rateLimitKey, { allowPaused: interactive || method !== "GET" })
+          .pipe(
+            Effect.mapError((error) =>
+              error.unauthenticatedDetail === undefined
+                ? error
+                : new BitbucketAuthenticationError({
+                    operation,
+                    status: 429,
+                    credentialed: false,
+                    retryAt: error.retryAt,
+                  }),
+            ),
+          );
+        return yield* run(credential).pipe(
+          Effect.tap(() => limits.recordSuccess({ ...rateLimitKey, lease })),
+          Effect.tapError((error) =>
+            (error._tag === "BitbucketResponseError" ||
+              error._tag === "BitbucketResponseBodyReadError" ||
+              error._tag === "BitbucketAuthenticationError") &&
+            error.status === 429
+              ? limits.recordRateLimit({
+                  ...rateLimitKey,
+                  lease,
+                  retryAt: error.retryAt,
+                  unauthenticatedDetail:
+                    error._tag === "BitbucketAuthenticationError" ? error.detail : undefined,
+                })
+              : Effect.void,
+          ),
+        );
+      }).pipe(
+        Effect.provideService(
+          SourceControlRateLimit.CredentialScope,
+          credential === null ? "anonymous" : "",
         ),
       );
     },
-    (effect) => slots.withPermit(effect),
+    (effect, operation) =>
+      slots.withPermit(
+        effect.pipe(
+          // Close the transport scope even when a response is rejected before its body is read.
+          Effect.scoped,
+          Effect.timeout(BITBUCKET_API_REQUEST_TIMEOUT),
+          Effect.catchTags({
+            TimeoutError: (cause) => Effect.fail(new BitbucketRequestError({ operation, cause })),
+          }),
+        ),
+      ),
   );
 
   const decodeResponse = <S extends Schema.Top>(
@@ -762,19 +838,10 @@ export const make = Effect.gen(function* () {
     request: HttpClientRequest.HttpClientRequest,
     schema: S,
   ): Effect.Effect<S["Type"], BitbucketApiError, S["DecodingServices"]> =>
-    throttled(
-      request.method,
-      withAuth(request.pipe(HttpClientRequest.acceptJson)).pipe(
-        Effect.flatMap((authed) =>
-          httpClient
-            .execute(authed)
-            .pipe(Effect.mapError((cause) => new BitbucketRequestError({ operation, cause }))),
-        ),
+    throttled(operation, request.method, (credential) =>
+      httpClient.execute(withAuth(request.pipe(HttpClientRequest.acceptJson), credential)).pipe(
+        Effect.mapError((cause) => new BitbucketRequestError({ operation, cause })),
         Effect.flatMap((response) => decodeResponse(operation, schema, response)),
-        Effect.timeout(BITBUCKET_API_REQUEST_TIMEOUT),
-        Effect.catchTags({
-          TimeoutError: (cause) => Effect.fail(new BitbucketRequestError({ operation, cause })),
-        }),
       ),
     );
 
@@ -951,12 +1018,15 @@ export const make = Effect.gen(function* () {
   };
 
   /** Redirects forward auth headers; restrict them to the configured Bitbucket. */
-  const send = (input: {
-    readonly method: "GET" | "POST" | "PUT" | "DELETE";
-    readonly url: string;
-    readonly body?: string;
-    readonly redirects: number;
-  }): Effect.Effect<HttpClientResponse.HttpClientResponse, BitbucketApiError> => {
+  const send = (
+    input: {
+      readonly method: "GET" | "POST" | "PUT" | "DELETE";
+      readonly url: string;
+      readonly body?: string;
+      readonly redirects: number;
+    },
+    credential: BitbucketCredential | null,
+  ): Effect.Effect<HttpClientResponse.HttpClientResponse, BitbucketApiError, Scope> => {
     const url = trustedUrl(input.url);
     if (url === null) {
       return Effect.fail(
@@ -976,17 +1046,8 @@ export const make = Effect.gen(function* () {
       input.body === undefined
         ? base
         : base.pipe(HttpClientRequest.bodyText(input.body, "application/json"));
-    return withAuth(withBody).pipe(
-      Effect.flatMap((request) =>
-        httpClient
-          .execute(request)
-          .pipe(
-            Effect.mapError(
-              (cause): BitbucketApiError =>
-                new BitbucketRequestError({ operation: "request", cause }),
-            ),
-          ),
-      ),
+    return httpClient.execute(withAuth(withBody, credential)).pipe(
+      Effect.mapError((cause) => new BitbucketRequestError({ operation: "request", cause })),
       Effect.flatMap((response) => {
         const location = response.headers.location;
         if (
@@ -995,11 +1056,14 @@ export const make = Effect.gen(function* () {
           location !== undefined &&
           input.redirects < MAX_REDIRECTS
         ) {
-          return send({
-            ...input,
-            url: new URL(location, url).toString(),
-            redirects: input.redirects + 1,
-          });
+          return send(
+            {
+              ...input,
+              url: new URL(location, url).toString(),
+              redirects: input.redirects + 1,
+            },
+            credential,
+          );
         }
         return Effect.succeed(response);
       }),
@@ -1007,9 +1071,8 @@ export const make = Effect.gen(function* () {
   };
 
   const request: BitbucketApi["Service"]["request"] = (input) =>
-    throttled(
-      input.method,
-      send({ ...input, redirects: 0 }).pipe(
+    throttled("request", input.method, (credential) =>
+      send({ ...input, redirects: 0 }, credential).pipe(
         Effect.flatMap((response) =>
           HttpClientResponse.matchStatus({
             // Read through the body stream rather than `text`, so an oversized diff is stopped as
@@ -1035,12 +1098,6 @@ export const make = Effect.gen(function* () {
             orElse: (failed) => responseError("request", failed),
           })(response),
         ),
-        // This also caps redirect hops: no request can finish headers then stall its body forever.
-        Effect.timeout(BITBUCKET_API_REQUEST_TIMEOUT),
-        Effect.catchTags({
-          TimeoutError: (cause) =>
-            Effect.fail(new BitbucketRequestError({ operation: "request", cause })),
-        }),
       ),
     );
 
