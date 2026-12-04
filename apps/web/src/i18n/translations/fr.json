@@ -22569,7 +22569,6 @@
   "1502e2ea18300c34": "Un travail en arrière-plan est toujours en cours.",
   "bf28dbe159aa29bf": "Attendez la fin du travail en arrière-plan.",
   "073decd5debabfb2": "L’agent surveille la pull request associée.",
-  "8f465adcd4df96a5": "Attendez les checks et les revues sur la pull request.",
   "a6e490c0ab74e837": "Le fil reprend quand la limite d’utilisation est réinitialisée.",
   "75652a02a01f37b6": "Attendez la réinitialisation de la limite.",
   "932a6e22a4151d78": "Vous avez reporté ce fil.",
@@ -22695,5 +22694,6 @@
   "a2719bc2959ea2a4": "Marquez-la comme prête pour la revue quand le travail est prêt.",
   "2d0bf5cb5a89748c": "Ouvrez le fil et réessayez.",
   "912ff2ea376d6085": "Un message en file d'attente attend de démarrer.",
-  "1842ce4007861b8b": "Attendez qu'il démarre. Ouvrez le fil s'il ne démarre pas."
+  "1842ce4007861b8b": "Attendez qu'il démarre. Ouvrez le fil s'il ne démarre pas.",
+  "87b7716c683c41cc": "Attendez le rapport de la surveillance, ou arrêtez-la dans le fil."
 }

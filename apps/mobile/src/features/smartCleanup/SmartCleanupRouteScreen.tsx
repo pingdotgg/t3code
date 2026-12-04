@@ -23,7 +23,7 @@ import { environmentProjects } from "../../state/projects";
 import { smartCleanup } from "../../state/smartCleanup";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { SettingsScreen } from "../settings/components/SettingsScreen";
-import { formatMessageTimestamp } from "../threads/messageTimestamp";
+import { useMessageTimeFormatter } from "../threads/useMessageTimeFormatter";
 import { useOpenThread } from "../threads/thread-inspector-navigation";
 
 type Bucket = SmartCleanupEntry["bucket"];
@@ -39,8 +39,12 @@ const BUCKET_LABELS: Record<Bucket, string> = {
 /** Rows a section mounts at first, and adds with each "Show more". */
 const SECTION_PAGE = 50;
 
-const at = (value: DateTime.Utc | string) =>
-  formatMessageTimestamp(typeof value === "string" ? value : DateTime.formatIso(value));
+/** Times in the app's formatting locale and the system clock style, as chat shows them. */
+const useTimeLabel = () => {
+  const format = useMessageTimeFormatter();
+  return (value: DateTime.Utc | string) =>
+    format(typeof value === "string" ? value : DateTime.formatIso(value));
+};
 
 /** The read-only Smart cleanup report: which unsettled threads are done, and what the rest need. */
 export function SmartCleanupRouteScreen() {
@@ -397,6 +401,7 @@ function SmartCleanupEvidence({
   readonly onCheckAgain: () => void;
 }) {
   const gt = useGT();
+  const at = useTimeLabel();
   const inspected = useAtomValue(smartCleanup.inspectedThreadAtom(entry.key));
   const { row } = entry;
   const pullRequestLine = (pullRequest: SmartCleanupPullRequest) => {
@@ -478,6 +483,7 @@ function SmartCleanupQuote({
   readonly label: string;
   readonly excerpt: SmartCleanupExcerpt | null;
 }) {
+  const at = useTimeLabel();
   if (excerpt === null) return null;
   return (
     <View>

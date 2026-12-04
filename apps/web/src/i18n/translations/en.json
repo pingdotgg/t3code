@@ -22166,7 +22166,6 @@
   "1502e2ea18300c34": "Background work is still running.",
   "bf28dbe159aa29bf": "Wait for the background work to end.",
   "073decd5debabfb2": "The agent watches the linked pull request.",
-  "8f465adcd4df96a5": "Wait for checks and reviews on the pull request.",
   "a6e490c0ab74e837": "The thread resumes when the usage limit resets.",
   "75652a02a01f37b6": "Wait for the limit to reset.",
   "932a6e22a4151d78": "You snoozed this thread.",
@@ -22292,5 +22291,6 @@
   "a2719bc2959ea2a4": "Mark it ready for review when the work is ready.",
   "2d0bf5cb5a89748c": "Open the thread and try again.",
   "912ff2ea376d6085": "A queued message waits to start.",
-  "1842ce4007861b8b": "Wait for it to start. Open the thread if it does not."
+  "1842ce4007861b8b": "Wait for it to start. Open the thread if it does not.",
+  "87b7716c683c41cc": "Wait for the watch to report, or stop it in the thread."
 }

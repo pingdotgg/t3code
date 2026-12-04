@@ -22525,7 +22525,6 @@
   "1502e2ea18300c34": "Hintergrundarbeit läuft noch.",
   "bf28dbe159aa29bf": "Warte, bis die Hintergrundarbeit endet.",
   "073decd5debabfb2": "Der Agent beobachtet den verknüpften Pull Request.",
-  "8f465adcd4df96a5": "Warte auf Checks und Reviews im Pull Request.",
   "a6e490c0ab74e837": "Der Thread wird fortgesetzt, wenn das Nutzungslimit zurückgesetzt wird.",
   "75652a02a01f37b6": "Warte, bis das Limit zurückgesetzt wird.",
   "932a6e22a4151d78": "Du hast diesen Thread zurückgestellt.",
@@ -22651,5 +22650,6 @@
   "a2719bc2959ea2a4": "Markiere ihn als bereit zum Review, wenn die Arbeit fertig ist.",
   "2d0bf5cb5a89748c": "Öffne den Thread und versuche es erneut.",
   "912ff2ea376d6085": "Eine eingereihte Nachricht wartet auf ihren Start.",
-  "1842ce4007861b8b": "Warte, bis sie startet. Öffne den Thread, wenn sie nicht startet."
+  "1842ce4007861b8b": "Warte, bis sie startet. Öffne den Thread, wenn sie nicht startet.",
+  "87b7716c683c41cc": "Warte auf die Meldung der Beobachtung oder beende sie im Thread."
 }

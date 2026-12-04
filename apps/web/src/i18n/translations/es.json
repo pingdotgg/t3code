@@ -22458,7 +22458,6 @@
   "1502e2ea18300c34": "El trabajo en segundo plano sigue en curso.",
   "bf28dbe159aa29bf": "Espera a que termine el trabajo en segundo plano.",
   "073decd5debabfb2": "El agente sigue la pull request vinculada.",
-  "8f465adcd4df96a5": "Espera las comprobaciones y revisiones de la pull request.",
   "a6e490c0ab74e837": "El hilo se reanuda cuando se restablece el límite de uso.",
   "75652a02a01f37b6": "Espera a que se restablezca el límite.",
   "932a6e22a4151d78": "Pospusiste este hilo.",
@@ -22584,5 +22583,6 @@
   "a2719bc2959ea2a4": "Márcala como lista para revisión cuando el trabajo esté listo.",
   "2d0bf5cb5a89748c": "Abre el hilo e inténtalo de nuevo.",
   "912ff2ea376d6085": "Un mensaje en cola espera para empezar.",
-  "1842ce4007861b8b": "Espera a que empiece. Abre el hilo si no empieza."
+  "1842ce4007861b8b": "Espera a que empiece. Abre el hilo si no empieza.",
+  "87b7716c683c41cc": "Espera a que el seguimiento informe, o detenlo en el hilo."
 }

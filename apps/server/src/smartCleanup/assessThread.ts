@@ -363,5 +363,9 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     resultAt: thread.latestRunCompletedAt ?? null,
     pullRequests: links.map((entry) => entry.view),
     ...(link === undefined ? {} : { reasonPullRequestUrl: link.view.url }),
+    // Whatever the reason: a snooze can hold back a question, a failure or a resume.
+    ...(thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs
+      ? { snoozeEndsAt: thread.snoozedUntil }
+      : {}),
   };
 }

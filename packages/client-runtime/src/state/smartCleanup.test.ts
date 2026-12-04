@@ -379,17 +379,27 @@ describe("currentSmartCleanupReport", () => {
 });
 
 describe("smartCleanupLiveDelta", () => {
-  it("withdraws a snoozed row when its snooze ends, with no change to the thread", () => {
+  it("withdraws a row when its snooze ends, with no change to the thread", () => {
     const wakeAt = DateTime.add(assessedAt, { hours: 1 });
-    const snoozed = { ...row("a", "snoozed"), reasonAt: wakeAt };
-    const rows = new Map([[snoozed.threadId, snoozed]]);
-    const live = new Map([[snoozed.threadId, thread()]]);
+    const rows = new Map(
+      [
+        // A snoozed question that does not block: the run is at work until the snooze ends,
+        // and then the question needs the user.
+        { ...row("running", "running"), snoozeEndsAt: wakeAt },
+        // An idle subagent is not in the thread list.
+        { ...row("nested", "snoozed", "running"), snoozeEndsAt: wakeAt },
+        row("steady", "running"),
+      ].map((entry) => [entry.threadId, entry] as const),
+    );
+    const live = new Map([
+      [ThreadId.make("running"), thread()],
+      [ThreadId.make("steady"), thread()],
+    ]);
     const changedAt = (at: DateTime.Utc) =>
-      smartCleanupLiveDelta(rows, live, DateTime.toEpochMillis(at)).changed.length;
+      smartCleanupLiveDelta(rows, live, DateTime.toEpochMillis(at)).changed;
 
-    expect(changedAt(assessedAt)).toBe(0);
-    // The question the snooze held back needs the user now, and no thread event says so.
-    expect(changedAt(wakeAt)).toBe(1);
+    expect(changedAt(assessedAt)).toEqual([]);
+    expect(changedAt(wakeAt)).toEqual(["running", "nested"]);
   });
 });
 

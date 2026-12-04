@@ -22311,7 +22311,6 @@
   "1502e2ea18300c34": "Bakgrundsarbete körs fortfarande.",
   "bf28dbe159aa29bf": "Vänta tills bakgrundsarbetet är slut.",
   "073decd5debabfb2": "Agenten bevakar den länkade pull requesten.",
-  "8f465adcd4df96a5": "Vänta på kontroller och granskningar på pull requesten.",
   "a6e490c0ab74e837": "Tråden återupptas när användningsgränsen återställs.",
   "75652a02a01f37b6": "Vänta tills gränsen återställs.",
   "932a6e22a4151d78": "Du snoozade den här tråden.",
@@ -22437,5 +22436,6 @@
   "a2719bc2959ea2a4": "Markera den som redo för granskning när arbetet är klart.",
   "2d0bf5cb5a89748c": "Öppna tråden och försök igen.",
   "912ff2ea376d6085": "Ett köat meddelande väntar på att starta.",
-  "1842ce4007861b8b": "Vänta tills det startar. Öppna tråden om det inte gör det."
+  "1842ce4007861b8b": "Vänta tills det startar. Öppna tråden om det inte gör det.",
+  "87b7716c683c41cc": "Vänta på att bevakningen rapporterar, eller stoppa den i tråden."
 }

@@ -22474,7 +22474,6 @@
   "1502e2ea18300c34": "O trabalho em segundo plano ainda está em execução.",
   "bf28dbe159aa29bf": "Aguarde o fim do trabalho em segundo plano.",
   "073decd5debabfb2": "O agente acompanha o pull request vinculado.",
-  "8f465adcd4df96a5": "Aguarde as verificações e revisões do pull request.",
   "a6e490c0ab74e837": "A thread é retomada quando o limite de uso renova.",
   "75652a02a01f37b6": "Aguarde o limite renovar.",
   "932a6e22a4151d78": "Você adiou esta thread.",
@@ -22600,5 +22599,6 @@
   "a2719bc2959ea2a4": "Marque-o como pronto para revisão quando o trabalho estiver pronto.",
   "2d0bf5cb5a89748c": "Abra a thread e tente novamente.",
   "912ff2ea376d6085": "Uma mensagem na fila aguarda para começar.",
-  "1842ce4007861b8b": "Aguarde ela começar. Abra a thread se ela não começar."
+  "1842ce4007861b8b": "Aguarde ela começar. Abra a thread se ela não começar.",
+  "87b7716c683c41cc": "Aguarde o acompanhamento informar, ou pare-o na thread."
 }

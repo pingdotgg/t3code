@@ -81,7 +81,7 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
   },
   pull_request_watch: {
     why: msg("The agent watches the linked pull request."),
-    next: msg("Wait for checks and reviews on the pull request."),
+    next: msg("Wait for the watch to report, or stop it in the thread."),
   },
   usage_limit_reset: {
     why: msg("The thread resumes when the usage limit resets."),

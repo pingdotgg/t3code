@@ -24075,7 +24075,6 @@
   "1502e2ea18300c34": "Praca w tle nadal trwa.",
   "bf28dbe159aa29bf": "Poczekaj na koniec pracy w tle.",
   "073decd5debabfb2": "Agent obserwuje powiązany pull request.",
-  "8f465adcd4df96a5": "Poczekaj na sprawdzenia i przeglądy pull requesta.",
   "a6e490c0ab74e837": "Wątek zostanie wznowiony, gdy limit użycia się zresetuje.",
   "75652a02a01f37b6": "Poczekaj na reset limitu.",
   "932a6e22a4151d78": "Ten wątek został przez Ciebie uśpiony.",
@@ -24207,5 +24206,6 @@
   "a2719bc2959ea2a4": "Oznacz go jako gotowy do recenzji, gdy praca będzie gotowa.",
   "2d0bf5cb5a89748c": "Otwórz wątek i spróbuj ponownie.",
   "912ff2ea376d6085": "Wiadomość w kolejce czeka na rozpoczęcie.",
-  "1842ce4007861b8b": "Poczekaj, aż się rozpocznie. Otwórz wątek, jeśli się nie rozpocznie."
+  "1842ce4007861b8b": "Poczekaj, aż się rozpocznie. Otwórz wątek, jeśli się nie rozpocznie.",
+  "87b7716c683c41cc": "Poczekaj na raport obserwacji albo zatrzymaj ją w wątku."
 }

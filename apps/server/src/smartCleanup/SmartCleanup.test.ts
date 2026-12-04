@@ -1022,6 +1022,22 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         openWork: undefined,
       });
       assert.equal(twoOpen.reasonPullRequestUrl, "https://github.com/acme/app/pull/8");
+      // A row says when its stored snooze ends, whatever its reason, so a client can tell.
+      const wakeAt = DateTime.add(now, { days: 1 });
+      const atWork = assessThread({
+        thread: { ...base, status: "running", snoozedAt: now, snoozedUntil: wakeAt },
+        nowMs,
+        openWork: undefined,
+      });
+      assert.equal(atWork.reason, "running");
+      assert.deepEqual(atWork.snoozeEndsAt, wakeAt);
+      assert.isUndefined(
+        assessThread({
+          thread: { ...base, snoozedAt: hoursAgo(3), snoozedUntil: hoursAgo(1) },
+          nowMs,
+          openWork: undefined,
+        }).snoozeEndsAt,
+      );
       // A watch names the watched pull request, not another one the thread links.
       const watch: NonNullable<ThreadPullRequestLink["watch"]> = {
         startedAt: DateTime.formatIso(hoursAgo(1)),

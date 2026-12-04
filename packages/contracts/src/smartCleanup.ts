@@ -106,6 +106,11 @@ export const SmartCleanupRow = Schema.Struct({
   pullRequests: Schema.Array(SmartCleanupPullRequest),
   /** The linked pull request the reason is about, when it is about one. */
   reasonPullRequestUrl: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * When the thread's stored snooze ends, if that is still to come. No thread event marks that
+   * moment, so clients treat the row as changed once it passes.
+   */
+  snoozeEndsAt: Schema.optionalKey(Schema.DateTimeUtc),
 });
 export type SmartCleanupRow = typeof SmartCleanupRow.Type;
 

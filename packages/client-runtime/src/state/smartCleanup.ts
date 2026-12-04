@@ -102,11 +102,11 @@ const liveRevision = (thread: OrchestrationV2ThreadShell) => {
 };
 
 /**
- * When a snoozed row's snooze ends. No thread event marks that moment, so the digest stays the
- * same while the row stops being true: a question the snooze held back now needs the user.
+ * When a row's snooze ends. No thread event marks that moment, so the digest stays the same
+ * while the row stops being true: a question the snooze held back now needs the user.
  */
 const snoozeEndOf = (row: SmartCleanupRow) =>
-  row.reason === "snoozed" && row.reasonAt !== null ? DateTime.toEpochMillis(row.reasonAt) : null;
+  row.snoozeEndsAt === undefined ? null : DateTime.toEpochMillis(row.snoozeEndsAt);
 
 /** A report's rows, with each later inspect replacing or removing its row. */
 export function mergeSmartCleanupRows(
@@ -247,12 +247,20 @@ export function smartCleanupLiveDelta(
     const row = rows.get(threadId);
     if (row === undefined) {
       if (isActive(live) && !isHidden(threadId)) arrivals += 1;
-    } else if (liveRevision(live) !== row.revision || (snoozeEndOf(row) ?? Infinity) <= nowMs) {
+    } else if (liveRevision(live) !== row.revision) {
       changed.push(threadId);
     }
   }
   for (const row of rows.values()) {
-    if (row.parentThreadId === null && !liveThreads.has(row.threadId)) changed.push(row.threadId);
+    const live = liveThreads.get(row.threadId);
+    // A snooze that ended also outdates a nested row the list leaves out.
+    if (
+      (live === undefined && row.parentThreadId === null) ||
+      ((live === undefined || liveRevision(live) === row.revision) &&
+        (snoozeEndOf(row) ?? Infinity) <= nowMs)
+    ) {
+      changed.push(row.threadId);
+    }
   }
   return { changed, arrivals };
 }
