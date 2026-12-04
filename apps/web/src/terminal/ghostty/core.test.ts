@@ -174,7 +174,9 @@ describe("GhosttyTerminalCore snapshots", () => {
     { code: "", key: "Backspace", expected: "\x7f" },
     { code: "Unidentified", key: "Backspace", expected: "\x7f" },
     { code: "Backspace", key: "Backspace", expected: "\x7f" },
-    { code: "Delete", key: "Backspace", expected: "\x1b[3~" },
+    { code: "Delete", key: "Backspace", expected: "\x7f" },
+    { code: "CapsLock", key: "Escape", expected: "\x1b" },
+    { code: "Escape", key: "CapsLock", expected: "" },
     { code: "", key: "a", expected: "a" },
     { code: "", key: "Unidentified", expected: "" },
   ])(
