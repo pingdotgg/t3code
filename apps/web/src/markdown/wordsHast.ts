@@ -211,6 +211,11 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       const paragraph = openParagraph(stack);
       if (paragraph > 0) stack.length = paragraph;
     }
+    if (!inSvg && tagName === "a" && anchors.at(-1) === null) {
+      anchors.pop();
+      const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === "a");
+      if (at > 0) stack.length = at;
+    }
     const element: Element = {
       type: "element",
       tagName: inSvg ? match[2]! : tagName,
