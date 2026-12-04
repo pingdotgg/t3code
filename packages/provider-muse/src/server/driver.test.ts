@@ -498,4 +498,46 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
       expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeUndefined();
     }),
   );
+
+  it.effect.each([
+    { name: "signed out", account: { state: "loggedOut", credentialRequired: true } },
+    { name: "on an API key", account: { state: "apiKey" } },
+  ])("applies limits reported while $name once a refresh reads the new login", ({ account }) =>
+    Effect.gen(function* () {
+      using fake = yield* fakeMuse();
+      fake.muse.account = async () => account;
+      const instance = yield* createMuse("muse-test");
+      const session = yield* openSession(instance, fake.hosts, "one");
+      yield* publish(session, reading(1791447761610, 70, "tier-2"));
+      const hidden = yield* instance.snapshot.getSnapshot;
+
+      fake.muse.account = accountLogin("Team @ Meta");
+      const signedIn = yield* instance.snapshot.refresh;
+
+      expect(hidden.usageLimits).toBeUndefined();
+      expect(signedIn.usageLimits?.windows.map((window) => window.usedPercent)).toEqual([70, 50]);
+      expect(signedIn.usageLimits?.credentialFingerprint).toMatch(/^account:[0-9a-f]{64}$/);
+    }),
+  );
+
+  it.effect(
+    "drops limits reported while signed out once a refresh finds the host still signed out",
+    () =>
+      Effect.gen(function* () {
+        using fake = yield* fakeMuse();
+        fake.muse.account = async () => ({ state: "loggedOut", credentialRequired: true });
+        const instance = yield* createMuse("muse-test");
+        yield* publish(
+          yield* openSession(instance, fake.hosts, "one"),
+          reading(1791447761610, 70, "tier-2"),
+        );
+
+        const stillSignedOut = yield* instance.snapshot.refresh;
+        fake.muse.account = accountLogin("Team @ Meta");
+        const signedIn = yield* instance.snapshot.refresh;
+
+        expect(stillSignedOut.usageLimits).toBeUndefined();
+        expect(signedIn.usageLimits).toBeUndefined();
+      }),
+  );
 });

@@ -143,26 +143,6 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     }),
   );
 
-  it.effect("reads the account through the experimental API of a read-only host", () =>
-    Effect.gen(function* () {
-      const binaryPath = yield* fakeCli();
-      const host = makeHost(metaCatalog, async () => ({ state: "accountLogin" }));
-      const createHost = vi.fn(async () => host);
-
-      yield* checkMuseProviderStatus(
-        settings({ enabled: true, binaryPath }),
-        undefined,
-        undefined,
-        createHost,
-      );
-
-      expect(createHost).toHaveBeenCalledWith(
-        expect.objectContaining({ readOnly: true, experimentalApi: true }),
-      );
-      expect(host.connection.request).toHaveBeenCalledWith("account/read", {});
-    }),
-  );
-
   it.effect.each([
     {
       name: "an email login",
@@ -188,14 +168,19 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
       const host = makeHost(metaCatalog, async () => account);
+      const createHost = vi.fn(async () => host);
 
       const { provider: snapshot } = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath }),
         undefined,
         undefined,
-        async () => host,
+        createHost,
       );
 
+      expect(createHost).toHaveBeenCalledWith(
+        expect.objectContaining({ readOnly: true, experimentalApi: true }),
+      );
+      expect(host.connection.request).toHaveBeenCalledWith("account/read", {});
       expect(snapshot.status).toBe("ready");
       expect(snapshot.auth).toEqual(auth);
     }),

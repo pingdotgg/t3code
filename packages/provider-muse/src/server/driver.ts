@@ -122,6 +122,8 @@ export const MuseDriver: ProviderDriver<
     });
     // Only a running CLI reports usage; status probes cannot fetch it.
     const latestUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
+    // Usage reported while the last probe saw no subscription, held until a probe reads the login.
+    const pendingUsage = yield* Ref.make<ProviderUsageLimitsReport | undefined>(undefined);
     // The account from the last status probe that could read one; usage reports are attributed to it.
     const probedAccount = yield* Ref.make<MuseProbedAccount | undefined>(undefined);
     const usagePermit = yield* Semaphore.make(1);
@@ -153,51 +155,54 @@ export const MuseDriver: ProviderDriver<
       } satisfies MuseProbedAccount;
     });
     // Reads the probe's own auth, before a usage report's plan replaces its label.
-    const withLatestUsage = ({
+    const withLatestUsage = Effect.fn("MuseDriver.withLatestUsage")(function* ({
       provider,
       account: rawAccount,
     }: {
       readonly provider: ServerProvider;
       readonly account: MuseAccountState | undefined;
-    }) =>
-      usagePermit.withPermits(1)(
-        Effect.gen(function* () {
-          const previous = yield* Ref.get(probedAccount);
-          // Keep the last account only when account/read was unavailable or unrecognized; a known logout clears it.
-          const keepPrevious =
-            provider.auth.status === "unknown" && rawAccount?.state !== "loggedOut";
-          const account = keepPrevious
-            ? previous
-            : yield* readProbedAccount(provider.auth, rawAccount);
-          if (account !== previous) {
-            const switched = previous !== undefined && previous.identity !== account?.identity;
-            if (switched || account?.noSubscription) yield* Ref.set(latestUsage, undefined);
-            yield* Ref.set(probedAccount, account);
-          }
-          const report = yield* Ref.get(latestUsage);
-          if (!report) return provider;
-          // The usage belongs to the last account read, so keep its email for pooling across hosts.
-          const email = keepPrevious ? account?.auth.email : undefined;
-          return {
-            ...provider,
-            auth:
-              email || report.authLabel
-                ? {
-                    ...provider.auth,
-                    ...(email ? { email } : {}),
-                    ...(report.authLabel ? { label: report.authLabel } : {}),
-                  }
-                : provider.auth,
-            usageLimits: makeUsageLimits({
-              checkedAt: report.checkedAt,
-              windows: report.windows,
-              ...(account?.credentialFingerprint
-                ? { credentialFingerprint: account.credentialFingerprint }
-                : {}),
-            }),
-          } satisfies ServerProvider;
+    }) {
+      const previous = yield* Ref.get(probedAccount);
+      // Keep the last account only when account/read was unavailable or unrecognized; a known logout clears it.
+      const keepPrevious = provider.auth.status === "unknown" && rawAccount?.state !== "loggedOut";
+      const account = keepPrevious ? previous : yield* readProbedAccount(provider.auth, rawAccount);
+      if (account !== previous) {
+        const switched =
+          previous !== undefined &&
+          !previous.noSubscription &&
+          previous.identity !== account?.identity;
+        if (switched || account?.noSubscription) {
+          yield* Ref.set(latestUsage, undefined);
+          yield* Ref.set(pendingUsage, undefined);
+        } else if (previous?.noSubscription) {
+          // Usage reported since the host signed out came from the login this probe reads.
+          yield* Ref.set(latestUsage, yield* Ref.getAndSet(pendingUsage, undefined));
+        }
+        yield* Ref.set(probedAccount, account);
+      }
+      const report = yield* Ref.get(latestUsage);
+      if (!report) return provider;
+      // The usage belongs to the last account read, so keep its email for pooling across hosts.
+      const email = keepPrevious ? account?.auth.email : undefined;
+      return {
+        ...provider,
+        auth:
+          email || report.authLabel
+            ? {
+                ...provider.auth,
+                ...(email ? { email } : {}),
+                ...(report.authLabel ? { label: report.authLabel } : {}),
+              }
+            : provider.auth,
+        usageLimits: makeUsageLimits({
+          checkedAt: report.checkedAt,
+          windows: report.windows,
+          ...(account?.credentialFingerprint
+            ? { credentialFingerprint: account.credentialFingerprint }
+            : {}),
         }),
-      );
+      } satisfies ServerProvider;
+    }, usagePermit.withPermits(1));
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const resolveInstallation = yield* makeCachedProviderMaintenanceResolution(
       resolveProviderMaintenanceCapabilitiesEffect(museMaintenance, {
@@ -286,10 +291,12 @@ export const MuseDriver: ProviderDriver<
         usagePermit.withPermits(1)(
           Effect.gen(function* () {
             const account = yield* Ref.get(probedAccount);
-            if (account?.noSubscription) return;
-            const previous = yield* Ref.get(latestUsage);
+            const retained = account?.noSubscription ? pendingUsage : latestUsage;
+            const previous = yield* Ref.get(retained);
             if (previous && Date.parse(report.checkedAt) < Date.parse(previous.checkedAt)) return;
-            yield* Ref.set(latestUsage, report);
+            yield* Ref.set(retained, report);
+            if (account?.noSubscription) return;
+            yield* Ref.set(pendingUsage, undefined);
             yield* snapshot.applyUsageLimits({
               ...report,
               complete: true,
