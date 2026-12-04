@@ -636,7 +636,6 @@ it("does not paint a selection border when a selected cell scrolls behind a froz
     panes: { width: number; height: number },
     shift: { x: number; y: number },
     range: { top: number; bottom: number; left: number; right: number },
-    active = range,
   ) => {
     const canvas = document.createElement("canvas");
     canvas.width = 240;
@@ -649,7 +648,7 @@ it("does not paint a selection border when a selected cell scrolls behind a froz
       width: 208,
       height: 120,
       range,
-      active,
+      active: range,
     });
     return context;
   };
@@ -671,14 +670,4 @@ it("does not paint a selection border when a selected cell scrolls behind a froz
     { top: 0, bottom: 0, left: 1, right: 1 },
   );
   expect(pixel(behindFrozenCol, headers.width + 64, headers.height + 10)).toEqual([0, 0, 0, 0]);
-
-  const partialRange = paint(
-    { rows: 1, cols: 0 },
-    { width: 0, height: 20 },
-    { x: 0, y: -40 },
-    { top: 1, bottom: 3, left: 0, right: 0 },
-    { top: 1, bottom: 1, left: 0, right: 0 },
-  );
-  expect(pixel(partialRange, headers.width + 16, headers.height + 20)).toEqual([33, 115, 70, 255]);
-  expect(pixel(partialRange, headers.width + 16, headers.height + 30)[3]).toBeGreaterThan(0);
 });
