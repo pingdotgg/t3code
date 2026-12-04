@@ -15,7 +15,7 @@ import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowService", (it) => {
-  it.effect("reports a redirected work tree to both ref listing and worktree creation", () =>
+  it.effect("names core.worktree when a redirected work tree blocks a command", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-git-redirect-" });
@@ -28,9 +28,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowServi
         yield* git.execute({ operation: "test.setupRepo", cwd, args });
       }
       const workflow = yield* GitWorkflowService.GitWorkflowService;
-      const listError = yield* workflow.listRefs({ cwd }).pipe(Effect.flip);
+      assert.isFalse((yield* workflow.listRefs({ cwd })).isRepo);
       const commitError = yield* workflow.hasCommit({ cwd, refName: "HEAD" }).pipe(Effect.flip);
-      assert.include(listError.message, "core.worktree");
       assert.include(commitError.message, "core.worktree");
     }).pipe(
       Effect.scoped,

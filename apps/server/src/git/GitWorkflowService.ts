@@ -268,10 +268,7 @@ export const make = Effect.gen(function* () {
             new GitManagerError({
               operation,
               cwd,
-              detail: detectionDetail(
-                cause,
-                "Failed to detect a VCS repository for this Git workflow.",
-              ),
+              detail: "Failed to detect a VCS repository for this Git workflow.",
               cause,
             }),
         ),
@@ -293,10 +290,7 @@ export const make = Effect.gen(function* () {
             operation,
             command: "vcs-route",
             cwd,
-            detail: detectionDetail(
-              cause,
-              "Failed to detect a VCS repository for this Git command.",
-            ),
+            detail: "Failed to detect a VCS repository for this Git command.",
             cause,
           }),
       ),
@@ -324,10 +318,7 @@ export const make = Effect.gen(function* () {
             new GitManagerError({
               operation: "GitWorkflowService.repositoryRoot",
               cwd,
-              detail: detectionDetail(
-                cause,
-                "Failed to detect a VCS repository for this Git workflow.",
-              ),
+              detail: "Failed to detect a VCS repository for this Git workflow.",
               cause,
             }),
         ),
