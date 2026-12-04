@@ -2475,18 +2475,24 @@ export const layerWithOptions = (
                 }),
               );
             };
-            const canReuseBoundCredentialForPlainFollowUp = (
-              candidate: McpProviderSession.McpProviderSessionConfig,
-            ): Effect.Effect<boolean> =>
-              candidate.runId === undefined
-                ? Effect.succeed(false)
-                : projectionStore.getThreadRecords(input.threadId, ["runs"]).pipe(
-                    Effect.map(({ runs }) => {
-                      const currentRun = runs.find((run) => run.id === input.runId);
-                      return currentRun !== undefined && currentRun.outputSchema === undefined;
-                    }),
-                    Effect.orElseSucceed(() => false),
-                  );
+            // A runtime that cannot take a new token now keeps the one it holds, as before run
+            // binding, unless its run ended without completing and may still have a call in flight.
+            const canKeepHeldCredential = Effect.fnUntraced(
+              function* (candidate: McpProviderSession.McpProviderSessionConfig) {
+                const heldRunId = candidate.runId;
+                if (heldRunId === undefined) return true;
+                const { runs } = yield* projectionStore.getThreadRecords(input.threadId, ["runs"]);
+                const currentRun = runs.find((run) => run.id === input.runId);
+                if (currentRun !== undefined && currentRun.outputSchema === undefined) return true;
+                const heldRun = runs.find((run) => run.id === heldRunId);
+                if (heldRun === undefined) return false;
+                return (
+                  heldRun.status === "completed" &&
+                  !(yield* projectionStore.hasRunInterruptRequest(input.threadId, heldRun.id))
+                );
+              },
+              Effect.orElseSucceed(() => false),
+            );
             const resolveRotateOnRunChange = () =>
               input.requireRunScopedMcp !== undefined
                 ? Effect.succeed(input.requireRunScopedMcp)
@@ -2597,10 +2603,8 @@ export const layerWithOptions = (
                 if (outcome === "stale_read") continue;
                 return yield* issueAndCommit(rotateOnRunChange);
               }
-              // Runtimes that cannot deliver a new credential keep a held bound token on plain
-              // follow-ups, and fail closed when a new run requires its own binding.
               if (current !== undefined && input.runtime.mcpCredentialRotation === "none") {
-                if (yield* canReuseBoundCredentialForPlainFollowUp(current)) {
+                if (yield* canKeepHeldCredential(current)) {
                   const outcome = yield* retainCurrentMcpCredential(current);
                   if (outcome === "retained") return;
                   if (outcome === "stale_read") continue;
@@ -2615,11 +2619,10 @@ export const layerWithOptions = (
                   }),
                 });
               }
-              // Reload runtimes rotate when reload is available, keep a held bound token on plain
-              // follow-ups only when background work blocks reload, and fail closed otherwise.
+              // Reload runtimes rotate when reload is available; background work blocks the reload.
               if (current !== undefined && input.runtime.mcpCredentialRotation !== "live") {
                 if (yield* reloadBlocked) {
-                  if (yield* canReuseBoundCredentialForPlainFollowUp(current)) {
+                  if (yield* canKeepHeldCredential(current)) {
                     const outcome = yield* retainCurrentMcpCredential(current);
                     if (outcome === "retained") return;
                     if (outcome === "stale_read") continue;

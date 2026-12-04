@@ -13307,7 +13307,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           candidate.activeAttemptId === command.callerAttemptId);
       const callerAllowed =
         (active !== undefined && matchesRun(active)) || (owes && matchesRun(run));
-      if (!callerAllowed) {
+      // A runtime that could not take a new token answers on one bound to an earlier run. Only
+      // a run that ended without completing (stopped, failed) can still have a call in flight.
+      const callerRun = projection.runs.find((candidate) => candidate.id === command.callerRunId);
+      if (
+        !callerAllowed &&
+        command.callerRunId !== undefined &&
+        (callerRun?.status !== "completed" ||
+          (yield* stopReachedRun(command, command.threadId, command.callerRunId)))
+      ) {
         return yield* rejectOutput("stale_caller");
       }
     }

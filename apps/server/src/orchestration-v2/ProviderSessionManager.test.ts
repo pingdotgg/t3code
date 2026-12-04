@@ -7052,7 +7052,7 @@ it.effect(
         yield* runtime.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
         const tokenA = (yield* mcpSessions.read(threadId))?.authorizationHeader;
 
-        // With background work active while holding a run-bound credential, Run B must fail closed.
+        // Background work blocks the reload and the held token's run never completed: Run B fails closed.
         yield* Ref.set(pendingBackground, true);
         const blocked = yield* manager
           .open({
@@ -7622,7 +7622,8 @@ it.effect(
           "native-mcp-reload-owed",
         ]);
 
-        // A new typed run with its own outputSchema fails closed while background work is active.
+        // A typed run cannot get its own token while background work blocks the reload. It keeps
+        // the held one when that token's run completed, and fails closed when its run was stopped.
         yield* eventSink.write({
           events: [
             {
@@ -7654,17 +7655,34 @@ it.effect(
             },
           ],
         });
-        const blockedTyped = yield* manager
-          .open({
-            threadId,
-            providerSessionId,
-            modelSelection,
-            runtimePolicy,
-            runId: nextTypedRunId,
-            attemptId: nextTypedAttemptId,
-            requireRunScopedMcp: true,
-          })
-          .pipe(Effect.flip);
+        const openNextTyped = manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: nextTypedRunId,
+          attemptId: nextTypedAttemptId,
+          requireRunScopedMcp: true,
+        });
+        const settleFollowUp = Effect.fn(function* (status: "interrupted" | "completed") {
+          const run = (yield* projectionStore.getThreadProjection(threadId)).runs.find(
+            (candidate) => candidate.id === followUpRunId,
+          )!;
+          yield* eventSink.write({
+            events: [
+              {
+                id: yield* idAllocator.allocate.event({ threadId }),
+                type: "run.updated",
+                threadId,
+                runId: followUpRunId,
+                occurredAt: now,
+                payload: { ...run, status, completedAt: now },
+              },
+            ],
+          });
+        });
+        yield* settleFollowUp("interrupted");
+        const blockedTyped = yield* openNextTyped.pipe(Effect.flip);
         assert.equal(blockedTyped._tag, "ProviderSessionOpenError");
         if (blockedTyped._tag === "ProviderSessionOpenError") {
           const cause =
@@ -7672,6 +7690,13 @@ it.effect(
           assert.equal(cause._tag, "ProviderAdapterMcpRotationBlockedError");
           assert.equal(cause.reason, "background_work");
         }
+        yield* settleFollowUp("completed");
+        yield* openNextTyped;
+        assert.equal(
+          (yield* mcpSessions.read(threadId))?.authorizationHeader,
+          followUpConfig.authorizationHeader,
+        );
+        assert.equal((yield* mcpRegistry.resolve(followUpToken))?.thread.runId, followUpRunId);
 
         // With background work cleared, busyTurn (active turn) must still fail unloadForMcpCredential closed.
         yield* Ref.set(owedPendingBackground, false);
@@ -7896,23 +7921,24 @@ it.effect(
         const unboundToken = unboundConfig.authorizationHeader.replace(/^Bearer /, "");
         assert.isUndefined(unboundConfig.runId);
 
-        // Background work blocks Typed Turn 2 and preserves the loaded unbound token.
+        // While background work blocks the reload, Typed Turn 2 keeps the loaded unbound token.
         yield* Ref.set(unboundReloadPending, true);
-        const blocked = yield* manager
-          .open({
-            threadId,
-            providerSessionId,
-            modelSelection,
-            runtimePolicy,
-            runId: RunId.make("run-bound-2"),
-            attemptId: RunAttemptId.make("attempt-bound-2"),
-            requireRunScopedMcp: true,
-          })
-          .pipe(Effect.flip);
-        assert.equal(blocked._tag, "ProviderSessionOpenError");
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-bound-2"),
+          attemptId: RunAttemptId.make("attempt-bound-2"),
+          requireRunScopedMcp: true,
+        });
+        assert.equal(
+          (yield* mcpSessions.read(threadId))?.authorizationHeader,
+          unboundConfig.authorizationHeader,
+        );
         assert.isDefined(yield* mcpRegistry.resolve(unboundToken));
 
-        // An unbound token is never reused for a plain follow-up requiring run-scoped MCP either.
+        // A plain follow-up keeps it too.
         const plainRequiringRunScope = idAllocator.derive.run({ threadId, ordinal: 2 });
         const plainRequiringAttempt = idAllocator.derive.runAttempt({
           runId: plainRequiringRunScope,
@@ -7948,18 +7974,15 @@ it.effect(
             },
           ],
         });
-        const blockedPlainOnUnbound = yield* manager
-          .open({
-            threadId,
-            providerSessionId,
-            modelSelection,
-            runtimePolicy,
-            runId: plainRequiringRunScope,
-            attemptId: plainRequiringAttempt,
-            requireRunScopedMcp: true,
-          })
-          .pipe(Effect.flip);
-        assert.equal(blockedPlainOnUnbound._tag, "ProviderSessionOpenError");
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: plainRequiringRunScope,
+          attemptId: plainRequiringAttempt,
+          requireRunScopedMcp: true,
+        });
         assert.isDefined(yield* mcpRegistry.resolve(unboundToken));
 
         // Once background work clears, Typed Turn 2 unloads and revokes the prior unbound token.
@@ -7997,7 +8020,7 @@ it.effect(
 );
 
 it.effect(
-  "ProviderSessionManagerV2 fails closed on subsequent typed runs for runtimes that cannot rotate MCP without unbinding the prior run",
+  "ProviderSessionManagerV2 keeps a completed run's token for later turns on runtimes that cannot rotate MCP",
   () =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
@@ -8109,24 +8132,16 @@ it.effect(
         assert.equal((yield* mcpSessions.read(threadId))?.authorizationHeader, `Bearer ${token}`);
         assert.equal((yield* mcpRegistry.resolve(token))?.thread.runId, runA);
 
-        // A later typed run on a "none" runtime fails closed and leaves Run A's binding intact.
-        const blocked = yield* manager
-          .open({
-            threadId,
-            providerSessionId,
-            modelSelection,
-            runtimePolicy,
-            runId: runB,
-            attemptId: attemptB,
-            requireRunScopedMcp: true,
-          })
-          .pipe(Effect.flip);
-        assert.equal(blocked._tag, "ProviderSessionOpenError");
-        if (blocked._tag === "ProviderSessionOpenError") {
-          const cause = blocked.cause as ProviderAdapter.ProviderAdapterMcpRotationBlockedError;
-          assert.equal(cause._tag, "ProviderAdapterMcpRotationBlockedError");
-          assert.equal(cause.reason, "rotation_unsupported");
-        }
+        // A later typed run on a "none" runtime keeps completed Run A's token, which it cannot replace.
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: runB,
+          attemptId: attemptB,
+          requireRunScopedMcp: true,
+        });
         assert.equal((yield* mcpSessions.read(threadId))?.authorizationHeader, `Bearer ${token}`);
         assert.equal((yield* mcpRegistry.resolve(token))?.thread.runId, runA);
         assert.equal((yield* mcpRegistry.resolve(token))?.thread.attemptId, attemptA);

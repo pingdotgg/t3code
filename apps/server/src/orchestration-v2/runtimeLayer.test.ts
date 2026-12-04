@@ -13766,6 +13766,24 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
           .pipe(Effect.flip);
         assert.include(staleFollowUpB.message, "no longer active");
         assert.isUndefined((yield* runOf("owed")).output);
+
+        // A runtime that could not take a new token answers typed run D on the token of
+        // completed follow-up C, as it did before run binding.
+        const followUpC = yield* runOf("follow-up-c");
+        yield* settleRun("follow-up-c", "completed");
+        yield* send("run-d", { type: "object" });
+        const runD = yield* runOf("run-d");
+        const acceptedOnHeldToken = yield* threadManagement.submitRunOutput({
+          threadId,
+          commandId: CommandId.make("runtime-layer-run-scoped-submit-d-on-c-token"),
+          json: '{"from":"run-d"}',
+          callerRunId: followUpC.id,
+          ...(followUpC.activeAttemptId === null
+            ? {}
+            : { callerAttemptId: followUpC.activeAttemptId }),
+        });
+        assert.equal(acceptedOnHeldToken.runId, runD.id);
+        assert.deepEqual((yield* runOf("run-d")).output?.value, { from: "run-d" });
       }),
   );
 

@@ -1069,24 +1069,11 @@ const make = Effect.gen(function* () {
               turnItemTypes: ["user_message"],
             }),
           );
-    // Check whether a result is expected before caller identity so plain turns keep their message.
     if (active === undefined || run?.outputSchema === undefined) {
       return yield* new ThreadManagementRunOutputRejectedError({
         threadId: input.threadId,
         problem: "This turn was not asked for a result. Reply in your message instead.",
       });
-    }
-    if (input.callerRunId !== undefined || input.callerAttemptId !== undefined) {
-      const matchesRun = (candidate: OrchestrationV2Run) =>
-        (input.callerRunId === undefined || candidate.id === input.callerRunId) &&
-        (input.callerAttemptId === undefined ||
-          candidate.activeAttemptId === input.callerAttemptId);
-      if (!matchesRun(active) && !(run.id !== active.id && matchesRun(run))) {
-        return yield* new ThreadManagementRunOutputRejectedError({
-          threadId: input.threadId,
-          problem: "This output was submitted for a turn that is no longer active.",
-        });
-      }
     }
     const checked = yield* checkOutput(run.outputSchema, input.json);
     if (Result.isFailure(checked)) {
