@@ -1746,10 +1746,11 @@ describe("rightPanelStore", () => {
       sessionStore.set(
         "t3code:pending-pr-reveals",
         JSON.stringify({
-          [scopedThreadKey(refA)]: [
-            {
-              active: true,
-              surface: {
+          [scopedThreadKey(refA)]: {
+            isOpen: true,
+            activeSurfaceId: "pull-request:proj-1:pingdotgg%2Ft3code:-1.5",
+            surfaces: [
+              {
                 id: "pull-request:proj-1:pingdotgg%2Ft3code:-1.5",
                 kind: "pull-request",
                 projectId: "proj-1",
@@ -1757,14 +1758,88 @@ describe("rightPanelStore", () => {
                 number: -1.5,
                 revealUrl,
               },
-            },
-          ],
+            ],
+          },
         }),
       );
       await reloadRightPanelStore();
       expect(
         selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
       ).toEqual([]);
+      expect(sessionStore.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("keeps a closed panel closed when another tab saved it open and preserves selection across multiple pending PRs", async () => {
+    const store = useRightPanelStore.getState();
+    const sessionStore = new Map<string, string>();
+    const sessionStorageStub = {
+      getItem: (key: string) => sessionStore.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        sessionStore.set(key, value);
+      },
+      removeItem: (key: string) => {
+        sessionStore.delete(key);
+      },
+    };
+    vi.stubGlobal("window", { sessionStorage: sessionStorageStub });
+    try {
+      const reveal1 = "https://github.com/pingdotgg/t3code/pull/1#issuecomment-1";
+      const reveal2 = "https://github.com/pingdotgg/t3code/pull/2#issuecomment-2";
+      store.openPullRequest(refA, {
+        projectId: "proj-1",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        revealUrl: reveal1,
+      });
+      store.openPullRequest(refA, {
+        projectId: "proj-1",
+        repository: "pingdotgg/t3code",
+        number: 2,
+        revealUrl: reveal2,
+      });
+      // Tab A closes the panel on PR #2 while both reveals are pending.
+      store.close(refA);
+      reloadForChunkLoadError(vi.fn());
+
+      // Tab B saves PR #1 open on the same thread in shared localStorage.
+      const { storage, name } = useRightPanelStore.persist.getOptions();
+      const persisted = await storage!.getItem(name!);
+      const persistedState =
+        persisted && typeof persisted.state === "object" && persisted.state !== null
+          ? (persisted.state as Record<string, unknown>)
+          : {};
+      await storage!.setItem(name!, {
+        ...persisted!,
+        state: {
+          ...persistedState,
+          byThreadKey: {
+            [scopedThreadKey(refA)]: {
+              isOpen: true,
+              activeSurfaceId: "pull-request:proj-1:pingdotgg%2Ft3code:1",
+              surfaces: [
+                pullRequestSurface({
+                  projectId: "proj-1",
+                  repository: "pingdotgg/t3code",
+                  number: 1,
+                }),
+              ],
+            },
+          },
+        } as never,
+      });
+      useRightPanelStore.setState(useRightPanelStore.getInitialState());
+      await useRightPanelStore.persist.rehydrate();
+
+      const restored = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+      expect(restored.isOpen).toBe(false);
+      expect(restored.activeSurfaceId).toBe("pull-request:proj-1:pingdotgg%2Ft3code:2");
+      expect(restored.surfaces).toEqual([
+        expect.objectContaining({ number: 1, revealUrl: reveal1 }),
+        expect.objectContaining({ number: 2, revealUrl: reveal2 }),
+      ]);
       expect(sessionStore.size).toBe(0);
     } finally {
       vi.unstubAllGlobals();
@@ -1796,10 +1871,11 @@ describe("rightPanelStore", () => {
       sessionStore.set(
         "t3code:pending-pr-reveals",
         JSON.stringify({
-          [scopedThreadKey(refA)]: [
-            {
-              active: true,
-              surface: {
+          [scopedThreadKey(refA)]: {
+            isOpen: true,
+            activeSurfaceId: "pull-request:proj-1:pingdotgg%2Ft3code:1",
+            surfaces: [
+              {
                 id: "pull-request:proj-1:pingdotgg%2Ft3code:1",
                 kind: "pull-request",
                 projectId: "proj-1",
@@ -1807,8 +1883,8 @@ describe("rightPanelStore", () => {
                 number: 1,
                 revealUrl: "https://github.com/pingdotgg/t3code/pull/1#issuecomment-42",
               },
-            },
-          ],
+            ],
+          },
         }),
       );
       vi.resetModules();
