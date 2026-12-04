@@ -360,7 +360,8 @@ describe("ACP Registry probe", () => {
     });
   });
 
-  it.effect("lists native sessions and logs out through generic ACP lifecycle methods", () => {
+  const pathCase = it.effect.each(["project", "project "]);
+  pathCase("preserves edge whitespace in native session directory paths (%j)", (name) => {
     const catalog = AcpRegistrySupport.AcpRegistryCatalog.of({
       search: () => Effect.die("unused search"),
       prepare: () => Effect.die("unused prepare"),
@@ -385,18 +386,22 @@ describe("ACP Registry probe", () => {
               ...process.env,
               T3_ACP_SESSION_LIFECYCLE: "1",
               T3_ACP_AUTH_METHOD_ID: "mock-login",
+              T3_ACP_LIST_ADDITIONAL_DIRECTORY: "/tmp/extra ",
             },
           },
         }),
     });
-    const input = {
-      instanceId,
-      settings: decodeSettings({ agentId: "mock-agent" }),
-      cwd: process.cwd(),
-      environment: process.env,
-    };
-
     return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "acp-session-path-" });
+      const cwd = NodePath.join(directory, name);
+      yield* fs.makeDirectory(cwd);
+      const input = {
+        instanceId,
+        settings: decodeSettings({ agentId: "mock-agent" }),
+        cwd,
+        environment: process.env,
+      };
       const listed = yield* listAcpRegistrySessions(input);
       expect(listed).toMatchObject({
         canLoad: true,
@@ -405,7 +410,8 @@ describe("ACP Registry probe", () => {
         sessions: [
           {
             sessionId: "mock-session-1",
-            cwd: process.cwd(),
+            cwd,
+            additionalDirectories: ["/tmp/extra "],
             importedThreadId: null,
           },
         ],
@@ -418,6 +424,11 @@ describe("ACP Registry probe", () => {
   });
 
   it.effect.each([
+    {
+      name: "an empty cursor",
+      cursor: "",
+      expected: ["", undefined],
+    },
     {
       name: "an unaltered cursor at the limit",
       cursor: ` ${"c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH - 2)} `,
