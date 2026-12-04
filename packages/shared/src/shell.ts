@@ -109,7 +109,16 @@ async function resolveSpawnExecutableWithNode(
   };
 
   if (isExplicitCommandPath(command, platform)) {
-    for (const candidate of candidates) {
+    const listing =
+      platform === "win32"
+        ? await listResolverPathDirectory(path.dirname(command), path.isAbsolute)
+        : undefined;
+    for (const candidate of explicitCandidateOrder(
+      command,
+      candidates,
+      listing?.casedNames,
+      path.basename,
+    )) {
       if (await isExecutable(candidate)) return candidate;
     }
     return undefined;
@@ -709,6 +718,22 @@ function candidateProbeOrder(
     }
   });
   return order;
+}
+
+// An explicit path's candidates share its directory; probe that directory's listed spellings too.
+function explicitCandidateOrder(
+  command: string,
+  candidates: ReadonlyArray<string>,
+  casedNames: ReadonlySet<string> | undefined,
+  basename: (path: string) => string,
+): ReadonlyArray<string> {
+  const name = basename(command);
+  if (!casedNames || name.length === 0 || !command.endsWith(name)) return candidates;
+  const directory = command.slice(0, -name.length);
+  return candidateProbeOrder(
+    candidates.map((candidate) => candidate.slice(directory.length)),
+    casedNames,
+  ).map((candidate) => `${directory}${candidate}`);
 }
 
 // The listing must start after the mtime's timestamp step has passed, and a relative entry
