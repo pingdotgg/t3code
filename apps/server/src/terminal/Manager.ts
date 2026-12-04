@@ -2143,9 +2143,13 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     // A UTF-16 code unit is at most three UTF-8 bytes, so keystrokes skip the scan.
     data.length * 3 > canonicalLineBytes &&
     data.split(/[\r\n]/).some((line) => Buffer.byteLength(line) > canonicalLineBytes);
-  // `true` once a shell has been sent input; a Deferred while its first input waits for raw mode,
-  // which resolves `false` when the shell is still reading whole lines at the deadline.
+  // `true` once a shell reads raw; a Deferred while a write watches for that, which resolves
+  // `false` when the shell is still reading whole lines at the deadline.
   const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
+  // Shells whose first input already started a watch, so later short input skips it.
+  const watchedInputs = new WeakSet<PtyAdapter.PtyProcess>();
+  // Output that keeps arriving would otherwise start a probe as soon as the last one ends.
+  const rawInputProbeSpacing = "250 millis";
   // Long enough for slow startup files; a shell with no line editor never reads raw.
   const rawInputWait = "60 seconds";
 
@@ -2154,18 +2158,25 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     process: PtyAdapter.PtyProcess,
   ) {
     const raw = Deferred.makeUnsafe<boolean>();
+    firstInputs.set(process, raw);
+    watchedInputs.add(process);
     let changed = Deferred.makeUnsafe<void>();
     const wake = () => Deferred.doneUnsafe(changed, Effect.void);
     // A line editor enters raw mode and then draws its prompt, so output is when to look again;
     // the interval covers one that draws nothing.
     const stopData = process.onData(wake);
-    const stopExit = process.onExit(wake);
+    let exited = false;
+    const stopExit = process.onExit(() => {
+      exited = true;
+      wake();
+    });
     yield* Effect.gen(function* () {
-      while (session.process === process && session.status === "running") {
+      while (!exited && session.process === process && session.status === "running") {
         const next = Deferred.makeUnsafe<void>();
         changed = next;
         if ((yield* canonicalInput(process)) !== true) return;
         yield* Deferred.await(next).pipe(Effect.timeoutOption("1 second"));
+        if (!exited) yield* Effect.sleep(rawInputProbeSpacing);
       }
     }).pipe(
       Effect.timeoutOption(rawInputWait),
@@ -2174,7 +2185,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
           stopData();
           stopExit();
           const ready = Exit.isSuccess(exit) && Option.isSome(exit.value);
-          // A write that gave up leaves the next one to look again.
+          // A write that gave up leaves the next overlong one to look again.
           if (ready) firstInputs.set(process, true);
           else firstInputs.delete(process);
           Deferred.doneUnsafe(raw, Effect.succeed(ready));
@@ -4138,11 +4149,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
       // A command can reach a new shell before its line editor reads raw. Only a line the kernel
       // would cut waits for that, so a startup prompt can still be answered.
-      if (!input.reply) {
+      if (!input.reply && canonicalLineBytes !== undefined) {
         const overlong = exceedsCanonicalLine(input.data);
         const raw =
-          firstInputs.get(process) ?? (overlong ? yield* watchRawInput(session, process) : true);
-        firstInputs.set(process, raw);
+          firstInputs.get(process) ??
+          (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
         if (overlong && raw !== true) {
           const ready = yield* Deferred.await(raw);
           if (session.process !== process || session.status !== "running") {
