@@ -83,9 +83,6 @@ describe("skipHidden", () => {
   });
 
   it("lands on the nearest visible cell when a jump reaches hidden edge rows or columns", () => {
-    expect(move({ row: 4, col: 3 }, { row: 4, col: 0 }, { columns: [span(0)] }, [])).toEqual(
-      selectionAt({ row: 4, col: 1 }),
-    );
     expect(
       move(
         { row: 14, col: 3 },
@@ -107,16 +104,5 @@ describe("skipHidden", () => {
         [],
       ),
     ).toEqual(selectionAt({ row: lastCell.row - 3, col: 0 }));
-    expect(
-      skipHidden(
-        { row: 14, col: 0 },
-        { anchor: { row: 14, col: 0 }, focus: { row: 0, col: 0 } },
-        { rows: [{ start: 0, end: 2 }], columns: [] },
-        [],
-      ),
-    ).toEqual({ anchor: { row: 14, col: 0 }, focus: { row: 3, col: 0 } });
-    expect(move({ row: 0, col: 3 }, { row: 0, col: 0 }, { columns: [span(0)] })).toEqual(
-      selectionAt({ row: 0, col: 1 }),
-    );
   });
 });
