@@ -10,6 +10,7 @@ export type KdlNode = {
   start: number;
   end: number;
   close: number | undefined;
+  disabledChildren?: boolean;
   kept?: string;
 };
 
@@ -134,7 +135,16 @@ export function readKdlNodes(source: string): KdlNode[] {
         !is(tokens[cursor], "}")
       ) {
         const token = tokens[cursor++]!;
-        if (is(token, "/-") && !is(tokens[cursor], "{")) {
+        if (is(token, "/-")) {
+          if (is(tokens[cursor], "{")) {
+            cursor++;
+            nodes(true);
+            const close = tokens[cursor++];
+            if (!is(close, "}")) throw invalid();
+            node.end = close!.end;
+            node.disabledChildren = true;
+            break;
+          }
           skipValue();
           if (is(tokens[cursor], "=")) {
             cursor++;

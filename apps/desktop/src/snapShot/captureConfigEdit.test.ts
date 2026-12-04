@@ -25,6 +25,17 @@ describe("Niri capture config edits", () => {
     expect(result.after).toContain(`    ${binding}\n}\n`);
     expect(result.after.startsWith(valid.slice(0, valid.indexOf('"binds" {')))).toBe(true);
   });
+  it("ignores slash-dashed children blocks on binds and other nodes", () => {
+    const loneDisabledConflict =
+      'window-rule /- {\n    match app-id="old"\n}\nbinds /- {\n    Ctrl+Shift+2 { spawn "old"; }\n}\n';
+    expect(niriConfigConflict(loneDisabledConflict, app, "Ctrl+Shift+2")).toBe(false);
+    const result = editCaptureConfig(loneDisabledConflict, "niri", app, "install");
+    expect(result.after).toBe(
+      `window-rule /- {\n    match app-id="old"\n}\n/- binds /- {\n    Ctrl+Shift+2 { spawn "old"; }\n}\n\nbinds {\n    ${binding}\n}\n`,
+    );
+    expect(readKdlNodes(result.after).filter((node) => node.name === "binds")).toHaveLength(1);
+    expect(editCaptureConfig(result.after, "niri", app, "install").after).toBe(result.after);
+  });
   it.each(["binds {}", "binds { Mod+Q { quit; }; }", "input { }\n", ""])(
     "handles compact or absent binds: %s",
     (before) => {
@@ -78,12 +89,16 @@ describe("Niri capture config edits", () => {
     expect(niriConfigConflict(before, app, "Ctrl+Shift+2")).toBe(true);
     expect(() => editCaptureConfig(before, "niri", app, "install")).toThrow("already used");
   });
-  it.each(["binds {", "binds {}\nbinds {}", "/* unfinished", 'spawn "unfinished'])(
-    "fails safely for malformed structure: %s",
-    (source) => {
-      expect(() => editCaptureConfig(source, "niri", app, "install")).toThrow();
-    },
-  );
+  it.each([
+    "binds {",
+    "binds {}\nbinds {}",
+    "binds /- { Mod+Q { quit; } }\nbinds {}",
+    "binds /- { Mod+Q { quit; } } { Mod+W { quit; } }",
+    "/* unfinished",
+    'spawn "unfinished',
+  ])("fails safely for malformed structure: %s", (source) => {
+    expect(() => editCaptureConfig(source, "niri", app, "install")).toThrow();
+  });
   it("reads only real top-level include directives", () => {
     expect(
       niriConfigIncludes(
