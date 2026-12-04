@@ -131,6 +131,25 @@ it.effect("points an unencoded delegated-task id at the encoded thread it belong
   }),
 );
 
+it.effect("reads a delegated-task thread named with unencoded colons", () =>
+  Effect.gen(function* () {
+    const commandId = `command:mcp:${bareId}:delegate-task:0e7d2c41-6b9a-4f3e-8d15-a2c4b6e8f019`;
+    const encoded = ThreadId.make(`thread:delegated-task:${encodeURIComponent(commandId)}`);
+    const shell = liveThreadShell(encoded);
+
+    const read = yield* readThread(ThreadId.make(`thread:delegated-task:${commandId}`)).pipe(
+      Effect.provideService(McpInvocationContext.McpInvocationContext, client),
+      Effect.provide(
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getThreadShell: (threadId) => Effect.succeed(threadId === encoded ? shell : null),
+        }),
+      ),
+    );
+
+    expect(read.id).toBe(encoded);
+  }),
+);
+
 it.effect("identifies the target and effective caller ceiling when a thread write is refused", () =>
   Effect.gen(function* () {
     for (const [runtimeMode, interactionMode, code] of [
