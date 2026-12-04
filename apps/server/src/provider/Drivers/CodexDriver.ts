@@ -424,6 +424,9 @@ export const CodexDriver: ProviderDriver<
     // `codex login` and `codex logout` rewrite auth.json outside T3.
     // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
     // is ready: a login written before then produces no event.
+    // A watch follows the home's inode, so when the home itself is moved or removed (an event
+    // named after the home) recheck and watch whatever folder now sits at its path.
+    const homeName = pathService.basename(accountKey);
     const authChanges = (
       recheckWhenReady: boolean,
     ): Stream.Stream<unknown, PlatformError.PlatformError> =>
@@ -432,10 +435,19 @@ export const CodexDriver: ProviderDriver<
           const ready = yield* Deferred.make<void>();
           const changes = fileSystem
             .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
-            .pipe(Stream.filter((event) => pathService.basename(event.path) === "auth.json"));
-          return recheckWhenReady
-            ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
-            : changes;
+            .pipe(
+              Stream.takeUntil((event) => event.path === homeName),
+              Stream.filter(
+                (event) =>
+                  event.path === homeName || pathService.basename(event.path) === "auth.json",
+              ),
+            );
+          return Stream.concat(
+            recheckWhenReady
+              ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
+              : changes,
+            Stream.suspend(() => authChanges(true)),
+          );
         }),
       ).pipe(
         Stream.catchReason("PlatformError", "NotFound", () =>
