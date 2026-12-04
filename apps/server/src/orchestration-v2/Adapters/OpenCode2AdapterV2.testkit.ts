@@ -154,14 +154,19 @@ const operationOf = (
   return { type: `${method} ${path}`, input: { ...query, body } };
 };
 
-type ConfigDocuments = (directory: string) => ReadonlyArray<unknown>;
+interface ReplayServerOptions {
+  readonly external?: boolean;
+  readonly processExit?: Effect.Effect<void>;
+  readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+  readonly configDocuments?: (directory: string) => ReadonlyArray<unknown>;
+  readonly onPrompt?: (input: unknown) => void;
+  readonly replayGate?: ProviderReplayGate;
+  readonly borrowers?: { current: number };
+}
 
 const replayHttpClient = (
   controller: OpenCodeReplayController,
-  configDocuments: ConfigDocuments | undefined,
-  replayGate: ProviderReplayGate | undefined,
-  onPrompt: ((input: unknown) => void) | undefined,
-  beforeResponse: ((path: string) => Effect.Effect<void>) | undefined,
+  { configDocuments, replayGate, onPrompt, beforeResponse }: ReplayServerOptions = {},
 ) =>
   HttpClient.make((request, url) =>
     Effect.tryPromise({
@@ -231,18 +236,7 @@ const replayHttpClient = (
     ),
   );
 
-export const replayServer = (
-  transcript: ProviderReplayTranscript,
-  options?: {
-    readonly external?: boolean;
-    readonly processExit?: Effect.Effect<void>;
-    readonly beforeResponse?: (path: string) => Effect.Effect<void>;
-    readonly configDocuments?: ConfigDocuments;
-    readonly onPrompt?: (input: unknown) => void;
-    readonly replayGate?: ProviderReplayGate;
-    readonly borrowers?: { current: number };
-  },
-) =>
+export const replayServer = (transcript: ProviderReplayTranscript, options?: ReplayServerOptions) =>
   Effect.gen(function* () {
     const controller = new OpenCodeReplayController(transcript);
     yield* Effect.addFinalizer(() =>
@@ -252,16 +246,7 @@ export const replayServer = (
       }),
     );
     const opencode = yield* OpenCode2Client.make.pipe(
-      Effect.provideService(
-        HttpClient.HttpClient,
-        replayHttpClient(
-          controller,
-          options?.configDocuments,
-          options?.replayGate,
-          options?.onPrompt,
-          options?.beforeResponse,
-        ),
-      ),
+      Effect.provideService(HttpClient.HttpClient, replayHttpClient(controller, options)),
     );
     const connection = {
       ...(yield* opencode.connect({ baseUrl: BASE_URL, password: "replay" })),
@@ -290,18 +275,7 @@ export const replayServer = (
     });
   });
 
-const makeReplayAdapter = (
-  transcript: ProviderReplayTranscript,
-  options?: {
-    readonly external?: boolean;
-    readonly processExit?: Effect.Effect<void>;
-    readonly beforeResponse?: (path: string) => Effect.Effect<void>;
-    readonly configDocuments?: ConfigDocuments;
-    readonly onPrompt?: (input: unknown) => void;
-    readonly replayGate?: ProviderReplayGate;
-    readonly borrowers?: { current: number };
-  },
-) =>
+const makeReplayAdapter = (transcript: ProviderReplayTranscript, options?: ReplayServerOptions) =>
   Effect.gen(function* () {
     const server = yield* replayServer(transcript, options);
     return yield* OpenCode2Adapter.make(ProviderInstanceId.make("opencode")).pipe(
@@ -348,15 +322,8 @@ function layerRegistry(
 
 export const openCode2ReplayRuntime = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: {
-    readonly external?: boolean;
-    readonly processExit?: Effect.Effect<void>;
-    readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+  options?: ReplayServerOptions & {
     readonly version?: string;
-    readonly configDocuments?: ConfigDocuments;
-    readonly onPrompt?: (input: unknown) => void;
-    readonly borrowers?: { current: number };
-    readonly replayGate?: ProviderReplayGate;
     readonly attachmentsDir?: string;
     readonly resolveExtractedTextPath?: (path: string) => Effect.Effect<string | undefined>;
     readonly fileSystem?: FileSystem.FileSystem;

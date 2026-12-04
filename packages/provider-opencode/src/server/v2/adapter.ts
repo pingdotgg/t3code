@@ -4191,7 +4191,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         modelVariants.set(directory, variants);
         const location = { directory };
         const catalog = client.model.list({ location }).pipe(
-          Effect.timeout("5 seconds"),
+          Effect.timeout(INVENTORY_TIMEOUT),
           Effect.tap((models) =>
             Effect.sync(() => {
               for (const model of models.data) {

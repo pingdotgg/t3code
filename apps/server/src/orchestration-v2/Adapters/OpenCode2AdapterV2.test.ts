@@ -6927,7 +6927,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
     }),
   );
 
-  it.effect("reports each directory's own limit for a model its project config changed", () =>
+  it.effect("reports project limits after retrying a failed compaction read", () =>
     Effect.gen(function* () {
       const custom = "/work/opencode2-custom";
       const entries = [
@@ -6957,11 +6957,14 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         }),
         event("session.execution.succeeded", { sessionID: SESSION }),
       ];
-      let configReads = 0;
+      let configUnavailable = true;
       const runtime = yield* openCode2ReplayRuntimeWithInstructions(entries, {
         configDocuments: (directory) => {
           if (directory !== custom) return [];
-          if (++configReads === 1) throw new Error("Temporary config read failure");
+          if (configUnavailable) {
+            configUnavailable = false;
+            throw new Error("Temporary config read failure");
+          }
           return [
             { type: "document", info: { compaction: { auto: false, buffer: 8000 } } },
             { type: "document", info: { compaction: { auto: true } } },
@@ -6990,16 +6993,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       );
       yield* runtime.startTurn({ ...turnInput(thread), runtimePolicy: customPolicy });
       const turn = Option.getOrUndefined(yield* Fiber.join(settled));
-      assert.equal(
-        turn?.type === "provider_turn.updated" ? turn.providerTurn.tokenUsage?.maxTokens : null,
-        48000,
-      );
-      assert.equal(
-        turn?.type === "provider_turn.updated"
-          ? turn.providerTurn.tokenUsage?.autoCompactThreshold
-          : null,
-        40000,
-      );
+      assert(turn?.type === "provider_turn.updated");
+      assert.include(turn.providerTurn.tokenUsage, {
+        maxTokens: 48000,
+        autoCompactThreshold: 40000,
+      });
     }),
   );
 
