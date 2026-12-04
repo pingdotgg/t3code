@@ -680,15 +680,14 @@ describe("resolveShortcutCommand", () => {
   });
 
   it("toggles the terminal with ctrl+` by default and keeps mod+j as the label", () => {
-    const usMac = event({ key: "`", code: "Backquote", ctrlKey: true });
-    const linux = event({ key: "`", code: "Backquote", ctrlKey: true });
+    const us = event({ key: "`", code: "Backquote", ctrlKey: true });
     // German and French layouts report the backquote key as a dead key.
     const deadKey = event({ key: "Dead", code: "Backquote", ctrlKey: true });
     const germanLayout = new Map([["Backquote", "^"]]);
     const usLayout = new Map<string, string>();
     for (const [input, platform, keyboardLayoutMap] of [
-      [usMac, "MacIntel", usLayout],
-      [linux, "Linux", usLayout],
+      [us, "MacIntel", usLayout],
+      [us, "Linux", usLayout],
       [deadKey, "Linux", germanLayout],
     ] as const) {
       for (const terminalFocus of [false, true]) {
