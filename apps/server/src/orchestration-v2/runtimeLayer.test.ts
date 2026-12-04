@@ -13784,6 +13784,26 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
         });
         assert.equal(acceptedOnHeldToken.runId, runD.id);
         assert.deepEqual((yield* runOf("run-d")).output?.value, { from: "run-d" });
+
+        // Typed run E reuses C's token and is stopped. Its late call, still naming C, must not
+        // land on typed run F, which reuses the same token.
+        yield* settleRun("run-d", "completed");
+        yield* send("run-e", { type: "object" });
+        yield* settleRun("run-e", "cancelled");
+        yield* send("run-f", { type: "object" });
+        const lateE = yield* threadManagement
+          .submitRunOutput({
+            threadId,
+            commandId: CommandId.make("runtime-layer-run-scoped-submit-late-e-on-c-token"),
+            json: '{"from":"stopped-run-e"}',
+            callerRunId: followUpC.id,
+            ...(followUpC.activeAttemptId === null
+              ? {}
+              : { callerAttemptId: followUpC.activeAttemptId }),
+          })
+          .pipe(Effect.flip);
+        assert.include(lateE.message, "no longer active");
+        assert.isUndefined((yield* runOf("run-f")).output);
       }),
   );
 

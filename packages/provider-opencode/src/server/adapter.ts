@@ -1139,18 +1139,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           ) {
             return;
           }
-          // Re-adding replaces OpenCode's MCP client and drops calls other sessions have in flight.
-          if (
-            appliedMcpAuthorization !== undefined &&
-            mcp.runId !== undefined &&
-            busySessionIds.size > 0
-          ) {
-            return yield* new ProviderAdapter.ProviderAdapterMcpRotationBlockedError({
-              driver: OPENCODE_PROVIDER,
-              providerSessionId: input.providerSessionId,
-              reason: "background_work",
-            });
-          }
           const added = yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
               name: "t3-code",
@@ -3748,7 +3736,11 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           instanceId: options.instanceId,
           driver: OPENCODE_PROVIDER,
           providerSessionId: input.providerSessionId,
-          mcpCredentialRotation: "live",
+          // Re-adding T3's server replaces OpenCode's MCP client and drops calls busy sessions have
+          // in flight, so a new token waits until they settle.
+          get mcpCredentialRotation() {
+            return busySessionIds.size > 0 ? ("none" as const) : ("live" as const);
+          },
           providerSession: sessionEntity,
           events: Stream.fromEffectRepeat(Queue.take(events)),
           hasPendingBackgroundWork: Effect.sync(

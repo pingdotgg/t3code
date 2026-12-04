@@ -78,8 +78,9 @@ and permission claims match what the protocol can enforce.
   result gets a token bound to its run and attempt, so a stopped run's late `t3_submit_output`
   cannot land on the next one. Each runtime declares in `mcpCredentialRotation` how it picks up a new
   token: `live`, by reloading the thread, or `none`. Declaring more than the runtime can do lets a
-  stale token answer. When a runtime cannot take a new token (`none`, or background work blocks the
-  reload), the turn keeps the one it holds, unless that token's run ended without completing.
+  stale token answer. When a runtime cannot take a new token now (`none`, or background work blocks
+  the reload), the turn runs on the one it holds, and a result on it is refused once any run that
+  used it was stopped or did not complete.
 
 ## Model manifest
 

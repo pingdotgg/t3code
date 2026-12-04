@@ -390,6 +390,17 @@ describe("OpenCodeAdapterV2", () => {
         ),
         ["Bearer opencode-run-1-token", "Bearer opencode-run-2-token"],
       );
+
+      // Re-adding the server would drop calls a busy session has in flight, so the runtime
+      // reports that it cannot take a new token until its sessions settle.
+      const status = (type: "busy" | "idle") => ({
+        type: "session.status",
+        properties: { sessionID: "ses_mcp_rotate", status: { type } },
+      });
+      yield* Effect.promise(() => nativeEvents.push(status("busy")));
+      assert.equal(harness.runtime.mcpCredentialRotation, "none");
+      yield* Effect.promise(() => nativeEvents.push(status("idle")));
+      assert.equal(harness.runtime.mcpCredentialRotation, "live");
     }).pipe(
       Effect.scoped,
       Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer)),

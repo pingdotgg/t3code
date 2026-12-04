@@ -7052,25 +7052,17 @@ it.effect(
         yield* runtime.resumeThread({ providerThread, threadId, modelSelection, runtimePolicy });
         const tokenA = (yield* mcpSessions.read(threadId))?.authorizationHeader;
 
-        // Background work blocks the reload and the held token's run never completed: Run B fails closed.
+        // Background work blocks the reload: Run B starts on the held token instead of failing.
         yield* Ref.set(pendingBackground, true);
-        const blocked = yield* manager
-          .open({
-            threadId,
-            providerSessionId,
-            modelSelection,
-            runtimePolicy,
-            runId: RunId.make("run-reload-blocked"),
-            attemptId: RunAttemptId.make("attempt-reload-blocked"),
-            requireRunScopedMcp: true,
-          })
-          .pipe(Effect.flip);
-        assert.equal(blocked._tag, "ProviderSessionOpenError");
-        if (blocked._tag === "ProviderSessionOpenError") {
-          const cause = blocked.cause as ProviderAdapter.ProviderAdapterMcpRotationBlockedError;
-          assert.equal(cause._tag, "ProviderAdapterMcpRotationBlockedError");
-          assert.equal(cause.reason, "background_work");
-        }
+        yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+          runId: RunId.make("run-reload-blocked"),
+          attemptId: RunAttemptId.make("attempt-reload-blocked"),
+          requireRunScopedMcp: true,
+        });
         assert.equal((yield* mcpSessions.read(threadId))?.authorizationHeader, tokenA);
         assert.deepEqual((yield* Ref.get(state)).unloadedNativeThreadIds, []);
 
@@ -7622,8 +7614,8 @@ it.effect(
           "native-mcp-reload-owed",
         ]);
 
-        // A typed run cannot get its own token while background work blocks the reload. It keeps
-        // the held one when that token's run completed, and fails closed when its run was stopped.
+        // A typed run cannot get its own token while background work blocks the reload, so it
+        // starts on the held one, even when that token's run was stopped.
         yield* eventSink.write({
           events: [
             {
@@ -7682,15 +7674,6 @@ it.effect(
           });
         });
         yield* settleFollowUp("interrupted");
-        const blockedTyped = yield* openNextTyped.pipe(Effect.flip);
-        assert.equal(blockedTyped._tag, "ProviderSessionOpenError");
-        if (blockedTyped._tag === "ProviderSessionOpenError") {
-          const cause =
-            blockedTyped.cause as ProviderAdapter.ProviderAdapterMcpRotationBlockedError;
-          assert.equal(cause._tag, "ProviderAdapterMcpRotationBlockedError");
-          assert.equal(cause.reason, "background_work");
-        }
-        yield* settleFollowUp("completed");
         yield* openNextTyped;
         assert.equal(
           (yield* mcpSessions.read(threadId))?.authorizationHeader,

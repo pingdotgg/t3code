@@ -13307,16 +13307,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           candidate.activeAttemptId === command.callerAttemptId);
       const callerAllowed =
         (active !== undefined && matchesRun(active)) || (owes && matchesRun(run));
-      // A runtime that could not take a new token answers on one bound to an earlier run. Only
-      // a run that ended without completing (stopped, failed) can still have a call in flight.
-      const callerRun = projection.runs.find((candidate) => candidate.id === command.callerRunId);
-      if (
-        !callerAllowed &&
-        command.callerRunId !== undefined &&
-        (callerRun?.status !== "completed" ||
-          (yield* stopReachedRun(command, command.threadId, command.callerRunId)))
-      ) {
-        return yield* rejectOutput("stale_caller");
+      if (!callerAllowed) {
+        // A runtime that could not take a new token keeps answering on the one bound to an
+        // earlier run, so any run started since may have sent this. Take it only when each of
+        // those runs completed and none was asked to stop: a stopped one may still be in flight.
+        const receiver = active ?? run;
+        const callerRun = projection.runs.find((candidate) => candidate.id === command.callerRunId);
+        let mayBeStale = callerRun === undefined || callerRun.ordinal >= receiver.ordinal;
+        for (const candidate of projection.runs) {
+          if (
+            mayBeStale ||
+            callerRun === undefined ||
+            candidate.ordinal < callerRun.ordinal ||
+            candidate.ordinal >= receiver.ordinal ||
+            candidate.status === "queued"
+          ) {
+            continue;
+          }
+          mayBeStale =
+            candidate.status !== "completed" ||
+            (yield* stopReachedRun(command, command.threadId, candidate.id));
+        }
+        if (mayBeStale) {
+          return yield* rejectOutput("stale_caller");
+        }
       }
     }
     // A stopped run (or stopped wake answering an owed run) takes no result while settling.
