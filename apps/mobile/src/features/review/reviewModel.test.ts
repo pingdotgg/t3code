@@ -430,4 +430,31 @@ describe("applyReviewDiffMetadata", () => {
       "files" in unchanged && "files" in parsed && unchanged.files[0] === parsed.files[0],
     ).toBe(true);
   });
+
+  it("keeps exact paths from mode-only Git headers", () => {
+    const parsed = buildReviewParsedDiff(
+      [
+        "diff --git a/foo b/bar b/foo b/bar",
+        "old mode 100644",
+        "new mode 100755",
+        "diff --git a/script b/script",
+        "old mode 100644",
+        "new mode 100755",
+        "diff --git a/script  b/script ",
+        "old mode 100644",
+        "new mode 100755",
+        "",
+      ].join("\n"),
+      "mode-only",
+    );
+    const paths = ["foo b/bar", "script", "script "];
+    const result = applyReviewDiffMetadata(parsed, {
+      files: paths.map((path) => ({ path, previousPath: null, additions: 0, deletions: 0 })),
+    });
+    expect(result.kind).toBe("files");
+    if (result.kind !== "files") return;
+    expect(result.files.map((file) => [file.path, file.previousPath])).toEqual(
+      paths.map((path) => [path, null]),
+    );
+  });
 });

@@ -2,6 +2,7 @@ import {
   AuthStandardClientScopes,
   EnvironmentId,
   type AuthEnvironmentScope,
+  type DpopFailureReason,
   ORCHESTRATION_PROTOCOL_VERSION,
 } from "@t3tools/contracts";
 import { assert, describe, expect, it } from "@effect/vitest";
@@ -58,6 +59,7 @@ function layerPairingHttp(
   options?: {
     readonly failDescriptor?: boolean;
     readonly failExchange?: boolean;
+    readonly failExchangeDpopReason?: DpopFailureReason;
     readonly protocolVersion?: number;
     readonly selfUpdate?: boolean;
     readonly grantScopes?: ReadonlyArray<AuthEnvironmentScope>;
@@ -104,6 +106,9 @@ function layerPairingHttp(
               _tag: "EnvironmentAuthInvalidError",
               code: "auth_invalid",
               reason: "invalid_credential",
+              ...(options.failExchangeDpopReason !== undefined
+                ? { dpopFailureReason: options.failExchangeDpopReason }
+                : {}),
               traceId: "trace-pairing-test",
             },
             { status: 401 },
@@ -371,6 +376,53 @@ describe("connection onboarding", () => {
     },
   );
 
+  it.effect("turns a switched-off environment back on when connected over SSH", () => {
+    const target = {
+      alias: "devbox",
+      hostname: "devbox.example.test",
+      username: "developer",
+      port: 22,
+    };
+    const settlements: boolean[] = [];
+    return Effect.gen(function* () {
+      const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      const onboarding = yield* Onboarding.ConnectionOnboarding;
+      yield* registerSwitchedOffEnvironment;
+
+      const environmentId = yield* onboarding.registerSsh({
+        target,
+        expectedEnvironmentId: PAIRED_ENVIRONMENT_ID,
+      });
+
+      expect(environmentId).toBe(PAIRED_ENVIRONMENT_ID);
+      const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+      expect(entry?.enabled).toBe(true);
+      expect(entry?.unsupportedReason).toBeUndefined();
+      expect(entry?.target.label).toBe("Old label");
+      expect(settlements).toEqual([true]);
+    }).pipe(
+      Effect.provide(
+        layerPairingOnboarding(undefined, [], () =>
+          Effect.succeed({
+            environmentId: PAIRED_ENVIRONMENT_ID,
+            label: "Remote development box",
+            bootstrap: {
+              target,
+              httpBaseUrl: "http://127.0.0.1:3201",
+              wsBaseUrl: "ws://127.0.0.1:3201",
+              pairingToken: "pairing-token",
+            },
+            bearerToken: "bearer-token",
+            finishTunnelClaim: (retain) =>
+              Effect.sync(() => {
+                settlements.push(retain);
+              }),
+          }),
+        ),
+      ),
+    );
+  });
+
   it.effect("refuses a new address when the environment is saved during the exchange", () => {
     let reached!: () => void;
     let release!: () => void;
@@ -627,6 +679,60 @@ describe("connection onboarding", () => {
         ),
       ),
     ),
+  );
+
+  const layerDpopPairing = (failExchangeDpopReason?: DpopFailureReason) =>
+    Layer.merge(
+      layerPairingOnboarding({
+        accessTokenRenewal: true,
+        failExchange: true,
+        ...(failExchangeDpopReason !== undefined ? { failExchangeDpopReason } : {}),
+      }),
+      Layer.succeed(
+        ManagedRelay.ManagedRelayDpopSigner,
+        ManagedRelay.ManagedRelayDpopSigner.of({
+          thumbprint: Effect.succeed("device-key"),
+          createProof: (proof) => Effect.succeed(`proof:${proof.url}`),
+        }),
+      ),
+    );
+
+  it.effect("preserves DPoP clock-skew diagnostics during direct pairing", () =>
+    Effect.gen(function* () {
+      const error = yield* preparePairingRegistration({
+        host: "remote.example.test",
+        pairingCode: "pairing-token",
+      }).pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "authentication",
+        failureCause: "clock_skew",
+        hop: "server",
+        via: "direct",
+        traceId: "trace-pairing-test",
+      });
+      expect(error.message).toContain(
+        "Hint: Check that automatic date and time is enabled on both devices, then try again.",
+      );
+    }).pipe(Effect.provide(layerDpopPairing("time_window"))),
+  );
+
+  it.effect("does not blame the clock for a rejected pairing code", () =>
+    Effect.gen(function* () {
+      const error = yield* preparePairingRegistration({
+        host: "remote.example.test",
+        pairingCode: "pairing-token",
+      }).pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "authentication",
+        traceId: "trace-pairing-test",
+      });
+      expect(error).not.toHaveProperty("failureCause");
+      expect(error.message).not.toContain("clock skew");
+    }).pipe(Effect.provide(layerDpopPairing())),
   );
 
   it.effect("refuses to add a route that reaches a different machine, keeping the code", () =>
