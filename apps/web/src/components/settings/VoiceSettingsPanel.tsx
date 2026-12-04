@@ -1479,13 +1479,16 @@ export function VoiceSettingsPanel() {
       })),
     }));
   const cloudChoices = cloudGroups.flatMap((group) => group.choices);
+  const unset = destination.offerFirstRunSetup === true;
   const destinationValue = destination.device
     ? DEVICE
     : destination.cloudProvider
       ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
       : destination.environmentId
         ? JSON.stringify(["environment", destination.environmentId])
-        : OFF;
+        : unset
+          ? null
+          : OFF;
   const cloudEnvironment = environments.find(
     (env) => env.environmentId === pendingCloud?.environmentId,
   );
@@ -1630,32 +1633,36 @@ export function VoiceSettingsPanel() {
                   className="min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72"
                 >
                   <SelectValue>
-                    <span className="flex min-w-0 items-center gap-2">
-                      {destination.device ? (
-                        <LaptopIcon aria-hidden className="size-4" />
-                      ) : destination.cloudProvider ? (
-                        <CloudSpeechLogo provider={destination.cloudProvider} />
-                      ) : destination.environmentId ? (
-                        <MonitorIcon aria-hidden className="size-4" />
-                      ) : (
-                        <MicOffIcon aria-hidden className="size-4" />
-                      )}
-                      <span className="truncate">
-                        {destination.device
-                          ? appleSpeechLabel
-                          : destination.cloudProvider
-                            ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
-                            : destination.environmentId
-                              ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
-                              : gt`Off`}
-                        {destination.cloudProvider && (
-                          <span className="text-muted-foreground">
-                            {" via "}
-                            {chosenEnvironment?.label ?? gt`unavailable environment`}
-                          </span>
+                    {unset ? (
+                      <span className="truncate text-muted-foreground">{gt`Not set`}</span>
+                    ) : (
+                      <span className="flex min-w-0 items-center gap-2">
+                        {destination.device ? (
+                          <LaptopIcon aria-hidden className="size-4" />
+                        ) : destination.cloudProvider ? (
+                          <CloudSpeechLogo provider={destination.cloudProvider} />
+                        ) : destination.environmentId ? (
+                          <MonitorIcon aria-hidden className="size-4" />
+                        ) : (
+                          <MicOffIcon aria-hidden className="size-4" />
                         )}
+                        <span className="truncate">
+                          {destination.device
+                            ? appleSpeechLabel
+                            : destination.cloudProvider
+                              ? CLOUD_SPEECH_LABELS[destination.cloudProvider]
+                              : destination.environmentId
+                                ? (chosenEnvironment?.label ?? gt`Chosen environment (unavailable)`)
+                                : gt`Off`}
+                          {destination.cloudProvider && (
+                            <span className="text-muted-foreground">
+                              {" via "}
+                              {chosenEnvironment?.label ?? gt`unavailable environment`}
+                            </span>
+                          )}
+                        </span>
                       </span>
-                    </span>
+                    )}
                   </SelectValue>
                 </SelectTrigger>
                 <SelectPopup align="end" alignItemWithTrigger={false}>

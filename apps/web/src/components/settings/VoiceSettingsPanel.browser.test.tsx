@@ -705,6 +705,25 @@ it("keeps a missing destination selected without claiming it cannot transcribe",
   await expect.element(screen.getByText(/can’t transcribe audio/)).not.toBeInTheDocument();
 });
 
+it("shows Not set when no transcription destination has been chosen and saves Off when selected", async () => {
+  window.localStorage.removeItem("t3code:voice-audio-grant:v1");
+  using cleanup = new DisposableStack();
+  cleanup.defer(() => window.localStorage.removeItem("t3code:voice-audio-grant:v1"));
+  await using screen = await render(
+    <SettingsScopeProvider search={{}} onChange={() => {}}>
+      <VoiceSettingsPanel />
+    </SettingsScopeProvider>,
+  );
+  const picker = screen.getByRole("combobox", { name: "Transcribe with" });
+  await expect.element(picker).toHaveTextContent("Not set");
+  await userEvent.click(picker);
+  const offOption = screen.getByRole("option", { name: "Off" });
+  await expect.element(offOption).not.toHaveAttribute("aria-selected", "true");
+  await userEvent.click(offOption);
+  await expect.element(picker).toHaveTextContent("Off");
+  expect(JSON.parse(window.localStorage.getItem("t3code:voice-audio-grant:v1")!)).toBe("off");
+});
+
 it("shows the model's effective language and restores the saved preference when supported again", async () => {
   const previous = getClientSettings();
   using cleanup = new DisposableStack();
