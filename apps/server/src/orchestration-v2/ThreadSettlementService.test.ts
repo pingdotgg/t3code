@@ -39,6 +39,7 @@ import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
+import * as SqlClient from "effect/sql/SqlClient";
 import { TestClock } from "effect/testing";
 
 import * as GitManager from "../git/GitManager.ts";
@@ -783,6 +784,20 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
             ),
     }),
     Path.layer,
+  ).pipe(
+    // Reuse the test's database, so what a harness stores outlives it as across a restart.
+    Layer.provideMerge(
+      Layer.unwrap(
+        Effect.serviceOption(SqlClient.SqlClient).pipe(
+          Effect.map(
+            Option.match({
+              onNone: () => SqlitePersistence.layerMemory,
+              onSome: (sql) => Layer.succeed(SqlClient.SqlClient, sql),
+            }),
+          ),
+        ),
+      ),
+    ),
   );
 
   return {
@@ -2678,6 +2693,128 @@ describe("ThreadSettlementServiceV2 terminals", () => {
         yield* TestClock.adjust("2 minutes");
         assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, second.id);
         yield* Deferred.succeed(firstFinished, undefined);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
+  it.effect("runs a queued teardown after the server restarts", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const first = appThread("first-teardown", "settled", "/worktrees/first");
+      const second = appThread("second-teardown", "settled", "/worktrees/second");
+      const marker = appThread("settlement-marker", "settled");
+      // Created already settled, as an imported agent session is, so it never queued a script.
+      const imported = appThread("imported-session", "settled", "/worktrees/imported");
+      for (const thread of [first, second, marker, imported]) {
+        yield* projections.apply({
+          type: "thread.created",
+          id: EventId.make(`create:${thread.id}`),
+          threadId: thread.id,
+          occurredAt: thread.createdAt,
+          payload:
+            thread === imported ? thread : { ...thread, settledOverride: null, settledAt: null },
+        });
+      }
+      const finishFirst = yield* Deferred.make<void>();
+      const resourceRunning = yield* Ref.make(true);
+      const options = {
+        snapshot: makeSnapshot(
+          [],
+          [
+            {
+              ...makeProject(),
+              scripts: [
+                {
+                  id: "teardown",
+                  name: "Teardown",
+                  command: "node teardown.cjs",
+                  icon: "configure",
+                  runOnWorktreeCreate: false,
+                  runOnSettle: true,
+                },
+              ],
+            },
+          ],
+        ),
+        existingWorktreePaths: ["/worktrees/first", "/worktrees/second", "/worktrees/imported"],
+        projections,
+        onScriptRun: (input) =>
+          Effect.succeed({
+            status: "started",
+            scriptId: "teardown",
+            scriptName: "Teardown",
+            scriptCommand: "node teardown.cjs",
+            terminalId: `teardown:${input.threadId}`,
+            cwd: input.worktreePath,
+            async: true,
+            completion: (input.threadId === first.id
+              ? Deferred.await(finishFirst)
+              : Ref.set(resourceRunning, false)
+            ).pipe(Effect.as({ exitCode: 0, durationMs: 0 })),
+          }),
+      } satisfies HarnessOptions;
+      const beforeRestart = yield* makeHarness(options);
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, beforeRestart.activation, beforeRestart.snapshotReads);
+        for (const thread of [first, second, marker]) {
+          const event = settledEvent(thread);
+          yield* projections.apply(event);
+          yield* beforeRestart.publishEvent(event);
+        }
+        for (const thread of [first, second, marker]) {
+          assert.equal((yield* Queue.take(beforeRestart.closedIdle)).threadId, thread.id);
+        }
+        assert.equal((yield* Queue.take(beforeRestart.scriptRuns)).threadId, first.id);
+        assert.isTrue((yield* PendingSettleScripts.PendingSettleScripts).has(second.id));
+      }).pipe(Effect.provide(beforeRestart.layer), Effect.scoped);
+      yield* Deferred.succeed(finishFirst, undefined);
+
+      const afterRestart = yield* makeHarness(options);
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, afterRestart.activation, afterRestart.snapshotReads);
+        yield* TestClock.adjust("0 seconds");
+        assert.equal((yield* projections.getThread(second.id)).settledOverride, "settled");
+        assert.isFalse(yield* Ref.get(resourceRunning));
+        assert.deepEqual(
+          (yield* Queue.takeAll(afterRestart.scriptRuns)).map((run) => run.threadId),
+          [second.id],
+        );
+      }).pipe(Effect.provide(afterRestart.layer));
+    }).pipe(Effect.provide(projectionStoreSql)),
+  );
+
+  it.effect("releases a settle script that fails to start", () =>
+    Effect.gen(function* () {
+      const failing = appThread("failing-start-thread", "settled", "/worktrees/failing");
+      const next = appThread("next-thread", "settled", "/worktrees/next");
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads: [failing, next],
+        existingWorktreePaths: ["/worktrees/failing", "/worktrees/next"],
+        onScriptRun: (input) =>
+          input.threadId === failing.id ? Effect.die(new Error("unsupported shell")) : Effect.void,
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const pending = yield* PendingSettleScripts.PendingSettleScripts;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(failing));
+        yield* fixture.publishEvent(settledEvent(next));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, failing.id);
+        // Scripts run one at a time, so the failed one is handled once the next one starts.
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, next.id);
+        assert.isFalse(pending.has(failing.id));
+        assert.deepEqual(
+          (yield* Effect.service(PendingSettleScripts.PendingSettleScripts).pipe(
+            Effect.provide(PendingSettleScripts.layer),
+          )).unstarted
+            .map((script) => script.threadId)
+            .filter((id) => id === failing.id),
+          [],
+        );
       }).pipe(Effect.provide(fixture.layer));
     }),
   );

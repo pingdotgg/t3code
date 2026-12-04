@@ -84,6 +84,7 @@ const SQL_SHELL = {
     "--user",
     "--username",
     "-separator",
+    "-newline",
     "-nullvalue",
     "-init",
   ]),
@@ -213,7 +214,7 @@ const INTERPRETERS: Record<string, Interpreter> = {
   sqlite3: { ...SQL_SHELL, inline: flagIn("-cmd"), positionalScript: 1 },
   duckdb: {
     ...SQL_SHELL,
-    inline: flagIn("-c", "-cmd"),
+    inline: flagIn("-c", "-cmd", "-s"),
     scriptFileOptions: new Set(["-f"]),
     positionalScript: 1,
   },
