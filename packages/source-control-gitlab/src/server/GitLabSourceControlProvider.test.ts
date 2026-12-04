@@ -186,83 +186,73 @@ it.effect.each([
     }),
 );
 
+const splitAlias = { remote: "git@SSH.Example.Test:team/repo.git", cli: "SSH.Example.Test" };
+const separateApi = { remote: "git@gitlab.example.test:team/repo.git", cli: "gitlab.example.test" };
+
 it.effect.each([
-  [undefined, "gitlab.example.test:8443"],
-  ["gitlab.example.test:8443", "gitlab.example.test:8443"],
-  ["SSH.Example.Test", "ssh.example.test"],
-] as const)("resolves a split-host checkout for requested host %s", ([requestedHost, expected]) =>
-  Effect.gen(function* () {
-    const remoteUrl = "git@SSH.Example.Test:team/repo.git";
-    const provider = yield* makeProvider({
-      resolveHost: (input) => {
-        assert.deepStrictEqual(input, { cwd: "/repo", host: "SSH.Example.Test", remoteUrl });
-        return Effect.succeed({ cliHost: "SSH.Example.Test", webHost: "gitlab.example.test:8443" });
-      },
-    });
-    const resolve = provider.resolveRemoteWebHost;
-    assert.ok(resolve);
-    const host = yield* resolve({
-      cwd: "/repo",
-      context: {
-        provider: {
-          kind: SourceControlProviderKind.make("gitlab"),
-          name: "GitLab",
-          baseUrl: "https://ssh.example.test",
+  { ...splitAlias, web: "gitlab.example.test:8443", requested: undefined, expected: null },
+  {
+    ...splitAlias,
+    web: "gitlab.example.test:8443",
+    requested: "gitlab.example.test:8443",
+    expected: "gitlab.example.test:8443",
+  },
+  {
+    ...splitAlias,
+    web: "gitlab.example.test:8443",
+    requested: "SSH.Example.Test",
+    expected: "ssh.example.test",
+  },
+  { ...splitAlias, web: "gitlab.example.test:8443", requested: "other.test", expected: null },
+  // api_host may name an API-only server; the remote's own host stays the web host.
+  { ...separateApi, web: "api.example.test", requested: undefined, expected: null },
+  {
+    ...separateApi,
+    web: "api.example.test",
+    requested: "gitlab.example.test",
+    expected: "gitlab.example.test",
+  },
+  {
+    remote: "ssh://git@altssh.gitlab.com:443/team/repo.git",
+    cli: "altssh.gitlab.com",
+    web: "altssh.gitlab.com",
+    requested: "gitlab.com",
+    expected: "gitlab.com",
+  },
+  {
+    remote: "https://gitlab.example.test/team/repo.git",
+    cli: null,
+    web: null,
+    requested: "gitlab.example.test",
+    expected: null,
+  },
+] as const)(
+  "answers $expected for $remote when asked for $requested",
+  ({ remote, cli, web, requested, expected }) =>
+    Effect.gen(function* () {
+      const provider = yield* makeProvider({
+        resolveHost: (input) => {
+          if (cli === null || web === null) return Effect.die("Only a requested SSH remote asks");
+          assert.strictEqual(input.host, cli);
+          return Effect.succeed({ cliHost: cli, webHost: web });
         },
-        remoteName: "origin",
-        remoteUrl,
-        ...(requestedHost === undefined ? {} : { requestedHost }),
-      },
-      resolveContext: () => Effect.die("Unexpected remote discovery"),
-    });
-    assert.strictEqual(host, expected);
-  }),
-);
-
-it.effect("leaves an HTTPS remote's own host as its web host", () =>
-  Effect.gen(function* () {
-    const provider = yield* makeProvider({
-      resolveHost: () => Effect.die("An HTTPS remote already names its web host"),
-    });
-    const host = yield* provider.resolveRemoteWebHost!({
-      cwd: "/repo",
-      context: {
-        provider: {
-          kind: SourceControlProviderKind.make("gitlab"),
-          name: "GitLab Self-Hosted",
-          baseUrl: "https://gitlab.example.test",
+      });
+      const host = yield* provider.resolveRemoteWebHost!({
+        cwd: "/repo",
+        context: {
+          provider: {
+            kind: SourceControlProviderKind.make("gitlab"),
+            name: "GitLab Self-Hosted",
+            baseUrl: "https://gitlab.example.test",
+          },
+          remoteName: "origin",
+          remoteUrl: remote,
+          ...(requested === undefined ? {} : { requestedHost: requested }),
         },
-        remoteName: "origin",
-        remoteUrl: "https://gitlab.example.test/team/repo.git",
-      },
-      resolveContext: () => Effect.die("Unexpected remote discovery"),
-    });
-    assert.strictEqual(host, null);
-  }),
-);
-
-it.effect("answers gitlab.com for an unmapped altssh.gitlab.com checkout", () =>
-  Effect.gen(function* () {
-    const remoteUrl = "ssh://git@altssh.gitlab.com:443/team/repo.git";
-    const provider = yield* makeProvider({
-      resolveHost: () =>
-        Effect.succeed({ cliHost: "altssh.gitlab.com", webHost: "altssh.gitlab.com" }),
-    });
-    const host = yield* provider.resolveRemoteWebHost!({
-      cwd: "/repo",
-      context: {
-        provider: {
-          kind: SourceControlProviderKind.make("gitlab"),
-          name: "GitLab",
-          baseUrl: "https://gitlab.com",
-        },
-        remoteName: "origin",
-        remoteUrl,
-      },
-      resolveContext: () => Effect.die("Unexpected remote discovery"),
-    });
-    assert.strictEqual(host, "gitlab.com");
-  }),
+        resolveContext: () => Effect.die("Unexpected remote discovery"),
+      });
+      assert.strictEqual(host, expected);
+    }),
 );
 
 it.effect("keeps the login host's casing when configuration fails after provider routing", () =>

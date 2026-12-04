@@ -242,8 +242,13 @@ export const make = Effect.gen(function* () {
       cwd,
       context,
     }) {
-      // Only an SSH alias can fail to name the web host; an HTTPS remote already does.
-      const host = isSshRemoteUrl(context.remoteUrl) ? gitLabRemoteHost(context.remoteUrl) : null;
+      // api_host may be an API-only server, so it is never reported as the remote's web host. It
+      // only lets an SSH remote answer for a host the caller narrows to.
+      const requested = context.requestedHost?.toLowerCase();
+      const host =
+        requested !== undefined && isSshRemoteUrl(context.remoteUrl)
+          ? gitLabRemoteHost(context.remoteUrl)
+          : null;
       if (host === null) return null;
       const resolved = yield* gitlab.resolveHost({ cwd, host, remoteUrl: context.remoteUrl }).pipe(
         Effect.mapError(
@@ -257,9 +262,10 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      return context.requestedHost?.toLowerCase() === resolved.cliHost.toLowerCase()
-        ? resolved.cliHost.toLowerCase()
-        : gitLabWebHost(resolved.webHost);
+      return requested === resolved.cliHost.toLowerCase() ||
+        requested === gitLabWebHost(resolved.webHost)
+        ? requested
+        : null;
     }),
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.
