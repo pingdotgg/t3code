@@ -119,6 +119,137 @@ it.effect("publishes isolated snapshots without advancing the clock", () =>
   }),
 );
 
+const recordCommits = Effect.fn("test.recordProviderCommits")(function* () {
+  const log: Array<string> = [];
+  let committing = false;
+  const coordinator = yield* ProviderCommitBatch.make(
+    (work) =>
+      Effect.suspend(() => {
+        committing = true;
+        log.push("commit");
+        return work;
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            committing = false;
+          }),
+        ),
+      ),
+    true,
+  );
+  const process = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+    Effect.sync(() => {
+      const label = raw.type === "message.updated" ? raw.message.text : "control";
+      log.push(committing ? `${label} in commit` : label);
+    });
+  const writes = (raw: ProviderAdapter.ProviderAdapterV2Event) =>
+    Effect.succeed(raw.type === "message.updated" && !raw.message.text.startsWith("held"));
+  return { ...coordinator, log, process, writes };
+});
+
+it.effect("runs a snapshot that does not batch in stream order, outside the shared commit", () =>
+  Effect.gen(function* () {
+    const recorder = yield* recordCommits();
+    const asked: Array<string> = [];
+    yield* recorder.consume(
+      Stream.make(
+        snapshot("a", "write:1"),
+        snapshot("a", "held:2"),
+        snapshot("a", "held:3"),
+        snapshot("b", "write:4"),
+        control,
+        snapshot("a", "held:5"),
+        snapshot("a", "write:6"),
+      ),
+      recorder.process,
+      Effect.succeed(false),
+      (raw) => {
+        asked.push(raw.type);
+        return recorder.writes(raw);
+      },
+    );
+    assert.deepEqual(recorder.log, [
+      "commit",
+      "write:1 in commit",
+      "held:2",
+      "held:3",
+      "commit",
+      "write:4 in commit",
+      "control",
+      "held:5",
+      "commit",
+      "write:6 in commit",
+    ]);
+    // Only snapshots are asked; a control never batches.
+    assert.deepEqual(new Set(asked), new Set(["message.updated"]));
+  }),
+);
+
+it.effect("opens no shared commit for a stream of snapshots that do not batch", () =>
+  Effect.gen(function* () {
+    const recorder = yield* recordCommits();
+    const held = Array.from({ length: 500 }, (_, index) => snapshot("a", `held:${index}`));
+    yield* recorder.consume(
+      Stream.fromIterable(held),
+      recorder.process,
+      Effect.succeed(false),
+      recorder.writes,
+    );
+    assert.deepEqual(
+      recorder.log,
+      held.map((raw) => (raw.type === "message.updated" ? raw.message.text : "")),
+    );
+  }),
+);
+
+it.effect("fails the stream with the error of a snapshot that ran outside the commit", () =>
+  Effect.gen(function* () {
+    const recorder = yield* recordCommits();
+    const exit = yield* recorder
+      .consume(
+        Stream.make(snapshot("a", "write:1"), snapshot("a", "held:2"), snapshot("a", "write:3")),
+        (raw) =>
+          raw.type === "message.updated" && raw.message.text === "held:2"
+            ? Effect.fail("invalid held snapshot")
+            : recorder.process(raw),
+        Effect.succeed(false),
+        recorder.writes,
+      )
+      .pipe(Effect.exit);
+    assert.isTrue(Exit.isFailure(exit));
+    if (Exit.isFailure(exit)) assert.strictEqual(Cause.squash(exit.cause), "invalid held snapshot");
+    assert.deepEqual(recorder.log, ["commit", "write:1 in commit"]);
+  }),
+);
+
+it.effect("stops at a snapshot outside the commit when the stream is interrupted", () =>
+  Effect.gen(function* () {
+    const recorder = yield* recordCommits();
+    const started = yield* Deferred.make<void>();
+    const consumer = yield* recorder
+      .consume(
+        Stream.make(snapshot("a", "write:1"), snapshot("a", "held:2"), snapshot("a", "write:3")),
+        (raw) =>
+          raw.type === "message.updated" && raw.message.text === "held:2"
+            ? Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))
+            : recorder.process(raw),
+        Effect.succeed(false),
+        recorder.writes,
+      )
+      .pipe(Effect.forkScoped({ startImmediately: true }));
+    yield* Deferred.await(started);
+    yield* Fiber.interrupt(consumer);
+    assert.deepEqual(recorder.log, ["commit", "write:1 in commit"]);
+    // The coordinator still serves other streams.
+    yield* recorder.consume(
+      Stream.make(snapshot("c", "write:9")),
+      recorder.process,
+      Effect.succeed(false),
+    );
+    assert.deepEqual(recorder.log.slice(2), ["commit", "write:9 in commit"]);
+  }),
+);
+
 it.effect("bounds transactions by count and bytes, including the final partial group", () =>
   Effect.gen(function* () {
     const workloads = [

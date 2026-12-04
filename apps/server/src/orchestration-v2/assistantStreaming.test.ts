@@ -88,7 +88,11 @@ const snapshot = (id: string, text: string, streaming: boolean) =>
 const shown = (event: ProviderAdapter.ProviderAdapterV2Event | null) =>
   event?.type === "message.updated" ? event.message.text : null;
 
-it.each<{ readonly name: string; readonly mode?: "turn"; readonly steps: ReadonlyArray<Step> }>([
+const paragraphCases: ReadonlyArray<{
+  readonly name: string;
+  readonly mode?: "turn";
+  readonly steps: ReadonlyArray<Step>;
+}> = [
   {
     name: "an unfinished code fence",
     steps: [
@@ -232,7 +236,8 @@ it.each<{ readonly name: string; readonly mode?: "turn"; readonly steps: Readonl
     mode: "turn",
     steps: [{ at: 0, text: "A\n\nB", shows: null }, { dueAt: null }],
   },
-])("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
+];
+it.each(paragraphCases)("paragraph streaming holds and idle-delivers $name", ({ mode, steps }) => {
   const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
   for (const step of steps) {
     if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
@@ -246,6 +251,93 @@ it.each<{ readonly name: string; readonly mode?: "turn"; readonly steps: Readonl
         step.shows,
       );
   }
+});
+
+// `holds` only predicts: asking first must leave every delivery and deadline as it was.
+it.each(paragraphCases)("predicts what the filter holds for $name", ({ mode, steps }) => {
+  const filter = makeAssistantStreamingFilter(mode ?? "paragraph", 800);
+  for (const step of steps) {
+    if ("dueAt" in step) assert.equal(filter.nextIdleFlushAt(), step.dueAt);
+    else if ("idle" in step)
+      assert.deepEqual(filter.takeIdleFlushes(step.idle).map(shown), [...step.shows]);
+    else {
+      const event =
+        "final" in step
+          ? snapshot("m", step.final, false)
+          : snapshot("id" in step ? step.id : "m", step.text, true);
+      // Asking about this snapshot, or one that is never filtered, moves no deadline.
+      const dueAt = filter.nextIdleFlushAt();
+      const held = filter.holds(event, step.at);
+      filter.holds(snapshot("never-filtered", `${step.at}\n\ntail`, true), step.at);
+      assert.equal(filter.nextIdleFlushAt(), dueAt);
+      const delivered = filter.filter(event, step.at);
+      assert.equal(held, delivered === null);
+      assert.equal(shown(delivered), "final" in step ? step.final : step.shows);
+    }
+  }
+  assert.isFalse(
+    filter
+      .takeIdleFlushes(Number.MAX_SAFE_INTEGER)
+      .some((event) => event.type === "message.updated" && event.message.id === "never-filtered"),
+  );
+});
+
+it.each([
+  { name: "many tiny deltas", chunk: 1, everyMs: 7 },
+  { name: "provider-sized deltas", chunk: 40, everyMs: 50 },
+  { name: "one huge delta", chunk: 1_000_000, everyMs: 50 },
+])("predicts every snapshot of a reply streamed as $name", ({ chunk, everyMs }) => {
+  const reply = Array.from(
+    { length: 400 },
+    (_, line) => `Paragraph ${line} of the reply.${line % 7 === 0 ? "\n\n- item\n- item" : ""}\n\n`,
+  ).join("");
+  for (const mode of ["paragraph", "turn"] as const) {
+    const filter = makeAssistantStreamingFilter(mode, 800);
+    let shownText = "";
+    for (let end = chunk, at = 0; end - chunk < reply.length; end += chunk, at += everyMs) {
+      const event = snapshot("m", reply.slice(0, end), true);
+      const held = filter.holds(event, at);
+      const delivered = filter.filter(event, at);
+      assert.equal(held, delivered === null);
+      if (delivered !== null) shownText = shown(delivered) ?? "";
+      assert.isTrue(reply.startsWith(shownText));
+    }
+    assert.isFalse(filter.holds(snapshot("m", reply, false), 0));
+    if (mode === "turn") assert.equal(shownText, "");
+    else if (chunk === 1) assert.isAbove(shownText.length, reply.length / 2);
+  }
+});
+
+it("scans a snapshot's text once when the filter is asked before it filters", () => {
+  const filter = makeAssistantStreamingFilter("paragraph", 800);
+  const lineCount = 400;
+  let text = "Intro\n\n```ts\n";
+  const indexOf = vi.spyOn(String.prototype, "indexOf");
+  try {
+    for (let line = 0; line < lineCount; line++) {
+      text += `const value${line} = ${line};\n`;
+      const event = snapshot("m", text, true);
+      filter.holds(event, line * 400);
+      filter.filter(event, line * 400);
+    }
+    const newlineSearches = indexOf.mock.calls.filter(([search]) => search === "\n").length;
+    expect(newlineSearches).toBeLessThan(lineCount * 4);
+  } finally {
+    indexOf.mockRestore();
+  }
+});
+
+it("holds a running assistant node and never a tool call", () => {
+  const filter = makeAssistantStreamingFilter("paragraph", 800);
+  const node = (kind: "assistant_message" | "tool_call", status: "running" | "completed") =>
+    ({
+      type: "node.updated",
+      driver: ProviderDriverKind.make("codex"),
+      node: { kind, status },
+    }) as ProviderAdapter.ProviderAdapterV2Event;
+  assert.isTrue(filter.holds(node("assistant_message", "running"), 0));
+  assert.isFalse(filter.holds(node("assistant_message", "completed"), 0));
+  assert.isFalse(filter.holds(node("tool_call", "running"), 0));
 });
 
 it("scans each streamed line once while a long code fence is still open", () => {
