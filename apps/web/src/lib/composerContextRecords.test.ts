@@ -8,7 +8,12 @@ import {
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
+import { readPastedComposerClipboard } from "~/components/composerInlineTokenPaste";
 
 import {
   formatInlineContextReference,
@@ -546,5 +551,60 @@ describe("selectedMessageContextFragment", () => {
 
     expect(fragment).toContain(review.contextId);
     expect(fragment).not.toContain(terminal.contextId);
+  });
+
+  it("keeps a selected preview annotation's screenshot without pulling in unselected images", () => {
+    const unselected = { ...annotation, id: "ann_2" };
+    const image = (id: string, attachmentId: string) => ({
+      attachment: {
+        type: "image" as const,
+        id,
+        name: `${id}.png`,
+        mimeType: "image/png",
+        sizeBytes: 1,
+        file: null,
+        previewUrl: `blob:${id}`,
+      },
+      attachmentId,
+    });
+    const context = buildMessageContext({
+      terminalContexts: [],
+      reviewComments: [],
+      previewAnnotations: [annotation, unselected],
+      attachments: [
+        image(annotation.id, "uploaded-shot"),
+        image(unselected.id, "uploaded-unselected-shot"),
+        image("standalone", "uploaded-standalone"),
+      ],
+    })!;
+    const selected = context.records.find((record) => {
+      const known = asKnownContextRecord(record);
+      return known?.kind === "preview-annotation" && known.annotationId === annotation.id;
+    })!;
+    const screenshot = context.records.find((record) => {
+      const known = asKnownContextRecord(record);
+      return known?.kind === "image" && known.attachmentId === "uploaded-shot";
+    })!;
+    const markdown = `Check ${formatInlineContextReference(selected)}`;
+    const fragment = selectedMessageContextFragment({
+      ...input,
+      records: context.records,
+      markdown,
+    });
+    const expectedIds = [selected.contextId, screenshot.contextId];
+
+    expect(
+      decodeComposerContextFragment(fragment ?? "")?.records.map((record) => record.contextId),
+    ).toEqual(expectedIds);
+
+    const pasted = readPastedComposerClipboard({
+      getData: (type) =>
+        type === "text/plain"
+          ? markdown
+          : type === COMPOSER_CONTEXT_CLIPBOARD_MIME
+            ? (fragment ?? "")
+            : "",
+    });
+    expect(pasted.context?.records.map((record) => record.contextId)).toEqual(expectedIds);
   });
 });
