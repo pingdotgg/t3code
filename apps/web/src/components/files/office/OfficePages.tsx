@@ -4,6 +4,7 @@ import { observeResize } from "~/lib/observeResize";
 import {
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -37,10 +38,12 @@ export function OfficePages(props: {
   const [width, setWidth] = useState(0);
   const [settledWidth, setSettledWidth] = useState(0);
   const [mounted, setMounted] = useState(6);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Observe the scroll container width and debounce raster resizing, releasing the observer and timer on unmount.
-  useEffect(() => {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Measure the scroll container before paint and observe its width, debouncing raster resizing and releasing the observer and timer on unmount.
+  useLayoutEffect(() => {
     const root = scroller.current;
     if (!root) return;
+    // Pages mount in timer batches that can run before the first resize callback; at width 0 every page has zero height and early page jumps land short.
+    setWidth(root.clientWidth);
     let timer: ReturnType<typeof setTimeout>;
     const unobserve = observeResize(root, ([entry]) => {
       if (!entry) return;
