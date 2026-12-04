@@ -29,6 +29,25 @@ export const WorkflowRunSubject = Schema.Struct({
 });
 export type WorkflowRunSubject = typeof WorkflowRunSubject.Type;
 
+/**
+ * Where a run is, in a line: how many of its steps finished and failed, and the step it is on
+ * now. Lists draw progress from it without reading each run's steps.
+ */
+export const WorkflowRunProgress = Schema.Struct({
+  done: Schema.Number,
+  failed: Schema.Number,
+  /** The step started last, with what kind it is and where it stands. */
+  step: Schema.NullOr(
+    Schema.Struct({
+      name: Schema.String,
+      kind: Schema.String,
+      status: Schema.String,
+      startedAt: Schema.String,
+    }),
+  ),
+});
+export type WorkflowRunProgress = typeof WorkflowRunProgress.Type;
+
 export const WorkflowRun = Schema.Struct({
   runId: Schema.String,
   workflow: Schema.String,
@@ -52,6 +71,8 @@ export const WorkflowRun = Schema.Struct({
   tags: Schema.optional(Schema.Array(Schema.String)),
   /** What the run is about. Absent for a run that declared nothing. */
   subject: Schema.optional(WorkflowRunSubject),
+  /** In lists only: where the run is. Absent for a run with no steps yet. */
+  progress: Schema.optional(WorkflowRunProgress),
   startedAt: Schema.String,
   updatedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),

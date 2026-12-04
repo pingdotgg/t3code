@@ -2,6 +2,7 @@ import {
   type MilestoneEvent,
   MilestoneId,
   type WorkflowCounts,
+  type WorkflowRunProgress,
   WorkflowReferenceKind,
   WorkflowRun,
   type WorkflowRunReference,
@@ -394,6 +395,10 @@ export class WorkflowStore extends Context.Service<
       ReadonlyMap<string, { readonly threadId: string; readonly environmentId: string | null }>
     >;
     readonly counts: Effect.Effect<WorkflowCounts>;
+    /** Each run's progress, by run, for the runs a list holds. One query for all of them. */
+    readonly progress: (
+      runIds: ReadonlyArray<string>,
+    ) => Effect.Effect<ReadonlyMap<string, WorkflowRunProgress>>;
     /** Keep what a step produced for a person to read. A large value is kept as its start. */
     readonly stepResult: (
       runId: string,
@@ -1411,6 +1416,48 @@ export const make = Effect.gen(function* () {
         rows.map((row) => [
           row.run_id,
           { threadId: row.thread_id, environmentId: row.environment_id },
+        ]),
+      );
+    }),
+    progress: Effect.fn("WorkflowStore.progress")(function* (runIds) {
+      if (runIds.length === 0) return new Map<string, WorkflowRunProgress>();
+      // Bookkeeping steps (title, subject, tags, pool places) are not progress.
+      const rows = yield* sql<{
+        run_id: string;
+        name: string;
+        kind: string;
+        status: string;
+        started_at: string;
+        done: number;
+        failed: number;
+      }>`
+        SELECT run_id, name, kind, status, started_at, done, failed FROM (
+          SELECT run_id, name, kind, status, started_at,
+            SUM(status = 'completed') OVER (PARTITION BY run_id) AS done,
+            SUM(status = 'failed') OVER (PARTITION BY run_id) AS failed,
+            -- With steps in parallel, one still running is the current one, not the last started.
+            ROW_NUMBER() OVER (
+              PARTITION BY run_id ORDER BY status = 'running' DESC, started_at DESC, rowid DESC
+            ) AS latest
+          FROM workflow_steps
+          WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
+            AND name NOT LIKE 'title/%' AND name NOT LIKE 'subject/%'
+            AND name NOT LIKE 'tags/%' AND name NOT LIKE '@pool:%'
+        ) WHERE latest = 1
+      `.pipe(Effect.orDie);
+      return new Map(
+        rows.map((row) => [
+          row.run_id,
+          {
+            done: Number(row.done),
+            failed: Number(row.failed),
+            step: {
+              name: row.name,
+              kind: row.kind,
+              status: row.status,
+              startedAt: row.started_at,
+            },
+          },
         ]),
       );
     }),
