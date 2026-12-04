@@ -38,6 +38,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
@@ -4471,6 +4472,86 @@ it.effect("ProviderSessionManagerV2 releases sessions when provider event stream
         }),
       ),
     );
+  }),
+);
+
+it.effect("an old provider stream ending during Force stop leaves the reopened session live", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const eventStreamsEnded = yield* Queue.unbounded<ProviderSessionId>();
+    const firstCheck = yield* Deferred.make<void>();
+    const finishFirstCheck = yield* Deferred.make<void>();
+    const secondCheck = yield* Deferred.make<void>();
+    const finishSecondCheck = yield* Deferred.make<void>();
+    const oldStreamReleasing = yield* Deferred.make<void>();
+    const logger = Logger.make(({ message }) => {
+      if (String(message).includes("runtime-failed"))
+        Deferred.doneUnsafe(oldStreamReleasing, Effect.void);
+    });
+    yield* Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const threadId = ThreadId.make("thread:reopen-after-stream-failure");
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [
+          yield* makeThreadCreatedEvent({ idAllocator, threadId, now: yield* DateTime.now }),
+        ],
+      });
+      const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      yield* open.pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: true })));
+      const oldEvents = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId))!;
+      const stop = {
+        providerSessionId,
+        reason: "manual_shutdown",
+        ownProviderThreadIds: [],
+        throughRunOrdinal: 1,
+      } as const;
+      const firstStop = yield* manager
+        .releaseUnlessBusy({
+          ...stop,
+          keepIf: Deferred.succeed(firstCheck, undefined).pipe(
+            Effect.andThen(Deferred.await(finishFirstCheck)),
+            Effect.as(false),
+          ),
+        })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(firstCheck);
+      const secondStop = yield* manager
+        .releaseUnlessBusy({
+          ...stop,
+          keepIf: Deferred.succeed(secondCheck, undefined).pipe(
+            Effect.andThen(Deferred.await(finishSecondCheck)),
+            Effect.as(true),
+          ),
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust("0 seconds");
+      yield* Queue.end(oldEvents);
+      assert.equal(yield* Queue.take(eventStreamsEnded), providerSessionId);
+      yield* Deferred.await(oldStreamReleasing);
+      // Queues behind the old stream's release on the old session's permit.
+      const thirdStop = yield* manager
+        .releaseUnlessBusy({ ...stop, keepIf: Effect.succeed(true) })
+        .pipe(Effect.forkChild);
+
+      yield* Deferred.succeed(finishFirstCheck, undefined);
+      yield* Deferred.await(secondCheck);
+      yield* open;
+      assert.equal((yield* Ref.get(state)).openCount, 2);
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      yield* Deferred.succeed(finishSecondCheck, undefined);
+      yield* Fiber.join(firstStop);
+      yield* Fiber.join(secondStop);
+      yield* Fiber.join(thirdStop);
+
+      assert.isTrue(yield* manager.isLive(providerSessionId));
+      assert.equal((yield* Ref.get(state)).closeCount, 1);
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000, eventStreamsEnded })));
   }),
 );
 
