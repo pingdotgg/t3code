@@ -4045,3 +4045,158 @@ it.effect(
       }),
     ),
 );
+
+it("matches Azure DevOps URL, legacy, shorthand, and selector panels against canonical mutation notifications", () => {
+  const orgA = ProjectId.make("org-a");
+  const orgB = ProjectId.make("org-b");
+  const orgBLegacy = ProjectId.make("org-b-legacy");
+
+  const azureMutation = {
+    revision: 2,
+    scope: {
+      projectId: orgB,
+      projectIds: [orgB, orgBLegacy],
+      repositories: [
+        { host: "dev.azure.com", repository: "org-b/project/_git/web" },
+        { host: "dev.azure.com", repository: "web" },
+        { host: "org-b.visualstudio.com", repository: "web" },
+      ],
+      reference: {
+        projectId: orgB,
+        host: "dev.azure.com",
+        repository: "org-b/project/_git/web",
+        number: 7,
+      },
+    },
+    reason: "mutation" as const,
+  };
+
+  // URL-based panels (same project, cross-project, legacy visualstudio.com) and selector panels all refresh.
+  expect(
+    pullRequestRefreshMatchesRef(azureMutation, {
+      projectId: orgB,
+      host: "dev.azure.com",
+      repository: "org-b/project/_git/web",
+      number: 7,
+    }),
+  ).toBe(true);
+  expect(
+    pullRequestRefreshMatchesRef(azureMutation, {
+      projectId: orgA,
+      host: "dev.azure.com",
+      repository: "org-b/project/_git/web",
+      number: 7,
+    }),
+  ).toBe(true);
+  expect(
+    pullRequestRefreshMatchesRef(azureMutation, {
+      projectId: orgA,
+      host: "org-b.visualstudio.com",
+      repository: "project/_git/web",
+      number: 7,
+    }),
+  ).toBe(true);
+  expect(
+    pullRequestRefreshMatchesRef(azureMutation, {
+      projectId: orgA,
+      host: "org-b.visualstudio.com",
+      repository: "DefaultCollection/project/_git/web",
+      number: 7,
+    }),
+  ).toBe(true);
+  expect(
+    pullRequestRefreshMatchesRef(azureMutation, {
+      projectId: orgB,
+      host: "dev.azure.com",
+      repository: "web",
+      number: 7,
+    }),
+  ).toBe(true);
+  expect(
+    pullRequestRefreshMatchesRef(azureMutation, {
+      projectId: orgB,
+      repository: "web",
+      number: 7,
+    }),
+  ).toBe(true);
+  expect(
+    pullRequestRefreshMatchesRef(azureMutation, {
+      projectId: orgBLegacy,
+      host: "org-b.visualstudio.com",
+      repository: "web",
+      number: 7,
+    }),
+  ).toBe(true);
+
+  // Other PR numbers and other Azure organizations stay excluded.
+  expect(
+    pullRequestRefreshMatchesRef(azureMutation, {
+      projectId: orgB,
+      host: "dev.azure.com",
+      repository: "org-b/project/_git/web",
+      number: 8,
+    }),
+  ).toBe(false);
+  expect(
+    pullRequestRefreshMatchesRef(azureMutation, {
+      projectId: orgA,
+      host: "dev.azure.com",
+      repository: "org-a/project/_git/web",
+      number: 7,
+    }),
+  ).toBe(false);
+
+  // Stack and list views follow the same canonical Azure identity.
+  expect(
+    pullRequestRefreshMatchesStack(azureMutation, {
+      projectId: orgA,
+      host: "org-b.visualstudio.com",
+      repository: "project/_git/web",
+      number: 8,
+    }),
+  ).toBe(true);
+  expect(
+    pullRequestRefreshMatchesStack(azureMutation, {
+      projectId: orgA,
+      host: "dev.azure.com",
+      repository: "org-a/project/_git/web",
+      number: 8,
+    }),
+  ).toBe(false);
+  expect(pullRequestRefreshMatchesList(azureMutation, { projectId: orgB })).toBe(true);
+  expect(
+    pullRequestRefreshMatchesList(azureMutation, {
+      projectId: orgBLegacy,
+      host: "org-b.visualstudio.com",
+    }),
+  ).toBe(true);
+  expect(pullRequestRefreshMatchesList(azureMutation, { projectId: orgA })).toBe(false);
+
+  // Shorthand dev.azure.com URL (`org/_git/web` when project equals repo) matches canonical `org/web/_git/web`.
+  const shorthandMutation = {
+    revision: 3,
+    scope: {
+      projectId: orgB,
+      projectIds: [orgB],
+      repositories: [
+        { host: "dev.azure.com", repository: "org-b/web/_git/web" },
+        { host: "dev.azure.com", repository: "web" },
+      ],
+      reference: {
+        projectId: orgB,
+        host: "dev.azure.com",
+        repository: "org-b/web/_git/web",
+        number: 11,
+      },
+    },
+    reason: "checks-rerun" as const,
+  };
+  expect(
+    pullRequestRefreshMatchesRef(shorthandMutation, {
+      projectId: orgA,
+      host: "dev.azure.com",
+      repository: "org-b/_git/web",
+      number: 11,
+    }),
+  ).toBe(true);
+});

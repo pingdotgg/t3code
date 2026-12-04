@@ -6526,3 +6526,172 @@ it.effect(
       ]);
     }),
 );
+
+it.effect(
+  "preserves Azure client-addressable repository identity across mutation, rerun, action, and invalidate notifications",
+  () =>
+    Effect.gen(function* () {
+      let title = "Initial Azure PR";
+      const base = fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+        ...keyedByCanonicalKey,
+        getChangeRequest: () =>
+          Effect.succeed({
+            ...hostedChangeRequest("Body"),
+            title,
+            checks: [
+              {
+                name: "CI",
+                url: "https://dev.azure.com/org-b/project/_build/1",
+                status: "failure",
+                description: null,
+              },
+            ],
+          }),
+        getChangeRequestSummary: () =>
+          Effect.succeed({
+            ...changeRequest(7, "2026-07-02T00:00:00Z"),
+            title,
+          }),
+        updateChangeRequest: () => Effect.void,
+        runAction: () => Effect.undefined,
+        rerunChecks: ({ checks }) =>
+          Effect.succeed(checks.map((check) => ({ ...check, rerun: true, detail: null }))),
+      });
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "org-a",
+            title: "org-a",
+            workspaceRoot: "/org-a",
+            repository: "org-a/project/_git/web",
+            provider: SourceControlProviderKind.make("azure-devops"),
+            host: "dev.azure.com",
+          }),
+          project({
+            id: "org-b",
+            title: "org-b",
+            workspaceRoot: "/org-b",
+            repository: "org-b/project/_git/web",
+            provider: SourceControlProviderKind.make("azure-devops"),
+            host: "dev.azure.com",
+          }),
+          project({
+            id: "org-b-legacy",
+            title: "org-b-legacy",
+            workspaceRoot: "/org-b-legacy",
+            repository: "DefaultCollection/project/_git/web",
+            remoteUrl: "https://org-b.visualstudio.com/DefaultCollection/project/_git/web",
+            provider: SourceControlProviderKind.make("azure-devops"),
+            host: "org-b.visualstudio.com",
+          }),
+        ],
+        providers: [
+          {
+            ...base,
+            capabilities: {
+              ...base.capabilities,
+              edit: { changeRequest: true, comment: false },
+            },
+          },
+        ],
+      });
+
+      const urlRef = {
+        projectId: "org-a" as ProjectId,
+        host: "dev.azure.com",
+        repository: "org-b/project/_git/web",
+        number: 7,
+      };
+      const selectorRef = {
+        projectId: "org-b" as ProjectId,
+        host: "dev.azure.com",
+        repository: "web",
+        number: 7,
+      };
+
+      assert.strictEqual((yield* service.summary(selectorRef))?.title, "Initial Azure PR");
+      yield* service.invalidate({}, { notifyReaders: true });
+      const scopedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 5);
+
+      // Cold workspace index (selector ref hits org-b directly without workspace scan): emit
+      // canonical repository identity alongside selector while omitting projectIds.
+      title = "After cold selector update";
+      yield* service.update({ ...selectorRef, title });
+
+      // Cross-project URL ref resolves via unfiltered workspace lookup, warming the index so
+      // sibling Azure checkouts (including legacy visualstudio.com) are included while unrelated
+      // org-a with the same short repo name `web` stays excluded.
+      title = "After url update";
+      yield* service.update({ ...urlRef, title });
+
+      title = "After rerun";
+      yield* service.rerunChecks(urlRef);
+      assert.strictEqual((yield* service.summary(urlRef))?.title, "After rerun");
+
+      title = "After action";
+      yield* service.runAction({ ...urlRef, action: "ready" });
+      assert.strictEqual((yield* service.summary(urlRef))?.title, "After action");
+
+      yield* service.invalidate({ reference: urlRef }, { notifyReaders: true });
+
+      const scoped = Array.from(yield* Fiber.join(scopedFiber));
+      const streamId = scoped[0]?.streamId;
+      assert.isString(streamId);
+
+      const expectedReference = {
+        projectId: ProjectId.make("org-b"),
+        host: "dev.azure.com",
+        repository: "org-b/project/_git/web",
+        number: 7,
+      };
+      const expectedWarmScope = {
+        projectId: ProjectId.make("org-b"),
+        projectIds: [ProjectId.make("org-b"), ProjectId.make("org-b-legacy")],
+        repositories: [
+          { host: "dev.azure.com", repository: "org-b/project/_git/web" },
+          { host: "dev.azure.com", repository: "web" },
+          { host: "org-b.visualstudio.com", repository: "web" },
+        ],
+        reference: expectedReference,
+      };
+      assert.deepStrictEqual(scoped, [
+        {
+          revision: 2,
+          streamId,
+          scope: {
+            projectId: ProjectId.make("org-b"),
+            repositories: [
+              { host: "dev.azure.com", repository: "org-b/project/_git/web" },
+              { host: "dev.azure.com", repository: "web" },
+            ],
+            reference: expectedReference,
+          },
+          reason: "mutation",
+        },
+        {
+          revision: 3,
+          streamId,
+          scope: expectedWarmScope,
+          reason: "mutation",
+        },
+        {
+          revision: 4,
+          streamId,
+          scope: expectedWarmScope,
+          reason: "checks-rerun",
+        },
+        {
+          revision: 5,
+          streamId,
+          scope: expectedWarmScope,
+          reason: "mutation",
+        },
+        {
+          revision: 6,
+          streamId,
+          scope: expectedWarmScope,
+          reason: "invalidate",
+        },
+      ]);
+    }),
+);

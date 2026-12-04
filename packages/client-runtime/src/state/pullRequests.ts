@@ -67,6 +67,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import { parsePullRequestQuery } from "../pullRequestQuery.ts";
+import { sourceControlClients } from "../sourceControlClients.ts";
 import { reuseUnchanged } from "./serverConfigProjection.ts";
 import { createEnvironmentSessionAtoms } from "./session.ts";
 
@@ -939,33 +940,34 @@ export function advanceScopedPullRequestRefreshState(
   };
 }
 
-function pullRequestRefreshReferenceMatches(
-  scopeRef: PullRequestRef,
-  target: PullRequestRef,
+function samePullRequestRepository(
+  left: Pick<PullRequestRef, "host" | "repository">,
+  right: Pick<PullRequestRef, "host" | "repository">,
 ): boolean {
-  if (scopeRef.number !== target.number) return false;
-  if (scopeRef.repository.toLowerCase() !== target.repository.toLowerCase()) return false;
+  const leftRepo = left.repository.toLowerCase();
+  const rightRepo = right.repository.toLowerCase();
+  const leftHost = left.host?.toLowerCase();
+  const rightHost = right.host?.toLowerCase();
   if (
-    scopeRef.host !== undefined &&
-    target.host !== undefined &&
-    scopeRef.host.toLowerCase() !== target.host.toLowerCase()
+    leftRepo === rightRepo &&
+    (leftHost === undefined || rightHost === undefined || leftHost === rightHost)
   ) {
-    return false;
+    return true;
   }
-  return true;
+  if (leftHost !== undefined && rightHost !== undefined) {
+    return (
+      sourceControlClients.canonicalRepositoryKey(`${leftHost}/${leftRepo}`) ===
+      sourceControlClients.canonicalRepositoryKey(`${rightHost}/${rightRepo}`)
+    );
+  }
+  return false;
 }
 
 function scopeMatchesRepository(
   repositories: ReadonlyArray<PullRequestRefreshRepository>,
   target: Pick<PullRequestRef, "host" | "repository">,
 ): boolean {
-  const targetRepo = target.repository.toLowerCase();
-  const targetHost = target.host?.toLowerCase();
-  return repositories.some(
-    (entry) =>
-      entry.repository.toLowerCase() === targetRepo &&
-      (targetHost === undefined || entry.host.toLowerCase() === targetHost),
-  );
+  return repositories.some((entry) => samePullRequestRepository(entry, target));
 }
 
 function scopeMatchesProject(
@@ -996,7 +998,11 @@ export function pullRequestRefreshMatchesRef(
   const scope = event.scope;
   if (scope === undefined) return true;
   if (scope.reference !== undefined) {
-    return pullRequestRefreshReferenceMatches(scope.reference, target);
+    if (scope.reference.number !== target.number) return false;
+    if (samePullRequestRepository(scope.reference, target)) {
+      return true;
+    }
+    return scope.repositories !== undefined && scopeMatchesRepository(scope.repositories, target);
   }
   if (scope.repositories !== undefined && scopeMatchesRepository(scope.repositories, target)) {
     return true;
@@ -1016,10 +1022,8 @@ export function pullRequestRefreshMatchesStack(
   if (scope === undefined) return true;
   if (scope.reference !== undefined) {
     if (
-      scope.reference.repository.toLowerCase() === target.repository.toLowerCase() &&
-      (scope.reference.host === undefined ||
-        target.host === undefined ||
-        scope.reference.host.toLowerCase() === target.host.toLowerCase())
+      samePullRequestRepository(scope.reference, target) ||
+      (scope.repositories !== undefined && scopeMatchesRepository(scope.repositories, target))
     ) {
       return true;
     }
