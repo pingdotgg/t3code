@@ -27,6 +27,9 @@ const SANDBOX_PROCESS_ENV_NAMES = [
   "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID",
   "T3CODE_HOSTED_APP_URL",
   "T3CODE_WORKSPACE_MCP_TOKEN",
+  // Demo defaults: one shared Claude key, and a tailnet key so the sandbox reaches Executor.
+  "ANTHROPIC_API_KEY",
+  "PLANA_TAILSCALE_AUTHKEY",
 ] as const;
 
 /**
