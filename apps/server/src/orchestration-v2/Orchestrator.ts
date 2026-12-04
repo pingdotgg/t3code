@@ -5533,14 +5533,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               : null;
           const autoResume =
             command.limitRecovery?.autoResume ?? previousRecovery?.autoResume ?? false;
-          const resetAtMs = command.limitRecovery ? Date.parse(command.limitRecovery.resetAt) : NaN;
-          // The resume waits for any snooze, so arming it pulls an older, longer snooze in to the reset.
+          // The resume waits for any snooze. Clients already treat the limit failure as having woken
+          // the thread, so arming ends a snooze that would otherwise hold the resume past the reset.
           const armingPastSnooze =
             command.limitRecovery != null &&
             autoResume &&
             previousRecovery?.autoResume !== true &&
             thread.snoozedUntil != null &&
-            DateTime.toEpochMillis(thread.snoozedUntil) > resetAtMs;
+            DateTime.toEpochMillis(thread.snoozedUntil) > Date.parse(command.limitRecovery.resetAt);
           const limitRecovery =
             command.limitRecovery === undefined
               ? thread.limitRecovery
@@ -5549,9 +5549,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 : {
                     ...command.limitRecovery,
                     autoResume,
-                    snooze:
-                      (armingPastSnooze && resetAtMs > DateTime.toEpochMillis(now)) ||
-                      (command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false),
+                    snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
           return {

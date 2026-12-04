@@ -12320,17 +12320,17 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       let armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
       )!;
-      // Auto-resume waits for a snooze, so arming pulls an older, longer snooze in to the reset.
-      const snoozedToReset = snooze || scenario === "older-snooze";
       assert.deepEqual(armedShell.limitRecovery, {
         runId: run.id,
         resetAt,
         autoResume,
-        snooze: snoozedToReset,
+        snooze,
         requestId: armCommand.commandId,
       });
-      if (snoozedToReset)
+      if (snooze)
         assert.equal(DateTime.toEpochMillis(armedShell.snoozedUntil!), Date.parse(resetAt));
+      // A snooze that outlasts the reset would hold the resume, so arming ends it.
+      if (scenario === "older-snooze") assert.isNull(armedShell.snoozedUntil);
       if (scenario === "resume-after-snooze") {
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
@@ -12353,8 +12353,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,
         )!;
-        assert.deepInclude(armedShell.limitRecovery, { autoResume: true, snooze: true });
-        assert.equal(DateTime.toEpochMillis(armedShell.snoozedUntil!), Date.parse(resetAt));
+        assert.deepInclude(armedShell.limitRecovery, { autoResume: true, snooze: false });
+        assert.isNull(armedShell.snoozedUntil);
       }
       if (scenario === "cancel-resume-keep-snooze") {
         yield* TestClock.adjust("10 seconds");
