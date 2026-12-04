@@ -27,7 +27,7 @@ export function extractFenceTitle(meta: string | undefined): string | null {
   return meta.split(/\s+/).find((candidate) => FENCE_FILENAME_TOKEN_REGEX.test(candidate)) ?? null;
 }
 
-const FENCE_ATTRIBUTE_REGEX = /\S+=(?:"[^"]*"|'[^']*'|\S*)/g;
+const FENCE_ATTRIBUTE_REGEX = /[\w-]+=(?:"[^"]*"|'[^']*'|\S*)/g;
 
 /** A bare `run` token in the fence info string, as in ```` ```bash run ````. */
 export function hasFenceRunMarker(meta: string | undefined): boolean {
@@ -62,10 +62,10 @@ export function runnableShellCommand(
   if (!/[\p{Cc}\p{Cf}]/u.test(code.slice(0, -1))) return command;
 
   const shell = runMarker ? SCRIPT_SHELL_BY_LANGUAGE[language] : undefined;
-  const source = command.replace(/\r\n/g, "\n");
+  const script = code.replace(/\r\n/g, "\n");
   // Newlines and tabs are the only control characters a marked script may hold.
-  if (!shell || /[^\P{Cc}\t\n]|\p{Cf}/u.test(source)) return null;
-  const scriptCommand = shellScriptCommand(shell, source);
+  if (!shell || /[^\P{Cc}\t\n]|\p{Cf}/u.test(script.slice(0, -1))) return null;
+  const scriptCommand = shellScriptCommand(shell, script.trim());
   // One terminal write carries the line and its Enter.
   return scriptCommand.length < TERMINAL_WRITE_MAX_LENGTH ? scriptCommand : null;
 }
@@ -91,7 +91,8 @@ export function shellScriptCommand(shell: ScriptShell, source: string): string {
       payload += `\\0${byte.toString(8).padStart(3, "0")}`;
     }
   }
-  return `${shell} -c 'eval "$(printf %b "$1")"' ${shell} '${payload}'`;
+  // `set --` hides the payload from the script's own positional parameters.
+  return `${shell} -c 'eval "set --; $(printf %b "$1")"' ${shell} '${payload}'`;
 }
 
 export function extractPreCodeMeta(node: unknown): string | undefined {

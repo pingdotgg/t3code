@@ -33,6 +33,7 @@ describe("hasFenceRunMarker", () => {
     [undefined, false],
     ["runnable", false],
     ['title="run it"', false],
+    ['title="mode=prod run notes"', false],
     ["title=run", false],
     ["setup.sh", false],
   ])("reads %j as %s", (meta, expected) => {
@@ -70,6 +71,7 @@ describe("runnableShellCommand", () => {
     for (const code of [
       "echo one\necho \u202etwo\n",
       "echo one\necho zero\u200bwidth\n",
+      "\ufeffecho one\necho two\n",
       "echo one\necho \u001b[31m\n",
       "echo one\recho two\n",
       "echo one\necho two\\\n",
@@ -89,7 +91,7 @@ describe("shellScriptCommand", () => {
     `it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab`,
     "EOF",
     "read -r answer",
-    "printf 'read: %s\\n' \"$answer\"",
+    "printf 'read: %s, args: %s\\n' \"$answer\" \"$#\"",
     "exit 3",
   ].join("\n");
 
@@ -113,7 +115,7 @@ describe("shellScriptCommand", () => {
       );
       expect(result.stderr).toBe("");
       expect(result.status).toBe(3);
-      expect(result.stdout).toBe(`it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab\nread: typed\n`);
+      expect(result.stdout).toBe(`it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab\nread: typed, args: 0\n`);
     },
   );
 });
