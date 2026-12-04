@@ -6,6 +6,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
@@ -155,7 +156,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     storeSetTerminalHeight(threadRef, height);
   };
 
-  const launchDrawerTerminal = (place: (terminalId: string) => void) => {
+  const launchDrawerTerminal = async (place: (terminalId: string) => void) => {
     if (!cwd) return;
     const launched = terminalActions.launchTerminal({
       place,
@@ -163,16 +164,22 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     });
     if (!launched) return;
     if (visible) focusTerminal(threadRef, launched.terminalId);
-    void launched.result;
+    const result = await launched.result;
+    // The server never started this pane's shell, so it would never list it for reconcile to drop.
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      storeCloseTerminal(threadRef, launched.terminalId);
+      if (visible) focusActiveDrawerTerminal(threadRef);
+    }
   };
-  const splitTerminal = useStableCallback(() =>
-    launchDrawerTerminal((terminalId) => storeSplitTerminal(threadRef, terminalId)),
+  const splitTerminal = useStableCallback(
+    () => void launchDrawerTerminal((terminalId) => storeSplitTerminal(threadRef, terminalId)),
   );
-  const splitTerminalVertical = useStableCallback(() =>
-    launchDrawerTerminal((terminalId) => storeSplitTerminalVertical(threadRef, terminalId)),
+  const splitTerminalVertical = useStableCallback(
+    () =>
+      void launchDrawerTerminal((terminalId) => storeSplitTerminalVertical(threadRef, terminalId)),
   );
-  const createNewTerminal = useStableCallback(() =>
-    launchDrawerTerminal((terminalId) => storeNewTerminal(threadRef, terminalId)),
+  const createNewTerminal = useStableCallback(
+    () => void launchDrawerTerminal((terminalId) => storeNewTerminal(threadRef, terminalId)),
   );
 
   const activateTerminal = (terminalId: string) => {
