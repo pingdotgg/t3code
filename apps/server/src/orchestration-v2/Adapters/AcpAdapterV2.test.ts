@@ -71,6 +71,7 @@ import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import {
   ACP_EMPTY_OPTION_VALUE,
+  ACP_LITERAL_EMPTY_OPTION_VALUE,
   ACP_SESSION_MODE_OPTION_ID,
   acpProviderOptionDescriptors,
 } from "@t3tools/provider-acp/server/sessionConfig";
@@ -3440,6 +3441,8 @@ describe("AcpAdapterV2", () => {
         options: [
           { value: "ask", name: "Ask" },
           { value: "architect", name: "Architect" },
+          { value: "", name: "Empty" },
+          { value: ACP_EMPTY_OPTION_VALUE, name: "Literal" },
         ],
       });
       const setArchitect = [
@@ -3510,6 +3513,16 @@ describe("AcpAdapterV2", () => {
             ...prompt([]),
             ...setArchitect,
             ...prompt([]),
+            ...prompt([
+              { sessionUpdate: "current_mode_update", currentModeId: ACP_EMPTY_OPTION_VALUE },
+            ]),
+            ...prompt([{ sessionUpdate: "current_mode_update", currentModeId: "" }]),
+            ...prompt([
+              {
+                sessionUpdate: "config_option_update",
+                configOptions: [modeOption(ACP_EMPTY_OPTION_VALUE)],
+              },
+            ]),
           ],
         },
         ACP_TEST_DRIVER,
@@ -3544,6 +3557,11 @@ describe("AcpAdapterV2", () => {
         options: [{ id: "mode", value: "architect" }],
       } as const;
       const ask = { ...architect, options: [{ id: "mode", value: "ask" }] };
+      const literal = {
+        ...architect,
+        options: [{ id: "mode", value: ACP_LITERAL_EMPTY_OPTION_VALUE }],
+      };
+      const empty = { ...architect, options: [{ id: "mode", value: ACP_EMPTY_OPTION_VALUE }] };
       const runtime = yield* adapter.openSession({
         threadId,
         providerSessionId: ProviderSessionId.make("provider-session-acp-mode-only"),
@@ -3562,6 +3580,9 @@ describe("AcpAdapterV2", () => {
         [1, architect],
         [2, ask],
         [3, architect],
+        [4, architect],
+        [5, literal],
+        [6, empty],
       ] as const) {
         yield* runtime.startTurn(
           makeTurnInput({
@@ -3591,6 +3612,25 @@ describe("AcpAdapterV2", () => {
       }
       assert.deepStrictEqual(reported, [
         { threadId, instanceId, changes: [{ id: "mode", from: "architect", to: "ask" }] },
+        {
+          threadId,
+          instanceId,
+          changes: [{ id: "mode", from: "architect", to: ACP_LITERAL_EMPTY_OPTION_VALUE }],
+        },
+        {
+          threadId,
+          instanceId,
+          changes: [
+            { id: "mode", from: ACP_LITERAL_EMPTY_OPTION_VALUE, to: ACP_EMPTY_OPTION_VALUE },
+          ],
+        },
+        {
+          threadId,
+          instanceId,
+          changes: [
+            { id: "mode", from: ACP_EMPTY_OPTION_VALUE, to: ACP_LITERAL_EMPTY_OPTION_VALUE },
+          ],
+        },
       ]);
       yield* makeAcpReplayCompletenessAssertion(fileSystem, statusPath, transcript);
     }).pipe(Effect.provide(layerTest), Effect.scoped),
@@ -5188,6 +5228,7 @@ describe("AcpAdapterV2", () => {
                         mode,
                       },
                     });
+                  yield* raw("assistant.turn_start", {});
                   yield* chunk("Launching ");
                   yield* launch("task-a", "Describe a.txt", "sync");
                   yield* launch("task-b", "Describe b.txt", "sync");
@@ -5213,7 +5254,7 @@ describe("AcpAdapterV2", () => {
                   yield* chunk("`a.txt` says", "task-a");
                   yield* agentChunk("`b.txt` has", "agent-b");
                   yield* chunk(" hello.", "task-a");
-                  yield* chunk("a.txt b.txt", "task-bg");
+                  yield* chunk("a.txt", "task-bg");
                   yield* agentChunk(" three lines.", "agent-b");
                   for (const [task, agent, text] of [
                     ["task-a", "agent-a", "`a.txt` says hello."],
@@ -5227,8 +5268,29 @@ describe("AcpAdapterV2", () => {
                     });
                     yield* raw("subagent.completed", { toolCallId: task }, agent);
                   }
-                  yield* raw("subagent.completed", { toolCallId: "task-bg" }, "agent-bg");
                   yield* chunk("all done.");
+                  // Copilot ends the root's reply here and holds the prompt for the background agent.
+                  yield* raw("assistant.idle", {});
+                  yield* update({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "view-bg",
+                    title: "Viewing b.txt",
+                    kind: "read",
+                    status: "completed",
+                    rawInput: { path: "b.txt" },
+                    _meta: { "github.com/copilot": { agentId: "agent-bg" } },
+                  });
+                  yield* update({
+                    sessionUpdate: "tool_call",
+                    toolCallId: "grep-bg",
+                    title: "Searching b.txt",
+                    kind: "search",
+                    status: "in_progress",
+                    rawInput: { path: "b.txt" },
+                    _meta: { "github.com/copilot": { agentId: "agent-bg" } },
+                  });
+                  yield* agentChunk(" b.txt", "agent-bg");
+                  yield* raw("subagent.completed", { toolCallId: "task-bg" }, "agent-bg");
                   return { stopReason: "end_turn" as const };
                 }),
             }),
@@ -5264,7 +5326,12 @@ describe("AcpAdapterV2", () => {
       );
       const events = Array.from(
         yield* runtime.events.pipe(
-          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.takeUntil(
+            (event) =>
+              event.type === "subagent.updated" &&
+              event.subagent.nativeTaskRef?.nativeId === "task-bg" &&
+              event.subagent.status === "completed",
+          ),
           Stream.runCollect,
         ),
       );
@@ -5280,6 +5347,7 @@ describe("AcpAdapterV2", () => {
           ),
         );
       assert.deepEqual([...lastText(threadId).values()].join(""), "Launching all done.");
+      assert.isTrue(events.some((event) => event.type === "turn.terminal"));
       const tasks = new Map(
         events.flatMap((event) =>
           event.type === "subagent.updated"
@@ -5298,14 +5366,27 @@ describe("AcpAdapterV2", () => {
         "task-b": ["completed", "`b.txt` has three lines."],
         "task-bg": ["completed", "a.txt b.txt"],
       });
-      assert.isTrue(
-        items.some(
-          (item) =>
-            item.threadId === tasks.get("task-a")?.childThreadId &&
-            item.type === "dynamic_tool" &&
-            item.title === "Read a.txt",
-        ),
+      for (const [task, title] of [
+        ["task-a", "Read a.txt"],
+        ["task-bg", "Read b.txt"],
+      ] as const) {
+        assert.isTrue(
+          items.some(
+            (item) =>
+              item.threadId === tasks.get(task)?.childThreadId &&
+              item.type === "dynamic_tool" &&
+              item.title === title,
+          ),
+          title,
+        );
+      }
+      const lateOpenTool = items.findLast(
+        (item) =>
+          item.threadId === tasks.get("task-bg")?.childThreadId &&
+          item.type === "dynamic_tool" &&
+          item.nativeItemRef?.nativeId?.endsWith(":tool:grep-bg") === true,
       );
+      assert.equal(lateOpenTool?.status, "interrupted");
       assert.isFalse(
         items.some((item) => item.threadId === threadId && item.type === "dynamic_tool"),
       );
@@ -8890,33 +8971,35 @@ describe("AcpAdapterV2", () => {
         options: [
           { id: ACP_EMPTY_OPTION_VALUE, label: "Copilot" },
           { id: "example", label: "example" },
+          { id: ACP_LITERAL_EMPTY_OPTION_VALUE, label: "Literal" },
         ],
         currentValue: "example",
       });
 
-      yield* runtime.startTurn(
-        makeTurnInput({
-          threadId,
-          providerThread,
-          instanceId,
-          runtimePolicy,
-          modelSelection: {
-            instanceId,
-            model: "default",
-            options: [{ id: "agent", value: ACP_EMPTY_OPTION_VALUE }],
-          },
-          now: yield* DateTime.now,
-        }),
-      );
-      yield* runtime.events.pipe(
-        Stream.filter((event) => event.type === "turn.terminal"),
-        Stream.runHead,
-      );
+      const runAgentTurn = (value: string) =>
+        Effect.gen(function* () {
+          yield* runtime.startTurn(
+            makeTurnInput({
+              threadId,
+              providerThread,
+              instanceId,
+              runtimePolicy,
+              modelSelection: { instanceId, model: "default", options: [{ id: "agent", value }] },
+              now: yield* DateTime.now,
+            }),
+          );
+          yield* runtime.events.pipe(
+            Stream.filter((event) => event.type === "turn.terminal"),
+            Stream.runHead,
+          );
+          return agentDescriptor?.type === "select" ? agentDescriptor.currentValue : undefined;
+        });
 
       assert.equal(
-        agentDescriptor?.type === "select" ? agentDescriptor.currentValue : undefined,
-        ACP_EMPTY_OPTION_VALUE,
+        yield* runAgentTurn(ACP_LITERAL_EMPTY_OPTION_VALUE),
+        ACP_LITERAL_EMPTY_OPTION_VALUE,
       );
+      assert.equal(yield* runAgentTurn(ACP_EMPTY_OPTION_VALUE), ACP_EMPTY_OPTION_VALUE);
       const sentAgentValues = Array.from(yield* Queue.takeAll(protocolEvents))
         .filter(
           (event) =>
@@ -8925,7 +9008,7 @@ describe("AcpAdapterV2", () => {
             rawProtocolRequestParam(event, "configId") === "agent",
         )
         .map((event) => rawProtocolRequestParam(event, "value"));
-      assert.deepEqual(sentAgentValues, ["example", ""]);
+      assert.deepEqual(sentAgentValues, ["example", "_t3/empty", ""]);
     }).pipe(Effect.provide(layerTest)),
   );
 
@@ -13527,6 +13610,146 @@ describe("AcpAdapterV2", () => {
           Stream.runDrain,
         );
         assert.include(prompts.at(-1) ?? "", tag("Note C"));
+      }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.live.each(["refused", "stopped"] as const)(
+    "marks a prompt steer with the flavor's _meta and resends it plain unless stopped (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        const instanceId = ProviderInstanceId.make("acp-test-steer-prompt-meta");
+        const threadId = ThreadId.make("thread-acp-steer-prompt-meta");
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const sent: Array<{ readonly text: string; readonly meta: unknown }> = [];
+        const firstStarted = yield* Deferred.make<void>();
+        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const steerSent = yield* Deferred.make<void>();
+        const refuseSteer = yield* Deferred.make<void>();
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          selfInvocation: yield* resolveSelfInvocation(),
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            steersWithPrompt: () => true,
+            steerPromptMeta: { agent: { steer: true } },
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner: yield* ChildProcessSpawner.ChildProcessSpawner,
+              mockAgentPath: yield* bundledMockAgentPath,
+              wrapRuntime: (runtime) => ({
+                ...runtime,
+                prompt: (payload, promptOptions) =>
+                  Effect.gen(function* () {
+                    sent.push({
+                      text: payload.prompt
+                        .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                        .join("\n"),
+                      meta: payload._meta,
+                    });
+                    if (promptOptions?.dispatched) {
+                      yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                    }
+                    if (sent.length === 1) {
+                      yield* Deferred.succeed(firstStarted, undefined);
+                      return yield* Deferred.await(firstGate);
+                    }
+                    if (payload._meta !== undefined) {
+                      yield* Deferred.succeed(steerSent, undefined);
+                      yield* Deferred.await(refuseSteer);
+                      // The running turn ends before it reads the steer.
+                      yield* Deferred.succeed(firstGate, {
+                        stopReason: outcome === "stopped" ? "cancelled" : "end_turn",
+                      });
+                      return yield* new EffectAcpErrors.AcpRequestError({
+                        code: -32600,
+                        errorMessage: "No active turn to steer",
+                        method: "session/prompt",
+                      });
+                    }
+                    return { stopReason: "end_turn" as const };
+                  }),
+              }),
+            }),
+          },
+        });
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-steer-prompt-meta"),
+          modelSelection,
+          runtimePolicy,
+        });
+        assert.isTrue(runtime.providerSession.capabilities.turns.supportsActiveSteering);
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const sessionId = providerThread.nativeThreadRef?.nativeId;
+        if (sessionId == null) return assert.fail("expected native session id");
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+            ordinal: 1,
+            messageText: "Start",
+          }),
+        );
+        yield* Deferred.await(firstStarted);
+        const providerTurnId = idAllocator.derive.providerTurn({
+          driver: ACP_TEST_DRIVER,
+          nativeTurnId: acpScopedNativeId(instanceId, `${sessionId}:turn:1`),
+        });
+        yield* runtime.steerTurn({
+          threadId,
+          runId: RunId.make(`run:${threadId}:1`),
+          providerThread,
+          providerTurnId,
+          message: {
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make("steer-meta-1"),
+            text: "Also say PINEAPPLE",
+            attachments: [],
+          },
+        });
+        yield* Deferred.await(steerSent);
+        const stop =
+          outcome === "stopped"
+            ? yield* Effect.forkChild(runtime.interruptTurn({ providerThread, providerTurnId }))
+            : undefined;
+        if (stop !== undefined) {
+          // Let Stop mark the turn before the agent refuses the steer.
+          yield* Effect.yieldNow;
+        }
+        yield* Deferred.succeed(refuseSteer, undefined);
+        const terminal = Array.from(
+          yield* runtime.events.pipe(
+            Stream.takeUntil((event) => event.type === "turn.terminal"),
+            Stream.runCollect,
+          ),
+        ).at(-1);
+        if (stop !== undefined) yield* Fiber.join(stop);
+        assert.equal(
+          terminal?.type === "turn.terminal" ? terminal.status : null,
+          outcome === "stopped" ? "interrupted" : "completed",
+        );
+        assert.deepEqual(
+          sent.slice(1).map((prompt) => [prompt.text, prompt.meta]),
+          [
+            ["Also say PINEAPPLE", { agent: { steer: true } }],
+            // A stopped turn never resends the steer.
+            ...(outcome === "stopped" ? [] : [["Also say PINEAPPLE", undefined]]),
+          ],
+        );
       }).pipe(Effect.provide(layerTest)),
   );
 

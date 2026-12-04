@@ -194,6 +194,15 @@ describe("toolCallDiff", () => {
     expect(paths(windows)).toEqual(["src\\a.ts"]);
   });
 
+  it.each(['/repo"name', "/repo\tname"])("relativizes synthesized headers under %j", (root) => {
+    const diffStr = "@@ -1 +1 @@\n-x\n+y\n";
+    const { patch } = toolCallDiff({ fileName: `${root}/src/a.ts`, diffStr }, root);
+    const rendered = getRenderablePatch(patch);
+    if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+    expect(patch?.endsWith(diffStr)).toBe(true);
+    expect(rendered.files.map(resolveFileDiffPath)).toEqual(["src/a.ts"]);
+  });
+
   it("keeps a tab inside a quoted Claude Write filename", () => {
     const diffStr = '--- /dev/null\n+++ "/w/name\\tpart.txt"\n@@ -0,0 +1,1 @@\n+hello\n';
     const rendered = getRenderablePatch(
@@ -288,6 +297,29 @@ describe("toolCallDiff", () => {
     expect(toolCallDiff({ fileName: add.path, diffStr: added, changes: [add] }).patch).toContain(
       "+Index: /w/new.txt\n",
     );
+    const paths = (patch: string | undefined) => {
+      const rendered = getRenderablePatch(patch);
+      if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+      return rendered.files.map(resolveFileDiffPath);
+    };
+    const multi =
+      file("/w/new.txt", "@@ -1 +1 @@\n--- /w/x\n+++ /w/y\n") +
+      file("/w/second.txt", "@@ -1 +1 @@\n-old\n+new\n") +
+      file("/w/empty.txt");
+    const { patch: relPatch } = toolCallDiff(
+      {
+        fileName: add.path,
+        diffStr: multi,
+        changes: [
+          add,
+          { operation: "update", path: "/w/second.txt" },
+          { operation: "add", path: "/w/empty.txt" },
+        ],
+      },
+      "/w",
+    );
+    expect(paths(relPatch)).toEqual(["new.txt", "second.txt", "empty.txt"]);
+    expect(relPatch).toContain("\n--- /w/x\n+++ /w/y\n");
   });
 
   it("wraps one added file whose content repeats its own hunk-less header", () => {

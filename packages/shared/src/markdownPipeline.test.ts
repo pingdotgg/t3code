@@ -550,7 +550,7 @@ it("keeps mixed-case local editor file links by lowercasing the scheme before sa
   ]);
 });
 
-it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before sanitizing", () => {
+it("keeps uppercase HTTP(S) and mailto link and image URLs by lowercasing approved schemes before sanitizing", () => {
   const processor = unified()
     .use(remarkParse)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
@@ -564,7 +564,7 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
   const tree = processor.runSync(
     processor.parse(
       [
-        "[upper](HTTPS://Example.com/A?Key=Value#Part) [mixed](hTtP://Example.com/B) [js](JAVASCRIPT:alert(1))",
+        "[upper](HTTPS://Example.com/A?Key=Value#Part) [mixed](hTtP://Example.com/B) [mail](MAILTO:Hello@Example.com) [js](JAVASCRIPT:alert(1))",
         "",
         "![shot](HTTPS://Example.com/Shot.png)",
         "",
@@ -575,6 +575,7 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
   expect(elements(tree).map((node) => node.properties)).toEqual([
     { href: "https://Example.com/A?Key=Value#Part" },
     { href: "http://Example.com/B" },
+    { href: "mailto:Hello@Example.com" },
     {},
     { src: "https://Example.com/Shot.png", alt: "shot", dataStandalone: true },
     {
@@ -1008,11 +1009,16 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
         '<picture><source media="(prefers-color-scheme: dark)" srcset="https://example.com/a\u00a0b.png 2x"><img src="https://example.com/light.png"></picture>',
         "",
         '<picture><source media="(prefers-color-scheme: light)" srcset=" \thttps://example.com/\u00a0light\u00a0v2.png,\thttps://example.com/2x.png 2x"><img src="https://example.com/dark.png"></picture>',
+        "",
+        '<picture><source media=" \t(prefers-color-scheme: dark) " srcset="/dark.png"><img src="/base.png"></picture>',
       ].join("\n"),
     ),
   ) as Node;
 
   expect(tags(tree)).toEqual([
+    "picture",
+    "img",
+    "p",
     "picture",
     "img",
     "p",
@@ -1046,6 +1052,7 @@ it("moves a <picture>'s color-scheme sources onto its <img>, which the renderer 
       dataLightSrc: "https://example.com/\u00a0light\u00a0v2.png",
       dataStandalone: true,
     },
+    { src: "/base.png", dataDarkSrc: "/dark.png", dataStandalone: true },
   ]);
 });
 
@@ -1118,6 +1125,12 @@ it.each([
     expect(links("Served at /index.html; GET /api/users.json; see /tmp/x.md:3.")).toEqual([
       "/tmp/x.md:3",
     ]);
+    expect(
+      links("See /Users/me/app/foo.ts#L10-L20. and /Users/me/app/Makefile#L10 or /tmp/a.ts#L4C2"),
+    ).toEqual(["/Users/me/app/foo.ts#L10-L20", "/Users/me/app/Makefile#L10", "/tmp/a.ts#L4C2"]);
+    expect(
+      links("/Users/me/a.ts#intro /Users/me/#L10 /tmp/a#b.ts#L1 /tmp/a?b.ts#L1 /tmp/a.ts#L0"),
+    ).toEqual([]);
     expect(links("已保存到 /tmp/report.md。然后打开 /Users/me/app.ts:42，再刷新")).toEqual([
       "/tmp/report.md",
       "/Users/me/app.ts:42",
