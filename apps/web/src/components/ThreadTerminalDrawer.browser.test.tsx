@@ -441,6 +441,44 @@ it("hands thread navigation shortcuts from a focused terminal back to the app", 
   ]);
 });
 
+it("hands terminal shortcuts to the app only when their drawer condition holds", async () => {
+  const { other: threadRef } = setup();
+  using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+  await using _screen = await render(
+    <Drawer
+      threadRef={threadRef}
+      onCloseTerminal={() => {}}
+      keybindings={compileResolvedKeybindingsConfig([
+        ...DEFAULT_KEYBINDINGS,
+        { key: "ctrl+r", command: "terminal.new", when: "terminalOpen" },
+        { key: "ctrl+g", command: "terminal.split", when: "terminalOpen" },
+        { key: "ctrl+y", command: "terminal.new", when: "!terminalOpen" },
+        { key: "ctrl+u", command: "terminal.toggle", when: "!previewOpen" },
+        { key: "ctrl+b", command: "terminal.new", when: "!terminalOpen && !rightPanelOpen" },
+      ])}
+    />,
+  );
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  const terminalHandles = (key: string) =>
+    fixture.surfaceOptions
+      .at(-1)!
+      .beforeKey(
+        new KeyboardEvent("keydown", { key, code: `Key${key.toUpperCase()}`, ctrlKey: true }),
+      );
+
+  // The drawer is closed, as when this terminal lives in the right panel.
+  expect(["r", "g", "y"].map(terminalHandles)).toEqual([true, true, false]);
+  useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
+  expect(["r", "g", "y"].map(terminalHandles)).toEqual([false, false, true]);
+  // The app rejects these with the preview open in the right panel, so the shell keeps them.
+  useTerminalUiStateStore.getState().setTerminalOpen(threadRef, false);
+  expect(["u", "b"].map(terminalHandles)).toEqual([false, false]);
+  useRightPanelStore.getState().openBrowser(threadRef, null);
+  expect(["u", "b"].map(terminalHandles)).toEqual([true, true]);
+});
+
 it("only activates terminal paths confirmed to exist on their environment", async () => {
   const { other: threadRef } = setup();
   const key = (path: string) => JSON.stringify([threadRef.environmentId, path]);
