@@ -4,7 +4,7 @@ import {
   visibleNavigationTabs,
 } from "./navigation-tab-order";
 import { requireNativeView } from "expo";
-import { msg, useGT, useLocale, useMessages } from "gt-react-native";
+import { msg, useGT, useMessages } from "gt-react-native";
 import { CommonActions, useNavigation } from "@react-navigation/native";
 import {
   Keyboard,
@@ -37,13 +37,17 @@ import { FLOATING_TABS, floatingTabsMetrics } from "./floating-workspace-tabs";
 export const ANDROID_WORKSPACE_RAIL_WIDTH = 72;
 
 interface NativeNavigationProps extends ViewProps {
-  readonly locale: string;
   readonly rail: boolean;
   readonly floating: boolean;
   readonly tabs: readonly string[];
   readonly tabTitles: Readonly<Record<string, string>>;
   readonly expandedTabTitles: Readonly<Record<string, string>>;
   readonly newThreadTitle: string;
+  readonly railLabels: {
+    readonly close: string;
+    readonly collapse: string;
+    readonly expand: string;
+  };
   readonly selectedTab: AndroidWorkspaceNavigationTab;
   readonly dark: boolean;
   readonly textScale: number;
@@ -89,7 +93,6 @@ export function AndroidWorkspaceNavigation(props: {
 }) {
   const workspace = useWorkspaceTabs()!;
   const gt = useGT();
-  const locale = useLocale();
   const m = useMessages();
   const order = useNavigationTabOrder();
   const hidden = useHiddenNavigationTabs();
@@ -135,13 +138,17 @@ export function AndroidWorkspaceNavigation(props: {
       }
     >
       <NativeNavigation
-        locale={locale}
         rail={rail}
         floating={floating}
         tabs={tabs}
         tabTitles={Object.fromEntries(tabs.map((tab) => [tab, m(TAB_TITLES[tab])]))}
         expandedTabTitles={{ pullRequests: gt`Pull requests` }}
         newThreadTitle={gt`New thread`}
+        railLabels={{
+          close: gt`Close navigation rail`,
+          collapse: gt`Collapse navigation rail`,
+          expand: gt`Expand navigation rail`,
+        }}
         selectedTab={selectedTab}
         dark={themeAppearance === "dark"}
         textScale={scale}

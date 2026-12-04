@@ -55,37 +55,29 @@ function SubscriptionUsage(
       : undefined;
   const primary = palette?.foreground ?? "primary";
   const secondary = palette?.secondary ?? "secondary";
-  const locale = props.locale ?? Intl.DateTimeFormat().resolvedOptions().locale;
-  const turkish = locale.split("-")[0] === "tr";
+  // English until the app publishes its first snapshot in the UI language.
   const text = props.text ?? {
-    refresh: turkish ? "Yenilemek için T3 uygulamasını açın" : "Open T3 to refresh",
-    noSessionLimit: turkish ? "Bildirilen oturum sınırı yok" : "No session limit reported",
-    noWeeklyLimit: turkish ? "Bildirilen haftalık sınır yok" : "No weekly limit reported",
-    subscriptionRemaining: turkish ? "Kalan abonelik kotası" : "Subscription remaining",
-    percentLeft: turkish ? "%{remaining} kaldı" : "{remaining}% left",
-    windowPercentLeft: turkish ? "{window} · %{remaining} kaldı" : "{window} · {remaining}% left",
-    notApplicable: turkish ? "Yok" : "N/A",
-    openApp: turkish ? "T3 uygulamasını açın" : "Open T3",
-    noLimits: turkish ? "Abonelik sınırı bilgisi yok." : "No subscription limits available.",
-    asOf: turkish ? "Son güncelleme: {time}" : "As of {time}",
-    tapToConnect: turkish
-      ? "Bağlanmak için dokunarak T3 uygulamasını açın"
-      : "Tap to connect in T3",
+    refresh: "Open T3 to refresh",
+    noSessionLimit: "No session limit reported",
+    noWeeklyLimit: "No weekly limit reported",
+    subscriptionRemaining: "Subscription remaining",
+    percentLeft: "{remaining}% left",
+    windowPercentLeft: "{window} · {remaining}% left",
+    notApplicable: "N/A",
+    openApp: "Open T3",
+    noLimits: "No subscription limits available.",
+    asOf: "As of {time}",
+    tapToConnect: "Tap to connect in T3",
     providerAccessibility: "{provider}. {detail}.",
-    windowAccessibility: turkish
-      ? "{provider}, {window}, yüzde {remaining} kaldı. {reset}. {detail}."
-      : "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
+    windowAccessibility: "{provider}, {window}, {remaining} percent remaining. {reset}. {detail}.",
     moreInApp: {} as Record<string, string>,
   };
-  const providers: SubscriptionUsageProps["providers"] =
-    props.providers ??
-    ["Codex", "Claude"].map((name) => ({
-      name,
-      // oxlint-disable-next-line t3code/no-untranslated-copy -- the extension has no GT provider before the first snapshot
-      detail: turkish ? "Bağlanmak için T3 uygulamasını açın" : "Open T3 to connect",
-      windows: [],
-      expiresAt: 0,
-    }));
+  const providers = props.providers ?? [
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
+    { name: "Codex", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
+    // oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text
+    { name: "Claude", detail: "Open T3 to connect", windows: [], expiresAt: 0 },
+  ];
   const columns = providers.map((provider) => {
     const stale = provider.windows.length > 0 && now >= provider.expiresAt;
     const period =
@@ -270,9 +262,8 @@ function SubscriptionUsage(
           <Text
             modifiers={[font({ textStyle: "caption2" }), foregroundStyle(secondary), lineLimit(1)]}
           >
-            {text.moreInApp[String(hiddenCount)] ??
-              // oxlint-disable-next-line t3code/no-untranslated-copy -- the extension can receive more rows than the published count table
-              (turkish ? `T3 içinde ${hiddenCount} tane daha` : `${hiddenCount} more in T3`)}
+            {/* oxlint-disable-next-line t3code/no-untranslated-copy -- widget fallback until the app publishes translated text */}
+            {text.moreInApp[String(hiddenCount)] ?? `${hiddenCount} more in T3`}
           </Text>
         ) : null}
       </VStack>
@@ -313,7 +304,7 @@ function SubscriptionUsage(
           {props.checkedAt
             ? text.asOf.replace(
                 "{time}",
-                new Date(props.checkedAt).toLocaleString(locale, {
+                new Date(props.checkedAt).toLocaleString(props.locale, {
                   hour: "numeric",
                   minute: "2-digit",
                   month: "short",

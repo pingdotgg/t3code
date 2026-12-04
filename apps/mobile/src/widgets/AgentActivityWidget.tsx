@@ -29,7 +29,6 @@ export function AgentActivityWidget(
   // Before the app's first publish, the embedded layout renders with no props.
   const props = publishedProps ?? {};
   const text = props.text;
-  const turkish = Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0] === "tr";
   const family = environment.widgetFamily;
   const accessory = family === "accessoryRectangular";
   const small = family === "systemSmall";
@@ -83,25 +82,20 @@ export function AgentActivityWidget(
   const summary =
     attentionCount > 0
       ? ((small ? text?.needYou : text?.needAttention)?.[String(attentionCount)] ??
-        (turkish
-          ? `${attentionCount} ajan ilginizi bekliyor`
-          : `${attentionCount} need${attentionCount === 1 ? "s" : ""} ${small ? "you" : "attention"}`))
+        `${attentionCount} need${attentionCount === 1 ? "s" : ""} ${small ? "you" : "attention"}`)
       : workingCount > 0
-        ? (text?.active[String(activeCount)] ??
-          (turkish ? `${activeCount} etkin` : `${activeCount} active`))
+        ? (text?.active[String(activeCount)] ?? `${activeCount} active`)
         : rows.some((row) => row.phase === "stale")
-          ? (text?.outOfDate ?? (turkish ? "Güncel değil" : "Out of date"))
+          ? (text?.outOfDate ?? "Out of date")
           : rows.some((row) => row.phase === "failed")
-            ? (text?.failed ?? (turkish ? "Başarısız" : "Failed"))
+            ? (text?.failed ?? "Failed")
             : rows.length > 0
-              ? (text?.done ?? (turkish ? "Bitti" : "Done"))
+              ? (text?.done ?? "Done")
               : "";
   const summaryTint = rows[0] ? phaseTint(rows[0].phase) : secondaryForeground;
   const emptyMessage = loaded
-    ? (props.subtitle ?? text?.noActiveAgents ?? (turkish ? "Etkin ajan yok" : "No active agents"))
-    : turkish
-      ? "Ajan etkinliğini görmek için T3 Code’u açın"
-      : "Open T3 Code to load agent activity";
+    ? (props.subtitle ?? text?.noActiveAgents ?? "No active agents")
+    : "Open T3 Code to load agent activity";
 
   // Widget taps open the containing app, and every build accepts the prod
   // scheme as a link prefix, so dev and preview builds route this too.

@@ -1,8 +1,6 @@
 package expo.modules.t3nativecontrols
 
 import android.content.Context
-import android.content.res.Configuration
-import android.content.res.Resources
 import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -50,7 +48,6 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.ViewCompositionStrategy
 import androidx.compose.ui.res.painterResource
@@ -66,13 +63,11 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.viewevent.EventDispatcher
 import expo.modules.kotlin.views.ExpoView
-import java.util.Locale
 
 class T3WorkspaceNavigationModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("T3WorkspaceNavigation")
     View(T3WorkspaceNavigationView::class) {
-      Prop("locale") { view: T3WorkspaceNavigationView, value: String -> view.locale = value }
       Prop("tabs") { view: T3WorkspaceNavigationView, value: List<String> -> view.tabs = value }
       Prop("tabTitles") { view: T3WorkspaceNavigationView, value: Map<String, String> ->
         view.tabTitles = value
@@ -82,6 +77,9 @@ class T3WorkspaceNavigationModule : Module() {
       }
       Prop("newThreadTitle") { view: T3WorkspaceNavigationView, value: String ->
         view.newThreadTitle = value
+      }
+      Prop("railLabels") { view: T3WorkspaceNavigationView, value: Map<String, String> ->
+        view.railLabels = value
       }
       Prop("selectedTab") { view: T3WorkspaceNavigationView, value: String ->
         view.selectedTab = value
@@ -141,10 +139,10 @@ class T3WorkspaceNavigationView(
   private val onNewThread by EventDispatcher()
   private val onOverlayChange by EventDispatcher()
   var tabs by mutableStateOf(listOf("threads", "pullRequests", "issues", "usage", "settings"))
-  var locale by mutableStateOf("")
   var tabTitles by mutableStateOf(emptyMap<String, String>())
   var expandedTabTitles by mutableStateOf(emptyMap<String, String>())
   var newThreadTitle by mutableStateOf("New thread")
+  var railLabels by mutableStateOf(emptyMap<String, String>())
   var selectedTab by mutableStateOf("threads")
   var rail by mutableStateOf(false)
   var floating by mutableStateOf(false)
@@ -270,27 +268,7 @@ class T3WorkspaceNavigationView(
   }
 
   @Composable
-  private fun railResources(): Resources {
-    val configuration = LocalConfiguration.current
-    val languageTag = locale
-    return remember(configuration, languageTag) {
-      if (languageTag.isEmpty()) {
-        context.resources
-      } else {
-        val localized = Configuration(configuration).apply {
-          setLocale(Locale.forLanguageTag(languageTag))
-        }
-        context.createConfigurationContext(localized).resources
-      }
-    }
-  }
-
-  private fun toggleRailLabel(expanded: Boolean): Int =
-    if (expanded) R.string.t3_collapse_navigation_rail else R.string.t3_expand_navigation_rail
-
-  @Composable
   private fun rail() {
-    val strings = railResources()
     // One rail surface widens in place over the list. Material's ModalWideNavigationRail
     // instead moves its destinations into a dialog window copy, which blanks them for a few
     // frames while the window attaches and lays them out at a different height.
@@ -325,7 +303,7 @@ class T3WorkspaceNavigationView(
       val railShape = RoundedCornerShape(topEnd = 16.dp * fraction, bottomEnd = 16.dp * fraction)
       if (fraction > 0f) {
         Scrim(
-          contentDescription = strings.getString(R.string.t3_close_navigation_rail),
+          contentDescription = railLabels["close"] ?: "Close navigation rail",
           onClick = { expanded = false },
           alpha = { fraction },
         )
@@ -347,7 +325,12 @@ class T3WorkspaceNavigationView(
           IconButton(
             onClick = { expanded = !expanded },
             modifier = Modifier.semantics {
-              contentDescription = strings.getString(toggleRailLabel(expanded))
+              contentDescription =
+                if (expanded) {
+                  railLabels["collapse"] ?: "Collapse navigation rail"
+                } else {
+                  railLabels["expand"] ?: "Expand navigation rail"
+                }
             },
           ) {
             Icon(

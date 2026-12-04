@@ -1,6 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="t3_close_navigation_rail">Gezinme menüsünü kapat</string>
-    <string name="t3_collapse_navigation_rail">Gezinme menüsünü daralt</string>
-    <string name="t3_expand_navigation_rail">Gezinme menüsünü genişlet</string>
-</resources>

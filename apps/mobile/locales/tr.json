@@ -1,17 +1,17 @@
 {
   "ios": {
     "NSLocalNetworkUsageDescription": "T3 Code’un yerel ağınızdaki veya tailnet’inizdeki T3 Code sunucularına bağlanmasına izin verin.",
-    "NSPhotoLibraryAddUsageDescription": "T3 Code’un fotoğraf arşivinize görsel kaydetmesine izin verin.",
+    "NSPhotoLibraryAddUsageDescription": "T3 Code’un fotoğraf arşivinize görsel ve video kaydetmesine izin verin.",
     "NSMicrophoneUsageDescription": "T3 Code’un sesli giriş için mikrofonunuzu kullanmasına izin verin.",
     "NSCameraUsageDescription": "T3 Code’un eşleştirme QR kodlarını taramak için kameranızı kullanmasına izin verin.",
-    "NSFaceIDUsageDescription": "T3 Code’un kimliğinizi Face ID ile doğrulamasına izin verin.",
+    "NSFaceIDUsageDescription": "T3 Code’un Face ID biyometrik verilerinize erişmesine izin verin.",
     "Localizable.strings": {
       "Send Message": "Mesaj gönder",
       "New Line": "Yeni satır",
       "Paste as Text": "Metin olarak yapıştır",
       "New chat": "Yeni sohbet",
       "Chats": "Sohbetler",
-      "PRs": "PR’lar",
+      "PRs": "PR’ler",
       "Issues": "Issue’lar",
       "Workflows": "İş akışları",
       "Usage": "Kullanım",
@@ -34,7 +34,7 @@
       "Saved to Photos": "Fotoğraflar’a kaydedildi",
       "Could not save image": "Görsel kaydedilemedi",
       "OK": "Tamam",
-      "%ld of %ld": "%2$ld görselden %1$ld.",
+      "%ld of %ld": "%1$ld / %2$ld",
       "Comment on %@": "Yorum · %@",
       "Comment on line": "Satıra yorum",
       "Comment": "Yorum",
@@ -49,8 +49,8 @@
       "Open Files": "Dosyaları aç",
       "Open Terminal": "Terminali aç",
       "Open Review": "İncelemeyi aç",
-      "Copy PR Link or Thread": "PR bağlantısını veya oturumu kopyala",
-      "Toggle Sidebar": "Kenar çubuğunu göster/gizle",
+      "Copy PR Link or Thread": "PR bağlantısını veya oturum referansını kopyala",
+      "Toggle Sidebar": "Kenar çubuğunu aç veya kapat",
       "Next Machine": "Sonraki makine",
       "Go to Thread %ld": "%ld. oturuma git"
     }

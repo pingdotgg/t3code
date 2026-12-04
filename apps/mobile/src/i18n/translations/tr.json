@@ -1146,8 +1146,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " issue kaydedildi"],
-        "other": [["count"], " issue kaydedildi"]
+        "one": [["count"], " issue açıldı"],
+        "other": [["count"], " issue açıldı"]
       }
     ]
   ],
@@ -1156,8 +1156,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " issue kaydedilmeye çalışıldı"],
-        "other": [["count"], " issue kaydedilmeye çalışıldı"]
+        "one": [["count"], " issue açılmaya çalışıldı"],
+        "other": [["count"], " issue açılmaya çalışıldı"]
       }
     ]
   ],
@@ -3296,8 +3296,8 @@
   "94e485621988ab44": ["Yol: ", ["path"]],
   "ff56417bdb195448": ["Ortam: ", ["environment"]],
   "d4c2ae84e841347e": ["Bu işlem, gruplanmış ", ["count"], " proje girdisini kaldırır."],
-  "883dcb0264d65bf1": "Bu oturumlar ve arşivlenmiş oturumlar T3 Code'dan silinir. Sağlayıcı oturumları korunur.",
-  "f8991a490732b907": "Arşivlenmiş tüm oturumlar T3 Code'dan silinir. Sağlayıcı oturumları korunur.",
+  "883dcb0264d65bf1": "Bu oturumlar ve arşivlenmiş tüm oturumlar T3 Code'dan silinir. Sağlayıcı tarafındaki konuşma kayıtları korunur.",
+  "f8991a490732b907": "Arşivlenmiş tüm oturumlar T3 Code'dan silinir. Sağlayıcı tarafındaki konuşma kayıtları korunur.",
   "bebcd316dae945d9": "Bu işlem diskteki dosyaları değil, yalnızca proje girdilerini kaldırır.",
   "35dbd4fa0d95b57e": "Bu gruptaki diğer proje girdileri etkilenmez.",
   "0e54bead1984a4c7": "Bu işlem geri alınamaz.",
@@ -5833,7 +5833,7 @@
   "034d9f50add4b39b": "Dosya",
   "2b4bba10fa47d233": "Yol",
   "f9c26ab7f31b864b": "Oturum",
-  "c14ef1651db95d7f": "Oturumu aç",
+  "c14ef1651db95d7f": "Oturuma git",
   "9387a8d2fa579d7d": "Makine",
   "4430660a0919afca": "Beceri",
   "43fd78982dfdb01f": "Açıklama",
@@ -6130,7 +6130,7 @@
   "14818869352bed1b": "Bu dil, konuşmayı metne dönüştürmek için hazırlanamadı.",
   "cc49f30722bb861a": "Dillerinizin hiçbiri konuşmayı metne dönüştürme özelliğinde desteklenmiyor.",
   "aa738d5fa6a52e05": "Bu bağlantı ekleri değiştiremez.",
-  "887ada5ce3e05577": "Bu mesajı düzenlemeden önce mesaj yazma alanındaki ekleri kaldırın.",
+  "887ada5ce3e05577": "Bu mesajı düzenlemeden önce mesaj alanındaki ekleri kaldırın.",
   "47405be6479f2642": "Oturum",
   "39727ba5f67a4a40": [["label"], " üzerindeki oturum"],
   "adf5b34fa8c2558e": "Video kaydedilemedi",
@@ -6151,7 +6151,7 @@
   "ee22957b5fbb641a": "Bu bağlantı ana makinedeki dosyaları arayamıyor.",
   "24d9cbd49d4a3685": "Bu işlem bitmeden bağlantı koptu.",
   "78d84dfb70888176": "Ortam isteği başarısız oldu.",
-  "7ecfc36e54bf413d": "Bu mesaj zaten işlenmeye başladı. Düzenlediğiniz metin mesaj yazma alanına geri alındı.",
+  "7ecfc36e54bf413d": "Bu mesaj zaten işlenmeye başladı. Düzenlediğiniz metin mesaj alanına geri alındı.",
   "0bb45e49433354bd": "Bu mesaj işlenmeye başladığı için düzenleme kaydedilmedi.",
   "463fcb12d9b63828": "Model seçimi uygulanamadı",
   "7e29ccd5cb6fa639": ["Bu model seçimi kaydedilmedi. ", ["detail"]],
@@ -6478,8 +6478,8 @@
       "select",
       {
         "cr": "Değişiklik isteğinin worktree’sinde yerel değişiklikler olduğu için kaynak daldaki son commit'e geçilemedi. Yeniden denemeden önce bu değişiklikleri çözün.",
-        "mr": "MR'ın worktree’sinde yerel değişiklikler olduğu için MR'ın kaynak dalındaki son commit'e geçilemedi. Yeniden denemeden önce bu değişiklikleri çözün.",
-        "other": "PR'ın worktree’sinde yerel değişiklikler olduğu için PR'ın kaynak dalındaki son commit'e geçilemedi. Yeniden denemeden önce bu değişiklikleri çözün."
+        "mr": "MR'nin worktree’sinde yerel değişiklikler olduğu için MR'nin kaynak dalındaki son commit'e geçilemedi. Yeniden denemeden önce bu değişiklikleri çözün.",
+        "other": "PR'nin worktree’sinde yerel değişiklikler olduğu için PR'nin kaynak dalındaki son commit'e geçilemedi. Yeniden denemeden önce bu değişiklikleri çözün."
       }
     ]
   ],
@@ -6564,8 +6564,8 @@
     " ifadesini kaldırın."
   ],
   "ee73f305272c8fa9": "Sıradaki mesaj kaydedilemedi",
-  "bec1ad1f8e0c8823": "Düzenlediğiniz metin hâlâ mesaj yazma alanında.",
-  "38e12614234123c2": "Mesaj işlenmeye başlamış olabilir. Düzenlediğiniz metin hâlâ mesaj yazma alanında.",
+  "bec1ad1f8e0c8823": "Düzenlediğiniz metin hâlâ mesaj alanında.",
+  "38e12614234123c2": "Mesaj işlenmeye başlamış olabilir. Düzenlediğiniz metin hâlâ mesaj alanında.",
   "6523120a122f473a": "Bağlam çok fazla",
   "13e193600720c760": "Yan sohbet başlatılamadı",
   "41eefa9664feb838": "Ek bir soru sorun",
@@ -6645,7 +6645,7 @@
   "b7d2b3e87fd73e81": ["%", ["remaining"], " kaldı"],
   "a26f876cc8f667d8": [["window"], " · %", ["remaining"], " kaldı"],
   "5e206ced69aaa900": "kaldı",
-  "8ad66136ad90dd4a": "Yok",
+  "8ad66136ad90dd4a": "Sınır yok",
   "f3eaa973466fdb02": [["app"], " uygulamasını açın"],
   "f26da703ea1d3843": "Abonelik sınırı bilgisi yok.",
   "37666f923f5c0a7b": ["Son güncelleme: ", ["time"]],
@@ -6668,8 +6668,8 @@
       "count",
       "plural",
       {
-        "one": [["app"], " içinde ", ["count"], " tane daha"],
-        "other": [["app"], " içinde ", ["count"], " tane daha"]
+        "one": [["app"], " uygulamasında ", ["count"], " tane daha"],
+        "other": [["app"], " uygulamasında ", ["count"], " tane daha"]
       }
     ]
   ],
@@ -7224,7 +7224,7 @@
     " üzerinden bir bilgisayara bağlandığında T3 Code ekibine her adımın ne kadar sürdüğünü, varsa hata türünü, bu uygulama oturumuna ait bir kimliği ve uygulama sürümünü gönderir. İzler oturumlarınızı, promptlarınızı veya kodunuzu asla içermez."
   ],
   "93eb8ae0bf209025": "Çökme günlüğü okunuyor…",
-  "4429ccae147b2b2f": "Raporu GitHub’daki bir issue'ya yapıştırın. Raporda uygulama sürümü, JavaScript hata mesajı ve bileşen yığını yer alır. Hata mesajlarında uygulamadaki değerler görünebilir. Paylaşmadan önce raporu gözden geçirin.",
+  "4429ccae147b2b2f": "Raporu GitHub'daki bir issue'ya yapıştırın. Raporda uygulama sürümü, JavaScript hata mesajı ve bileşen yığını yer alır. Hata mesajlarında uygulamadaki değerler görünebilir. Paylaşmadan önce raporu gözden geçirin.",
   "58df920ec2681250": "Uygulama çöktüğünde veya bir hatayla karşılaştığında hata mesajını, yığın izini, uygulama sürümünü, cihaz modelini ve işletim sistemi sürümünü T3 Code ekibine gönderir. Her açılışta başlangıç süreleri de gönderilir. Raporlar bu kurulum için rastgele bir kimlik taşır.",
   "1dd993097b000338": "Diff görüntülenemedi",
   "9f5803fbf9c4c9f2": "Diff görünümünü yeniden yüklemeyi deneyin.",
@@ -9776,7 +9776,7 @@
   "0302492a8e7eef53": "Yeni satır ekle",
   "e942d115da5043b7": [["returnKey"], " yeni satır ekler. ", ["sendKeys"], " mesajı gönderir."],
   "10de548c96c85de5": "Return tuşu",
-  "06cd6b2977eca575": "Donanım klavyesi bağlıyken ileti alanı için geçerlidir.",
+  "06cd6b2977eca575": "Donanım klavyesi bağlıyken mesaj alanı için geçerlidir.",
   "2d305326dda2e5da": "Sistem varsayılanı",
   "49cdf81a7cacba8c": "Yasal bilgiler",
   "594e7e2af13a8e52": "Telefonlarda etkin bölümlerin ilk dördü gösterilir. Android tabletlerde yan gezinme çubuğunda tüm etkin bölümler görünür. Diğer bölümler Ayarlar ekranının en üstünde yer alır. Gizlenen bölümler yalnızca burada görünür. Ayarlar her zaman en sonda kalır. Bu düzen cihaza kaydedilir.",
@@ -10197,7 +10197,7 @@
     ["tracker"],
     " ",
     ["scope"],
-    " seçin. Bu sistemlerdeki issue'lar deponun kendi issue'larının yanında listelenir. Ajanlar, başka bir yer belirtilmedikçe yeni issue'ları ilk sisteme kaydeder."
+    " seçin. Bu sistemlerdeki issue'lar deponun kendi issue'larının yanında listelenir. Ajanlar, başka bir yer belirtilmedikçe yeni issue'ları ilk sistemde açar."
   ],
   "de1ce76602af2a2d": "Başka bir hesap",
   "27bc969b35a90c51": [
@@ -11115,7 +11115,7 @@
   ],
   "2901319785f41e37": ["Sil: ", ["title"]],
   "70989c70aca57392": "Gönderilmemiş",
-  "6ca37631ec036fbf": "Taslağı yeni görev yazma alanında açar. Silmek için sola kaydırın.",
+  "6ca37631ec036fbf": "Taslağı yeni görevin mesaj alanında açar. Silmek için sola kaydırın.",
   "2e185af8a72e4ed3": "Ortam yeniden bağlandığında gönderilir. Görevi düzenlemek için açar. Silmek için sola kaydırın.",
   "9391c14f43d2300f": "Eşitleme bekleniyor",
   "9842880493c5d4b3": "Bekliyor",
@@ -11368,7 +11368,7 @@
   "b305d7ec9afe74c5": "Atlanan etkinlikleri yükle",
   "c00fece8b9e39d92": "Önceki etkinlikler yükleniyor…",
   "98445e1881643eb7": "Önceki etkinlikleri yükle",
-  "ded43a280aed9f20": "Oturumu aç",
+  "ded43a280aed9f20": "Oturuma git",
   "5097fdc4275cdf52": "Otomasyon",
   "7635dd64bbbe10ec": "Otomasyonu aç",
   "9971ae2cae1008af": "Durum kontrol ediliyor",
@@ -11586,7 +11586,7 @@
   "30acc752519ca54c": "Şimdi gönder",
   "d6b87a22ba495d54": "Düzenle",
   "7e1dfa006cfc266b": "Kaldır",
-  "88fd7892a67d9bac": "Bu mesajı düzenlemek için ileti alanında açar",
+  "88fd7892a67d9bac": "Bu mesajı düzenlemek için mesaj alanında açar",
   "79dc8f0e03d92a29": "Düzenleniyor",
   "b5e9dcc6e500bf20": ["Kuyruktaki ", ["number"], " numaralı mesajı şimdi gönder"],
   "9ebb6f7648b9bd30": "Sırada",
@@ -12274,6 +12274,9 @@
   "e7306bac986e531e": "Atlandı",
   "381cb077d77f652c": "İptal edildi",
   "1cddd78588e82fc5": "Sohbetler",
+  "cff1bcc53a82f07d": "Gezinme çubuğunu kapat",
+  "53881ecc3c47c4d4": "Gezinme çubuğunu daralt",
+  "428b0ff02b1ed4be": "Gezinme çubuğunu genişlet",
   "90ad2e9842897efe": "Oturumlar",
   "e680f3baa388d993": "Issue'larda ara",
   "f86e230035fbc5eb": "Issue'ları filtrele",

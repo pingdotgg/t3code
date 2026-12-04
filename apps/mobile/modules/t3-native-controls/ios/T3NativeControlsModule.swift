@@ -370,8 +370,9 @@ public final class T3NativeControlsModule: Module {
           promise.reject(error ?? NSError(
             domain: "T3NativePhotos",
             code: 2,
-            userInfo: [NSLocalizedDescriptionKey: T3NativeStrings.text(
-              isVideo ? "Photos could not save this video." : "Photos could not save this image.")]
+            userInfo: [NSLocalizedDescriptionKey: isVideo
+              ? T3NativeStrings.text("Photos could not save this video.")
+              : T3NativeStrings.text("Photos could not save this image.")]
           ))
         }
       })

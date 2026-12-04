@@ -53,6 +53,7 @@ import type { PortalCaptureShortcut } from "./PortalCaptureShortcut.ts";
 import {
   CaptureSetupRequiredError,
   isGnomeCaptureSession,
+  isPortalShortcutError,
   niriCaptureBinding,
   portalShortcutTrigger,
 } from "./linuxCaptureSession.ts";
@@ -1129,8 +1130,11 @@ export const make = Effect.gen(function* () {
           }),
           onFailure: (error) => ({
             available: false,
-            message:
-              error.cause instanceof Error ? error.cause.message : m(msg("Unsupported shortcut.")),
+            message: isPortalShortcutError(error.cause)
+              ? m(error.cause.key)
+              : error.cause instanceof Error
+                ? error.cause.message
+                : m(msg("Unsupported shortcut.")),
           }),
         }),
       );
@@ -1328,9 +1332,11 @@ export const make = Effect.gen(function* () {
           Ref.update(stateRef, (state) => ({
             ...state,
             shortcutMessage: () =>
-              error.cause instanceof Error
-                ? error.cause.message
-                : m(msg("Could not connect to your desktop's shortcut service.")),
+              isPortalShortcutError(error.cause)
+                ? m(error.cause.key)
+                : error.cause instanceof Error
+                  ? error.cause.message
+                  : m(msg("Could not connect to your desktop's shortcut service.")),
           })),
         ),
       );

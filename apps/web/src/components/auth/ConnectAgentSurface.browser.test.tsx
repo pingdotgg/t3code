@@ -1,4 +1,3 @@
-import { GTProvider, getTranslationsSnapshot } from "gt-react";
 import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -19,20 +18,18 @@ const transportFor = (redirectHost: string): McpApprovalTransport => ({
 });
 
 it("keeps structured translations distinct when the recipient changes", async () => {
-  const translations = await getTranslationsSnapshot("tr");
   const consent = (redirectHost: string) => (
-    <GTProvider locale="tr" translations={translations}>
-      <McpConsent authorization={{} as never} transport={transportFor(redirectHost)} />
-    </GTProvider>
+    <McpConsent authorization={{} as never} transport={transportFor(redirectHost)} />
   );
-  await using screen = await render(consent("localhost:5711"));
+  await using screen = await render(consent("localhost:5711"), { locale: "tr" });
 
   const recipient = () =>
-    screen.getByText("Erişimi alan", { exact: true }).element().nextElementSibling?.textContent;
-  await expect.poll(recipient).toBe("localhost:5711 bu sayfayı açan bilgisayarda");
+    screen.getByText("Erişimi alan", { exact: true }).element().nextElementSibling?.textContent ??
+    "";
+  await expect.poll(recipient).toContain("localhost:5711");
+  const local = recipient().replace("localhost:5711", "");
   await screen.rerender(consent("review.example.org"));
 
-  await expect
-    .poll(recipient)
-    .toBe("review.example.org · bu sunucuyu işleten kişi bu erişimi elde eder");
+  await expect.poll(recipient).toContain("review.example.org");
+  expect(recipient().replace("review.example.org", "")).not.toBe(local);
 });

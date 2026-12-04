@@ -2,7 +2,7 @@ import Foundation
 
 public enum T3NativeStrings {
   private static let lock = NSLock()
-  private static var bundle: Bundle? = .main
+  private static var bundle: Bundle?
   private static var displayedLocale: String?
   public static let didChange = Notification.Name("T3NativeStringsDidChange")
 

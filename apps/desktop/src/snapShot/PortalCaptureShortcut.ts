@@ -15,7 +15,12 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 import { m } from "../i18n/messages.ts";
 import type { SnapShotKeyChord } from "@t3tools/contracts";
-import { HYPRLAND_CAPTURE_ACTION, portalShortcutTrigger } from "./linuxCaptureSession.ts";
+import {
+  HYPRLAND_CAPTURE_ACTION,
+  isPortalShortcutError,
+  PortalShortcutError,
+  portalShortcutTrigger,
+} from "./linuxCaptureSession.ts";
 export { portalShortcutTrigger } from "./linuxCaptureSession.ts";
 
 const PORTAL = "org.freedesktop.portal.Desktop";
@@ -61,15 +66,7 @@ export interface PortalShortcutState {
   readonly shortcutMessage: string | null;
 }
 
-class PortalShortcutError extends Schema.TaggedError<PortalShortcutError>()("PortalShortcutError", {
-  key: Schema.String,
-}) {
-  override get message() {
-    return this.key;
-  }
-}
 const portalShortcutError = (key: string) => new PortalShortcutError({ key });
-const isPortalShortcutError = Schema.is(PortalShortcutError);
 
 type PendingPortalState = Omit<PortalShortcutState, "shortcutMessage"> & {
   readonly shortcutMessage: () => string;
@@ -180,10 +177,12 @@ export class PortalCaptureShortcut {
 
   async configure() {
     if (this.managedByHyprland)
-      throw new Error(m(msg("Change the capture binding in your Hyprland config, then save it.")));
+      throw portalShortcutError(
+        msg("Change the capture binding in your Hyprland config, then save it."),
+      );
     if (!this.hasSession || this.version < 2)
-      throw new Error(
-        m(msg("Open your desktop's shortcut settings and allow T3 Code's capture shortcut.")),
+      throw portalShortcutError(
+        msg("Open your desktop's shortcut settings and allow T3 Code's capture shortcut."),
       );
     await this.call({
       destination: this.owner,

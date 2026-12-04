@@ -5,6 +5,7 @@ import * as Fiber from "effect/Fiber";
 import { msg, part, plural } from "gt-i18n";
 import { vi } from "vite-plus/test";
 import { snapShotShortcutSystemConflict } from "../snapShot/snapShot.ts";
+import { isPortalShortcutError, portalShortcutTrigger } from "../snapShot/linuxCaptureSession.ts";
 
 vi.mock("electron", () => ({}));
 
@@ -56,6 +57,35 @@ it.effect("loads the Turkish catalog for an explicit selection and interpolates 
     expect(snapShotShortcutSystemConflict(copyShortcut, m)).toBe(
       "This shortcut is Copy in most apps.",
     );
+  }),
+);
+
+it.effect("keeps portal shortcut errors English and translates them when shown", () =>
+  Effect.gen(function* () {
+    const { applyLanguage, m } = yield* setup(["en-US"]);
+    yield* applyLanguage("tr");
+    const error = yield* Effect.flip(
+      Effect.try({
+        try: () =>
+          portalShortcutTrigger({
+            key: "unknown-key",
+            modKey: true,
+            ctrlKey: false,
+            altKey: false,
+            shiftKey: false,
+            metaKey: false,
+          }),
+        catch: (cause) => (isPortalShortcutError(cause) ? cause : undefined),
+      }),
+    );
+
+    expect(error?.message).toBe(
+      "This key isn't supported as a Wayland capture shortcut. Choose another key.",
+    );
+    if (!error) return;
+    expect(m(error.key)).not.toBe(error.message);
+    yield* applyLanguage("en");
+    expect(m(error.key)).toBe(error.message);
   }),
 );
 

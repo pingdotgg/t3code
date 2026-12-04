@@ -4,12 +4,21 @@ import * as NodeURL from "node:url";
 import type { SnapShotKeyChord } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
-import { m } from "../i18n/messages.ts";
 import { nativeImage } from "electron";
 
 // Keep dbus-next out of desktop detection and PNG reads in the main process.
 
 export const HYPRLAND_CAPTURE_ACTION = "capture-window";
+
+export class PortalShortcutError extends Schema.TaggedError<PortalShortcutError>()(
+  "PortalShortcutError",
+  { key: Schema.String },
+) {
+  override get message() {
+    return this.key;
+  }
+}
+export const isPortalShortcutError = Schema.is(PortalShortcutError);
 
 export class CaptureSetupRequiredError extends Schema.TaggedError<CaptureSetupRequiredError>()(
   "CaptureSetupRequiredError",
@@ -107,9 +116,9 @@ export function portalShortcutTrigger(shortcut: SnapShotKeyChord): string {
     KEY_NAMES[key] ??
     (/^[a-z0-9]$/.test(key) || /^f([1-9]|1\d|2[0-4])$/.test(key) ? key.toUpperCase() : undefined);
   if (!keysym)
-    throw new Error(
-      m(msg("This key isn't supported as a Wayland capture shortcut. Choose another key.")),
-    );
+    throw new PortalShortcutError({
+      key: msg("This key isn't supported as a Wayland capture shortcut. Choose another key."),
+    });
   return [
     shortcut.ctrlKey || shortcut.modKey ? "CTRL" : null,
     shortcut.altKey ? "ALT" : null,

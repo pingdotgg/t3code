@@ -1146,8 +1146,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " issue kaydedildi"],
-        "other": [["count"], " issue kaydedildi"]
+        "one": [["count"], " issue açıldı"],
+        "other": [["count"], " issue açıldı"]
       }
     ]
   ],
@@ -1156,8 +1156,8 @@
       "count",
       "plural",
       {
-        "one": [["count"], " issue kaydedilmeye çalışıldı"],
-        "other": [["count"], " issue kaydedilmeye çalışıldı"]
+        "one": [["count"], " issue açılmaya çalışıldı"],
+        "other": [["count"], " issue açılmaya çalışıldı"]
       }
     ]
   ],
@@ -3296,8 +3296,8 @@
   "94e485621988ab44": ["Yol: ", ["path"]],
   "ff56417bdb195448": ["Ortam: ", ["environment"]],
   "d4c2ae84e841347e": ["Bu işlem, gruplanmış ", ["count"], " proje girdisini kaldırır."],
-  "883dcb0264d65bf1": "Bu oturumlar ve arşivlenmiş oturumlar T3 Code'dan silinir. Sağlayıcı oturumları korunur.",
-  "f8991a490732b907": "Arşivlenmiş tüm oturumlar T3 Code'dan silinir. Sağlayıcı oturumları korunur.",
+  "883dcb0264d65bf1": "Bu oturumlar ve arşivlenmiş tüm oturumlar T3 Code'dan silinir. Sağlayıcı tarafındaki konuşma kayıtları korunur.",
+  "f8991a490732b907": "Arşivlenmiş tüm oturumlar T3 Code'dan silinir. Sağlayıcı tarafındaki konuşma kayıtları korunur.",
   "bebcd316dae945d9": "Bu işlem diskteki dosyaları değil, yalnızca proje girdilerini kaldırır.",
   "35dbd4fa0d95b57e": "Bu gruptaki diğer proje girdileri etkilenmez.",
   "0e54bead1984a4c7": "Bu işlem geri alınamaz.",
@@ -6338,7 +6338,7 @@
   "b4166372ce095fd6": "Oturumun geri sarılması beklenirken zaman aşımına uğradı.",
   "2913733011424704": [["reason"], " Bu modeli kullanmak için yeni bir oturum başlatın."],
   "34fd3a406e968395": ["İnceleme: ", ["label"]],
-  "696b026b87e24dcc": "İleti alanı hazır değil",
+  "696b026b87e24dcc": "Mesaj alanı hazır değil",
   "01988d83c978dcb0": "Bağlantı veya bekleyen giriş çözümlendikten sonra seçime atıf yapmayı deneyin.",
   "b10f802fa3f8a882": "Bağlantı veya bekleyen giriş çözümlendikten sonra yanıt vermeyi deneyin.",
   "837993cecee361ca": "Konuşma",
@@ -6349,7 +6349,7 @@
   "42c2b330d1501e1d": "Ek kullanılamıyor.",
   "e4213495c52a2956": "Mevcut tur kesilemedi.",
   "5a396eeba2174be7": "Sohbete eklenemedi",
-  "730483f0d07d3c11": "İleti alanı meşgul. Hazır olduğunda yeniden deneyin.",
+  "730483f0d07d3c11": "Mesaj alanı meşgul. Hazır olduğunda yeniden deneyin.",
   "271a3606de81e9f3": "Uygulama mesajları için oturumun başlatılmış olması gerekir.",
   "94dd8557c6472b2a": "Uygulamanın iletisi gönderilemedi.",
   "a3bf0c85c10be78d": "Yan sohbetler yeni yan sohbetler başlatamaz.",
@@ -7952,7 +7952,7 @@
   "c49b9856256d0529": "Oturum başarısız oldu",
   "3cfff9baf0809826": "Konuk isteği",
   "fdfb7966ab932a7c": "Girdi gerekiyor",
-  "c14ef1651db95d7f": "Oturumu aç",
+  "c14ef1651db95d7f": "Oturuma git",
   "70bdebaa3d291d3b": "Oturum kullanılamıyor",
   "a351ebbdcf1a3f7a": "Bu oturum, uygulamanın bağlı olmadığı bir ortamda bulunuyor.",
   "54fccb6e1ebbd42a": [["label"], ":"],
@@ -8337,7 +8337,7 @@
   "455a49ba1fb24aef": "Yeni terminal",
   "cbbd08753f9cc234": ["Terminali kapat (", ["shortcut"], ")"],
   "c058cbab7f260701": "Terminali kapat",
-  "9b1326a11cfe3308": "Bu oturum için henüz terminal oturumu yok.",
+  "9b1326a11cfe3308": "Bu oturumda henüz terminal açılmadı.",
   "6ac6617c5cc58099": "Başlık oluşturulamadı.",
   "9c3335ce1b33fac4": "Oturum başlığı yeniden oluşturulamadı",
   "c08c99c7d9ab54c8": [
@@ -9133,7 +9133,7 @@
   "6d81f52fa8882a54": "Alıntılanan metin değişti",
   "e6314752a98ebf43": "Kaynak yanıt gösteriliyor. Kaydedilen alıntı değişmedi.",
   "ffabe82493bb2edc": "Seçim alıntılamak için çok uzun",
-  "9e1e62e0dcb6c4a6": "Seçimi mesaj oluşturucuya alıntıla",
+  "9e1e62e0dcb6c4a6": "Seçimi mesaj alanında alıntıla",
   "3f14c9a413fb5094": "Seçimi kısalt",
   "66181bbbc33b88fc": "Alıntıla",
   "b4e94c16db1d9373": "alt ajan",
@@ -9154,7 +9154,7 @@
   "2221248c726b52db": "En az bir model seçin.",
   "971b21465081ce11": "Hazır olduğunda gönderilecek",
   "80391d61ed9e0839": "Oturumu sürdür",
-  "c15fea239e040477": "Sıkıştırıp göndermek için mesaj oluşturucuyu açın",
+  "c15fea239e040477": "Sıkıştırıp göndermek için mesaj alanını açın",
   "6ed1f6ebea9e3f63": "Mesaj gönder",
   "ec537f9a128255ed": "Anlık görüntü artık kullanılamıyor.",
   "ea6854b703167275": "Anlık görüntü kopyalanmaya hazır değil.",
@@ -9185,7 +9185,7 @@
   "c19f375703739cc3": "Ortamın bağlı ve güncel olduğunu kontrol edip yeniden deneyin.",
   "880f88aeff828c3d": "Oturum eklenemedi",
   "e2255e49d1938b75": "Bu sunucu dosya eklerini desteklemiyor.",
-  "986d460ef539bde2": "Mesaj oluşturucuyu genişlet",
+  "986d460ef539bde2": "Mesaj alanını genişlet",
   "8c0b1d41a7ce30df": "Ayarlar'dan bir sağlayıcıyı etkinleştirin",
   "409d88c5c6a1eabc": "Aklınıza ne gelirse sorun...",
   "5f51a8d065816bd0": "pull request aranıyor...",
@@ -9252,8 +9252,8 @@
   "2ce5b965862599cc": "Commit edilmemiş değişiklikleriniz var. Diğer dala aktarılırlar veya çakışma varsa dal değişikliğini engellerler.",
   "c4280e2f9ff0e319": "Dal değiştir",
   "2369e92930d2d529": "Buradan düzenlensin mi?",
-  "987f9aa263ef7cfd": "Sohbeti bu mesajdan önceki noktaya alın. Promptunuz ve ekleriniz mesaj oluşturucuya geri döner. “Depoları da geri al” seçeneği, bu oturumun depo worktree’lerinde yaptığınız değişiklikleri de geri alır. Proje klasöründeki dosyalar olduğu gibi kalır.",
-  "2028c02df18f2ccd": "Sohbeti bu mesajdan önceki noktaya alın. Promptunuz ve ekleriniz mesaj oluşturucuya geri döner. “Dosyaları da geri al” seçeneği, yaptığınız değişiklikleri de geri alır.",
+  "987f9aa263ef7cfd": "Sohbeti bu mesajdan önceki noktaya alın. Promptunuz ve ekleriniz mesaj alanına geri döner. “Depoları da geri al” seçeneği, bu oturumun depo worktree’lerinde yaptığınız değişiklikleri de geri alır. Proje klasöründeki dosyalar olduğu gibi kalır.",
+  "2028c02df18f2ccd": "Sohbeti bu mesajdan önceki noktaya alın. Promptunuz ve ekleriniz mesaj alanına geri döner. “Dosyaları da geri al” seçeneği, yaptığınız değişiklikleri de geri alır.",
   "cf29d70fe35f9529": "Depoları da geri al",
   "95021203628e2378": "Dosyaları da geri al",
   "c1c9ebabaa960f8c": "Geri al ve değişiklikleri koru",
@@ -9263,7 +9263,7 @@
   "bfc21e2e57c739c5": "Yeniden denemeye izin ver",
   "63add4da61975ae9": "Önceki istek hâlâ çalışıyor olabilir. Önce oturumu kontrol edin. Yinelenen bir oturum oluşturabilecek başka bir gönderime izin verilsin mi?",
   "a715ce72da3d53da": "Geri almadan önce eklerin hazırlanması tamamlanana kadar bekleyin.",
-  "980cff31e6185c9d": "Geri almadan önce bu mesajın eklerine yazı alanında yer açın.",
+  "980cff31e6185c9d": "Geri almadan önce bu mesajın eklerine mesaj alanında yer açın.",
   "102105bfd68eab6e": "Bazı depolardaki değişiklikler geri alınamadı",
   "e93f78005207c7b9": [
     [
@@ -9310,7 +9310,7 @@
   "5b56b7c5d024d2f2": "Çıktı yükleniyor…",
   "890b662798f00182": "Çıktı yok.",
   "346e42415ac6d374": "Önceki çıktı gösterilmiyor",
-  "c1bd3baa29cca071": "Diğer mesaj oluşturucu kontrolleri",
+  "c1bd3baa29cca071": "Diğer mesaj alanı kontrolleri",
   "0114626b2f60c7b9": ["Yaklaşık ", ["tokens"], " token olduğunda otomatik olarak kısaltılır."],
   "6aa6204471bcf63b": "Bağlam gerektiğinde otomatik olarak kısaltılır.",
   "599230b637e5b1a8": "Dosya eklerinin gönderilebilmesi için sunucu bekleniyor",
@@ -9470,10 +9470,10 @@
   "5ee0a4ddf93a60c6": "Koru",
   "5f99025eb98f010d": "Kısalt",
   "4de003568e8815a2": "Makine kaynakları kontrol ediliyor",
-  "f78afb774a96163b": "Kaynak kontrolleri hâlâ sürüyor. Yazı alanından bir makine seçebilirsiniz.",
+  "f78afb774a96163b": "Kaynak kontrolleri hâlâ sürüyor. Mesaj alanından bir makine seçebilirsiniz.",
   "07d96b279f79c972": "Devam etmek için bir makine seçin",
-  "bab76e798ed2c746": "Hiçbir makine eklenen tüm oturumları okuyamıyor. Yazı alanından bir makine seçin veya oturumları kaldırın.",
-  "9c1ce0ddc95aba57": "Uygun makinelerin hiçbirinde kullanılabilir kaynak yok. Bu kısıtlamayı aşmak için yazı alanından bir makine seçin.",
+  "bab76e798ed2c746": "Hiçbir makine eklenen tüm oturumları okuyamıyor. Mesaj alanından bir makine seçin veya oturumları kaldırın.",
+  "9c1ce0ddc95aba57": "Uygun makinelerin hiçbirinde kullanılabilir kaynak yok. Bu kısıtlamayı aşmak için mesaj alanından bir makine seçin.",
   "82421569f3db4125": "Onay reddedildi. Mesajınız değiştiği için gönderilmedi.",
   "7ffdc90d566b326e": "Mesajınız değiştiği için gönderilmedi.",
   "58d838478a049933": "Bir onay isteği zaten yanıtlanıyor; bu nedenle mesajınız gönderilmedi.",
@@ -9546,7 +9546,7 @@
   "2835d616ab00b6b4": "Saklanan promptu sil",
   "ce0cbeabf2f6e711": "Henüz saklanan bir şey yok.",
   "5a5592b3c14b2ce4": [
-    "Bunu saklamak için düzenleyicide bir prompt varken ",
+    "Bunu saklamak için mesaj alanında bir prompt varken ",
     {
       "i": 1,
       "v": "v"
@@ -9950,7 +9950,7 @@
       "i": 4,
       "v": "v"
     },
-    " jeton"
+    " token"
   ],
   "1ef62b9636671aea": [
     "Bağlam sıkıştırıldı ",
@@ -9966,7 +9966,7 @@
       "i": 3,
       "v": "v"
     },
-    " jeton"
+    " token"
   ],
   "5e304d3afa0b58f1": "Yönlendirme nedeniyle kesildi",
   "a060187e70ab99ff": "Yeni model",
@@ -10155,8 +10155,8 @@
   "145ee126152c5479": "Bu komutu kuyruğun başına al",
   "e22cc8c6ea3fcab1": "Geçerli tura gönder",
   "916d94493a523a44": "Kuyruğa alınmış mesajı düzenlemekten vazgeç",
-  "a9c0add2f73225a3": ["İstem düzenleyicide düzenle (", ["shortcut"], ")"],
-  "36a859115a6595f4": "İstem düzenleyicide düzenle",
+  "a9c0add2f73225a3": ["Mesaj alanında düzenle (", ["shortcut"], ")"],
+  "36a859115a6595f4": "Mesaj alanında düzenle",
   "d636ea8968d17cf4": "Kuyruğa alınmış mesajı düzenle",
   "2dc9aa6d357cd5bd": "Kuyruğa alınmış mesajı kaldır",
   "c40dd083ef2241c1": "Daha az göster",
@@ -10174,10 +10174,10 @@
   "5582011065039481": "Ajan",
   "d506b798402041ab": "Şimdi gönder",
   "0a390286be34ef82": "Kaydediliyor",
-  "aa48b4d278b7fae5": "İstem düzenleyicide düzenleniyor",
+  "aa48b4d278b7fae5": "Mesaj alanında düzenleniyor",
   "49414ffb9aed57ab": "Kuyruktan kaldır",
   "de5c52c3f47ff209": "T3 Code tarafından gönderildi",
-  "ded43a280aed9f20": "Oturumu aç",
+  "ded43a280aed9f20": "Oturuma git",
   "7635dd64bbbe10ec": "Otomasyonu aç",
   "6f0e108a57a89d78": "Pull request'ler kullanılamıyor",
   "41a63028636d3638": "Pull request'lere göz atmak için bu ortamın T3 Code sunucusunu güncelleyin.",
@@ -10378,8 +10378,8 @@
   "76e2fbdd0af19a6b": [["free"], " boş"],
   "b1f5101e4ce5006d": "T3 Code'un verilerini ve worktree’lerini tuttuğu konum",
   "8ab1235557b08956": "Gösterilecekleri seçin",
-  "f3e7ef7251a8e6f4": "İstem düzenleyiciye eklendi",
-  "14f9582ca9470f21": "Görev istem düzenleyicide. Gözden geçirip gönderin.",
+  "f3e7ef7251a8e6f4": "Mesaj alanına eklendi",
+  "14f9582ca9470f21": "Görev mesaj alanında. Gözden geçirip gönderin.",
   "3ea879ebf405b05e": [
     [
       "term",
@@ -10548,9 +10548,9 @@
   "97e259062514b692": ["%", ["left"], " kaldı"],
   "b2623d5adf5b4887": [["label"], ": %", ["left"], " kaldı"],
   "8e3bdf76bd97ef90": "Oturum açılmış hesaplar",
-  "f6729ad1815600e9": ["+", ["percent"], "% (", ["duration"], " içinde) · ", ["time"]],
+  "f6729ad1815600e9": ["+%", ["percent"], " (", ["duration"], " içinde) · ", ["time"]],
   "cc79e9adf707d227": ["Kaynak: ", ["sources"]],
-  "bdcef6cf8a531442": [["label"], ": ", ["left"], "% kaldı (", ["accounts"], " hesabın toplamı)"],
+  "bdcef6cf8a531442": [["label"], ": %", ["left"], " kaldı (", ["accounts"], " hesabın toplamı)"],
   "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "Yönetici isteği kopyalanırken Pano API'si kullanılamıyor.",
   "2009fe299751c846": "Yönetici isteği panoya kopyalanamadı.",
@@ -11044,7 +11044,7 @@
   "019717b4c58809c6": ["'", ["name"], "' sıkıştırılsa bile eklenemeyecek kadar büyük."],
   "0fcedfe017ea763a": [
     ["names"],
-    " geri yüklenemedi: yazı alanı ",
+    " geri yüklenemedi: mesaj alanı ",
     ["limit"],
     " ek sınırına ulaştı."
   ],
@@ -11113,7 +11113,7 @@
   "6a9c2e98a1163321": "Göndermeden önce başarısız yüklemeleri yeniden deneyin veya kaldırın.",
   "95954cda3130bded": "Onay geri bildirimini ek veya ek bağlam olmadan gönderin.",
   "71ee8b6390cd3633": "Hazır olduğunda yeniden gönderin.",
-  "a5437760533707ed": "Yeni ileti oluşturucu açılamadı",
+  "a5437760533707ed": "Yeni mesaj alanı açılamadı",
   "27b3fb9f9f6222c1": "Arka planda başlatıldı",
   "8165e9cbb12d15bc": "Aç",
   "2fc7da2ccaeffac9": "İleti gönderilmemiş olabilir",
@@ -11151,10 +11151,10 @@
   "0e6ea265f6e3b68d": [
     "Stash'te ",
     ["max"],
-    " prompt bulunabilir. Yer açmak için birini geri yükleyin veya silin; yazdıklarınız olduğu gibi bırakıldı."
+    " prompt bulunabilir. Yer açmak için birini geri yükleyin veya silin; mesaj alanı olduğu gibi bırakıldı."
   ],
   "764c7366643304d9": "Bu prompt saklanamadı",
-  "0b68737a04c562a8": "Tarayıcı depolama alanı yazma işlemini reddetti; bu nedenle ileti oluşturucu değiştirilmedi. Sitede yer açıp yeniden deneyin.",
+  "0b68737a04c562a8": "Tarayıcı depolama alanı yazma işlemini reddetti; bu nedenle mesaj alanı değiştirilmedi. Sitede yer açıp yeniden deneyin.",
   "d1138fa17117bacc": "Saklanan prompt sayfa yenilendiğinde korunmaz",
   "c5e3b93b2b397f27": "Tarayıcı depolama alanı kullanılamadığından saklananlar yalnızca bu oturum boyunca bellekte tutulur.",
   "d326326309d2067c": "Saklanan görseller kaydedilmedi",
@@ -11214,7 +11214,7 @@
   ],
   "9a3de52550c8798e": "İletiler gönderilemedi.",
   "25bfc71fd9b92d9e": "Arka plan promptu gönderilemedi",
-  "a2a54b44fa627376": "Yeni taslağınız değişmedi. İleti oluşturucu boş olduğunda başarısız promptu geri yükleyin.",
+  "a2a54b44fa627376": "Yeni taslağınız değişmedi. Mesaj alanı boş olduğunda başarısız promptu geri yükleyin.",
   "027e2932ddfe5c89": "Promptu geri yükle",
   "9dfc8e8321893f3b": "Geri yüklemeden önce özgün taslağa dönüp mevcut promptu gönderin veya silin.",
   "5fe5dba1cc9d4f85": "Ekler hazırlanırken yanıt değişti. Gözden geçirip yeniden gönderin.",
@@ -11222,7 +11222,7 @@
   "cf08e690c050c0af": "Kullanıcı girdisi gönderilemedi.",
   "23461ee9ffbb6b52": "Soru kapatılamadı.",
   "d048d81935bf7670": "Yazdığınız metin bir kenara alındı",
-  "ef734a83cd2b189e": "Soru yanıtlandığında ileti oluşturucuya geri döner.",
+  "ef734a83cd2b189e": "Soru yanıtlandığında mesaj alanına geri döner.",
   "8b16abf8ce40a955": "Depo klonlanıyor",
   "12af31d8b5db6957": "Depo klonlanamadı",
   "5beb2a689598f6b9": "Dosyalar kopyalanıyor",
@@ -11239,12 +11239,12 @@
   "cdb30c93e57d9abc": "İleti hazırlanırken taslak değişti. Gözden geçirip yeniden kaydedin.",
   "dd96264098d16c6e": "Düzenlenen kuyruktaki ileti kaydedilemedi.",
   "f26f56b87cc55f5d": "İleti artık kuyrukta değil",
-  "fe30b5b63681a5f9": "Kaydedilmemiş düzenlemeniz ileti oluşturucuda korundu.",
+  "fe30b5b63681a5f9": "Kaydedilmemiş düzenlemeniz mesaj alanında korundu.",
   "42a8ae2c60084d5f": "Kaydedilmemiş düzenlemeniz atıldı.",
   "46adb030ee4e50d2": [
     "“",
     ["title"],
-    "” içindeki kaydedilmemiş düzenlemeniz ileti oluşturucuda korundu."
+    "” içindeki kaydedilmemiş düzenlemeniz mesaj alanında korundu."
   ],
   "93da381284a75ab3": ["“", ["title"], "” içindeki kaydedilmemiş düzenlemeniz atıldı."],
   "0550e4adbe79adcf": "Sıradaki mesaj stash’e taşınamadı",
@@ -12962,9 +12962,9 @@
   "0070a15f6b693068": "T3 Code'u telefonunuzda kullanın",
   "37c66042ce1906da": "Uygulamayı edinmek için telefonunuzla tarayın.",
   "1b4364ef89b07f35": "T3 Connect kontrol edilemedi.",
-  "7b10d40dd15938e5": "Telefonunuz bu bilgisayara erişebilir. Uygulamaya aynı hesapla giriş yapın.",
-  "8330812e7b81f020": "Bu bilgisayarda T3 Connect etkin. Uygulamaya aynı hesapla giriş yapın.",
-  "b625d6ba3be34a56": "Önce burada T3 Connect'e, ardından uygulamada aynı hesapla giriş yapın.",
+  "7b10d40dd15938e5": "Telefonunuz bu bilgisayara erişebilir. Uygulamada aynı hesapla oturum açın.",
+  "8330812e7b81f020": "Bu bilgisayarda T3 Connect etkin. Uygulamada aynı hesapla oturum açın.",
+  "b625d6ba3be34a56": "Önce burada T3 Connect'te, ardından uygulamada aynı hesapla oturum açın.",
   "2eb756ce7da7d95d": "Hazır",
   "fc05a3512bf05489": "Kontrol ediliyor…",
   "8ea6b18a95b11d41": [
@@ -13302,7 +13302,7 @@
         "other": "pull request"
       }
     ],
-    " bu oturumun ileti alanına eklenir."
+    " bu oturumun mesaj alanına eklenir."
   ],
   "a08197c08bd1a19a": [
     "Hangi ",
@@ -13655,13 +13655,13 @@
         "other": "Pull request"
       }
     ],
-    " için yorum ve inceleme alanı"
+    " için mesaj alanı"
   ],
-  "6c2d0fc2a693a5d9": "Oluşturucu modu",
+  "6c2d0fc2a693a5d9": "Mesaj alanı modu",
   "628f5a2b4d213790": ["İnceleme (", ["count"], ")"],
   "d5028d0a82898ae7": "İnceleme",
   "23185f14edb9c8ae": "Bekleyen satır yorumlarını sil",
-  "9864e63ca4ff358a": "Oluşturucuyu kapat",
+  "9864e63ca4ff358a": "Mesaj alanını kapat",
   "29fb3b6df867952f": "Yorum",
   "c16daa997ef15f38": "Birleştir",
   "6cc017d9a8cb9ab3": "Squash ederek birleştir",
@@ -13895,7 +13895,7 @@
     " açıldı"
   ],
   "4eb7f15cce666cb4": "Dal silindi",
-  "54d4caf4c95350ce": "Soru oluşturucuda. Önce okuyup ardından gönderin.",
+  "54d4caf4c95350ce": "Soru mesaj alanında. Önce okuyup ardından gönderin.",
   "2de95dc15df69b31": [
     [
       "term",
@@ -13906,7 +13906,7 @@
         "other": "Pull request"
       }
     ],
-    " mesaj yazma alanına eklendi. Sorunuzu yazıp gönderin."
+    " mesaj alanına eklendi. Sorunuzu yazıp gönderin."
   ],
   "c0ddf3d7c5c08ac1": "Oturum açılamadı",
   "6c94b1dc306cf78f": "Projeden tekrar deneyin veya önce bir oturum açın.",
@@ -15417,10 +15417,10 @@
   "409e93ab18470e6c": "Arayüz genelindeki renk ve kenarlıkların kontrastını ayarlayın.",
   "08e2a3703f431839": "Kontrastı varsayılan değere sıfırla",
   "8f3d078ad0b3d58a": "Kontrast",
-  "1ec7e7bb272d81c4": "Değer yükseldikçe menüler, iletişim kutuları ve ileti oluşturma alanı daha opak görünür.",
+  "1ec7e7bb272d81c4": "Değer yükseldikçe menüler, iletişim kutuları ve mesaj alanı daha opak görünür.",
   "2fa3191da06ef7ad": "Cam opaklığını varsayılan değere sıfırla",
   "0652b727552bc684": "Cam opaklığı",
-  "1813954669ddaa0c": "Büyük ekranlarda mesajların ve ileti oluşturma alanının ne kadar genişleyebileceğini ayarlayın.",
+  "1813954669ddaa0c": "Büyük ekranlarda mesajların ve mesaj alanının ne kadar genişleyebileceğini ayarlayın.",
   "7f4b166614d1fe7c": "Sohbet genişliğini varsayılan değere sıfırla",
   "32c32aa9d218981f": "Sohbet genişliği",
   "178bafafeb9d19bb": "Rahat (varsayılan)",
@@ -15428,11 +15428,11 @@
   "1c8dbd99150e8f2e": "HTML önizleme genişliğini varsayılan değere sıfırla",
   "42f01328ce4aba60": "HTML önizleme genişliği",
   "c940675f5257fa3a": "Sohbetle eşleşsin (varsayılan)",
-  "00364d9cedf7c909": "İleti oluşturma alanında akıl yürütme düzeyini High gibi adıyla veya çubuklarla gösterin.",
+  "00364d9cedf7c909": "Mesaj alanında akıl yürütme düzeyini High gibi adıyla veya çubuklarla gösterin.",
   "8945d4f46f6f548f": "Akıl yürütme göstergesini varsayılan değere sıfırla",
   "ed11c79aa6b8865d": "Akıl yürütme göstergesi",
   "09e3374ce6e149d0": "Sözcük (varsayılan)",
-  "b39959839820cb3f": "Mesajlarda ve Markdown önizlemelerinde $x^2$ veya \\[x^2\\] gibi LaTeX matematik ifadelerini biçimlendirin. İleti oluşturma alanındaki TeX kaynağı düzenlenebilir kalır.",
+  "b39959839820cb3f": "Mesajlarda ve Markdown önizlemelerinde $x^2$ veya \\[x^2\\] gibi LaTeX matematik ifadelerini biçimlendirin. Mesaj alanındaki TeX kaynağı düzenlenebilir kalır.",
   "fbf55f7b88a7ed01": "Matematik biçimlendirmesini varsayılan değere sıfırla",
   "742e09370bcf1022": "Matematik ifadelerini biçimlendir",
   "d63c0bde4186681f": "Panellerin açılma ve kapanma hızını ayarlayın.",
@@ -15440,9 +15440,9 @@
   "2d88cd7fbd517a40": "Panel animasyonlarını varsayılan değere sıfırla",
   "8e7e8ecec78893de": "Ortam tanımlamasını varsayılan değere sıfırla",
   "1c5bd1c48e01c189": "Ortam tanımlama",
-  "505798f02721ab9f": "Bir oturum başladıktan sonra dal ve worktree denetimlerini ileti oluşturma alanının altında tutun.",
-  "ce581268956c79c1": "İleti oluşturma bağlamını varsayılan değere sıfırla",
-  "b5b841f1f227da08": "İleti oluşturma bağlamını etkin oturumlarda görünür tut",
+  "505798f02721ab9f": "Bir oturum başladıktan sonra dal ve worktree denetimlerini mesaj alanının altında tutun.",
+  "ce581268956c79c1": "Mesaj alanı bağlamını varsayılan değere sıfırla",
+  "b5b841f1f227da08": "Mesaj alanı bağlamını etkin oturumlarda görünür tut",
   "23b9335e655cc1be": "Arşivden çıkar",
   "da15b6249d6f5e8c": [["title"], " başlıklı oturumu arşivden çıkar"],
   "ac6cda4a07280973": "Oturum arşivden çıkarılamadı",
@@ -16267,9 +16267,9 @@
   "a3ff891f04a7a07f": "Seçenekler",
   "0eef76cf8ecee457": "Seçim ekle",
   "ee21fef822c4f18b": "Görünen ad",
-  "7ea2b2ddea55aa92": "Oluşturucuda gösterilen seçenekler",
+  "7ea2b2ddea55aa92": "Mesaj alanında gösterilen seçenekler",
   "b1137657751dd7f0": "Şuradan kopyala…",
-  "5bcce79726ce6ad8": "Özel seçenek yok. Oluşturucu, sağlayıcının varsayılan seçeneklerini kullanır.",
+  "5bcce79726ce6ad8": "Özel seçenek yok. Mesaj alanı, sağlayıcının varsayılan seçeneklerini kullanır.",
   "b584f8e39d1179c7": "Özel seçenek",
   "eb7bc66b7b9b37bf": "Veritabanı",
   "42753134eeeb6c33": "Boşalan veritabanı alanını geri kazan",
@@ -16419,8 +16419,8 @@
   "c46e85ad555813b3": "Etkin alt süreç bulunamadı.",
   "37ebcf30468d3996": ["Kök süreç ", ["name"]],
   "cbff403bb81f8934": ["Alt süreç ", ["name"]],
-  "f21cfc9151db732b": ["Ortalama CPU ", ["average"], "%, en yüksek CPU ", ["peak"], "%"],
-  "40ac2ccd1592697e": ["Ort. ", ["average"], "%, en yüksek ", ["peak"], "%"],
+  "f21cfc9151db732b": ["Ortalama CPU %", ["average"], ", en yüksek CPU %", ["peak"]],
+  "40ac2ccd1592697e": ["Ort. %", ["average"], ", en yüksek %", ["peak"]],
   "5d425a19a50fc757": "İşlem geçmişi dönemi",
   "2c6975d322e1d722": [["time"], " tarihinde denetlendi"],
   "5366f6bf29b3653b": "Günlükler klasörü açılamıyor.",
@@ -17031,7 +17031,7 @@
     ["tracker"],
     " ",
     ["scope"],
-    " seçin. Bu sistemlerdeki issue'lar deponun kendi issue'larının yanında listelenir. Ajanlar, başka bir yer belirtilmedikçe yeni issue'ları ilk sisteme kaydeder."
+    " seçin. Bu sistemlerdeki issue'lar deponun kendi issue'larının yanında listelenir. Ajanlar, başka bir yer belirtilmedikçe yeni issue'ları ilk sistemde açar."
   ],
   "15c195c21d74e854": [["tracker"], " ", ["scope"], " (", ["project"], ")"],
   "08cbda46f4044edb": "Bağlı değil",
@@ -17052,13 +17052,13 @@
   "d53e5e16b5632f2a": "Değişkenleri !, &&, || ve parantezlerle kullanın.",
   "e0d104c2adfd66b8": "Özel",
   "962a7e8880b61bed": "Proje",
-  "f5293dc1049d47c1": "Oluşturucu",
+  "f5293dc1049d47c1": "Mesaj alanı",
   "356ea4cc1804d63c": "Önizleme ve diff",
   "4b286598d9c558e5": "Diğer",
-  "4a8e8711b4bc9801": "Oluşturucu: Kuyruk veya yönlendirme eylemini tersine çevir",
-  "e576e5296c0e150a": "Oluşturucu: Arka planda başlat",
-  "306462f7543ee037": "Oluşturucu: Gönder ve yeni oturum başlat",
-  "b5bff551bd7a6858": "Oluşturucu: Dikteyi başlat veya bitir",
+  "4a8e8711b4bc9801": "Mesaj alanı: Kuyruk veya yönlendirme eylemini tersine çevir",
+  "e576e5296c0e150a": "Mesaj alanı: Arka planda başlat",
+  "306462f7543ee037": "Mesaj alanı: Gönder ve yeni oturum başlat",
+  "b5bff551bd7a6858": "Mesaj alanı: Dikteyi başlat veya bitir",
   "2f33fd4ba878579a": "Kuyruk: Sıradaki ilk mesajı gönder",
   "f86dc7ceaa1160a9": "Kuyruk: Sıradaki son mesajı düzenle",
   "e0d3d1518b158237": "Pull Request: Bağlantıyı kopyala veya oturumu aç",
@@ -17091,16 +17091,16 @@
   "29da4b42e31e8c18": "Tema: Seç",
   "3c179a2c2a4a2564": "Görünüm: Değiştir",
   "5e3be85aabbe71d4": "Tema düzenleyici: Aç/kapat",
-  "54875d6deb404711": "Oluşturucu: Taslağa al",
-  "b0b7de4348cbbed4": "Oluşturucu: Sunucu",
-  "2b3e2ac45686413a": "Oluşturucu: Sunucuyu değiştir",
-  "bd193e3c7d88a4b3": "Oluşturucu: Akıl yürütme düzeyi",
-  "1d680532b84734ad": "Oluşturucu: Akıl yürütme düzeyini artır",
-  "30a5cf136d6077d4": "Oluşturucu: Akıl yürütme düzeyini azalt",
-  "79ebd059191bd73e": "Oluşturucu: Mod",
-  "cfa7556099f8be8f": "Oluşturucu: Çalışma alanı",
-  "2ba9d34961bf8a86": "Oluşturucu: Önceki worktree",
-  "a4de092c36888183": "Oluşturucu: Dal",
+  "54875d6deb404711": "Mesaj alanı: Taslağa al",
+  "b0b7de4348cbbed4": "Mesaj alanı: Sunucu",
+  "2b3e2ac45686413a": "Mesaj alanı: Sunucuyu değiştir",
+  "bd193e3c7d88a4b3": "Mesaj alanı: Akıl yürütme düzeyi",
+  "1d680532b84734ad": "Mesaj alanı: Akıl yürütme düzeyini artır",
+  "30a5cf136d6077d4": "Mesaj alanı: Akıl yürütme düzeyini azalt",
+  "79ebd059191bd73e": "Mesaj alanı: Mod",
+  "cfa7556099f8be8f": "Mesaj alanı: Çalışma alanı",
+  "2ba9d34961bf8a86": "Mesaj alanı: Önceki worktree",
+  "a4de092c36888183": "Mesaj alanı: Dal",
   "1dfac1ff9d18080f": "Sohbet: Yeni",
   "ea0324bb5ddefc34": "Sohbet: Yeni yerel",
   "a12ba346e38de964": "Sohbet: Projesiz yeni",
@@ -17117,7 +17117,7 @@
   "8298dd9ebe225f36": "Oturum: Başlığı yeniden oluştur",
   "e1fd2948276c18e3": "Oturum: Geri al",
   "a3bcedcc70a86ee9": "Kullanım: Maliyet",
-  "b8816b28178657f0": "Kullanım: Jetonlar",
+  "b8816b28178657f0": "Kullanım: Token'lar",
   "933f40af3b5876b3": "Kullanım: Limitler",
   "2d83bb4eaf928741": "Kullanım: Son 24 saat",
   "186789c94ac9930b": "Kullanım: Son 7 gün",
@@ -17197,7 +17197,7 @@
   "a8db80235fa5f820": "Saklanan atlanan çalıştırma sayısını varsayılana sıfırla",
   "b02798098387a77e": "Saklanacak atlanmış çalıştırma sayısı",
   "bb45f1f3e73b1a88": "Karışık",
-  "1fdf38562bbcf86e": "Claude veya Codex turu tamamlandıktan sonra, boş ileti oluşturucuda tahmin edilen sonraki mesajı gösterin. Bu mesajı kullanmak için Tab'a basın. Her öneri, planınızda önbelleğe alınan ek bir istek kullanır. Codex 0.165 veya üzeri gerekir. Claude oturumları yeniden başlatıldığında güncellenir.",
+  "1fdf38562bbcf86e": "Claude veya Codex turu tamamlandıktan sonra, boş mesaj alanında tahmin edilen sonraki mesajı gösterin. Bu mesajı kullanmak için Tab'a basın. Her öneri, planınızda önbelleğe alınan ek bir istek kullanır. Codex 0.165 veya üzeri gerekir. Claude oturumları yeniden başlatıldığında güncellenir.",
   "ab8c13ed56c1c28b": "Sonraki promptu öner",
   "a9a30551ce8c448f": "Simlock cihaz ana bilgisayarları",
   "852caba091be79ab": "Mac'te yeni worktree’lerini, her dosyayı yeniden yazmak yerine T3 ana klasöründe önbelleğe alınmış bir çalışma kopyasından oluşturun. Bu mümkün olmadığında Git'in normal checkout yöntemini kullanır. Kapatıldığında önbellek silinir.",
@@ -18756,13 +18756,13 @@
   "f969738f6417c716": "Sınırlar sıfırlanana kadar ertele",
   "d5110e041bd41b25": "Erteleme seçenekleri",
   "ce4c1599719b5fd0": "Uzun satırları kaydır",
-  "50ae4184e50fc9f0": "İstem oluşturucu bağlamı",
+  "50ae4184e50fc9f0": "Mesaj alanı bağlamı",
   "5b0e2687bc15a535": "Kenar çubuğu oturum satırları",
   "7ab7e47220db2448": "Varsayılan diff dosyası durumu",
   "705185649eb930eb": "Diff'te boşluk değişiklikleri",
   "462923364881e9ec": "Pull request'leri ve değişiklik panellerini kendiliğinden aç",
   "086390aaf8ac8864": "Beceri komutlarını eğik çizgi menüsünde göster",
-  "a8b9148b7c375981": "Zengin metin oluşturucu",
+  "a8b9148b7c375981": "Zengin metinli mesaj alanı",
   "707775b217e0ff0b": "Gönderme kısayolu",
   "606a5e428d8689d7": "Takip mesajı davranışı",
   "a31a6194d7041928": "Alt ajanların ve yan sohbetlerin açılacağı yer",
@@ -18811,7 +18811,7 @@
   "76fe26bbd888a7eb": ["Çok satırlı promptlar için ", ["modifierLabel"], " + Enter"],
   "1c1ab7ec5097e10c": ["Her zaman ", ["modifierLabel"], " + Enter"],
   "0c806b0d379af99e": "Yazarken Markdown metnini biçimlendirilmiş olarak göster.",
-  "38eb041dfa98da64": "Zengin metin oluşturucuyu varsayılana sıfırla",
+  "38eb041dfa98da64": "Zengin metinli mesaj alanını varsayılana sıfırla",
   "eeaf7e17a6924e98": "Enter tuşunun hangi durumda promptu göndereceğini, hangi durumda yeni satır ekleyeceğini seçin",
   "9258c0e31a62c306": "Gönderme kısayolunu varsayılana sıfırla",
   "67684646fd3d0740": "Becerileri / komut menüsüne de ekler. $ yazdığınızda beceriler her zaman görünür.",
@@ -19169,17 +19169,17 @@
   "8892e553d5365d77": "Temalar",
   "3dd10a16cd11acfb": "görünüm renk paleti özel içe aktarma",
   "72710f5a2462e0da": "renkler kenarlıklar arayüz",
-  "b6ed2aab885b4c44": "saydamlık menüler iletişim kutuları düzenleyici",
+  "b6ed2aab885b4c44": "saydamlık menüler iletişim kutuları mesaj alanı",
   "621bd3cfb98d4ac9": "kırmızı yeşil mavi turuncu eklemeler silmeler değişiklikler sayılar palet renk körlüğü",
-  "a85e5014889a9732": "geniş tam genişlikli sütun düzeni mesajlar düzenleyici monitör",
+  "a85e5014889a9732": "geniş tam genişlikli sütun düzeni mesajlar mesaj alanı monitör",
   "43641551d79f7e37": "geniş tam genişlikte satır içi sayfa görüntüleme grafik kontrol paneli yapıt ortalı",
   "817c75fd131771b6": "özelleştirme göster gizle panel kart ortam düzenleyici betikler dal pull request Git değişiklikleri sunucular otomasyonlar geçmiş kullanım sınırları 5 saatlik ve haftalık kota token bağlam penceresi",
   "b5c67211f1634ede": "özelleştir düzen kenar çubuğu oturum satırı kart satır dal worktree ortam makine proje pull request sorunlar issue terminaller ajanlar gizle taşı",
-  "a9c3ac6e1ee4a822": "akıl yürütme düzeyi düşünme çubukları grafik sözcük etiketi",
+  "a9c3ac6e1ee4a822": "akıl yürütme düzeyi düşünme çubukları grafik sözcük etiketi mesaj alanı",
   "d588ba32a73e7116": "LaTeX tex KaTeX denklemler formüller Markdown",
   "083607c9731cf2e5": "dev geliştirme nightly gecelik latest kararlı kanal görseli rozet etiketi gizle hiçbiri",
   "d63f5cf5fed19b5b": "tipografi yazı tipi ailesi boyutu sistem sans serif",
-  "12133f2f0cd67b83": "tipografi yazı tipi ailesi boyutu düzenleyici girişi",
+  "12133f2f0cd67b83": "tipografi yazı tipi ailesi boyutu mesaj alanı girişi",
   "f6fb2301f2796641": "tipografi yazı tipi ailesi boyutu monospace kod blokları diff'ler dosya önizlemeleri",
   "a129ff57c65b1a19": "tipografi yazı tipi ailesi boyutu monospace çıktı",
   "932e49c46f8e0f81": "Yazı tiplerini ayır",
@@ -19253,9 +19253,9 @@
   "569646fa8c570d95": "üst üste, bölünmüş, yan yana, birleşik, satır içi görünüm",
   "3e887183b5762f70": "proaktif, diff'i otomatik aç, pull request, PR, sağ panel, ajan tamamlandığında",
   "4a474a930795b92a": "komut menüsü, dolar işareti $, eğik çizgi /",
-  "6f260bda07e34519": "oluşturucu, zengin metin, Tiptap, kalın, italik, Markdown, biçimlendirilmiş metin, WYSIWYG",
-  "6aa85bf2d9d5f5e1": "Enter/Return tuşu, komut, Ctrl, çok satırlı prompt, yeni satır, oluşturucu",
-  "f4746c09bca05263": "kuyruğa alma, yönlendirme, çalışan tur, gönderme, varsayılan davranış, oluşturucu",
+  "6f260bda07e34519": "mesaj alanı, zengin metin, Tiptap, kalın, italik, Markdown, biçimlendirilmiş metin, WYSIWYG",
+  "6aa85bf2d9d5f5e1": "Enter/Return tuşu, komut, Ctrl, çok satırlı prompt, yeni satır, mesaj alanı",
+  "f4746c09bca05263": "kuyruğa alma, yönlendirme, çalışan tur, gönderme, varsayılan davranış, mesaj alanı",
   "638e14382e89a758": "alt ajan, yan sohbet, bağlantılı oturum, sağ panele tıklama, yan panel, ana görünüm, komut, Ctrl, orta tıklama",
   "dc537c6650e2c7b3": "yüklü cli sürümleri güncelleme mevcut codex claude cursor grok fx kiro opencode",
   "e53f6cbec5550e10": "çalışan, etkin veya kesintiye uğramış işe devam etme, yeniden başlatma, makinenin yeniden başlaması, çökme, masaüstü güncellemesi, otomatik",
@@ -20000,12 +20000,12 @@
       }
     },
     " ",
-    "(",
+    "(%",
     {
       "i": 4,
       "v": "v"
     },
-    "% hata)"
+    " hata)"
   ],
   "589c483faad39d4b": [
     {
@@ -21528,20 +21528,19 @@
       "t": "span",
       "i": 1,
       "c": [
-        "↻ +",
+        "↻ +%",
         {
           "i": 2,
           "v": "v"
-        },
-        "%"
+        }
       ]
     },
-    " ",
-    "içinde ",
+    " (",
     {
       "i": 3,
       "v": "v"
-    }
+    },
+    " içinde)"
   ],
   "8bd6f07136317c8f": "Seçili ortamlardaki hiçbir sağlayıcı abonelik limitlerini bildirmiyor.",
   "87f5d0c61b335f38": "Bağlı hesabınızla ChatGPT'de kullanım bilgilerini görüntüleyin.",

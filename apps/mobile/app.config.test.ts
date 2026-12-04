@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from "vite-plus/test";
 
 import appleAppSiteAssociation from "../web/public/.well-known/apple-app-site-association.json";
 import assetLinks from "../web/public/.well-known/assetlinks.json";
+import gtConfig from "./gt.config.json";
 import turkish from "./locales/tr.json";
 
 // Keep config parsing independent of local env files and build credentials.
@@ -47,6 +48,15 @@ it.each([
     { scheme: "https", host, pathPrefix: "/threads/" },
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
+});
+
+it("lists every GT catalog language as an iOS localization", async () => {
+  const config = await loadConfig("production");
+  const localizations: Array<string> = config.ios?.infoPlist?.CFBundleLocalizations;
+  expect(localizations).toHaveLength(gtConfig.locales.length + 1);
+  expect(localizations).toEqual(expect.arrayContaining(["en", "tr", "pt-BR", "zh-Hans"]));
+  // Apple identifies Chinese localizations by script, so GT's Simplified "zh" must be "zh-Hans".
+  expect(localizations).not.toContain("zh");
 });
 
 it("registers Turkish system strings and translates the generated widget configuration title", async () => {

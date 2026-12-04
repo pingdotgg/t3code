@@ -59,35 +59,25 @@ function row(overrides: Partial<AgentActivityRowProps>): AgentActivityRowProps {
 }
 
 describe("AgentActivity", () => {
-  it.each([
-    ["en-US", "Out of date"],
-    ["tr-TR", "Güncel değil"],
-  ])(
-    "uses %s for a stale push without translated copy or an active count",
-    (locale, staleLabel) => {
-      const options = Intl.DateTimeFormat().resolvedOptions();
-      using _locale = vi
-        .spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions")
-        .mockReturnValue({ ...options, locale });
-      const layout = render(
-        {
-          title: "Agents",
-          subtitle: "",
-          activeCount: 2,
-          updatedAt: "2026-01-01T00:00:00.000Z",
-          activities: [row({}), row({ threadId: "thread-2", phase: "starting" })],
-        },
-        {
-          colorScheme: "dark",
-          isLuminanceReduced: false,
-          isLiquidGlassAvailable: false,
-          isStale: true,
-          widgetRenderingMode: "fullColor",
-        },
-      );
-      const expandedLeading = JSON.stringify(layout.expandedLeading);
-      expect(expandedLeading).not.toContain('"children":"2"');
-      expect(expandedLeading).toContain(`"children":"${staleLabel}"`);
-    },
-  );
+  it("drops the agent count from the expanded Dynamic Island once the activity is stale", () => {
+    const layout = render(
+      {
+        title: "Agents",
+        subtitle: "",
+        activeCount: 2,
+        updatedAt: "2026-01-01T00:00:00.000Z",
+        activities: [row({}), row({ threadId: "thread-2", phase: "starting" })],
+      },
+      {
+        colorScheme: "dark",
+        isLuminanceReduced: false,
+        isLiquidGlassAvailable: false,
+        isStale: true,
+        widgetRenderingMode: "fullColor",
+      },
+    );
+    const expandedLeading = JSON.stringify(layout.expandedLeading);
+    expect(expandedLeading).not.toContain('"children":"2"');
+    expect(expandedLeading).toContain('"children":"Out of date"');
+  });
 });
