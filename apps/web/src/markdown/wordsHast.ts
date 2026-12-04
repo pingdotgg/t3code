@@ -168,6 +168,13 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     tag: string;
     nested: boolean;
   } | null> = [];
+  // Where `anchors` holds attributed ones (`null`), so finding the last is not a scan.
+  const links: number[] = [];
+  const popAnchor = () => {
+    const anchor = anchors.pop();
+    if (links.at(-1) === anchors.length) links.pop();
+    return anchor;
+  };
   // Bare anchors closed by a later attributed one: each opening tag stays as text.
   const unclosed = new Map<Element, { tag: string; parent: Root | Element }>();
   // The attributed anchor opened last, which the next attributed `<a>` closes.
@@ -186,7 +193,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const tagName = match[2]?.toLowerCase();
     if (!tagName) continue;
     if (match[1]) {
-      const anchor = tagName === "a" ? anchors.pop() : undefined;
+      const anchor = tagName === "a" ? popAnchor() : undefined;
       if (tagName === "p" && openParagraph(stack) < 0) {
         // A stray `</p>` is an empty paragraph to an HTML parser.
         (stack.at(-1)!.children as ElementContent[]).push({
@@ -205,7 +212,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
         stack.length = at;
       }
       if (anchor?.nested) {
-        anchors.pop();
+        popAnchor();
         const outer = stack.findLastIndex(
           (node) => node.type === "element" && node.tagName === "a",
         );
@@ -233,7 +240,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       if (paragraph > 0) stack.length = paragraph;
     }
     const attributed = Boolean(match[3]?.trim());
-    const outer = !inSvg && attributed && tagName === "a" ? anchors.lastIndexOf(null) : -1;
+    const outer = !inSvg && attributed && tagName === "a" ? (links.pop() ?? -1) : -1;
     if (outer >= 0) {
       // Bare anchors opened inside the attributed one close with it and stay text.
       for (const anchor of anchors.splice(outer)) {
@@ -262,6 +269,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     (parent.children as ElementContent[]).push(element);
     if (tagName === "a") {
       if (attributed && !inSvg) link = element;
+      if (attributed) links.push(anchors.length);
       anchors.push(
         attributed ? null : { element, parent, tag: match[0], nested: anchors.at(-1) === null },
       );
