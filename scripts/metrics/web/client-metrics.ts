@@ -634,7 +634,7 @@ const LoadReading = Schema.Struct({ readyMs: Schema.Number, blockedMs: Schema.Nu
  * reads what the browser fetched and how long the content took. One more load per page runs
  * under V8 precise coverage, untimed, for how much of the JavaScript never ran.
  */
-const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
+export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
   page: Page,
   seeded: Seeded,
   pages: ReadonlyArray<LoadPage>,
