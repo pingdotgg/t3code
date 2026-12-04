@@ -455,7 +455,7 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ git: true });
         yield* writeTextFile(cwd, ".gitignore", "*.secret\n");
-        for (let index = 1; index <= 205; index += 1) {
+        for (let index = 1; index <= 801; index += 1) {
           yield* writeTextFile(cwd, `file-${String(index).padStart(3, "0")}.secret`, "s");
         }
 
@@ -475,15 +475,15 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ git: true });
         const deepFolder = Array.from(
-          { length: 10 },
-          (_, index) => `cache-${index}-${"x".repeat(200)}`,
+          { length: 4 },
+          (_, index) => `cache-${index}-${"x".repeat(120)}`,
         ).join("/");
         yield* writeTextFile(cwd, ".gitignore", "*.secret\n");
         // A tracked file keeps Git from collapsing the folder into one entry.
         yield* writeTextFile(cwd, `${deepFolder}/keep.txt`, "tracked");
         yield* git(cwd, ["add", "-A"]);
         yield* Effect.forEach(
-          Array.from({ length: 2100 }, (_, index) => `${deepFolder}/${index}.secret`),
+          Array.from({ length: 8500 }, (_, index) => `${deepFolder}/${index}.secret`),
           (relativePath) => writeTextFile(cwd, relativePath),
           { concurrency: 32, discard: true },
         );
