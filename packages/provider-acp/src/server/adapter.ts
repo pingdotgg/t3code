@@ -2,6 +2,7 @@
 
 import {
   type ChatAttachment,
+  type MessageId,
   type ModelSelection,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ExecutionNode,
@@ -1939,6 +1940,12 @@ interface AcpNativeBuildConfiguration {
   readonly configOptions: ReadonlyArray<{ readonly id: string; readonly value: string }>;
 }
 
+interface PendingPromptSteer {
+  readonly messageId: MessageId;
+  readonly dispatched: Deferred.Deferred<void, never>;
+  pendingEmitted: boolean;
+}
+
 interface ActiveAcpTurn {
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
@@ -1957,6 +1964,8 @@ interface ActiveAcpTurn {
   readonly reasoning: ActiveTextStream;
   /** Assistant segments closed since the last tool call: the replies that end the turn. */
   readonly closingAssistantSegments: Array<ActiveTextSegment>;
+  readonly pendingPromptSteers: Array<PendingPromptSteer>;
+  completedPreSteerReply: ActiveTextSegment | null;
   providerRetry?:
     | {
         readonly failure: OrchestrationV2ProviderFailure;
@@ -4130,6 +4139,120 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           stream.current = null;
         });
 
+        const isShortPreSteerNarration = (text: string): boolean => {
+          const trimmed = text.trim();
+          return trimmed.length < 180 && looksLikeInterimNarration(trimmed);
+        };
+
+        const markAssistantSegmentFinal = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          segment: ActiveTextSegment,
+        ) {
+          if (segment.finalAnswer === true || segment.text.trim().length === 0) return;
+          segment.finalAnswer = true;
+          yield* textEmissionPermit.withPermit(
+            writeTextSegment(context, "assistant", segment, true),
+          );
+        });
+
+        const emitSteerStatus = (
+          context: ActiveAcpTurn,
+          messageId: MessageId,
+          status: "pending" | "completed" | "cancelled",
+          atPromptStart = false,
+        ) =>
+          emitProviderEvent({
+            type: "steer.updated",
+            driver,
+            threadId: context.input.threadId,
+            runId: context.input.runId,
+            messageId,
+            status,
+            ...(atPromptStart ? { atPromptStart: true } : {}),
+          });
+
+        const ensurePendingPromptSteerEmitted = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          steer: PendingPromptSteer,
+        ) {
+          if (steer.pendingEmitted) return;
+          steer.pendingEmitted = true;
+          yield* emitSteerStatus(context, steer.messageId, "pending");
+        });
+
+        const settlePendingPromptSteers = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          status: "completed" | "cancelled",
+        ) {
+          context.completedPreSteerReply = null;
+          if (context.pendingPromptSteers.length === 0) return;
+          for (const steer of context.pendingPromptSteers.splice(0)) {
+            if (!steer.pendingEmitted) continue;
+            yield* emitSteerStatus(context, steer.messageId, status);
+          }
+        });
+
+        const releaseDeferredPromptSteers = Effect.fnUntraced(function* (
+          context: ActiveAcpTurn,
+          preSteerReply: ActiveTextSegment,
+        ) {
+          const ready: Array<PendingPromptSteer> = [];
+          const remaining: Array<PendingPromptSteer> = [];
+          for (const steer of context.pendingPromptSteers) {
+            if (yield* Deferred.isDone(steer.dispatched)) {
+              ready.push(steer);
+            } else {
+              remaining.push(steer);
+            }
+          }
+          if (ready.length === 0) return;
+          context.pendingPromptSteers.splice(0, context.pendingPromptSteers.length, ...remaining);
+          context.completedPreSteerReply = null;
+          if (context.assistant.current === preSteerReply) {
+            yield* closeTextStream(context, "assistant");
+          }
+          if (!isShortPreSteerNarration(preSteerReply.text)) {
+            yield* markAssistantSegmentFinal(context, preSteerReply);
+          }
+          for (const steer of ready) {
+            yield* ensurePendingPromptSteerEmitted(context, steer);
+            yield* emitSteerStatus(context, steer.messageId, "completed", true);
+          }
+        });
+
+        const isNewModelOutputForSteer = (
+          context: ActiveAcpTurn,
+          notification: EffectAcpSchema.SessionNotification,
+        ): boolean => {
+          const update = notification.update;
+          switch (update.sessionUpdate) {
+            case "agent_message_chunk":
+            case "agent_thought_chunk":
+              return (acpContentBlockDisplayText(update.content)?.length ?? 0) > 0;
+            case "agent_message":
+            case "agent_thought":
+              return (update.content ?? []).some(
+                (content) => (acpContentBlockDisplayText(content)?.length ?? 0) > 0,
+              );
+            case "tool_call":
+              return !context.tools.has(update.toolCallId);
+            case "tool_call_update":
+              return (
+                !context.tools.has(update.toolCallId) &&
+                parseSessionUpdateEvent(notification).events.some(
+                  (event) => event._tag === "ToolCallUpdated",
+                )
+              );
+            case "plan":
+            case "plan_update":
+              return parseSessionUpdateEvent(notification).events.some(
+                (event) => event._tag === "PlanUpdated",
+              );
+            default:
+              return false;
+          }
+        };
+
         // A reply the agent continues past without a tool call (e.g. after a Stop hook) is
         // still an answer, except short pre-reasoning narration superseded by a full final reply.
         const markClosingAssistantSegments = Effect.fnUntraced(function* (context: ActiveAcpTurn) {
@@ -4138,17 +4261,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (segment.finalAnswer === true) continue;
             const trimmed = segment.text.trim();
             if (trimmed.length === 0) continue;
-            if (
-              trimmed.length < 180 &&
-              lastTextLength > trimmed.length * 2 &&
-              looksLikeInterimNarration(trimmed)
-            ) {
+            if (lastTextLength > trimmed.length * 2 && isShortPreSteerNarration(trimmed)) {
               continue;
             }
-            segment.finalAnswer = true;
-            yield* textEmissionPermit.withPermit(
-              writeTextSegment(context, "assistant", segment, true),
-            );
+            yield* markAssistantSegmentFinal(context, segment);
           }
         });
 
@@ -7322,6 +7438,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             } else if (context.nativeThreadId === notification.sessionId) {
               if (update.sessionUpdate === "usage_update") {
                 context.replyOpen = false;
+                if (!context.finalized && context.pendingPromptSteers.length > 0) {
+                  const lastReply =
+                    (context.assistant.current?.text.trim().length ?? 0) > 0
+                      ? context.assistant.current
+                      : context.closingAssistantSegments.findLast(
+                          (segment) => segment.text.trim().length > 0,
+                        );
+                  if (lastReply !== undefined && lastReply !== null) {
+                    context.completedPreSteerReply = lastReply;
+                  }
+                }
                 yield* reconcileOutlivingSubagents(context);
                 yield* rearmDeferredFinalize(context);
               } else if (acpRootSessionUpdateIngestsOutput(notification)) {
@@ -7578,6 +7705,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             acpRootSessionUpdateIngestsOutput(notification)
           ) {
             yield* emitProviderRetry(context, "completed");
+          }
+          // A prompt-steered agent that finished its prior reply before taking the steer now
+          // begins the steer's work; anchor the steer after that reply before emitting new items.
+          if (context.pendingPromptSteers.length > 0) {
+            if (
+              context.completedPreSteerReply !== null &&
+              isNewModelOutputForSteer(context, notification)
+            ) {
+              yield* releaseDeferredPromptSteers(context, context.completedPreSteerReply);
+            } else if (
+              (update.sessionUpdate === "agent_thought_chunk" &&
+                (acpContentBlockDisplayText(update.content)?.length ?? 0) > 0) ||
+              (update.sessionUpdate === "agent_thought" &&
+                (update.content ?? []).some(
+                  (content) => (acpContentBlockDisplayText(content)?.length ?? 0) > 0,
+                ))
+            ) {
+              const activeReply = context.assistant.current;
+              if (
+                activeReply !== null &&
+                activeReply.text.trim().length > 0 &&
+                !isShortPreSteerNarration(activeReply.text)
+              ) {
+                yield* closeTextStream(context, "assistant");
+                yield* releaseDeferredPromptSteers(context, activeReply);
+              }
+            }
           }
           if (
             context.outgoingPrompt !== undefined &&
@@ -8828,6 +8982,31 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 return { outcome: { outcome: "cancelled" } } as const;
               }
               const trackedTurn = yield* Ref.get(activeTurn);
+              if (
+                trackedTurn !== null &&
+                !trackedTurn.finalized &&
+                trackedTurn.completedPreSteerReply !== null &&
+                trackedTurn.pendingPromptSteers.length > 0 &&
+                nativeParams.sessionId === (yield* Ref.get(activeSessionId)) &&
+                !trackedTurn.tools.has(nativeParams.toolCall.toolCallId)
+              ) {
+                yield* runRuntimeCallbackAtGeneration(
+                  handlerGeneration,
+                  Effect.gen(function* () {
+                    const context = yield* Ref.get(activeTurn);
+                    if (
+                      context === null ||
+                      context.finalized ||
+                      context.completedPreSteerReply === null ||
+                      context.pendingPromptSteers.length === 0 ||
+                      context.tools.has(nativeParams.toolCall.toolCallId)
+                    ) {
+                      return;
+                    }
+                    yield* releaseDeferredPromptSteers(context, context.completedPreSteerReply);
+                  }),
+                );
+              }
               const params =
                 trackedTurn !== null && nativeParams.sessionId === (yield* Ref.get(activeSessionId))
                   ? withTrackedPermissionToolCall(
@@ -10223,6 +10402,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           yield* mcpSessions.clearToolResults(context.input.threadId);
           yield* closeTextStreams(context);
           if (settledStatus === "completed") yield* markClosingAssistantSegments(context);
+          yield* settlePendingPromptSteers(
+            context,
+            settledStatus === "completed" ? "completed" : "cancelled",
+          );
           // Ingestion may stop at turn.terminal, before a delayed flush would run.
           yield* textEmissionPermit.withPermit(
             Effect.forEach(context.subagents.values(), flushPendingSubagentAssistant, {
@@ -10941,13 +11124,16 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       sessionId: context.nativeThreadId,
                       failure: hiddenFailure.failure,
                     });
-                    yield* steerWithPrompt({
-                      threadId: context.input.threadId,
-                      runId: context.input.runId,
-                      providerThread: context.input.providerThread,
-                      providerTurnId: context.providerTurnId,
-                      message: { ...context.input.message, text: resumeWith, attachments: [] },
-                    }).pipe(
+                    yield* steerWithPrompt(
+                      {
+                        threadId: context.input.threadId,
+                        runId: context.input.runId,
+                        providerThread: context.input.providerThread,
+                        providerTurnId: context.providerTurnId,
+                        message: { ...context.input.message, text: resumeWith, attachments: [] },
+                      },
+                      { trackSteer: false },
+                    ).pipe(
                       Effect.catchCause(() =>
                         runRuntimeCallbackAtGeneration(
                           settle.generation,
@@ -10982,6 +11168,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                           ? "interrupted"
                           : "cancelled"
                         : "completed";
+                  yield* settlePendingPromptSteers(
+                    context,
+                    status === "completed" ? "completed" : "cancelled",
+                  );
                   if (defersFinalizeForBackgroundWork && !context.interrupted) {
                     context.promptSettled = true;
                     context.promptSettledStatus = status;
@@ -11260,6 +11450,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               assistant: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               reasoning: { current: null, nextSegment: 0, closedNamedSegments: new Map() },
               closingAssistantSegments: [],
+              pendingPromptSteers: [],
+              completedPreSteerReply: null,
               contextUsage: rememberedContextUsage ?? turnInput.providerThread.contextUsage ?? null,
               nativeMetadata: initialNativeMetadata,
               tools: new Map(),
@@ -11551,7 +11743,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const steerWithPrompt = Effect.fn("AcpAdapterV2.steerWithPrompt")(function* (
           turnInput: ProviderAdapter.ProviderAdapterV2SteerInput,
+          steerOptions?: { readonly trackSteer?: boolean },
         ) {
+          const trackSteer = steerOptions?.trackSteer !== false;
           const isNativeSlashCommand = turnInput.message.text.trimStart().startsWith("/");
           const text = yield* providerMessageTextWithAttachmentPaths({
             text: turnInput.message.text,
@@ -11586,6 +11780,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       context.turnOutcomeCheck,
                     );
               const dispatched = yield* Deferred.make<void, never>();
+              let pendingSteer: PendingPromptSteer | undefined;
+              let replyBeforeImmediateSteer: ActiveTextSegment | undefined;
               const steered = yield* runRuntimeCallbackAtGeneration(
                 generation,
                 Effect.gen(function* () {
@@ -11636,6 +11832,33 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   context.backgroundFinalizeGeneration += 1;
                   context.promptSentAt = yield* Clock.currentTimeMillis;
                   const previousPromptSettled = yield* Deferred.isDone(context.promptWireSettled);
+                  if (trackSteer && flavor.replyEndsWithUsageUpdate === true) {
+                    if (context.replyOpen || context.pendingPromptSteers.length > 0) {
+                      pendingSteer = {
+                        messageId: turnInput.message.messageId,
+                        dispatched,
+                        pendingEmitted: false,
+                      };
+                      context.pendingPromptSteers.push(pendingSteer);
+                    } else {
+                      const lastReply =
+                        (context.assistant.current?.text.trim().length ?? 0) > 0
+                          ? context.assistant.current
+                          : context.closingAssistantSegments.findLast(
+                              (segment) => segment.text.trim().length > 0,
+                            );
+                      if (lastReply !== undefined && lastReply !== null) {
+                        replyBeforeImmediateSteer = lastReply;
+                      } else if (!previousPromptSettled) {
+                        pendingSteer = {
+                          messageId: turnInput.message.messageId,
+                          dispatched,
+                          pendingEmitted: false,
+                        };
+                        context.pendingPromptSteers.push(pendingSteer);
+                      }
+                    }
+                  }
                   if (previousPromptSettled) {
                     context.promptWireSettled = yield* Deferred.make<void, never>();
                     context.promptDispatched = yield* Deferred.make<void, never>();
@@ -11713,7 +11936,46 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 Deferred.await(context.completed).pipe(Effect.andThen(Deferred.isDone(dispatched))),
               ).pipe(
                 Effect.tap((accepted) =>
-                  accepted ? Deferred.succeed(promptDispatched, undefined) : Effect.void,
+                  Effect.gen(function* () {
+                    if (accepted) {
+                      yield* Deferred.succeed(promptDispatched, undefined);
+                      if (pendingSteer !== undefined || replyBeforeImmediateSteer !== undefined) {
+                        const steer = pendingSteer;
+                        const reply = replyBeforeImmediateSteer;
+                        yield* runRuntimeCallbackAtGeneration(
+                          generation,
+                          Effect.gen(function* () {
+                            if (context.finalized) return;
+                            if (reply !== undefined) {
+                              if (context.assistant.current === reply) {
+                                yield* closeTextStream(context, "assistant");
+                              }
+                              if (!isShortPreSteerNarration(reply.text)) {
+                                yield* markAssistantSegmentFinal(context, reply);
+                              }
+                            }
+                            if (
+                              steer !== undefined &&
+                              context.pendingPromptSteers.includes(steer)
+                            ) {
+                              yield* ensurePendingPromptSteerEmitted(context, steer);
+                            }
+                          }),
+                        );
+                      }
+                      return;
+                    }
+                    if (pendingSteer !== undefined) {
+                      const steer = pendingSteer;
+                      yield* runRuntimeCallbackAtGeneration(
+                        generation,
+                        Effect.sync(() => {
+                          const idx = context.pendingPromptSteers.indexOf(steer);
+                          if (idx !== -1) context.pendingPromptSteers.splice(idx, 1);
+                        }),
+                      );
+                    }
+                  }),
                 ),
                 Effect.forkIn(sessionScope),
               );

@@ -5,6 +5,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import {
   ChatFileAttachment,
+  CommandId,
   EnvironmentId,
   MessageId,
   NodeId,
@@ -52,6 +53,12 @@ import { normalizeAntigravitySessionUpdate } from "../../provider/acp/Antigravit
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
+import * as EffectWorker from "../EffectWorker.ts";
+import * as Orchestrator from "../Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
+import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
+import * as ProviderReplayHarness from "../testkit/ProviderReplayHarness.ts";
 import { makeTurnInput } from "./AcpAdapterV2.testkit.ts";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import {
@@ -1695,6 +1702,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+    readonly skipInitialReply?: boolean;
+    readonly skipInitialUsage?: boolean;
     readonly steerDispatchGate?: {
       readonly reached: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
@@ -1814,11 +1823,15 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                       },
                 );
               }
-              yield* send({
-                sessionUpdate: "agent_message_chunk",
-                content: { type: "text", text: "I'll render once the fetch finishes." },
-              });
-              yield* send(usage);
+              if (options?.skipInitialReply !== true) {
+                yield* send({
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "I'll render once the fetch finishes." },
+                });
+              }
+              if (options?.skipInitialUsage !== true) {
+                yield* send(usage);
+              }
               if (steering?.holdsFirstPrompt === true) yield* Deferred.await(steered);
               return { stopReason: "end_turn" as const };
             }),
@@ -3092,6 +3105,698 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
       yield* opened.releaseSteer;
     }).pipe(Effect.provide(layerSession)),
   );
+
+  describe("deferred mid-turn prompt steers", () => {
+    const steerUpdates = (events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>) =>
+      events.flatMap((event) =>
+        event.type === "steer.updated"
+          ? [[event.messageId, event.status, event.atPromptStart ?? false] as const]
+          : [],
+      );
+    const completedReplyPhase = (
+      events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+      text: string,
+    ) => {
+      const reply = events.findLast(
+        (event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.type === "assistant_message" &&
+          event.turnItem.status === "completed" &&
+          event.turnItem.text === text,
+      );
+      assert.isDefined(reply, `expected a completed reply: ${text}`);
+      return reply?.type === "turn_item.updated" && reply.turnItem.type === "assistant_message"
+        ? (reply.turnItem.phase ?? null)
+        : undefined;
+    };
+
+    it.effect.each([
+      { label: "with usage_update between replies", emitUsageBetween: true },
+      { label: "without usage_update before steer reasoning", emitUsageBetween: false },
+    ])(
+      "marks the pre-steer answer final and anchors a mid-reasoning steer after it ($label)",
+      ({ emitUsageBetween }) =>
+        Effect.gen(function* () {
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              initialToolCalls: [
+                {
+                  sessionUpdate: "tool_call",
+                  toolCallId: "call_read",
+                  kind: "read",
+                  title: "Read adapter.ts",
+                  status: "completed",
+                },
+                {
+                  sessionUpdate: "agent_thought_chunk",
+                  content: { type: "text", text: "Formulating the answer to prompt 1." },
+                },
+              ],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          yield* opened.startTurn(1, false);
+          const started = yield* opened.until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+          const steerMessageId = MessageId.make("message-mid-reasoning-steer");
+          yield* opened.session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread: opened.providerThread,
+            providerTurnId,
+            message: {
+              messageId: steerMessageId,
+              text: "Also fix the typo in README.md",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          });
+
+          const firstAnswer = "Here is the complete diagnosis of prompt 1.";
+          const steerReply = "Fixed the typo in README.md.";
+          yield* opened.send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: firstAnswer },
+          });
+          if (emitUsageBetween) yield* opened.send(opened.usage);
+          yield* opened.send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Now handling the steer request." },
+          });
+          yield* opened.send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_edit",
+            kind: "edit",
+            title: "Edit README.md",
+            status: "completed",
+          });
+          yield* opened.send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: steerReply },
+          });
+          yield* opened.send(opened.usage);
+          yield* opened.releaseSteer;
+
+          const tail = yield* opened.until((event) => event.type === "turn.terminal");
+          const run = [...started, ...tail];
+          assert.equal(completedReplyPhase(run, firstAnswer), "final_answer");
+          assert.isNull(completedReplyPhase(run, steerReply));
+          assert.deepEqual(steerUpdates(run), [
+            [steerMessageId, "pending", false],
+            [steerMessageId, "completed", true],
+          ]);
+
+          const finalFirstAnswerIndex = run.findLastIndex(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === firstAnswer &&
+              event.turnItem.phase === "final_answer",
+          );
+          const steerAnchoredIndex = run.findIndex(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerMessageId &&
+              event.status === "completed",
+          );
+          const steerThoughtIndex = run.findIndex(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "reasoning" &&
+              event.turnItem.text.includes("Now handling the steer request."),
+          );
+          assert.isAbove(steerAnchoredIndex, finalFirstAnswerIndex);
+          assert.isAbove(steerThoughtIndex, steerAnchoredIndex);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect("keeps an absorbed steer in place when the turn ends on its first reply", () =>
+      Effect.gen(function* () {
+        const opened = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          { agentVersion: "1.5.11", holdsFirstPrompt: true },
+          {
+            initialToolCalls: [
+              {
+                sessionUpdate: "tool_call",
+                toolCallId: "call_read",
+                kind: "read",
+                title: "Read file",
+                status: "in_progress",
+              },
+            ],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+          },
+        );
+        yield* opened.startTurn(1, false);
+        const started = yield* opened.until(
+          (event) =>
+            event.type === "turn_item.updated" &&
+            event.turnItem.nativeItemRef?.nativeId === "call_read",
+        );
+        const providerTurnId = started.flatMap((event) =>
+          event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+        )[0]!;
+        const steerMessageId = MessageId.make("message-absorbed-steer");
+        yield* opened.session.steerTurn({
+          threadId: opened.threadId,
+          runId: RunId.make("run-antigravity-wake-1"),
+          providerThread: opened.providerThread,
+          providerTurnId,
+          message: {
+            messageId: steerMessageId,
+            text: "Use JSON instead",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+          },
+        });
+        yield* opened.send({
+          sessionUpdate: "tool_call_update",
+          toolCallId: "call_read",
+          status: "completed",
+        });
+        const combined = "Here is the combined JSON answer.";
+        yield* opened.send({
+          sessionUpdate: "agent_message_chunk",
+          content: { type: "text", text: combined },
+        });
+        yield* opened.send(opened.usage);
+        yield* opened.releaseSteer;
+
+        const run = [
+          ...started,
+          ...(yield* opened.until((event) => event.type === "turn.terminal")),
+        ];
+        assert.isNull(completedReplyPhase(run, combined));
+        assert.deepEqual(steerUpdates(run), [
+          [steerMessageId, "pending", false],
+          [steerMessageId, "completed", false],
+        ]);
+      }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "does not release a steer early on mid-work progress narration and tool-step usage",
+      () =>
+        Effect.gen(function* () {
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              initialToolCalls: [
+                {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Let me read the file first." },
+                },
+                {
+                  sessionUpdate: "tool_call",
+                  toolCallId: "call_read",
+                  kind: "read",
+                  title: "Read file",
+                  status: "in_progress",
+                },
+              ],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          yield* opened.startTurn(1, false);
+          const started = yield* opened.until(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "call_read",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+          const steerMessageId = MessageId.make("message-mid-tool-steer");
+          yield* opened.session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread: opened.providerThread,
+            providerTurnId,
+            message: {
+              messageId: steerMessageId,
+              text: "Also run tests",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          });
+          // Tool-step usage has no closing assistant reply, so the steer stays pending.
+          yield* opened.send(opened.usage);
+          yield* opened.send({
+            sessionUpdate: "tool_call_update",
+            toolCallId: "call_read",
+            status: "completed",
+          });
+          const firstAnswer = "Prompt 1 answer after reading the file.";
+          yield* opened.send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: firstAnswer },
+          });
+          yield* opened.send(opened.usage);
+          yield* opened.send({
+            sessionUpdate: "tool_call",
+            toolCallId: "call_test",
+            kind: "execute",
+            title: "Run tests",
+            status: "completed",
+          });
+          const steerReply = "All tests passed.";
+          yield* opened.send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: steerReply },
+          });
+          yield* opened.send(opened.usage);
+          yield* opened.releaseSteer;
+
+          const run = [
+            ...started,
+            ...(yield* opened.until((event) => event.type === "turn.terminal")),
+          ];
+          assert.isNull(completedReplyPhase(run, "Let me read the file first."));
+          assert.equal(completedReplyPhase(run, firstAnswer), "final_answer");
+          assert.isNull(completedReplyPhase(run, steerReply));
+          assert.deepEqual(steerUpdates(run), [
+            [steerMessageId, "pending", false],
+            [steerMessageId, "completed", true],
+          ]);
+          const finalFirstAnswerIndex = run.findLastIndex(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.type === "assistant_message" &&
+              event.turnItem.text === firstAnswer &&
+              event.turnItem.phase === "final_answer",
+          );
+          const steerAnchoredIndex = run.findIndex(
+            (event) =>
+              event.type === "steer.updated" &&
+              event.messageId === steerMessageId &&
+              event.status === "completed",
+          );
+          const steerToolIndex = run.findIndex(
+            (event) =>
+              event.type === "turn_item.updated" &&
+              event.turnItem.nativeItemRef?.nativeId === "call_test",
+          );
+          assert.isAbove(steerAnchoredIndex, finalFirstAnswerIndex);
+          assert.isAbove(steerToolIndex, steerAnchoredIndex);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "splits an immediate follow-up reply and preserves FIFO order for back-to-back steers",
+      () =>
+        Effect.gen(function* () {
+          const opened = yield* openSessionWithRunningCommand(
+            {},
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: true },
+            {
+              initialToolCalls: [
+                {
+                  sessionUpdate: "agent_thought_chunk",
+                  content: { type: "text", text: "Thinking about prompt 1." },
+                },
+              ],
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          yield* opened.startTurn(1, false);
+          const started = yield* opened.until(
+            (event) => event.type === "turn_item.updated" && event.turnItem.type === "reasoning",
+          );
+          const providerTurnId = started.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+          const steerOne = MessageId.make("message-steer-1");
+          const steerTwo = MessageId.make("message-steer-2");
+          yield* opened.session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread: opened.providerThread,
+            providerTurnId,
+            message: {
+              messageId: steerOne,
+              text: "First steer",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          });
+          const firstAnswer = "Answer to prompt 1.";
+          yield* opened.send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: firstAnswer },
+          });
+          yield* opened.send(opened.usage);
+          // Second steer arrives after usage_update but before steer 1's output begins.
+          yield* opened.session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread: opened.providerThread,
+            providerTurnId,
+            message: {
+              messageId: steerTwo,
+              text: "Second steer",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          });
+          const steerReply = "Handled both steers.";
+          yield* opened.send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: steerReply },
+          });
+          yield* opened.send(opened.usage);
+          yield* opened.releaseSteer;
+
+          const run = [
+            ...started,
+            ...(yield* opened.until((event) => event.type === "turn.terminal")),
+          ];
+          assert.equal(completedReplyPhase(run, firstAnswer), "final_answer");
+          assert.isNull(completedReplyPhase(run, steerReply));
+          assert.deepEqual(steerUpdates(run), [
+            [steerOne, "pending", false],
+            [steerTwo, "pending", false],
+            [steerOne, "completed", true],
+            [steerTwo, "completed", true],
+          ]);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect(
+      "keeps a steer before its own reply when a background wake follows a settled prompt",
+      () =>
+        Effect.gen(function* () {
+          const opened = yield* openSessionWithRunningCommand(
+            { WaitMsBeforeAsync: 500 },
+            undefined,
+            { agentVersion: "1.5.11", holdsFirstPrompt: false },
+            {
+              initialToolCalls: [
+                {
+                  sessionUpdate: "tool_call",
+                  toolCallId: "call_fetch",
+                  kind: "execute",
+                  title: "node fetch.mjs",
+                  status: "in_progress",
+                  rawInput: { CommandLine: "node fetch.mjs", WaitMsBeforeAsync: 500 },
+                },
+                {
+                  sessionUpdate: "agent_message_chunk",
+                  content: { type: "text", text: "Started the fetch and verified the config." },
+                },
+              ],
+              skipInitialReply: true,
+            },
+          );
+          yield* opened.startTurn(1, false);
+          const prompt = yield* opened.throughPromptSettled;
+          const providerTurnId = prompt.flatMap((event) =>
+            event.type === "provider_turn.updated" ? [event.providerTurn.id] : [],
+          )[0]!;
+          const steerMessageId = MessageId.make("message-post-settle-steer");
+          yield* opened.session.steerTurn({
+            threadId: opened.threadId,
+            runId: RunId.make("run-antigravity-wake-1"),
+            providerThread: opened.providerThread,
+            providerTurnId,
+            message: {
+              messageId: steerMessageId,
+              text: "Also check the footnotes",
+              attachments: [],
+              createdBy: "user",
+              creationSource: "web",
+            },
+          });
+          const steerReply = "Footnotes look good.";
+          yield* opened.send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: steerReply },
+          });
+          yield* opened.send(opened.usage);
+          yield* opened.releaseSteer;
+          yield* opened.send({
+            sessionUpdate: "tool_call_update",
+            ...opened.command,
+            status: "completed",
+            rawOutput: { output: "done", exit_code: 0 },
+          });
+          yield* opened.send({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Fetch completed." },
+          });
+          yield* opened.send(opened.usage);
+          yield* TestClock.adjust("3 seconds");
+
+          const run = [
+            ...prompt,
+            ...(yield* opened.until((event) => event.type === "turn.terminal")),
+          ];
+          assert.equal(
+            completedReplyPhase(run, "Started the fetch and verified the config."),
+            "final_answer",
+          );
+          assert.deepEqual(steerUpdates(run), []);
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.live(
+      "orders a mid-reasoning steer after the completed pre-steer answer in the persisted timeline",
+      () =>
+        Effect.gen(function* () {
+          const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const path = yield* Path.Path;
+          const crypto = yield* SecureRandom.SecureRandom;
+          const mockAgentPath = yield* path.fromFileUrl(
+            new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
+          );
+          const cwd = yield* checkpointWorkspace("antigravity-mid-reasoning-steer");
+          const instanceId = ProviderInstanceId.make("antigravity-steer-order");
+          const modelSelection = { instanceId, model: "gemini-test-low" };
+          type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+          let sessionUpdate: Parameters<RuntimeService["handleSessionUpdate"]>[0] | undefined;
+          const send = (update: EffectAcpSchema.SessionUpdate) =>
+            sessionUpdate === undefined
+              ? Effect.die("the adapter must handle session updates")
+              : sessionUpdate(
+                  normalizeAntigravitySessionUpdate({ sessionId: "mock-session-1", update }),
+                );
+          const usage = { sessionUpdate: "usage_update", used: 9000, size: 1048576 } as const;
+          const steered = yield* Deferred.make<void>();
+          const releaseSteer = yield* Deferred.make<void>();
+          let promptCount = 0;
+          const adapter = yield* makeAntigravityAdapterV2({
+            instanceId,
+            selfInvocation: yield* resolveSelfInvocation(),
+            withProcess: (_stop, task) => task,
+            defaultModel: Effect.undefined,
+            makeRuntime: (input) =>
+              makeAntigravityAcpRuntime({
+                ...input,
+                childProcessSpawner,
+                spawn: {
+                  command: process.execPath,
+                  args: [mockAgentPath],
+                  cwd: input.cwd,
+                  env: { T3_ACP_ANTIGRAVITY: "1", T3_ACP_AGENT_VERSION: "1.5.11" },
+                },
+              }).pipe(
+                Effect.provideService(SecureRandom.SecureRandom, crypto),
+                Effect.map((runtime): RuntimeService => ({
+                  ...runtime,
+                  handleSessionUpdate: (handler) =>
+                    Effect.sync(() => {
+                      sessionUpdate = handler;
+                    }).pipe(Effect.andThen(runtime.handleSessionUpdate(handler))),
+                  prompt: (_payload, promptOptions) =>
+                    Effect.gen(function* () {
+                      promptCount += 1;
+                      if (promptOptions?.dispatched !== undefined) {
+                        yield* Deferred.succeed(promptOptions.dispatched, undefined);
+                      }
+                      if (promptCount > 1) {
+                        yield* Deferred.succeed(steered, undefined);
+                        yield* Deferred.await(releaseSteer);
+                        return { stopReason: "end_turn" as const };
+                      }
+                      yield* send({
+                        sessionUpdate: "tool_call",
+                        toolCallId: "call_read",
+                        kind: "read",
+                        title: "Read adapter.ts",
+                        status: "completed",
+                      });
+                      yield* Deferred.await(steered);
+                      return { stopReason: "end_turn" as const };
+                    }),
+                })),
+              ),
+          });
+          const harnessLayer = ProviderReplayHarness.layerWithRegistry(
+            { name: "antigravity-mid-reasoning-steer" },
+            ProviderAdapterRegistry.layerSingle(adapter),
+            { runEffectWorker: false },
+          );
+          yield* Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+            const threadId = ThreadId.make("thread:antigravity-mid-reasoning-steer");
+            yield* orchestrator.dispatch({
+              type: "thread.create",
+              commandId: CommandId.make("create-thread"),
+              threadId,
+              projectId: ProjectId.make("project:antigravity-mid-reasoning-steer"),
+              title: "Mid-reasoning steer ordering",
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: cwd,
+              createdBy: "user",
+              creationSource: "web",
+            });
+            const toolPersisted = yield* orchestrator.streamDomainEvents.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.nativeItemRef?.nativeId === "call_read",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            const runCompleted = yield* orchestrator.streamDomainEvents.pipe(
+              Stream.filter(
+                (event) => event.type === "run.updated" && event.payload.status === "completed",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            const promptMessageId = MessageId.make("message:prompt-1");
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("dispatch-prompt-1"),
+              threadId,
+              messageId: promptMessageId,
+              text: "Diagnose the bug",
+              attachments: [],
+              dispatchMode: { type: "start_immediately" },
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* worker.drain();
+            yield* Fiber.join(toolPersisted);
+            yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(
+              threadId,
+              Effect.void,
+            );
+            // Final reasoning for prompt 1 is still streaming when the user steers.
+            yield* send({
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: "Final reasoning for prompt 1." },
+            });
+
+            const activeRun = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+            const steerMessageId = MessageId.make("message:steer-mid-reasoning");
+            const steerPending = yield* orchestrator.streamDomainEvents.pipe(
+              Stream.filter(
+                (event) =>
+                  event.type === "turn-item.updated" &&
+                  event.payload.type === "user_message" &&
+                  event.payload.messageId === steerMessageId &&
+                  event.payload.status === "pending",
+              ),
+              Stream.take(1),
+              Stream.runDrain,
+              Effect.forkScoped({ startImmediately: true }),
+            );
+            yield* orchestrator.dispatch({
+              type: "message.dispatch",
+              commandId: CommandId.make("dispatch-steer"),
+              threadId,
+              messageId: steerMessageId,
+              text: "Also fix the typo",
+              attachments: [],
+              dispatchMode: { type: "steer_active", targetRunId: activeRun.id },
+              createdBy: "user",
+              creationSource: "web",
+            });
+            yield* worker.drain();
+            yield* Fiber.join(steerPending);
+
+            const firstAnswer = "Full diagnosis of prompt 1.";
+            const steerReply = "Fixed the typo.";
+            yield* send({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: firstAnswer },
+            });
+            yield* send(usage);
+            yield* send({
+              sessionUpdate: "agent_thought_chunk",
+              content: { type: "text", text: "Reasoning for the steer." },
+            });
+            yield* send({
+              sessionUpdate: "tool_call",
+              toolCallId: "call_edit",
+              kind: "edit",
+              title: "Edit README.md",
+              status: "completed",
+            });
+            yield* send({
+              sessionUpdate: "agent_message_chunk",
+              content: { type: "text", text: steerReply },
+            });
+            yield* send(usage);
+            yield* Deferred.succeed(releaseSteer, undefined);
+            yield* Fiber.join(runCompleted);
+            yield* worker.drain();
+
+            const projection = yield* orchestrator.getThreadProjection(threadId);
+            const ordered = [...projection.turnItems].toSorted((a, b) => a.ordinal - b.ordinal);
+            const summary = ordered.map((item) =>
+              item.type === "user_message"
+                ? `${item.type}:${item.inputIntent}:${item.status}:${item.text}`
+                : item.type === "assistant_message"
+                  ? `${item.type}:${item.phase ?? "none"}:${item.text}`
+                  : item.type === "reasoning"
+                    ? `${item.type}:${item.text}`
+                    : `${item.type}:${item.title}`,
+            );
+            assert.deepEqual(summary, [
+              "user_message:turn_start:completed:Diagnose the bug",
+              "dynamic_tool:Read file",
+              "reasoning:Final reasoning for prompt 1.",
+              `assistant_message:final_answer:${firstAnswer}`,
+              "user_message:steer:completed:Also fix the typo",
+              "reasoning:Reasoning for the steer.",
+              "file_change:Changed files",
+              `assistant_message:none:${steerReply}`,
+              "checkpoint:null",
+            ]);
+          }).pipe(Effect.provide(harnessLayer));
+        }).pipe(Effect.provide(layerSession)),
+    );
+  });
 
   // Files as agy 1.5.12 wrote them: the launch sits in the child's inbox, and the child's report
   // lands in the parent's inbox with no session update. Only the agent's own reply follows.
