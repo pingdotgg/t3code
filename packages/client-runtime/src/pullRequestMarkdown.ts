@@ -135,6 +135,8 @@ function codeSpanEnd(text: string, start: number): number {
 const CODE_SPAN_MAX_LINES = 16;
 // Only spaces and tabs make a Markdown blank line; a no-break space is paragraph text.
 const BLANK_LINE_PATTERN = /^[ \t]*\r?$/u;
+// An HTML tag, comment or autolink with a backtick before its `>`.
+const TAG_WITH_BACKTICK_PATTERN = /<[A-Za-z/!?][^<>`]*`[^<>]*>/u;
 
 /**
  * Whether a backtick run on an earlier line of `lines[index]`'s paragraph closes after that line
@@ -147,6 +149,14 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   while (start > earliest && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) start -= 1;
   const before = lines.slice(start, index).join("\n");
   if (!before.includes("`")) return false;
+  // Raw HTML, autolinks and link destinations or titles consume their backticks, which the
+  // pairing below cannot see, so a backtick inside one is left to the parse.
+  if (TAG_WITH_BACKTICK_PATTERN.test(before)) return true;
+  const destination = markdownLinkDestinationScanner(before);
+  for (let at = before.indexOf("]("); at >= 0; at = before.indexOf("](", at + 2)) {
+    const link = destination(at + 1);
+    if (link !== null && before.slice(at + 1, link.end).includes("`")) return true;
+  }
   let end = index + 1;
   const latest = Math.min(lines.length, end + CODE_SPAN_MAX_LINES);
   while (end < latest && !BLANK_LINE_PATTERN.test(lines[end]!)) end += 1;

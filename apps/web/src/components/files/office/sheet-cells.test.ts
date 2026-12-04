@@ -42,22 +42,42 @@ describe("coverMerges", () => {
 });
 
 describe("skipHidden", () => {
-  const merges = [{ top: 0, bottom: 0, left: 0, right: 1 }];
-  const arrowLeftFromD1 = (columns: { start: number; end: number }[]) => {
-    const from = selectionAt({ row: 0, col: 3 });
-    const next = settleMerges(from, selectionAt({ row: 0, col: 2 }), merges);
-    return skipHidden(from.focus, next, { rows: [], columns }, merges);
+  const a1b1 = { top: 0, bottom: 0, left: 0, right: 1 };
+  const span = (i: number) => ({ start: i, end: i });
+  const move = (
+    from: { row: number; col: number },
+    to: { row: number; col: number },
+    hidden: { rows?: { start: number; end: number }[]; columns?: { start: number; end: number }[] },
+    merges = [a1b1],
+  ) => {
+    const spans = { rows: hidden.rows ?? [], columns: hidden.columns ?? [] };
+    const previous = selectionAt(from);
+    const next = settleMerges(previous, selectionAt(to), merges, spans);
+    return skipHidden(previous.focus, next, spans, merges);
   };
 
   it("selects the first cell of a merged cell reached across a hidden column", () => {
-    expect(arrowLeftFromD1([{ start: 2, end: 2 }])).toEqual(selectionAt({ row: 0, col: 0 }));
+    expect(move({ row: 0, col: 3 }, { row: 0, col: 2 }, { columns: [span(2)] })).toEqual(
+      selectionAt({ row: 0, col: 0 }),
+    );
   });
 
   it("stays on the visible cell when the merged cell's first cell is hidden", () => {
+    expect(move({ row: 0, col: 3 }, { row: 0, col: 2 }, { columns: [span(0), span(2)] })).toEqual(
+      selectionAt({ row: 0, col: 1 }),
+    );
+    expect(move({ row: 0, col: 2 }, { row: 0, col: 1 }, { columns: [span(0)] })).toEqual(
+      selectionAt({ row: 0, col: 1 }),
+    );
     expect(
-      arrowLeftFromD1([
-        { start: 0, end: 0 },
-        { start: 2, end: 2 },
+      move({ row: 2, col: 0 }, { row: 1, col: 0 }, { rows: [span(0)] }, [
+        { top: 0, bottom: 1, left: 0, right: 0 },
+      ]),
+    ).toEqual(selectionAt({ row: 1, col: 0 }));
+    expect(
+      move({ row: 0, col: 3 }, { row: 0, col: 2 }, { columns: [span(0), span(2)] }, [
+        a1b1,
+        { top: 0, bottom: 0, left: 2, right: 3 },
       ]),
     ).toEqual(selectionAt({ row: 0, col: 1 }));
   });
