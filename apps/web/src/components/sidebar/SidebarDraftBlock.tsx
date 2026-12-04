@@ -14,7 +14,7 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useShallow } from "zustand/react/shallow";
 import { terminalContextDisplayLabels } from "~/lib/terminalContext";
 import { cn } from "~/lib/utils";
@@ -76,18 +76,42 @@ const EMPTY_COMPOSER_PARTS = {
   reviewComments: [],
 } as const;
 
+const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
+const EMPTY_WANTED_THREAD_KEYS: ReadonlySet<string> = new Set();
+
 /** Terminal labels for draft threads; an unsent draft stays listed while it has a terminal. */
 export function useDraftTerminalLabels(): ReadonlyMap<string, string> {
-  const environmentIds = useComposerDraftStore((store) => {
-    const ids = new Set<string>();
+  const draftRefsKey = useComposerDraftStore((store) => {
+    const refs: Array<[EnvironmentId, ThreadId]> = [];
     for (const session of Object.values(store.draftThreadsByThreadKey)) {
-      if (session.promotedTo == null) ids.add(session.environmentId);
+      if (session.promotedTo == null) refs.push([session.environmentId, session.threadId]);
     }
-    return [...ids].toSorted().join("\n");
+    if (refs.length === 0) return "";
+    refs.sort((left, right) =>
+      left[0] === right[0] ? left[1].localeCompare(right[1]) : left[0].localeCompare(right[0]),
+    );
+    return JSON.stringify(refs);
   });
-  return useTerminalLabelsByThreadKey(
-    environmentIds === "" ? [] : (environmentIds.split("\n") as EnvironmentId[]),
-  );
+  const { environmentIds, wantedThreadKeys } = (() => {
+    if (draftRefsKey === "") {
+      return {
+        environmentIds: EMPTY_ENVIRONMENT_IDS,
+        wantedThreadKeys: EMPTY_WANTED_THREAD_KEYS,
+      };
+    }
+    const refs = JSON.parse(draftRefsKey) as Array<[EnvironmentId, ThreadId]>;
+    const envIds = new Set<EnvironmentId>();
+    const threadKeys = new Set<string>();
+    for (const [environmentId, threadId] of refs) {
+      envIds.add(environmentId);
+      threadKeys.add(`${environmentId}:${threadId}`);
+    }
+    return {
+      environmentIds: [...envIds],
+      wantedThreadKeys: threadKeys,
+    };
+  })();
+  return useTerminalLabelsByThreadKey(environmentIds, wantedThreadKeys);
 }
 
 export function draftTerminalLabel(
