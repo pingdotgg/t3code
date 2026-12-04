@@ -298,7 +298,9 @@ export function makeThreadPullRequests(
       if (link.snapshot === null) return undefined;
       const parent = byHead.get(branchKey(link, link.snapshot.baseBranch));
       if (parent == null || parent === link) return undefined;
-      // A PR that finished on the branch before the branch's own PR was linked is history, not a layer.
+      // A thread that created the branch's PR links it as the PR is made; a PR that finished on the
+      // branch before then is history, not a layer. Other links can be made long after the fact.
+      if (parent.source !== "created") return parent;
       const finishedAt =
         link.snapshot.state === "merged"
           ? link.snapshot.mergedAt

@@ -359,6 +359,36 @@ describe("chain selection and badge state", () => {
     },
   );
 
+  it("keeps a derived chain whose layers were linked after both finished", () => {
+    const bottom = link(1, {
+      linkedAt: "2026-03-01T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "merged",
+        headBranch: "base",
+        mergedAt: "2026-01-03T00:00:00.000Z",
+        updatedAt: "2026-02-01T00:00:00.000Z",
+      }),
+    });
+    const top = link(2, {
+      linkedAt: "2026-03-01T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "merged",
+        headBranch: "top",
+        baseBranch: "base",
+        mergedAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      }),
+    });
+    expect(resolveThreadCurrentPullRequest([bottom, top])).toMatchObject({
+      kind: "single",
+      link: { number: 2 },
+    });
+    expect(resolveThreadPullRequestBadge([bottom, top])).toMatchObject({
+      kind: "stack",
+      layers: 2,
+    });
+  });
+
   it("does not stack PRs merged into a branch before that branch's own PR was linked", () => {
     // Feature PRs landed on staging long before the staging -> main promotion PR existed.
     const featureOne = link(1, {
