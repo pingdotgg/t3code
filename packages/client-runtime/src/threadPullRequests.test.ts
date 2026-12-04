@@ -458,6 +458,43 @@ describe("chain selection and badge state", () => {
       links.map((entry) => [entry]),
     );
   });
+
+  it("keeps a promotion PR current over feature PRs merged into its head branch before it", () => {
+    // Feature PRs were merged into staging first; the staging -> main PR came after them.
+    const links = [
+      link(1, {
+        snapshot: snapshot({
+          state: "merged",
+          headBranch: "feature-a",
+          baseBranch: "staging",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+          mergedAt: "2026-01-02T00:00:00.000Z",
+        }),
+      }),
+      link(2, {
+        snapshot: snapshot({
+          state: "merged",
+          headBranch: "feature-b",
+          baseBranch: "staging",
+          updatedAt: "2026-01-03T00:00:00.000Z",
+          mergedAt: "2026-01-03T00:00:00.000Z",
+        }),
+      }),
+      link(3, {
+        snapshot: snapshot({
+          state: "merged",
+          headBranch: "staging",
+          baseBranch: "main",
+          updatedAt: "2026-01-05T00:00:00.000Z",
+          mergedAt: "2026-01-05T00:00:00.000Z",
+        }),
+      }),
+    ];
+    expect(resolveThreadCurrentPullRequest(links)).toMatchObject({
+      kind: "single",
+      link: { number: 3 },
+    });
+  });
 });
 
 describe("threadSearchPullRequests", () => {
