@@ -13,7 +13,7 @@ type SendTerminalChunk = (
 /**
  * Orders one terminal's input into writes that fit `terminal.write`. A split write goes one chunk
  * per round trip and later input waits behind it; other writes go out immediately, like keystrokes.
- * Ctrl+C or Ctrl+D skips the queue and cancels split writes that are still waiting or sending.
+ * Ctrl+C or Ctrl+D skips the queue and cancels the input still queued or sending before it.
  */
 export function createTerminalInputWriter(onIdle = () => {}) {
   let pending: Promise<void> | null = null;
@@ -45,7 +45,7 @@ export function createTerminalInputWriter(onIdle = () => {}) {
     let opened = false;
     try {
       for (const [index, chunk] of chunks.entries()) {
-        if (split && generation !== interrupts) return;
+        if (generation !== interrupts) return;
         const phase = terminalWritePhase(index, chunks.length);
         const result = await send(
           chunk,
