@@ -8,10 +8,10 @@ For overall fork goals, invariants, and commands, see the root [README.md](../..
 
 Each initiative gets its own folder (`docs/mtalk/<workstream>/`) capturing the problem, paths considered, the decision we landed on, and what was built.
 
-| Workstream                                           | Status   | Summary                                                                                                                                                                                                      |
-| ---------------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| [remote-environments](remote-environments/README.md) | Shipped  | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover. |
-| [ios-multi-window](ios-multi-window/README.md)       | Proposed | Multiple windows on iPad and the unfolded iPhone Duo: adopt upstream t3code#35363 as the base, plus "Open in New Window" for a thread and per-window restore in v1.                                          |
+| Workstream                                           | Status      | Summary                                                                                                                                                                                                      |
+| ---------------------------------------------------- | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| [remote-environments](remote-environments/README.md) | Shipped     | Zero-server mixed-network remote access via per-Mac Cloudflare Tunnels (`cloudflared`), local-first + Private GitHub Config Repo (`<user>/mtalk-config`) sync, and multi-route LAN/Tailscale/HTTPS failover. |
+| [ios-multi-window](ios-multi-window/README.md)       | In progress | Multiple windows on iPad and the unfolded iPhone Duo: adopt upstream t3code#35363 as the base, plus "Open in New Window" for a thread and per-window restore in v1.                                          |
 
 ### Recommended Workstream Layout
 

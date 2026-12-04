@@ -1,5 +1,5 @@
 import { requireOptionalNativeModule } from "expo";
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { Platform } from "react-native";
 
 import type { AppWindowId } from "../../lib/appWindows";
@@ -23,8 +23,8 @@ export function forgetAppWindowPath(windowId: AppWindowId): void {
 }
 
 export function useAppWindowPath(windowId: AppWindowId): string | undefined {
-  return useSyncExternalStore(
-    (listener) => {
+  const subscribe = useCallback(
+    (listener: () => void) => {
       const windowListeners = listeners.get(windowId) ?? new Set();
       listeners.set(windowId, windowListeners);
       windowListeners.add(listener);
@@ -33,8 +33,9 @@ export function useAppWindowPath(windowId: AppWindowId): string | undefined {
         if (windowListeners.size === 0) listeners.delete(windowId);
       };
     },
-    () => paths.get(windowId),
+    [windowId],
   );
+  return useSyncExternalStore(subscribe, () => paths.get(windowId));
 }
 
 /** How a window's React root learned the route it opens on (SceneDelegate initial props). */
@@ -61,19 +62,21 @@ void nativeWindows
   })
   .catch(() => undefined);
 
+function subscribeSupport(listener: () => void) {
+  supportListeners.add(listener);
+  return () => {
+    supportListeners.delete(listener);
+  };
+}
+
 /**
  * Whether this window can open another now. iPad always can; the iPhone Duo only while unfolded,
  * and a plain iPhone never, though both declare the same multiple-window support.
  */
+
 export function useCanOpenAppWindows(): boolean {
   const deviceType = useDeviceType();
-  const supported = useSyncExternalStore(
-    (listener) => {
-      supportListeners.add(listener);
-      return () => supportListeners.delete(listener);
-    },
-    () => nativeSupport === true,
-  );
+  const supported = useSyncExternalStore(subscribeSupport, () => nativeSupport === true);
   return supported && (deviceType === "pad" || deviceType === "duo-unfolded");
 }
 

@@ -101,6 +101,8 @@ export function forgetWorkspaceSelections(windowId: AppWindowId) {
 /**
  * The navigation container's `onReady` and `onStateChange`: remembers the page each tab is
  * showing. The initial state, such as a cold start's reopened chat, reaches only `onReady`.
+ * With a window id it records that window's own pages; without, the window in use's, which are
+ * saved and seed a new window.
  */
 export function recordWorkspaceSelections(
   state: NavigationState | undefined,
@@ -108,13 +110,14 @@ export function recordWorkspaceSelections(
 ) {
   if (!REMEMBERS || !state) return;
   const visible = state.routes.slice(0, state.index + 1);
-  if (windowId !== undefined) {
-    windowSelections.set(
-      windowId,
-      workspaceSelectionsIn(visible, currentWorkspaceSelections(windowId)),
-    );
+  if (windowId === undefined) {
+    selections = workspaceSelectionsIn(visible, selections);
+    return;
   }
-  selections = workspaceSelectionsIn(visible, selections);
+  windowSelections.set(
+    windowId,
+    workspaceSelectionsIn(visible, currentWorkspaceSelections(windowId)),
+  );
 }
 
 function environmentRemoved(environmentId: string) {

@@ -100,6 +100,7 @@ it("keeps each window's chat when another window opens a different one", () => {
 
   recordWorkspaceSelections(showing("thread-a"), 1);
   recordWorkspaceSelections(showing("thread-b"), 2);
+  recordWorkspaceSelections(showing("thread-b"));
 
   expect(currentWorkspaceSelections(1).threads?.threadId).toBe("thread-a");
   expect(currentWorkspaceSelections(2).threads?.threadId).toBe("thread-b");

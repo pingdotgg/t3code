@@ -1,6 +1,6 @@
 # iOS Multiple Windows (iPad & iPhone Duo)
 
-> **Status:** Proposed. Decision: adopt upstream t3code#35363 as the base and build "Open in New Window" + per-window restore on top, all in v1. Not yet built.
+> **Status:** In progress on branch `mtalk/ios-multi-window`. #35363 squashed in as the base; "Open in New Window", bring-forward, per-window restore, and two §6.1 fixes are built and working on the iPhone Duo simulator (Release). See [§8 Build record](#8-build-record).
 
 ## 1. Problem & Goal
 
@@ -113,3 +113,27 @@ iPad (Windowed Apps and Stage Manager) and iPhone Duo:
 - **Upstream divergence:** if upstream lands a different #35363, replace our squashed base with it and re-apply our additions.
 - **react-native-screens fork:** its `UISplitViewController`/header invariants have only had #35363's simulator test with several scenes.
 - **Memory:** each window is a full workspace React tree; measure 3–4 windows on an older iPad.
+
+## 8. Build record
+
+Branch `mtalk/ios-multi-window` (2026-12-03):
+
+- `a7fabf0b44` — #35363 squashed at `8c7d2e77e0`.
+- `fbbbdb50d7` — "Open in New Window" (thread row menu, command palette), bring-forward, per-window restore. Native: `MtalkAppWindows.swift`, `restorationPath` on `T3WindowStateView`, `openWindow` on `T3NativeControls`; `plugins/withMtalkSceneDelegate.cjs` writes the SceneDelegate and declares the activity type. JS: `src/mtalk/windows/appWindowRoutes.ts`, `App.tsx`. Multiple windows are off in dev-variant builds.
+- `9e666b3b04` — device-approval watchers are ref-counted across windows; workspace selections are per window (the shared copy is saved and seeds a new window).
+
+- Review fixes (fresh Opus 5.5 read, no blockers): the window that asks is the one touched last (side by side both stay active); a restored route reopens only where the window has columns, so a plain iPhone still reopens on its list; only routes that round-trip through a link are saved (drafts and path-less pages keep the last good route); device-approval doc comment and per-window selection recording tidied.
+
+Proven on the iPhone Duo simulator (iOS 27.2, Release build, isolated server):
+
+- A thread opens in a new window; opening a thread another window already shows brings that window forward (no new scene).
+- A window iOS had disconnected is matched by its saved route, reconnects, and restores its own thread (not the shared remembered chat).
+- Switching tabs returns to the window's own chat.
+
+Not done or not proven yet:
+
+- Header entry point: the thread header has no general overflow menu, so v1 has the row menu and command palette only.
+- Cold relaunch of several windows at once; iPad (the device panel offers no iPad simulator); Duo fold/unfold hiding the entry; plain iPhone showing no change.
+- Drafts still pruned when iOS disconnects a background window (§6.1 "detached"); Macroscope/CodeRabbit findings not re-checked.
+- Translations: the new "Open in New Window" string falls back to English; mobile catalogs were already stale on `main`.
+- Local testing: build Release for the simulator with ad-hoc signing (`CODE_SIGN_IDENTITY=-`); unsigned builds can't read the keychain and fail to load connections.

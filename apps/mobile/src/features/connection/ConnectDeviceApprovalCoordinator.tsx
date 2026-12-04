@@ -23,10 +23,6 @@ import {
   describeConnectDevice,
 } from "./connectDeviceApproval";
 
-/**
- * Asks to approve T3 Connect devices waiting on hosts that require it and this phone manages,
- * and tells it about devices that got in on hosts that do not.
- */
 // Every window mounts a coordinator (lib/appWindows), so a host's watcher runs once per window. Its
 // shared state is dropped only when the last window watching it lets go.
 const hostWatchers = new Map<string, number>();
@@ -41,6 +37,10 @@ function watchHost(key: string): () => boolean {
   };
 }
 
+/**
+ * Asks to approve T3 Connect devices waiting on hosts that require it and this phone manages,
+ * and tells it about devices that got in on hosts that do not.
+ */
 export function ConnectDeviceApprovalCoordinator() {
   const { environments } = useEnvironments();
   const connected = environments.filter(

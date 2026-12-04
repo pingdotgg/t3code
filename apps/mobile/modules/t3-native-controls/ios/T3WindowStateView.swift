@@ -9,6 +9,8 @@ final class T3WindowStateView: ExpoView {
   private var touchObserver: T3WindowTouchObserver?
   // Touches arrive constantly; only a change of window is news.
   private static weak var lastActive: T3WindowStateView?
+  /// mTalk: the window the person used last. Side by side, both scenes stay foreground-active.
+  static var activeScene: UIScene? { lastActive?.window?.windowScene }
   /// mTalk: the route this window shows, kept on its scene for restore and "Open in New Window".
   var restorationPath: String? {
     didSet { MtalkAppWindows.record(path: restorationPath, in: window?.windowScene) }

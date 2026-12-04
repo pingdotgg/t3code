@@ -257,9 +257,11 @@ public final class T3NativeControlsModule: Module {
   @JS
   @MainActor
   func openWindow(path: String) async -> String {
-    let requestingScene = UIApplication.shared.connectedScenes.first {
-      $0.activationState == .foregroundActive && ($0 as? UIWindowScene)?.keyWindow != nil
-    }
+    let requestingScene =
+      T3WindowStateView.activeScene
+      ?? UIApplication.shared.connectedScenes.first {
+        $0.activationState == .foregroundActive && ($0 as? UIWindowScene)?.keyWindow != nil
+      }
     return MtalkAppWindows.open(path: path, from: requestingScene)
   }
 

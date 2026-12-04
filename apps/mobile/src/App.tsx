@@ -19,6 +19,7 @@ import {
   NavigationIndependentTree,
   type NavigationAction,
   type NavigationContainerRef,
+  type NavigationState,
 } from "@react-navigation/native";
 import { pipe } from "effect/Function";
 
@@ -103,10 +104,15 @@ import {
   hydrateWorkspaceSelections,
   launchWorkspaceURL,
   recordWorkspaceSelections,
+  workspaceHasColumns,
   settingsLinkPage,
 } from "./features/layout/workspace/workspace-selection-store";
 import { workspaceDetailLinkAction } from "./features/layout/workspace/workspace-detail-selection";
-import { NativeLayoutMetricsProvider } from "./native/native-layout-metrics";
+import {
+  firstNativeLayoutMetrics,
+  NativeLayoutMetricsProvider,
+} from "./native/native-layout-metrics";
+import { NATIVE_METRICS_TIMEOUT_MS } from "./native/NativeWorkspaceColumns";
 import { NativeWindowObserver } from "./native/NativeWindowObserver";
 import {
   activateAppWindow,
@@ -176,11 +182,17 @@ async function initialWindowURL(windowId: AppWindowId, launch: AppWindowLaunch) 
   if (windowURL && launch.windowPathSource === "open") return windowURL;
   const readsLaunchLink = !launchLinkTaken || Platform.OS !== "ios";
   launchLinkTaken = true;
-  return (
-    (readsLaunchLink ? await Linking.getInitialURL() : null) ??
-    windowURL ??
-    (await launchWorkspaceURL(windowId))
-  );
+  const launchLink = readsLaunchLink ? await Linking.getInitialURL() : null;
+  if (launchLink) return launchLink;
+  // Like the remembered chat, a restored route reopens only where the window has columns; a
+  // phone-sized window reopens on its list as before.
+  if (
+    windowURL &&
+    workspaceHasColumns(await firstNativeLayoutMetrics(windowId, NATIVE_METRICS_TIMEOUT_MS))
+  ) {
+    return windowURL;
+  }
+  return await launchWorkspaceURL(windowId);
 }
 
 const appLinking = {
@@ -239,7 +251,7 @@ function handleNavigationStateChange(): void {
   // A window that is still mounting reports once its container is ready.
   if (!rootNavigationRef.isReady()) return;
   const state = rootNavigationRef.getRootState();
-  recordWorkspaceSelections(state, rootNavigationWindowId() ?? undefined);
+  recordWorkspaceSelections(state);
   presentPendingIncomingShare();
   resolvePendingNewTaskPromptLink(state);
   resolvePendingThreadPromptLink(state);
@@ -260,11 +272,26 @@ function handleNavigationReady(): void {
   flushRootNavigationQueue();
 }
 
-/** mTalk: keeps the window's route on its scene, for restore and "Open in New Window". */
+/**
+ * mTalk: a route a link can reopen. Drafts serialize their params as "[object Object]" and some
+ * pages have no path, so those keep the window's last route that round-trips.
+ */
+function restorablePath(state: NavigationState): string | undefined {
+  const { pathname, routeName } = workspaceLocationFromState(state);
+  if (pathname === "/") return pathname;
+  if (pathname.includes("draft=")) return undefined;
+  const reopened = getStateFromPath(pathname.slice(1), linkingConfig);
+  return reopened?.routes.at(-1)?.name === routeName ? pathname : undefined;
+}
+
+/** mTalk: keeps the window's route on its scene (restore, Open in New Window) and its pages. */
 function recordWindowRoute(windowId: AppWindowId): void {
   const navigation = rootNavigationForWindow(windowId);
   const state = navigation?.isReady() ? navigation.getRootState() : undefined;
-  if (state) recordAppWindowPath(windowId, workspaceLocationFromState(state).pathname);
+  if (!state) return;
+  recordWorkspaceSelections(state, windowId);
+  const path = restorablePath(state);
+  if (path) recordAppWindowPath(windowId, path);
 }
 
 const nativeControls = requireOptionalNativeModule<{
