@@ -18,20 +18,15 @@ import { useEffect, useState } from "react";
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
 import {
-  applyPullRequestOverrides,
   findProjectForRepository,
   findScopedProject,
-  matchesPullRequestFilters,
-  readPullRequestDiffStat,
   pullRequestEntryKey,
-  pullRequestEntryViewer,
   pullRequestEnvironmentSetKey,
   pullRequestHostActions,
   resolveProjectScope,
   resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
-  sortPullRequestGroups,
-  withDiffStat,
+  pullRequestDisplayGroups,
   type EnvironmentPullRequestEntry,
   type MergedPullRequestList,
   type PullRequestDiffStats,
@@ -291,40 +286,18 @@ export function usePullRequestDisplayGroups({
     });
   }
   const hosts = hostsState.hosts;
-  const displayGroups = (() => {
-    const enriched = groups.map((group) => {
-      const overridden = applyPullRequestOverrides(
-        group.entries.map((entry) => withDiffStat(entry, statsByRow)),
-        overrides,
-        pullRequestEntryKey,
-        state,
-      );
-      return {
-        ...group,
-        entries:
-          hasLocalFilters && overrides.size > 0
-            ? overridden.filter(
-                (entry) =>
-                  !overrides.has(pullRequestEntryKey(entry)) ||
-                  matchesPullRequestFilters(
-                    entry,
-                    localFilters,
-                    pullRequestEntryViewer(entry, viewers),
-                  ),
-              )
-            : overridden,
-      };
-    });
-    return sortPullRequestGroups(
-      enriched,
-      sort,
-      text,
-      (entry) =>
-        entry.additions + entry.deletions > 0 ||
-        readPullRequestDiffStat(statsByRow, entry) !== undefined,
-      involvement,
-    );
-  })();
+  const displayGroups = pullRequestDisplayGroups({
+    groups,
+    statsByRow,
+    overrides,
+    state,
+    localFilters,
+    hasLocalFilters,
+    viewers,
+    sort,
+    text,
+    involvement,
+  });
   const shownCount = displayGroups.reduce((count, group) => count + group.entries.length, 0);
   const hostActionsOf = pullRequestHostActions(hosts);
   const closeSweepRows = new Map(
