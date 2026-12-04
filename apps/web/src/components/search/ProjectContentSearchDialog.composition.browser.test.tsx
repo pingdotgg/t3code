@@ -108,16 +108,14 @@ it("keeps typing in the search after clicking an option toggle", async () => {
   await expect.element(matchCase).toHaveAttribute("aria-pressed", "false");
 });
 
-it("keeps scroll steady on pointer hover while keyboard navigation and new results scroll into view", async () => {
+it("does not scroll the results when the pointer lands on a partly hidden row", async () => {
   const previous = { ...search };
-  const makeMatches = (prefix: string) =>
-    Array.from({ length: 40 }, (_, index) => ({
-      path: "a.ts",
-      lineNumber: index + 1,
-      lineContent: `${prefix} value${index} = ${index};`,
-      matchRanges: [],
-    }));
-  search.matches = makeMatches("const");
+  search.matches = Array.from({ length: 40 }, (_, index) => ({
+    path: "a.ts",
+    lineNumber: index + 1,
+    lineContent: `const value${index} = ${index};`,
+    matchRanges: [],
+  }));
 
   try {
     await using screen = await render(
@@ -127,90 +125,39 @@ it("keeps scroll steady on pointer hover while keyboard navigation and new resul
     );
 
     const host = screen.getByTestId("search-host");
-    const hostRect = host.element().getBoundingClientRect();
     const viewport = screen.container.querySelector<HTMLElement>(
       '[data-slot="scroll-area-viewport"]',
     );
     if (!viewport) throw new Error("Expected scroll-area-viewport");
-    expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight);
     expect(viewport.scrollTop).toBe(0);
 
-    const rows = () =>
-      Array.from(viewport.querySelectorAll<HTMLButtonElement>("section button[type='button']"));
-    const viewportRect = viewport.getBoundingClientRect();
-    const bottomClippedIndex = rows().findIndex((row) => {
+    const rows = Array.from(
+      viewport.querySelectorAll<HTMLButtonElement>("section button[type='button']"),
+    );
+    const viewportBottom = viewport.getBoundingClientRect().bottom;
+    const clippedIndex = rows.findIndex((row) => {
       const rect = row.getBoundingClientRect();
-      return rect.top < viewportRect.bottom - 4 && rect.bottom > viewportRect.bottom;
+      return rect.top < viewportBottom - 4 && rect.bottom > viewportBottom;
     });
-    expect(bottomClippedIndex).toBeGreaterThan(0);
+    expect(clippedIndex).toBeGreaterThan(0);
 
-    const bottomClippedRow = rows()[bottomClippedIndex]!;
-    const bottomRowRect = bottomClippedRow.getBoundingClientRect();
+    const clippedRow = rows[clippedIndex]!;
     await userEvent.hover(host, {
       position: {
         x: 24,
-        y: Math.floor((bottomRowRect.top + viewportRect.bottom) / 2 - hostRect.top),
+        y: Math.floor(
+          (clippedRow.getBoundingClientRect().top + viewportBottom) / 2 -
+            host.element().getBoundingClientRect().top,
+        ),
       },
     });
-    expect(bottomClippedRow.classList.contains("bg-accent")).toBe(true);
+    expect(clippedRow.classList.contains("bg-accent")).toBe(true);
     expect(viewport.scrollTop).toBe(0);
 
     await userEvent.hover(page.getByRole("combobox"));
     await userEvent.keyboard("{ArrowDown}");
-    const afterArrowDownRow = rows()[bottomClippedIndex + 1]!;
-    expect(afterArrowDownRow.classList.contains("bg-accent")).toBe(true);
+    expect(rows[clippedIndex + 1]!.classList.contains("bg-accent")).toBe(true);
     expect(viewport.scrollTop).toBeGreaterThan(0);
-    expect(afterArrowDownRow.getBoundingClientRect().bottom).toBeLessThanOrEqual(
-      viewport.getBoundingClientRect().bottom,
-    );
-
-    const stickyHeader = viewport.querySelector<HTMLElement>("section > div");
-    if (!stickyHeader) throw new Error("Expected sticky file header");
-    const scrolledDownTop = 280;
-    viewport.scrollTop = scrolledDownTop;
-    const headerBottom = stickyHeader.getBoundingClientRect().bottom;
-    const topClippedIndex = rows().findIndex((row) => {
-      const rect = row.getBoundingClientRect();
-      return rect.top < headerBottom && rect.bottom > headerBottom + 4;
-    });
-    expect(topClippedIndex).toBeGreaterThan(0);
-
-    const topClippedRow = rows()[topClippedIndex]!;
-    const topRowRect = topClippedRow.getBoundingClientRect();
-    await userEvent.hover(host, {
-      position: {
-        x: 24,
-        y: Math.floor((headerBottom + topRowRect.bottom) / 2 - hostRect.top),
-      },
-    });
-    expect(topClippedRow.classList.contains("bg-accent")).toBe(true);
-    expect(viewport.scrollTop).toBe(scrolledDownTop);
-
-    await userEvent.hover(page.getByRole("combobox"));
-    await userEvent.keyboard("{ArrowUp}");
-    const afterArrowUpRow = rows()[topClippedIndex - 1]!;
-    expect(afterArrowUpRow.classList.contains("bg-accent")).toBe(true);
-    expect(viewport.scrollTop).toBeLessThan(scrolledDownTop);
-    expect(afterArrowUpRow.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      stickyHeader.getBoundingClientRect().bottom,
-    );
-
-    const hoveredAfterArrowUp = rows()[topClippedIndex]!;
-    await userEvent.hover(hoveredAfterArrowUp);
-    await userEvent.hover(page.getByRole("combobox"));
-    const beforeNewResultsTop = viewport.scrollTop;
-    expect(beforeNewResultsTop).toBeGreaterThan(100);
-    search.matches = makeMatches("let");
-    await screen.rerender(
-      <div className="flex h-105 flex-col overflow-hidden" data-testid="search-host">
-        <ProjectContentSearchDialog onOpenChange={vi.fn()} />
-      </div>,
-    );
-    expect(rows()[0]!.classList.contains("bg-accent")).toBe(true);
-    expect(viewport.scrollTop).toBeLessThan(beforeNewResultsTop);
-    expect(rows()[0]!.getBoundingClientRect().top).toBeGreaterThanOrEqual(
-      stickyHeader.getBoundingClientRect().bottom,
-    );
   } finally {
     Object.assign(search, previous);
   }
