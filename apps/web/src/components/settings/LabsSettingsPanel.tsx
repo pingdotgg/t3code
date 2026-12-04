@@ -42,6 +42,7 @@ export function LabsSettingsPanel() {
         {/* Clerk is only mounted when this build has T3 Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <LinkedEnvironmentsRow />
+        <SmartCleanupRow />
         <WorkflowsRow />
         <WorkflowSkippedRunsRow />
         <PromptSuggestionsRow />
@@ -197,6 +198,38 @@ function LinkedEnvironmentsRow() {
             updateSettings({ linkedEnvironmentsEnabled: Boolean(checked) })
           }
           aria-label={gt`Linked environments`}
+        />
+      }
+    />
+  );
+}
+
+function SmartCleanupRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const scope = useOptionalSettingsScope();
+  // An older server would drop the setting without a word.
+  if (
+    scope?.connectedEnvironments.every(
+      (environment) => environment.serverConfig?.environment.capabilities.smartCleanup !== true,
+    )
+  ) {
+    return null;
+  }
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("smart-cleanup-beta")}
+      settingKeys={["smartCleanupEnabled"]}
+      description={gt`Report which unsettled threads are done and what each of the others needs next. Open it from the sidebar or the command palette. The report only reads: it settles nothing and sends no message.`}
+      control={
+        <ScopedSwitch
+          settingKeys={["smartCleanupEnabled"]}
+          checked={settings.smartCleanupEnabled}
+          onCheckedChange={(checked) => updateSettings({ smartCleanupEnabled: Boolean(checked) })}
+          aria-label={gt`Smart cleanup`}
         />
       }
     />

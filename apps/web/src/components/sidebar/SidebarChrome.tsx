@@ -1,4 +1,10 @@
-import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
+import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
+  ChartNoAxesColumnIcon,
+  ListChecksIcon,
+  SettingsIcon,
+} from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -13,6 +19,7 @@ import {
   type HistoryDirection,
 } from "../../navigationHistory";
 import { primaryServerKeybindingsAtom } from "../../state/server";
+import { smartCleanupAvailableAtom } from "../../state/smartCleanup";
 import { cn } from "../../lib/utils";
 import { useIssuesSupported, usePullRequestsSupported } from "../../state/environments";
 import { T3Wordmark } from "../T3Wordmark";
@@ -235,6 +242,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   });
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
+  const smartCleanupAvailable = useAtomValue(smartCleanupAvailableAtom);
   const closeMobileSidebar = () => {
     if (isMobile) {
       setOpenMobile(false);
@@ -261,6 +269,11 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       setOpenMobile(false);
     }
     void navigate({ to: "/usage" });
+  };
+
+  const handleSmartCleanupClick = () => {
+    closeMobileSidebar();
+    void navigate({ to: "/cleanup" });
   };
 
   const handleBackClick = () => {
@@ -305,6 +318,13 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
             label={gt`Usage`}
             onClick={handleUsageClick}
           />
+          {smartCleanupAvailable ? (
+            <SidebarUtilityItem
+              icon={<ListChecksIcon />}
+              label={gt`Smart cleanup`}
+              onClick={handleSmartCleanupClick}
+            />
+          ) : null}
         </>
       )}
       <SidebarThreadUndoNotice />

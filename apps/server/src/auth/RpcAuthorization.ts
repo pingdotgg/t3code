@@ -224,6 +224,9 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.reviewGetBranchCommits]: AuthFilesystemReadScope,
   [WS_METHODS.reviewGetDiffPreview]: AuthFilesystemReadScope,
   [WS_METHODS.reviewGetDiffFileContents]: AuthFilesystemReadScope,
+  // The report reads thread facts and linked pull requests, as the thread list does.
+  [WS_METHODS.smartCleanupGetReport]: AuthOrchestrationReadScope,
+  [WS_METHODS.smartCleanupInspect]: AuthOrchestrationReadScope,
   [WS_METHODS.terminalOpen]: AuthTerminalOperateScope,
   [WS_METHODS.terminalAttach]: AuthTerminalOperateScope,
   [WS_METHODS.terminalObserve]: AuthTerminalReadScope,

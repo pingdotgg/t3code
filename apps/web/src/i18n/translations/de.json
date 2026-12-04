@@ -22496,5 +22496,147 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "621094a748d40b19": "Der verknüpfte Pull Request wurde nach deiner letzten Nachricht gemergt.",
+  "3a56c5e5c469e7be": "Der Agent wartet auf deine Genehmigung.",
+  "9da2095f260d9953": "Öffne den Thread und genehmige die Anfrage oder lehne sie ab.",
+  "4b03a34af12d7a01": "Der Agent hat dir eine Frage gestellt.",
+  "6129a69cbd8e826c": "Öffne den Thread und beantworte die Frage.",
+  "ed58d971469c0c2b": "Ein Gast hat eine Nachricht gesendet, die auf dich wartet.",
+  "18c53511ed9872a0": "Öffne den Thread und sende oder verwirf die Gastnachricht.",
+  "abc72c5cddb81b2a": "Der Agent hat einen Plan vorgeschlagen und wartet auf deine Entscheidung.",
+  "67ad057c92ac6a21": "Öffne den Thread und nimm den Plan an oder ändere ihn.",
+  "7a04c6f87256ec22": "Der letzte Lauf ist fehlgeschlagen.",
+  "61267a37dc60728e": "Öffne den Thread und versuche es erneut, oder erledige ihn, wenn die Arbeit nicht mehr nötig ist.",
+  "5d00bdbf1380f60c": "Der letzte Lauf wurde an einem Nutzungslimit gestoppt.",
+  "6a3b2e5e8f0c753e": "Setze den Thread fort, nachdem das Limit zurückgesetzt wurde.",
+  "8ff99e3aec95b29d": "Der letzte Lauf wurde gestoppt, bevor er fertig war.",
+  "065ba3062770ddc7": "Sende eine Nachricht, um fortzufahren, oder erledige den Thread, wenn die Arbeit nicht mehr nötig ist.",
+  "c90d9e8999f7f247": "Der verknüpfte Pull Request wurde ohne Merge geschlossen.",
+  "a71f755c1b58ead6": "Prüfe, ob die Änderung noch nötig ist. Öffne ihn dann wieder oder erledige den Thread.",
+  "5443f03aeeac1afb": "Checks schlagen im verknüpften Pull Request fehl.",
+  "10ebce65e3ee92e1": "Bitte den Agenten, die fehlgeschlagenen Checks zu beheben.",
+  "2f7aec0d976d80b2": "Ein Reviewer hat Änderungen am verknüpften Pull Request angefordert.",
+  "777ad70ec794157c": "Bitte den Agenten, auf das Review einzugehen.",
+  "7901f412e541031e": "Der verknüpfte Pull Request hat Merge-Konflikte.",
+  "2999a2110227c8c8": "Bitte den Agenten, den Branch zu rebasen.",
+  "cca94b408232f4d6": "Der verknüpfte Pull Request ist genehmigt.",
+  "e6718c1a72c449fb": "Merge den Pull Request.",
+  "cc4bb93851297c8d": "Der verknüpfte Pull Request wurde gemergt, aber du hast diesen Thread aktiv gelassen.",
+  "a9dd548e7982be08": "Erledige ihn selbst, wenn du damit fertig bist.",
+  "8990241ef9de0ec0": "Der Agent arbeitet.",
+  "6ff875d3ee731852": "Warte, bis der Lauf endet.",
+  "1502e2ea18300c34": "Hintergrundarbeit läuft noch.",
+  "bf28dbe159aa29bf": "Warte, bis die Hintergrundarbeit endet.",
+  "073decd5debabfb2": "Der Agent beobachtet den verknüpften Pull Request.",
+  "8f465adcd4df96a5": "Warte auf Checks und Reviews im Pull Request.",
+  "a6e490c0ab74e837": "Der Thread wird fortgesetzt, wenn das Nutzungslimit zurückgesetzt wird.",
+  "75652a02a01f37b6": "Warte, bis das Limit zurückgesetzt wird.",
+  "932a6e22a4151d78": "Du hast diesen Thread zurückgestellt.",
+  "fbf783e922764fcf": "Warte, bis die Zurückstellung endet, oder wecke den Thread.",
+  "2609fc75ca525c1f": "Der übergeordnete Thread hat dieses Ergebnis noch nicht übernommen.",
+  "d6b9fbb3ee81942b": "Warte, bis der übergeordnete Thread das Ergebnis liest.",
+  "ab5eb472b1c4b26e": "Der verknüpfte Pull Request ist offen.",
+  "0601ec08a54dcb15": "Warte auf Review und Checks und merge ihn dann.",
+  "5ced86f22f98baba": "Dieser Thread wurde auf einen anderen Rechner verschoben.",
+  "34af29ca255c8802": "Setze die Arbeit auf dem anderen Rechner fort.",
+  "3a88359fbca544a0": "Der verknüpfte Pull Request konnte nicht gelesen werden.",
+  "0dd0a285531c9cf9": "Prüfe den Pull Request erneut.",
+  "a9d71ec903e0cf8c": "Der Lauf ist beendet. Kein aufgezeichnetes Ergebnis belegt, dass die Anfrage abgeschlossen ist.",
+  "320a83273f0ff600": "Lies die letzte Antwort und entscheide, ob die Anfrage abgeschlossen ist.",
+  "ecd72242b151c04b": "In diesem Thread wurde kein Lauf gestartet.",
+  "4d67ad729646db5d": "Sende eine Nachricht, um die Arbeit zu starten, oder erledige den Thread.",
+  "184781b153fa16a1": "Intelligente Bereinigung öffnen",
+  "0f03c6ce3653fded": "Berichtet, welche unerledigten Threads fertig sind und was jeder der anderen als Nächstes braucht. Öffne sie über die Seitenleiste oder die Befehlspalette. Der Bericht liest nur: Er erledigt nichts und sendet keine Nachricht.",
+  "764a1d5c4479850b": "Intelligente Bereinigung",
+  "78fd78de834b6598": "beta bericht erledigen fertig abgeschlossen threads nächster schritt triage backlog",
+  "93307392f17ee727": "Bereit zum Erledigen",
+  "4b4347a583a51a97": "Braucht dich",
+  "525dcc53cd31638d": "Nicht belegt",
+  "2e313e27253c77e2": "Seit diesem Bericht geändert",
+  "4a60f0faf05b4ef1": "Rechner",
+  "77b412babfa42110": "Alle Rechner",
+  "fafcf022ae34940d": "Erneut scannen",
+  "148e7d485c39c218": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " bereit zum Erledigen."],
+        "other": [["count"], " bereit zum Erledigen."]
+      }
+    ]
+  ],
+  "fe002b4a3818a7ec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " braucht dich."],
+        "other": [["count"], " brauchen dich."]
+      }
+    ]
+  ],
+  "7028dd9aea5d25ec": [
+    "Threads: ",
+    ["total"],
+    " · Bewertet: ",
+    ["assessed"],
+    " · Nicht belegt: ",
+    ["gaps"],
+    " · Geändert: ",
+    ["changed"]
+  ],
+  "c9789df4ed57b3e7": [["name"], ": wird gescannt"],
+  "df9d7513ce8c1b79": [["name"], ": nicht lesbar, nicht gezählt"],
+  "d73af64b320ff2e2": [["name"], ": offline, nicht gezählt"],
+  "1e2405530f03bcb6": [["name"], ": in Labs aus, nicht gezählt"],
+  "1171c948226fcf36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " Thread hat sich nach diesem Bericht geändert."],
+        "other": [["count"], " Threads haben sich nach diesem Bericht geändert."]
+      }
+    ]
+  ],
+  "72aea368d783279d": ["Teil von ", ["parent"]],
+  "7a8d37a1329e2fac": "Dieser Thread hat sich nach der Bewertung geändert. Scanne erneut.",
+  "891b2478c4bf416e": "nicht vom Host gelesen",
+  "9ac56e75dfdecd89": ["offen, gelesen ", ["read"]],
+  "bb5fad14540ff1eb": ["gemergt, gelesen ", ["read"]],
+  "6bba05b8bd8ad0b3": ["geschlossen, gelesen ", ["read"]],
+  "691d357161d928c3": ["gemergt ", ["ended"], ", gelesen ", ["read"]],
+  "cc6e3a8c8c78e646": ["geschlossen ", ["ended"], ", gelesen ", ["read"]],
+  "dd1d779276c4761d": ["Letzte Anfrage: ", ["time"]],
+  "f6407c030b0f9810": ["Letzter Lauf beendet: ", ["time"]],
+  "fe50b273069d5d9e": ["Zurückgestellt bis ", ["time"]],
+  "5140a87dc3473654": ["Das Limit wird ", ["time"], " zurückgesetzt"],
+  "441ac54379eecfa4": "Du hast diesen Thread angeheftet.",
+  "56d5da5918793edc": "Automatisches Erledigen ist für diesen Thread aus.",
+  "cfc2614e69e3f6d6": "Du hast diesen Thread zurück nach „Aktiv“ verschoben.",
+  "63291a5107cc2715": "Deine letzte Nachricht",
+  "602c742d38234748": "Letzte Antwort",
+  "f2dcc9052a386341": "Intelligente Bereinigung",
+  "19f49d6dd1bd57a7": "Alle Rechner",
+  "9eda62107551fc6d": "Alle Projekte",
+  "1ea1c909cfe12f00": [
+    "Die intelligente Bereinigung ist aus. Aktiviere sie für einen verbundenen Rechner unter",
+    " ",
+    {
+      "t": "InlineButton",
+      "i": 1,
+      "c": "Einstellungen, Labs"
+    },
+    "."
+  ],
+  "b7c20eb7bf2671fa": "Dieser Bericht liest nur. Er hat keinen Thread geändert.",
+  "f7a68f856105a69f": "Erneut scannen",
+  "614c23371488c0c5": "Threads werden gescannt.",
+  "d6cce3962297f627": "Keine unerledigten Threads.",
+  "2da9205e3d1fa2a6": "Warum?",
+  "3fde09f51a1de2dc": "Nächsten Schritt kopieren",
+  "99e587ddc6b73325": "Das Erledigen schließt inaktive Terminals, stoppt Aktionen, die zum Stoppen eingestellt sind, und beendet Pull-Request-Beobachtungen. Dieses Projekt führt außerdem seine Aktion beim Erledigen im Worktree aus. „Erledigt aufheben“ macht das nicht rückgängig.",
+  "e3e3888931a862ac": "Das Erledigen schließt inaktive Terminals, stoppt Aktionen, die zum Stoppen eingestellt sind, und beendet Pull-Request-Beobachtungen. „Erledigt aufheben“ macht das nicht rückgängig."
 }

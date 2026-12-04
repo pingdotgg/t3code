@@ -1,0 +1,29 @@
+import { createSmartCleanupAtoms } from "@t3tools/client-runtime/state/smart-cleanup";
+import { Atom } from "effect/reactivity";
+
+import { connectionAtomRuntime } from "../connection/runtime";
+import {
+  connectedEnvironmentIdsAtom,
+  environmentIdsAtom,
+  environmentPresentations,
+} from "./presentation";
+import type { EnvironmentId } from "@t3tools/contracts";
+
+import { environmentThreadShells, threadEnvironment } from "./threads";
+
+const liveThreadsLoadedAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => get(threadEnvironment.snapshotAtom(environmentId)) !== null),
+);
+
+export const smartCleanup = createSmartCleanupAtoms(connectionAtomRuntime, {
+  environmentIdsAtom,
+  connectedEnvironmentIdsAtom,
+  serverConfigsAtom: environmentPresentations.serverConfigsAtom,
+  liveThreadsAtom: environmentThreadShells.environmentThreadIndexAtom,
+  liveThreadsLoadedAtom,
+});
+
+/** Some connected environment has Smart cleanup on in Labs, so its entry points show. */
+export const smartCleanupAvailableAtom = Atom.make(
+  (get) => get(smartCleanup.scannedEnvironmentIdsAtom).length > 0,
+);

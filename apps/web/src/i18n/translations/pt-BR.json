@@ -22445,5 +22445,147 @@
         "other": [["count"], " outras aguardam fora deste filtro."]
       }
     ]
-  ]
+  ],
+  "621094a748d40b19": "O pull request vinculado foi mesclado depois da sua última mensagem.",
+  "3a56c5e5c469e7be": "O agente aguarda sua aprovação.",
+  "9da2095f260d9953": "Abra a thread e aprove ou negue o pedido.",
+  "4b03a34af12d7a01": "O agente fez uma pergunta a você.",
+  "6129a69cbd8e826c": "Abra a thread e responda à pergunta.",
+  "ed58d971469c0c2b": "Um convidado enviou uma mensagem que aguarda você.",
+  "18c53511ed9872a0": "Abra a thread e envie ou dispense a mensagem do convidado.",
+  "abc72c5cddb81b2a": "O agente propôs um plano e aguarda sua decisão.",
+  "67ad057c92ac6a21": "Abra a thread e aceite ou altere o plano.",
+  "7a04c6f87256ec22": "A última execução falhou.",
+  "61267a37dc60728e": "Abra a thread e tente novamente, ou conclua-a se o trabalho não for mais necessário.",
+  "5d00bdbf1380f60c": "A última execução parou em um limite de uso.",
+  "6a3b2e5e8f0c753e": "Retome a thread depois que o limite renovar.",
+  "8ff99e3aec95b29d": "A última execução parou antes de terminar.",
+  "065ba3062770ddc7": "Envie uma mensagem para continuar, ou conclua a thread se o trabalho não for mais necessário.",
+  "c90d9e8999f7f247": "O pull request vinculado foi fechado sem ser mesclado.",
+  "a71f755c1b58ead6": "Verifique se a alteração ainda é necessária. Depois, reabra o pull request ou conclua a thread.",
+  "5443f03aeeac1afb": "As verificações estão falhando no pull request vinculado.",
+  "10ebce65e3ee92e1": "Peça ao agente para corrigir as verificações com falha.",
+  "2f7aec0d976d80b2": "Um revisor pediu alterações no pull request vinculado.",
+  "777ad70ec794157c": "Peça ao agente para tratar a revisão.",
+  "7901f412e541031e": "O pull request vinculado tem conflitos de merge.",
+  "2999a2110227c8c8": "Peça ao agente para fazer rebase do branch.",
+  "cca94b408232f4d6": "O pull request vinculado está aprovado.",
+  "e6718c1a72c449fb": "Mescle o pull request.",
+  "cc4bb93851297c8d": "O pull request vinculado foi mesclado, mas você escolheu manter esta thread ativa.",
+  "a9dd548e7982be08": "Conclua-a por conta própria quando terminar.",
+  "8990241ef9de0ec0": "O agente está trabalhando.",
+  "6ff875d3ee731852": "Aguarde o fim da execução.",
+  "1502e2ea18300c34": "O trabalho em segundo plano ainda está em execução.",
+  "bf28dbe159aa29bf": "Aguarde o fim do trabalho em segundo plano.",
+  "073decd5debabfb2": "O agente acompanha o pull request vinculado.",
+  "8f465adcd4df96a5": "Aguarde as verificações e revisões do pull request.",
+  "a6e490c0ab74e837": "A thread é retomada quando o limite de uso renova.",
+  "75652a02a01f37b6": "Aguarde o limite renovar.",
+  "932a6e22a4151d78": "Você adiou esta thread.",
+  "fbf783e922764fcf": "Aguarde o fim do adiamento ou desperte a thread.",
+  "2609fc75ca525c1f": "A thread principal ainda não pegou este resultado.",
+  "d6b9fbb3ee81942b": "Aguarde a thread principal ler o resultado.",
+  "ab5eb472b1c4b26e": "O pull request vinculado está aberto.",
+  "0601ec08a54dcb15": "Aguarde a revisão e as verificações e depois mescle-o.",
+  "5ced86f22f98baba": "Esta thread foi movida para outra máquina.",
+  "34af29ca255c8802": "Continue o trabalho nessa máquina.",
+  "3a88359fbca544a0": "Não foi possível ler o pull request vinculado.",
+  "0dd0a285531c9cf9": "Verifique o pull request novamente.",
+  "a9d71ec903e0cf8c": "A execução terminou. Nenhum resultado registrado prova que o pedido foi atendido.",
+  "320a83273f0ff600": "Leia a última resposta e decida se o pedido foi atendido.",
+  "ecd72242b151c04b": "Nenhuma execução foi iniciada nesta thread.",
+  "4d67ad729646db5d": "Envie uma mensagem para iniciar o trabalho, ou conclua a thread.",
+  "184781b153fa16a1": "Abrir Limpeza inteligente",
+  "0f03c6ce3653fded": "Informa quais threads não concluídas já terminaram o trabalho e o que cada uma das outras precisa em seguida. Abra pela barra lateral ou pela paleta de comandos. O relatório só lê: não conclui nada e não envia nenhuma mensagem.",
+  "764a1d5c4479850b": "Limpeza inteligente",
+  "78fd78de834b6598": "beta relatório concluir pronto finalizado threads próximo passo triagem pendências",
+  "93307392f17ee727": "Prontas para concluir",
+  "4b4347a583a51a97": "Precisam de você",
+  "525dcc53cd31638d": "Sem comprovação",
+  "2e313e27253c77e2": "Alteradas desde este relatório",
+  "4a60f0faf05b4ef1": "Máquina",
+  "77b412babfa42110": "Todas as máquinas",
+  "fafcf022ae34940d": "Verificar novamente",
+  "148e7d485c39c218": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pronta para concluir."],
+        "other": [["count"], " prontas para concluir."]
+      }
+    ]
+  ],
+  "fe002b4a3818a7ec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " precisa de você."],
+        "other": [["count"], " precisam de você."]
+      }
+    ]
+  ],
+  "7028dd9aea5d25ec": [
+    "Threads: ",
+    ["total"],
+    " · Avaliadas: ",
+    ["assessed"],
+    " · Sem comprovação: ",
+    ["gaps"],
+    " · Alteradas: ",
+    ["changed"]
+  ],
+  "c9789df4ed57b3e7": [["name"], ": verificando"],
+  "df9d7513ce8c1b79": [["name"], ": não foi possível ler, não contada"],
+  "d73af64b320ff2e2": [["name"], ": offline, não contada"],
+  "1e2405530f03bcb6": [["name"], ": desativada no Labs, não contada"],
+  "1171c948226fcf36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread mudou depois deste relatório."],
+        "other": [["count"], " threads mudaram depois deste relatório."]
+      }
+    ]
+  ],
+  "72aea368d783279d": ["Parte de ", ["parent"]],
+  "7a8d37a1329e2fac": "Esta thread mudou depois de ser avaliada. Verifique novamente.",
+  "891b2478c4bf416e": "não lido do host",
+  "9ac56e75dfdecd89": ["aberto, lido ", ["read"]],
+  "bb5fad14540ff1eb": ["mesclado, lido ", ["read"]],
+  "6bba05b8bd8ad0b3": ["fechado, lido ", ["read"]],
+  "691d357161d928c3": ["mesclado ", ["ended"], ", lido ", ["read"]],
+  "cc6e3a8c8c78e646": ["fechado ", ["ended"], ", lido ", ["read"]],
+  "dd1d779276c4761d": ["Último pedido: ", ["time"]],
+  "f6407c030b0f9810": ["Fim da última execução: ", ["time"]],
+  "fe50b273069d5d9e": ["Adiada até ", ["time"]],
+  "5140a87dc3473654": ["O limite renova ", ["time"]],
+  "441ac54379eecfa4": "Você fixou esta thread.",
+  "56d5da5918793edc": "A conclusão automática está desativada para esta thread.",
+  "cfc2614e69e3f6d6": "Você moveu esta thread de volta para Ativas.",
+  "63291a5107cc2715": "Sua última mensagem",
+  "602c742d38234748": "Última resposta",
+  "f2dcc9052a386341": "Limpeza inteligente",
+  "19f49d6dd1bd57a7": "Todas as máquinas",
+  "9eda62107551fc6d": "Todos os projetos",
+  "1ea1c909cfe12f00": [
+    "A limpeza inteligente está desativada. Ative-a para uma máquina conectada em",
+    " ",
+    {
+      "t": "InlineButton",
+      "i": 1,
+      "c": "Configurações, Labs"
+    },
+    "."
+  ],
+  "b7c20eb7bf2671fa": "Este relatório só lê. Ele não alterou nenhuma thread.",
+  "f7a68f856105a69f": "Verificar novamente",
+  "614c23371488c0c5": "Verificando threads.",
+  "d6cce3962297f627": "Nenhuma thread não concluída.",
+  "2da9205e3d1fa2a6": "Por quê?",
+  "3fde09f51a1de2dc": "Copiar próximo passo",
+  "99e587ddc6b73325": "Concluir fecha os terminais ociosos, para as ações configuradas para parar e encerra os acompanhamentos de pull requests. Este projeto também executa sua ação de conclusão no worktree. Reabrir não desfaz isso.",
+  "e3e3888931a862ac": "Concluir fecha os terminais ociosos, para as ações configuradas para parar e encerra os acompanhamentos de pull requests. Reabrir não desfaz isso."
 }

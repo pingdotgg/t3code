@@ -24046,5 +24046,153 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "621094a748d40b19": "Powiązany pull request został scalony po Twojej ostatniej wiadomości.",
+  "3a56c5e5c469e7be": "Agent czeka na Twoje zatwierdzenie.",
+  "9da2095f260d9953": "Otwórz wątek i zatwierdź lub odrzuć żądanie.",
+  "4b03a34af12d7a01": "Agent zadał Ci pytanie.",
+  "6129a69cbd8e826c": "Otwórz wątek i odpowiedz na pytanie.",
+  "ed58d971469c0c2b": "Gość wysłał wiadomość, która czeka na Ciebie.",
+  "18c53511ed9872a0": "Otwórz wątek i wyślij lub odrzuć wiadomość gościa.",
+  "abc72c5cddb81b2a": "Agent zaproponował plan i czeka na Twoją decyzję.",
+  "67ad057c92ac6a21": "Otwórz wątek i zaakceptuj lub zmień plan.",
+  "7a04c6f87256ec22": "Ostatnie uruchomienie nie powiodło się.",
+  "61267a37dc60728e": "Otwórz wątek i spróbuj ponownie albo dokończ go, jeśli praca nie jest już potrzebna.",
+  "5d00bdbf1380f60c": "Ostatnie uruchomienie zatrzymało się na limicie użycia.",
+  "6a3b2e5e8f0c753e": "Wznów wątek po zresetowaniu limitu.",
+  "8ff99e3aec95b29d": "Ostatnie uruchomienie zatrzymało się przed końcem.",
+  "065ba3062770ddc7": "Wyślij wiadomość, aby kontynuować, albo dokończ wątek, jeśli praca nie jest już potrzebna.",
+  "c90d9e8999f7f247": "Powiązany pull request został zamknięty bez scalenia.",
+  "a71f755c1b58ead6": "Sprawdź, czy zmiana jest nadal potrzebna. Potem otwórz go ponownie albo dokończ wątek.",
+  "5443f03aeeac1afb": "Sprawdzenia w powiązanym pull requeście kończą się niepowodzeniem.",
+  "10ebce65e3ee92e1": "Poproś agenta o naprawienie nieudanych sprawdzeń.",
+  "2f7aec0d976d80b2": "Recenzent poprosił o zmiany w powiązanym pull requeście.",
+  "777ad70ec794157c": "Poproś agenta o uwzględnienie uwag z przeglądu.",
+  "7901f412e541031e": "Powiązany pull request ma konflikty scalania.",
+  "2999a2110227c8c8": "Poproś agenta o rebase gałęzi.",
+  "cca94b408232f4d6": "Powiązany pull request jest zatwierdzony.",
+  "e6718c1a72c449fb": "Scal pull request.",
+  "cc4bb93851297c8d": "Powiązany pull request został scalony, ale ten wątek pozostaje aktywny zgodnie z Twoim wyborem.",
+  "a9dd548e7982be08": "Dokończ go samodzielnie, gdy skończysz z nim pracę.",
+  "8990241ef9de0ec0": "Agent pracuje.",
+  "6ff875d3ee731852": "Poczekaj na koniec uruchomienia.",
+  "1502e2ea18300c34": "Praca w tle nadal trwa.",
+  "bf28dbe159aa29bf": "Poczekaj na koniec pracy w tle.",
+  "073decd5debabfb2": "Agent obserwuje powiązany pull request.",
+  "8f465adcd4df96a5": "Poczekaj na sprawdzenia i przeglądy pull requesta.",
+  "a6e490c0ab74e837": "Wątek zostanie wznowiony, gdy limit użycia się zresetuje.",
+  "75652a02a01f37b6": "Poczekaj na reset limitu.",
+  "932a6e22a4151d78": "Ten wątek został przez Ciebie uśpiony.",
+  "fbf783e922764fcf": "Poczekaj na koniec uśpienia albo wybudź wątek.",
+  "2609fc75ca525c1f": "Wątek nadrzędny nie odebrał jeszcze tego wyniku.",
+  "d6b9fbb3ee81942b": "Poczekaj, aż wątek nadrzędny odczyta wynik.",
+  "ab5eb472b1c4b26e": "Powiązany pull request jest otwarty.",
+  "0601ec08a54dcb15": "Poczekaj na przegląd i sprawdzenia, a potem go scal.",
+  "5ced86f22f98baba": "Ten wątek został przeniesiony na inny komputer.",
+  "34af29ca255c8802": "Kontynuuj pracę na tamtym komputerze.",
+  "3a88359fbca544a0": "Nie udało się odczytać powiązanego pull requesta.",
+  "0dd0a285531c9cf9": "Sprawdź pull request ponownie.",
+  "a9d71ec903e0cf8c": "Uruchomienie się zakończyło. Żaden zapisany wynik nie dowodzi, że żądanie zostało wykonane.",
+  "320a83273f0ff600": "Przeczytaj ostatnią odpowiedź i zdecyduj, czy żądanie zostało wykonane.",
+  "ecd72242b151c04b": "W tym wątku nie rozpoczęto żadnego uruchomienia.",
+  "4d67ad729646db5d": "Wyślij wiadomość, aby rozpocząć pracę, albo dokończ wątek.",
+  "184781b153fa16a1": "Otwórz Inteligentne czyszczenie",
+  "0f03c6ce3653fded": "Pokazuje, w których niedokończonych wątkach praca jest zakończona i czego każdy z pozostałych potrzebuje w następnej kolejności. Otwórz je z paska bocznego lub palety poleceń. Raport tylko odczytuje: niczego nie dokańcza i nie wysyła żadnej wiadomości.",
+  "764a1d5c4479850b": "Inteligentne czyszczenie",
+  "78fd78de834b6598": "beta raport dokończ gotowe zakończone wątki następny krok triage zaległości",
+  "93307392f17ee727": "Gotowe do dokończenia",
+  "4b4347a583a51a97": "Potrzebują Ciebie",
+  "525dcc53cd31638d": "Brak dowodu",
+  "2e313e27253c77e2": "Zmienione od tego raportu",
+  "4a60f0faf05b4ef1": "Komputer",
+  "77b412babfa42110": "Wszystkie komputery",
+  "fafcf022ae34940d": "Skanuj ponownie",
+  "148e7d485c39c218": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " gotowy do dokończenia."],
+        "few": [["count"], " gotowe do dokończenia."],
+        "many": [["count"], " gotowych do dokończenia."],
+        "other": [["count"], " gotowego do dokończenia."]
+      }
+    ]
+  ],
+  "fe002b4a3818a7ec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " potrzebuje Ciebie."],
+        "few": [["count"], " potrzebują Ciebie."],
+        "many": [["count"], " potrzebuje Ciebie."],
+        "other": [["count"], " potrzebuje Ciebie."]
+      }
+    ]
+  ],
+  "7028dd9aea5d25ec": [
+    "Wątki: ",
+    ["total"],
+    " · Ocenione: ",
+    ["assessed"],
+    " · Brak dowodu: ",
+    ["gaps"],
+    " · Zmienione: ",
+    ["changed"]
+  ],
+  "c9789df4ed57b3e7": [["name"], ": skanowanie"],
+  "df9d7513ce8c1b79": [["name"], ": nie udało się odczytać, nie wliczono"],
+  "d73af64b320ff2e2": [["name"], ": offline, nie wliczono"],
+  "1e2405530f03bcb6": [["name"], ": wyłączone w Laboratorium, nie wliczono"],
+  "1171c948226fcf36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " wątek zmienił się po tym raporcie."],
+        "few": [["count"], " wątki zmieniły się po tym raporcie."],
+        "many": [["count"], " wątków zmieniło się po tym raporcie."],
+        "other": [["count"], " wątku zmieniło się po tym raporcie."]
+      }
+    ]
+  ],
+  "72aea368d783279d": ["Część wątku ", ["parent"]],
+  "7a8d37a1329e2fac": "Ten wątek zmienił się po ocenie. Skanuj ponownie.",
+  "891b2478c4bf416e": "nie odczytano z hosta",
+  "9ac56e75dfdecd89": ["otwarty, odczytano ", ["read"]],
+  "bb5fad14540ff1eb": ["scalony, odczytano ", ["read"]],
+  "6bba05b8bd8ad0b3": ["zamknięty, odczytano ", ["read"]],
+  "691d357161d928c3": ["scalony ", ["ended"], ", odczytano ", ["read"]],
+  "cc6e3a8c8c78e646": ["zamknięty ", ["ended"], ", odczytano ", ["read"]],
+  "dd1d779276c4761d": ["Ostatnie żądanie: ", ["time"]],
+  "f6407c030b0f9810": ["Koniec ostatniego uruchomienia: ", ["time"]],
+  "fe50b273069d5d9e": ["Uśpiony do ", ["time"]],
+  "5140a87dc3473654": ["Limit resetuje się ", ["time"]],
+  "441ac54379eecfa4": "Ten wątek został przez Ciebie przypięty.",
+  "56d5da5918793edc": "Automatyczne dokańczanie jest wyłączone dla tego wątku.",
+  "cfc2614e69e3f6d6": "Ten wątek został przez Ciebie przeniesiony z powrotem do Aktywnych.",
+  "63291a5107cc2715": "Twoja ostatnia wiadomość",
+  "602c742d38234748": "Ostatnia odpowiedź",
+  "f2dcc9052a386341": "Inteligentne czyszczenie",
+  "19f49d6dd1bd57a7": "Wszystkie komputery",
+  "9eda62107551fc6d": "Wszystkie projekty",
+  "1ea1c909cfe12f00": [
+    "Inteligentne czyszczenie jest wyłączone. Włącz je dla połączonego komputera w",
+    " ",
+    {
+      "t": "InlineButton",
+      "i": 1,
+      "c": "Ustawienia, Laboratorium"
+    },
+    "."
+  ],
+  "b7c20eb7bf2671fa": "Ten raport tylko odczytuje. Nie zmienił żadnego wątku.",
+  "f7a68f856105a69f": "Skanuj ponownie",
+  "614c23371488c0c5": "Skanowanie wątków.",
+  "d6cce3962297f627": "Brak niedokończonych wątków.",
+  "2da9205e3d1fa2a6": "Dlaczego?",
+  "3fde09f51a1de2dc": "Skopiuj następny krok",
+  "99e587ddc6b73325": "Dokończenie zamyka bezczynne terminale, zatrzymuje działania ustawione do zatrzymania i kończy obserwowanie pull requestów. Ten projekt uruchamia też w worktree swoje działanie przy dokończeniu. Cofnięcie dokończenia tego nie odwraca.",
+  "e3e3888931a862ac": "Dokończenie zamyka bezczynne terminale, zatrzymuje działania ustawione do zatrzymania i kończy obserwowanie pull requestów. Cofnięcie dokończenia tego nie odwraca."
 }

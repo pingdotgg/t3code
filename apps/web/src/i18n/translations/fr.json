@@ -22540,5 +22540,147 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "621094a748d40b19": "La pull request associée a été fusionnée après votre dernier message.",
+  "3a56c5e5c469e7be": "L’agent attend votre approbation.",
+  "9da2095f260d9953": "Ouvrez le fil et approuvez ou refusez la demande.",
+  "4b03a34af12d7a01": "L’agent vous a posé une question.",
+  "6129a69cbd8e826c": "Ouvrez le fil et répondez à la question.",
+  "ed58d971469c0c2b": "Un invité a envoyé un message qui vous attend.",
+  "18c53511ed9872a0": "Ouvrez le fil et envoyez ou ignorez le message de l’invité.",
+  "abc72c5cddb81b2a": "L’agent a proposé un plan et attend votre décision.",
+  "67ad057c92ac6a21": "Ouvrez le fil et acceptez ou modifiez le plan.",
+  "7a04c6f87256ec22": "La dernière exécution a échoué.",
+  "61267a37dc60728e": "Ouvrez le fil pour réessayer, ou pour le clore si le travail n’est plus nécessaire.",
+  "5d00bdbf1380f60c": "La dernière exécution s’est arrêtée à une limite d’utilisation.",
+  "6a3b2e5e8f0c753e": "Reprenez le fil après la réinitialisation de la limite.",
+  "8ff99e3aec95b29d": "La dernière exécution s’est arrêtée avant la fin.",
+  "065ba3062770ddc7": "Envoyez un message pour continuer. Si le travail n’est plus nécessaire, vous pouvez clore le fil.",
+  "c90d9e8999f7f247": "La pull request associée a été fermée sans fusion.",
+  "a71f755c1b58ead6": "Vérifiez si la modification est toujours nécessaire. Vous pouvez ensuite la rouvrir ou clore le fil.",
+  "5443f03aeeac1afb": "Des checks échouent sur la pull request associée.",
+  "10ebce65e3ee92e1": "Demandez à l’agent de corriger les checks en échec.",
+  "2f7aec0d976d80b2": "Un relecteur a demandé des modifications sur la pull request associée.",
+  "777ad70ec794157c": "Demandez à l’agent de traiter la revue.",
+  "7901f412e541031e": "La pull request associée a des conflits de fusion.",
+  "2999a2110227c8c8": "Demandez à l’agent de faire un rebase de la branche.",
+  "cca94b408232f4d6": "La pull request associée est approuvée.",
+  "e6718c1a72c449fb": "Fusionnez la pull request.",
+  "cc4bb93851297c8d": "La pull request associée a été fusionnée, mais vous avez choisi de garder ce fil actif.",
+  "a9dd548e7982be08": "Vous pourrez le clore vous-même quand vous en aurez fini.",
+  "8990241ef9de0ec0": "L’agent travaille.",
+  "6ff875d3ee731852": "Attendez la fin de l’exécution.",
+  "1502e2ea18300c34": "Un travail en arrière-plan est toujours en cours.",
+  "bf28dbe159aa29bf": "Attendez la fin du travail en arrière-plan.",
+  "073decd5debabfb2": "L’agent surveille la pull request associée.",
+  "8f465adcd4df96a5": "Attendez les checks et les revues sur la pull request.",
+  "a6e490c0ab74e837": "Le fil reprend quand la limite d’utilisation est réinitialisée.",
+  "75652a02a01f37b6": "Attendez la réinitialisation de la limite.",
+  "932a6e22a4151d78": "Vous avez reporté ce fil.",
+  "fbf783e922764fcf": "Attendez la fin du report, ou réveillez le fil.",
+  "2609fc75ca525c1f": "Le fil parent n’a pas encore récupéré ce résultat.",
+  "d6b9fbb3ee81942b": "Attendez que le fil parent lise le résultat.",
+  "ab5eb472b1c4b26e": "La pull request associée est ouverte.",
+  "0601ec08a54dcb15": "Attendez la revue et les checks, puis fusionnez-la.",
+  "5ced86f22f98baba": "Ce fil a été déplacé vers une autre machine.",
+  "34af29ca255c8802": "Poursuivez le travail sur cette machine.",
+  "3a88359fbca544a0": "Impossible de lire la pull request associée.",
+  "0dd0a285531c9cf9": "Vérifiez de nouveau la pull request.",
+  "a9d71ec903e0cf8c": "L’exécution est terminée. Aucun résultat enregistré ne prouve que la demande est traitée.",
+  "320a83273f0ff600": "Lisez la dernière réponse et décidez si la demande est traitée.",
+  "ecd72242b151c04b": "Aucune exécution n’a démarré dans ce fil.",
+  "4d67ad729646db5d": "Envoyez un message pour démarrer le travail. Sinon, vous pouvez clore le fil.",
+  "184781b153fa16a1": "Ouvrir Nettoyage intelligent",
+  "0f03c6ce3653fded": "Indique quels fils non clos sont terminés et ce dont chacun des autres a besoin ensuite. Ouvrez-le depuis la barre latérale ou la palette de commandes. Le rapport se contente de lire : il ne clôt rien et n’envoie aucun message.",
+  "764a1d5c4479850b": "Nettoyage intelligent",
+  "78fd78de834b6598": "bêta rapport clore terminé fini fils prochaine étape tri backlog",
+  "93307392f17ee727": "Prêts à clore",
+  "4b4347a583a51a97": "Besoin de vous",
+  "525dcc53cd31638d": "Non prouvé",
+  "2e313e27253c77e2": "Modifiés depuis ce rapport",
+  "4a60f0faf05b4ef1": "Machine",
+  "77b412babfa42110": "Toutes les machines",
+  "fafcf022ae34940d": "Relancer l’analyse",
+  "148e7d485c39c218": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " prêt à clore."],
+        "other": [["count"], " prêts à clore."]
+      }
+    ]
+  ],
+  "fe002b4a3818a7ec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " a besoin de vous."],
+        "other": [["count"], " ont besoin de vous."]
+      }
+    ]
+  ],
+  "7028dd9aea5d25ec": [
+    "Fils : ",
+    ["total"],
+    " · Évalués : ",
+    ["assessed"],
+    " · Non prouvés : ",
+    ["gaps"],
+    " · Modifiés : ",
+    ["changed"]
+  ],
+  "c9789df4ed57b3e7": [["name"], " : analyse en cours"],
+  "df9d7513ce8c1b79": [["name"], " : lecture impossible, non comptée"],
+  "d73af64b320ff2e2": [["name"], " : hors ligne, non comptée"],
+  "1e2405530f03bcb6": [["name"], " : désactivé dans Labs, non comptée"],
+  "1171c948226fcf36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fil a changé après ce rapport."],
+        "other": [["count"], " fils ont changé après ce rapport."]
+      }
+    ]
+  ],
+  "72aea368d783279d": ["Fait partie de ", ["parent"]],
+  "7a8d37a1329e2fac": "Ce fil a changé après son évaluation. Analysez à nouveau.",
+  "891b2478c4bf416e": "non lu depuis l’hôte",
+  "9ac56e75dfdecd89": ["ouverte, lue ", ["read"]],
+  "bb5fad14540ff1eb": ["fusionnée, lue ", ["read"]],
+  "6bba05b8bd8ad0b3": ["fermée, lue ", ["read"]],
+  "691d357161d928c3": ["fusionnée ", ["ended"], ", lue ", ["read"]],
+  "cc6e3a8c8c78e646": ["fermée ", ["ended"], ", lue ", ["read"]],
+  "dd1d779276c4761d": ["Dernière demande : ", ["time"]],
+  "f6407c030b0f9810": ["Fin de la dernière exécution : ", ["time"]],
+  "fe50b273069d5d9e": ["Reporté jusqu’à ", ["time"]],
+  "5140a87dc3473654": ["Réinitialisation de la limite ", ["time"]],
+  "441ac54379eecfa4": "Vous avez épinglé ce fil.",
+  "56d5da5918793edc": "La clôture automatique est désactivée pour ce fil.",
+  "cfc2614e69e3f6d6": "Vous avez replacé ce fil dans Actifs.",
+  "63291a5107cc2715": "Votre dernier message",
+  "602c742d38234748": "Dernière réponse",
+  "f2dcc9052a386341": "Nettoyage intelligent",
+  "19f49d6dd1bd57a7": "Toutes les machines",
+  "9eda62107551fc6d": "Tous les projets",
+  "1ea1c909cfe12f00": [
+    "Le nettoyage intelligent est désactivé. Activez-le pour une machine connectée dans",
+    " ",
+    {
+      "t": "InlineButton",
+      "i": 1,
+      "c": "Paramètres, Labs"
+    },
+    "."
+  ],
+  "b7c20eb7bf2671fa": "Ce rapport se contente de lire. Il n’a modifié aucun fil.",
+  "f7a68f856105a69f": "Relancer l’analyse",
+  "614c23371488c0c5": "Analyse des fils en cours.",
+  "d6cce3962297f627": "Aucun fil non clos.",
+  "2da9205e3d1fa2a6": "Pourquoi ?",
+  "3fde09f51a1de2dc": "Copier la prochaine étape",
+  "99e587ddc6b73325": "La clôture ferme les terminaux inactifs, arrête les actions configurées pour s’arrêter et met fin aux surveillances de pull requests. Ce projet exécute aussi son action de clôture dans le worktree. Rouvrir n’annule pas ces effets.",
+  "e3e3888931a862ac": "La clôture ferme les terminaux inactifs, arrête les actions configurées pour s’arrêter et met fin aux surveillances de pull requests. Rouvrir n’annule pas ces effets."
 }

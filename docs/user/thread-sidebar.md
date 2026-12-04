@@ -68,6 +68,23 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web/deskto
 
 ![Dragging down from one thread's Settle button selects the threads below it; releasing settles all of them and the Settled count goes up](./images/drag-to-settle.webp)
 
+### Smart cleanup (beta)
+
+Enable **Settings → Labs → Smart cleanup** for each machine, then open it from the sidebar footer or the command palette (**Open Smart cleanup**), or from the thread list menu on mobile. It lists every unsettled thread on your connected machines:
+
+| Section             | What puts a thread there                                                                                   |
+| ------------------- | ---------------------------------------------------------------------------------------------------------- |
+| **Ready to settle** | Every linked pull request merged after your last message.                                                  |
+| **Needs you**       | A question, approval, plan, failed or stopped run, or a pull request that is closed, blocked, or approved. |
+| **Not proven**      | The run ended, but no recorded result proves the request is done.                                          |
+| **Waiting**         | Running or background work, pull request watches, open pull requests, and snoozes.                         |
+
+- **Read-only**: The report never settles a thread, sends a message, or marks a thread read. Settle from the thread's own menu.
+- **No guessing**: A finished run, an old thread, or an agent that says it is done is never proof. Pinned threads, threads you moved back to Active, and threads with auto-settle set to **Never** are never listed as ready.
+- **Why?**: Shows the request, the reply, and the pull request state behind a row, and reads the row again.
+- **Changes while open**: A thread that changes moves to **Changed since this report** until you choose **Scan again**.
+- **Coverage**: Machines that are offline or have the switch off are named and not counted.
+
 ### Snooze options
 
 Customize presets in **Settings → Threads → Snooze options** (durations like `3 hours` or times like `9:00 PM tomorrow`), or pick **Snooze → Custom…** for an exact date/time or duration. **Snooze → Indefinitely** keeps a thread snoozed until you wake it (it still wakes early on approvals, questions, errors, or new messages). Choose **Wake thread** to bring a thread back early.

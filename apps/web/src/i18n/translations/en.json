@@ -22137,5 +22137,147 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "621094a748d40b19": "The linked pull request merged after your last message.",
+  "3a56c5e5c469e7be": "The agent waits for your approval.",
+  "9da2095f260d9953": "Open the thread and approve or deny the request.",
+  "4b03a34af12d7a01": "The agent asked you a question.",
+  "6129a69cbd8e826c": "Open the thread and answer the question.",
+  "ed58d971469c0c2b": "A guest sent a message that waits for you.",
+  "18c53511ed9872a0": "Open the thread and send or dismiss the guest message.",
+  "abc72c5cddb81b2a": "The agent proposed a plan and waits for your decision.",
+  "67ad057c92ac6a21": "Open the thread and accept or change the plan.",
+  "7a04c6f87256ec22": "The last run failed.",
+  "61267a37dc60728e": "Open the thread and try again, or settle it if the work is not needed.",
+  "5d00bdbf1380f60c": "The last run stopped at a usage limit.",
+  "6a3b2e5e8f0c753e": "Resume the thread after the limit resets.",
+  "8ff99e3aec95b29d": "The last run stopped before it ended.",
+  "065ba3062770ddc7": "Send a message to continue, or settle the thread if the work is not needed.",
+  "c90d9e8999f7f247": "The linked pull request closed without a merge.",
+  "a71f755c1b58ead6": "Check if the change is still needed. Then reopen it or settle the thread.",
+  "5443f03aeeac1afb": "Checks fail on the linked pull request.",
+  "10ebce65e3ee92e1": "Ask the agent to fix the failing checks.",
+  "2f7aec0d976d80b2": "A reviewer requested changes on the linked pull request.",
+  "777ad70ec794157c": "Ask the agent to address the review.",
+  "7901f412e541031e": "The linked pull request has merge conflicts.",
+  "2999a2110227c8c8": "Ask the agent to rebase the branch.",
+  "cca94b408232f4d6": "The linked pull request is approved.",
+  "e6718c1a72c449fb": "Merge the pull request.",
+  "cc4bb93851297c8d": "The linked pull request merged, but you chose to keep this thread active.",
+  "a9dd548e7982be08": "Settle it yourself when you are done with it.",
+  "8990241ef9de0ec0": "The agent is at work.",
+  "6ff875d3ee731852": "Wait for the run to end.",
+  "1502e2ea18300c34": "Background work is still running.",
+  "bf28dbe159aa29bf": "Wait for the background work to end.",
+  "073decd5debabfb2": "The agent watches the linked pull request.",
+  "8f465adcd4df96a5": "Wait for checks and reviews on the pull request.",
+  "a6e490c0ab74e837": "The thread resumes when the usage limit resets.",
+  "75652a02a01f37b6": "Wait for the limit to reset.",
+  "932a6e22a4151d78": "You snoozed this thread.",
+  "fbf783e922764fcf": "Wait for the snooze to end, or wake the thread.",
+  "2609fc75ca525c1f": "The parent thread has not taken this result.",
+  "d6b9fbb3ee81942b": "Wait for the parent thread to read the result.",
+  "ab5eb472b1c4b26e": "The linked pull request is open.",
+  "0601ec08a54dcb15": "Wait for review and checks, then merge it.",
+  "5ced86f22f98baba": "This thread moved to another machine.",
+  "34af29ca255c8802": "Continue the work on that machine.",
+  "3a88359fbca544a0": "The linked pull request could not be read.",
+  "0dd0a285531c9cf9": "Check the pull request again.",
+  "a9d71ec903e0cf8c": "The run ended. No recorded result proves that the request is done.",
+  "320a83273f0ff600": "Read the last reply and decide if the request is done.",
+  "ecd72242b151c04b": "No run started in this thread.",
+  "4d67ad729646db5d": "Send a message to start the work, or settle the thread.",
+  "184781b153fa16a1": "Open Smart cleanup",
+  "0f03c6ce3653fded": "Report which unsettled threads are done and what each of the others needs next. Open it from the sidebar or the command palette. The report only reads: it settles nothing and sends no message.",
+  "764a1d5c4479850b": "Smart cleanup",
+  "78fd78de834b6598": "beta report settle done finished threads next step triage backlog",
+  "93307392f17ee727": "Ready to settle",
+  "4b4347a583a51a97": "Needs you",
+  "525dcc53cd31638d": "Not proven",
+  "2e313e27253c77e2": "Changed since this report",
+  "4a60f0faf05b4ef1": "Machine",
+  "77b412babfa42110": "All machines",
+  "fafcf022ae34940d": "Scan again",
+  "148e7d485c39c218": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " ready to settle."],
+        "other": [["count"], " ready to settle."]
+      }
+    ]
+  ],
+  "fe002b4a3818a7ec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " needs you."],
+        "other": [["count"], " need you."]
+      }
+    ]
+  ],
+  "7028dd9aea5d25ec": [
+    "Threads: ",
+    ["total"],
+    " · Assessed: ",
+    ["assessed"],
+    " · Not proven: ",
+    ["gaps"],
+    " · Changed: ",
+    ["changed"]
+  ],
+  "c9789df4ed57b3e7": [["name"], ": scanning"],
+  "df9d7513ce8c1b79": [["name"], ": could not be read, not counted"],
+  "d73af64b320ff2e2": [["name"], ": offline, not counted"],
+  "1e2405530f03bcb6": [["name"], ": off in Labs, not counted"],
+  "1171c948226fcf36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " thread changed after this report."],
+        "other": [["count"], " threads changed after this report."]
+      }
+    ]
+  ],
+  "72aea368d783279d": ["Part of ", ["parent"]],
+  "7a8d37a1329e2fac": "This thread changed after it was assessed. Scan again.",
+  "891b2478c4bf416e": "not read from the host",
+  "9ac56e75dfdecd89": ["open, read ", ["read"]],
+  "bb5fad14540ff1eb": ["merged, read ", ["read"]],
+  "6bba05b8bd8ad0b3": ["closed, read ", ["read"]],
+  "691d357161d928c3": ["merged ", ["ended"], ", read ", ["read"]],
+  "cc6e3a8c8c78e646": ["closed ", ["ended"], ", read ", ["read"]],
+  "dd1d779276c4761d": ["Last request: ", ["time"]],
+  "f6407c030b0f9810": ["Last run ended: ", ["time"]],
+  "fe50b273069d5d9e": ["Snoozed until ", ["time"]],
+  "5140a87dc3473654": ["The limit resets ", ["time"]],
+  "441ac54379eecfa4": "You pinned this thread.",
+  "56d5da5918793edc": "Auto-settle is off for this thread.",
+  "cfc2614e69e3f6d6": "You moved this thread back to Active.",
+  "63291a5107cc2715": "Your last message",
+  "602c742d38234748": "Last reply",
+  "f2dcc9052a386341": "Smart cleanup",
+  "19f49d6dd1bd57a7": "All machines",
+  "9eda62107551fc6d": "All projects",
+  "1ea1c909cfe12f00": [
+    "Smart cleanup is off. Turn it on for a connected machine in",
+    " ",
+    {
+      "t": "InlineButton",
+      "i": 1,
+      "c": "Settings, Labs"
+    },
+    "."
+  ],
+  "b7c20eb7bf2671fa": "This report only reads. It changed no thread.",
+  "f7a68f856105a69f": "Scan again",
+  "614c23371488c0c5": "Scanning threads.",
+  "d6cce3962297f627": "No unsettled threads.",
+  "2da9205e3d1fa2a6": "Why?",
+  "3fde09f51a1de2dc": "Copy next step",
+  "99e587ddc6b73325": "Settling closes idle terminals, stops actions set to stop, and ends pull request watches. This project also runs its settle action in the worktree. Un-settle does not undo these.",
+  "e3e3888931a862ac": "Settling closes idle terminals, stops actions set to stop, and ends pull request watches. Un-settle does not undo these."
 }

@@ -15109,14 +15109,28 @@
     "+ resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3a11ba8042e776cd": [
     ["results"],
     " resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
@@ -22268,5 +22282,147 @@
         "other": [["count"], " till väntar utanför det här filtret."]
       }
     ]
-  ]
+  ],
+  "621094a748d40b19": "Den länkade pull requesten mergades efter ditt senaste meddelande.",
+  "3a56c5e5c469e7be": "Agenten väntar på ditt godkännande.",
+  "9da2095f260d9953": "Öppna tråden och godkänn eller neka förfrågan.",
+  "4b03a34af12d7a01": "Agenten ställde en fråga till dig.",
+  "6129a69cbd8e826c": "Öppna tråden och svara på frågan.",
+  "ed58d971469c0c2b": "En gäst skickade ett meddelande som väntar på dig.",
+  "18c53511ed9872a0": "Öppna tråden och skicka eller avfärda gästens meddelande.",
+  "abc72c5cddb81b2a": "Agenten föreslog en plan och väntar på ditt beslut.",
+  "67ad057c92ac6a21": "Öppna tråden och godkänn eller ändra planen.",
+  "7a04c6f87256ec22": "Den senaste körningen misslyckades.",
+  "61267a37dc60728e": "Öppna tråden och försök igen, eller markera den som klar om arbetet inte behövs.",
+  "5d00bdbf1380f60c": "Den senaste körningen stannade vid en användningsgräns.",
+  "6a3b2e5e8f0c753e": "Återuppta tråden när gränsen har återställts.",
+  "8ff99e3aec95b29d": "Den senaste körningen stannade innan den var klar.",
+  "065ba3062770ddc7": "Skicka ett meddelande för att fortsätta, eller markera tråden som klar om arbetet inte behövs.",
+  "c90d9e8999f7f247": "Den länkade pull requesten stängdes utan merge.",
+  "a71f755c1b58ead6": "Kontrollera om ändringen fortfarande behövs. Öppna den sedan igen eller markera tråden som klar.",
+  "5443f03aeeac1afb": "Kontroller misslyckas på den länkade pull requesten.",
+  "10ebce65e3ee92e1": "Be agenten att åtgärda de misslyckade kontrollerna.",
+  "2f7aec0d976d80b2": "En granskare begärde ändringar på den länkade pull requesten.",
+  "777ad70ec794157c": "Be agenten att ta hand om granskningen.",
+  "7901f412e541031e": "Den länkade pull requesten har merge-konflikter.",
+  "2999a2110227c8c8": "Be agenten att rebasa grenen.",
+  "cca94b408232f4d6": "Den länkade pull requesten är godkänd.",
+  "e6718c1a72c449fb": "Merga pull requesten.",
+  "cc4bb93851297c8d": "Den länkade pull requesten mergades, men du valde att behålla den här tråden aktiv.",
+  "a9dd548e7982be08": "Markera den som klar själv när du är färdig med den.",
+  "8990241ef9de0ec0": "Agenten arbetar.",
+  "6ff875d3ee731852": "Vänta tills körningen är slut.",
+  "1502e2ea18300c34": "Bakgrundsarbete körs fortfarande.",
+  "bf28dbe159aa29bf": "Vänta tills bakgrundsarbetet är slut.",
+  "073decd5debabfb2": "Agenten bevakar den länkade pull requesten.",
+  "8f465adcd4df96a5": "Vänta på kontroller och granskningar på pull requesten.",
+  "a6e490c0ab74e837": "Tråden återupptas när användningsgränsen återställs.",
+  "75652a02a01f37b6": "Vänta tills gränsen återställs.",
+  "932a6e22a4151d78": "Du snoozade den här tråden.",
+  "fbf783e922764fcf": "Vänta tills snoozen är slut, eller väck tråden.",
+  "2609fc75ca525c1f": "Den överordnade tråden har inte tagit emot det här resultatet.",
+  "d6b9fbb3ee81942b": "Vänta tills den överordnade tråden läser resultatet.",
+  "ab5eb472b1c4b26e": "Den länkade pull requesten är öppen.",
+  "0601ec08a54dcb15": "Vänta på granskning och kontroller och merga den sedan.",
+  "5ced86f22f98baba": "Den här tråden flyttades till en annan dator.",
+  "34af29ca255c8802": "Fortsätt arbetet på den datorn.",
+  "3a88359fbca544a0": "Den länkade pull requesten kunde inte läsas.",
+  "0dd0a285531c9cf9": "Kontrollera pull requesten igen.",
+  "a9d71ec903e0cf8c": "Körningen är slut. Inget sparat resultat bevisar att förfrågan är utförd.",
+  "320a83273f0ff600": "Läs det senaste svaret och avgör om förfrågan är utförd.",
+  "ecd72242b151c04b": "Ingen körning har startat i den här tråden.",
+  "4d67ad729646db5d": "Skicka ett meddelande för att starta arbetet, eller markera tråden som klar.",
+  "184781b153fa16a1": "Öppna Smart rensning",
+  "0f03c6ce3653fded": "Rapporterar vilka trådar som är färdiga men inte markerade som klara, och vad var och en av de andra behöver härnäst. Öppna den från sidofältet eller kommandopaletten. Rapporten läser bara: den markerar inget som klart och skickar inget meddelande.",
+  "764a1d5c4479850b": "Smart rensning",
+  "78fd78de834b6598": "beta rapport markera klar färdig avslutad trådar nästa steg triage backlogg",
+  "93307392f17ee727": "Redo att markeras som klara",
+  "4b4347a583a51a97": "Behöver dig",
+  "525dcc53cd31638d": "Inte bevisat",
+  "2e313e27253c77e2": "Ändrade sedan den här rapporten",
+  "4a60f0faf05b4ef1": "Dator",
+  "77b412babfa42110": "Alla datorer",
+  "fafcf022ae34940d": "Sök igen",
+  "148e7d485c39c218": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " redo att markeras som klar."],
+        "other": [["count"], " redo att markeras som klara."]
+      }
+    ]
+  ],
+  "fe002b4a3818a7ec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " behöver dig."],
+        "other": [["count"], " behöver dig."]
+      }
+    ]
+  ],
+  "7028dd9aea5d25ec": [
+    "Trådar: ",
+    ["total"],
+    " · Bedömda: ",
+    ["assessed"],
+    " · Inte bevisat: ",
+    ["gaps"],
+    " · Ändrade: ",
+    ["changed"]
+  ],
+  "c9789df4ed57b3e7": [["name"], ": genomsöks"],
+  "df9d7513ce8c1b79": [["name"], ": kunde inte läsas, räknas inte"],
+  "d73af64b320ff2e2": [["name"], ": offline, räknas inte"],
+  "1e2405530f03bcb6": [["name"], ": avstängt i Labs, räknas inte"],
+  "1171c948226fcf36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " tråd ändrades efter den här rapporten."],
+        "other": [["count"], " trådar ändrades efter den här rapporten."]
+      }
+    ]
+  ],
+  "72aea368d783279d": ["Del av ", ["parent"]],
+  "7a8d37a1329e2fac": "Den här tråden ändrades efter att den bedömdes. Genomsök igen.",
+  "891b2478c4bf416e": "inte läst från värden",
+  "9ac56e75dfdecd89": ["öppen, läst ", ["read"]],
+  "bb5fad14540ff1eb": ["mergad, läst ", ["read"]],
+  "6bba05b8bd8ad0b3": ["stängd, läst ", ["read"]],
+  "691d357161d928c3": ["mergad ", ["ended"], ", läst ", ["read"]],
+  "cc6e3a8c8c78e646": ["stängd ", ["ended"], ", läst ", ["read"]],
+  "dd1d779276c4761d": ["Senaste förfrågan: ", ["time"]],
+  "f6407c030b0f9810": ["Senaste körningen slutade: ", ["time"]],
+  "fe50b273069d5d9e": ["Snoozad till ", ["time"]],
+  "5140a87dc3473654": ["Gränsen återställs ", ["time"]],
+  "441ac54379eecfa4": "Du fäste den här tråden.",
+  "56d5da5918793edc": "Automatisk markering som klar är avstängd för den här tråden.",
+  "cfc2614e69e3f6d6": "Du flyttade tillbaka den här tråden till Aktiva.",
+  "63291a5107cc2715": "Ditt senaste meddelande",
+  "602c742d38234748": "Senaste svaret",
+  "f2dcc9052a386341": "Smart rensning",
+  "19f49d6dd1bd57a7": "Alla datorer",
+  "9eda62107551fc6d": "Alla projekt",
+  "1ea1c909cfe12f00": [
+    "Smart rensning är avstängd. Slå på den för en ansluten dator i",
+    " ",
+    {
+      "t": "InlineButton",
+      "i": 1,
+      "c": "Inställningar, Labs"
+    },
+    "."
+  ],
+  "b7c20eb7bf2671fa": "Den här rapporten läser bara. Den ändrade ingen tråd.",
+  "f7a68f856105a69f": "Sök igen",
+  "614c23371488c0c5": "Genomsöker trådar.",
+  "d6cce3962297f627": "Inga ej klara trådar.",
+  "2da9205e3d1fa2a6": "Varför?",
+  "3fde09f51a1de2dc": "Kopiera nästa steg",
+  "99e587ddc6b73325": "När en tråd markeras som klar stängs inaktiva terminaler, åtgärder som är inställda på att stoppas stoppas och bevakningar av pull requests avslutas. Det här projektet kör också sin åtgärd för klarmarkering i worktreen. Markera som ej klar ångrar inte detta.",
+  "e3e3888931a862ac": "När en tråd markeras som klar stängs inaktiva terminaler, åtgärder som är inställda på att stoppas stoppas och bevakningar av pull requests avslutas. Markera som ej klar ångrar inte detta."
 }

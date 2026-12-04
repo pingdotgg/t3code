@@ -22429,5 +22429,147 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "621094a748d40b19": "La pull request vinculada se fusionó después de tu último mensaje.",
+  "3a56c5e5c469e7be": "El agente espera tu aprobación.",
+  "9da2095f260d9953": "Abre el hilo y aprueba o deniega la solicitud.",
+  "4b03a34af12d7a01": "El agente te hizo una pregunta.",
+  "6129a69cbd8e826c": "Abre el hilo y responde la pregunta.",
+  "ed58d971469c0c2b": "Un invitado envió un mensaje que te está esperando.",
+  "18c53511ed9872a0": "Abre el hilo y envía o descarta el mensaje del invitado.",
+  "abc72c5cddb81b2a": "El agente propuso un plan y espera tu decisión.",
+  "67ad057c92ac6a21": "Abre el hilo y acepta o cambia el plan.",
+  "7a04c6f87256ec22": "La última ejecución falló.",
+  "61267a37dc60728e": "Abre el hilo e inténtalo de nuevo, o resuélvelo si el trabajo ya no hace falta.",
+  "5d00bdbf1380f60c": "La última ejecución se detuvo por un límite de uso.",
+  "6a3b2e5e8f0c753e": "Reanuda el hilo cuando se restablezca el límite.",
+  "8ff99e3aec95b29d": "La última ejecución se detuvo antes de terminar.",
+  "065ba3062770ddc7": "Envía un mensaje para continuar, o resuelve el hilo si el trabajo ya no hace falta.",
+  "c90d9e8999f7f247": "La pull request vinculada se cerró sin fusionarse.",
+  "a71f755c1b58ead6": "Comprueba si el cambio sigue haciendo falta. Luego reábrela o resuelve el hilo.",
+  "5443f03aeeac1afb": "Las comprobaciones fallan en la pull request vinculada.",
+  "10ebce65e3ee92e1": "Pide al agente que corrija las comprobaciones fallidas.",
+  "2f7aec0d976d80b2": "Un revisor pidió cambios en la pull request vinculada.",
+  "777ad70ec794157c": "Pide al agente que atienda la revisión.",
+  "7901f412e541031e": "La pull request vinculada tiene conflictos de fusión.",
+  "2999a2110227c8c8": "Pide al agente que haga rebase de la rama.",
+  "cca94b408232f4d6": "La pull request vinculada está aprobada.",
+  "e6718c1a72c449fb": "Fusiona la pull request.",
+  "cc4bb93851297c8d": "La pull request vinculada se fusionó, pero elegiste mantener este hilo activo.",
+  "a9dd548e7982be08": "Resuélvelo tú cuando termines con él.",
+  "8990241ef9de0ec0": "El agente está trabajando.",
+  "6ff875d3ee731852": "Espera a que termine la ejecución.",
+  "1502e2ea18300c34": "El trabajo en segundo plano sigue en curso.",
+  "bf28dbe159aa29bf": "Espera a que termine el trabajo en segundo plano.",
+  "073decd5debabfb2": "El agente sigue la pull request vinculada.",
+  "8f465adcd4df96a5": "Espera las comprobaciones y revisiones de la pull request.",
+  "a6e490c0ab74e837": "El hilo se reanuda cuando se restablece el límite de uso.",
+  "75652a02a01f37b6": "Espera a que se restablezca el límite.",
+  "932a6e22a4151d78": "Pospusiste este hilo.",
+  "fbf783e922764fcf": "Espera a que termine el aplazamiento, o reactiva el hilo.",
+  "2609fc75ca525c1f": "El hilo principal aún no ha recogido este resultado.",
+  "d6b9fbb3ee81942b": "Espera a que el hilo principal lea el resultado.",
+  "ab5eb472b1c4b26e": "La pull request vinculada está abierta.",
+  "0601ec08a54dcb15": "Espera la revisión y las comprobaciones, y luego fusiónala.",
+  "5ced86f22f98baba": "Este hilo se movió a otra máquina.",
+  "34af29ca255c8802": "Continúa el trabajo en esa máquina.",
+  "3a88359fbca544a0": "No se pudo leer la pull request vinculada.",
+  "0dd0a285531c9cf9": "Comprueba la pull request de nuevo.",
+  "a9d71ec903e0cf8c": "La ejecución terminó. Ningún resultado registrado demuestra que la solicitud esté completada.",
+  "320a83273f0ff600": "Lee la última respuesta y decide si la solicitud está completada.",
+  "ecd72242b151c04b": "No se inició ninguna ejecución en este hilo.",
+  "4d67ad729646db5d": "Envía un mensaje para empezar el trabajo, o resuelve el hilo.",
+  "184781b153fa16a1": "Abrir Limpieza inteligente",
+  "0f03c6ce3653fded": "Informa de qué hilos sin resolver están terminados y qué necesita cada uno de los demás a continuación. Ábrela desde la barra lateral o la paleta de comandos. El informe solo lee: no resuelve nada ni envía ningún mensaje.",
+  "764a1d5c4479850b": "Limpieza inteligente",
+  "78fd78de834b6598": "beta informe resolver terminado finalizado hilos siguiente paso triaje pendientes",
+  "93307392f17ee727": "Listos para resolver",
+  "4b4347a583a51a97": "Te necesitan",
+  "525dcc53cd31638d": "Sin demostrar",
+  "2e313e27253c77e2": "Cambiaron desde este informe",
+  "4a60f0faf05b4ef1": "Máquina",
+  "77b412babfa42110": "Todas las máquinas",
+  "fafcf022ae34940d": "Volver a escanear",
+  "148e7d485c39c218": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " listo para resolver."],
+        "other": [["count"], " listos para resolver."]
+      }
+    ]
+  ],
+  "fe002b4a3818a7ec": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " te necesita."],
+        "other": [["count"], " te necesitan."]
+      }
+    ]
+  ],
+  "7028dd9aea5d25ec": [
+    "Hilos: ",
+    ["total"],
+    " · Evaluados: ",
+    ["assessed"],
+    " · Sin demostrar: ",
+    ["gaps"],
+    " · Cambiados: ",
+    ["changed"]
+  ],
+  "c9789df4ed57b3e7": [["name"], ": escaneando"],
+  "df9d7513ce8c1b79": [["name"], ": no se pudo leer, no se cuenta"],
+  "d73af64b320ff2e2": [["name"], ": sin conexión, no se cuenta"],
+  "1e2405530f03bcb6": [["name"], ": desactivada en Experimentos, no se cuenta"],
+  "1171c948226fcf36": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo cambió después de este informe."],
+        "other": [["count"], " hilos cambiaron después de este informe."]
+      }
+    ]
+  ],
+  "72aea368d783279d": ["Parte de ", ["parent"]],
+  "7a8d37a1329e2fac": "Este hilo cambió después de evaluarse. Vuelve a escanear.",
+  "891b2478c4bf416e": "no leído desde el host",
+  "9ac56e75dfdecd89": ["abierta, leída ", ["read"]],
+  "bb5fad14540ff1eb": ["fusionada, leída ", ["read"]],
+  "6bba05b8bd8ad0b3": ["cerrada, leída ", ["read"]],
+  "691d357161d928c3": ["fusionada ", ["ended"], ", leída ", ["read"]],
+  "cc6e3a8c8c78e646": ["cerrada ", ["ended"], ", leída ", ["read"]],
+  "dd1d779276c4761d": ["Última solicitud: ", ["time"]],
+  "f6407c030b0f9810": ["Última ejecución terminada: ", ["time"]],
+  "fe50b273069d5d9e": ["Pospuesto hasta ", ["time"]],
+  "5140a87dc3473654": ["El límite se restablece ", ["time"]],
+  "441ac54379eecfa4": "Fijaste este hilo.",
+  "56d5da5918793edc": "La resolución automática está desactivada para este hilo.",
+  "cfc2614e69e3f6d6": "Moviste este hilo de vuelta a Activos.",
+  "63291a5107cc2715": "Tu último mensaje",
+  "602c742d38234748": "Última respuesta",
+  "f2dcc9052a386341": "Limpieza inteligente",
+  "19f49d6dd1bd57a7": "Todas las máquinas",
+  "9eda62107551fc6d": "Todos los proyectos",
+  "1ea1c909cfe12f00": [
+    "La limpieza inteligente está desactivada. Actívala para una máquina conectada en",
+    " ",
+    {
+      "t": "InlineButton",
+      "i": 1,
+      "c": "Ajustes, Experimentos"
+    },
+    "."
+  ],
+  "b7c20eb7bf2671fa": "Este informe solo lee. No cambió ningún hilo.",
+  "f7a68f856105a69f": "Volver a escanear",
+  "614c23371488c0c5": "Escaneando hilos.",
+  "d6cce3962297f627": "No hay hilos sin resolver.",
+  "2da9205e3d1fa2a6": "¿Por qué?",
+  "3fde09f51a1de2dc": "Copiar el siguiente paso",
+  "99e587ddc6b73325": "Resolver cierra las terminales inactivas, detiene las acciones configuradas para detenerse y termina los seguimientos de pull requests. Este proyecto también ejecuta su acción al resolver en el worktree. Quitar de resueltos no deshace esto.",
+  "e3e3888931a862ac": "Resolver cierra las terminales inactivas, detiene las acciones configuradas para detenerse y termina los seguimientos de pull requests. Quitar de resueltos no deshace esto."
 }
