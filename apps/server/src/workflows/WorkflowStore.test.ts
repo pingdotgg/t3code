@@ -367,6 +367,19 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
           ["r3", { threadId: "thread-3", environmentId: null }],
         ]),
       );
+
+      // A list's progress: steps done and failed, and the one started last, for every run asked.
+      yield* store.stepEnded("r2", "write", "completed", null);
+      const progress = yield* store.progress(["r1", "r2"]);
+      assert.deepStrictEqual(
+        { ...progress.get("r2"), step: { ...progress.get("r2")?.step, startedAt: "" } },
+        {
+          done: 1,
+          failed: 0,
+          step: { name: "review", kind: "agent", status: "running", startedAt: "" },
+        },
+      );
+      assert.isFalse(progress.has("r1"));
     }),
   ),
 );
