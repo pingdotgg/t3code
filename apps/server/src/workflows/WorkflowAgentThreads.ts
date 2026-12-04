@@ -34,6 +34,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as WorkflowAgentLinks from "./WorkflowAgentLinks.ts";
 import {
+  failedTurn,
   isProjectPath,
   launchOnContinue,
   WorkflowAgentError,
@@ -319,18 +320,9 @@ const make = Effect.gen(function* () {
               turnItemTypes: ["error"],
             })
             .pipe(Effect.orElseSucceed(() => ({ turnItems: [] })));
-          const failure = turnItems
-            .flatMap((item) => (item.type === "error" ? [item.failure] : []))
-            .at(-1);
-          if (failure === undefined)
-            return { ending: "failed" as const, detail: run.status, reply: "" };
-          const resets = failure.resetAt == null ? "" : `, resets at ${failure.resetAt}`;
-          return {
-            ending: "failed" as const,
-            detail: `${run.status} (${failure.class}${resets}): ${failure.message}`,
-            reply: "",
-            failureClass: failure.class,
-          };
+          return failedTurn(
+            turnItems.flatMap((item) => (item.type === "error" ? [item.failure] : [])).at(-1),
+          );
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {

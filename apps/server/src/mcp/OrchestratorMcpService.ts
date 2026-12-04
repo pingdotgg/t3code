@@ -46,6 +46,7 @@ import {
   type OrchestratorMcpThreadListResult,
   type OrchestratorMcpThreadReadInput,
   type OrchestratorMcpThreadReadResult,
+  type OrchestrationV2ProviderFailure,
   type OrchestratorMcpThreadRun,
   type OrchestratorMcpThreadSendInput,
   type OrchestratorMcpThreadSendResult,
@@ -3827,10 +3828,36 @@ const make = Effect.gen(function* () {
           input.itemId === undefined &&
           (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems),
       );
-      const recentRuns = target.runs
+      const shownRuns = target.runs
         .toSorted((left, right) => right.ordinal - left.ordinal)
-        .slice(0, runLimit)
-        .map((run) => threadRun(target, run));
+        .slice(0, runLimit);
+      // A workflow waiting on this thread from another environment backs off on the failure class.
+      const failedRunIds = shownRuns.flatMap((run) => (run.status === "failed" ? [run.id] : []));
+      const failures = new Map<string, OrchestrationV2ProviderFailure>();
+      if (failedRunIds.length > 0) {
+        const { turnItems } = yield* threadManagement
+          .getThreadRecords(input.threadId, ["turnItems"], {
+            turnItemRunIds: failedRunIds,
+            turnItemTypes: ["error"],
+          })
+          .pipe(Effect.mapError(threadManagementFailure));
+        for (const item of turnItems) {
+          if (item.type === "error" && item.runId !== null) failures.set(item.runId, item.failure);
+        }
+      }
+      const recentRuns = shownRuns.map((run) => {
+        const failure = failures.get(run.id);
+        return failure === undefined
+          ? threadRun(target, run)
+          : {
+              ...threadRun(target, run),
+              failure: {
+                class: failure.class,
+                message: failure.message,
+                ...(failure.resetAt === undefined ? {} : { resetAt: failure.resetAt }),
+              },
+            };
+      });
       const { items, start } = timelineItemsWithinBudget(
         {
           thread,

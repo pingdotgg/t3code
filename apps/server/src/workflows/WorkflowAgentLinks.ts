@@ -25,6 +25,7 @@ import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import {
   type AgentResult,
   type AgentTurn,
+  failedTurn,
   isProjectPath,
   launchOnContinue,
   WorkflowAgentError,
@@ -305,7 +306,8 @@ export const make = Effect.gen(function* () {
         limit: 1,
         runLimit: 50,
       });
-      const status = read.recentRuns.find((run) => run.runId === turnId)?.status;
+      const run = read.recentRuns.find((candidate) => candidate.runId === turnId);
+      const status = run?.status;
       if (status === undefined) {
         return yield* new WorkflowAgentError({
           reason: `Thread ${turn.threadId} in ${environment} no longer lists turn ${turnId}.`,
@@ -323,13 +325,9 @@ export const make = Effect.gen(function* () {
           ...(Option.isNone(output) ? {} : { output: output.value }),
         };
       }
-      if (
-        status === "failed" ||
-        status === "interrupted" ||
-        status === "cancelled" ||
-        status === "rolled_back"
-      ) {
-        return { ending: status === "failed" ? "failed" : "stopped", detail: status, reply: "" };
+      if (status === "failed") return failedTurn(run?.failure);
+      if (status === "interrupted" || status === "cancelled" || status === "rolled_back") {
+        return { ending: "stopped", detail: status, reply: "" };
       }
       // The wait answered for a turn that has not ended. Asking again at once would spin.
       yield* Effect.sleep("5 seconds");

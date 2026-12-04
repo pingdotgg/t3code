@@ -404,6 +404,46 @@ it.effect("a turn someone stopped there is stopped, and a refused link fails at 
   }),
 );
 
+it.effect("a turn that failed there says which provider failure ended it", () =>
+  Effect.gen(function* () {
+    const failure = {
+      class: "usage_limit",
+      message: "You have reached your quota for this period.",
+      resetAt: "2026-12-05T00:00:00.000Z",
+    };
+    const limited = peer({
+      t3_thread_wait: [{ ...waited, timedOut: false }],
+      t3_thread_read: [{ recentRuns: [{ runId: "turn-1", status: "failed", failure }], items: [] }],
+    });
+    const result = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      limited.layer,
+    );
+    assert.deepStrictEqual(result, {
+      ending: "failed",
+      detail:
+        "failed (usage_limit, resets at 2026-12-05T00:00:00.000Z): You have reached your quota for this period.",
+      reply: "",
+      failureClass: "usage_limit",
+    });
+
+    // An older environment reports no failure: the turn still died.
+    const older = peer({
+      t3_thread_wait: [{ ...waited, timedOut: false }],
+      t3_thread_read: [run("failed")],
+    });
+    const plain = yield* Effect.provide(
+      Effect.flatMap(WorkflowAgentLinks.make, (links) =>
+        links.result({ threadId: "thread-1", turnId: "turn-1" }, "env-b"),
+      ),
+      older.layer,
+    );
+    assert.deepStrictEqual(plain, { ending: "failed", detail: "failed", reply: "" });
+  }),
+);
+
 it.effect("a turn that ended without its result is waited past until a later turn gives it", () =>
   Effect.gen(function* () {
     const there = peer({

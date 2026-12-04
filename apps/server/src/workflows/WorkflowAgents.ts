@@ -64,6 +64,26 @@ export const AgentResult = Schema.Struct({
 });
 export type AgentResult = typeof AgentResult.Type;
 
+/** A turn that died, with the provider's failure when it reported one. */
+export const failedTurn = (
+  failure:
+    | {
+        readonly class: OrchestrationV2ProviderFailureClass;
+        readonly message: string;
+        readonly resetAt?: string | null | undefined;
+      }
+    | undefined,
+): AgentResult => {
+  if (failure === undefined) return { ending: "failed", detail: "failed", reply: "" };
+  const resets = failure.resetAt == null ? "" : `, resets at ${failure.resetAt}`;
+  return {
+    ending: "failed",
+    detail: `failed (${failure.class}${resets}): ${failure.message}`,
+    reply: "",
+    failureClass: failure.class,
+  };
+};
+
 /** What a continued thread says to options that only shape a new one. */
 export const launchOnContinue = new WorkflowAgentError({
   reason:
