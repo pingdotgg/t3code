@@ -20,56 +20,57 @@ describe("browser target resolver", () => {
   });
 
   it("refuses a system-browser localhost URL the client has no route to", async () => {
-    const { resolveWebSystemBrowserUrl } = await import("./browserTargetResolver");
+    const { resolveReachableExternalServerUrl } = await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-1");
-    const provesLoopbackOnly = vi.fn(() => Promise.resolve(false));
-    const resolve = () =>
-      resolveWebSystemBrowserUrl(
-        environmentId,
-        "http://localhost:3000/docs?x=1#top",
-        provesLoopbackOnly,
-      );
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com" });
-    await expect(resolve()).rejects.toThrow();
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
     readPreparedConnection.mockReturnValue(undefined);
-    await expect(resolve()).rejects.toThrow();
-    expect(provesLoopbackOnly).not.toHaveBeenCalled();
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
-    await expect(resolve()).resolves.toEqual({
-      url: "http://192.168.1.25:3000/docs?x=1#top",
-      refused: false,
-    });
+    expect(
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs?x=1#top"),
+    ).toBe("http://192.168.1.25:3000/docs?x=1#top");
   });
 
-  it("refuses the private address of a server its environment proves is loopback-only", async () => {
-    const { resolveWebSystemBrowserUrl } = await import("./browserTargetResolver");
-    const environmentId = EnvironmentId.make("environment-1");
-    const link = "http://127.0.0.1:42563/config.json";
-    // The https cases are the ones the page itself cannot test: mixed content blocks the request.
-    for (const httpBaseUrl of ["https://box.tailnet.ts.net", "http://100.64.0.7:3773"]) {
-      readPreparedConnection.mockReturnValue({ httpBaseUrl });
-      const host = new URL(httpBaseUrl).hostname;
-      await expect(
-        resolveWebSystemBrowserUrl(environmentId, link, () => Promise.resolve(true)),
-      ).resolves.toEqual({ url: `http://${host}:42563/config.json`, refused: true });
-      await expect(
-        resolveWebSystemBrowserUrl(environmentId, link, () => Promise.resolve(false)),
-      ).resolves.toEqual({ url: `http://${host}:42563/config.json`, refused: false });
+  const openOnWeb = async (url: string, loopbackOnly: boolean) => {
+    const { openPrivateAddressOnWeb } = await import("./browserTargetResolver");
+    const events: string[] = [];
+    const reportsLoopbackOnly = vi.fn(() => {
+      events.push("asked");
+      return Promise.resolve(loopbackOnly);
+    });
+    await openPrivateAddressOnWeb(url, {
+      open: (target) => Promise.resolve(void events.push(`opened ${target}`)),
+      reportsLoopbackOnly,
+      warn: (host) => void events.push(`warned ${host}`),
+    });
+    return events;
+  };
+
+  it("opens a private address its environment reports as loopback-only, then warns", async () => {
+    // A forwarder can serve the port there while every interface the environment sees refuses,
+    // and an https page cannot test the address itself, so the report never replaces the tab.
+    for (const url of [
+      "http://box.tailnet.ts.net:42563/config.json",
+      "http://100.64.0.7:42563/config.json",
+    ]) {
+      expect(await openOnWeb(url, true)).toEqual([
+        `opened ${url}`,
+        "asked",
+        `warned ${new URL(url).host}`,
+      ]);
+      expect(await openOnWeb(url, false)).toEqual([`opened ${url}`, "asked"]);
     }
   });
 
-  it("opens a loopback-only server when the environment is on the browser's machine", async () => {
-    const { resolveWebSystemBrowserUrl } = await import("./browserTargetResolver");
-    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://127.0.0.1:3773" });
-    const provesLoopbackOnly = vi.fn(() => Promise.resolve(true));
-    await expect(
-      resolveWebSystemBrowserUrl(
-        EnvironmentId.make("environment-1"),
-        "http://127.0.0.1:42563/config.json",
-        provesLoopbackOnly,
-      ),
-    ).resolves.toEqual({ url: "http://localhost:42563/config.json", refused: false });
-    expect(provesLoopbackOnly).not.toHaveBeenCalled();
+  it("does not ask about a server on the browser's own machine", async () => {
+    expect(await openOnWeb("http://localhost:42563/config.json", true)).toEqual([
+      "opened http://localhost:42563/config.json",
+    ]);
   });
 
   it("normalizes schemeless localhost server-picker values", async () => {

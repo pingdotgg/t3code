@@ -69,8 +69,8 @@ export class PortDiscovery extends Context.Service<
       watcher: AgentCommandStopWatcher,
     ) => Effect.Effect<void, never, Scope.Scope>;
     /**
-     * True only on proof that a port serves this machine alone: it accepts on loopback and
-     * refuses on every other interface. No other machine reaches such a port at any address.
+     * True only when a port accepts on loopback and refuses on every other interface of this
+     * machine. A hint, not a verdict on any client's route: a forwarder can still publish it.
      */
     readonly loopbackOnly: (port: number) => Effect.Effect<boolean>;
     /** Stops a listed server's process group, never this server, an agent CLI, or a shell. */

@@ -374,7 +374,7 @@ export class PreviewStopLocalServerError extends Schema.TaggedError<PreviewStopL
 export const PreviewLocalServerReachInput = Schema.Struct({ port: LocalServerPort });
 export type PreviewLocalServerReachInput = typeof PreviewLocalServerReachInput.Type;
 
-/** `loopbackOnly` is true only on proof: the port answers on loopback and no other interface. */
+/** `loopbackOnly`: the port answers on loopback and on no other interface the environment sees. */
 export const PreviewLocalServerReach = Schema.Struct({ loopbackOnly: Schema.Boolean });
 export type PreviewLocalServerReach = typeof PreviewLocalServerReach.Type;
 

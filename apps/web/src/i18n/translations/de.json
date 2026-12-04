@@ -6108,12 +6108,13 @@
     ["port"],
     " läuft auf einem anderen Rechner, und Portweiterleitung ist dafür gerade nicht verfügbar."
   ],
-  "2435dc3603aa2e77": [
-    "Unter ",
-    ["host"],
-    " antwortet nichts. Der Server auf localhost:",
+  "7aff2507f11c1ae1": "Dieser Link lädt möglicherweise nicht",
+  "a3064c28373d107d": [
+    "Der Server auf localhost:",
     ["port"],
-    " nimmt möglicherweise nur Verbindungen vom eigenen Rechner an."
+    " nimmt nur Verbindungen vom eigenen Rechner an, daher lehnt ",
+    ["host"],
+    " die Verbindung möglicherweise ab."
   ],
   "fe1dd442722d35a9": "Der Verknüpfungsstatus von T3 Connect konnte nicht gelesen werden.",
   "1bd3d2043eeca3bf": "Der DPoP-Schlüsselspeicher konnte nicht geöffnet werden.",

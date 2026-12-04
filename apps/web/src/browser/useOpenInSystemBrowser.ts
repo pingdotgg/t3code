@@ -2,6 +2,7 @@ import { AuthTerminalOperateScope, type EnvironmentId } from "@t3tools/contracts
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { msg } from "gt-react";
 
+import { toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
 import { m } from "~/i18n/messages";
 import { readLocalApi } from "~/localApi";
@@ -16,10 +17,14 @@ import { previewEnvironment } from "~/state/preview";
 import { useEnvironmentScope } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
 
-import { resolveWebSystemBrowserUrl, tunnelsEnvironmentLoopback } from "./browserTargetResolver";
+import {
+  openPrivateAddressOnWeb,
+  resolveReachableExternalServerUrl,
+  tunnelsEnvironmentLoopback,
+} from "./browserTargetResolver";
 
-// Short enough that the new tab still opens on the click's user activation.
-const LOCAL_SERVER_REACH_TIMEOUT_MS = 1_000;
+// A warning that arrives long after the tab opened explains nothing.
+const LOCAL_SERVER_REACH_TIMEOUT_MS = 3_000;
 
 /** The port of an http(s) URL on localhost, 127.0.0.1 or ::1; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {
@@ -67,25 +72,31 @@ export function useOpenInSystemBrowser(
       );
     if (!isElectron) {
       // No forward on the web: use the environment's own private address, or refuse.
-      const target = await resolveWebSystemBrowserUrl(environmentId, url, async () => {
-        // An environment that cannot answer in time, or predates the question, proves nothing.
-        const reach = await localServerReach(
-          { environmentId, input: { port } },
-          { signal: AbortSignal.timeout(LOCAL_SERVER_REACH_TIMEOUT_MS) },
-        );
-        return reach._tag === "Success" && reach.value.loopbackOnly;
-      }).catch(() => {
+      let reachable: string;
+      try {
+        reachable = resolveReachableExternalServerUrl(environmentId, url);
+      } catch {
         throw unreachable();
-      });
-      if (target.refused) {
-        const host = new URL(target.url).host;
-        throw new Error(
-          m(
-            msg`Nothing answers at ${{ host }}. The server on localhost:${{ port }} may only accept connections from its own machine.`,
-          ),
-        );
       }
-      await api.shell.openExternal(target.url);
+      await openPrivateAddressOnWeb(reachable, {
+        open: (target) => api.shell.openExternal(target),
+        // An environment that cannot answer in time, or predates the question, reports nothing.
+        reportsLoopbackOnly: async () => {
+          const reach = await localServerReach(
+            { environmentId, input: { port } },
+            { signal: AbortSignal.timeout(LOCAL_SERVER_REACH_TIMEOUT_MS) },
+          );
+          return reach._tag === "Success" && reach.value.loopbackOnly;
+        },
+        warn: (host) =>
+          toastManager.add({
+            type: "warning",
+            title: m(msg("This link may not load")),
+            description: m(
+              msg`The server on localhost:${{ port }} only accepts connections from its own machine, so ${{ host }} may refuse the connection.`,
+            ),
+          }),
+      });
       return;
     }
     if (locality === "local" || !tunnelsEnvironmentLoopback(environment?.entry.target)) {

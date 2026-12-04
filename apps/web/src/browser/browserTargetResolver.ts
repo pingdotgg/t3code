@@ -111,18 +111,28 @@ export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl:
 export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, false);
 
-/**
- * Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's
- * loopback. `refused` is the environment's proof that the port serves only its own machine, so
- * its private address does not serve it; the page cannot test that address itself from https.
- */
-export const resolveWebSystemBrowserUrl = async (
+/** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
+export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
-  provesLoopbackOnly: () => Promise<boolean>,
-): Promise<{ readonly url: string; readonly refused: boolean }> => {
-  const url = resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
+): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
+
+/**
+ * Opens an environment's private address from a web client, then warns when the environment
+ * reports the port as loopback-only. The report never stops the tab: only this client's own
+ * connection can prove the route, and a forwarder (userspace Tailscale) can serve a loopback
+ * port at that address with no listener the environment sees.
+ */
+export const openPrivateAddressOnWeb = async (
+  url: string,
+  input: {
+    readonly open: (url: string) => Promise<void>;
+    readonly reportsLoopbackOnly: () => Promise<boolean>;
+    readonly warn: (host: string) => void;
+  },
+): Promise<void> => {
+  await input.open(url);
+  const { hostname, host } = new URL(url);
   // A loopback address is the browser's own machine, where a loopback-only server answers.
-  const refused = !isLoopbackHost(new URL(url).hostname) && (await provesLoopbackOnly());
-  return { url, refused };
+  if (!isLoopbackHost(hostname) && (await input.reportsLoopbackOnly())) input.warn(host);
 };
