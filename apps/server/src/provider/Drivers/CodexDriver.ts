@@ -8,6 +8,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import type * as PlatformError from "effect/PlatformError";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientResponse } from "effect/http";
@@ -418,9 +420,21 @@ export const CodexDriver: ProviderDriver<
         );
 
     // `codex login` and `codex logout` rewrite auth.json outside T3.
-    if (effectiveConfig.enabled) {
-      yield* fileSystem.watch(accountKey).pipe(
+    // A missing home cannot be watched, so wait for it and recheck once it appears.
+    const authChanges: Stream.Stream<unknown, PlatformError.PlatformError> = fileSystem
+      .watch(accountKey)
+      .pipe(
         Stream.filter((event) => pathService.basename(event.path) === "auth.json"),
+        Stream.catchReason("PlatformError", "NotFound", () =>
+          Stream.fromEffect(
+            fileSystem
+              .exists(accountKey)
+              .pipe(Effect.repeat({ until: Boolean, schedule: Schedule.spaced("1 second") })),
+          ).pipe(Stream.concat(Stream.suspend(() => authChanges))),
+        ),
+      );
+    if (effectiveConfig.enabled) {
+      yield* authChanges.pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(
@@ -428,7 +442,6 @@ export const CodexDriver: ProviderDriver<
             Effect.ignoreCause({ log: true }),
           ),
         ),
-        Effect.catchReason("PlatformError", "NotFound", () => Effect.void),
         Effect.ignoreCause({ log: true }),
         Effect.forkScoped,
       );
