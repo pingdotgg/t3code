@@ -618,6 +618,10 @@ export const make = Effect.gen(function* () {
           readiness.unsubscribe();
         }),
       ),
+      // Opening finishes startup even when cancelled, so close the shell it may have started.
+      Effect.onInterrupt(() =>
+        terminalManager.close({ threadId: input.threadId, terminalId }).pipe(Effect.ignore),
+      ),
     );
 
     // Return once the terminal exists so callers can show it while a startup prompt waits.
