@@ -261,7 +261,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const parent = stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
     if (tagName === "a") {
-      if (attributed) link = element;
+      if (attributed && !inSvg) link = element;
       anchors.push(
         attributed ? null : { element, parent, tag: match[0], nested: anchors.at(-1) === null },
       );
@@ -293,7 +293,8 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
     const siblings = parent.children as ElementContent[];
     const at = siblings.indexOf(element);
-    if (at >= 0) siblings.splice(at, 1, ...flat);
+    // Not `splice(...flat)`: a long chain would pass more arguments than a call allows.
+    if (at >= 0) parent.children = siblings.slice(0, at).concat(flat, siblings.slice(at + 1));
   }
   for (const anchor of anchors) {
     if (!anchor) continue;
