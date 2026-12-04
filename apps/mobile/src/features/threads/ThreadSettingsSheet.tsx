@@ -310,6 +310,7 @@ export type ExistingThreadSettingsRouteParams = {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly draftKey: string;
+  readonly section?: "runtime";
 };
 
 type ThreadSettingsSessionValue = {
@@ -1495,11 +1496,28 @@ function ThreadSettingsPickerNavigator(props: ThreadSettingsPickerPresentation) 
 }
 
 export function ThreadSettingsPickerScreen(
-  props: ThreadSettingsSessionProps & { readonly onClose: () => void },
+  props: ThreadSettingsSessionProps & {
+    readonly onClose: () => void;
+    readonly section?: "runtime";
+  },
 ) {
+  const gt = useGT();
   return (
     <ThreadSettingsSessionProvider {...props}>
-      <ThreadSettingsPickerNavigator onClose={props.onClose} />
+      {props.section === "runtime" ? (
+        <>
+          <AppBar
+            title={gt("Runtime", { $context: "agent permission mode setting" })}
+            onClose={props.onClose}
+            hideBottomBorder
+          />
+          <ScreenContent>
+            <ThreadSettingsChoiceContent submenu={{ kind: "runtime" }} onSelected={props.onClose} />
+          </ScreenContent>
+        </>
+      ) : (
+        <ThreadSettingsPickerNavigator onClose={props.onClose} />
+      )}
     </ThreadSettingsSessionProvider>
   );
 }
@@ -1582,6 +1600,7 @@ export function ExistingThreadSettingsRouteScreen({
         rememberModelOptions(modelSelection.instanceId, modelSelection.model, options ?? []);
         updateModelSelection({ ...modelSelection, options });
       }}
+      section={route.params.section}
       runtimeMode={threadDraftSettings.runtimeMode ?? selectedThread.runtimeMode}
       onUpdateRuntimeMode={(runtimeMode) => updateComposerDraftSettings(threadKey, { runtimeMode })}
       onClose={() => navigation.goBack()}
@@ -1590,7 +1609,9 @@ export function ExistingThreadSettingsRouteScreen({
 }
 
 /** RNS owns nested sheet dismissal; Reasoning and Runtime remain ordinary pushes. */
-export function NewTaskThreadSettingsRouteScreen() {
+export function NewTaskThreadSettingsRouteScreen({
+  route,
+}: StaticScreenProps<{ readonly section?: "runtime" } | undefined>) {
   const flow = useNewTaskFlow();
   const navigation = useNavigation<NativeStackNavigationProp<Record<string, object | undefined>>>();
   const optionDescriptors = resolveProviderOptionDescriptors({
@@ -1612,6 +1633,7 @@ export function NewTaskThreadSettingsRouteScreen() {
       restoreSelection={withRememberedModelOptions}
       optionDescriptors={optionDescriptors}
       onUpdateOptionSelections={flow.setSelectedModelOptions}
+      section={route.params?.section}
       runtimeMode={flow.runtimeMode}
       onUpdateRuntimeMode={flow.setRuntimeMode}
       onClose={() => navigation.goBack()}

@@ -45,6 +45,7 @@ import {
 import type {
   EnvironmentId,
   MessageId,
+  ModelSelection,
   RuntimeRequestId,
   ScopedThreadRef,
   ServerConfig as T3ServerConfig,
@@ -210,6 +211,8 @@ import {
   type ThreadComposerProps,
 } from "./ThreadComposer";
 import { ComposerPopoverHost } from "./ComposerPopoverHost";
+import { ModelSwitcherBackdrop } from "./ModelSwitcherBackdrop";
+import { useHardwareBack } from "../../lib/backHandler";
 import { ThreadFeed, type ThreadFeedHistoryControls } from "./ThreadFeed";
 import { WorkspaceMutationIdProvider } from "./WorkspaceMutationIdProvider";
 import { useThreadTurnSubagents } from "./ThreadAgentsSheet";
@@ -226,13 +229,9 @@ import { voiceInputBlocksSubmission } from "@t3tools/client-runtime/voice-input"
 
 export interface ThreadDetailScreenProps {
   readonly draftMode?: {
-    /** viewportHeight excludes the composer so draft chrome can resize it without feedback. */
-    readonly content: (
-      headerInset: number,
-      bottomInset: number,
-      viewportHeight: number,
-    ) => React.ReactNode;
     readonly controls: (viewportHeight: number) => React.ReactNode;
+    readonly placeholder: string;
+    readonly onSelectModelPreset: (selection: ModelSelection) => void;
     readonly editorRef: React.RefObject<ComposerEditorHandle | null>;
     readonly sendBlockedReason: string | null;
     readonly interactionLocked: boolean;
@@ -997,6 +996,19 @@ function ThreadDetailBody(
   const questionInFlow = Platform.OS === "android" && activeUserInputRequestId !== null;
   const composerSlotHidden =
     activeUserInputRequestId !== null || props.creationState?.kind === "failed";
+  const showContent = props.showContent ?? true;
+  const modelSwitcherDraftKey = props.composerDraftKey ?? selectedThreadKey;
+  const [openModelSwitcherKey, setOpenModelSwitcherKey] = useState<string | null>(null);
+  const canShowModelSwitcher =
+    showContent && !composerSlotHidden && props.activePendingApproval === null;
+  const showModelSwitcher = canShowModelSwitcher && openModelSwitcherKey === modelSwitcherDraftKey;
+  if (openModelSwitcherKey !== null && !showModelSwitcher) setOpenModelSwitcherKey(null);
+  const dismissModelSwitcher = () => setOpenModelSwitcherKey(null);
+  useHardwareBack(showModelSwitcher, () => {
+    dismissModelSwitcher();
+    return true;
+  });
+  useFocusEffect(useCallback(() => () => setOpenModelSwitcherKey(null), []));
   const pendingMessageEditBlocked =
     queuedRunEditBlockedReason(
       { openQuestionCount: activeUserInputRequestId === null ? 0 : 1 },
@@ -1080,7 +1092,8 @@ function ThreadDetailBody(
     );
   };
   const screenAreaHeight = screenHeight ?? windowHeight;
-  const draftViewportHeight = screenAreaHeight - navigationHeaderHeight - liveKeyboardHeight;
+  const composerViewportHeight =
+    screenAreaHeight - navigationHeaderHeight - (keyboardStickyEnabled ? liveKeyboardHeight : 0);
   // The question card reads the keyboard frame on the UI thread, in the same frame the sticky
   // view translates, so it gets the full height while the keyboard is closed and never crosses
   // the header while the keyboard moves.
@@ -1235,7 +1248,6 @@ function ThreadDetailBody(
       setUserInputToggle({ requestId: activeUserInputRequestId, collapsed: true });
     }
   };
-  const showContent = props.showContent ?? true;
   // Showing the thread counts as viewing it, before its live shell arrives too.
   useAtomMount(
     threadVisitTracker(
@@ -1505,15 +1517,11 @@ function ThreadDetailBody(
   return (
     <View className="flex-1" onLayout={handleScreenLayout}>
       {!usesNativeWorkspaceColumns ? <NativeLayoutObserver onChange={setScreenMetrics} /> : null}
-      {props.draftMode ? (
-        props.draftMode.content(
-          navigationHeaderHeight,
-          liveKeyboardHeight + estimatedOverlayHeight + 24,
-          draftViewportHeight,
-        )
-      ) : showContent ? (
+      {showContent && !props.draftMode ? (
         <View
           style={{ flex: 1 }}
+          accessibilityElementsHidden={showModelSwitcher}
+          importantForAccessibility={showModelSwitcher ? "no-hide-descendants" : "auto"}
           onTouchStart={handleFeedTouchStart}
           onTouchMove={handleFeedTouchMove}
           onTouchEnd={handleFeedTouchEnd}
@@ -1613,6 +1621,8 @@ function ThreadDetailBody(
           onOpen={openBrowserPreview}
         />
       ) : null}
+
+      {showModelSwitcher ? <ModelSwitcherBackdrop onDismiss={dismissModelSwitcher} /> : null}
 
       {showContent ? (
         <KeyboardStickyView
@@ -1934,10 +1944,16 @@ function ThreadDetailBody(
                             ? props.activePendingApproval.supportsFeedback
                               ? gt("Send feedback to decline this request")
                               : gt("Send a message to decline and redirect the agent")
-                            : gt("Ask anything")
+                            : (props.draftMode?.placeholder ?? gt("Ask anything"))
                         }
                         contentMaxWidth={contentMaxWidth}
-                        draftControls={props.draftMode?.controls(draftViewportHeight)}
+                        viewportHeight={composerViewportHeight}
+                        draftControls={props.draftMode?.controls(composerViewportHeight)}
+                        onSelectDraftModelPreset={props.draftMode?.onSelectModelPreset}
+                        modelSwitcherOpen={showModelSwitcher}
+                        onModelSwitcherOpenChange={(open) =>
+                          setOpenModelSwitcherKey(open ? modelSwitcherDraftKey : null)
+                        }
                         connectionState={props.connectionStateLabel}
                         environmentLabel={props.environmentLabel}
                         selectedThread={props.selectedThread}

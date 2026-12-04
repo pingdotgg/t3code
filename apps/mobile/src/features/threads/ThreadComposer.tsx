@@ -6,6 +6,15 @@ import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
+import { mobilePreferencesAtom } from "../../state/preferences";
+import { selectThreadModel } from "../../state/thread-model-selection";
+import { describeModelPresetEffort, resolveModelPreset } from "../../lib/modelPresets";
+import { ModelPresetRail } from "./ModelPresetRail";
+import {
+  modelSupportsPresetRuntime,
+  presetSelectionKey,
+  suggestedModelPresets,
+} from "./model-preset-switcher";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import {
@@ -28,7 +37,7 @@ import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/n
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { Keyboard, Platform, View } from "react-native";
+import { Keyboard, Platform, Pressable, View } from "react-native";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -40,6 +49,7 @@ import {
 import Animated, { FadeIn, FadeOut, ReduceMotion } from "react-native-reanimated";
 import { useUniwindTheme } from "../../lib/useUniwindTheme";
 import { themeColorWithAlpha } from "../../lib/mobileTheme";
+import { SYSTEM_FONT_FAMILY } from "../../lib/fontFamilies";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import {
@@ -70,6 +80,7 @@ import {
   COMPOSER_BOTTOM_GUTTER,
   COMPOSER_TRANSITION_DURATION_MS,
   ComposerSurface,
+  EXPANDED_COMPOSER_MIN_VIEWPORT_HEIGHT,
   INLINE_EDITOR_MIN_WIDTH,
   useComposerChrome,
   useCompactComposerEditor,
@@ -124,6 +135,7 @@ import { useVoiceInputController } from "../voice-input/useVoiceInputController"
 import { resolveVoiceComposerPresentation } from "../voice-input/voiceInputPresentation";
 import type { ExistingThreadSettingsRouteParams } from "./ThreadSettingsSheet";
 import { perfProbe } from "../development/perf-probe-hooks";
+import { RUNTIME_MODE_CHOICES } from "./thread-settings-options";
 import {
   useThreadSettingsSheetPresentation,
   type NavigationWithFinishTransitioning,
@@ -139,7 +151,11 @@ export interface ThreadComposerProps {
   readonly canOperateThread: boolean;
   readonly placeholder: string;
   readonly contentMaxWidth?: number;
+  readonly viewportHeight: number;
   readonly draftControls?: ReactNode;
+  readonly onSelectDraftModelPreset?: (selection: ModelSelection) => void;
+  readonly modelSwitcherOpen: boolean;
+  readonly onModelSwitcherOpenChange: (open: boolean) => void;
   readonly bottomInset?: number;
   readonly connectionState: RemoteClientConnectionState;
   readonly environmentLabel: string | null;
@@ -257,6 +273,16 @@ function SendActionButton(props: {
   );
 }
 
+function readComposerUsageLimits(config: T3ServerConfig | null, selection: ModelSelection) {
+  return collectProviderUsageLimits(
+    selection.instanceId,
+    config?.providers ?? [],
+    config?.usageLimitSources ?? [],
+    Date.now(),
+    selection.model,
+  );
+}
+
 export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps) {
   const gt = useGT();
   const messages = useMessages();
@@ -276,17 +302,18 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
     editorRef: inputRef,
-    onPresent: () => {
+    onPresent: (section) => {
       if (settingsRoutePresentedRef.current) return;
       settingsRoutePresentedRef.current = true;
       // The draft composer edits the new-task flow, which owns its own settings route.
       navigation.dispatch(
         props.isDraft
-          ? StackActions.push("NewTaskThreadSettings")
+          ? StackActions.push("NewTaskThreadSettings", section ? { section } : undefined)
           : StackActions.push("ThreadSettingsSheet", {
               environmentId: props.environmentId,
               threadId: props.selectedThread.id,
               draftKey: composerDraftKey,
+              ...(section ? { section } : {}),
             } satisfies ExistingThreadSettingsRouteParams),
       );
     },
@@ -398,13 +425,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const sendLabel = sendPresentation.label;
   const openUsageLimits = () => {
-    const report = collectProviderUsageLimits(
-      currentModelSelection.instanceId,
-      props.serverConfig?.providers ?? [],
-      props.serverConfig?.usageLimitSources ?? [],
-      Date.now(),
-      currentModelSelection.model,
-    );
+    const report = readComposerUsageLimits(props.serverConfig, currentModelSelection);
     onShowUsageLimits(report);
     if (!report) {
       Dialog.alert(
@@ -444,7 +465,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     offersUsageLimits: usageLimitsOffered,
     onUsageLimits:
       usageLimitsOffered && draftAttachments.length === 0 ? openUsageLimits : undefined,
-    onOpenModelPicker: settingsSheetPresentation.open,
+    onOpenModelPicker: () => settingsSheetPresentation.open(),
     modelOptions: mentionModelOptions,
     modelProviders: props.serverConfig?.providers,
     ...(props.onFreshSession === undefined ? {} : { onFreshSession: props.onFreshSession }),
@@ -468,6 +489,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   );
   const isVoiceInputPresented = voicePresentation.statusKind === "active";
   const isExpanded = isFocused || settingsSheetPresentation.keepsComposerExpanded;
+  const hasRoomForExpandedEditor = props.viewportHeight >= EXPANDED_COMPOSER_MIN_VIEWPORT_HEIGHT;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const [compactRowWidth, setCompactRowWidth] = useState(0);
   const compactAttachmentLimit = compactRowWidth >= 500 ? 3 : 1;
@@ -476,6 +498,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     bodyText,
     draftMessage,
     Platform.OS === "ios" && isFocused,
+    {
+      keepExpanded: hasRoomForExpandedEditor && (props.isDraft === true || isExpanded),
+      lineLimit: hasRoomForExpandedEditor ? 4 : 2,
+    },
   );
   const showsCompactDictation = isVoiceInputPresented;
   const isToolbarVisible = isVoiceInputPresented;
@@ -504,6 +530,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     hasContent &&
     !contextImports[composerDraftKey] &&
     !isSubmissionLocked &&
+    !props.modelSwitcherOpen &&
     sendBlockedReason === null &&
     !modelUnavailable;
 
@@ -552,7 +579,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     onEditorFocusChange?.(false);
   };
   const handleSend = async (followUp?: ActiveTurnComposerAction) => {
-    if (isSubmissionLocked || sendBlockedReason !== null) return;
+    if (isSubmissionLocked || props.modelSwitcherOpen || sendBlockedReason !== null) return;
     // Sending now would leave a still-converting pasted image out of the turn, so wait for it.
     if (nativeImageSubmit.deferSend(followUp)) return;
     if (pendingPastedTextAttachmentCountRef.current > 0) return;
@@ -595,7 +622,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const nativeImageSubmit = useSubmitAfterNativeImages({
     draftKey: composerDraftKey,
     readResetGeneration,
-    blocked: isSubmissionLocked || sendBlockedReason !== null,
+    blocked: isSubmissionLocked || props.modelSwitcherOpen || sendBlockedReason !== null,
     onPasteImages: props.onNativePasteImages,
     onSubmit: (followUp) => void handleSend(followUp),
   });
@@ -603,8 +630,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const lockedProviderInstanceId = props.canSwitchProvider
     ? undefined
     : currentModelSelection.instanceId;
+  const composerServerConfig = serverConfigForCwd(props.serverConfig, props.projectCwd);
   const modelOptions = buildModelOptions(
-    serverConfigForCwd(props.serverConfig, props.projectCwd),
+    composerServerConfig,
     currentModelSelection,
     lockedProviderInstanceId,
     props.selectedThread.projectId,
@@ -616,7 +644,73 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         option.selection.model === currentModelSelection.model,
     ) ?? null;
   const openSettings = () => {
+    props.onModelSwitcherOpenChange(false);
     settingsSheetPresentation.open();
+  };
+  const modelPreferences = useAtomValue(mobilePreferencesAtom);
+  const savedPresets = AsyncResult.isSuccess(modelPreferences)
+    ? modelPreferences.value.modelPresets?.filter(
+        (preset) => preset.environmentId === props.environmentId,
+      )
+    : undefined;
+  const showPresetRail = props.modelSwitcherOpen && !props.hidden;
+  const presetCatalog =
+    showPresetRail && props.connectionState === "connected"
+      ? buildModelOptions(
+          composerServerConfig,
+          null,
+          lockedProviderInstanceId,
+          props.selectedThread.projectId,
+        )
+      : [];
+  const runtimeMode = props.selectedThread.runtimeMode;
+  const presets =
+    showPresetRail && AsyncResult.isSuccess(modelPreferences)
+      ? savedPresets?.length
+        ? savedPresets
+        : suggestedModelPresets(props.environmentId, currentModelSelection, presetCatalog)
+      : [];
+  const canApplyPreset = props.canOperateThread && !isSubmissionLocked && !props.redirectsApproval;
+  const stops = presets.map((preset) => {
+    const option = resolveModelPreset(preset, presetCatalog);
+    return {
+      id: preset.id,
+      label: preset.label?.trim() || option?.shortName || option?.label || preset.selection.model,
+      effort: option ? describeModelPresetEffort(option, preset.selection) : "",
+      accentColor: option?.providerBadge?.accentColor,
+      available:
+        canApplyPreset && option !== null && modelSupportsPresetRuntime(option, runtimeMode),
+    };
+  });
+  const modelSelectionKey = showPresetRail ? presetSelectionKey(currentModelSelection) : null;
+  const currentPresetIndex = presets.findIndex(
+    (preset) => presetSelectionKey(preset.selection) === modelSelectionKey,
+  );
+  const applyModelPreset = (id: string) => {
+    const preset = presets.find((candidate) => candidate.id === id);
+    const option = preset && resolveModelPreset(preset, presetCatalog);
+    if (
+      !showPresetRail ||
+      !canApplyPreset ||
+      !preset ||
+      !option ||
+      !modelSupportsPresetRuntime(option, runtimeMode)
+    )
+      return;
+    props.onModelSwitcherOpenChange(false);
+    if (modelSelectionKey === presetSelectionKey(preset.selection)) return;
+    if (props.isDraft) {
+      props.onSelectDraftModelPreset?.(preset.selection);
+    } else {
+      selectThreadModel(
+        {
+          environmentId: props.environmentId,
+          threadId: props.selectedThread.id,
+          draftKey: composerDraftKey,
+        },
+        preset.selection,
+      );
+    }
   };
 
   useFocusEffect(() => {
@@ -686,6 +780,8 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     </>
   ) : null;
 
+  const runtimeChoice = RUNTIME_MODE_CHOICES.find((choice) => choice.mode === runtimeMode);
+  const runtimeLabel = gt("Runtime", { $context: "agent permission mode setting" });
   const modelControl = (
     // Only the expanded label can truncate; shrinking the icon-only control clips the icon.
     <View className={compactEditor.isExpanded ? "min-w-0 shrink" : "shrink-0"}>
@@ -698,7 +794,15 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         prompt={draftMessage}
         surfaceColor={composerPanel}
         iconOnly={!compactEditor.isExpanded}
-        onPress={openSettings}
+        onPress={() => {
+          if (
+            props.viewportHeight < EXPANDED_COMPOSER_MIN_VIEWPORT_HEIGHT ||
+            props.redirectsApproval
+          )
+            openSettings();
+          else props.onModelSwitcherOpenChange(!showPresetRail);
+        }}
+        onLongPress={openSettings}
       />
     </View>
   );
@@ -754,9 +858,30 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         style={{ maxWidth: props.contentMaxWidth }}
       >
         {props.draftControls}
-        {!isSubmissionLocked &&
-        composerMenu.trigger &&
-        (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request") ? (
+        {showPresetRail ? (
+          <ComposerPopoverAnchor>
+            <ModelPresetRail
+              key={JSON.stringify([modelSelectionKey, ...stops.map((stop) => stop.id)])}
+              currentLabel={
+                currentModelOption?.shortName ??
+                currentModelOption?.label ??
+                currentModelSelection.model
+              }
+              stops={stops}
+              currentEffort={
+                currentModelOption
+                  ? describeModelPresetEffort(currentModelOption, currentModelSelection)
+                  : ""
+              }
+              initialIndex={currentPresetIndex}
+              onApply={applyModelPreset}
+              onDismiss={() => props.onModelSwitcherOpenChange(false)}
+              onOpenLibrary={openSettings}
+            />
+          </ComposerPopoverAnchor>
+        ) : !isSubmissionLocked &&
+          composerMenu.trigger &&
+          (composerMenu.items.length > 0 || composerMenu.trigger.kind === "pull-request") ? (
           <ComposerPopoverAnchor>
             <ComposerCommandPopover
               items={composerMenu.items}
@@ -798,10 +923,11 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
         ) : null}
 
         <ComposerSurface
+          accessibilityHidden={showPresetRail}
           animateLayout={false}
           style={{
             borderRadius: usesLargeControls ? 31 : 27,
-            borderCurve: "circular",
+            borderCurve: "continuous",
             overflow: "hidden",
             paddingVertical: surfacePaddingVertical,
           }}
@@ -1003,6 +1129,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                   {...compactEditor.editorProps}
                   textStyle={{
                     ...bodyText,
+                    fontFamily: SYSTEM_FONT_FAMILY,
                     color: foregroundColor,
                   }}
                 />
@@ -1032,18 +1159,43 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               ) : null}
               <View
                 className="min-w-0 shrink flex-row items-center"
-                style={
-                  compactEditor.isExpanded ? { flex: 1, justifyContent: "flex-end" } : undefined
-                }
+                style={compactEditor.isExpanded ? { flex: 1 } : undefined}
               >
                 <Animated.View
                   key={compactEditor.isExpanded ? "expanded" : "compact"}
-                  className="min-w-0 shrink flex-row items-center"
+                  className={
+                    compactEditor.isExpanded
+                      ? "min-w-0 flex-1 flex-row items-center"
+                      : "min-w-0 shrink flex-row items-center"
+                  }
                   entering={compactEditor.toolbarControlsEntering}
                 >
                   {compactControl}
                   {modelControl}
                 </Animated.View>
+                {compactEditor.isExpanded ? (
+                  <Pressable
+                    accessibilityLabel={
+                      runtimeChoice
+                        ? `${runtimeLabel}, ${messages(runtimeChoice.label)}`
+                        : runtimeLabel
+                    }
+                    accessibilityRole="button"
+                    accessibilityState={{ disabled: isSubmissionLocked }}
+                    className="size-[44px] shrink-0 items-center justify-center rounded-full active:bg-subtle"
+                    disabled={isSubmissionLocked}
+                    onPress={() => settingsSheetPresentation.open("runtime")}
+                  >
+                    <SymbolView
+                      name="exclamationmark.shield"
+                      size={19}
+                      tintColorClassName={
+                        runtimeMode === "full-access" ? "accent-warning-foreground" : "accent-icon"
+                      }
+                      type="monochrome"
+                    />
+                  </Pressable>
+                ) : null}
                 <ComposerDictationStartAction
                   size={usesLargeControls ? "large" : "regular"}
                   state={voiceInput.state}
@@ -1150,6 +1302,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
               </ComposerToolbarRow>
             </ComposerDictationToolbar>
           </Animated.View>
+          {showPresetRail ? (
+            <Pressable
+              accessible={false}
+              className="absolute inset-0"
+              onPress={() => props.onModelSwitcherOpenChange(false)}
+            />
+          ) : null}
         </ComposerSurface>
 
         {props.connectionState === "connected" && operateDenied ? (

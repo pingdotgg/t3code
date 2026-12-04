@@ -114,6 +114,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg("auto-resume", { $context: "settings search keyword" }),
     msg("thread behavior", { $context: "settings search keyword" }),
   ],
+  SettingsModelSwitcher: [
+    msg("model presets", { $context: "settings search keyword" }),
+    msg("effort", { $context: "settings search keyword" }),
+  ],
   SettingsFollowUp: [
     msg("follow-ups", { $context: "settings search keyword" }),
     msg("queue", { $context: "settings search keyword" }),

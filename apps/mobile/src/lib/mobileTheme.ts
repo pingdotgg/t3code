@@ -453,7 +453,21 @@ export function getMobileThemeColors(
   appearance: MobileThemeAppearance,
 ): ThemeColors {
   if (themeId === DEFAULT_MOBILE_THEME_ID) {
-    return appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
+    return appearance === "dark"
+      ? {
+          ...T3_CODE_DARK_THEME_COLORS,
+          canvas: "#000000",
+          chrome: "#000000",
+          toolbar: "#000000",
+          toolbarForeground: "#ffffff",
+          text: "#ffffff",
+          sidebarForeground: "#ffffff",
+          sidebarControlSurface: "#111111",
+          sidebarRowActive: "#1c1c1c",
+          messageSurface: "#252525",
+          messageForeground: "#ffffff",
+        }
+      : T3_CODE_LIGHT_THEME_COLORS;
   }
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;
   return getThemeColorsForAppearance(theme, appearance) ?? theme.colors;
@@ -476,14 +490,11 @@ export function getMobileThemeVariables(
           : colors.surface
         : colors.muted;
   const mobileColors =
-    themeId === DEFAULT_MOBILE_THEME_ID
+    themeId === DEFAULT_MOBILE_THEME_ID && appearance === "light"
       ? {
           ...colors,
           messageSurface: flattenThemeColor(
-            themeColorWithAlpha(
-              appearance === "dark" ? colors.sidebarRowActive : colors.border,
-              0.3,
-            ),
+            themeColorWithAlpha(colors.border, 0.3),
             colors.messageSurface,
           ),
         }
@@ -506,6 +517,9 @@ export function getMobileThemePreviewColors(
   themeId: MobileThemeId,
   appearance: MobileThemeAppearance,
 ): ThemePreviewColors {
+  if (themeId === DEFAULT_MOBILE_THEME_ID && appearance === "dark") {
+    return { ...STANDARD_THEME_PREVIEW_COLORS.dark, canvas: "#000000" };
+  }
   if (themeId === DEFAULT_MOBILE_THEME_ID || themeId === "material-you")
     return STANDARD_THEME_PREVIEW_COLORS[appearance];
   const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId) ?? T3_CHAT_THEME;

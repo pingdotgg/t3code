@@ -27,7 +27,7 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
-  const { toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
+  const { layout, toggleAuxiliaryPane, startNewTask } = useAdaptiveWorkspaceLayout();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
@@ -45,6 +45,31 @@ export function ThreadHeader(props: {
       ]
     : [];
   const menus = [gitMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu !== null);
+  const compactMenus: readonly AppBarMenu[] =
+    actions.length === 0 && menus.length === 0
+      ? []
+      : [
+          {
+            title: gt("More actions"),
+            icon: "ellipsis",
+            items: [
+              ...actions.map((action) => ({
+                id: "files",
+                title: action.accessibilityLabel,
+                icon: "folder",
+                disabled: action.disabled,
+                selected: action.selected,
+                onPress: action.onPress,
+              })),
+              ...menus.map((menu) => ({
+                id: menu.title,
+                title: menu.title,
+                icon: String(menu.icon),
+                items: menu.items,
+              })),
+            ],
+          },
+        ];
 
   return (
     <AppBar
@@ -61,8 +86,8 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
-      actions={actions}
-      menus={menus}
+      actions={layout.usesSplitView ? actions : undefined}
+      menus={layout.usesSplitView ? menus : compactMenus}
       hideBottomBorder
     />
   );

@@ -1,3 +1,3 @@
-<svg width="74" height="74" viewBox="0 0 74 74" fill="none" xmlns="http://www.w3.org/2000/svg">
-<circle cx="37" cy="37" r="28" stroke="black" stroke-width="10"/>
+<svg width="120" height="120" viewBox="0 0 120 120" xmlns="http://www.w3.org/2000/svg">
+  <path fill="black" d="M28 103C9 90 2 73 4 55C7 27 30 8 60 8C91 8 113 28 116 55C118 74 108 92 93 105C105 89 109 72 105 58C100 39 82 26 60 26C38 26 23 40 16 59C10 76 15 91 28 103Z M60 38C62 56 69 61 89 65C69 68 62 74 60 95C58 74 51 68 31 65C51 61 58 56 60 38Z M44 72C31 82 31 90 44 89C65 88 91 76 95 64C98 57 91 54 81 55C98 51 106 58 102 68C95 82 68 95 43 97C23 98 22 86 44 72Z" />
 </svg>

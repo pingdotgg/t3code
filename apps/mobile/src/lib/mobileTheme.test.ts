@@ -3,8 +3,6 @@ import {
   BUILT_IN_THEME_IDS,
   BUILT_IN_THEMES,
   T3_CHAT_THEME,
-  T3_CODE_LIGHT_THEME_COLORS,
-  T3_CODE_DARK_THEME_COLORS,
   MOBILE_THEME_IDS,
   getThemeColorsForAppearance,
 } from "@t3tools/shared/themePalettes";
@@ -19,6 +17,7 @@ import {
   createMobileThemeVariables,
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
+  getMobileThemeColors,
   getMobileThemeVariables,
   resolveMobileThemeIds,
   themeColorWithAlpha,
@@ -67,14 +66,12 @@ describe("mobile themes", () => {
     );
   });
 
-  it.each(MOBILE_THEME_IDS)("uses the web color roles for %s in both appearances", (themeId) => {
+  it.each(MOBILE_THEME_IDS)("uses the mobile color roles for %s in both appearances", (themeId) => {
     for (const appearance of ["light", "dark"] as const) {
       const theme = BUILT_IN_THEMES.find((candidate) => candidate.id === themeId);
       const colors = theme
         ? getThemeColorsForAppearance(theme, appearance)!
-        : appearance === "dark"
-          ? T3_CODE_DARK_THEME_COLORS
-          : T3_CODE_LIGHT_THEME_COLORS;
+        : getMobileThemeColors(themeId, appearance);
       const variables =
         themeId === DEFAULT_MOBILE_THEME_ID
           ? readDefaultMobileThemeVariables(appearance)
@@ -142,6 +139,15 @@ describe("mobile themes", () => {
         ),
       ).toBeGreaterThanOrEqual(4.5);
     }
+  });
+
+  it("uses the Halo dark palette for the canvas, composer, and user messages", () => {
+    const variables = getMobileThemeVariables(DEFAULT_MOBILE_THEME_ID, "dark");
+    expect(variables["--color-screen"]).toBe("#000000");
+    expect(variables["--color-sheet-solid"]).toBe("#000000");
+    expect(variables["--color-foreground"]).toBe("#ffffff");
+    expect(variables["--color-user-bubble"]).toBe("#252525");
+    expect(variables["--color-composer-surface"]).toBe("rgba(28, 28, 28, 0.9)");
   });
 
   it.each(MOBILE_THEME_IDS)("keeps %s sidebar text readable on Android", (themeId) => {

@@ -21,6 +21,7 @@ export function ComposerModelControl(props: {
   readonly size?: "regular" | "large";
   readonly iconOnly?: boolean;
   readonly onPress: () => void;
+  readonly onLongPress?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -62,31 +63,39 @@ export function ComposerModelControl(props: {
       ]
         .filter(Boolean)
         .join(", ")}
+      accessibilityHint={
+        props.onLongPress ? gt("Touch and hold to open the full model library") : undefined
+      }
       size={props.size}
       disabled={props.disabled}
       emphasized
-      renderIcon={(size) =>
-        badge?.showBadge ? (
-          <ProviderInstanceIcon
-            iconUrl={props.modelOption?.providerIconUrl}
-            provider={props.modelOption?.providerDriver}
-            displayName={badge.displayName}
-            accentColor={badge.accentColor}
-            showBadge
-            surfaceColor={props.surfaceColor}
-            size={size}
-          />
-        ) : (
-          <ProviderIcon
-            iconUrl={props.modelOption?.providerIconUrl}
-            provider={props.modelOption?.providerDriver}
-            size={size}
-          />
-        )
+      renderIcon={
+        badge?.showBadge
+          ? (size) => (
+              <ProviderInstanceIcon
+                iconUrl={props.modelOption?.providerIconUrl}
+                provider={props.modelOption?.providerDriver}
+                displayName={badge.displayName}
+                accentColor={badge.accentColor}
+                showBadge
+                surfaceColor={props.surfaceColor}
+                size={size}
+              />
+            )
+          : props.iconOnly
+            ? (size) => (
+                <ProviderIcon
+                  iconUrl={props.modelOption?.providerIconUrl}
+                  provider={props.modelOption?.providerDriver}
+                  size={size}
+                />
+              )
+            : undefined
       }
       label={providerNameLabel ?? shortLabel}
       labelEllipsizeMode={providerNameLabel ? "middle" : undefined}
       iconOnly={props.iconOnly}
+      showChevron={props.iconOnly}
       suffixWidth={providerNameLabel ? 96 : undefined}
       suffix={
         providerNameLabel ? (
@@ -116,6 +125,7 @@ export function ComposerModelControl(props: {
       }
       maxWidth="100%"
       onPress={props.onPress}
+      onLongPress={props.onLongPress}
     />
   );
 }

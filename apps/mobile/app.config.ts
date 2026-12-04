@@ -22,9 +22,6 @@ const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 // would fall back to Expo's own ingest; `.invalid` never resolves (RFC 6761).
 const observeEndpointUrl = "https://observe.invalid";
 
-const HALO_ICON = "./assets/halo/icon.png";
-const androidAdaptiveForeground = "./assets/halo/android-foreground.png";
-
 if (
   isIosPersonalTeamBuild &&
   (!personalTeamBundleIdentifier ||
@@ -35,43 +32,16 @@ if (
   );
 }
 
-const DEVELOPMENT_ASSETS = {
-  appIcon: HALO_ICON,
-  iosIcon: HALO_ICON,
+const HALO_ASSETS = {
+  icon: "./assets/halo/icon.png",
+  iosTintedIcon: "./assets/halo/ios-tinted.png",
   splashIcon: "./assets/halo/splash.png",
-  androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: "#1B2440",
-  androidAdaptiveBackgroundImage: undefined,
+  backgroundColor: "#01011D",
+  androidAdaptiveForeground: "./assets/halo/android-foreground.png",
   androidSplashIcon: "./assets/halo/android-splash.png",
   androidMonochromeIcon: "./assets/halo/android-mark.png",
   androidNotificationIcon: "./assets/halo/notification.png",
-  androidNotificationColor: "#F5C451",
-} as const;
-
-const PREVIEW_ASSETS = {
-  appIcon: HALO_ICON,
-  iosIcon: HALO_ICON,
-  splashIcon: "./assets/halo/splash.png",
-  androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: "#1B2440",
-  androidAdaptiveBackgroundImage: undefined,
-  androidSplashIcon: "./assets/halo/android-splash.png",
-  androidMonochromeIcon: "./assets/halo/android-mark.png",
-  androidNotificationIcon: "./assets/halo/notification.png",
-  androidNotificationColor: "#F5C451",
-} as const;
-
-const RELEASE_ASSETS = {
-  appIcon: HALO_ICON,
-  iosIcon: HALO_ICON,
-  splashIcon: "./assets/halo/splash.png",
-  androidAdaptiveForeground,
-  androidAdaptiveBackgroundColor: "#070A14",
-  androidAdaptiveBackgroundImage: undefined,
-  androidSplashIcon: "./assets/halo/android-splash.png",
-  androidMonochromeIcon: "./assets/halo/android-mark.png",
-  androidNotificationIcon: "./assets/halo/notification.png",
-  androidNotificationColor: "#F5C451",
+  androidNotificationColor: "#19A7FF",
 } as const;
 
 const VARIANT_CONFIG = {
@@ -81,7 +51,6 @@ const VARIANT_CONFIG = {
     iosBundleIdentifier: "com.columbuslabs.halo.dev",
     androidPackage: "com.columbuslabs.halo.dev",
     relyingParty: "clerk.t3.codes",
-    assets: DEVELOPMENT_ASSETS,
   },
   preview: {
     appName: "Halo Preview",
@@ -89,7 +58,6 @@ const VARIANT_CONFIG = {
     iosBundleIdentifier: "com.columbuslabs.halo.preview",
     androidPackage: "com.columbuslabs.halo.preview",
     relyingParty: "clerk.t3.codes",
-    assets: PREVIEW_ASSETS,
   },
   production: {
     appName: "Halo",
@@ -97,7 +65,6 @@ const VARIANT_CONFIG = {
     iosBundleIdentifier: "com.columbuslabs.halo",
     androidPackage: "com.columbuslabs.halo",
     relyingParty: "clerk.t3.codes",
-    assets: RELEASE_ASSETS,
   },
 } as const;
 
@@ -242,14 +209,18 @@ const config: ExpoConfig = {
     policy: runtimeVersionPolicy,
   },
   orientation: "portrait",
-  icon: variant.assets.appIcon,
+  icon: HALO_ASSETS.icon,
   userInterfaceStyle: "automatic",
   // Halo has no EAS project yet; the upstream URL would pull T3 Code's OTA bundles into this app.
   updates: {
     enabled: false,
   },
   ios: {
-    icon: variant.assets.iosIcon,
+    icon: {
+      light: HALO_ASSETS.icon,
+      dark: HALO_ASSETS.icon,
+      tinted: HALO_ASSETS.iosTintedIcon,
+    },
     supportsTablet: true,
     requireFullScreen: process.env.T3_SHOWCASE_CAPTURE_BUILD === "1",
     bundleIdentifier: iosBundleIdentifier,
@@ -294,18 +265,15 @@ const config: ExpoConfig = {
     },
   },
   android: {
-    icon: variant.assets.appIcon,
+    icon: HALO_ASSETS.icon,
     package: variant.androidPackage,
     ...(repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE
       ? { googleServicesFile: repoEnv.T3CODE_ANDROID_GOOGLE_SERVICES_FILE }
       : {}),
     adaptiveIcon: {
-      backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-      ...(variant.assets.androidAdaptiveBackgroundImage
-        ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
-        : {}),
-      foregroundImage: variant.assets.androidAdaptiveForeground,
-      monochromeImage: variant.assets.androidMonochromeIcon,
+      backgroundColor: HALO_ASSETS.backgroundColor,
+      foregroundImage: HALO_ASSETS.androidAdaptiveForeground,
+      monochromeImage: HALO_ASSETS.androidMonochromeIcon,
     },
     // JS back dispatch needs RN's Android 16 shim and withAndroidPredictiveBackCompat on Android 13-15.
     predictiveBackGestureEnabled: true,
@@ -321,7 +289,7 @@ const config: ExpoConfig = {
     ],
   },
   web: {
-    favicon: variant.assets.appIcon,
+    favicon: HALO_ASSETS.icon,
   },
   plugins: [
     "expo-asset",
@@ -362,8 +330,8 @@ const config: ExpoConfig = {
     [
       "expo-notifications",
       {
-        icon: variant.assets.androidNotificationIcon,
-        color: variant.assets.androidNotificationColor,
+        icon: HALO_ASSETS.androidNotificationIcon,
+        color: HALO_ASSETS.androidNotificationColor,
         mode: APP_VARIANT === "development" ? "development" : "production",
       },
     ],
@@ -375,11 +343,8 @@ const config: ExpoConfig = {
       {
         androidIcons: {
           shortcut_icon: {
-            foregroundImage: variant.assets.androidAdaptiveForeground,
-            backgroundColor: variant.assets.androidAdaptiveBackgroundColor,
-            ...(variant.assets.androidAdaptiveBackgroundImage
-              ? { backgroundImage: variant.assets.androidAdaptiveBackgroundImage }
-              : {}),
+            foregroundImage: HALO_ASSETS.androidAdaptiveForeground,
+            backgroundColor: HALO_ASSETS.backgroundColor,
           },
         },
       },
@@ -413,19 +378,19 @@ const config: ExpoConfig = {
     [
       "expo-splash-screen",
       {
-        image: variant.assets.splashIcon,
+        image: HALO_ASSETS.splashIcon,
         resizeMode: "contain",
-        backgroundColor: "#ffffff",
+        backgroundColor: HALO_ASSETS.backgroundColor,
         imageWidth: 220,
         dark: {
-          image: variant.assets.splashIcon,
-          backgroundColor: "#0a0a0a",
+          image: HALO_ASSETS.splashIcon,
+          backgroundColor: HALO_ASSETS.backgroundColor,
         },
         android: {
           // Android 12+ masks the central two thirds of the 288dp canvas; adaptive layers avoid clipped corners.
-          image: variant.assets.androidSplashIcon,
+          image: HALO_ASSETS.androidSplashIcon,
           imageWidth: 288,
-          dark: { image: variant.assets.androidSplashIcon },
+          dark: { image: HALO_ASSETS.androidSplashIcon },
         },
       },
     ],
