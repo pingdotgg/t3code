@@ -1229,6 +1229,34 @@ it.layer(
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
+  it.effect("Ctrl+C cancels a held paste start whose chunk ends a line", () =>
+    Effect.gen(function* () {
+      const probes = yield* Queue.unbounded<Deferred.Deferred<boolean>>();
+      const { manager, ptyAdapter } = yield* createManager(5, {
+        canonicalInput: () =>
+          Effect.gen(function* () {
+            const probe = yield* Deferred.make<boolean>();
+            yield* Queue.offer(probes, probe);
+            return yield* Deferred.await(probe);
+          }),
+      });
+      yield* manager.open(openInput());
+      const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+      const process = ptyAdapter.processes[0]!;
+      process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+
+      yield* manager.write({ ...target, data: "y\r" });
+      const pasted = yield* manager
+        .write({ ...target, data: `${"x".repeat(5_000)}\n`, plainWrite: "start" }, "paste")
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Queue.take(probes).pipe(Effect.flatMap((probe) => Deferred.succeed(probe, true)));
+      yield* manager.write({ ...target, data: "\x03" }, "typing");
+      expect((yield* Fiber.join(pasted).pipe(Effect.flip))._tag).toBe("TerminalWriteError");
+      yield* manager.write({ ...target, data: "n\r" }, "typing");
+      expect(process.writes).toEqual(["y\r", "\x03", "n\r"]);
+    }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
   it.effect("does not reserve the terminal when writing a paste start fails", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();

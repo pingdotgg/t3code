@@ -4222,9 +4222,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         firstInputs.get(process) ??
         (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
       if (overlong && raw !== true) {
-        const line = /[\r\n]$/.test(input.data)
-          ? undefined
-          : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
+        // A split write's first chunk stays cancellable even when it happens to end a line.
+        const line =
+          /[\r\n]$/.test(input.data) && phase !== "start"
+            ? undefined
+            : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
         if (line) {
           heldLines.set(process, line);
           hold.release = (written) => {
