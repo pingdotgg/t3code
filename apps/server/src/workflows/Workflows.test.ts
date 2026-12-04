@@ -1434,15 +1434,15 @@ it.effect.each([
             yield* workflows.signal(address, { merge: true }, { id: "s1", ttl }),
             "buffered",
           );
+          // Kept after s1, so the wait takes it only when s1 has already expired.
+          if (ttl === "-Infinity") {
+            yield* workflows.signal(address, { merge: false }, { id: "s2" });
+          }
           const { runId } = yield* workflows.start(
             "review",
             { change: "c1" },
             { idempotencyKey: "c1" },
           );
-          if (ttl === "-Infinity") {
-            yield* workflows.waitFor(runId, status("waiting"));
-            yield* workflows.signal(address, { merge: false }, { id: "s2" });
-          }
           const done = yield* workflows.waitFor(runId, status("completed"));
           assert.equal(done.result, result);
         }),
