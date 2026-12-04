@@ -888,6 +888,11 @@ it.layer(
       expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
       expect(other!.writes).toEqual([modeReply]);
 
+      const stopRetry = yield* attach(DEFAULT_TERMINAL_ID, "first");
+      stopRetry();
+      yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
+      expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
+
       stopFirst();
       yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
       yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
@@ -896,29 +901,12 @@ it.layer(
     }),
   );
 
-  it.effect("hands query replies to a live viewer when the answering viewer falls behind", () =>
+  it.effect("moves query replies off a viewer that falls behind until it catches up", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
       const input = openInput();
       const stalled = yield* Stream.toPull(manager.attachOutputStream(input, "stalled"));
       yield* stalled;
-      let liveBytes = 0;
-      const burstSeen = yield* Deferred.make<void>();
-      const block = "\x7f".repeat(1024 * 1024);
-      const blocks = 9;
-      const stopLive = yield* manager.attachStream(
-        input,
-        (event) => {
-          if (event.type !== "output") return Effect.void;
-          liveBytes += event.data.length;
-          return liveBytes >= block.length * blocks
-            ? Deferred.succeed(burstSeen, undefined).pipe(Effect.asVoid)
-            : Effect.void;
-        },
-        undefined,
-        "live",
-      );
-      yield* Effect.addFinalizer(() => Effect.sync(stopLive));
       const process = ptyAdapter.processes[0]!;
       const write = (viewerId: string, data: string) =>
         manager.write(
@@ -926,15 +914,20 @@ it.layer(
           viewerId,
         );
 
+      yield* publishPastOutputBudget(manager, process);
       yield* write("stalled", "\x1b[1;1R");
-      yield* write("live", "\x1b[1;2R");
-      expect(process.writes).toEqual(["\x1b[1;1R"]);
-
-      for (let index = 0; index < blocks; index += 1) process.emitData(block);
-      yield* Deferred.await(burstSeen);
-      yield* write("live", "\x1b[2;2R");
+      yield* stalled;
       yield* write("stalled", "\x1b[2;1R");
-      expect(process.writes).toEqual(["\x1b[1;1R", "\x1b[2;2R"]);
+      const stopLive = yield* manager.attachStream(input, () => Effect.void, undefined, "live");
+      yield* Effect.addFinalizer(() => Effect.sync(stopLive));
+      yield* write("live", "\x1b[2;2R");
+
+      yield* publishPastOutputBudget(manager, process);
+      yield* write("stalled", "\x1b[3;1R");
+      yield* write("live", "\x1b[3;2R");
+      yield* stalled;
+      yield* write("stalled", "\x1b[4;1R");
+      expect(process.writes).toEqual(["\x1b[2;1R", "\x1b[3;2R"]);
     }),
   );
 
