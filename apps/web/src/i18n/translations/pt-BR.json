@@ -22467,7 +22467,6 @@
   "10ebce65e3ee92e1": "Peça ao agente para corrigir as verificações com falha.",
   "2f7aec0d976d80b2": "Um revisor pediu alterações no pull request vinculado.",
   "777ad70ec794157c": "Peça ao agente para tratar a revisão.",
-  "7901f412e541031e": "O pull request vinculado tem conflitos de merge.",
   "2999a2110227c8c8": "Peça ao agente para fazer rebase do branch.",
   "cca94b408232f4d6": "O pull request vinculado está aprovado.",
   "e6718c1a72c449fb": "Mescle o pull request.",
@@ -22588,5 +22587,8 @@
   "5dd310956bd89862": "Esta thread faz parte de outro trabalho e é concluída junto com ele.",
   "ab1bea46a1e69c41": "Aguarde esse trabalho terminar.",
   "19b58960375d4ed7": "Último pedido",
-  "42d204719b0a35e7": "Esta verificação falhou. A linha pode estar desatualizada."
+  "42d204719b0a35e7": "Esta verificação falhou. A linha pode estar desatualizada.",
+  "a6251eed49b752ea": "Uma mensagem na fila aguarda nesta thread e não foi iniciada.",
+  "720f6f27d4eb3ad9": "Abra a thread e envie ou remova a mensagem na fila.",
+  "a7d0e2506567aead": "O pull request vinculado tem conflitos ou precisa de um rebase."
 }

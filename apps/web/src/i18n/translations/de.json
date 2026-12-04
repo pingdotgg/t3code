@@ -22518,7 +22518,6 @@
   "10ebce65e3ee92e1": "Bitte den Agenten, die fehlgeschlagenen Checks zu beheben.",
   "2f7aec0d976d80b2": "Ein Reviewer hat Änderungen am verknüpften Pull Request angefordert.",
   "777ad70ec794157c": "Bitte den Agenten, auf das Review einzugehen.",
-  "7901f412e541031e": "Der verknüpfte Pull Request hat Merge-Konflikte.",
   "2999a2110227c8c8": "Bitte den Agenten, den Branch zu rebasen.",
   "cca94b408232f4d6": "Der verknüpfte Pull Request ist genehmigt.",
   "e6718c1a72c449fb": "Merge den Pull Request.",
@@ -22639,5 +22638,8 @@
   "5dd310956bd89862": "Dieser Thread gehört zu einer anderen Arbeit und wird mit ihr erledigt.",
   "ab1bea46a1e69c41": "Warte, bis diese Arbeit beendet ist.",
   "19b58960375d4ed7": "Letzte Anfrage",
-  "42d204719b0a35e7": "Diese Prüfung ist fehlgeschlagen. Die Zeile kann veraltet sein."
+  "42d204719b0a35e7": "Diese Prüfung ist fehlgeschlagen. Die Zeile kann veraltet sein.",
+  "a6251eed49b752ea": "In diesem Thread wartet eine eingereihte Nachricht, die nicht gestartet ist.",
+  "720f6f27d4eb3ad9": "Öffne den Thread und sende oder entferne die eingereihte Nachricht.",
+  "a7d0e2506567aead": "Der verknüpfte Pull Request hat Konflikte oder braucht einen Rebase."
 }

@@ -345,10 +345,60 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         ],
         ["a failed run needs a repair", { ...merged, status: "failed" }, "failed"],
         [
-          "a held queued run blocks the same merge",
+          "a queued run blocks the same merge",
           merged,
           "running",
           { openWork: { queuedRun: true } },
+        ],
+        [
+          "a held message waits for the user, not for a run",
+          merged,
+          "queue_held",
+          { openWork: { heldRun: true } },
+        ],
+        [
+          "a failed run behind a cancelled follow-up still needs a repair",
+          { ...merged, status: "cancelled" },
+          "failed",
+          { openWork: { failedRun: true } },
+        ],
+        [
+          "a monitor outlives the run that answered its last line",
+          {
+            ...merged,
+            latestRunBackgroundWake: true,
+            pendingBackgroundTasks: [{ taskId: "monitor", kind: "monitor" }],
+          },
+          "background_work",
+        ],
+        [
+          "a snoozed question that did not block leaves the run at work",
+          {
+            ...merged,
+            status: "running",
+            snoozedAt: now,
+            snoozedUntil: DateTime.add(now, { days: 1 }),
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("question"),
+              kind: "user_input",
+              createdAt: hoursAgo(1),
+              blocking: false,
+            },
+          },
+          "running",
+        ],
+        [
+          "an accepted move that has not started is not Ready here either",
+          {
+            ...merged,
+            handoff: {
+              state: "pending",
+              handoffId: "handoff",
+              environmentId: EnvironmentId.make("laptop"),
+              label: "Laptop",
+            },
+          },
+          "moved",
         ],
         [
           "so does a run the shell hides, such as an idle compaction",
@@ -510,7 +560,9 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           nowMs,
           openWork: {
             queuedRun: false,
+            heldRun: false,
             liveRun: false,
+            failedRun: false,
             // The base thread's own request, five hours ago.
             request: { messageId: MessageId.make("request"), at: hoursAgo(5) },
             ...extra?.openWork,
@@ -519,6 +571,20 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         });
         assert.equal(row.reason, expected, name);
       }
+      // With several links, the row names the one its next step is about.
+      const failing = { ...link("open", { checksState: "failing" }), number: 8 };
+      const twoOpen = assessThread({
+        thread: {
+          ...base,
+          pullRequests: [
+            link("open", { reviewDecision: "approved", checksState: "passing" }),
+            { ...failing, url: "https://github.com/acme/app/pull/8" },
+          ],
+        },
+        nowMs,
+        openWork: undefined,
+      });
+      assert.equal(twoOpen.reasonPullRequestUrl, "https://github.com/acme/app/pull/8");
     }),
   );
 
@@ -562,8 +628,8 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       assert.includeMembers(expected, [parent, child, reactivated]);
       assert.equal(report.rows.find((row) => row.threadId === child)?.parentThreadId, parent);
       // The shell reports this thread as idle; only the run table knows a message waits in it.
-      assert.equal(report.rows.find((row) => row.threadId === held)?.reason, "running");
-      assert.equal((yield* cleanup.inspect({ threadId: held })).row?.reason, "running");
+      assert.equal(report.rows.find((row) => row.threadId === held)?.reason, "queue_held");
+      assert.equal((yield* cleanup.inspect({ threadId: held })).row?.reason, "queue_held");
       // An agent's request after the merge is a request, so the merge no longer proves done, and
       // the report and inspect agree and quote it.
       assert.equal(

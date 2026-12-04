@@ -228,12 +228,18 @@ export type ProjectionThreadPullRequests = Pick<
 >;
 
 /**
- * What the thread shell leaves out: a queued or live run it hides (a held message, an idle
- * compaction), and the last message that asked for work, as settlement counts them.
+ * What the thread shell leaves out: runs it hides (a held message, an idle compaction, a failure
+ * behind a cancelled follow-up), and the last message that asked for work, as settlement counts
+ * them.
  */
 export interface ProjectionOpenWorkFacts {
+  /** A queued run that starts by itself. */
   readonly queuedRun: boolean;
+  /** A queued run that waits for the user. */
+  readonly heldRun: boolean;
   readonly liveRun: boolean;
+  /** The run that ended last failed. */
+  readonly failedRun: boolean;
   readonly request: { readonly messageId: MessageId; readonly at: DateTime.Utc } | null;
 }
 
@@ -9500,7 +9506,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       sql<{
         readonly thread_id: string;
         readonly queued_run: number;
+        readonly held_run: number;
         readonly live_run: number;
+        readonly failed_run: number;
         readonly request_message_id: string | null;
         readonly request_at: string | null;
       }>`
@@ -9509,12 +9517,32 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs run
               WHERE run.thread_id = t.value AND run.status = 'queued'
+                AND json_extract(run.payload_json, '$.queueHeld') IS NOT 1
             ) AS queued_run,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs run
+              WHERE run.thread_id = t.value AND run.status = 'queued'
+                AND json_extract(run.payload_json, '$.queueHeld') IS 1
+            ) AS held_run,
             EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs run
               WHERE run.thread_id = t.value
                 AND run.status IN ('preparing', 'starting', 'running', 'waiting')
             ) AS live_run,
+            coalesce((
+              SELECT candidate.status = 'failed'
+              FROM orchestration_v2_projection_runs candidate
+              WHERE candidate.thread_id = t.value
+                AND candidate.status <> 'queued'
+                AND NOT (
+                  candidate.status = 'cancelled'
+                  AND json_extract(candidate.payload_json, '$.startedAt') IS NULL
+                )
+              -- latestExecutedRun: the run that ended last (runRanAfter).
+              ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
+                candidate.ordinal DESC, candidate.run_id DESC
+              LIMIT 1
+            ), 0) AS failed_run,
             request.message_id AS request_message_id,
             request.updated_at AS request_at
           FROM json_each(${encodeIdList(threadIds)}) t
@@ -9524,7 +9552,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY message.updated_at DESC, message.message_id DESC
             LIMIT 1
           )
-        ) WHERE queued_run OR live_run OR request_message_id IS NOT NULL
+        ) WHERE queued_run OR held_run OR live_run OR failed_run
+          OR request_message_id IS NOT NULL
       `.pipe(
         Effect.map(
           (rows) =>
@@ -9533,7 +9562,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ThreadId.make(row.thread_id),
                 {
                   queuedRun: row.queued_run === 1,
+                  heldRun: row.held_run === 1,
                   liveRun: row.live_run === 1,
+                  failedRun: row.failed_run === 1,
                   request:
                     row.request_message_id === null || row.request_at === null
                       ? null

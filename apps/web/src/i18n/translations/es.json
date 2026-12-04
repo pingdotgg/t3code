@@ -22451,7 +22451,6 @@
   "10ebce65e3ee92e1": "Pide al agente que corrija las comprobaciones fallidas.",
   "2f7aec0d976d80b2": "Un revisor pidió cambios en la pull request vinculada.",
   "777ad70ec794157c": "Pide al agente que atienda la revisión.",
-  "7901f412e541031e": "La pull request vinculada tiene conflictos de fusión.",
   "2999a2110227c8c8": "Pide al agente que haga rebase de la rama.",
   "cca94b408232f4d6": "La pull request vinculada está aprobada.",
   "e6718c1a72c449fb": "Fusiona la pull request.",
@@ -22572,5 +22571,8 @@
   "5dd310956bd89862": "Este hilo forma parte de otro trabajo y se resuelve con él.",
   "ab1bea46a1e69c41": "Espera a que termine ese trabajo.",
   "19b58960375d4ed7": "Última solicitud",
-  "42d204719b0a35e7": "Esta comprobación falló. La fila puede estar desactualizada."
+  "42d204719b0a35e7": "Esta comprobación falló. La fila puede estar desactualizada.",
+  "a6251eed49b752ea": "Un mensaje en cola espera en este hilo y no se inició.",
+  "720f6f27d4eb3ad9": "Abre el hilo y envía o quita el mensaje en cola.",
+  "a7d0e2506567aead": "La pull request vinculada tiene conflictos o necesita un rebase."
 }

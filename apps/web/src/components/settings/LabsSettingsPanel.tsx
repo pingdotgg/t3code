@@ -210,9 +210,11 @@ function SmartCleanupRow() {
   const updateSettings = useUpdateScopedSettings();
   const gt = useGT();
   const scope = useOptionalSettingsScope();
-  // An older server would drop the setting without a word.
+  // The switch writes to every machine in scope, and an older server refuses the setting.
   if (
-    scope?.connectedEnvironments.every(
+    scope === null ||
+    scope.connectedEnvironments.length === 0 ||
+    scope.connectedEnvironments.some(
       (environment) => environment.serverConfig?.environment.capabilities.smartCleanup !== true,
     )
   ) {

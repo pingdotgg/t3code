@@ -35,6 +35,10 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
     why: msg("The last run stopped before it ended."),
     next: msg("Send a message to continue, or settle the thread if the work is not needed."),
   },
+  queue_held: {
+    why: msg("A queued message waits in this thread and did not start."),
+    next: msg("Open the thread and send or remove the queued message."),
+  },
   pull_request_closed: {
     why: msg("The linked pull request closed without a merge."),
     next: msg("Check if the change is still needed. Then reopen it or settle the thread."),
@@ -48,7 +52,7 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
     next: msg("Ask the agent to address the review."),
   },
   conflicts: {
-    why: msg("The linked pull request has merge conflicts."),
+    why: msg("The linked pull request has conflicts or needs a rebase."),
     next: msg("Ask the agent to rebase the branch."),
   },
   approved: {

@@ -81,7 +81,8 @@ const make = Effect.gen(function* () {
       location: "active",
       unsettledOnly: true,
     });
-    // One read for every thread, never one per thread.
+    // One read for every thread, after the shell: work that starts between the two reads leaves
+    // a newer request or a failed run here, so it cannot produce a Ready.
     const openWork = yield* projections.getOpenWorkFacts(
       snapshot.threads.map((thread) => thread.id),
     );

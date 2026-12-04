@@ -12,6 +12,7 @@ import {
 import {
   backgroundWorkHoldsCompletion,
   isPullRequestWatchTask,
+  monitorHoldsWakeCompletion,
 } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { truncate } from "@t3tools/shared/String";
 import * as DateTime from "effect/DateTime";
@@ -112,7 +113,14 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       state: facts?.state ?? null,
       endedAt: facts === null ? null : endedAtOf(facts),
       observedAt:
-        facts === null ? null : fresh === undefined ? (link.snapshot?.syncedAt ?? null) : nowIso,
+        facts === null
+          ? null
+          : fresh == null
+            ? (link.snapshot?.syncedAt ?? null)
+            : // A slow inspect must not make an earlier host read look newer.
+              fresh.observedAt === undefined
+              ? nowIso
+              : DateTime.formatIso(DateTime.makeUnsafe(fresh.observedAt)),
     };
     return [{ facts, view }];
   });
@@ -120,14 +128,16 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
   const decide = (): {
     readonly reason: SmartCleanupReason;
     readonly at?: DateTime.Utc | null | undefined;
+    /** The pull request the reason is about, when a thread links more than one. */
+    readonly link?: (typeof links)[number] | undefined;
   } => {
-    if (thread.handoff?.state === "departing" || thread.handoff?.state === "departed") {
-      return { reason: "moved" };
-    }
+    // An accepted move is pending until its worker picks it up; only a failed one stays here.
+    if (thread.handoff != null && thread.handoff.state !== "failed") return { reason: "moved" };
     const request = thread.pendingRuntimeRequest;
-    // A snooze that outlasts a question means the user chose to answer it later. The run that
-    // asked still waits, so only a queued run counts as work under way.
+    // A snooze that outlasts a question means the user chose to answer it later. A run blocked
+    // on that question only waits; one that asked without blocking is still at work.
     const snoozedRequest = request !== null && isSnoozed(thread, nowMs);
+    const runWaitsOnSnooze = snoozedRequest && request.blocking !== false;
     if (request !== null && !snoozedRequest) {
       return {
         reason: request.kind === "user_input" ? "question" : "approval",
@@ -137,7 +147,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     if ((thread.pendingGuestMessageCount ?? 0) > 0) return { reason: "guest_message" };
     if (
       input.openWork?.queuedRun === true ||
-      (!snoozedRequest &&
+      (!runWaitsOnSnooze &&
         (input.openWork?.liveRun === true ||
           thread.activityRunStatus != null ||
           LIVE_STATUSES.has(thread.status) ||
@@ -148,15 +158,21 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     if (thread.hasActionableProposedPlan) return { reason: "proposed_plan" };
     const tasks = thread.pendingBackgroundTasks ?? [];
     if (tasks.some(isPullRequestWatchTask)) return { reason: "pull_request_watch" };
-    if (backgroundWorkHoldsCompletion(tasks)) return { reason: "background_work" };
+    // A monitor outlives the run that answered its last line.
+    if (backgroundWorkHoldsCompletion(tasks) || monitorHoldsWakeCompletion(thread)) {
+      return { reason: "background_work" };
+    }
     if (thread.limitRecovery?.autoResume === true) {
       return { reason: "usage_limit_reset", at: parseUtc(thread.limitRecovery.resetAt) };
     }
-    if (thread.status === "failed") {
-      return thread.lastErrorClass === "usage_limit"
+    // The shell shows a cancelled follow-up, not the failed run before it.
+    if (thread.status === "failed" || input.openWork?.failedRun === true) {
+      return thread.status === "failed" && thread.lastErrorClass === "usage_limit"
         ? { reason: "usage_limit", at: parseUtc(thread.usageLimitResetAt) }
         : { reason: "failed", at: thread.latestRunCompletedAt };
     }
+    // A held message starts only when the user sends it.
+    if (input.openWork?.heldRun === true) return { reason: "queue_held" };
     if (isSnoozed(thread, nowMs)) return { reason: "snoozed", at: thread.snoozedUntil };
     // A subagent (local, or delegated from a linked machine), side chat or workflow step settles
     // with the work it belongs to, never on its own, so it is never Ready.
@@ -164,34 +180,34 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       return { reason: "follows_parent" };
     }
 
-    const open = links.flatMap((link) => (link.facts?.state === "open" ? [link.facts] : []));
-    if (open.length > 0) {
-      // Any open pull request that needs the user outranks one that only waits.
-      if (open.some((facts) => facts.checksState === "failing")) {
-        return { reason: "checks_failing" };
-      }
-      if (open.some((facts) => facts.reviewDecision === "changes-requested")) {
-        return { reason: "changes_requested" };
-      }
-      if (open.some((facts) => facts.mergeability === "conflicting" || facts.rebaseRequired)) {
-        return { reason: "conflicts" };
-      }
-    }
+    const open = links.filter((link) => link.facts?.state === "open");
+    // Any open pull request that needs the user outranks one that only waits.
+    const failing = open.find((link) => link.facts?.checksState === "failing");
+    if (failing !== undefined) return { reason: "checks_failing", link: failing };
+    const disputed = open.find((link) => link.facts?.reviewDecision === "changes-requested");
+    if (disputed !== undefined) return { reason: "changes_requested", link: disputed };
+    const conflicting = open.find(
+      (link) => link.facts?.mergeability === "conflicting" || link.facts?.rebaseRequired === true,
+    );
+    if (conflicting !== undefined) return { reason: "conflicts", link: conflicting };
     // Checked before a plain wait, so a closed change is not hidden behind an open one.
     const closed = links.find((link) => link.facts?.state === "closed");
     if (closed !== undefined) {
-      return { reason: "pull_request_closed", at: parseUtc(closed.view.endedAt) };
+      return { reason: "pull_request_closed", at: parseUtc(closed.view.endedAt), link: closed };
     }
     // After the known problems, so an unread change does not hide one that needs the user.
-    if (links.some((link) => link.facts === null)) return { reason: "pull_request_unverified" };
+    const unread = links.find((link) => link.facts === null);
+    if (unread !== undefined) return { reason: "pull_request_unverified", link: unread };
     if (open.length > 0) {
-      const approved = open.some(
-        (facts) =>
-          facts.reviewDecision === "approved" &&
-          facts.checksState !== "pending" &&
-          facts.isDraft !== true,
+      const approved = open.find(
+        (link) =>
+          link.facts?.reviewDecision === "approved" &&
+          link.facts.checksState !== "pending" &&
+          link.facts.isDraft !== true,
       );
-      return { reason: approved ? "approved" : "pull_request_open" };
+      return approved === undefined
+        ? { reason: "pull_request_open", link: open[0] }
+        : { reason: "approved", link: approved };
     }
     // Every link merged. A merge with no recorded time proves nothing about its order.
     const mergedAtMs = links.map((link) => parseMs(link.view.endedAt));
@@ -212,7 +228,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     return { reason: "no_recorded_outcome", at: thread.latestRunCompletedAt };
   };
 
-  const { reason, at } = decide();
+  const { reason, at, link } = decide();
   return {
     threadId: thread.id,
     projectId: thread.projectId,
@@ -227,6 +243,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     protections,
     requestAt,
     resultAt: thread.latestRunCompletedAt ?? null,
-    pullRequests: links.map((link) => link.view),
+    pullRequests: links.map((entry) => entry.view),
+    ...(link === undefined || links.length < 2 ? {} : { reasonPullRequestUrl: link.view.url }),
   };
 }

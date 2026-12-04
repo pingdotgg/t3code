@@ -22562,7 +22562,6 @@
   "10ebce65e3ee92e1": "Demandez à l’agent de corriger les checks en échec.",
   "2f7aec0d976d80b2": "Un relecteur a demandé des modifications sur la pull request associée.",
   "777ad70ec794157c": "Demandez à l’agent de traiter la revue.",
-  "7901f412e541031e": "La pull request associée a des conflits de fusion.",
   "2999a2110227c8c8": "Demandez à l’agent de faire un rebase de la branche.",
   "cca94b408232f4d6": "La pull request associée est approuvée.",
   "e6718c1a72c449fb": "Fusionnez la pull request.",
@@ -22683,5 +22682,8 @@
   "5dd310956bd89862": "Ce fil fait partie d’un autre travail et se clôt avec lui.",
   "ab1bea46a1e69c41": "Attendez la fin de ce travail.",
   "19b58960375d4ed7": "Dernière demande",
-  "42d204719b0a35e7": "Cette vérification a échoué. La ligne peut être obsolète."
+  "42d204719b0a35e7": "Cette vérification a échoué. La ligne peut être obsolète.",
+  "a6251eed49b752ea": "Un message en file d’attente attend dans ce fil et n’a pas démarré.",
+  "720f6f27d4eb3ad9": "Ouvrez le fil, puis envoyez ou supprimez le message en file d’attente.",
+  "a7d0e2506567aead": "La pull request associée a des conflits ou nécessite un rebase."
 }

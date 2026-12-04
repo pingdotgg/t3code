@@ -27,6 +27,7 @@ export const SMART_CLEANUP_REASON_OUTCOMES = {
   failed: "needs_you",
   usage_limit: "needs_you",
   stopped: "needs_you",
+  queue_held: "needs_you",
   pull_request_closed: "needs_you",
   checks_failing: "needs_you",
   changes_requested: "needs_you",
@@ -97,6 +98,8 @@ export const SmartCleanupRow = Schema.Struct({
   /** When the last run ended. */
   resultAt: Schema.NullOr(Schema.DateTimeUtc),
   pullRequests: Schema.Array(SmartCleanupPullRequest),
+  /** Which of several linked pull requests the reason is about. */
+  reasonPullRequestUrl: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type SmartCleanupRow = typeof SmartCleanupRow.Type;
 
@@ -134,6 +137,14 @@ const epochMs = (value: DateTime.Utc | null | undefined) =>
  * compute it for the live thread, so a row is known stale when the two differ. `updatedAt` cannot
  * serve: a pull request sync changes a link and leaves it alone.
  */
+// Raise this with any change to the facts below. A client and server on different versions then
+// stop comparing (`smartCleanupRevisionIsComparable`) instead of calling every row changed.
+const REVISION_VERSION = "1:";
+
+/** False for a digest made by another version of the facts, which says nothing when it differs. */
+export const smartCleanupRevisionIsComparable = (revision: string) =>
+  revision.startsWith(REVISION_VERSION);
+
 export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string {
   const facts = JSON.stringify([
     thread.projectId,
@@ -144,6 +155,7 @@ export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string
     epochMs(thread.latestRunRequestedAt),
     epochMs(thread.latestRunStartedAt),
     epochMs(thread.latestRunCompletedAt),
+    thread.latestRunBackgroundWake ?? false,
     epochMs(thread.latestUserMessageAt),
     epochMs(thread.latestUserAuthoredMessageAt),
     thread.pendingRuntimeRequest?.id ?? null,
@@ -193,7 +205,7 @@ export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string
   }
   high = Math.imul(high ^ (high >>> 16), 2246822507) ^ Math.imul(low ^ (low >>> 13), 3266489909);
   low = Math.imul(low ^ (low >>> 16), 2246822507) ^ Math.imul(high ^ (high >>> 13), 3266489909);
-  return (4294967296 * (2097151 & low) + (high >>> 0)).toString(36);
+  return REVISION_VERSION + (4294967296 * (2097151 & low) + (high >>> 0)).toString(36);
 }
 
 /** Smart cleanup is off in this environment's Labs settings. */

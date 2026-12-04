@@ -22159,7 +22159,6 @@
   "10ebce65e3ee92e1": "Ask the agent to fix the failing checks.",
   "2f7aec0d976d80b2": "A reviewer requested changes on the linked pull request.",
   "777ad70ec794157c": "Ask the agent to address the review.",
-  "7901f412e541031e": "The linked pull request has merge conflicts.",
   "2999a2110227c8c8": "Ask the agent to rebase the branch.",
   "cca94b408232f4d6": "The linked pull request is approved.",
   "e6718c1a72c449fb": "Merge the pull request.",
@@ -22280,5 +22279,8 @@
   "5dd310956bd89862": "This thread is part of other work and settles with it.",
   "ab1bea46a1e69c41": "Wait for that work to end.",
   "19b58960375d4ed7": "Last request",
-  "42d204719b0a35e7": "This check failed. The row can be out of date."
+  "42d204719b0a35e7": "This check failed. The row can be out of date.",
+  "a6251eed49b752ea": "A queued message waits in this thread and did not start.",
+  "720f6f27d4eb3ad9": "Open the thread and send or remove the queued message.",
+  "a7d0e2506567aead": "The linked pull request has conflicts or needs a rebase."
 }

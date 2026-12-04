@@ -9,6 +9,7 @@ import {
   type SmartCleanupRow,
   smartCleanupOutcome,
   smartCleanupRevision,
+  smartCleanupRevisionIsComparable,
   type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -128,7 +129,10 @@ export function smartCleanupLiveDelta(
     const row = rows.get(threadId);
     if (row === undefined) {
       if (isActive(live)) arrivals += 1;
-    } else if (liveRevision(live) !== row.revision) {
+    } else if (
+      smartCleanupRevisionIsComparable(row.revision) &&
+      liveRevision(live) !== row.revision
+    ) {
       changed.push(threadId);
     }
   }

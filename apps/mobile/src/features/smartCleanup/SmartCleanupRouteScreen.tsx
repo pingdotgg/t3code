@@ -9,7 +9,7 @@ import type { SmartCleanupExcerpt, SmartCleanupPullRequest } from "@t3tools/cont
 import * as DateTime from "effect/DateTime";
 import * as Clipboard from "expo-clipboard";
 import { msg, part, plural, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Linking, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -271,22 +271,30 @@ function SmartCleanupRowView({
   // A count, so closing and reopening a row mid-check does not end the busy state early.
   const [checks, setChecks] = useState(0);
   const [checkFailed, setCheckFailed] = useState(false);
+  const latestCheck = useRef(0);
   const checking = checks > 0;
   const { row } = entry;
   const expanded = expandedKeys.has(entry.key);
   const copy = smartCleanupReasonCopy(row.reason, m);
+  // With several linked pull requests, the one the next step is about.
+  const subject = row.pullRequests.find(
+    (pullRequest) => pullRequest.url === row.reasonPullRequestUrl,
+  );
   const changed = entry.bucket === "changed";
   const nextStep = copy.next;
 
   // Reads the thread again, and its unmerged pull requests from their host.
   const check = async () => {
     setChecks((count) => count + 1);
+    latestCheck.current += 1;
+    const turn = latestCheck.current;
     const result = await inspect({
       environmentId: entry.environmentId,
       input: { threadId: entry.threadId },
     });
-    // A failed check leaves the old verdict on the row, so the row says so.
-    setCheckFailed(result._tag === "Failure");
+    // A failed check leaves the old verdict on the row, so the row says so. Only the newest
+    // check decides: an older one that ends late must not clear a newer failure.
+    if (turn === latestCheck.current) setCheckFailed(result._tag === "Failure");
     setChecks((count) => count - 1);
   };
   const toggle = () => {
@@ -306,7 +314,11 @@ function SmartCleanupRowView({
           : (nextStep ?? copy.why)}
       </Text>
       <Text className="text-xs text-foreground-muted">
-        {[changed || nextStep === null ? undefined : copy.why, place === "" ? undefined : place]
+        {[
+          changed || nextStep === null ? undefined : copy.why,
+          changed || subject === undefined ? undefined : `${subject.repository}#${subject.number}`,
+          place === "" ? undefined : place,
+        ]
           .filter((value) => value !== undefined)
           .join(" · ")}
       </Text>
