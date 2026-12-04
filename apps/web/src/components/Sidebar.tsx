@@ -87,7 +87,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { type AnyRouter, useMatches, useRouter } from "@tanstack/react-router";
+import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -267,6 +267,7 @@ import {
 import { SidebarContent, SidebarGroup, useSidebarMobile } from "./ui/sidebar";
 import { SidebarChromeFooter, SidebarChromeHeader } from "./sidebar/SidebarChrome";
 import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
+import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { SidebarHeaderIconButton, SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { TooltipScrollDismissArea } from "./ui/tooltip";
 import {
@@ -297,6 +298,12 @@ import {
   SidebarSectionHeader,
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    sidebarFileDropId?: string;
+  }
+}
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -1541,7 +1548,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return mapping;
   })();
 
-  const navigateToThread = (threadRef: ScopedThreadRef) => {
+  const navigateToThread = (threadRef: ScopedThreadRef, state?: HistoryState) => {
     if (useThreadSelectionStore.getState().selectedThreadKeys.size > 0) {
       clearSelection();
     }
@@ -1551,6 +1558,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     return router.navigate({
       to: "/$environmentId/$threadId",
       params: buildThreadRouteParams(threadRef),
+      ...(state ? { state } : {}),
     });
   };
 
@@ -1563,8 +1571,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       }).pathname === router.state.location.pathname;
     if (landedBefore) return;
 
+    // TanStack leaves navigate pending when a history blocker declines the push.
+    const canceled = Promise.withResolvers<void>();
+    const unsubscribeBlocked = onNavigationBlocked(router.history, (state) => {
+      if (state.sidebarFileDropId === dropId) canceled.resolve();
+    });
     try {
-      await navigateToThread(threadRef);
+      await Promise.race([
+        navigateToThread(threadRef, { sidebarFileDropId: dropId }),
+        canceled.promise,
+      ]);
       const landed =
         router.buildLocation({
           to: "/$environmentId/$threadId",
@@ -1574,6 +1590,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     } catch {
       clearPendingFileDrop(dropId);
     }
+    unsubscribeBlocked();
   };
 
   const navigateToDraft = (draftId: DraftId) => {
