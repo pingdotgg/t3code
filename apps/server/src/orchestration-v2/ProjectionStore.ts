@@ -411,6 +411,8 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
+  /** For each run in `runIds`, follows its earliest restart continuation at each hop. */
+  readonly includeRestartContinuations?: true;
   /** Keeps only the earliest run started by this scheduled task message. */
   readonly scheduledRunMessageId?: MessageId;
   /** Without `includeLatestRun`, reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
@@ -3919,6 +3921,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const threadColumn = (ids: ReadonlyArray<unknown> | undefined, column = "thread_id") =>
       sql.literal(ids === undefined ? column : `+${column}`);
 
+    const runIdsMatch = (
+      threadId: ThreadId,
+      ids: ReadonlyArray<RunId>,
+      includeContinuations?: true,
+    ) => {
+      const knownIds = sql`SELECT value FROM json_each(${encodeIdList(ids)})`;
+      if (includeContinuations !== true) return sql`AND run_id IN (${knownIds})`;
+      // Full run reads are in ordinal order, so the first continuation wins if a run has two.
+      // The unary + removes the CTE column's TEXT affinity so SQLite seeks both index keys.
+      return sql`AND run_id IN (
+        WITH RECURSIVE run_chain(run_id) AS (
+          SELECT run_id FROM orchestration_v2_projection_runs
+          WHERE +thread_id = ${threadId} AND run_id IN (${knownIds})
+          UNION
+          SELECT (
+            SELECT continuation.run_id
+            FROM orchestration_v2_projection_runs AS continuation
+              INDEXED BY orchestration_v2_projection_runs_restart_continuation_idx
+            WHERE continuation.thread_id = ${threadId} AND json_valid(continuation.payload_json)
+              AND json_extract(continuation.payload_json, '$.restartContinuationOfRunId') = +run_chain.run_id
+            ORDER BY continuation.ordinal ASC LIMIT 1
+          ) FROM run_chain WHERE run_chain.run_id IS NOT NULL
+        )
+        SELECT run_id FROM run_chain WHERE run_id IS NOT NULL
+      )`;
+    };
+
     /**
      * The runs whose records a dispatch or queued start reads. Index seeks only, so it stays
      * bounded on long threads whether or not they were ever compacted.
@@ -4390,7 +4419,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     OR run_id IN (SELECT value FROM json_each(${recentRunIds}))
                   )`
               }
-              ${filter?.runIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.runIds)}))`}
+              ${filter?.runIds === undefined ? sql`` : runIdsMatch(threadId, filter.runIds, filter.includeRestartContinuations)}
               ${
                 filter?.scheduledRunMessageId === undefined
                   ? sql``
