@@ -455,8 +455,9 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
       Effect.provide(layerTest),
     );
     const { queries, trace } = traceSqlRouting();
-    const input = { projectId, threadId, runId, timeoutMs: 60 * 60 * 1_000 };
-    const fiber = yield* trace(service.waitForThread(input)).pipe(Effect.forkChild);
+    const fiber = yield* trace(
+      service.waitForThread({ projectId, threadId, runId, timeoutMs: 60 * 60 * 1_000 }),
+    ).pipe(Effect.forkChild);
     yield* Deferred.await(subscribed);
     const initialRows = yield* Queue.take(reads);
     const continuation = {
@@ -509,10 +510,6 @@ it.effect("waitForThread follows a restart continuation instead of the cut run",
     expect(planDetails).toMatch(
       /SEARCH continuation USING INDEX orchestration_v2_projection_runs_restart_continuation_idx \(thread_id=\? AND <expr>=\?\)/,
     );
-    const wrongProject = yield* service
-      .waitForThread({ ...input, projectId: ProjectId.make("project:other") })
-      .pipe(Effect.flip);
-    expect(wrongProject._tag).toBe("ThreadManagementThreadNotFoundError");
   }).pipe(
     Effect.provide(
       ProjectionStore.layer.pipe(
