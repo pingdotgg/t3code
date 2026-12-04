@@ -108,7 +108,7 @@ import {
 } from "../../lib/composerContextRecords";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { threadEnvironment } from "../../state/threads";
+import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { vcsEnvironment } from "../../state/vcs";
 import { runMobileComposerTransition } from "./draftHeroTransition";
 import { useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -1142,15 +1142,25 @@ export function useComposerSend(input: ComposerSendInput) {
     const takeoverText = takesOverQuestion
       ? unansweredQuestionTakeoverText(pendingQuestion.questions)
       : null;
-    const outgoingMessageText = formatOutgoingPrompt({
+    const baseOutgoingMessageText = formatOutgoingPrompt({
       provider: ctxSelectedProvider,
       model: ctxSelectedModel,
       models: ctxSelectedProviderModels,
       effort: ctxSelectedPromptEffort,
-      text: [takeoverText, messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT]
-        .filter((part) => part !== null && part.length > 0)
-        .join("\n\n"),
+      text: messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,
     });
+    const outgoingMessageText =
+      takeoverText !== null && takeoverText.length > 0
+        ? formatOutgoingPrompt({
+            provider: ctxSelectedProvider,
+            model: ctxSelectedModel,
+            models: ctxSelectedProviderModels,
+            effort: ctxSelectedPromptEffort,
+            text: [takeoverText, messageTextForSend || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT]
+              .filter((part) => part.length > 0)
+              .join("\n\n"),
+          })
+        : baseOutgoingMessageText;
     if (
       isCurrentRouteThread() &&
       composerRef.current?.validateProviderInput(outgoingMessageText) === false
@@ -1620,6 +1630,21 @@ export function useComposerSend(input: ComposerSendInput) {
           )
         : null;
       if (backgroundThreadRef) beginBackgroundDraftSubmissionByRef(backgroundThreadRef);
+      const liveProjection =
+        takesOverQuestion && pendingQuestion && !isLocalDraftThread
+          ? (appAtomRegistry.get(
+              environmentThreadDetails.quietThreadAtom(
+                scopeThreadRef(environmentId, threadIdForSend),
+              ),
+            )?.projection ?? null)
+          : null;
+      const questionStillPending =
+        takesOverQuestion &&
+        pendingQuestion !== null &&
+        (liveProjection === null ||
+          liveProjection.runtimeRequests.some(
+            (request) => request.id === pendingQuestion.requestId && request.status === "pending",
+          ));
       const startPromise = startThreadTurn({
         environmentId,
         input: {
@@ -1629,7 +1654,7 @@ export function useComposerSend(input: ComposerSendInput) {
             role: "user",
             attachments: turnAttachmentsResult.value,
             ...withMessageContext({
-              text: outgoingMessageText,
+              text: questionStillPending ? outgoingMessageText : baseOutgoingMessageText,
               context: buildOutgoingMessageContext(
                 boundAttachmentIds(turnAttachmentsResult.value, composerAttachmentsSnapshot),
               ),
@@ -1640,9 +1665,7 @@ export function useComposerSend(input: ComposerSendInput) {
           runtimeMode,
           interactionMode: DEFAULT_INTERACTION_MODE,
           dispatchMode: turnDispatchMode,
-          ...(takesOverQuestion && pendingQuestion
-            ? { dismissUserInputRequestId: pendingQuestion.requestId }
-            : {}),
+          ...(questionStillPending ? { dismissUserInputRequestId: pendingQuestion.requestId } : {}),
           ...(freshArm === undefined ? {} : { freshContext: true }),
           ...(bootstrap ? { bootstrap } : {}),
           createdAt: messageCreatedAt,

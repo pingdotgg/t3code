@@ -261,6 +261,18 @@ it.layer(layerTest)("QuestionAnswerDispatch", (it) => {
         const resolved = yield* projections.getRuntimeRequest(threadId, requestId);
         assert.equal(resolved?.status, "resolved");
         assert.equal(resolved?.decision, "cancel");
+
+        const projection = yield* projections.getThreadProjection(threadId);
+        assert.isTrue(
+          projection?.messages.some(
+            (message) =>
+              message.id === MessageId.make("message:accepted") &&
+              message.text === "Accepted takeover",
+          ),
+        );
+        assert.isTrue(
+          projection?.runs.some((run) => run.userMessageId === MessageId.make("message:accepted")),
+        );
       }),
   );
 });
