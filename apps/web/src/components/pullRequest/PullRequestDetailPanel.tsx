@@ -1174,7 +1174,7 @@ export function PullRequestDetailPanel({
       return;
     }
     setHandoff(kind);
-    let cancelled = false;
+    const cancel = new AbortController();
     const toastId = toastManager.add({
       type: "loading",
       title: m(
@@ -1188,7 +1188,7 @@ export function PullRequestDetailPanel({
         )} checkout...`,
       ),
       onClose: () => {
-        cancelled = true;
+        cancel.abort();
       },
     });
     const projectRef = scopeProjectRef(
@@ -1200,7 +1200,7 @@ export function PullRequestDetailPanel({
       (session) => session,
       () => null,
     );
-    if (cancelled) {
+    if (cancel.signal.aborted) {
       setHandoff(null);
       return;
     }
@@ -1221,11 +1221,11 @@ export function PullRequestDetailPanel({
         mode,
         threadId: opened.threadId,
       }),
-      () => cancelled,
+      cancel.signal,
     );
     setHandoff(null);
-    if (cancelled || prepared._tag === "Cancelled") {
-      if (!cancelled) toastManager.close(toastId);
+    if (cancel.signal.aborted || prepared._tag === "Cancelled") {
+      if (!cancel.signal.aborted) toastManager.close(toastId);
       return;
     }
     if (prepared._tag === "Failure") {

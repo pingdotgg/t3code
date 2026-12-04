@@ -399,25 +399,42 @@ export function prepareDraftCheckout(
   draftId: DraftId,
   projectRef: ScopedProjectRef,
   checkout: Promise<PreparedCheckout>,
-  isCancelled: () => boolean = () => false,
+  signal?: AbortSignal,
 ): Promise<DraftCheckoutResult> {
-  const result = checkout.then((prepared): DraftCheckoutResult => {
-    if (!isCurrent() || isCancelled()) return { _tag: "Cancelled" };
-    if (prepared._tag === "Failure") return prepared;
-    const { branch, worktreePath, pullRequest } = prepared.value;
-    // A waiting send resumes right after this and must render the checkout first.
-    flushSync(() =>
-      useComposerDraftStore.getState().setDraftThreadContext(draftId, {
-        branch,
-        worktreePath,
-        envMode: worktreePath === null ? "local" : "worktree",
-        workspaceExplicit: true,
-        // The draft carries the pull request until its first send makes it a thread, which links it.
-        checkoutPullRequest: { url: pullRequest.url, branch },
-      }),
-    );
-    return prepared;
-  });
+  if (signal?.aborted) {
+    void checkout.catch(() => {});
+    return Promise.resolve({ _tag: "Cancelled" });
+  }
+  const { promise: result, resolve, reject } = Promise.withResolvers<DraftCheckoutResult>();
+  const onAbort = () => resolve({ _tag: "Cancelled" });
+  signal?.addEventListener("abort", onAbort, { once: true });
+  checkout
+    .then(
+      (prepared) => {
+        signal?.removeEventListener("abort", onAbort);
+        if (!isCurrent() || signal?.aborted) return resolve({ _tag: "Cancelled" });
+        if (prepared._tag === "Failure") return resolve(prepared);
+        const { branch, worktreePath, pullRequest } = prepared.value;
+        // A waiting send resumes right after this and must render the checkout first.
+        flushSync(() =>
+          useComposerDraftStore.getState().setDraftThreadContext(draftId, {
+            branch,
+            worktreePath,
+            envMode: worktreePath === null ? "local" : "worktree",
+            workspaceExplicit: true,
+            // The draft carries the pull request until its first send makes it a thread, which links it.
+            checkoutPullRequest: { url: pullRequest.url, branch },
+          }),
+        );
+        resolve(prepared);
+      },
+      (error) => {
+        signal?.removeEventListener("abort", onAbort);
+        if (!isCurrent() || signal?.aborted) return resolve({ _tag: "Cancelled" });
+        reject(error);
+      },
+    )
+    .catch(reject);
   const isCurrent = trackPendingDraftCheckout(
     draftId,
     projectRef,
@@ -510,7 +527,7 @@ export function usePullRequestHandoffs({
     if (!detail || handoff !== null) return;
     setHandoff(kind);
     // Dismissing the loading toast cancels the handoff before it touches a draft.
-    let cancelled = false;
+    const cancel = new AbortController();
     // Explicit timeouts survive toast updates and would pin the result after loading.
     const toastId = toastManager.add({
       type: "loading",
@@ -525,7 +542,7 @@ export function usePullRequestHandoffs({
         )} checkout...`,
       ),
       onClose: () => {
-        cancelled = true;
+        cancel.abort();
       },
     });
     const projectRef = scopeProjectRef(environmentId, detail.projectId);
@@ -534,7 +551,7 @@ export function usePullRequestHandoffs({
       (session) => session,
       () => null,
     );
-    if (cancelled) {
+    if (cancel.signal.aborted) {
       setHandoff(null);
       return;
     }
@@ -555,11 +572,11 @@ export function usePullRequestHandoffs({
         mode,
         threadId: opened.threadId,
       }),
-      () => cancelled,
+      cancel.signal,
     );
     setHandoff(null);
-    if (cancelled || prepared._tag === "Cancelled") {
-      if (!cancelled) toastManager.close(toastId);
+    if (cancel.signal.aborted || prepared._tag === "Cancelled") {
+      if (!cancel.signal.aborted) toastManager.close(toastId);
       return;
     }
     if (prepared._tag === "Failure") {
