@@ -59,8 +59,8 @@ export function BranchToolbarRemoteSelector({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: gt("Failed to change push remote."),
-          description: cause instanceof Error ? cause.message : gt("An error occurred."),
+          title: gt`Failed to change push remote.`,
+          description: cause instanceof Error ? cause.message : gt`An error occurred.`,
         }),
       );
     }
@@ -72,12 +72,12 @@ export function BranchToolbarRemoteSelector({
         render={isPanel ? <ThreadDetailsControl part="select" /> : <ComposerControl size="xs" />}
         className={isPanel ? undefined : "min-w-0 flex-initial"}
         disabled={!canWriteSourceControl}
-        aria-label={gt("Push remote: {remote}", { remote: pushRemote ?? gt("not chosen") })}
+        aria-label={gt`Push remote: ${{ remote: pushRemote ?? gt`not chosen` }}`}
         data-composer-context-control
       >
         <CloudIcon className={cn("size-3 shrink-0", isPanel && THREAD_DETAILS_PANEL_ICON_CLASS)} />
         <ComposerContextLabel displayMode={displayMode}>
-          {pushRemote ?? gt("Choose remote")}
+          {pushRemote ?? gt`Choose remote`}
         </ComposerContextLabel>
       </MenuTrigger>
       <MenuPopup
