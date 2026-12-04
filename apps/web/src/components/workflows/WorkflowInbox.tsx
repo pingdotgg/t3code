@@ -22,6 +22,7 @@ import {
   type WorkflowRunSubject,
   type WorkflowStep,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, Var } from "gt-react";
 import {
   ArrowLeftIcon,
@@ -84,6 +85,7 @@ const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
 const WORKFLOWS_GUIDE_URL = "https://github.com/pingdotgg/t3code/blob/main/docs/user/workflows.md";
+const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 
 const isEditable = (target: EventTarget | null) =>
   target instanceof HTMLElement &&
@@ -363,7 +365,7 @@ export function WorkflowInbox({
   const namedMissing =
     lookupRunId !== null &&
     namedError !== null &&
-    namedDetail.failure instanceof WorkflowRequestError &&
+    isWorkflowRequestError(namedDetail.failure) &&
     namedDetail.failure.message === `Workflow run ${lookupRunId} was not found.`;
   const namedLoading = named !== null && namedNode === undefined && namedError === null;
   const namedRow = namedNode === undefined ? null : (workflowInboxRunRows([namedNode])[0] ?? null);
