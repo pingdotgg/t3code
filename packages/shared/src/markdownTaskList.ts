@@ -7,13 +7,50 @@ import { taskListMarkerOffset } from "./markdownTaskEdits.ts";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
+// Mobile links an anchor only when its decoded href is http(s) or mailto.
+function isHtmlLinkStart(tag: string): boolean {
+  if (!/^<a\s/i.test(tag)) return false;
+  for (const [, name, ...values] of tag.matchAll(
+    /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g,
+  )) {
+    if (name?.toLowerCase() !== "href") continue;
+    const href = (values.find((value) => value !== undefined) ?? "").replace(
+      /&#(?:(\d+)|x([0-9a-f]+));/gi,
+      (entity, decimal: string | undefined, hex: string | undefined) => {
+        const codePoint = decimal ? Number.parseInt(decimal, 10) : Number.parseInt(hex!, 16);
+        return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : entity;
+      },
+    );
+    return /^(?:https?|mailto):/i.test(href.trim());
+  }
+  return false;
+}
+
 /** Hard breaks as U+2028, as iOS draws them; soft breaks stay "\n". */
-function plainText(node: Nodes): string {
+function plainText(node: Nodes, inHtmlAnchor = false): string {
   if (node.type === "text" || node.type === "inlineCode") return node.value;
   if (node.type === "break" || (node.type === "html" && /^<br\b/i.test(node.value))) {
     return "\u2028";
   }
-  return "children" in node ? node.children.map(plainText).join("") : "";
+  if (node.type === "html") {
+    // Mirrors mobile's markdownWithHtml: these tags end the paragraph unless inside a link label.
+    return !inHtmlAnchor && /^<(?:\/?(?:p|div|details)\b|summary\b|\/summary\s*>)/i.test(node.value)
+      ? "\0"
+      : "";
+  }
+  if (!("children" in node)) return "";
+  let anchorEnd = -1;
+  return node.children
+    .map((child, index, siblings) => {
+      if (child.type === "html" && isHtmlLinkStart(child.value)) {
+        anchorEnd = siblings.findIndex(
+          (sibling, position) =>
+            position > index && sibling.type === "html" && /^<\/a[\s/>]/i.test(sibling.value),
+        );
+      }
+      return plainText(child, inHtmlAnchor || index < anchorEnd);
+    })
+    .join("");
 }
 
 const lettersAndDigits = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
@@ -21,7 +58,7 @@ const lettersAndDigits = (text: string) => text.replace(/[^\p{L}\p{N}]/gu, "");
 /** iOS sends the first paragraph whole. Android cuts it at a hard break, or any break with hard breaks on. */
 function renderedTexts(item: ListItem): string[] {
   const first = item.children[0];
-  const text = first?.type === "paragraph" ? plainText(first) : "";
+  const text = first?.type === "paragraph" ? plainText(first).split("\0", 1)[0]! : "";
   return [text, text.replace(/\u2028[^]*$/, ""), text.replace(/[\u2028\n][^]*$/, "")].map(
     lettersAndDigits,
   );

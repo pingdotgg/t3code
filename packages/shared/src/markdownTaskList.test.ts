@@ -60,6 +60,34 @@ describe("markdownTaskMarkerOffset", () => {
     expect(markdownTaskMarkerOffset("> -\n>   [ ] Task", 0, "Task", true)).toBeNull();
   });
 
+  it("matches only the task label before an HTML paragraph break", () => {
+    const body = "- [ ] First<div>second</div>";
+    const offset = markdownTaskMarkerOffset(body, 0, "First", true);
+    expect(offset).toBe(2);
+    expect(setMarkdownTaskChecked(body, offset ?? -1, true)).toBe("- [x] First<div>second</div>");
+    expect(markdownTaskMarkerOffset(body, 0, "Firstsecond", true)).toBeNull();
+    expect(markdownTaskMarkerOffset(body, 0, "First", false)).toBeNull();
+  });
+
+  it("keeps block tags inside an HTML anchor inline", () => {
+    const body = '- [ ] <a href="https://example.com">First<div>second</div></a>';
+    expect(markdownTaskMarkerOffset(body, 0, "First second", true)).toBe(2);
+    expect(markdownTaskMarkerOffset(body, 0, "First", true)).toBeNull();
+    const formatted = '- [ ] <a href="https://example.com">*First<div>second</div>*</a>';
+    expect(markdownTaskMarkerOffset(formatted, 0, "First second", true)).toBe(2);
+    expect(markdownTaskMarkerOffset(formatted, 0, "First", true)).toBeNull();
+    const encoded = '- [ ] <a href="https&#58;//example.com">First<div>second</div></a>';
+    expect(markdownTaskMarkerOffset(encoded, 0, "First second", true)).toBe(2);
+    expect(
+      markdownTaskMarkerOffset(
+        '- [ ] <a name="target">First<div>second</div></a>',
+        0,
+        "First",
+        true,
+      ),
+    ).toBe(2);
+  });
+
   it("counts empty task items before the tapped checkbox", () => {
     for (const empty of ["- [ ]", "- [x]", "1. [X]\r"]) {
       const body = `${empty}\n\n- [ ] Same`;
