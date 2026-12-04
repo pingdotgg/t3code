@@ -1,17 +1,24 @@
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import appCss from "~/index.css?inline";
 import { dismissContextMenu, showContextMenuFallback } from "../../contextMenuFallback";
 import { act, render } from "../../../test/render";
 import { AppRouteModal } from "../AppRouteModal";
 import { SidebarProvider } from "../ui/sidebar";
 import { SettingsSidebarNav } from "./SettingsSidebarNav";
-import { settingsNavGroups, SETTINGS_SECTION_LABELS } from "./settingsSearch";
+import {
+  settingsNavGroups,
+  SETTINGS_SECTION_LABELS,
+  type SettingsSearchItem,
+} from "./settingsSearch";
+
+const settingsSearch = vi.hoisted((): { items: ReadonlyArray<SettingsSearchItem> } => ({
+  items: [{ id: "theme", title: "Theme", to: "/settings/appearance" }],
+}));
 
 vi.mock("./useAvailableSettingsSearchItems", () => ({
-  useAvailableSettingsSearchItems: () => [
-    { id: "theme", title: "Theme", to: "/settings/appearance" },
-  ],
+  useAvailableSettingsSearchItems: () => settingsSearch.items,
   useHasSecretProvidersEnvironment: () => false,
 }));
 vi.mock("../chat/GlobalVoiceInputIndicator", () => ({ GlobalVoiceInputIndicator: () => null }));
@@ -91,6 +98,67 @@ function renderNav() {
     { router: "/settings/general" },
   );
 }
+
+it("does not scroll the results when the pointer lands on a partly hidden row", async () => {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+
+  const previous = settingsSearch.items;
+  settingsSearch.items = Array.from({ length: 12 }, (_, index) => ({
+    id: `theme-${index}`,
+    title: `Theme ${index + 1}`,
+    to: "/settings/appearance",
+  }));
+
+  try {
+    await page.viewport(1280, 800);
+    await using screen = await render(
+      <SidebarProvider defaultOpen className="h-52 min-h-0" data-testid="search-host">
+        <SettingsSidebarNav pathname="/settings/general" />
+      </SidebarProvider>,
+      { router: "/settings/general" },
+    );
+    const host = screen.getByTestId("search-host");
+    const search = screen.getByRole("combobox", { name: "Search settings" });
+    await search.fill("theme");
+
+    const viewport = host
+      .element()
+      .querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]');
+    if (!viewport) throw new Error("Expected scroll-area-viewport");
+    expect(viewport.scrollTop).toBe(0);
+
+    const rows = Array.from(viewport.querySelectorAll<HTMLElement>('[role="option"]'));
+    const viewportBottom = viewport.getBoundingClientRect().bottom;
+    const clippedIndex = rows.findIndex((row) => {
+      const rect = row.getBoundingClientRect();
+      return rect.top < viewportBottom - 4 && rect.bottom > viewportBottom;
+    });
+    expect(clippedIndex).toBeGreaterThan(0);
+    expect(clippedIndex).toBeLessThan(rows.length - 1);
+
+    const clippedRow = rows[clippedIndex]!;
+    const clippedRect = clippedRow.getBoundingClientRect();
+    const hostRect = host.element().getBoundingClientRect();
+    await userEvent.hover(host, {
+      position: {
+        x: Math.floor(clippedRect.left - hostRect.left + 24),
+        y: Math.floor((clippedRect.top + viewportBottom) / 2 - hostRect.top),
+      },
+    });
+    expect(clippedRow.getAttribute("aria-selected")).toBe("true");
+    expect(viewport.scrollTop).toBe(0);
+
+    await userEvent.hover(search);
+    await userEvent.keyboard("{ArrowDown}");
+    expect(rows[clippedIndex + 1]!.getAttribute("aria-selected")).toBe("true");
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+  } finally {
+    settingsSearch.items = previous;
+  }
+});
 
 it("opens search from the physical Slash and F keys on non-US layouts", async () => {
   await using _screen = await renderNav();
