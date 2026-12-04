@@ -53,7 +53,7 @@ latest seldom meets an edit of ours.
 | URL scheme                             | `t3code`, `t3code-dev`                 | `invapp`, `invapp-dev` (in a build)              |
 | Desktop id                             | `com.t3tools.t3code`                   | `sh.invincible.desk`                             |
 | iPhone id                              | `com.t3tools.t3code`                   | `sh.invincible.bot` (the existing app)           |
-| Android id                             | `com.t3tools.t3code`                   | `sh.invincible.app`                              |
+| Android id                             | `com.t3tools.t3code`                   | `sh.invincible.bot` (the existing app)           |
 | Chromium profile (Application Support) | `t3code-v2`                            | `invincible-app`                                 |
 | Keychain item (Electron safe storage)  | T3 Code Beta                           | Invincible Beta                                  |
 | Linux desktop entry                    | `com.t3tools.T3Code.desktop`           | `sh.invincible.desk.desktop` (in a build)        |
