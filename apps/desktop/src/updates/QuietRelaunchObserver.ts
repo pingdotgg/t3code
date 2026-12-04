@@ -487,7 +487,19 @@ export const listen: Effect.Effect<
           process.kill(handoff.value.pid, "SIGTERM");
         } catch {}
       });
-      yield* DesktopHomeOwner.awaitHomeOwnershipRelease();
+      const released = yield* DesktopHomeOwner.awaitHomeOwnershipRelease();
+      if (!released) {
+        // The old backend still owns the home, so a replacement would exit with code 78. Keep the
+        // rollover pending and retry on the next idle instead.
+        yield* Ref.set(desktopState.detachedBackendHandoff, handoff);
+        yield* logWarning(
+          "detached backend still owns the home; will retry rollover on next idle",
+          {
+            pid: handoff.value.pid,
+          },
+        );
+        return false;
+      }
     }
     yield* removeBackendIdleMarker(environment.baseDir);
     const primary = yield* pool.primary;
