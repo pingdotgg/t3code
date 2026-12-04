@@ -231,7 +231,7 @@ const withInstructions = (
 
 const openCode2ReplayRuntimeWithInstructions = (
   entries: ReadonlyArray<ProviderReplayEntry>,
-  options?: { readonly external?: boolean },
+  options?: Parameters<typeof openCode2ReplayRuntime>[1],
 ) => openCode2ReplayRuntime(withInstructions(entries), options);
 
 const opening: ReadonlyArray<ProviderReplayEntry> = [
@@ -6930,7 +6930,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
   it.effect("reports each directory's own limit for a model its project config changed", () =>
     Effect.gen(function* () {
       const custom = "/work/opencode2-custom";
-      const runtime = yield* openCode2ReplayRuntimeWithInstructions([
+      const entries = [
         ...opening,
         out("model.list", { "location[directory]": custom }),
         reply("model.list", {
@@ -6956,7 +6956,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
         }),
         event("session.execution.succeeded", { sessionID: SESSION }),
-      ]);
+      ];
+      const runtime = yield* openCode2ReplayRuntimeWithInstructions(entries, {
+        configDocuments: (directory) =>
+          directory === custom
+            ? [
+                { type: "document", info: { compaction: { auto: false, buffer: 8000 } } },
+                { type: "document", info: { compaction: { auto: true } } },
+              ]
+            : [],
+      });
       const customPolicy = { ...policy(), cwd: custom };
       const thread = yield* runtime.ensureThread({
         threadId,
@@ -6982,6 +6991,12 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       assert.equal(
         turn?.type === "provider_turn.updated" ? turn.providerTurn.tokenUsage?.maxTokens : null,
         48000,
+      );
+      assert.equal(
+        turn?.type === "provider_turn.updated"
+          ? turn.providerTurn.tokenUsage?.autoCompactThreshold
+          : null,
+        40000,
       );
     }),
   );

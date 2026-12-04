@@ -154,8 +154,11 @@ const operationOf = (
   return { type: `${method} ${path}`, input: { ...query, body } };
 };
 
+type ConfigDocuments = (directory: string) => ReadonlyArray<unknown>;
+
 const replayHttpClient = (
   controller: OpenCodeReplayController,
+  configDocuments: ConfigDocuments | undefined,
   replayGate: ProviderReplayGate | undefined,
   onPrompt: ((input: unknown) => void) | undefined,
   beforeResponse: ((path: string) => Effect.Effect<void>) | undefined,
@@ -165,6 +168,11 @@ const replayHttpClient = (
       try: async () => {
         if (controller.exited && controller.finished) {
           throw new Error("The replayed OpenCode server has exited.");
+        }
+        if (request.method === "GET" && url.pathname === "/api/config") {
+          return Response.json(
+            configDocuments?.(url.searchParams.get("location[directory]") ?? "") ?? [],
+          );
         }
         const raw =
           request.body._tag === "Uint8Array"
@@ -229,6 +237,7 @@ export const replayServer = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly configDocuments?: ConfigDocuments;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -247,6 +256,7 @@ export const replayServer = (
         HttpClient.HttpClient,
         replayHttpClient(
           controller,
+          options?.configDocuments,
           options?.replayGate,
           options?.onPrompt,
           options?.beforeResponse,
@@ -286,6 +296,7 @@ const makeReplayAdapter = (
     readonly external?: boolean;
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
+    readonly configDocuments?: ConfigDocuments;
     readonly onPrompt?: (input: unknown) => void;
     readonly replayGate?: ProviderReplayGate;
     readonly borrowers?: { current: number };
@@ -342,6 +353,7 @@ export const openCode2ReplayRuntime = (
     readonly processExit?: Effect.Effect<void>;
     readonly beforeResponse?: (path: string) => Effect.Effect<void>;
     readonly version?: string;
+    readonly configDocuments?: ConfigDocuments;
     readonly onPrompt?: (input: unknown) => void;
     readonly borrowers?: { current: number };
     readonly replayGate?: ProviderReplayGate;

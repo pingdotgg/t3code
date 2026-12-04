@@ -914,6 +914,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const sessionScope = yield* Effect.scope;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
+    const compactionBuffers = new Map<string, number>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
@@ -2510,7 +2511,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         terminal.status,
         terminal.status === "failed" ? terminal.failure : undefined,
       );
-      const window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
+      const directory = directoryOf(turn.input.runtimePolicy.cwd);
+      const window = windowOf(directory, turn.input.modelSelection.model);
+      const buffer = compactionBuffers.get(directory);
+      const threshold =
+        window !== undefined && buffer !== undefined && buffer < window
+          ? window - buffer
+          : undefined;
       const lastStep = turn.lastStep;
       yield* emitProviderTurn(turn, {
         ...turn.providerTurn,
@@ -2525,6 +2532,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
                 usedTokens:
                   lastStep.input + lastStep.cache.read + lastStep.cache.write + lastStep.output,
                 maxTokens: window ?? null,
+                ...(threshold === undefined ? {} : { autoCompactThreshold: threshold }),
                 inputTokens: lastStep.input + lastStep.cache.read + lastStep.cache.write,
                 cachedInputTokens: lastStep.cache.read,
                 outputTokens: lastStep.output,
@@ -4158,7 +4166,27 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         contextWindows.set(directory, windows);
         const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
         modelVariants.set(directory, variants);
-        return client.model.list({ location: { directory } }).pipe(
+        const location = { directory };
+        const compaction = client.config.get({ location }).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => []),
+          Effect.map((entries) => {
+            let enabled = true;
+            let buffer: number | undefined;
+            for (const entry of entries) {
+              if (entry.type === "document" && entry.info.compaction) {
+                enabled = entry.info.compaction.auto ?? enabled;
+                buffer = entry.info.compaction.buffer ?? buffer;
+              }
+            }
+            if (enabled && buffer !== undefined && buffer > 0) {
+              compactionBuffers.set(directory, buffer);
+            } else {
+              compactionBuffers.delete(directory);
+            }
+          }),
+        );
+        const catalog = client.model.list({ location }).pipe(
           Effect.timeout("5 seconds"),
           Effect.tap((models) =>
             Effect.sync(() => {
@@ -4171,6 +4199,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
           Effect.ignore({ log: true }),
         );
+        return Effect.all([catalog, compaction], { concurrency: 2, discard: true });
       });
     const readModelsOnce = (cwd: string | null | undefined) =>
       contextWindows.has(directoryOf(cwd)) ? Effect.void : readModels(directoryOf(cwd));
