@@ -168,15 +168,18 @@ export const listen: Effect.Effect<
         if (!shouldStart) return;
 
         const now = yield* Clock.currentTimeMillis;
+        // One snapshot decides both clearing and reuse, so a replacement download landing between
+        // two reads cannot report a stale preparation as busy.
+        const state = yield* updates.getState;
         const prepared = yield* Ref.modify(preparedUpdateRef, (current) =>
           Option.isSome(current) &&
           current.value.status === "prepared" &&
-          current.value.expiresAt <= now
+          (current.value.expiresAt <= now ||
+            current.value.downloadedVersion !== state.downloadedVersion)
             ? ([Option.none<typeof current.value>(), Option.none()] as const)
             : ([current, current] as const),
         );
         if (Option.isSome(prepared) && prepared.value.status !== "failed") {
-          const state = yield* updates.getState;
           if (
             prepared.value.status === "prepared" &&
             prepared.value.channel === request.channel &&
