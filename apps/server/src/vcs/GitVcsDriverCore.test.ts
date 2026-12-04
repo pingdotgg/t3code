@@ -10709,6 +10709,74 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("publishes a commit-all index that started with conflicts and intent-to-add", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* writeTextFile(cwd, "notes.txt", "baseline\n");
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        yield* git(cwd, ["checkout", "-b", "theirs"]);
+        yield* writeTextFile(cwd, "notes.txt", "theirs\n");
+        yield* git(cwd, ["commit", "-am", "theirs"]);
+        yield* git(cwd, ["checkout", initialBranch]);
+        yield* writeTextFile(cwd, "notes.txt", "ours\n");
+        yield* git(cwd, ["commit", "-am", "ours"]);
+        yield* git(cwd, ["merge", "theirs"]).pipe(Effect.ignore);
+        yield* writeTextFile(cwd, "notes.txt", "resolved\n");
+        yield* writeTextFile(cwd, "added.txt", "intent to add\n");
+        yield* git(cwd, ["add", "-N", "added.txt"]);
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/pre-commit",
+          [
+            "#!/bin/sh",
+            "set -e",
+            "unset GIT_INDEX_FILE GIT_CONFIG_PARAMETERS",
+            "echo 'next commit' > other.txt",
+            "git add -- other.txt",
+            "echo 'more edits' > other.txt",
+          ].join("\n"),
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+
+        const result = yield* driver.commit(cwd, "Merge", "", { stage: {} });
+
+        assert.equal(result.indexSyncFailed, false);
+        assert.equal(yield* git(cwd, ["show", "HEAD:notes.txt"]), "resolved");
+        assert.equal(yield* git(cwd, ["show", "HEAD:added.txt"]), "intent to add");
+        assert.equal(yield* git(cwd, ["ls-files", "--unmerged"]), "");
+        assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "other.txt");
+        assert.equal(yield* git(cwd, ["show", ":other.txt"]), "next commit");
+      }),
+    );
+
+    it.effect("publishes the commit-all index when git commit fails after recording", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* writeTextFile(cwd, "notes.txt", "baseline\n");
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* writeTextFile(cwd, "notes.txt", "committed\n");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/post-commit",
+          "#!/bin/sh\nhead -c 17000000 /dev/zero\n",
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/post-commit"), 0o755);
+
+        yield* driver.commit(cwd, "Noisy post-commit", "", { stage: {} }).pipe(Effect.flip);
+
+        assert.notEqual(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+        assert.equal(yield* git(cwd, ["show", "HEAD:notes.txt"]), "committed");
+        assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "");
+      }),
+    );
+
     const commitWithHooks = (
       hooks: Record<string, string>,
       options: {

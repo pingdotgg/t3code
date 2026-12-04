@@ -4536,10 +4536,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
             ...(progress ? { progress } : {}),
           });
+          const headBefore = allIndex ? yield* allIndex.readHead : "";
           // Keep hooks interruptible, but finish publishing the index once Git reports success.
           return yield* Effect.uninterruptibleMask((restore) =>
             Effect.gen(function* () {
-              const result = yield* restore(runCommit);
+              const result = yield* restore(runCommit).pipe(
+                Effect.onError(() =>
+                  allIndex ? allIndex.publishIfCommitted(headBefore) : Effect.void,
+                ),
+              );
               // A post-commit hook can move HEAD before git commit returns.
               const [summary, another] = result.stdout.matchAll(
                 /^\[[^\r\n]*? ([0-9a-f]{40}(?:[0-9a-f]{24})?)\](?: |$)/gmu,
