@@ -309,6 +309,33 @@ describe("TimelineRow", () => {
     }),
   );
 
+  it.effect(
+    "clips the Thinking row's shimmer to its label, so the timeline never scrolls sideways",
+    () =>
+      Effect.gen(function* () {
+        const s = yield* HtmlScene.make(TimelineRow, {
+          ...base,
+          row: ThreadRow.Thinking({ id: "thinking-1" }),
+        });
+        // The band runs wider than the label and slides right; only a block holder's overflow
+        // clips it (an inline span ignores overflow, which scrolled the timeline sideways).
+        const classes = (node: Locator.Node) => node.attrs?.["class"]?.split(/\s+/) ?? [];
+        const inlineHolder = Locator.make("an inline span holding the shimmer band", (root) =>
+          Locator.elements(root).filter(
+            (node) =>
+              node.tag === "span" &&
+              !classes(node).includes("block") &&
+              (node.children ?? []).some((child) => classes(child).includes("live-activity-focus")),
+          ),
+        );
+        s.expect(Locator.className("live-activity-focus"))
+          .toExist()
+          .expect(inlineHolder)
+          .toBeAbsent();
+        s.expectMount(ObserveVisibleAnimation({}));
+      }),
+  );
+
   it.effect("names a model switch's models from the catalog", () =>
     Effect.gen(function* () {
       const s = yield* HtmlScene.make(TimelineRow, {

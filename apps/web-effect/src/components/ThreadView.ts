@@ -3060,7 +3060,7 @@ const ThreadViewBase = Html.component({
                       .attr("data-thread-timeline", h.props.threadId)
                       .class(
                         // apps/web's lane padding, less the scrollbar gutter both edges keep.
-                        "scrollbar-gutter-both min-h-0 flex-1 overflow-y-auto ps-[calc(var(--chat-lane-pad)-var(--chat-timeline-gutter,0px))] pe-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-end)-var(--chat-timeline-gutter,0px))]",
+                        "scrollbar-gutter-both min-h-0 flex-1 overflow-x-hidden overflow-y-auto ps-[calc(var(--chat-lane-pad)-var(--chat-timeline-gutter,0px))] pe-[calc(var(--chat-lane-pad)+var(--chat-lane-inset-end)-var(--chat-timeline-gutter,0px))]",
                         // The timeline's last item pads its end, so following it keeps that in view.
                         hasRows ? "pt-6" : "py-6",
                       )

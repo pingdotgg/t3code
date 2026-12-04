@@ -2022,12 +2022,14 @@ function liveActivityRow(
               .children(options.label),
           ),
       );
+  // Block, as apps/web's div: an inline box ignores overflow, so the moving shimmer band would
+  // spill past the lane and scroll the timeline sideways.
   const holder =
-    "relative min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed";
+    "relative block min-h-6 w-fit max-w-full min-w-0 overflow-hidden rounded-md text-sm leading-relaxed";
   if (options.active && options.shimmer) {
     return withShimmer(h, holder, (copy) => [line(copy === "shimmer")]);
   }
-  const box = h.span.class("block", holder);
+  const box = h.span.class(holder);
   return (options.active ? box.onMount(ObserveVisibleAnimation({})) : box).children(line(false));
 }
 
