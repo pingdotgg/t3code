@@ -212,7 +212,12 @@ const handlers = {
         courseId: current.id,
         ...(current.position ? { position: current.position } : {}),
         unit: unitLine(current, index),
-        ...(details.youtubeId ? { youtubeId: details.youtubeId } : {}),
+        ...(details.youtubeId
+          ? {
+              youtubeId: details.youtubeId,
+              video: `https://www.youtube.com/watch?v=${details.youtubeId}`,
+            }
+          : {}),
         ...read,
         cachedConcepts,
       };
