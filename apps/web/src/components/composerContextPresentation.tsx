@@ -441,7 +441,6 @@ function ComposerReviewCommentDetails({ comment }: { comment: ReviewCommentConte
         </div>
       </div>
       {comment.text.trim() ? (
-        // Tags stay text and line breaks stay, as the sent message shows it.
         <ChatMarkdown text={comment.text.trim()} cwd={undefined} parseRawHtml={false} lineBreaks />
       ) : null}
       {comment.diff.trim() ? (
