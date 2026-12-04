@@ -254,6 +254,40 @@ describe("GitLabIssueTracker", () => {
     }),
   );
 
+  it.effect("reads the same batch over REST when GraphQL cannot resolve a moved project", () =>
+    Effect.gen(function* () {
+      const paths: string[] = [];
+      const api = yield* tracker((args, input) => {
+        const path = args[1]!;
+        paths.push(path);
+        expect(input.host).toBe("gitlab.example.com");
+        if (path === "graphql") {
+          expect(JSON.parse(input.stdin!).variables.fullPath).toBe("acme/old-web");
+          return encode({ data: { project: null } });
+        }
+        return encode([ISSUE]);
+      });
+      const result = yield* api.getIssueStates!({
+        cwd: "/w",
+        host: "gitlab.example.com",
+        scope: "acme/old-web",
+        keys: ["42", "43"],
+      });
+      expect(paths).toEqual([
+        "graphql",
+        "projects/acme%2Fold-web/issues?scope=all&per_page=2&iids[]=42&iids[]=43",
+      ]);
+      expect(result.states).toEqual([
+        {
+          key: "42",
+          state: { category: "closed", name: "Closed" },
+          updatedAt: ISSUE.updated_at,
+          closedAt: ISSUE.closed_at,
+        },
+      ]);
+    }),
+  );
+
   it.effect("fails a partial GraphQL response without treating missing statuses as absent", () =>
     Effect.gen(function* () {
       const api = yield* tracker((args) => {

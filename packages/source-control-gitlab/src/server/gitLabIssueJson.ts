@@ -170,18 +170,20 @@ const decodeIssueStates = decodeJsonResult(
   Schema.Struct({
     errors: Schema.optional(Schema.Array(Schema.Unknown).check(Schema.isMaxLength(0))),
     data: Schema.Struct({
-      project: Schema.Struct({
-        issues: Schema.Struct({
-          nodes: Schema.Array(
-            Schema.Struct({
-              iid: Schema.String,
-              state: Schema.String,
-              updatedAt: Schema.String,
-              closedAt: Schema.NullOr(Schema.String),
-            }),
-          ),
+      project: Schema.NullOr(
+        Schema.Struct({
+          issues: Schema.Struct({
+            nodes: Schema.Array(
+              Schema.Struct({
+                iid: Schema.String,
+                state: Schema.String,
+                updatedAt: Schema.String,
+                closedAt: Schema.NullOr(Schema.String),
+              }),
+            ),
+          }),
         }),
-      }),
+      ),
     }),
   }),
 );
@@ -203,15 +205,19 @@ export const isUnsupportedIssueStatesGraphql = (raw: string): boolean =>
 
 export function decodeIssueStatesJson(
   raw: string,
-): Result.Result<IssueStatesResult, DecodeFailure> {
-  return Result.map(decodeIssueStates(raw), ({ data }) => ({
-    states: data.project.issues.nodes.map(({ iid, state, updatedAt, closedAt }) => ({
-      key: iid,
-      state: toIssueState(state),
-      updatedAt,
-      closedAt,
-    })),
-  }));
+): Result.Result<IssueStatesResult | null, DecodeFailure> {
+  return Result.map(decodeIssueStates(raw), ({ data: { project } }) =>
+    project === null
+      ? null
+      : {
+          states: project.issues.nodes.map(({ iid, state, updatedAt, closedAt }) => ({
+            key: iid,
+            state: toIssueState(state),
+            updatedAt,
+            closedAt,
+          })),
+        },
+  );
 }
 
 const decodeRestIssueStates = decodeJsonResult(

@@ -520,8 +520,10 @@ export const make: Effect.Effect<IssueTrackerApi, never, GitLabCli.GitLabCli> = 
         }).pipe(Effect.mapError(fail(operation)));
         if (result.exitCode === 0) {
           const decoded = decodeIssueStatesJson(result.stdout);
-          if (Result.isSuccess(decoded)) return decoded.success;
-          if (!isUnsupportedIssueStatesGraphql(result.stdout)) {
+          if (Result.isSuccess(decoded)) {
+            if (decoded.success !== null) return decoded.success;
+            // GraphQL returns a null project for moved paths. REST can follow the redirect.
+          } else if (!isUnsupportedIssueStatesGraphql(result.stdout)) {
             return yield* unreadable(operation, decoded.failure);
           }
         }
