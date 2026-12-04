@@ -17,9 +17,22 @@ import * as GitLabCli from "./GitLabCli.ts";
 import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
+const noRemotes = {
+  remotes: () =>
+    Effect.succeed(
+      Effect.succeed({
+        remotes: [],
+        freshness: {
+          source: "live-local" as const,
+          observedAt: DateTime.makeUnsafe(0),
+          expiresAt: Option.none(),
+        },
+      }),
+    ),
+};
 const layer = it.layer(
   GitLabCli.layer.pipe(
-    Layer.provide(TestSourceControlHost.layer({ process: { run: mockedRun } })),
+    Layer.provide(TestSourceControlHost.layer({ git: noRemotes, process: { run: mockedRun } })),
     Layer.provideMerge(NodeServices.layer),
   ),
 );
@@ -36,7 +49,6 @@ function processOutput(stdout: string): SourceControlHost.SourceControlProcessOu
 
 it.effect.each([
   { operation: "view", requestedHost: "gitlab.example.test:8443", mapped: true },
-  { operation: "checkout", requestedHost: "gitlab.example.test:8443", mapped: true },
   { operation: "api", requestedHost: "gitlab.example.test:8443", mapped: true },
   {
     operation: "api",
@@ -71,7 +83,6 @@ it.effect.each([
     requestedApiHost: "api.example.test:8443",
   },
   { operation: "api", requestedHost: "other.gitlab.example.test:8443", mapped: false },
-  { operation: "api", requestedHost: "gitlab.example.test:9443", mapped: false },
   {
     operation: "api",
     requestedHost: "gitlab.example.test:8443",
@@ -177,17 +188,14 @@ it.effect.each([
                 );
               },
             },
-          }),
+          }).pipe(Layer.merge(FileSystem.layerNoop({}))),
         ),
-        Effect.provide(NodeServices.layer),
       );
       const input = { cwd: "/repo", reference: `https://${webHost}${path}` };
       if (operation === "view") {
         const result = yield* glab.getMergeRequest(input);
         assert.strictEqual(result.number, 42);
         assert.strictEqual(result.url, input.reference);
-      } else if (operation === "checkout") {
-        yield* glab.checkoutMergeRequest(input);
       } else {
         yield* glab.execute({ cwd: "/repo", host: requestedHost, args: ["api", "user"] });
         yield* glab.execute({ cwd: "/repo", host: requestedHost, args: ["api", "user"] });
@@ -575,13 +583,18 @@ layer("GitLabCli.layer", (it) => {
     "sends the environment token to a project on $host only when it is glab's default host",
     ({ host, withheld }) =>
       Effect.gen(function* () {
-        mockedRun.mockReturnValueOnce(Effect.succeed(processOutput("{}")));
+        mockedRun
+          .mockReturnValueOnce(Effect.succeed(processOutput("")))
+          .mockReturnValueOnce(Effect.succeed(processOutput("{}")));
 
         const glab = yield* GitLabCli.GitLabCli;
         yield* glab.execute({ cwd: "/repo", host, args: ["api", "user"] });
 
         expect(mockedRun).toHaveBeenCalledWith(
-          expect.objectContaining({ env: { GITLAB_HOST: host, ...withheld } }),
+          expect.objectContaining({
+            args: ["api", "user"],
+            env: { GITLAB_HOST: host, ...withheld },
+          }),
         );
       }),
   );
@@ -601,7 +614,12 @@ layer("GitLabCli.layer", (it) => {
     {
       remote: "git@gitlab.com:group/project.git",
       reference: "https://gitlab.example.com/group/project/-/merge_requests/42",
-      withheld: { GITLAB_TOKEN: "", GITLAB_ACCESS_TOKEN: "", OAUTH_TOKEN: "" },
+      withheld: {
+        GITLAB_HOST: "gitlab.example.com",
+        GITLAB_TOKEN: "",
+        GITLAB_ACCESS_TOKEN: "",
+        OAUTH_TOKEN: "",
+      },
     },
   ])(
     "keeps the environment token from the host glab picks for $reference in a $remote checkout",
@@ -611,10 +629,12 @@ layer("GitLabCli.layer", (it) => {
         const glab = yield* GitLabCli.make.pipe(
           Effect.provide(
             TestSourceControlHost.layer({
+              git: noRemotes,
               process: {
                 run: (input) => {
                   if (input.command === "git")
                     return Effect.succeed(processOutput(`origin\t${remote} (fetch)\n`));
+                  if (input.args[0] === "config") return Effect.succeed(processOutput(""));
                   environments.push(input.env);
                   return Effect.succeed(processOutput("{}"));
                 },

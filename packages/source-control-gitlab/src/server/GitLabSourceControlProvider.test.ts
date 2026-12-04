@@ -270,6 +270,7 @@ it.effect("keeps the login host's casing when configuration fails after provider
           },
         }),
       ),
+      Layer.provide(FileSystem.layerNoop({})),
     );
     yield* Effect.gen(function* () {
       const cli = yield* GitLabCli.GitLabCli;
