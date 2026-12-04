@@ -136,6 +136,7 @@ const epochMs = (value: DateTime.Utc | null | undefined) =>
  */
 export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string {
   const facts = JSON.stringify([
+    thread.projectId,
     thread.title,
     thread.status,
     thread.activityRunStatus ?? null,
@@ -178,6 +179,7 @@ export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string
       link.snapshot?.checksState ?? null,
       link.snapshot?.reviewDecision ?? null,
       link.snapshot?.mergeability ?? null,
+      link.snapshot?.rebaseRequired ?? null,
       link.watch !== undefined,
     ]),
   ]);

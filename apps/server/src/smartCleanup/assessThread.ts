@@ -1,4 +1,5 @@
 import {
+  isDelegatedAppThread,
   isListedThreadLineage,
   smartCleanupRevision,
   type OrchestrationV2ThreadShell,
@@ -19,6 +20,7 @@ import {
   isSnoozed,
   threadHasQueuedTurnStart,
 } from "../orchestration-v2/ThreadSettlementService.ts";
+import type { ProjectionOpenWorkFacts } from "../orchestration-v2/ProjectionStore.ts";
 import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
@@ -27,14 +29,21 @@ import {
 /** What one read of a pull request says about it, from the synced snapshot or a fresh read. */
 type PullRequestFacts = Pick<
   PullRequestSummary,
-  "state" | "mergedAt" | "closedAt" | "checksState" | "reviewDecision" | "mergeability" | "isDraft"
+  | "state"
+  | "mergedAt"
+  | "closedAt"
+  | "checksState"
+  | "reviewDecision"
+  | "mergeability"
+  | "rebaseRequired"
+  | "isDraft"
 >;
 
 export interface AssessThreadInput {
   readonly thread: OrchestrationV2ThreadShell;
   readonly nowMs: number;
-  /** A queued run waits in the thread. The shell hides a held one, so the caller reads it. */
-  readonly queuedRun: boolean;
+  /** Runs the shell hides (a held message, an idle compaction) and the last request for work. */
+  readonly openWork: ProjectionOpenWorkFacts | undefined;
   /**
    * Reads made for this assessment, by `threadPullRequestKeyOf`. Null is a read that failed, which
    * never falls back to the synced snapshot.
@@ -55,9 +64,15 @@ const LIVE_STATUSES: ReadonlySet<OrchestrationV2ThreadShell["status"]> = new Set
 const endedAtOf = (facts: PullRequestFacts) =>
   (facts.state === "merged" ? facts.mergedAt : facts.closedAt) ?? null;
 
-const parseMs = (value: string | null) => {
+const parseMs = (value: string | null | undefined) => {
   const ms = Date.parse(value ?? "");
   return Number.isNaN(ms) ? null : ms;
+};
+
+/** Stored timestamps are plain strings; one that does not parse must not fail the report. */
+const parseUtc = (value: string | null | undefined) => {
+  const ms = parseMs(value);
+  return ms === null ? null : DateTime.makeUnsafe(ms);
 };
 
 function protectionsOf(thread: OrchestrationV2ThreadShell): ReadonlyArray<SmartCleanupProtection> {
@@ -77,8 +92,9 @@ function protectionsOf(thread: OrchestrationV2ThreadShell): ReadonlyArray<SmartC
 export function assessThread(input: AssessThreadInput): SmartCleanupRow {
   const { thread, nowMs } = input;
   const nowIso = DateTime.formatIso(DateTime.makeUnsafe(nowMs));
-  // A delegated thread has no message its user wrote, so the agent's message is its request.
-  const requestAt = thread.latestUserAuthoredMessageAt ?? thread.latestUserMessageAt ?? null;
+  // The last message that asked for work, as settlement counts them: the user's own or one an
+  // agent sent. A thread no one wrote to (a scheduled task) falls back to its last message.
+  const requestAt = input.openWork?.request?.at ?? thread.latestUserMessageAt ?? null;
   const protections = protectionsOf(thread);
 
   const links = visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) => {
@@ -105,11 +121,14 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     readonly reason: SmartCleanupReason;
     readonly at?: DateTime.Utc | null | undefined;
   } => {
-    if (thread.handoff?.state === "departed") return { reason: "moved" };
+    if (thread.handoff?.state === "departing" || thread.handoff?.state === "departed") {
+      return { reason: "moved" };
+    }
     const request = thread.pendingRuntimeRequest;
-    if (request !== null) {
-      // A snooze that outlasts a question means the user chose to answer it later.
-      if (isSnoozed(thread, nowMs)) return { reason: "snoozed", at: thread.snoozedUntil };
+    // A snooze that outlasts a question means the user chose to answer it later. The run that
+    // asked still waits, so only a queued run counts as work under way.
+    const snoozedRequest = request !== null && isSnoozed(thread, nowMs);
+    if (request !== null && !snoozedRequest) {
       return {
         reason: request.kind === "user_input" ? "question" : "approval",
         at: request.createdAt,
@@ -117,10 +136,12 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     }
     if ((thread.pendingGuestMessageCount ?? 0) > 0) return { reason: "guest_message" };
     if (
-      input.queuedRun ||
-      thread.activityRunStatus != null ||
-      LIVE_STATUSES.has(thread.status) ||
-      threadHasQueuedTurnStart(thread, nowMs)
+      input.openWork?.queuedRun === true ||
+      (!snoozedRequest &&
+        (input.openWork?.liveRun === true ||
+          thread.activityRunStatus != null ||
+          LIVE_STATUSES.has(thread.status) ||
+          threadHasQueuedTurnStart(thread, nowMs)))
     ) {
       return { reason: "running", at: thread.activityRunStartedAt ?? thread.latestRunStartedAt };
     }
@@ -129,26 +150,19 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     if (tasks.some(isPullRequestWatchTask)) return { reason: "pull_request_watch" };
     if (backgroundWorkHoldsCompletion(tasks)) return { reason: "background_work" };
     if (thread.limitRecovery?.autoResume === true) {
-      return {
-        reason: "usage_limit_reset",
-        at: DateTime.makeUnsafe(thread.limitRecovery.resetAt),
-      };
+      return { reason: "usage_limit_reset", at: parseUtc(thread.limitRecovery.resetAt) };
     }
     if (thread.status === "failed") {
       return thread.lastErrorClass === "usage_limit"
-        ? {
-            reason: "usage_limit",
-            at:
-              thread.usageLimitResetAt == null
-                ? null
-                : DateTime.makeUnsafe(thread.usageLimitResetAt),
-          }
+        ? { reason: "usage_limit", at: parseUtc(thread.usageLimitResetAt) }
         : { reason: "failed", at: thread.latestRunCompletedAt };
     }
     if (isSnoozed(thread, nowMs)) return { reason: "snoozed", at: thread.snoozedUntil };
-    // A subagent, side chat or workflow step is settled through its parent, never on its own,
-    // so it is never Ready however its own work ended.
-    if (!isListedThreadLineage(thread.lineage)) return { reason: "follows_parent" };
+    // A subagent (local, or delegated from a linked machine), side chat or workflow step settles
+    // with the work it belongs to, never on its own, so it is never Ready.
+    if (!isListedThreadLineage(thread.lineage) || isDelegatedAppThread(thread)) {
+      return { reason: "follows_parent" };
+    }
 
     const open = links.flatMap((link) => (link.facts?.state === "open" ? [link.facts] : []));
     if (open.length > 0) {
@@ -159,18 +173,14 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       if (open.some((facts) => facts.reviewDecision === "changes-requested")) {
         return { reason: "changes_requested" };
       }
-      if (open.some((facts) => facts.mergeability === "conflicting")) {
+      if (open.some((facts) => facts.mergeability === "conflicting" || facts.rebaseRequired)) {
         return { reason: "conflicts" };
       }
     }
     // Checked before a plain wait, so a closed change is not hidden behind an open one.
     const closed = links.find((link) => link.facts?.state === "closed");
     if (closed !== undefined) {
-      const closedAtMs = parseMs(closed.view.endedAt);
-      return {
-        reason: "pull_request_closed",
-        at: closedAtMs === null ? null : DateTime.makeUnsafe(closedAtMs),
-      };
+      return { reason: "pull_request_closed", at: parseUtc(closed.view.endedAt) };
     }
     // After the known problems, so an unread change does not hide one that needs the user.
     if (links.some((link) => link.facts === null)) return { reason: "pull_request_unverified" };

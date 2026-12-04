@@ -13,6 +13,7 @@ import { useState } from "react";
 import { Linking, Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
@@ -55,11 +56,12 @@ export function SmartCleanupRouteScreen() {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [pages, setPages] = useState<Partial<Record<Bucket, number>>>({});
   const scannable = useAtomValue(smartCleanup.scannedEnvironmentIdsAtom);
-  const toggleExpanded = (key: string) => {
-    const next = new Set(expanded);
-    if (!next.delete(key)) next.add(key);
-    setExpanded(next);
-  };
+  const toggleExpanded = (key: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
 
   const hostLabel = (environmentId: string) =>
     environments.find((entry) => entry.environmentId === environmentId)?.label ?? environmentId;
@@ -188,6 +190,11 @@ export function SmartCleanupRouteScreen() {
                       setClosed(next);
                     }}
                   >
+                    <SymbolView
+                      name={open ? "chevron.down" : "chevron.right"}
+                      size={12}
+                      tintColorClassName="accent-foreground-muted"
+                    />
                     <Text className="font-t3-medium text-foreground">
                       {m(BUCKET_LABELS[bucket])}
                     </Text>
@@ -261,7 +268,10 @@ function SmartCleanupRowView({
   const m = useMessages();
   const openThread = useOpenThread();
   const inspect = useAtomCommand(smartCleanup.inspect, { label: "Smart cleanup check" });
-  const [checking, setChecking] = useState(false);
+  // A count, so closing and reopening a row mid-check does not end the busy state early.
+  const [checks, setChecks] = useState(0);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const checking = checks > 0;
   const { row } = entry;
   const expanded = expandedKeys.has(entry.key);
   const copy = smartCleanupReasonCopy(row.reason, m);
@@ -270,9 +280,14 @@ function SmartCleanupRowView({
 
   // Reads the thread again, and its unmerged pull requests from their host.
   const check = async () => {
-    setChecking(true);
-    await inspect({ environmentId: entry.environmentId, input: { threadId: entry.threadId } });
-    setChecking(false);
+    setChecks((count) => count + 1);
+    const result = await inspect({
+      environmentId: entry.environmentId,
+      input: { threadId: entry.threadId },
+    });
+    // A failed check leaves the old verdict on the row, so the row says so.
+    setCheckFailed(result._tag === "Failure");
+    setChecks((count) => count - 1);
   };
   const toggle = () => {
     onToggleExpanded(entry.key);
@@ -324,7 +339,12 @@ function SmartCleanupRowView({
         />
       </View>
       {expanded ? (
-        <SmartCleanupEvidence entry={entry} checking={checking} onCheckAgain={() => void check()} />
+        <SmartCleanupEvidence
+          entry={entry}
+          checking={checking}
+          checkFailed={checkFailed}
+          onCheckAgain={() => void check()}
+        />
       ) : null}
     </View>
   );
@@ -333,10 +353,12 @@ function SmartCleanupRowView({
 function SmartCleanupEvidence({
   entry,
   checking,
+  checkFailed,
   onCheckAgain,
 }: {
   readonly entry: SmartCleanupEntry;
   readonly checking: boolean;
+  readonly checkFailed: boolean;
   readonly onCheckAgain: () => void;
 }) {
   const gt = useGT();
@@ -379,7 +401,12 @@ function SmartCleanupEvidence({
 
   return (
     <View className="gap-2 border-s border-separator ps-3 pt-1">
-      <SmartCleanupQuote label={gt`Your last message`} excerpt={inspected?.request ?? null} />
+      {checkFailed ? (
+        <Text className="text-sm text-danger-foreground">
+          {gt`This check failed. The row can be out of date.`}
+        </Text>
+      ) : null}
+      <SmartCleanupQuote label={gt`Last request`} excerpt={inspected?.request ?? null} />
       <SmartCleanupQuote label={gt`Last reply`} excerpt={inspected?.reply ?? null} />
       {row.errorMessage === undefined ? null : (
         <Text className="text-sm text-danger-foreground">{row.errorMessage}</Text>

@@ -218,11 +218,10 @@ export function createSmartCleanupAtoms<R, E>(
     idleTtlMs: 0,
   });
   const reportAtom = (environmentId: EnvironmentId) => report({ environmentId, input: {} });
-  const generatedAtMs = (result: AsyncResult.AsyncResult<SmartCleanupReport, unknown>) => {
-    const value = AsyncResult.getOrElse(result, () => null);
-    return value === null ? null : DateTime.toEpochMillis(value.generatedAt);
-  };
 
+  // The report on screen per environment. An inspect compares against this instead of reading
+  // the query atom, which would start a scan again after the report closed.
+  const shownStamps = new Map<EnvironmentId, number>();
   // Not kept alive: closing the report releases the quoted messages with it.
   const inspectedAtom = Atom.make<ReadonlyMap<string, InspectedThread>>(new Map()).pipe(
     Atom.withLabel("smart-cleanup:inspected"),
@@ -235,20 +234,18 @@ export function createSmartCleanupAtoms<R, E>(
     tag: WS_METHODS.smartCleanupInspect,
     // Stamped when it starts: an answer that outlives its report says nothing about the next one,
     // and a slow answer must not replace the one a later inspect of the same thread already gave.
-    onStart: ({ environmentId, input }, registry) => {
-      const key = threadKey({ environmentId, threadId: input.threadId });
+    onStart: ({ environmentId, input }) => {
       inspectTurns += 1;
-      const turn = inspectTurns;
-      latestInspect.set(key, turn);
-      return { stamp: generatedAtMs(registry.get(reportAtom(environmentId))), turn };
+      latestInspect.set(threadKey({ environmentId, threadId: input.threadId }), inspectTurns);
+      return { stamp: shownStamps.get(environmentId), turn: inspectTurns };
     },
     onSuccess: ({ environmentId, input }, registry, result, started) =>
       Effect.sync(() => {
         const ref = { environmentId, threadId: input.threadId };
-        const stamp = started?.stamp ?? null;
+        const stamp = started?.stamp;
         if (
-          stamp === null ||
-          stamp !== generatedAtMs(registry.get(reportAtom(environmentId))) ||
+          stamp === undefined ||
+          stamp !== shownStamps.get(environmentId) ||
           started?.turn !== latestInspect.get(threadKey(ref))
         ) {
           return;
@@ -270,10 +267,10 @@ export function createSmartCleanupAtoms<R, E>(
   const inspectedThreadAtom = Atom.family((key: string) =>
     Atom.make((get) => {
       const entry = get(inspectedAtom).get(key);
-      return entry !== undefined &&
-        entry.generatedAtMs === generatedAtMs(get(reportAtom(entry.environmentId)))
-        ? entry.result
-        : null;
+      if (entry === undefined) return null;
+      // Read through the rows, so the stamp it is compared with is the one on screen.
+      get(rowsAtom(entry.environmentId));
+      return entry.generatedAtMs === shownStamps.get(entry.environmentId) ? entry.result : null;
     }),
   );
 
@@ -282,8 +279,11 @@ export function createSmartCleanupAtoms<R, E>(
     Atom.make((get) => {
       const result = get(reportAtom(environmentId));
       const current = AsyncResult.getOrElse(result, () => null);
+      // Runs before each recompute and when the report closes, so a closed report shows nothing.
+      get.addFinalizer(() => shownStamps.delete(environmentId));
       if (current === null) return null;
       const stamp = DateTime.toEpochMillis(current.generatedAt);
+      shownStamps.set(environmentId, stamp);
       // An inspect made against an earlier report says nothing about this one.
       const own = Array.from(get(inspectedAtom).values())
         .filter((entry) => entry.environmentId === environmentId && entry.generatedAtMs === stamp)

@@ -22400,7 +22400,6 @@
   "441ac54379eecfa4": "Du fäste den här tråden.",
   "56d5da5918793edc": "Automatisk markering som klar är avstängd för den här tråden.",
   "cfc2614e69e3f6d6": "Du flyttade tillbaka den här tråden till Aktiva.",
-  "63291a5107cc2715": "Ditt senaste meddelande",
   "602c742d38234748": "Senaste svaret",
   "f2dcc9052a386341": "Smart rensning",
   "19f49d6dd1bd57a7": "Alla datorer",
@@ -22421,8 +22420,10 @@
   "d6cce3962297f627": "Inga ej klara trådar.",
   "2da9205e3d1fa2a6": "Varför?",
   "3fde09f51a1de2dc": "Kopiera nästa steg",
-  "c90d4f56a0726506": "Den här tråden hör till en annan tråd och markeras som klar tillsammans med den.",
-  "455e9be67ff1cf8a": "Markera den överordnade tråden som klar när dess arbete är färdigt.",
   "289a26d3d03e0125": "Snoozad tills du väcker den",
-  "7eece0312bea73cd": "När en tråd markeras som klar stängs inaktiva terminaler, åtgärder som är inställda på att stoppas stoppas, bevakningar av pull requests avslutas och projektets åtgärd för klarmarkering kan köras. Markera som ej klar ångrar inte detta."
+  "7eece0312bea73cd": "När en tråd markeras som klar stängs inaktiva terminaler, åtgärder som är inställda på att stoppas stoppas, bevakningar av pull requests avslutas och projektets åtgärd för klarmarkering kan köras. Markera som ej klar ångrar inte detta.",
+  "5dd310956bd89862": "Den här tråden hör till ett annat arbete och markeras som klar tillsammans med det.",
+  "ab1bea46a1e69c41": "Vänta tills det arbetet är klart.",
+  "19b58960375d4ed7": "Senaste förfrågan",
+  "42d204719b0a35e7": "Den här kontrollen misslyckades. Raden kan vara inaktuell."
 }

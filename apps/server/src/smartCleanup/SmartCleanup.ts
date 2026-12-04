@@ -33,7 +33,7 @@ const excerptOf = (
 ): SmartCleanupExcerpt | null =>
   message === undefined
     ? null
-    : { text: truncate(message.text, EXCERPT_CHARACTERS), at: message.createdAt };
+    : { text: truncate(message.text, EXCERPT_CHARACTERS), at: message.updatedAt };
 
 const isUnsettled = (thread: OrchestrationV2ThreadShell | null) =>
   thread !== null &&
@@ -81,14 +81,16 @@ const make = Effect.gen(function* () {
       location: "active",
       unsettledOnly: true,
     });
-    // One read for every thread: the shell hides a held queued run.
-    const queued = new Set(yield* projections.getRecoveryThreadIds("queued-runs"));
+    // One read for every thread, never one per thread.
+    const openWork = yield* projections.getOpenWorkFacts(
+      snapshot.threads.map((thread) => thread.id),
+    );
     const now = yield* DateTime.now;
     const nowMs = DateTime.toEpochMillis(now);
     return {
       generatedAt: now,
       rows: snapshot.threads.map((thread) =>
-        assessThread({ thread, nowMs, queuedRun: queued.has(thread.id) }),
+        assessThread({ thread, nowMs, openWork: openWork.get(thread.id) }),
       ),
     };
   }).pipe(
@@ -104,11 +106,13 @@ const make = Effect.gen(function* () {
       if (before === null || !isUnsettled(before)) return { row: null, request: null, reply: null };
       // A merge is final, so only the other links are read from their host. A failed read stays
       // in the map as null, so the row cannot reuse the synced snapshot.
+      const unmergedLinks = (thread: OrchestrationV2ThreadShell) =>
+        visibleThreadPullRequests(thread.pullRequests ?? []).filter(
+          (link) => link.snapshot?.state !== "merged",
+        );
       const freshPullRequests = new Map(
         yield* Effect.forEach(
-          visibleThreadPullRequests(before.pullRequests ?? []).filter(
-            (link) => link.snapshot?.state !== "merged",
-          ),
+          unmergedLinks(before),
           (link) =>
             pullRequests
               .summary(
@@ -128,30 +132,32 @@ const make = Effect.gen(function* () {
           { concurrency: 4 },
         ),
       );
-      // Host reads are slow. The thread, its queue and its messages are read after them, so the
+      // Host reads are slow. The thread, its runs and its messages are read after them, so the
       // verdict and the text beside it describe the same moment.
       const thread = yield* projections.getThreadShell(input.threadId);
       if (thread === null || !isUnsettled(thread)) return { row: null, request: null, reply: null };
+      // A link added while the host was read has no fresh answer: it is unread, not trusted.
+      for (const link of unmergedLinks(thread)) {
+        const key = threadPullRequestKeyOf(link);
+        if (!freshPullRequests.has(key)) freshPullRequests.set(key, null);
+      }
+      const openWork = (yield* projections.getOpenWorkFacts([input.threadId])).get(input.threadId);
       const row = assessThread({
         thread,
         nowMs: DateTime.toEpochMillis(yield* DateTime.now),
-        queuedRun: (yield* projections.getHeldQueuedRuns(input.threadId)).length > 0,
+        openWork,
         freshPullRequests,
       });
-      const recent = (filter: ProjectionStore.ProjectionRecordFilter) =>
-        projections
-          .getThreadRecords(input.threadId, ["messages"], filter)
-          .pipe(Effect.map((records) => records.messages.toReversed()));
-      // A wake or an agent's message is never quoted as the user's words.
-      const [request] = yield* recent({
-        messageRoles: ["user"],
-        userAuthoredMessagesOnly: true,
-        recentMessageLimit: 1,
-      });
-      const replies = yield* recent({
+      // The message the verdict was anchored on, so the quote and the row agree.
+      const requestId = openWork?.request?.messageId;
+      const request =
+        requestId === undefined
+          ? undefined
+          : (yield* projections.getMessagesById(input.threadId, [requestId])).get(requestId);
+      const replies = (yield* projections.getThreadRecords(input.threadId, ["messages"], {
         messageRoles: ["assistant"],
         recentMessageLimit: RECENT_REPLIES,
-      });
+      })).messages.toReversed();
       return {
         row,
         request: excerptOf(request),

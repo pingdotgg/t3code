@@ -227,6 +227,16 @@ export type ProjectionThreadPullRequests = Pick<
   "id" | "projectId" | "lineage" | "settledOverride" | "settledAt" | "pullRequests" | "handoff"
 >;
 
+/**
+ * What the thread shell leaves out: a queued or live run it hides (a held message, an idle
+ * compaction), and the last message that asked for work, as settlement counts them.
+ */
+export interface ProjectionOpenWorkFacts {
+  readonly queuedRun: boolean;
+  readonly liveRun: boolean;
+  readonly request: { readonly messageId: MessageId; readonly at: DateTime.Utc } | null;
+}
+
 export type ProjectionSettlementCandidate = Pick<
   OrchestrationV2ThreadShell,
   | "id"
@@ -405,8 +415,6 @@ export interface ProjectionRecordFilter {
   readonly monitorNotificationsOnly?: boolean;
   /** User messages that are monitor notifications or delegated-completion wakes, through their partial index. */
   readonly delegatedTaskMessagesOnly?: true;
-  /** Messages a user wrote, leaving out wakes and the messages agents send with the user role. */
-  readonly userAuthoredMessagesOnly?: true;
   readonly turnItemRunId?: RunId;
   readonly messageIds?: ReadonlyArray<MessageId>;
   readonly messageRunIds?: ReadonlyArray<RunId>;
@@ -722,6 +730,10 @@ export interface ProjectionStoreV2Shape {
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
+  /** One read for many threads. A thread with no open run and no request has no entry. */
+  readonly getOpenWorkFacts: (
+    threadIds: ReadonlyArray<ThreadId>,
+  ) => Effect.Effect<ReadonlyMap<ThreadId, ProjectionOpenWorkFacts>, ProjectionStoreV2Error>;
   readonly getThreadsWithPullRequests: (
     threadId?: ThreadId,
     options?: { readonly includeArchived?: boolean },
@@ -4795,7 +4807,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${filter?.messageRoles === undefined ? sql`` : sql`AND role IN (SELECT value FROM json_each(${encodeIdList(filter.messageRoles)}))`}
                   ${filter?.monitorNotificationsOnly === true ? sql`AND json_extract(payload_json, '$.notification.source.kind') = 'monitor'` : sql``}
                   ${filter?.delegatedTaskMessagesOnly === true ? sql`AND ${sql.literal(DELEGATED_TASK_MESSAGE_CONDITION)}` : sql``}
-                  ${filter?.userAuthoredMessagesOnly === true ? sql`AND json_extract(payload_json, '$.createdBy') = 'user'` : sql``}
                   ${filter?.messageRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.messageRunIds)}))`}
                 ${
                   filter?.recentMessageLimit === undefined
@@ -9468,6 +9479,75 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return { providerThreadsByThreadId, pendingTurnItemsByThreadId };
     });
 
+    // A message that asks for work: the user's own, or one an agent sent through MCP. Wakes and
+    // notifications also have the user role and ask for nothing.
+    const isResumingMessage = (alias: string) => {
+      const payload = sql.literal(`${alias}.payload_json`);
+      return sql`(
+        ${sql.literal(`${alias}.role`)} = 'user'
+        AND NOT ${isIdleCompactionMessage(alias)}
+        AND (
+          json_extract(${payload}, '$.createdBy') = 'user'
+          OR (
+            json_extract(${payload}, '$.createdBy') = 'agent'
+            AND json_extract(${payload}, '$.creationSource') = 'mcp'
+          )
+        )
+      )`;
+    };
+
+    const getOpenWorkFacts: ProjectionStoreV2Shape["getOpenWorkFacts"] = (threadIds) =>
+      sql<{
+        readonly thread_id: string;
+        readonly queued_run: number;
+        readonly live_run: number;
+        readonly request_message_id: string | null;
+        readonly request_at: string | null;
+      }>`
+        SELECT * FROM (
+          SELECT t.value AS thread_id,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs run
+              WHERE run.thread_id = t.value AND run.status = 'queued'
+            ) AS queued_run,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs run
+              WHERE run.thread_id = t.value
+                AND run.status IN ('preparing', 'starting', 'running', 'waiting')
+            ) AS live_run,
+            request.message_id AS request_message_id,
+            request.updated_at AS request_at
+          FROM json_each(${encodeIdList(threadIds)}) t
+          LEFT JOIN orchestration_v2_projection_messages request ON request.message_id = (
+            SELECT message.message_id FROM orchestration_v2_projection_messages message
+            WHERE message.thread_id = t.value AND ${isResumingMessage("message")}
+            ORDER BY message.updated_at DESC, message.message_id DESC
+            LIMIT 1
+          )
+        ) WHERE queued_run OR live_run OR request_message_id IS NOT NULL
+      `.pipe(
+        Effect.map(
+          (rows) =>
+            new Map(
+              rows.map((row) => [
+                ThreadId.make(row.thread_id),
+                {
+                  queuedRun: row.queued_run === 1,
+                  liveRun: row.live_run === 1,
+                  request:
+                    row.request_message_id === null || row.request_at === null
+                      ? null
+                      : {
+                          messageId: MessageId.make(row.request_message_id),
+                          at: DateTime.makeUnsafe(row.request_at),
+                        },
+                },
+              ]),
+            ),
+        ),
+        Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
+      );
+
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
         .withTransaction(
@@ -9490,15 +9570,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               (
                 SELECT message.updated_at
                 FROM orchestration_v2_projection_messages message
-                WHERE message.thread_id = t.thread_id AND message.role = 'user'
-                  AND NOT ${isIdleCompactionMessage("message")}
-                  AND (
-                    json_extract(message.payload_json, '$.createdBy') = 'user'
-                    OR (
-                      json_extract(message.payload_json, '$.createdBy') = 'agent'
-                      AND json_extract(message.payload_json, '$.creationSource') = 'mcp'
-                    )
-                  )
+                WHERE message.thread_id = t.thread_id AND ${isResumingMessage("message")}
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_resuming_message_at
@@ -10623,6 +10695,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThread: readOnReader(getThread),
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
+      getOpenWorkFacts: readOnReader(getOpenWorkFacts),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),
       getThreadTitles: readOnReader(getThreadTitles),
       getThreadLinkMetadata: readOnReader(getThreadLinkMetadata),

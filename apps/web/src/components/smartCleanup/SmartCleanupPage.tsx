@@ -57,11 +57,12 @@ export function SmartCleanupPage() {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [pages, setPages] = useState<Partial<Record<Bucket, number>>>({});
   const scannable = useAtomValue(smartCleanup.scannedEnvironmentIdsAtom);
-  const toggleExpanded = (key: string) => {
-    const next = new Set(expanded);
-    if (!next.delete(key)) next.add(key);
-    setExpanded(next);
-  };
+  const toggleExpanded = (key: string) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
 
   const hostLabel = (environmentId: string) =>
     hosts.find((entry) => entry.environmentId === environmentId)?.label ?? environmentId;
@@ -310,7 +311,7 @@ export function SmartCleanupPage() {
                   );
                 })}
 
-                {view.total === 0 && (scanning || scannedHosts.length > 0) ? (
+                {shown.length === 0 && (scanning || scannedHosts.length > 0) ? (
                   <p className="text-sm text-muted-foreground">
                     {scanning ? <T>Scanning threads.</T> : <T>No unsettled threads.</T>}
                   </p>
@@ -341,7 +342,10 @@ function SmartCleanupRowView({
   const navigate = useNavigate();
   const inspect = useAtomCommand(smartCleanup.inspect, { label: "Smart cleanup check" });
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const [checking, setChecking] = useState(false);
+  // A count, so closing and reopening a row mid-check does not end the busy state early.
+  const [checks, setChecks] = useState(0);
+  const [checkFailed, setCheckFailed] = useState(false);
+  const checking = checks > 0;
   const { row } = entry;
   const expanded = expandedKeys.has(entry.key);
   const copy = smartCleanupReasonCopy(row.reason, m);
@@ -349,9 +353,14 @@ function SmartCleanupRowView({
 
   // Reads the thread again, and its unmerged pull requests from their host.
   const check = async () => {
-    setChecking(true);
-    await inspect({ environmentId: entry.environmentId, input: { threadId: entry.threadId } });
-    setChecking(false);
+    setChecks((count) => count + 1);
+    const result = await inspect({
+      environmentId: entry.environmentId,
+      input: { threadId: entry.threadId },
+    });
+    // A failed check leaves the old verdict on the row, so the row says so.
+    setCheckFailed(result._tag === "Failure");
+    setChecks((count) => count - 1);
   };
   const toggle = () => {
     onToggleExpanded(entry.key);
@@ -406,7 +415,12 @@ function SmartCleanupRowView({
         </div>
       </div>
       {expanded ? (
-        <SmartCleanupEvidence entry={entry} checking={checking} onCheckAgain={() => void check()} />
+        <SmartCleanupEvidence
+          entry={entry}
+          checking={checking}
+          checkFailed={checkFailed}
+          onCheckAgain={() => void check()}
+        />
       ) : null}
     </li>
   );
@@ -415,10 +429,12 @@ function SmartCleanupRowView({
 function SmartCleanupEvidence({
   entry,
   checking,
+  checkFailed,
   onCheckAgain,
 }: {
   readonly entry: SmartCleanupEntry;
   readonly checking: boolean;
+  readonly checkFailed: boolean;
   readonly onCheckAgain: () => void;
 }) {
   const gt = useGT();
@@ -471,11 +487,12 @@ function SmartCleanupEvidence({
 
   return (
     <div className="mt-2 space-y-2 border-s ps-3 text-sm">
-      <SmartCleanupQuote
-        label={gt`Your last message`}
-        excerpt={inspected?.request ?? null}
-        at={at}
-      />
+      {checkFailed ? (
+        <p className="text-destructive-foreground">
+          <T>This check failed. The row can be out of date.</T>
+        </p>
+      ) : null}
+      <SmartCleanupQuote label={gt`Last request`} excerpt={inspected?.request ?? null} at={at} />
       <SmartCleanupQuote label={gt`Last reply`} excerpt={inspected?.reply ?? null} at={at} />
       {row.errorMessage === undefined ? null : (
         <p className="break-words text-destructive-foreground">{row.errorMessage}</p>

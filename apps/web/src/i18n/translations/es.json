@@ -22547,7 +22547,6 @@
   "441ac54379eecfa4": "Fijaste este hilo.",
   "56d5da5918793edc": "La resolución automática está desactivada para este hilo.",
   "cfc2614e69e3f6d6": "Moviste este hilo de vuelta a Activos.",
-  "63291a5107cc2715": "Tu último mensaje",
   "602c742d38234748": "Última respuesta",
   "f2dcc9052a386341": "Limpieza inteligente",
   "19f49d6dd1bd57a7": "Todas las máquinas",
@@ -22568,8 +22567,10 @@
   "d6cce3962297f627": "No hay hilos sin resolver.",
   "2da9205e3d1fa2a6": "¿Por qué?",
   "3fde09f51a1de2dc": "Copiar el siguiente paso",
-  "c90d4f56a0726506": "Este hilo forma parte de otro hilo y se resuelve con él.",
-  "455e9be67ff1cf8a": "Resuelve el hilo principal cuando su trabajo esté terminado.",
   "289a26d3d03e0125": "Pospuesto hasta que lo reactives",
-  "7eece0312bea73cd": "Resolver cierra las terminales inactivas, detiene las acciones configuradas para detenerse, termina los seguimientos de pull requests y puede ejecutar la acción de resolución del proyecto. Quitar de resueltos no deshace esto."
+  "7eece0312bea73cd": "Resolver cierra las terminales inactivas, detiene las acciones configuradas para detenerse, termina los seguimientos de pull requests y puede ejecutar la acción de resolución del proyecto. Quitar de resueltos no deshace esto.",
+  "5dd310956bd89862": "Este hilo forma parte de otro trabajo y se resuelve con él.",
+  "ab1bea46a1e69c41": "Espera a que termine ese trabajo.",
+  "19b58960375d4ed7": "Última solicitud",
+  "42d204719b0a35e7": "Esta comprobación falló. La fila puede estar desactualizada."
 }

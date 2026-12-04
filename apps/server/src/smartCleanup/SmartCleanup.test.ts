@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   EventId,
   MessageId,
   type OrchestrationV2AppThread,
@@ -176,6 +177,31 @@ const completeRun = Effect.fn(function* (threadId: ThreadId) {
   yield* message("assistant", "Uploads are now deduplicated.", hoursAgo(4));
 });
 
+/** A request another agent sent through MCP, as `t3_thread_send` does. */
+const agentRequest = Effect.fn(function* (threadId: ThreadId, text: string, at: DateTime.Utc) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  yield* store.apply({
+    id: EventId.make(`event:${threadId}:agent-request`),
+    type: "message.updated",
+    threadId,
+    occurredAt: at,
+    payload: {
+      id: MessageId.make(`message:${threadId}:agent-request`),
+      threadId,
+      runId: null,
+      nodeId: null,
+      role: "user",
+      text,
+      attachments: [],
+      streaming: false,
+      createdBy: "agent",
+      creationSource: "mcp",
+      createdAt: at,
+      updatedAt: at,
+    },
+  });
+});
+
 /** A follow-up the user queued and held: the thread's shell still reads as idle. */
 const queueHeldRun = Effect.fn(function* (threadId: ThreadId) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -251,15 +277,19 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           name: string,
           overrides: Partial<OrchestrationV2ThreadShell>,
           expected: SmartCleanupReason,
-          extra?: { queuedRun?: boolean; fresh?: typeof failedRead },
+          extra?: {
+            openWork?: Partial<ProjectionStore.ProjectionOpenWorkFacts>;
+            fresh?: typeof failedRead;
+          },
         ]
       > = [
         ["a finished run proves only that it ended", {}, "no_recorded_outcome"],
         ["the linked change merged after the last request", merged, "pull_request_merged"],
         [
           "a request after the same merge has no recorded result",
-          { ...merged, latestUserAuthoredMessageAt: hoursAgo(1) },
+          merged,
           "no_recorded_outcome",
+          { openWork: { request: { messageId: MessageId.make("later"), at: hoursAgo(1) } } },
         ],
         [
           "a later merge does not vouch for one from before the request",
@@ -314,7 +344,76 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "snoozed",
         ],
         ["a failed run needs a repair", { ...merged, status: "failed" }, "failed"],
-        ["a held queued run blocks the same merge", merged, "running", { queuedRun: true }],
+        [
+          "a held queued run blocks the same merge",
+          merged,
+          "running",
+          { openWork: { queuedRun: true } },
+        ],
+        [
+          "so does a run the shell hides, such as an idle compaction",
+          merged,
+          "running",
+          { openWork: { liveRun: true } },
+        ],
+        [
+          "a snoozed question with a queued run is work under way",
+          {
+            ...merged,
+            snoozedAt: now,
+            snoozedUntil: DateTime.add(now, { days: 1 }),
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("question"),
+              kind: "user_input",
+              createdAt: hoursAgo(1),
+            },
+          },
+          "running",
+          { openWork: { queuedRun: true } },
+        ],
+        [
+          "a subagent delegated from a linked machine follows its parent too",
+          {
+            ...merged,
+            delegatedFrom: {
+              environmentId: EnvironmentId.make("laptop"),
+              threadId: ThreadId.make("thread:remote-parent"),
+              title: "Remote parent",
+            },
+          },
+          "follows_parent",
+        ],
+        [
+          "a thread that is moving to another machine is not Ready here",
+          {
+            ...merged,
+            handoff: {
+              state: "departing",
+              handoffId: "handoff",
+              environmentId: EnvironmentId.make("laptop"),
+              label: "Laptop",
+            },
+          },
+          "moved",
+        ],
+        [
+          "a usage limit with an unreadable reset time still gets a row",
+          { status: "failed", lastErrorClass: "usage_limit", usageLimitResetAt: "soon" },
+          "usage_limit",
+        ],
+        [
+          "an approved change that needs a rebase is not ready to merge",
+          {
+            pullRequests: [
+              link("open", {
+                reviewDecision: "approved",
+                checksState: "passing",
+                rebaseRequired: true,
+              }),
+            ],
+          },
+          "conflicts",
+        ],
         [
           "a nested thread follows its parent even after its change merged",
           {
@@ -409,7 +508,13 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         const row = assessThread({
           thread: { ...base, ...overrides },
           nowMs,
-          queuedRun: extra?.queuedRun ?? false,
+          openWork: {
+            queuedRun: false,
+            liveRun: false,
+            // The base thread's own request, five hours ago.
+            request: { messageId: MessageId.make("request"), at: hoursAgo(5) },
+            ...extra?.openWork,
+          },
           ...(extra?.fresh === undefined ? {} : { freshPullRequests: extra.fresh }),
         });
         assert.equal(row.reason, expected, name);
@@ -426,6 +531,9 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       const held = yield* createThread("held", { pullRequests: [link("merged")] });
       yield* completeRun(held);
       yield* queueHeldRun(held);
+      const asked = yield* createThread("asked", { pullRequests: [link("merged")] });
+      yield* completeRun(asked);
+      yield* agentRequest(asked, "Also fix the retry path", hoursAgo(1));
       const child = yield* createThread("child", {
         lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
       });
@@ -455,6 +563,16 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       assert.equal(report.rows.find((row) => row.threadId === child)?.parentThreadId, parent);
       // The shell reports this thread as idle; only the run table knows a message waits in it.
       assert.equal(report.rows.find((row) => row.threadId === held)?.reason, "running");
+      assert.equal((yield* cleanup.inspect({ threadId: held })).row?.reason, "running");
+      // An agent's request after the merge is a request, so the merge no longer proves done, and
+      // the report and inspect agree and quote it.
+      assert.equal(
+        report.rows.find((row) => row.threadId === asked)?.reason,
+        "no_recorded_outcome",
+      );
+      const askedAgain = yield* cleanup.inspect({ threadId: asked });
+      assert.equal(askedAgain.row?.reason, "no_recorded_outcome");
+      assert.equal(askedAgain.request?.text, "Also fix the retry path");
 
       hostAnswers.clear();
       const unreachable = yield* cleanup.inspect({ threadId: parent });

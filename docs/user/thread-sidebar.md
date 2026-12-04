@@ -81,7 +81,7 @@ Enable **Settings → Labs → Smart cleanup** for each machine, then open it fr
 
 - **Read-only**: The report never settles a thread, sends a message, or marks a thread read. Settle from the thread's own menu.
 - **No guessing**: A finished run, an old thread, or an agent that says it is done is never proof. Pinned threads, threads you moved back to Active, and threads with auto-settle set to **Never** are never listed as ready.
-- **Nested threads**: Subagents, side chats, and workflow steps settle with their parent, so they are listed as waiting, never as ready.
+- **Nested threads**: Subagents, side chats, and workflow steps settle with the work they belong to, so they are never listed as ready.
 - **Why?**: Shows the request, the reply, and the pull request state behind a row, and reads the row and its unmerged pull requests again.
 - **Changes while open**: A thread that changes moves to **Changed since this report** until you choose **Scan again**.
 - **Coverage**: Machines that are offline or have the switch off are named and not counted.
