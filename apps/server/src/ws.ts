@@ -176,6 +176,7 @@ import {
   isThreadReplayRawPayloadSafe,
   threadReplayEncodedBytes,
   THREAD_RESUME_MAX_REPLAY_EVENTS,
+  withLiveTextDeltas,
 } from "./orchestration-v2/ThreadStream.ts";
 import {
   buildBoundedThreadProjection,
@@ -960,12 +961,18 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
     readonly acceptCompactTurnItems?: boolean;
     readonly acceptDedupedBodies?: boolean;
     readonly acceptCompactIds?: boolean;
+    readonly acceptTextDeltas?: boolean;
   }) {
     const threadManagement = yield* ThreadManagementService.ThreadManagementService;
     const dedupeBodies = input.acceptDedupedBodies === true;
-    // Replay, snapshot, and live tail share one deduper: it must see every delivered record.
-    const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) =>
-      dedupeBodies ? Stream.suspend(() => Stream.map(stream, makeLiveBodyDeduper())) : stream;
+    const textDeltas = input.acceptTextDeltas === true;
+    // Replay, snapshot, and live tail share one encoder and deduper: each must see every delivered record.
+    const withLiveDedupe = <E, R>(stream: Stream.Stream<OrchestrationV2ThreadStreamItem, E, R>) => {
+      const withDeltas = textDeltas ? withLiveTextDeltas(stream) : stream;
+      return dedupeBodies
+        ? Stream.suspend(() => Stream.map(withDeltas, makeLiveBodyDeduper()))
+        : withDeltas;
+    };
     const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
 
     yield* Effect.annotateCurrentSpan({

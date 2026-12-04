@@ -413,6 +413,17 @@ export function makeLiveBodyDeduper(): (
       for (const subagent of records) rememberSubagent(subagent);
       return item;
     }
+    if (item.kind === "text-delta") {
+      if (item.target === "message") {
+        const previous = messageText.get(item.id);
+        if (previous !== undefined && previous.length === item.offset) {
+          remember(messageText, item.id, `${previous}${item.chunk}`);
+        } else {
+          messageText.delete(item.id);
+        }
+      }
+      return item;
+    }
     if (item.kind !== "event") return item;
     const { event } = item;
     switch (event.type) {
