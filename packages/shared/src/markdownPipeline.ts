@@ -78,8 +78,7 @@ function scanRawHtmlAnchors(rawType: "raw" | "html") {
           ) {
             rawTextTag = opening;
           } else if (opening === "a") {
-            const attributed = anchors.lastIndexOf(null);
-            if (attributed !== -1) anchors.splice(attributed);
+            if (anchors.at(-1) === null) anchors.pop();
             anchors.push(node.value === tag && /^<a\s*\/?>$/i.test(tag) ? node : null);
           } else if (closing === "a") {
             anchors.pop();
