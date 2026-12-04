@@ -179,6 +179,17 @@ export function serverConfigForCwd<C extends T3ServerConfig | null | undefined>(
   return providers === config.providers ? config : { ...config, providers };
 }
 
+/** A saved selection can name a model by an alias, such as Antigravity's default. */
+function findSelectedModel(
+  provider: T3ServerConfig["providers"][number] | undefined,
+  model: string,
+) {
+  return (
+    provider?.models.find((candidate) => candidate.slug === model) ??
+    provider?.models.find((candidate) => candidate.aliases?.includes(model))
+  );
+}
+
 /** Require explicit projectId or null so omissions cannot bypass project provider disablement. */
 export function isModelSelectionUnavailable(
   config: T3ServerConfig | null | undefined,
@@ -205,7 +216,7 @@ export function isModelSelectionUnavailable(
       !provider.installed ||
       provider.auth.status === "unauthenticated" ||
       provider.availability === "unavailable" ||
-      !provider.models.some((model) => model.slug === selection.model))
+      !findSelectedModel(provider, selection.model))
   );
 }
 
@@ -450,7 +461,12 @@ export function buildModelOptions(
         .find((provider) => provider.instanceId === fallbackModelSelection.instanceId)
         ?.models.find((model) => model.slug === fallbackModelSelection.model)?.isCustom)
   ) {
-    const key = `${fallbackModelSelection.instanceId}:${fallbackModelSelection.model}`;
+    const provider = config?.providers.find(
+      (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
+    );
+    const model = findSelectedModel(provider, fallbackModelSelection.model);
+    const slug = model?.slug ?? fallbackModelSelection.model;
+    const key = `${fallbackModelSelection.instanceId}:${slug}`;
     const existing = options.get(key);
     if (existing) {
       options.set(key, {
@@ -461,13 +477,7 @@ export function buildModelOptions(
             : normalizeSelectionOptions(fallbackModelSelection, existing.capabilities),
       });
     } else {
-      const provider = config?.providers.find(
-        (candidate) => candidate.instanceId === fallbackModelSelection.instanceId,
-      );
       const instanceConfig = config?.settings?.providerInstances[fallbackModelSelection.instanceId];
-      const model = provider?.models.find(
-        (candidate) => candidate.slug === fallbackModelSelection.model,
-      );
       const providerDriver =
         provider?.driver ?? instanceConfig?.driver ?? fallbackModelSelection.instanceId;
       const providerLabel = providerDisplayLabel({
@@ -491,7 +501,7 @@ export function buildModelOptions(
         isLegacy: model?.isLegacy === true,
         ...(isModelSelectionUnavailable(config, fallbackModelSelection, projectId) ||
         (provider !== undefined && !isProviderEnabledForProject(config, provider, projectId)) ||
-        provider?.updateRequiredModels?.some((gated) => gated.slug === fallbackModelSelection.model)
+        provider?.updateRequiredModels?.some((gated) => gated.slug === slug)
           ? { isUnavailable: true }
           : {}),
         capabilities: model?.capabilities ?? null,
