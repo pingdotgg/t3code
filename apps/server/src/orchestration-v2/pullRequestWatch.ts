@@ -150,8 +150,10 @@ export function evaluatePullRequestWatch(
       ? DateTime.formatIso(DateTime.makeUnsafe(now))
       : (watch.checksAwaitedSince ?? null);
   // Skipped and neutral checks can finish before real CI registers, so a gate of only those waits
-  // on the no-checks clock like an empty list, and passes once that runs out.
+  // on the no-checks clock like an empty list, and passes once that runs out. A gate that already
+  // passed on this head stays passed.
   const inertSince =
+    !passed &&
     checks.length > 0 &&
     gate.every((check) => check.status === "skipped" || check.status === "neutral")
       ? (awaitedBefore ?? DateTime.formatIso(DateTime.makeUnsafe(now)))
