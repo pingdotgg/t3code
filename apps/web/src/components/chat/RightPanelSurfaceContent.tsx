@@ -22,6 +22,7 @@ import {
   PersistentThreadTerminalPanel,
   type PersistentThreadTerminalPanelProps,
 } from "../PersistentThreadTerminals";
+import { IssueDetailGhost } from "../issue/IssueDetailGhost";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
 import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
@@ -209,7 +210,7 @@ export function RightPanelSurfaceContent(props: {
         );
       }
       return (
-        <Suspense fallback={<PullRequestDetailGhost />}>
+        <Suspense fallback={<IssueDetailGhost />}>
           <IssueDetailPanel
             key={`${surface.environmentId ?? props.environmentId}:${surface.id}`}
             environmentId={
