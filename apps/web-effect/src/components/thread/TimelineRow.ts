@@ -138,13 +138,8 @@ import {
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { ExpandImages, OpenAttachment } from "./attachmentCommands.ts";
-import {
-  BUBBLE_CHIP_INK,
-  fileExtension,
-  fileLabel,
-  formatBytes,
-  MEDIA_EDGE,
-} from "./userMessageParts.ts";
+import { BUBBLE_CHIP_INK, fileExtension, fileLabel, MEDIA_EDGE } from "./userMessageParts.ts";
+import { formatBytes } from "../settings/DataFormat.ts";
 import { Icons } from "../Icons.ts";
 import { AttachmentImage } from "./AttachmentImage.ts";
 import { McpAppEvent, MountMcpApp } from "./frames.ts";
