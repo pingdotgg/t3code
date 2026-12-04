@@ -990,7 +990,9 @@ const checkOpenCode2 = Effect.fn("checkOpenCode2")(function* (
     probe:
       result.value.length > 0
         ? probe("ready", openCode2ReadyMessage(version, result.value.length))
-        : probe("warning", "OpenCode 2 is running, but it did not list any models yet."),
+        // An empty but successful read is a cold-start state, not a provider failure. The
+        // catalog watch publishes models once discovery ends, so do not ask for a refresh.
+        : probe("ready", `OpenCode ${version} is still loading its model catalog.`),
   });
 });
 
