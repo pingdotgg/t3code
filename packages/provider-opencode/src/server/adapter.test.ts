@@ -1465,6 +1465,93 @@ describe("OpenCodeAdapterV2", () => {
     }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
   );
 
+  // OpenCode names a call "unknown" when its stream sends input before the tool name.
+  it.effect("leaves no pending tool item when an unnamed call turns out to be a question", () =>
+    Effect.gen(function* () {
+      const nativeEvents = asyncEventStream();
+      const nativeSessionId = "native-opencode-unnamed-question";
+      const harness = yield* makeOpenCodeRuntimeHarness("unnamed-question", nativeSessionId, {
+        event: {
+          subscribe: async (_input: unknown, options: { signal?: AbortSignal }) => {
+            options.signal?.addEventListener("abort", () => nativeEvents.close(), { once: true });
+            return { stream: nativeEvents.stream };
+          },
+        },
+        session: {
+          create: async () => ({
+            data: { id: nativeSessionId, time: { created: 1, updated: 1 } },
+          }),
+          promptAsync: async () => ({ data: true }),
+        },
+      });
+      yield* harness.startTurn();
+      const received = yield* harness.events.pipe(
+        Stream.takeUntil(
+          (event) => event.type === "turn_item.updated" && event.turnItem.type === "compaction",
+        ),
+        Stream.runCollect,
+        Effect.forkScoped,
+      );
+      const questionInput = {
+        questions: [{ header: "Color", question: "Which color?", options: [] }],
+      };
+      const states = [
+        { tool: "unknown", state: { status: "pending", input: {}, raw: "" } },
+        {
+          tool: "question",
+          state: { status: "running", input: questionInput, time: { start: 1 } },
+        },
+        {
+          tool: "question",
+          state: {
+            status: "completed",
+            input: questionInput,
+            output: "Blue",
+            title: "Asked 1 question",
+            metadata: {},
+            time: { start: 1, end: 2 },
+          },
+        },
+      ] satisfies ReadonlyArray<{ tool: string; state: ToolPart["state"] }>;
+      for (const { tool, state } of states) {
+        yield* Effect.promise(() =>
+          nativeEvents.push({
+            type: "message.part.updated",
+            properties: {
+              sessionID: nativeSessionId,
+              part: {
+                id: "part-question",
+                sessionID: nativeSessionId,
+                messageID: "assistant",
+                type: "tool",
+                callID: "call-question",
+                tool,
+                state,
+              },
+            },
+          }),
+        );
+      }
+      yield* Effect.promise(() =>
+        nativeEvents.push({
+          type: "session.compacted",
+          properties: { sessionID: nativeSessionId },
+        }),
+      );
+      const events = yield* Fiber.join(received);
+      const latest = new Map<string, string>();
+      for (const event of events) {
+        if (event.type !== "turn_item.updated") continue;
+        if (event.turnItem.nativeItemRef?.nativeId !== "part-question") continue;
+        latest.set(event.turnItem.id, event.turnItem.status);
+      }
+      assert.deepEqual(
+        [...latest.values()].filter((status) => status === "pending" || status === "running"),
+        [],
+      );
+    }).pipe(Effect.provide(Layer.merge(IdAllocator.layer, McpProviderSessions.layer))),
+  );
+
   it.effect(
     "preserves tool lifecycle, approval kinds, and late assistant text without cached tool payloads",
     () =>
