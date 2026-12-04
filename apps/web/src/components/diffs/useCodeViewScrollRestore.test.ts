@@ -7,19 +7,26 @@ function viewer(tops: Record<string, number>, height = 500) {
   const instance = {
     tops,
     height,
+    scrollTop: 0,
+    rendered: null as string[] | null,
+    getScrollTop: () => instance.scrollTop,
     getHeight: () => instance.height,
-    getRenderedItems: () => Object.keys(instance.tops).map((id) => ({ id })),
+    getRenderedItems: () => (instance.rendered ?? Object.keys(instance.tops)).map((id) => ({ id })),
     getTopForItem: (id: string) => instance.tops[id],
   };
+  const collapsed = new Set<string>();
   // Where Pierre lands each request: an item target at its top less the offset.
   const scrolls: number[] = [];
   return {
     instance,
+    collapsed,
     scrolls,
     getInstance: () => instance,
+    getItem: (id: string) => (id in instance.tops ? { collapsed: collapsed.has(id) } : undefined),
     scrollTo: (target: CodeViewScrollTarget) => {
       if (target.type !== "item") throw new Error(`unexpected ${target.type} target`);
-      scrolls.push(instance.tops[target.id]! - (target.offset ?? 0));
+      instance.scrollTop = instance.tops[target.id]! - (target.offset ?? 0);
+      scrolls.push(instance.scrollTop);
     },
   };
 }
@@ -52,6 +59,36 @@ describe("createCodeViewScrollRestore", () => {
     const grown = viewer({ "a.ts": 0, "b.ts": 4000, "c.ts": 6000 });
     mount("thread-c", grown);
     expect(grown.scrolls).toEqual([4200]);
+  });
+
+  it("lands on a saved file that is still loading, then on the saved position once it loads", () => {
+    const first = viewer(layout);
+    mount("thread-h", first).onScroll(1200, first.instance);
+
+    const loading = viewer(layout);
+    loading.collapsed.add("b.ts");
+    const restore = mount("thread-h", loading);
+    restore.onScroll(loading.instance.scrollTop, loading.instance);
+    expect(loading.scrolls).toEqual([1000]);
+    loading.collapsed.delete("b.ts");
+    restore.flush();
+    expect(loading.scrolls).toEqual([1000, 1200]);
+  });
+
+  it("keeps a position the user jumped to past the rendered files", () => {
+    const first = viewer(layout);
+    first.instance.rendered = ["c.ts"];
+    const restore = mount("thread-i", first);
+    restore.onScroll(3100, first.instance);
+    // The viewer still holds the old range when the jump is reported.
+    first.instance.scrollTop = 1200;
+    restore.onScroll(1200, first.instance);
+    first.instance.rendered = ["a.ts", "b.ts"];
+    restore.flush();
+
+    const again = viewer(layout);
+    mount("thread-i", again);
+    expect(again.scrolls).toEqual([1200]);
   });
 
   it("waits for the viewer to have a height", () => {

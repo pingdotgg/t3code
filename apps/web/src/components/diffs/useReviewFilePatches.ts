@@ -130,8 +130,14 @@ export function useReviewFilePatches({
   const retry = useStableCallback((path: string) => {
     const query = queries.find(({ index }) => files[index]?.path === path);
     if (!query) return;
-    if (query.target.input.background && patches.get(query.index)?._tag !== "Success") open(path);
-    else registry.refresh(query.query);
+    // An opened file keeps the background read it loaded from, so only a refresh retries it.
+    if (
+      query.target.input.background &&
+      !opened.has(path) &&
+      patches.get(query.index)?._tag !== "Success"
+    ) {
+      open(path);
+    } else registry.refresh(query.query);
   });
   const requestFile = useStableCallback(open);
 
