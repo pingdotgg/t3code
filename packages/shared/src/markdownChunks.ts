@@ -1275,11 +1275,11 @@ function splitMarkdownBlocks(
           !fnMatch &&
           !containerMarkers &&
           !dedented &&
-          !whitespace.includes("\t") &&
           FOOTNOTE_DEFINITION_START.test(line.slice(whitespace.length));
         const containedStart =
           containerMarkers?.length ?? (listedFootnote ? whitespace.length : -1);
         let footnoteLine = line;
+        let footnoteOffset = lineStarts[lineIndex]!;
         if (containedStart >= 0 && FOOTNOTE_DEFINITION_START.test(line.slice(containedStart))) {
           if (lineIndex > containedFootnotesParsedThrough) {
             // Parse this container's lines once; past the cap its definitions stay local.
@@ -1313,7 +1313,12 @@ function splitMarkdownBlocks(
             fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(containedStart));
             containedFootnoteEnd = containedEnd;
             // Rebuild the item around the definition so its later lines keep their meaning.
-            if (listedFootnote) footnoteLine = listItemPrefix(indent) + line.slice(indent);
+            if (listedFootnote) {
+              const prefix = listItemPrefix(indent);
+              footnoteLine = prefix + line.slice(whitespace.length);
+              // A tab widens into the prefix; shift the span so later offsets still map to the file.
+              footnoteOffset -= prefix.length - whitespace.length;
+            }
           }
           skippedContainedFootnote = containedFootnotesSkipped;
         }
@@ -1325,7 +1330,7 @@ function splitMarkdownBlocks(
             seenFootnoteKeys.add(key);
             activeFootnoteLabel = label;
             activeFootnoteLines = [footnoteLine];
-            activeFootnoteOffset = lineStarts[lineIndex]!;
+            activeFootnoteOffset = footnoteOffset;
           } else {
             activeFootnoteLabel = null;
             activeFootnoteLines = null;
