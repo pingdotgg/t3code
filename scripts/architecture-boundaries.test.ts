@@ -581,12 +581,19 @@ describe("rules", () => {
   });
 
   it("fails a baselined namespace import that reads another member", () => {
-    const file = "packages/effect-codex-app-server/src/_internal/stdio.ts";
-    const specifier = "@t3tools/shared/HostProcess";
-    const injected = `${text(file)}\nexport const other = HostProcess.OtherSymbol;\n`;
-    expect(edgeRatchet(withFile(file, injected)).regressions).toEqual([
-      `effect-codex-app-server -> @t3tools/shared | ${file} -> ${specifier} | OtherSymbol (baseline 0, now 1): protocol must not depend on shared`,
-    ]);
+    const file = "packages/effect-codex-app-server/src/namespace-fixture.ts";
+    const specifier = "@t3tools/shared/namespace-fixture";
+    const content = `import * as Fixture from "${specifier}";
+export const allowed = Fixture.allowed;
+export const other = Fixture.other;`;
+    const entry = `effect-codex-app-server -> @t3tools/shared | ${file} -> ${specifier}`;
+    const baseline = toMap([`${entry} | allowed`]);
+    const { violations } = sourceImports(withFile(file, content));
+
+    expect(ratchet(toMap(violations.keys()), baseline)).toEqual({
+      regressions: [`${entry} | other (baseline 0, now 1)`],
+      stale: [],
+    });
   });
 
   it.each([
