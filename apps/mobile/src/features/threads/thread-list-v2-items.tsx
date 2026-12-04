@@ -1588,7 +1588,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
           earlier: providerStack.slice(0, -1),
         }
       : null,
-    subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent").length,
+    subagents: thread.runningSubagentCount ?? 0,
     timeLabel,
     metrics,
     tone: {
