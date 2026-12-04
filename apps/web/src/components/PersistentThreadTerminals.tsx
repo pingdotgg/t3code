@@ -5,11 +5,11 @@ import {
   type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
-import { memo, useEffect } from "react";
+import { memo, useEffect, useRef } from "react";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useStableCallback } from "../hooks/useStableCallback";
 import type { TerminalContextSelection } from "../lib/terminalContext";
@@ -375,3 +375,30 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
     />
   );
 });
+
+/**
+ * Panel terminals behind another tab have no viewport to see their session end,
+ * so this drops the ones the server stops listing, as the drawer's reconcile does.
+ */
+export function RightPanelTerminalReconciler({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const metadata = useTerminalDrawerSessions(threadRef.environmentId, threadRef.threadId);
+  const observedRef = useRef<{
+    threadKey: string;
+    snapshotId: string | symbol;
+    ids: string[];
+  } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- feeds the server's terminal list into the right panel store, which drops panel terminals it no longer lists
+  useEffect(() => {
+    if (!metadata) return;
+    const threadKey = scopedThreadKey(threadRef);
+    const ids = metadata.sessions.map((session) => session.target.terminalId);
+    const previous = observedRef.current;
+    observedRef.current = { threadKey, snapshotId: metadata.snapshotId, ids };
+    // A different manager can start empty before old sessions reattach.
+    if (previous?.threadKey !== threadKey || previous.snapshotId !== metadata.snapshotId) return;
+    useRightPanelStore.getState().reconcileTerminalSurfaces(threadRef, ids, previous.ids);
+  }, [metadata, threadRef]);
+
+  return null;
+}

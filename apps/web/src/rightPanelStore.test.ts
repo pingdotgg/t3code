@@ -1442,6 +1442,45 @@ describe("rightPanelStore", () => {
     ).toMatchObject({ isOpen: true, activeSurfaceId: "diff" });
   });
 
+  it("drops panel terminals the server stopped listing, even behind another tab", () => {
+    const store = useRightPanelStore.getState();
+    store.openTerminal(refA, "term-1");
+    store.splitTerminal(refA, "terminal:term-1", "term-2");
+    store.openTerminal(refA, "term-3");
+    store.openTerminal(refA, "term-4");
+    store.open(refA, "diff");
+    const revision = store.getUserActionRevision(refA);
+    const state = () =>
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+
+    // Not yet listed by the server, as right after this client opens it.
+    store.reconcileTerminalSurfaces(refA, ["term-1", "term-2", "term-3"], []);
+    expect(state().surfaces.map((surface) => surface.id)).toEqual([
+      "terminal:term-1",
+      "terminal:term-3",
+      "terminal:term-4",
+      "diff",
+    ]);
+
+    store.reconcileTerminalSurfaces(refA, ["term-1"], ["term-1", "term-2", "term-3", "term-4"]);
+    expect(state()).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [
+        { id: "terminal:term-1", terminalIds: ["term-1"], activeTerminalId: "term-1" },
+        { id: "diff" },
+      ],
+    });
+
+    store.reconcileTerminalSurfaces(refA, [], ["term-1"]);
+    expect(state()).toMatchObject({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [{ id: "diff" }],
+    });
+    expect(store.getUserActionRevision(refA)).toBe(revision);
+  });
+
   it("moves a surface to a new index and keeps it there through browser reconciliation", () => {
     const store = useRightPanelStore.getState();
     store.openTerminal(refA, "term-1");
