@@ -798,6 +798,30 @@ describe("question answer paths", () => {
           absent: ["Skipped document part"],
         },
         {
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><manifest><item id="schedule" href="schedule.csv" media-type="text/csv" fallback="data"/>' +
+              '<item id="data" href="schedule.xml" media-type="application/vnd.example.schedule+xml" fallback="book"/>' +
+              '<item id="book" href="schedule.dtb" media-type="application/x-dtbook+xml" fallback="text"/>' +
+              '<item id="text" href="departures.data" media-type="application/xhtml+xml" fallback="arrival"/>' +
+              '<item id="arrival" href="arrival" media-type="image/svg+xml"/>' +
+              '<item id="loop" href="loop.csv" media-type="text/csv" fallback="loop"/></manifest>' +
+              '<spine><itemref idref="schedule"/><itemref idref="arrival"/><itemref idref="loop"/></spine></package>',
+            "schedule.csv": "departure,07:15",
+            "schedule.xml": "<data>Raw schedule metadata</data>",
+            "schedule.dtb": "<dtbook><p>Unloaded DTBook copy</p></dtbook>",
+            "departures.data": "<html><body><p>Take the 07:15 ferry.</p></body></html>",
+            arrival: '<svg xmlns="http://www.w3.org/2000/svg"><text>Meet at Pier 8.</text></svg>',
+          },
+          expected: [
+            "## Chapter 1\nTake the 07:15 ferry.\n\n## Chapter 2\nMeet at Pier 8.",
+            "[Skipped document part: chapter 3 (missing or invalid XML).]",
+          ],
+          absent: ["Raw schedule metadata"],
+        },
+        {
           ext: "docx",
           bounded: true,
           parts: {
@@ -805,6 +829,16 @@ describe("question answer paths", () => {
               '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Before</w:t></w:r><w:r><w:drawing><w:txbxContent><w:p><w:r><w:t>Box text</w:t></w:r></w:p></w:txbxContent></w:drawing></w:r><w:r><w:t>After</w:t></w:r></w:p></w:body></w:document>',
           },
           expected: ["Before\nBox text\nAfter"],
+        },
+        {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            // Pretty-printed WordprocessingML: only <w:t> text is document content.
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">\n  <w:body>\n    <w:p>\n      <w:r>\n        <w:t xml:space="preserve">Invoice </w:t>\n      </w:r>\n      <w:r>\n        <w:rPr>\n          <w:b/>\n        </w:rPr>\n        <w:t>INV-</w:t>\n      </w:r>\n      <w:r>\n        <w:t xml:space="preserve">0042: $1</w:t>\n      </w:r>\n      <w:r>\n        <w:rPr>\n          <w:b/>\n        </w:rPr>\n        <w:t>200</w:t>\n      </w:r>\n      <w:r>\n        <w:t xml:space="preserve"> due.</w:t>\n      </w:r>\n    </w:p>\n  </w:body>\n</w:document>',
+          },
+          expected: ["Invoice INV-0042: $1200 due."],
         },
         {
           ext: "epub",
@@ -1084,10 +1118,40 @@ describe("question answer paths", () => {
           ext: "docx",
           bounded: true,
           parts: {
-            "word/document.xml": `<document>${deep ? "<div>".repeat(129) + "Lost" + "</div>".repeat(129) : "<p/>".repeat(200_001)}</document>`,
+            "word/document.xml": `<document>${deep ? "<div>".repeat(129) + "Lost" + "</div>".repeat(129) : `<body><tbl><tr><tc><p><r><t>Kept</t></r></p></tc></tr><tr><tc><p><r><t>Partial</t></r>${"<r/>".repeat(200_001)}<r><t>Lost</t></r></p></tc></tr></tbl></body>`}</document>`,
           },
-          expected: ["[Extracted text truncated at document extraction limits.]"],
-          absent: ["Lost"],
+          expected: [
+            ...(deep ? [] : ["Kept"]),
+            "[Extracted text truncated at document extraction limits.]",
+          ],
+          absent: ["Partial", "Lost"],
+        })),
+        ...["p", "h2"].map((block) => ({
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/><itemref idref="a"/><itemref idref="b"/></package>',
+            "a.xhtml": `<html><body><p>Kept</p><${block}>Partial${"<span/>".repeat(200_001)}Lost</${block}></body></html>`,
+            "b.xhtml": "<html><p>After</p></html>",
+          },
+          expected: ["Kept", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Partial", "Lost", "After"],
+        })),
+        ...[false, true].map((sharedStrings) => ({
+          ext: "xlsx",
+          bounded: true,
+          parts: {
+            "xl/workbook.xml":
+              '<workbook><sheet name="Large" r:id="a"/><sheet name="Later" r:id="b"/></workbook>',
+            "xl/_rels/workbook.xml.rels":
+              '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
+            "xl/sharedStrings.xml": `<sst><si><t>Kept</t></si>${sharedStrings ? `<si><t>Partial</t>${"<r/>".repeat(200_001)}</si>` : "<si><t>Lost</t></si>"}</sst>`,
+            "xl/worksheets/a.xml": `<worksheet><row><c t="s"><v>0</v></c></row><row>${sharedStrings ? "" : `<c><v>Partial</v></c>${"<c/>".repeat(200_001)}`}<c t="s"><v>1</v></c></row></worksheet>`,
+            "xl/worksheets/b.xml": "<worksheet><row><c><v>After</v></c></row></worksheet>",
+          },
+          expected: ["Kept", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Partial", "Lost", "After"],
         })),
         {
           ext: "ods",
@@ -1208,7 +1272,15 @@ describe("question answer paths", () => {
               '<svg:svg xmlns:svg="http://www.w3.org/2000/svg"><svg:metadata>Prefixed SVG metadata</svg:metadata><svg:text>Prefixed label</svg:text></svg:svg>' +
               "</body></html>",
             "fig.svg":
-              '<svg xmlns="http://www.w3.org/2000/svg"><metadata>Standalone SVG metadata</metadata><text>Standalone chart</text></svg>',
+              '<svg xmlns="http://www.w3.org/2000/svg"><metadata>Standalone SVG metadata</metadata>' +
+              '<g style="display:none !important"><text>Superseded gate</text></g>' +
+              '<g style="transform: translate(10px); display: none !important"><text>Closed ferry berth</text></g>' +
+              '<g style="--map-options: {; display: none !important; }"><text>Harbour light</text></g>' +
+              '<g style="display: none !important; --a: url(/*a); display: inline !important; --b: url(b*/)"><text>Ferry timetable</text></g>' +
+              '<g style="filter: url(/maps/legend[old.svg); display: none !important"><text>Old legend</text></g>' +
+              '<g style="--a: #url(/*); display: none !important; --b: url(*/)"><text>Pier notice</text></g>' +
+              `<g style="display:none!important; --a:url(${" ".repeat(200_000)}"><text>Readable chapter text</text></g>` +
+              '<text style="display:none!important;display:inline!important">Standalone chart</text></svg>',
           },
           expected: [
             "Revenue chart",
@@ -1216,6 +1288,10 @@ describe("question answer paths", () => {
             "Q4 Revenue",
             "Foreign metadata",
             "Prefixed label",
+            "Harbour light",
+            "Ferry timetable",
+            "Pier notice",
+            "Readable chapter text",
             "Standalone chart",
           ],
           absent: [
@@ -1224,6 +1300,9 @@ describe("question answer paths", () => {
             "Nested RDF",
             "Prefixed SVG metadata",
             "Standalone SVG metadata",
+            "Superseded gate",
+            "Closed ferry berth",
+            "Old legend",
           ],
         },
         {
@@ -1772,6 +1851,21 @@ describe("question answer paths", () => {
             "The north region[Note: Inspect the seals.\nDo not reopen.] is ready. The south region[Note: Check power.] is ready.",
         },
         {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Survey closed.</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:p><w:r><w:t>Results follow.</w:t></w:r><w:r><w:endnoteReference w:id="2"/></w:r></w:p></w:body></w:document>',
+            "word/_rels/document.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/></Relationships>',
+            "word/endnotes.xml": `<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:endnote w:id="1"><w:p><w:r><w:t>Held in May.</w:t></w:r></w:p>${"<w:p/>".repeat(199_995)}</w:endnote><w:endnote w:id="2"><w:p><w:r><w:t>Sample.</w:t></w:r></w:p></w:endnote></w:endnotes>`,
+          },
+          expected: [
+            "Survey closed.[Note: Held in May.]\nResults follow.\n",
+            "[Extracted text truncated",
+          ],
+        },
+        {
           ext: "odt",
           parts: {
             "content.xml":
@@ -2067,19 +2161,19 @@ describe("question answer paths", () => {
               '<workbook><sheets><sheet name="Inventory _x005F_x0041_" r:id="a"/><sheet name="Budget_x0020_2026" r:id="b"/></sheets></workbook>',
             "xl/_rels/workbook.xml.rels":
               '<Relationships><Relationship Id="a" Target="worksheets/second.xml"/><Relationship Id="b" Target="worksheets/first.xml"/><Relationship Id="strings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="../catalog/items.xml"/><Relationship Id="styles" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="../Formatting/Cells.xml"/></Relationships>',
-            "catalog/items.xml": "<sst><si><t>Lantern</t></si></sst>",
+            "catalog/items.xml": "<sst><si><t>Reserved</t></si><si><t>Lantern</t></si></sst>",
             "formatting/cells.xml":
               '<styleSheet><numFmts><numFmt numFmtId=" +00164 " formatCode="yyyy-mm-dd"/></numFmts>' +
               '<cellXfs><xf numFmtId=" -000 "/><xf numFmtId="14"/><xf numFmtId="9"/><xf numFmtId="164"/><xf numFmtId="&#x9;0164&#xA;"/></cellXfs>' +
               '<dxfs count="1"><dxf><numFmt numFmtId="0164" formatCode="0.00"/></dxf></dxfs></styleSheet>',
             "xl/worksheets/second.xml":
-              '<worksheet><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="C1"><v>37</v></c></row></sheetData></worksheet>',
+              '<worksheet><sheetData><row><c r="A1" t="s"><v>0<![CDATA[1]]></v></c><c r="C1"><v>37</v></c><c r="D1" t="s"><v> <![CDATA[1]]></v></c></row></sheetData></worksheet>',
             "xl/worksheets/first.xml":
               '<worksheet><sheetData><row><c t="inlineStr"><is><t>Ferry</t></is></c><c><v>628</v></c><c s="1"><v>45292</v></c><c s="2"><v>0.25</v></c><c s="3"><v>45293</v></c><c s="4"><v>45294</v></c></row></sheetData></worksheet>',
           },
           expected: [
             "## Sheet: Inventory _x0041_",
-            "Lantern\t\t37",
+            "Lantern\t\t37\tLantern",
             "## Sheet: Budget 2026",
             "Ferry\t628\t",
             "45292 [Excel numFmtId=14; date system 1900]",

@@ -540,22 +540,32 @@ export const make = Effect.gen(function* () {
     // person's at this window, so relayed input waits until they finish.
     const annotated = (method: string) =>
       method.startsWith("Input.") && tab.debuggee.annotating?.() === true;
-    const send = async (method: string, params: Record<string, unknown>, sessionId?: string) => {
+    const send = async (
+      method: string,
+      params: Record<string, unknown>,
+      sessionId?: string,
+      received?: () => void,
+    ) => {
       // Asked again at each dispatch: an annotation can start while the input waits its turn.
       const refuseAnnotated = () => {
         if (annotated(method)) throw new Error(ANNOTATING_MESSAGE);
       };
       refuseAnnotated();
-      const result = await sendPageCommand(
-        webContents,
-        debuggee,
-        method,
-        params,
-        sessionId,
-        routeMouse,
-        refuseAnnotated,
-        routeKeys,
-      );
+      const result = await (method === "Page.getFrameTree" && received !== undefined
+        ? debuggee.sendCommand(method, params, sessionId).then((result) => {
+            received();
+            return result;
+          })
+        : sendPageCommand(
+            webContents,
+            debuggee,
+            method,
+            params,
+            sessionId,
+            routeMouse,
+            refuseAnnotated,
+            routeKeys,
+          ));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
       return result;
     };
@@ -564,7 +574,7 @@ export const make = Effect.gen(function* () {
     const streamingOwners = new Set<string>();
     const relay: CdpRelayConnection = createCdpRelayConnection(
       {
-        send: (method, params, sessionId, owner) => {
+        send: (method, params, sessionId, owner, received) => {
           // A child session's screencast is not the page's, such as a late one on a detached session.
           const stream =
             sessionId === undefined && method === "Page.startScreencast"
@@ -597,7 +607,7 @@ export const make = Effect.gen(function* () {
             const sendUnlessStale = () =>
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
-                : send(method, params, sessionId);
+                : send(method, params, sessionId, received);
             const run = () =>
               current === undefined || stale()
                 ? sendUnlessStale()
