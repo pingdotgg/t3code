@@ -3913,11 +3913,11 @@ const make = Effect.gen(function* () {
             .catch(constVoid);
         }),
       );
+      liveFrameGeneration += 1;
       if (isDuplicateFrame(data)) {
         runFork(ack);
         return;
       }
-      liveFrameGeneration += 1;
       if (hadInFlight) mayHaveDropped = true;
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);

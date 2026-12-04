@@ -2061,6 +2061,119 @@ it.effect.each(["before-settle", "after-settle"] as const)(
     ).pipe(Effect.provide(layer)),
 );
 it.effect(
+  "discards an in-flight settle still when a duplicate live frame arrives before capture finishes",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const firstLive = makeJpeg(1276, 800);
+        const queuedLive = makeJpeg(1280, 800);
+        const staleStill = makeJpeg(1278, 800);
+        const firstCaptureEntered = Promise.withResolvers<void>();
+        const finishFirstCapture = Promise.withResolvers<{ data: string }>();
+        const firstCaptureCompleted = yield* Deferred.make<void>();
+        const secondCaptureCompleted = yield* Deferred.make<void>();
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => finishFirstCapture.resolve({ data: staleStill })),
+        );
+        let settleCaptures = 0;
+        let interceptSettle = false;
+        let viewerCdp: ReturnType<typeof makeSession> | undefined;
+        const originalCaptureViewport = ServerBrowserPage.captureViewport;
+        const captureSpy = vi
+          .spyOn(ServerBrowserPage, "captureViewport")
+          .mockImplementation((...args) => {
+            const previousCaptures = settleCaptures;
+            const promise = originalCaptureViewport(...args);
+            if (interceptSettle && settleCaptures > previousCaptures) {
+              const captureNumber = settleCaptures;
+              return promise.finally(() => {
+                if (captureNumber === 1) {
+                  Deferred.doneUnsafe(firstCaptureCompleted, Exit.void);
+                } else if (captureNumber === 2) {
+                  Deferred.doneUnsafe(secondCaptureCompleted, Exit.void);
+                }
+              });
+            }
+            return promise;
+          });
+        yield* Effect.addFinalizer(() => Effect.sync(() => captureSpy.mockRestore()));
+        const context = contexts[0]!;
+        const originalNewCdp = context.newCDPSession.bind(context);
+        context.newCDPSession = async (target) => {
+          const cdp = await originalNewCdp(target);
+          viewerCdp = cdp;
+          const baseSend = cdp.send.getMockImplementation()!;
+          cdp.send.mockImplementation(async (method, input) => {
+            if (
+              interceptSettle &&
+              method === "Page.captureScreenshot" &&
+              (input as { format?: string })?.format === "jpeg"
+            ) {
+              settleCaptures += 1;
+              if (settleCaptures === 1) {
+                firstCaptureEntered.resolve();
+                return await finishFirstCapture.promise;
+              }
+              return { data: queuedLive };
+            }
+            return baseSend(method, input);
+          });
+          return cdp;
+        };
+
+        const viewer = yield* browser.attachViewer({
+          ...viewerInput(tabId, false),
+          maxWidth: 1280,
+          maxHeight: 800,
+          quality: 70,
+        });
+        yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((item) => item._tag === "frame"),
+          Stream.runHead,
+        );
+        yield* Queue.clear(viewer.output);
+        interceptSettle = true;
+
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+        // Overlapping frames set mayHaveDropped so settle runs a recovery still after queuedLive.
+        viewerCdp!.emit("Page.screencastFrame", { data: firstLive, sessionId: 1, metadata: {} });
+        viewerCdp!.emit("Page.screencastFrame", { data: queuedLive, sessionId: 2, metadata: {} });
+        const delivered = (yield* Queue.takeAll(viewer.output)).filter(
+          (item) => item._tag === "frame",
+        );
+        expect(delivered).toHaveLength(2);
+        for (const item of delivered) yield* Effect.forkScoped(item.ack);
+
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        yield* Effect.promise(() => firstCaptureEntered.promise);
+        expect(settleCaptures).toBe(1);
+
+        // The page returns to queuedLive while the older settle capture is still in flight.
+        viewerCdp!.emit("Page.screencastFrame", { data: queuedLive, sessionId: 3, metadata: {} });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(40));
+        expect(viewerCdp!.send).toHaveBeenCalledWith("Page.screencastFrameAck", { sessionId: 3 });
+
+        finishFirstCapture.resolve({ data: staleStill });
+        yield* Deferred.await(firstCaptureCompleted);
+        yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+        const framesAfterFirst = (yield* Queue.clear(viewer.output)).filter(
+          (item) => item._tag === "frame",
+        );
+        expect(framesAfterFirst).toEqual([]);
+        yield* Deferred.await(secondCaptureCompleted);
+        yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+        expect(settleCaptures).toBe(2);
+        const framesAfterSecond = (yield* Queue.clear(viewer.output)).filter(
+          (item) => item._tag === "frame",
+        );
+        expect(framesAfterSecond).toEqual([]);
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+it.effect(
   "streams to a read-only viewer without allowing takeover, input, or viewport changes",
   () =>
     Effect.scoped(
