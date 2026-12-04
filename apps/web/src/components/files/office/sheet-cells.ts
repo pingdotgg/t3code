@@ -193,28 +193,41 @@ export function skipHidden(
   return { anchor: selection.anchor, focus };
 }
 
-/** Selects a cell, or the first visible cell of the merged cell holding it. */
+/**
+ * Selects a cell, or the first visible cell of the merged cell holding it. A hidden row or column the cell cannot
+ * leave within its merge gives way to the nearest visible one after it, then before it.
+ */
 export function selectCell(
   cell: CellAddr,
   merges: readonly CellRange[],
   hidden: HiddenSpans,
 ): Selection {
-  const merge = merges.find((candidate) => contains(candidate, cell));
-  if (!merge) return selectionAt(cell);
+  const merge = merges.find((candidate) => contains(candidate, cell)) ?? {
+    top: cell.row,
+    bottom: cell.row,
+    left: cell.col,
+    right: cell.col,
+  };
   return selectionAt({
-    row: firstVisible(merge.top, merge.bottom, hidden.rows) ?? cell.row,
-    col: firstVisible(merge.left, merge.right, hidden.columns) ?? cell.col,
+    row: visible(merge.top, merge.bottom, hidden.rows, lastCell.row),
+    col: visible(merge.left, merge.right, hidden.columns, lastCell.col),
   });
 }
 
-function firstVisible(start: number, end: number, spans: readonly Span[]) {
+function visible(start: number, end: number, spans: readonly Span[], last: number) {
   let index = start;
-  while (index <= end) {
+  while (index <= last) {
     const span = hiddenSpan(index, spans);
     if (!span) return index;
     index = span.end + 1;
   }
-  return undefined;
+  index = start - 1;
+  while (index >= 0) {
+    const span = hiddenSpan(index, spans);
+    if (!span) return index;
+    index = span.start - 1;
+  }
+  return start;
 }
 
 /** Runs an engine call that throws on input it cannot take, such as a viewport with too many cells to draw. */
