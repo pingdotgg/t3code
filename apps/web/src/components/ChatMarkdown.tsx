@@ -1414,6 +1414,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
           ? null
           : { environmentId, input: issueTarget.ref };
       const isSameDocumentLink = href?.startsWith("#") ?? false;
+      const useDesktopShell =
+        isElectron &&
+        href !== undefined &&
+        (isLocalEditorFileHref(href) || parseObsidianNavigationHref(href) !== null);
       const onClick = props.onClick;
       const canOpenInPreview =
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
@@ -1472,10 +1476,11 @@ const CHAT_MARKDOWN_COMPONENTS = {
               }) !== "app"
             ) {
               // Open desktop Alt-clicks before Chromium downloads them so link routers can read the held key.
-              // Editor links also go over IPC: the desktop popup handler only passes web links.
-              // Localhost links too, on every client: the environment's loopback may be another machine's.
+              // The desktop popup handler only passes web links.
+              // The environment's loopback may be another machine's.
               if (
-                (isElectron && (event.altKey || isLocalEditorFileHref(href))) ||
+                useDesktopShell ||
+                (isElectron && event.altKey) ||
                 loopbackWebPort(href) !== null
               ) {
                 event.preventDefault();
@@ -1498,11 +1503,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
           }}
           onAuxClick={(event) => {
             // A middle-click raises no click event, and the desktop popup handler only passes web links.
-            if (
-              event.button !== 1 ||
-              !href ||
-              !((isElectron && isLocalEditorFileHref(href)) || loopbackWebPort(href) !== null)
-            )
+            if (event.button !== 1 || !href || !(useDesktopShell || loopbackWebPort(href) !== null))
               return;
             event.preventDefault();
             void openExternalLink(href);
