@@ -474,6 +474,10 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    // A limits refresh reads again inside the interval; a read already running is kept.
+    invalidateUsageCache: Effect.sync(() => {
+      lastUsageReadAt = undefined;
+    }),
     enrichSnapshot: ({ publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),

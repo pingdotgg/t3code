@@ -1104,6 +1104,50 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
       }),
   );
 
+  it.effect("a limits refresh inside the health-check interval starts one new quota read", () =>
+    Effect.gen(function* () {
+      const limits = (usedPercent: number) =>
+        ({
+          checkedAt: "2026-10-09T12:00:00.000Z",
+          windows: [{ id: "gemini-weekly", kind: "weekly", label: "Gemini · Weekly", usedPercent }],
+        }) satisfies ServerProviderUsageLimits;
+      const reads = yield* Ref.make(0);
+      const usage = yield* Ref.make<Effect.Effect<ServerProviderUsageLimits>>(
+        Effect.succeed(limits(99)),
+      );
+      const harness = yield* makeHarness({
+        probeUsage: Ref.update(reads, (count) => count + 1).pipe(
+          Effect.andThen(Ref.get(usage)),
+          Effect.flatten,
+        ),
+      });
+      const published = yield* harness.nextPublish((snapshot) => !!snapshot.usageLimits);
+      yield* harness.initialize;
+      expect((yield* published)?.usageLimits).toEqual(limits(99));
+      yield* Ref.set(harness.probe, Effect.succeed(initializeResult));
+      const refreshUsage = harness.provider.snapshot.refreshUsage!;
+
+      const readStarted = yield* Deferred.make<void>();
+      const readResult = yield* Deferred.make<ServerProviderUsageLimits>();
+      yield* Ref.set(
+        usage,
+        Deferred.succeed(readStarted, undefined).pipe(Effect.andThen(Deferred.await(readResult))),
+      );
+      const refreshed = yield* harness.nextPublish(
+        (snapshot) => snapshot.usageLimits?.windows[0]?.usedPercent === 100,
+      );
+      yield* refreshUsage;
+      yield* Deferred.await(readStarted);
+      // A second refresh joins the pending read.
+      yield* refreshUsage;
+      yield* Deferred.succeed(readResult, limits(100));
+      expect((yield* refreshed)?.usageLimits).toEqual(limits(100));
+      // Health checks stay throttled after the refresh.
+      yield* harness.provider.snapshot.refresh;
+      expect(yield* Ref.get(reads)).toBe(2);
+    }),
+  );
+
   it.effect("a quota read finishing after sign-out cannot restore account limits", () =>
     Effect.gen(function* () {
       const readStarted = yield* Deferred.make<void>();
