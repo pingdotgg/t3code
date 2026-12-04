@@ -101,7 +101,8 @@ of not counted, with the top components and a cause per render (`mount`, `state#
 streaming windows, where nothing is clicked or typed; their CPU then includes the probe, so
 `compare` leaves it out. Step and switch counts barely move between runs, so `compare` gates on
 them and they catch what timing noise hides. A window's count follows how many of the replay's
-bursts it catches, which varies run to run: trust it across repeated runs or with `noise` floors.
+bursts it catches, which varies run to run; `compare` gates on it all the same, so trust it only
+across repeated runs or with `noise` floors.
 The probe slows commits, so compare renders runs with renders runs. Names need `--unminified`;
 `--slot-diff A,B` diffs those components' changed hook slots into `renders.ndjson`.
 
