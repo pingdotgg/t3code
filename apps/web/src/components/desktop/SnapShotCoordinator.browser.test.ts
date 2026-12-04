@@ -133,6 +133,23 @@ describe("open question delivery", () => {
     return { bridge, acknowledgeSnapShot };
   };
 
+  it.each([
+    ["an empty capture as unreadable", "data:image/png;base64,", "could not be read as an image"],
+    ["an oversized capture as too large", capture.dataUrl, "too large to attach"],
+  ])("reports %s", async (_, dataUrl, message) => {
+    using _env = setup();
+    if (dataUrl === capture.dataUrl) {
+      vi.mocked(imageCompression.compressImageToByteLimit).mockResolvedValueOnce({
+        ok: false,
+        reason: "too-large",
+      });
+    }
+    const { bridge, acknowledgeSnapShot } = makeBridge(async () => ({ ...capture, dataUrl }));
+
+    await expect(deliverSnapShot(bridge, capture, () => first)).rejects.toThrow(message);
+    expect(acknowledgeSnapShot).not.toHaveBeenCalled();
+  });
+
   it("attaches a capture to the open question draft and leaves the thread draft alone", async () => {
     using _env = setup();
     const pins = new Map();
