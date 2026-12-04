@@ -70,6 +70,35 @@ describe("software keyboard detection", () => {
     unsubscribe();
   });
 
+  it.each([false, true])(
+    "detects a keyboard that resizes both viewports, native API: %s",
+    (native) => {
+      const { store, resize, win } = fixture({ native });
+      Object.assign(win.navigator, { maxTouchPoints: 1 });
+      win.innerHeight = 643;
+      resize(643.3333, 360);
+      const unsubscribe = store.subscribe(() => {});
+      win.innerHeight = 403;
+      resize(403.3333, 360);
+      expect(store.getSnapshot()).toBe(true);
+      resize(403.3333, 360);
+      expect(store.getSnapshot()).toBe(true);
+      win.innerHeight = 430;
+      resize(430, 360);
+      expect(store.getSnapshot()).toBe(true);
+      win.innerHeight = 643;
+      resize(643.3333, 360);
+      expect(store.getSnapshot()).toBe(false);
+      win.innerHeight = 403;
+      resize(403.3333, 360);
+      expect(store.getSnapshot()).toBe(true);
+      win.innerHeight = 360;
+      resize(360, 643);
+      expect(store.getSnapshot()).toBe(false);
+      unsubscribe();
+    },
+  );
+
   // regression: #21763 composer Enter sent instead of inserting a newline on software keyboards
   it("detects a docked keyboard when subscribing after it has opened", () => {
     const { store, resize } = fixture();
@@ -81,12 +110,15 @@ describe("software keyboard detection", () => {
     unsubscribe();
   });
 
-  it("ignores small height changes such as the browser toolbar", () => {
-    const { store, resize } = fixture();
+  it("ignores browser toolbars and layout resizes without touch input", () => {
+    const { store, resize, win } = fixture();
     const unsubscribe = store.subscribe(() => {});
     resize(750);
     expect(store.getSnapshot()).toBe(false);
     resize(700);
+    expect(store.getSnapshot()).toBe(false);
+    win.innerHeight = 500;
+    resize(500);
     expect(store.getSnapshot()).toBe(false);
     unsubscribe();
   });

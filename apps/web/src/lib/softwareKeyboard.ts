@@ -20,6 +20,7 @@ function viewportSnapshot(viewport: VisualViewport) {
 export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isDesktop: boolean) {
   const listeners = new Set<() => void>();
   let viewportOpen = false;
+  let keyboardClosedHeight: number | undefined;
   const viewport = isDesktop ? undefined : win?.visualViewport;
   const keyboard = isDesktop ? undefined : win?.navigator.virtualKeyboard;
   let previous = viewport ? viewportSnapshot(viewport) : undefined;
@@ -45,15 +46,25 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     const scaledHeightDifference = previous
       ? (previous.height - current.height) * current.scale
       : 0;
-    if (Math.abs(current.height - win.innerHeight / current.scale) <= 1) {
-      viewportOpen = false;
-    } else if (
+    const sameViewport = previous?.width === current.width && previous.scale === current.scale;
+    if (!sameViewport) keyboardClosedHeight = undefined;
+    const matchesLayout = Math.abs(current.height - win.innerHeight / current.scale) <= 1;
+    if (
       !viewportOpen &&
-      previous?.width === current.width &&
-      scaledHeightDifference > KEYBOARD_THRESHOLD
+      previous &&
+      sameViewport &&
+      scaledHeightDifference > KEYBOARD_THRESHOLD &&
+      (!matchesLayout || win.navigator.maxTouchPoints > 0)
     ) {
+      // Some Android browsers resize both viewports when the keyboard opens.
+      keyboardClosedHeight = previous.height;
       viewportOpen = true;
+    } else if (viewportOpen && keyboardClosedHeight !== undefined) {
+      viewportOpen = (keyboardClosedHeight - current.height) * current.scale > KEYBOARD_THRESHOLD;
+    } else if (matchesLayout) {
+      viewportOpen = false;
     }
+    if (!viewportOpen) keyboardClosedHeight = undefined;
     previous = current;
     notify();
   };
@@ -62,6 +73,7 @@ export function createSoftwareKeyboardStore(win: KeyboardWindow | undefined, isD
     if (isDesktop || !win) return () => {};
     if (listeners.size === 0) {
       if (viewport) {
+        keyboardClosedHeight = undefined;
         previous = viewportSnapshot(viewport);
         // A composer can mount after the keyboard has already opened.
         viewportOpen = win.innerHeight - previous.height * previous.scale > KEYBOARD_THRESHOLD;
