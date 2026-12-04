@@ -211,7 +211,7 @@ it.layer(NodeServices.layer)("t3 update under a managed policy", (it) => {
             limits: { updates },
           }),
           // Refusals happen before the update touches the network, the service, or a process.
-          Layer.mock(BootService.BootService, {}),
+          Layer.mock(BootService.BootService, { runningInsideService: false }),
           Layer.mock(ProcessRunner.ProcessRunner, {}),
           Layer.succeed(HttpClient.HttpClient, httpClient),
         ),
@@ -641,6 +641,7 @@ it.layer(NodeServices.layer)("t3 update with a background service", (it) => {
       const logPath = path.join(baseDir, "boot-service.log");
       // An earlier `t3 update` pointed the service at this version without restarting it.
       const service = Layer.mock(BootService.BootService, {
+        runningInsideService: false,
         status: Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
           installed: true,
@@ -722,6 +723,7 @@ it.layer(NodeServices.layer)("t3 update with a service whose home it cannot read
       const unitPath = path.join(baseDir, "t3code.service");
       // A unit that names no home RuCode can read, such as a quoted Environment= line.
       const service = Layer.mock(BootService.BootService, {
+        runningInsideService: false,
         status: Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
           installed: true,
@@ -850,6 +852,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       yield* fs.writeFileString(runtime.entryPath, "");
       yield* fs.writeFileString(runtime.sentinelPath, `${targetVersion}\n`);
       const service = Layer.mock(BootService.BootService, {
+        runningInsideService: false,
         status: Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
           installed: false,
@@ -921,6 +924,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-404-" });
       const service = Layer.mock(BootService.BootService, {
+        runningInsideService: false,
         status: Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
           installed: false,
@@ -976,6 +980,7 @@ it.layer(NodeServices.layer)("t3 update checks the database before switching", (
       const path = yield* Path.Path;
       const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-update-mirror-401-" });
       const service = Layer.mock(BootService.BootService, {
+        runningInsideService: false,
         status: Effect.succeed<BootService.BootServiceStatus>({
           supported: true,
           installed: false,
