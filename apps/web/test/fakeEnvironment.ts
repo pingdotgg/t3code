@@ -639,7 +639,11 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
-    readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
+    /** Fields of the project every fixture thread belongs to. */
+    readonly project?: Partial<OrchestrationProjectShell>;
+    readonly extraProjects?: ReadonlyArray<
+      Pick<OrchestrationProjectShell, "id" | "title"> & Partial<OrchestrationProjectShell>
+    >;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
@@ -660,11 +664,11 @@ export function installFakeEnvironment(
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
   projects = [
-    project,
+    { ...project, ...options?.project },
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
-      ...extra,
       workspaceRoot: `/workspace/${extra.title}`,
+      ...extra,
     })),
   ];
   holdCommand = options?.holdCommand ?? (() => false);
