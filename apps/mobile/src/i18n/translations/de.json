@@ -1,4 +1,10 @@
 {
+  "516a032846c9579f": [
+    ["count", "plural", { "one": [["count"], " Ladefehler"], "other": [["count"], " Ladefehler"] }]
+  ],
+  "88520f583bd9918c": "Details ausblenden",
+  "97040363f1f62ee7": "Details anzeigen",
+  "46b43bcb71317139": "Klappe die Ladefehler oben auf, um Details anzuzeigen.",
   "58340a699c9ec941": "Nebenchat",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread auf ", ["machine"]],
