@@ -7041,6 +7041,12 @@ describe("ClaudeAdapterV2 background wake turns", () => {
             attachments: [attachment],
           },
         });
+
+        // Promotion asks this before steering, from the skills the running turn loaded.
+        const needsOwnTurn = (text: string) =>
+          harness.adapter.needsOwnTurn!({ text, providerThreadId: harness.providerThread.id });
+        assert.isTrue(yield* needsOwnTurn("then fix it with $implement . Ask it"));
+        assert.isFalse(yield* needsOwnTurn("also check $HOME/cache and $unknown-skill"));
         const attachmentNote = `\n\n[Attached file "requirements.pdf" is saved at: ${path.join(harness.attachmentsDir, attachmentRelativePath(attachment)!)}]`;
         assert.equal(harness.offeredMessages[1]?.priority, "next");
         assert.deepEqual(harness.offeredMessages[1]?.message.content, [

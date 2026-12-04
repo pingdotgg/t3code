@@ -13653,7 +13653,24 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
     }
     // A steered command replaces the turn's task, so promoting one only moves it first.
-    if (goalCommand !== null || isSlashCommand(queuedMessage)) {
+    const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
+    // The agent would decline this steer and queue it again, so it runs next like a command.
+    const needsOwnTurn =
+      !isCommand && target !== undefined && isLiveRun(target)
+        ? yield* providerAdapters.get(target.providerInstanceId).pipe(
+            Effect.flatMap(
+              (adapter) =>
+                (target.providerThreadId === null
+                  ? undefined
+                  : adapter.needsOwnTurn?.({
+                      text: queuedMessage.text,
+                      providerThreadId: target.providerThreadId,
+                    })) ?? Effect.succeed(false),
+            ),
+            Effect.orElseSucceed(() => false),
+          )
+        : false;
+    if (isCommand || needsOwnTurn) {
       if (command.unattended === true) return yield* unattendedRefusal;
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
@@ -13672,11 +13689,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
         )?.id === queuedRun.id;
-      if (!stops && alreadyFirst) {
+      if (!stops && alreadyFirst && queuedRun.queueHeld !== true) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: "Commands can't be sent into a running turn; it will run next.",
+          cause: isCommand
+            ? "Commands can't be sent into a running turn; it will run next."
+            : "Skills can't join a running turn; this message will run when the turn ends.",
         });
       }
       yield* emitEvent({
@@ -13686,7 +13705,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: queuedRootNode.id,
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
-        payload: { ...queuedRun, queuePosition: 1 },
+        payload: { ...queuedRun, queuePosition: 1, queueHeld: false },
       });
       return yield* stopRunForQueuedCommand({
         command,
