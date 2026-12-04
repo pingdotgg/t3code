@@ -1991,12 +1991,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           // since objects no ref reaches never count as ones the repository has.
           const updates = fetchPorcelainRefUpdates(stdout);
           if (updates.length === 0) return;
-          yield* executeGit(
-            "GitVcsDriver.fetchRemoteForStatus",
-            fetchCwd,
-            ["--git-dir", gitCommonDir, "update-ref", "-m", `fetch ${remoteName}`, "--stdin"],
-            { ...fetchOptions, stdin: `${updates.join("\n")}\n` },
-          ).pipe(Effect.ensuring(refsMoved));
+          // Other fetches move some of these refs meanwhile; on a busy repository one always does.
+          // Git 2.51+ rejects just those moves and applies the rest. One transaction moves none,
+          // and the next poll downloads everything again.
+          const updateRef = [
+            "--git-dir",
+            gitCommonDir,
+            "update-ref",
+            "-m",
+            `fetch ${remoteName}`,
+            "--stdin",
+          ];
+          if (yield* supportsGitVersion(fetchCwd, 51)) updateRef.push("--batch-updates");
+          yield* executeGit("GitVcsDriver.fetchRemoteForStatus", fetchCwd, updateRef, {
+            ...fetchOptions,
+            stdin: `${updates.join("\n")}\n`,
+          }).pipe(Effect.ensuring(refsMoved));
           return;
         }
         // A dry run names each ref it would move on stderr and is silent when none would.

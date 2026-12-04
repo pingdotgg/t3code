@@ -7062,6 +7062,51 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
               );
             }),
         );
+
+        it.effect("moves the branch's upstream when another fetch moved a different ref", () =>
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            const remote = yield* makeTmpDir("git-vcs-driver-remote-");
+            const updater = yield* makeTmpDir("git-vcs-driver-updater-");
+            const { initialBranch } = yield* initRepoWithCommit(cwd);
+            yield* git(remote, ["init", "--bare"]);
+            yield* git(cwd, ["remote", "add", "origin", remote]);
+            yield* git(cwd, ["push", "-u", "origin", initialBranch]);
+            yield* git(cwd, ["push", "origin", `${initialBranch}:side`]);
+            yield* git(cwd, ["fetch", "origin"]);
+
+            yield* git(updater, ["clone", remote, "."]);
+            yield* git(updater, ["config", "user.email", "test@test.com"]);
+            yield* git(updater, ["config", "user.name", "Test"]);
+            yield* git(updater, ["commit", "--allow-empty", "-m", "remote commit"]);
+            yield* git(updater, ["push", "origin", `HEAD:${initialBranch}`, "HEAD:side"]);
+
+            // Another fetch (an agent's, in a worktree sharing this repository) moves origin/side
+            // while the status fetch is downloading.
+            const elsewhere = yield* git(cwd, [
+              "commit-tree",
+              "HEAD^{tree}",
+              "-p",
+              "HEAD",
+              "-m",
+              "fetched elsewhere",
+            ]);
+            const gitDir = `${cwd}/.git`;
+            yield* git(cwd, [
+              "config",
+              "remote.origin.uploadpack",
+              `f() { git upload-pack "$@"; git --git-dir='${gitDir}' update-ref refs/remotes/origin/side ${elsewhere}; }; f`,
+            ]);
+
+            const status = yield* (yield* GitVcsDriver.GitVcsDriver).statusDetailsRemote(cwd);
+
+            // Only Git 2.51+ can apply each ref move on its own.
+            const [, minor] = /^git version 2\.(\d+)/.exec(yield* git(cwd, ["version"])) ?? [];
+            if (minor !== undefined && Number(minor) < 51) return;
+            assert.equal(status.behindCount, 1);
+            assert.equal(yield* git(cwd, ["rev-parse", "refs/remotes/origin/side"]), elsewhere);
+          }),
+        );
       },
     );
 
