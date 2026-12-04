@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 
 import * as HtmlRender from "../../../htmlRender/HtmlRender.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -18,33 +19,44 @@ const INVALID_PAGE_ERRORS = new Set([
 
 const toFailure = (error: { readonly _tag: string; readonly message: string }) =>
   new OrchestratorMcpFailure({
-    code: INVALID_PAGE_ERRORS.has(error._tag) ? "invalid_request" : "orchestration_error",
+    code:
+      error._tag === "HtmlRenderLocalImagesDeniedError"
+        ? "capability_denied"
+        : INVALID_PAGE_ERRORS.has(error._tag)
+          ? "invalid_request"
+          : "orchestration_error",
     message: error.message,
   });
 
-// The server reads the file for the caller, so only a thread that reads files without asking may
-// pass a path; a supervised thread passes the HTML its provider already let it read.
+// The server reads local files (the page or local image refs) for the caller, so only a
+// full-access thread may pass a path or reference local images.
 const pageSource = Effect.fn("HtmlToolkit.pageSource")(function* (input: {
   readonly html?: string | undefined;
   readonly path?: string | undefined;
 }) {
-  if (input.html !== undefined && input.path === undefined) {
-    return { html: input.html } satisfies HtmlRender.HtmlRenderSource;
-  }
-  if (input.path === undefined || input.html !== undefined) {
+  if ((input.html === undefined) === (input.path === undefined)) {
     return yield* new OrchestratorMcpFailure({
       code: "invalid_request",
       message: "Pass exactly one of html or path.",
     });
   }
-  const { limits } = yield* loadCaller();
-  if (limits.runtimeMode !== "full-access") {
-    return yield* new OrchestratorMcpFailure({
-      code: "capability_denied",
-      message: "Pass html instead of path: only full-access threads may pass a path.",
-    });
+  const loaded = yield* Effect.result(loadCaller());
+  const scope = yield* McpInvocationContext.McpInvocationContext;
+  const fullAccess =
+    Result.isSuccess(loaded) &&
+    loaded.success.limits.runtimeMode === "full-access" &&
+    (scope.runtimeModeCeiling ?? "full-access") === "full-access";
+  if (input.path !== undefined) {
+    if (Result.isFailure(loaded)) return yield* loaded.failure;
+    if (!fullAccess) {
+      return yield* new OrchestratorMcpFailure({
+        code: "capability_denied",
+        message: "Pass html instead of path: only full-access threads may pass a path.",
+      });
+    }
+    return { path: input.path, allowLocalImages: true };
   }
-  return { path: input.path } satisfies HtmlRender.HtmlRenderSource;
+  return { html: input.html!, allowLocalImages: fullAccess };
 });
 
 const handlers = {

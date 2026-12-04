@@ -386,10 +386,31 @@ it.effect("returns an HTML render reference that Codex and Claude tool rows both
           Effect.map((result) => (result.isError ? JSON.stringify(result.content) : undefined)),
         );
     const fullAccess = { ...scope, thread: { ...scope.thread!, threadId: fullAccessThreadId } };
+    const cappedFullAccess = { ...fullAccess, runtimeModeCeiling: "approval-required" as const };
+    const withLocalImage = (name: string, caller: McpInvocationContext.McpInvocationScope) =>
+      server
+        .callTool({
+          name,
+          arguments: {
+            html: '<img src="/t3-missing-dir/secret.png">',
+            ...(name === "html_render" ? { title: "Revenue", height: 240 } : {}),
+          },
+        })
+        .pipe(
+          Effect.provideService(McpInvocationContext.McpInvocationContext, caller),
+          Effect.provideService(McpSchema.McpServerClient, client),
+          Effect.map((result) => (result.isError ? JSON.stringify(result.content) : undefined)),
+        );
     for (const name of ["html_preview", "html_render"]) {
       expect(yield* byPath(name, scope), name).toContain("only full-access threads");
+      expect(yield* byPath(name, cappedFullAccess), name).toContain("only full-access threads");
       expect(yield* byPath(name, fullAccess), name).toContain("not a readable HTML document");
+      expect(yield* withLocalImage(name, scope), name).toContain("only allowed in full-access");
+      expect(yield* withLocalImage(name, cappedFullAccess), name).toContain(
+        "only allowed in full-access",
+      );
     }
+    expect(yield* withLocalImage("html_render", fullAccess)).toContain("could not be read");
   }).pipe(
     Effect.provide(
       McpHttpServer.layerHtmlToolkit.pipe(

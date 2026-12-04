@@ -269,6 +269,28 @@ describe("HtmlRender", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("refuses local image paths when allowLocalImages is false", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-denied-" });
+      const image = path.join(directory, "secret.png");
+      yield* fileSystem.writeFile(image, PNG_BYTES);
+
+      const error = yield* htmlRender
+        .prepare(`<img src="${image}">`, { allowLocalImages: false })
+        .pipe(Effect.flip);
+      expect(error._tag === "HtmlRenderLocalImagesDeniedError" && error.paths).toEqual([image]);
+
+      const dataUri = `data:image/png;base64,${Buffer.from(PNG_BYTES).toString("base64")}`;
+      const allowed = yield* htmlRender.prepare(`<img src="${dataUri}">`, {
+        allowLocalImages: false,
+      });
+      expect(allowed).toContain(dataUri);
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("publishes the prepared page as an html thread attachment", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
