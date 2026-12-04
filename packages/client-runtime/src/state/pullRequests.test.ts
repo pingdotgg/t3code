@@ -4199,4 +4199,76 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
       number: 11,
     }),
   ).toBe(true);
+
+  // Cold/stale workspace index (no projectIds): deterministic org-b.visualstudio.com/web alias
+  // refreshes legacy selector panels while keeping otherorg.visualstudio.com isolated.
+  const otherOrgLegacy = ProjectId.make("other-org-legacy");
+  const coldAzureMutation = {
+    revision: 4,
+    scope: {
+      projectId: orgB,
+      repositories: [
+        { host: "dev.azure.com", repository: "org-b/project/_git/web" },
+        { host: "dev.azure.com", repository: "web" },
+        { host: "org-b.visualstudio.com", repository: "web" },
+      ],
+      reference: {
+        projectId: orgB,
+        host: "dev.azure.com",
+        repository: "org-b/project/_git/web",
+        number: 7,
+      },
+    },
+    reason: "mutation" as const,
+  };
+  const orgBLegacyRef = {
+    projectId: orgBLegacy,
+    host: "org-b.visualstudio.com",
+    repository: "web",
+    number: 7,
+  };
+  const otherOrgLegacyRef = {
+    projectId: otherOrgLegacy,
+    host: "otherorg.visualstudio.com",
+    repository: "web",
+    number: 7,
+  };
+  expect(pullRequestRefreshMatchesRef(coldAzureMutation, orgBLegacyRef)).toBe(true);
+  expect(pullRequestRefreshMatchesRef(coldAzureMutation, otherOrgLegacyRef)).toBe(false);
+  expect(
+    pullRequestRefreshMatchesRef(coldAzureMutation, {
+      ...orgBLegacyRef,
+      number: 8,
+    }),
+  ).toBe(false);
+  expect(
+    pullRequestRefreshMatchesStack(coldAzureMutation, {
+      ...orgBLegacyRef,
+      number: 8,
+    }),
+  ).toBe(true);
+  expect(
+    pullRequestRefreshMatchesStack(coldAzureMutation, {
+      ...otherOrgLegacyRef,
+      number: 8,
+    }),
+  ).toBe(false);
+  expect(
+    pullRequestRefreshMatchesList(coldAzureMutation, {
+      projectId: orgBLegacy,
+      host: "org-b.visualstudio.com",
+    }),
+  ).toBe(true);
+  expect(
+    pullRequestRefreshMatchesList(coldAzureMutation, {
+      projectId: otherOrgLegacy,
+      host: "otherorg.visualstudio.com",
+    }),
+  ).toBe(false);
+  expect(pullRequestRefreshMatchesListStats(coldAzureMutation, { refs: [orgBLegacyRef] })).toBe(
+    true,
+  );
+  expect(pullRequestRefreshMatchesListStats(coldAzureMutation, { refs: [otherOrgLegacyRef] })).toBe(
+    false,
+  );
 });

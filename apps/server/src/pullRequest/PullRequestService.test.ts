@@ -6812,7 +6812,7 @@ it.effect(
       const scopedFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 5);
 
       // Cold workspace index (selector ref hits org-b directly without workspace scan): emit
-      // canonical repository identity alongside selector while omitting projectIds.
+      // canonical repository identity and deterministic legacy visualstudio.com alias while omitting projectIds.
       title = "After cold selector update";
       yield* service.update({ ...selectorRef, title });
 
@@ -6861,6 +6861,7 @@ it.effect(
             repositories: [
               { host: "dev.azure.com", repository: "org-b/project/_git/web" },
               { host: "dev.azure.com", repository: "web" },
+              { host: "org-b.visualstudio.com", repository: "web" },
             ],
             reference: expectedReference,
           },
@@ -6889,6 +6890,188 @@ it.effect(
           streamId,
           scope: expectedWarmScope,
           reason: "invalidate",
+        },
+      ]);
+    }),
+);
+
+it.effect(
+  "refreshes legacy visualstudio.com Azure selector panels when the workspace repo index is cold or stale",
+  () =>
+    Effect.gen(function* () {
+      let orgBTitle = "Initial org-b PR";
+      let otherOrgTitle = "Initial otherorg PR";
+      const base = fakePullRequestProvider(SourceControlProviderKind.make("azure-devops"), {
+        ...keyedByCanonicalKey,
+        getChangeRequestSummary: (input) =>
+          Effect.succeed({
+            ...changeRequest(7, "2026-07-02T00:00:00Z"),
+            title: input.cwd === "/other-org-legacy" ? otherOrgTitle : orgBTitle,
+          }),
+        updateChangeRequest: () => Effect.void,
+      });
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "org-b",
+            title: "org-b",
+            workspaceRoot: "/org-b",
+            repository: "org-b/project/_git/web",
+            provider: SourceControlProviderKind.make("azure-devops"),
+            host: "dev.azure.com",
+          }),
+          project({
+            id: "org-b-legacy",
+            title: "org-b-legacy",
+            workspaceRoot: "/org-b-legacy",
+            repository: "DefaultCollection/project/_git/web",
+            remoteUrl: "https://org-b.visualstudio.com/DefaultCollection/project/_git/web",
+            provider: SourceControlProviderKind.make("azure-devops"),
+            host: "org-b.visualstudio.com",
+          }),
+          project({
+            id: "other-org-legacy",
+            title: "other-org-legacy",
+            workspaceRoot: "/other-org-legacy",
+            repository: "DefaultCollection/project/_git/web",
+            remoteUrl: "https://otherorg.visualstudio.com/DefaultCollection/project/_git/web",
+            provider: SourceControlProviderKind.make("azure-devops"),
+            host: "otherorg.visualstudio.com",
+          }),
+        ],
+        providers: [
+          {
+            ...base,
+            capabilities: {
+              ...base.capabilities,
+              edit: { changeRequest: true, comment: false },
+            },
+          },
+        ],
+      });
+
+      const modernRef = {
+        projectId: "org-b" as ProjectId,
+        host: "dev.azure.com",
+        repository: "web",
+        number: 7,
+      };
+      const legacyRef = {
+        projectId: "org-b-legacy" as ProjectId,
+        host: "org-b.visualstudio.com",
+        repository: "web",
+        number: 7,
+      };
+      const otherOrgLegacyRef = {
+        projectId: "other-org-legacy" as ProjectId,
+        host: "otherorg.visualstudio.com",
+        repository: "web",
+        number: 7,
+      };
+
+      // Seed one setup event so the collector acknowledges readiness while leaving the repo index cold.
+      yield* service.invalidate({}, { notifyReaders: true });
+      const eventsFiber = yield* startRefreshCollector(service.subscribeRefreshEvents, 4);
+
+      // Populate per-project caches while leaving the full workspace repo index cold.
+      assert.strictEqual((yield* service.summary(legacyRef))?.title, "Initial org-b PR");
+      assert.strictEqual((yield* service.summary(otherOrgLegacyRef))?.title, "Initial otherorg PR");
+
+      // Cold index: mutating dev.azure.com still covers org-b.visualstudio.com/web without leaking to otherorg.
+      orgBTitle = "After cold modern update";
+      otherOrgTitle = "Mutated otherorg on host";
+      yield* service.update({ ...modernRef, title: orgBTitle });
+      assert.strictEqual((yield* service.summary(legacyRef))?.title, "After cold modern update");
+      assert.strictEqual((yield* service.summary(otherOrgLegacyRef))?.title, "Initial otherorg PR");
+
+      // Warm the workspace repo index, then expire its 60s TTL so it becomes stale.
+      yield* service.list({ state: "open" });
+      yield* TestClock.adjust("61 seconds");
+
+      assert.strictEqual((yield* service.summary(modernRef))?.title, "After cold modern update");
+      assert.strictEqual((yield* service.summary(legacyRef))?.title, "After cold modern update");
+
+      // Stale index: dev.azure.com mutation emits deterministic org-b.visualstudio.com/web alias and invalidates cache.
+      orgBTitle = "After stale modern update";
+      yield* service.update({ ...modernRef, title: orgBTitle });
+      assert.strictEqual((yield* service.summary(legacyRef))?.title, "After stale modern update");
+
+      // Stale index reverse direction: legacy visualstudio.com mutation invalidates dev.azure.com/web cache too.
+      orgBTitle = "After stale legacy update";
+      yield* service.update({ ...legacyRef, title: orgBTitle });
+      assert.strictEqual((yield* service.summary(modernRef))?.title, "After stale legacy update");
+
+      // Stale index turn refresh on dev.azure.com invalidates legacy visualstudio.com cache too.
+      orgBTitle = "After stale turn";
+      yield* service.refreshAfterTurn("org-b" as ProjectId);
+      assert.strictEqual((yield* service.summary(legacyRef))?.title, "After stale turn");
+
+      const events = Array.from(yield* Fiber.join(eventsFiber));
+      const streamId = events[0]?.streamId;
+      assert.isString(streamId);
+      assert.deepStrictEqual(events, [
+        {
+          revision: 2,
+          streamId,
+          scope: {
+            projectId: ProjectId.make("org-b"),
+            repositories: [
+              { host: "dev.azure.com", repository: "org-b/project/_git/web" },
+              { host: "dev.azure.com", repository: "web" },
+              { host: "org-b.visualstudio.com", repository: "web" },
+            ],
+            reference: {
+              projectId: ProjectId.make("org-b"),
+              host: "dev.azure.com",
+              repository: "org-b/project/_git/web",
+              number: 7,
+            },
+          },
+          reason: "mutation",
+        },
+        {
+          revision: 3,
+          streamId,
+          scope: {
+            projectId: ProjectId.make("org-b"),
+            repositories: [
+              { host: "dev.azure.com", repository: "org-b/project/_git/web" },
+              { host: "dev.azure.com", repository: "web" },
+              { host: "org-b.visualstudio.com", repository: "web" },
+            ],
+            reference: {
+              projectId: ProjectId.make("org-b"),
+              host: "dev.azure.com",
+              repository: "org-b/project/_git/web",
+              number: 7,
+            },
+          },
+          reason: "mutation",
+        },
+        {
+          revision: 4,
+          streamId,
+          scope: {
+            projectId: ProjectId.make("org-b-legacy"),
+            repositories: [
+              { host: "dev.azure.com", repository: "org-b/project/_git/web" },
+              { host: "org-b.visualstudio.com", repository: "DefaultCollection/project/_git/web" },
+              { host: "org-b.visualstudio.com", repository: "web" },
+              { host: "dev.azure.com", repository: "web" },
+            ],
+            reference: {
+              projectId: ProjectId.make("org-b-legacy"),
+              host: "dev.azure.com",
+              repository: "org-b/project/_git/web",
+              number: 7,
+            },
+          },
+          reason: "mutation",
+        },
+        {
+          revision: 5,
+          streamId,
+          reason: "turn",
         },
       ]);
     }),

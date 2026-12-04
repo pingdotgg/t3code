@@ -444,6 +444,12 @@ function splitRepositoryKey(key: string): PullRequestRefreshRepository | null {
   return { host: key.slice(0, slash).toLowerCase(), repository: key.slice(slash + 1) };
 }
 
+function azureLegacyHost(canonicalRepo: PullRequestRefreshRepository): string | null {
+  if (canonicalRepo.host.toLowerCase() !== "dev.azure.com") return null;
+  const organization = /^([^./]+)\/[^/]+\/_git\/[^/]+$/u.exec(canonicalRepo.repository)?.[1];
+  return organization === undefined ? null : `${organization.toLowerCase()}.visualstudio.com`;
+}
+
 // Preserve exclusions across slices sharing a timestamp to avoid redelivery.
 function nextListCursor(
   previous: ListCursor | undefined,
@@ -3480,23 +3486,29 @@ export const make = Effect.gen(function* () {
     bumpEpoch(refEpochs, ref, (evicted) => {
       refEpochFloor = Math.max(refEpochFloor, evicted);
     });
-  const bumpRefEpoch = (ref: PullRequestRef) => {
-    const next = bumpSingleRefEpoch(ref);
+  const bumpRepoRefEpoch = (
+    ref: Pick<PullRequestRef, "host" | "repository" | "number">,
+    epoch: number,
+  ) => {
     const repoScope = repoRefScope(ref);
-    if (repoScope !== null) {
-      repoRefEpochs.delete(repoScope);
-      if (repoRefEpochs.size >= REF_EPOCH_CAPACITY) {
-        const oldest = repoRefEpochs.keys().next().value;
-        if (oldest !== undefined) {
-          const evicted = repoRefEpochs.get(oldest);
-          if (evicted !== undefined) {
-            repoRefEpochFloor = Math.max(repoRefEpochFloor, evicted);
-          }
-          repoRefEpochs.delete(oldest);
+    if (repoScope === null) return;
+    repoRefEpochs.delete(repoScope);
+    if (repoRefEpochs.size >= REF_EPOCH_CAPACITY) {
+      const oldest = repoRefEpochs.keys().next().value;
+      if (oldest !== undefined) {
+        const evicted = repoRefEpochs.get(oldest);
+        if (evicted !== undefined) {
+          repoRefEpochFloor = Math.max(repoRefEpochFloor, evicted);
         }
+        repoRefEpochs.delete(oldest);
       }
-      repoRefEpochs.set(repoScope, next);
     }
+    repoRefEpochs.set(repoScope, epoch);
+  };
+  const bumpRefEpoch = (ref: PullRequestRef): number => {
+    const next = bumpSingleRefEpoch(ref);
+    bumpRepoRefEpoch(ref, next);
+    return next;
   };
   const bumpRepoEpoch = (ref: Pick<PullRequestRef, "host" | "repository">, epoch: number) => {
     const scope = repoScopeKey(ref);
@@ -4337,8 +4349,61 @@ export const make = Effect.gen(function* () {
     const repositoryKey = project?.repositoryKey ?? null;
     const canonicalRepo = repositoryKey === null ? null : splitRepositoryKey(repositoryKey);
     const siblingMatch = yield* lookupCachedSiblingProjectsForRef(ref, project);
+    const repositories: Array<PullRequestRefreshRepository> = [];
+    const seenRepos = new Set<string>();
+    const addRepository = (host: string, repository: string) => {
+      const normalizedHost = host.trim().toLowerCase();
+      const trimmedRepo = repository.trim();
+      if (normalizedHost.length === 0 || trimmedRepo.length === 0) return;
+      const dedupeKey = listCursorKey(normalizedHost, trimmedRepo);
+      if (seenRepos.has(dedupeKey)) return;
+      seenRepos.add(dedupeKey);
+      repositories.push({ host: normalizedHost, repository: trimmedRepo });
+    };
+    if (repositoryKey !== null) {
+      if (canonicalRepo !== null) {
+        addRepository(canonicalRepo.host, canonicalRepo.repository);
+      }
+      const remoteRepo = project === undefined ? null : splitRepositoryKey(project.remote);
+      if (remoteRepo !== null) {
+        addRepository(remoteRepo.host, remoteRepo.repository);
+      }
+      if (ref.host !== undefined) {
+        addRepository(ref.host, ref.repository);
+      }
+      if (canonicalRepo !== null) {
+        addRepository(canonicalRepo.host, ref.repository);
+        // Legacy `.visualstudio.com` selector panels cannot resolve bare repo names to `dev.azure.com`
+        // without the sibling index; derive the deterministic org host alias up front.
+        const legacyHost = azureLegacyHost(canonicalRepo);
+        if (legacyHost !== null) {
+          addRepository(legacyHost, ref.repository);
+        }
+      }
+      if (options?.inputRef?.host !== undefined) {
+        addRepository(options.inputRef.host, options.inputRef.repository);
+      }
+      for (const entry of siblingMatch?.entries ?? []) {
+        addRepository(entry.repo.host, entry.repo.repository);
+      }
+    } else if (ref.host !== undefined) {
+      addRepository(ref.host, ref.repository);
+    }
     yield* invalidateRefCache(ref);
-    bumpRefEpoch(ref);
+    const epoch = bumpRefEpoch(ref);
+    const invalidatedRepoRefScopes = new Set<string>();
+    const primaryRepoRefScope = repoRefScope(ref);
+    if (primaryRepoRefScope !== null) {
+      invalidatedRepoRefScopes.add(primaryRepoRefScope);
+    }
+    for (const repo of repositories) {
+      const aliasRef = { host: repo.host, repository: repo.repository, number: ref.number };
+      const aliasScope = repoRefScope(aliasRef);
+      if (aliasScope === null || invalidatedRepoRefScopes.has(aliasScope)) continue;
+      invalidatedRepoRefScopes.add(aliasScope);
+      yield* readCache.invalidate(aliasScope);
+      bumpRepoRefEpoch(aliasRef, epoch);
+    }
     if (siblingMatch !== undefined) {
       for (const entry of siblingMatch.entries) {
         if (entry.projectId === ref.projectId) continue;
@@ -4356,40 +4421,6 @@ export const make = Effect.gen(function* () {
       listingsEpoch = ++epochCounter;
     }
     if (options?.emit !== false) {
-      const repositories: Array<PullRequestRefreshRepository> = [];
-      const seenRepos = new Set<string>();
-      const addRepository = (host: string, repository: string) => {
-        const normalizedHost = host.trim().toLowerCase();
-        const trimmedRepo = repository.trim();
-        if (normalizedHost.length === 0 || trimmedRepo.length === 0) return;
-        const dedupeKey = listCursorKey(normalizedHost, trimmedRepo);
-        if (seenRepos.has(dedupeKey)) return;
-        seenRepos.add(dedupeKey);
-        repositories.push({ host: normalizedHost, repository: trimmedRepo });
-      };
-      if (repositoryKey !== null) {
-        if (canonicalRepo !== null) {
-          addRepository(canonicalRepo.host, canonicalRepo.repository);
-        }
-        const remoteRepo = project === undefined ? null : splitRepositoryKey(project.remote);
-        if (remoteRepo !== null) {
-          addRepository(remoteRepo.host, remoteRepo.repository);
-        }
-        if (ref.host !== undefined) {
-          addRepository(ref.host, ref.repository);
-          if (canonicalRepo !== null && canonicalRepo.host !== ref.host.toLowerCase()) {
-            addRepository(canonicalRepo.host, ref.repository);
-          }
-        }
-        if (options?.inputRef?.host !== undefined) {
-          addRepository(options.inputRef.host, options.inputRef.repository);
-        }
-        for (const entry of siblingMatch?.entries ?? []) {
-          addRepository(entry.repo.host, entry.repo.repository);
-        }
-      } else if (ref.host !== undefined) {
-        addRepository(ref.host, ref.repository);
-      }
       // Azure reduces `org/project/_git/web` to `web` for provider calls; emit the full key so
       // URL-based panels match while `repositories` keeps selector-addressed panels covered.
       const notificationRef =
@@ -4511,6 +4542,11 @@ export const make = Effect.gen(function* () {
         const canonicalRepo = splitRepositoryKey(repo.canonicalKey);
         if (canonicalRepo !== null) {
           recordRepository(canonicalRepo.host, canonicalRepo.repository);
+          recordRepository(canonicalRepo.host, repo.repository);
+          const legacyHost = azureLegacyHost(canonicalRepo);
+          if (legacyHost !== null) {
+            recordRepository(legacyHost, repo.repository);
+          }
         }
       }
       recordRepository(repo.host, repo.repository);
