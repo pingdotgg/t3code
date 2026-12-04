@@ -1,7 +1,9 @@
-import { AsyncResult, Atom } from "effect/reactivity";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import * as Cause from "effect/Cause";
 import {
   EnvironmentId,
+  WorkflowRequestError,
   type WorkflowQuestion,
   type WorkflowRun,
   type WorkflowRunReference,
@@ -12,7 +14,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page as browserPage, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import { WorkflowInbox } from "./WorkflowInbox";
 import {
   activeWorkflowPaneTab,
@@ -57,12 +59,14 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<unknown>,
   fail: null as string | null,
   references: {} as Record<string, ReadonlyArray<unknown>>,
+  historicalRuns: {} as Record<string, Record<string, WorkflowRun | undefined> | undefined>,
   // What the live subscription says once an answer lands.
   onAnswer: null as (() => void) | null,
   // Holds the answer's reply until it settles, as on a slow connection.
   reply: null as Promise<void> | null,
 }));
 const canOperate = Atom.make(true);
+const lookupPending = Atom.make(false);
 
 vi.mock(import("../../state/server"), async (original) => {
   const actual = await original();
@@ -71,8 +75,10 @@ vi.mock(import("../../state/server"), async (original) => {
     serverEnvironment: {
       ...actual.serverEnvironment,
       workflowsLive: (() => state.live) as never,
-      workflowRun: ((target: { readonly input: { readonly runId: string } }) =>
-        target.input) as never,
+      workflowRun: ((target: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly runId: string };
+      }) => target) as never,
       answerWorkflowQuestion: {
         ...actual.serverEnvironment.answerWorkflowQuestion,
         permissionAtom: () => canOperate,
@@ -82,22 +88,24 @@ vi.mock(import("../../state/server"), async (original) => {
 });
 vi.mock(import("../../state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: ((request: unknown) =>
-    request === null
-      ? { data: null, error: null, isPending: false, refresh: vi.fn() }
-      : {
-          data:
-            request === state.live
-              ? state.snapshot
-              : {
-                  run: null,
-                  steps: [],
-                  references: state.references[(request as { runId?: string }).runId ?? ""] ?? [],
-                },
-          error: null,
-          isPending: false,
-          refresh: vi.fn(),
-        }) as never,
+  useEnvironmentQuery: ((
+    request: typeof state.live | { environmentId: EnvironmentId; input: { runId: string } } | null,
+  ) => {
+    const isPending = useAtomValue(lookupPending);
+    const idle = { data: null, error: null, failure: null, isPending: false, refresh: vi.fn() };
+    if (request === null) return idle;
+    if ("query" in request) return { ...idle, data: state.snapshot };
+    const { runId } = request.input;
+    const run =
+      state.historicalRuns[request.environmentId]?.[runId] ??
+      state.snapshot.runs.find((entry) => (entry as WorkflowRun).runId === runId);
+    if (run === undefined) {
+      if (isPending) return { ...idle, isPending };
+      const failure = new WorkflowRequestError({ message: `Workflow run ${runId} was not found.` });
+      return { ...idle, error: failure.message, failure };
+    }
+    return { ...idle, data: { run, steps: [], references: state.references[runId] ?? [] } };
+  }) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
@@ -189,6 +197,7 @@ function setup() {
   state.commands = [];
   state.fail = null;
   state.references = {};
+  state.historicalRuns = {};
   state.onAnswer = null;
   state.reply = null;
 }
@@ -328,6 +337,31 @@ function QueueWithPane({
 }
 
 describe("WorkflowInbox linked items", () => {
+  it.each([
+    { subject: pullRequestSubject, label: "Pull request view acme/widgets#7", item: "PR" },
+    { subject: issueSubject, label: "Issue view acme/widgets#101", item: "issue" },
+  ])("opens a saved $item link to a run outside the recent list", async ({ subject, label }) => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = { workflows: [], runs: [run("recent", "Recent run")], questions: [] };
+    state.historicalRuns[environmentId] = {
+      old: { ...run("old", "Older run"), status: "completed", endedAt: at(1) },
+    };
+    state.references = { old: [touched(subject)] };
+
+    const { kind, key } = subject;
+    await using screen = await render(
+      <QueueWithPane scope="all" deepLink="old" pane={{ pane: [{ kind, key }] }} />,
+    );
+    const viewer = screen.getByRole("region", { name: "Linked item" });
+    await expect.element(viewer.getByText(label)).toBeVisible();
+    await screen.getByRole("button", { name: /Back to run/ }).click();
+    await expect.element(screen.getByText("Run detail Older run")).toBeVisible();
+    expect(selectedRow()).toBeUndefined();
+    await screen.getByRole("option", { name: /Recent run/ }).click();
+    await expect.element(screen.getByText("Run detail Recent run")).toBeVisible();
+  });
+
   it("opens an issue and a pull request in the app's views and comes back to the same place", async () => {
     setup();
     await using _ = await desktop();
@@ -827,12 +861,22 @@ describe("WorkflowInbox stale links", () => {
   const url = "https://example.com/spec";
   const itemPane = { pane: [{ kind: "url", key: url }] } satisfies WorkflowPaneState;
 
-  it("says a linked run is not here, even where nothing has run", async () => {
+  it("waits for the lookup before saying a linked run is not here", async () => {
     setup();
     await using _ = await desktop();
     state.snapshot = { workflows: [], runs: [], questions: [] };
-    state.references = {};
-    await using screen = await render(<QueueWithPane scope="all" deepLink="gone" />);
+    state.historicalRuns = { other: { gone: run("gone", "Run on another environment") } };
+    using cleanup = new DisposableStack();
+    const registry = cleanup.adopt(AtomRegistry.make(), (value) => value.dispose());
+    registry.set(lookupPending, true);
+    await using screen = await render(
+      <RegistryContext.Provider value={registry}>
+        <QueueWithPane scope="all" deepLink="gone" />
+      </RegistryContext.Provider>,
+    );
+    await expect.element(screen.getByRole("status")).toHaveTextContent("Loading the run…");
+    expect(screen.getByText("This run is not here").query()).toBeNull();
+    await act(() => registry.set(lookupPending, false));
     await expect.element(screen.getByText("This run is not here")).toBeVisible();
     expect(screen.getByText("No workflow runs yet").query()).toBeNull();
   });

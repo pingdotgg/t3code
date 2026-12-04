@@ -17,6 +17,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   EnvironmentId,
   ThreadId,
+  WorkflowRequestError,
   type WorkflowRunReference,
   type WorkflowRunSubject,
   type WorkflowStep,
@@ -345,9 +346,26 @@ export function WorkflowInbox({
     setNamed(selectedRunId);
     if (selectedRunId !== null) setReading(true);
   }
-  const namedNode = named === null ? undefined : nodeById.get(named);
-  // Only once the runs have loaded can a link be said to name none of them.
-  const namedMissing = named !== null && snapshot !== undefined && namedNode === undefined;
+  const listedNamedNode = named === null ? undefined : nodeById.get(named);
+  const lookupRunId = listedNamedNode === undefined ? named : null;
+  const namedDetail = useEnvironmentQuery(
+    lookupRunId === null
+      ? null
+      : serverEnvironment.workflowRun({ environmentId, input: { runId: lookupRunId } }),
+  );
+  const namedNode: WorkflowRunNode | undefined =
+    listedNamedNode ??
+    (snapshot === undefined || namedDetail.data === null
+      ? undefined
+      : { run: namedDetail.data.run, children: [], questions: [] });
+  const namedError = namedNode === undefined ? namedDetail.error : null;
+  // The RPC carries the server's missing-run reason in the message, including on older servers.
+  const namedMissing =
+    lookupRunId !== null &&
+    namedError !== null &&
+    namedDetail.failure instanceof WorkflowRequestError &&
+    namedDetail.failure.message === `Workflow run ${lookupRunId} was not found.`;
+  const namedLoading = named !== null && namedNode === undefined && namedError === null;
   const namedRow = namedNode === undefined ? null : (workflowInboxRunRows([namedNode])[0] ?? null);
   /** The row of the list that stands for `row`: itself, its question, or its piece of work. */
   const listedRow = (row: WorkflowInboxRow) =>
@@ -390,13 +408,19 @@ export function WorkflowInbox({
   // The run shows as the detail of a row that asks nothing, or in place of the question.
   const runLayer = runOpen && ask !== null;
   const runShown = selected !== null && (ask === null || runOpen);
-  const runNode = selected === null ? undefined : nodeById.get(selected.runId);
+  const runNode =
+    selected === null
+      ? undefined
+      : selected.runId === named
+        ? namedNode
+        : nodeById.get(selected.runId);
   const detailRunId = ask?.question.runId ?? selected?.runId ?? null;
-  const detail = useEnvironmentQuery(
-    detailRunId === null
+  const selectedDetail = useEnvironmentQuery(
+    detailRunId === null || detailRunId === lookupRunId
       ? null
       : serverEnvironment.workflowRun({ environmentId, input: { runId: detailRunId } }),
   );
+  const detail = lookupRunId !== null && detailRunId === lookupRunId ? namedDetail : selectedDetail;
   // A question asked by a run the row's run invoked: the row's own run lists items too.
   const rowDetail = useEnvironmentQuery(
     selected === null || selected.runId === detailRunId
@@ -913,7 +937,7 @@ export function WorkflowInbox({
     ? gt`This run is not here`
     : selectedRunId === null
       ? gt`This link does not say which run this is from.`
-      : null;
+      : namedError;
   // Why the linked item cannot show, once that is known; null while it loads or when it shows.
   const viewerProblem =
     shownReference !== null
@@ -932,14 +956,18 @@ export function WorkflowInbox({
         tab={shownTab}
         reference={shownReference}
         problem={viewerProblem}
-        runProblem={runProblem}
+        canShowThread={runProblem === null && !namedLoading}
         boxRef={viewerBox}
         scrollRef={attachViewerScroll}
         backTo={runShown ? "run" : "question"}
         onBack={closeLinked}
       />
     );
-  const notHere = (
+  const leaveNamedRun = () => {
+    setNamed(null);
+    setReading(false);
+  };
+  const lookupProblem = namedMissing ? (
     <WorkflowsEmpty
       title={gt`This run is not here`}
       description={
@@ -948,23 +976,30 @@ export function WorkflowInbox({
           <button
             type="button"
             className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-            onClick={() => {
-              setNamed(null);
-              setReading(false);
-            }}
+            onClick={leaveNamedRun}
           >
             Back to the runs
           </button>
         </T>
       }
     />
+  ) : (
+    <WorkflowsEmpty
+      title={namedError ?? ""}
+      description={
+        <Button size="compact" variant="ghost" onClick={leaveNamedRun}>
+          <T>Back to the list</T>
+        </Button>
+      }
+    />
   );
-  if (snapshot !== undefined && snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
-    // A link to an item or a run still shows, saying why it cannot, rather than vanishing.
-    if (viewer !== null) {
-      return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{viewer}</div>;
-    }
-    if (namedMissing) return notHere;
+  if (
+    snapshot !== undefined &&
+    snapshot.runs.length === 0 &&
+    snapshot.workflows.length === 0 &&
+    named === null &&
+    viewer === null
+  ) {
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {problemAlert}
@@ -997,7 +1032,7 @@ export function WorkflowInbox({
     );
   }
 
-  const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
+  const listHidden = !wide && reading && (selected !== null || named !== null || shownTab !== null);
   const previewHidden = !wide && !listHidden;
   const linkActions = (
     <LinkActions hasInApp={(links?.inApp.length ?? 0) > 0} external={links?.external ?? []} />
@@ -1226,13 +1261,15 @@ export function WorkflowInbox({
           aria-label={allRuns ? gt`The picked run` : gt`The picked question`}
           className={cn("min-h-0 min-w-0 flex-1 flex-col", previewHidden ? "hidden" : "flex")}
         >
-          {snapshot === undefined ? (
-            <div className="flex-1" />
-          ) : viewer !== null && (namedMissing || selected === null) ? (
+          {viewer !== null && (namedError !== null || selected === null) ? (
             // The linked item says why it cannot show, whatever the run or list shows.
             <div className="relative flex min-h-0 flex-1 flex-col">{viewer}</div>
-          ) : namedMissing ? (
-            notHere
+          ) : namedError !== null ? (
+            lookupProblem
+          ) : namedLoading ? (
+            loadingRun
+          ) : snapshot === undefined ? (
+            <div className="flex-1" />
           ) : selected === null ? (
             allRuns ? (
               <div className="flex-1" />
@@ -1826,7 +1863,7 @@ function LinkedViewer({
   tab,
   reference,
   problem,
-  runProblem,
+  canShowThread,
   boxRef,
   scrollRef,
   backTo,
@@ -1840,8 +1877,7 @@ function LinkedViewer({
   readonly reference: WorkflowRunSubject | null;
   /** Why the item cannot show, once known: no run named, the run not loading, or no such item. */
   readonly problem: string | null;
-  /** The link names no run, or one that is not here: nothing it opens belongs to anything. */
-  readonly runProblem: string | null;
+  readonly canShowThread: boolean;
   readonly boxRef: React.RefObject<HTMLDivElement | null>;
   /** The scrolling body, which takes focus so the item can be read and tabbed through. */
   readonly scrollRef: (element: HTMLDivElement | null) => void;
@@ -1890,7 +1926,7 @@ function LinkedViewer({
         aria-label={gt`Linked item`}
         className="flex min-h-0 flex-1 flex-col overflow-y-auto outline-none"
       >
-        {"thread" in tab && runProblem === null ? (
+        {"thread" in tab && canShowThread ? (
           <WorkflowThreadPane
             key={tab.thread}
             viaEnvironmentId={environmentId}
