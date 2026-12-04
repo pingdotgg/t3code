@@ -583,7 +583,7 @@ describe("Antigravity tool results", () => {
     });
   });
 
-  it("recovers command fields from history and keeps nonzero exits separate from tool failure", () => {
+  it("recovers command fields from history and marks nonzero exits as failed", () => {
     const event = parseToolUpdate({
       ...commandCompleted,
       update: {
@@ -598,7 +598,7 @@ describe("Antigravity tool results", () => {
     });
     expect(normalizeAntigravityToolCall(event.toolCall)).toMatchObject({
       kind: "execute",
-      status: "completed",
+      status: "failed",
       command: "test -f missing.txt",
       data: { item: { cwd: "/workspace", aggregatedOutput: "", exitCode: 1 } },
     });
