@@ -11,9 +11,13 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as TestClock from "effect/testing/TestClock";
+import * as NodeOS from "node:os";
+import { vi } from "vite-plus/test";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopShellEnvironment from "./DesktopShellEnvironment.ts";
+
+vi.mock("node:os", { spy: true });
 
 const decodeCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ environment: Schema.Struct({ PATH: Schema.String }) })),
@@ -47,9 +51,13 @@ const launch = <A>(
     const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
     const previous = process.env;
     process.env = env;
+    // Keep the account's real login shell, which may be /bin/bash, out of the candidates.
+    const userInfo = vi
+      .spyOn(NodeOS, "userInfo")
+      .mockReturnValue({ ...NodeOS.userInfo(), shell: null });
     const spawner = ChildProcessSpawner.make((command) => {
-      const path = command._tag === "StandardCommand" && command.command === "/bin/bash";
-      const value = path ? fallbackPath() : undefined;
+      const isFallback = command._tag === "StandardCommand" && command.command === "/bin/bash";
+      const value = isFallback ? fallbackPath() : undefined;
       return Effect.succeed(
         value === undefined
           ? makeProcess("", 7)
@@ -75,7 +83,12 @@ const launch = <A>(
     yield* DesktopShellEnvironment.DesktopShellEnvironment.pipe(
       Effect.flatMap(use),
       Effect.provide(layer),
-      Effect.ensuring(Effect.sync(() => (process.env = previous))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          process.env = previous;
+          userInfo.mockRestore();
+        }),
+      ),
       Effect.provide(Logger.layer([])),
     );
     return env;
