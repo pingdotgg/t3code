@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { toHtml } from "hast-util-to-html";
 import remarkGfm from "remark-gfm";
@@ -10,11 +10,13 @@ import { unified } from "unified";
 import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
+  joinMarkdownChunks,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
   prepareMarkdownChunk,
   splitMarkdown,
   withMarkdownDefinitions,
 } from "./markdownChunks.ts";
+import * as markdownMath from "./markdownMath.ts";
 import { taskListMarkerOffset } from "./markdownTaskEdits.ts";
 
 const splitLargeMarkdown = (text: string, targetChars?: number) =>
@@ -387,6 +389,36 @@ describe("withMarkdownDefinitions", () => {
 });
 
 describe("chunked Markdown footnotes", () => {
+  it.each([
+    ["a quote", "> [guide]: /guide\n> [^note]: Read [the guide][guide]."],
+    ["a list", "- [^note]: Read [the guide][guide].\n- [guide]: /guide"],
+  ])("parses %s once to share both link and footnote definitions", (_, block) => {
+    const intro = `[Guide][guide] and note[^note].\n\n${"x".repeat(4100)}\n`;
+    const source = `${intro}\n# Sources\n\n${block}`;
+    using parse = vi.spyOn(markdownMath, "parseMarkdownWithMath");
+    const { chunks, definitions, footnotes } = splitMarkdown(source);
+
+    expect(chunks.map((chunk) => chunk.text)).toEqual([intro, `# Sources\n\n${block}`]);
+    expect(footnotes?.chunkRefs).toEqual([["note"], []]);
+    const parser = unified().use(remarkParse).use(remarkGfm).use(remarkMath).use(remarkRehype);
+    const render = (text: string) => toHtml(parser.runSync(parser.parse(text)));
+    const rendered = render(prepareMarkdownChunk(chunks[0]!.text, 0, definitions, footnotes).text);
+    expect(rendered).toContain('<a href="/guide">Guide</a>');
+    const section = buildMarkdownFootnotesSection(definitions, footnotes)!;
+    const footnotesHtml = (text: string) => /<section data-footnotes[\s\S]*/.exec(render(text))?.[0];
+    expect(footnotesHtml(section.text)).toBe(footnotesHtml(source));
+    expect(parse.mock.calls).toEqual([[block]]);
+  });
+
+  it("keeps a footnote and a link with a clipped title local in a capped quote", () => {
+    const source = `[Guide][guide] and note[^note].\n\n${"x".repeat(4100)}\n\n# Sources\n\n> [^note]: The note.\n> [guide]: /guide\n> "${"t".repeat(64 * 1024)}"\n\n[guide]: /later`;
+    const { chunks, definitions, footnotes } = splitMarkdown(source);
+
+    expect(joinMarkdownChunks(chunks)).toBe(source);
+    expect(definitions).toBe("");
+    expect(footnotes).toBeUndefined();
+  });
+
   it.each([
     ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", false],
     ["> [^1]: Footnote one\n> $$x = 1$$ continues the note.", true],
