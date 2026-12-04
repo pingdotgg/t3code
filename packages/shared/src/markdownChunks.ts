@@ -999,6 +999,8 @@ function splitMarkdownBlocks(
   let containedLinksParsedThrough = -1;
   // No quote or list started before this line is still open.
   let containerBoundary = 0;
+  // Content column of a list item whose fence closed, so its later lines stay in one container.
+  let closedListFenceIndent = 0;
   let pendingFootnoteBlanks: string[] = [];
 
   const finishFootnoteDef = () => {
@@ -1068,7 +1070,10 @@ function splitMarkdownBlocks(
   let afterClosedBlock = false;
   let afterPlainProse = false;
   const resetFlow = (start: number, closesContainers = true) => {
-    if (closesContainers) containerBoundary = start;
+    if (closesContainers) {
+      containerBoundary = start;
+      closedListFenceIndent = 0;
+    }
     flowStart = start;
     parsedThrough = start;
     htmlStarts = undefined;
@@ -1176,15 +1181,23 @@ function splitMarkdownBlocks(
       !CONTAINER_MARKERS.test(line)
     ) {
       containerBoundary = lineIndex;
+      closedListFenceIndent = 0;
+    } else if (closedListFenceIndent > 0 && !blank && indent < closedListFenceIndent) {
+      // An outdented block has left the item; a closed fence leaves no paragraph to continue lazily.
+      containerBoundary = lineIndex;
+      closedListFenceIndent = 0;
     }
     shareContainedLinkAt(lineIndex, closes === null && lineIndex > definitionEnd);
 
     if (closes !== null) {
       if (closes(continued)) {
+        // A fence closed inside a list item leaves the item open.
+        const itemIndent = blockIndent;
         closes = null;
         blockIndent = 0;
         closedBlock = true;
-        resetFlow(lineIndex + 1);
+        resetFlow(lineIndex + 1, itemIndent === 0);
+        if (itemIndent > 0) closedListFenceIndent = itemIndent;
       } else if (
         knownLines &&
         !ambiguousHtml &&
