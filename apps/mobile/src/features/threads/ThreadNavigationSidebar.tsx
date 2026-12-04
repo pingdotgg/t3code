@@ -32,7 +32,7 @@ import { useThreadSearch } from "../../state/queries";
 import { useThreadListV2ShelfPreferences } from "./use-thread-list-v2-shelf-preferences";
 import { useThreadListNow } from "./use-thread-list-now";
 import { usePendingThreadOrder } from "../../state/thread-order";
-import { threadListEnvironmentsAtom } from "../../state/presentation";
+import { environmentColorByIdAtom, threadListEnvironmentsAtom } from "../../state/presentation";
 import { threadRowPermissionsAtom } from "../../state/thread-row-permissions-atom";
 import { DEFAULT_THREAD_ROW_PERMISSIONS } from "../../state/thread-row-permissions";
 import {
@@ -276,6 +276,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   } = useThreadListV2ShelfPreferences();
   const now = useThreadListNow(threads);
   const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const colorByEnvironmentId = useAtomValue(environmentColorByIdAtom);
   const rowPermissionsByEnvironmentId = useAtomValue(threadRowPermissionsAtom);
   const {
     providersByEnvironmentId,
@@ -392,6 +393,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     threadSearchMatchByKey,
     workingShelfEnabled,
     rowLayout,
+    colorByEnvironmentId,
   };
   useThreadJumpShortcuts(listItems, handleSelectThread, props.onOpenPendingTask);
   const sidebarItemsAreEqual = (previous: SidebarListItem, item: SidebarListItem): boolean => {
@@ -429,6 +431,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 : null
             }
             environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
+            environmentColor={colorByEnvironmentId.get(item.pendingTask.environmentId)}
             pane="sidebar"
             showPendingDivider={item.showPendingDivider}
             onSelectPendingTask={props.onOpenPendingTask}
@@ -473,6 +476,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 : null
             }
             environmentMachine={machineByEnvironmentId.get(thread.environmentId)}
+            environmentColor={colorByEnvironmentId.get(thread.environmentId)}
             searchMatch={
               // Only rows listed for their messages show one and open at it.
               contentOnlyThreadKeys.has(

@@ -1,4 +1,4 @@
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentColor, EnvironmentMachineKind } from "@t3tools/contracts";
 import { msg, type Msg } from "gt-react";
 import { CloudIcon, LaptopIcon, MonitorIcon, ServerIcon, type LucideProps } from "lucide-react";
 import type { FunctionComponent, SVGProps } from "react";
@@ -65,10 +65,16 @@ export function environmentMachineIcon(
   return ICON_BY_KIND[kind];
 }
 
+/** `color` overrides the class's text color with the environment's chosen color. */
 export function EnvironmentMachineIcon({
   kind,
+  color,
+  style,
   ...props
-}: LucideProps & { readonly kind: EnvironmentMachineKind }) {
+}: Omit<LucideProps, "color"> & {
+  readonly kind: EnvironmentMachineKind;
+  readonly color?: EnvironmentColor | null | undefined;
+}) {
   const Icon = ICON_BY_KIND[kind];
-  return <Icon {...props} />;
+  return <Icon {...props} style={color ? { ...style, color } : style} />;
 }

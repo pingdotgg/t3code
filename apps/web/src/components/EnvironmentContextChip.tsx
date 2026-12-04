@@ -1,4 +1,8 @@
-import { type EnvironmentContextRecord, resolveEnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  type EnvironmentContextRecord,
+  resolveEnvironmentColor,
+  resolveEnvironmentMachineKind,
+} from "@t3tools/contracts";
 
 import { useGT } from "gt-react";
 
@@ -29,6 +33,7 @@ export function EnvironmentContextChip(props: {
         >
           <EnvironmentMachineIcon
             kind={resolveEnvironmentMachineKind(environment?.serverConfig ?? null)}
+            color={resolveEnvironmentColor(environment?.serverConfig ?? null)}
           />
           <ContextChipLabel>{label}</ContextChipLabel>
         </ContextChip>

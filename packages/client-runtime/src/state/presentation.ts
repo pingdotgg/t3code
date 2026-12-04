@@ -1,6 +1,8 @@
 import type { MarkedText } from "../errors/translatable.ts";
 import {
+  resolveEnvironmentColor,
   resolveEnvironmentMachineKind,
+  type EnvironmentColor,
   type EnvironmentMachineKind,
   type EnvironmentId,
   type ServerConfig,
@@ -333,6 +335,17 @@ export function createEnvironmentSummaryAtoms(input: {
     );
     return previous !== null && mapsEqual(previous, next) ? previous : next;
   });
+  const colorByIdAtom = Atom.make((get) => {
+    const next = new Map<EnvironmentId, EnvironmentColor>();
+    for (const environmentId of get(environmentIdsAtom)) {
+      const color = resolveEnvironmentColor(
+        get(input.presentationAtom(environmentId))?.serverConfig ?? null,
+      );
+      if (color !== null) next.set(environmentId, color);
+    }
+    const previous = Option.getOrNull(get.self<ReadonlyMap<EnvironmentId, EnvironmentColor>>());
+    return previous !== null && mapsEqual(previous, next) ? previous : next;
+  });
   const pullRequestsSupportedAtom = Atom.make((get) =>
     get(environmentIdsAtom).some(
       (environmentId) =>
@@ -352,6 +365,7 @@ export function createEnvironmentSummaryAtoms(input: {
     identitiesAtom,
     environmentsAtom,
     machineByIdAtom,
+    colorByIdAtom,
     pullRequestsSupportedAtom,
     issuesSupportedAtom,
   };

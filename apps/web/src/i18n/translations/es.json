@@ -20753,8 +20753,8 @@
   "2188f8c4a49df39f": "pull request pr revisión guiada guía preferencias gusto prompt personalizado",
   "461a015c5a76d153": "comandos scripts configuración ejecutar servidor de desarrollo checkout worktree t3.json importar",
   "fa837fdbe5649031": "carpetas seguidas multi repo espacio de trabajo code-workspace volver a escanear añadir carpeta",
-  "56530cce23d87a06": "Icono del entorno",
-  "1101a5eddb2993e3": "máquina glifo barra lateral mac mini studio portátil escritorio servidor nube vm",
+  "05112528644f279f": "Icono y color del entorno",
+  "882ec9246abb6fea": "máquina icono color tono barra lateral mac mini studio portátil escritorio servidor nube vm machine color",
   "5c848638dd4603b3": "apagar encender desactivar activar servidor local agentes solo remoto reiniciar",
   "58a065da212cdd50": "Acceso a la red",
   "9664d6196205ab00": "exponer backend remoto emparejamiento máquina local interfaces host reiniciar",
@@ -22429,5 +22429,14 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "bf7ee388e8051c26": "Rojo",
+  "a3921c3c3df7bc3e": "Naranja",
+  "24e81849d820824b": "Amarillo",
+  "55f14f75416d2d48": "Verde",
+  "209c00050b472693": "Verde azulado",
+  "77bf647f4187558e": "Azul",
+  "c923dfc43619766f": "Morado",
+  "a71ecd85155db750": "Rosa",
+  "75962607760e93ed": "Predeterminado"
 }

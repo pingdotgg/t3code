@@ -46,6 +46,7 @@ import {
 } from "../threadSidebarWidth";
 import {
   useEnvironmentIdentities,
+  useEnvironmentColors,
   useEnvironmentMachines,
   usePrimaryEnvironmentId,
 } from "../../state/environments";
@@ -691,6 +692,7 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
   const multiplePullRequestsSupported = useSupportsMultiplePullRequests(environmentId);
   const environments = useEnvironmentIdentities();
   const machines = useEnvironmentMachines();
+  const colors = useEnvironmentColors();
   const providerEntries = useAtomValue(sidebarProviderEntriesAtom);
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const spansEnvironments = projectGroupsSpanEnvironments(useSidebarProjectGroups());
@@ -802,6 +804,9 @@ function PreviewSidebar(props: { layout: SidebarRowLayout }) {
                   showsEnvironments && sample.remote
                     ? "laptop"
                     : (machines.get(environmentId) ?? "server")
+                }
+                environmentColor={
+                  showsEnvironments && sample.remote ? null : (colors.get(environmentId) ?? null)
                 }
                 project={sample.project}
                 projectDisplayName={sample.project.title}

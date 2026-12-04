@@ -20883,8 +20883,8 @@
   "2188f8c4a49df39f": "pull request pr revue guidée guide préférences goût prompt personnalisé",
   "461a015c5a76d153": "commandes scripts configuration exécuter serveur de dev extraction worktree t3.json importer",
   "fa837fdbe5649031": "dossiers suivis multi dépôt espace de travail code-workspace réanalyser ajouter dossier",
-  "56530cce23d87a06": "Icône de l’environnement",
-  "1101a5eddb2993e3": "machine glyphe barre latérale mac mini studio portable bureau serveur cloud vm",
+  "05112528644f279f": "Icône et couleur de l’environnement",
+  "882ec9246abb6fea": "machine icône couleur teinte barre latérale mac mini studio portable bureau serveur cloud vm machine color",
   "5c848638dd4603b3": "désactiver activer serveur local agents distant uniquement redémarrer",
   "58a065da212cdd50": "Accès réseau",
   "9664d6196205ab00": "exposer backend distant appairage machine locale interfaces hôte redémarrer",
@@ -22540,5 +22540,14 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "bf7ee388e8051c26": "Rouge",
+  "a3921c3c3df7bc3e": "Orange",
+  "24e81849d820824b": "Jaune",
+  "55f14f75416d2d48": "Vert",
+  "209c00050b472693": "Bleu canard",
+  "77bf647f4187558e": "Bleu",
+  "c923dfc43619766f": "Violet",
+  "a71ecd85155db750": "Rose",
+  "75962607760e93ed": "Par défaut"
 }

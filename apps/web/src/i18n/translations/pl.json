@@ -22249,8 +22249,8 @@
   "2188f8c4a49df39f": "pull request pr prowadzony przegląd przewodnik preferencje gust prompt własne",
   "461a015c5a76d153": "komendy skrypty konfiguracja uruchom serwer dev checkout worktree t3.json import",
   "fa837fdbe5649031": "śledzone foldery multi repo obszar roboczy code-workspace przeskanuj ponownie dodaj folder",
-  "56530cce23d87a06": "Ikona środowiska",
-  "1101a5eddb2993e3": "maszyna glif panel boczny mac mini studio laptop pulpit serwer chmura vm",
+  "05112528644f279f": "Ikona i kolor środowiska",
+  "882ec9246abb6fea": "maszyna ikona kolor odcień pasek boczny mac mini studio laptop komputer stacjonarny serwer chmura vm machine color",
   "5c848638dd4603b3": "wyłącz włącz wyłącz włącz lokalny serwer agenci tylko zdalnie restart",
   "58a065da212cdd50": "Dostęp sieciowy",
   "9664d6196205ab00": "eksponuj backend zdalne parowanie lokalna maszyna interfejsy host restart",
@@ -24046,5 +24046,14 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "bf7ee388e8051c26": "Czerwony",
+  "a3921c3c3df7bc3e": "Pomarańczowy",
+  "24e81849d820824b": "Żółty",
+  "55f14f75416d2d48": "Zielony",
+  "209c00050b472693": "Morski",
+  "77bf647f4187558e": "Niebieski",
+  "c923dfc43619766f": "Fioletowy",
+  "a71ecd85155db750": "Różowy",
+  "75962607760e93ed": "Domyślny"
 }

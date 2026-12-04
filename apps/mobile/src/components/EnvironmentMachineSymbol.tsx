@@ -1,4 +1,4 @@
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentColor, EnvironmentMachineKind } from "@t3tools/contracts";
 import { msg, useMessages, type Msg } from "gt-react-native";
 
 import { SymbolView, type AppSymbolName } from "./ui/AppSymbol";
@@ -27,6 +27,8 @@ export function EnvironmentMachineSymbol(props: {
   readonly kind: EnvironmentMachineKind;
   readonly size: number;
   readonly tintColorClassName: string;
+  /** The environment's chosen color, which replaces the class tint. */
+  readonly color?: EnvironmentColor | null | undefined;
 }) {
   const m = useMessages();
   return (
@@ -34,7 +36,9 @@ export function EnvironmentMachineSymbol(props: {
       accessibilityLabel={m(ENVIRONMENT_MACHINE_KIND_LABELS[props.kind])}
       name={ENVIRONMENT_MACHINE_SYMBOLS[props.kind]}
       size={props.size}
-      tintColorClassName={props.tintColorClassName}
+      {...(props.color
+        ? { tintColor: props.color }
+        : { tintColorClassName: props.tintColorClassName })}
       type="monochrome"
     />
   );
