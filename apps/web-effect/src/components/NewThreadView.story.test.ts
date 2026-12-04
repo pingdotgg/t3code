@@ -669,12 +669,30 @@ describe("NewThreadView", () => {
         repositories: { choices: [], tracksGitRepositories: true },
       });
       const windowFocus = 'effect/ui/html/window:"focus"';
-      assert.notInclude(s.subscriptions, windowFocus);
       s.send(NewThreadMessage.SelectedEnvMode({ envMode: "worktree" }));
       assert.include(s.subscriptions, windowFocus);
       s.subscription(windowFocus, NewThreadMessage.FocusedWindow())
         .expectExact(RefreshWorktreeRepositories)
         .resolve(RefreshWorktreeRepositories, Component.noop);
+    }),
+  );
+
+  it.effect("a draft offers New worktree once a tracked folder becomes a Git repository", () =>
+    Effect.gen(function* () {
+      const s = yield* worktreeStory({
+        repositories: { choices: [], tracksGitRepositories: false },
+      });
+      const windowFocus = 'effect/ui/html/window:"focus"';
+      // Still on the current checkout: New worktree is not offered yet, so it can't be picked.
+      assert.include(s.subscriptions, windowFocus);
+      s.subscription(windowFocus, NewThreadMessage.FocusedWindow())
+        .expectExact(RefreshWorktreeRepositories)
+        .resolve(RefreshWorktreeRepositories, Component.noop)
+        .loaded("repositories", {
+          choices: [{ repositoryPath: "/workspace/app/api", name: "api", relativePath: "api" }],
+          tracksGitRepositories: true,
+        });
+      assert.notInclude(s.subscriptions, windowFocus);
     }),
   );
 

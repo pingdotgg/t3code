@@ -2674,14 +2674,12 @@ export const NewThreadViewNoDeps = Html.component({
       automaticEnvironmentOf(model, props, facts, balancing) &&
       model.loadBalancedEnvironmentId === null;
     const held = model.heldSend;
-    const startsNewWorktree =
-      (extraModelsOf(model, facts).length > 0 || model.envMode === "worktree") &&
-      model.worktreePath === null;
     return [
-      // apps/web's WorktreeRepositoriesControl: while the picker has no repository to offer, the
-      // folders are read again when the user comes back, as one may have had its first commit.
-      startsNewWorktree &&
-        repositoriesOf(queries.repositories).choices?.length === 0 &&
+      // apps/web's useWorktreeRepositoryChoices: while no tracked folder offers a worktree, the
+      // folders are read again when the user comes back, as one may have become a repository or
+      // had its first commit; that can offer New worktree to a draft not yet in it.
+      project !== undefined &&
+        (repositoriesOf(queries.repositories).choices ?? []).length === 0 &&
         HtmlSubscription.onWindow("focus", () => NewThreadMessage.FocusedWindow()),
       // apps/web's useLoadBalancedEnvironment: while no machine is picked, the machines are checked
       // now and again whenever their last report ages out of its freshness window.
