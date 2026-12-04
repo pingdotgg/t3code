@@ -4036,6 +4036,7 @@ export type OrchestrationV2ServerCommand = OrchestrationV2Command | Orchestratio
 
 export const ORCHESTRATION_V2_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
+  reorderProjectThreads: "orchestration.reorderProjectThreads",
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
   searchThreads: "orchestration.searchThreads",
@@ -4703,7 +4704,26 @@ export class OrchestrationV2SearchThreadError extends Schema.TaggedError<Orchest
   }
 }
 
+export const OrchestrationV2ReorderProjectThreadsInput = Schema.Struct({
+  commandId: CommandId,
+  projectId: ProjectId,
+  threadId: ThreadId,
+  rows: Schema.NonEmptyArray(
+    Schema.Struct({
+      threadId: ThreadId,
+      expectedOrderKey: Schema.NullOr(TrimmedNonEmptyString),
+      orderKey: Schema.optionalKey(TrimmedNonEmptyString),
+    }),
+  ),
+});
+export type OrchestrationV2ReorderProjectThreadsInput =
+  typeof OrchestrationV2ReorderProjectThreadsInput.Type;
+
 export const OrchestrationV2RpcSchemas = {
+  reorderProjectThreads: {
+    input: OrchestrationV2ReorderProjectThreadsInput,
+    output: OrchestrationV2DispatchCommandResult,
+  },
   searchThread: {
     input: OrchestrationV2SearchThreadInput,
     output: OrchestrationV2SearchThreadResult,

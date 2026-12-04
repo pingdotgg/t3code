@@ -13128,5 +13128,7 @@
   "a47b4493cfad3433": "Удалить из T3 Code на {environment}…",
   "0ad8139b912ad4fa": "Удалить из T3 Code…",
   "aed763efb0a6d555": "Новый тред",
-  "6e84ecf5a4e51f07": "{count, plural, one {Не менее {count} треда} few {Не менее {count} тредов} many {Не менее {count} тредов} other {Не менее {count} треда}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Не менее {count} треда} few {Не менее {count} тредов} many {Не менее {count} тредов} other {Не менее {count} треда}}",
+  "035b0115bf807d00": "Переместить вверх",
+  "2b6c4d8b81e325b5": "Переместить вниз"
 }

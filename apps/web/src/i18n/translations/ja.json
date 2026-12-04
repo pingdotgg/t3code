@@ -13077,5 +13077,7 @@
   "a47b4493cfad3433": "{environment} の登録を T3 Code から削除…",
   "0ad8139b912ad4fa": "T3 Code から登録を削除…",
   "aed763efb0a6d555": "新しいスレッド",
-  "6e84ecf5a4e51f07": "{count, plural, other {{count} 件以上のスレッド}}"
+  "6e84ecf5a4e51f07": "{count, plural, other {{count} 件以上のスレッド}}",
+  "035b0115bf807d00": "上へ移動",
+  "2b6c4d8b81e325b5": "下へ移動"
 }

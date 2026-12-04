@@ -13128,5 +13128,7 @@
   "a47b4493cfad3433": "Aus T3 Code auf {environment} entfernen…",
   "0ad8139b912ad4fa": "Aus T3 Code entfernen…",
   "aed763efb0a6d555": "Neuer Thread",
-  "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Mindestens {count} Thread} other {Mindestens {count} Threads}}",
+  "035b0115bf807d00": "Nach oben",
+  "2b6c4d8b81e325b5": "Nach unten"
 }
