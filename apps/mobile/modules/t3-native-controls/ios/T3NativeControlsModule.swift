@@ -18,12 +18,14 @@ public final class T3NativeControlsModule: Module {
   public func definition() -> ModuleDefinition {
     Events("videoPlaybackChange")
     Constants {
+      var constants: [String: Any?] = [
+        "supportsWorkspaceColumns": false,
+        "launchHasHinge": T3LayoutMetricsView.launchHasHinge,
+      ]
       if #available(iOS 26.0, *) {
-        return [
-          "supportsWorkspaceColumns": NSClassFromString("RNSSplitHostComponentView") != nil,
-        ]
+        constants["supportsWorkspaceColumns"] = NSClassFromString("RNSSplitHostComponentView") != nil
       }
-      return ["supportsWorkspaceColumns": false]
+      return constants
     }
     View(T3SegmentedControlView.self) {
       ViewName("SegmentedControl")
@@ -65,6 +67,23 @@ public final class T3NativeControlsModule: Module {
 
     AsyncFunction("signDpop") { (privateKey: Data, signingInput: Data) in
       try T3DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
+    }
+
+    // On the JS thread: a launch connect signs before the UI modules load. P-256 is well under 1 ms.
+    Function("dpopKeyMatchesSync") { (privateKey: Data, publicKey: Data) -> Bool in
+      try T3DpopKeys.matches(privateKey: privateKey, publicKey: publicKey)
+    }
+
+    Function("signDpopSync") { (privateKey: Data, signingInput: Data) -> Data in
+      try T3DpopKeys.sign(privateKey: privateKey, signingInput: signingInput)
+    }
+
+    Function("launchURLNow") { () -> String? in
+      T3LaunchState.shared.launchURLNow()
+    }
+
+    Function("isProtectedDataAvailableSync") { () -> Bool in
+      T3LaunchState.shared.isProtectedDataAvailableSync()
     }
 
     AsyncFunction("presentVideo") { (url: URL, title: String, sourceIdentifier: String, identifier: String, promise: Promise) in

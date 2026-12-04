@@ -72,15 +72,22 @@ export const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscovere
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    /** Whether the platform WebSocket supports sending custom upgrade headers (e.g. mobile). */
+    readonly upgradeHeaders?: boolean;
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
+  const upgradeHeadersLayer =
+    options.upgradeHeaders === undefined
+      ? Layer.empty
+      : Layer.succeed(RpcSession.WebSocketUpgradeHeaders, options.upgradeHeaders);
   const layerDriver = ConnectionDriver.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         ConnectionResolver.layer,
         RpcSession.layer(options),
         Layer.succeed(ConnectionDriver.ConnectionRouteOrder, options.routeOrder ?? "responsive"),
+        upgradeHeadersLayer,
       ),
     ),
   );
@@ -104,13 +111,13 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
+  const authLayer = RemoteEnvironmentAuthorization.layerWithOptions(
+    options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
+  );
+  const providedAuthLayer = authLayer.pipe(Layer.provide(upgradeHeadersLayer));
   return layerConnectionStartup.pipe(
     Layer.provideMerge(layerConnectionServices),
-    Layer.provideMerge(
-      RemoteEnvironmentAuthorization.layerWithOptions(
-        options.directWebSocketHeaders === true ? { directWebSocketHeaders: true } : {},
-      ),
-    ),
+    Layer.provideMerge(providedAuthLayer),
   );
 }
 

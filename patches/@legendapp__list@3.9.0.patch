@@ -1,8 +1,138 @@
+diff --git a/animated.d.ts b/animated.d.ts
+index 30517af..8f791e3 100644
+--- a/animated.d.ts
++++ b/animated.d.ts
+@@ -206,6 +206,11 @@ interface LegendListSpecificProps<ItemT, TItemType extends string | undefined> {
+      * Change extraData when the fixed sizes returned by this callback change.
+      */
+     getFixedItemSize?: (item: ItemT, index: number, type: TItemType) => number | undefined;
++    /**
++     * T3 patch: a per-item size estimate for rows not measured yet. Unlike getFixedItemSize, the row is
++     * still measured and its measurement wins. Native only.
++     */
++    getEstimatedItemSize?: (item: ItemT, index: number, type: TItemType) => number | undefined;
+     /**
+      * Returns a stable item type used for pooling and size estimation.
+      */
+diff --git a/react-native.d.ts b/react-native.d.ts
+index 4c3bc01..2e483d7 100644
+--- a/react-native.d.ts
++++ b/react-native.d.ts
+@@ -206,6 +206,11 @@ interface LegendListSpecificProps<ItemT, TItemType extends string | undefined> {
+      * Change extraData when the fixed sizes returned by this callback change.
+      */
+     getFixedItemSize?: (item: ItemT, index: number, type: TItemType) => number | undefined;
++    /**
++     * T3 patch: a per-item size estimate for rows not measured yet. Unlike getFixedItemSize, the row is
++     * still measured and its measurement wins. Native only.
++     */
++    getEstimatedItemSize?: (item: ItemT, index: number, type: TItemType) => number | undefined;
+     /**
+      * Returns a stable item type used for pooling and size estimation.
+      */
 diff --git a/react-native.js b/react-native.js
-index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f6598f230 100644
+index 785118a..346277c 100644
 --- a/react-native.js
 +++ b/react-native.js
-@@ -1344,7 +1344,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -480,11 +480,12 @@ function resolveContainerItemMetadata(state, containerId, itemIndex, itemData) {
+   return metadata;
+ }
+ function invalidateFixedItemSizes(state) {
+-  var _a3, _b, _c;
++  var _a3, _b, _c, _d;
+   for (const key of (_a3 = state.fixedItemSizeKeys) != null ? _a3 : []) {
+     state.sizesKnown.delete(key);
+   }
+   (_b = state.fixedItemSizeKeys) == null ? void 0 : _b.clear();
++  (_d = state.estimatedItemSizeKeys) == null ? void 0 : _d.clear();
+   const { data, getFixedItemSize, getItemType } = state.props;
+   if (getFixedItemSize) {
+     for (let index = 0; index < data.length; index++) {
+@@ -500,6 +501,60 @@ function invalidateFixedItemSizes(state) {
+     metadata.fixedItemSize = void 0;
+   }
+ }
++// T3 patch: only invalidate fixed item sizes whose resolved value actually changed, so unrelated
++// extraData updates do not wipe sizesKnown and force a full layout pass.
++function invalidateChangedFixedItemSizes(ctx) {
++  var _a3, _b;
++  const state = ctx.state;
++  const { data, getFixedItemSize, getItemType } = state.props;
++  if (!getFixedItemSize) {
++    const hadFixed = (((_a3 = state.fixedItemSizeKeys) == null ? void 0 : _a3.size) || 0) > 0;
++    invalidateFixedItemSizes(state);
++    return hadFixed;
++  }
++  let didChange = false;
++  const fixedKeys = state.fixedItemSizeKeys;
++  const seenFixedKeys = /* @__PURE__ */ new Set();
++  for (let index = 0; index < data.length; index++) {
++    const key = getId(state, index);
++    const item = data[index];
++    const itemType = getItemType ? (_b = getItemType(item, index)) != null ? _b : "" : "";
++    const fixed = getFixedItemSize(item, index, itemType);
++    const nextSize = fixed !== void 0 ? fixed + ctx.scrollAxisGap : void 0;
++    const wasFixed = fixedKeys != null && fixedKeys.has(key);
++    if (nextSize !== void 0) {
++      seenFixedKeys.add(key);
++      const known = state.sizesKnown.get(key);
++      if (known !== void 0 && known !== nextSize) {
++        state.sizesKnown.delete(key);
++        didChange = true;
++      } else if (known === void 0 && !wasFixed) {
++        const prev = state.sizes.get(key);
++        if (prev !== void 0 && prev !== nextSize) didChange = true;
++      }
++    } else if (wasFixed) {
++      state.sizesKnown.delete(key);
++      fixedKeys.delete(key);
++      didChange = true;
++    }
++  }
++  if (fixedKeys) {
++    for (const key of fixedKeys) {
++      if (!seenFixedKeys.has(key)) {
++        state.sizesKnown.delete(key);
++        fixedKeys.delete(key);
++        didChange = true;
++      }
++    }
++  }
++  if (didChange) {
++    for (const metadata of state.containerItemMetadata.values()) {
++      metadata.didResolveFixedItemSize = false;
++      metadata.fixedItemSize = void 0;
++    }
++  }
++  return didChange;
++}
+ 
+ // src/utils/devEnvironment.ts
+ var metroDev = typeof __DEV__ !== "undefined" ? __DEV__ : void 0;
+@@ -766,6 +821,22 @@ function getItemSize(ctx, key, index, data, useAverageSize, preferCachedSize, no
+     return renderedSize;
+   }
+   const itemType = (_b = resolved == null ? void 0 : resolved.itemType) != null ? _b : getItemType ? (_a3 = getItemType(data, index)) != null ? _a3 : "" : "";
++  // T3 patch: a per-item estimate for rows not measured yet, so an initial scroll to the end
++  // mounts the right rows on its first pass instead of correcting a uniform guess row by row.
++  // Only a size that came from the estimate is kept. A row with no estimate goes on to the
++  // per-type average below, as it does without this prop.
++  if (state.props.getEstimatedItemSize) {
++    const estimatedKeys = state.estimatedItemSizeKeys != null ? state.estimatedItemSizeKeys : state.estimatedItemSizeKeys = /* @__PURE__ */ new Set();
++    if (renderedSize !== void 0 && estimatedKeys.has(key)) return renderedSize;
++    const estimate = state.props.getEstimatedItemSize(data, index, itemType);
++    if (estimate !== void 0) {
++      size = roundSize(estimate) + ctx.scrollAxisGap;
++      estimatedKeys.add(key);
++      setSize(ctx, key, size, notifyTotalSize);
++      return size;
++    }
++    estimatedKeys.delete(key);
++  }
+   if (useAverageSize && !scrollingTo) {
+     const averageSizeForType = (_c = averageSizes[itemType]) == null ? void 0 : _c.avg;
+     if (averageSizeForType !== void 0) {
+@@ -1344,7 +1415,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -12,7 +142,62 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8288,7 +8289,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -3511,7 +3583,9 @@ function evaluateBootstrapInitialScroll(ctx) {
+   if (!areMountedBufferedIndicesMeasured || !areVisibleIndicesMeasured) {
+     return;
+   }
+-  const didRevealSettle = previousResolvedOffset !== void 0 && Math.abs(previousResolvedOffset - resolvedOffset) <= DEFAULT_BOOTSTRAP_REVEAL_EPSILON && doVisibleIndicesMatch(previousVisibleIndices, visibleIndices);
++  // T3 patch: if every mounted and visible row is already measured and the offset did not move,
++  // pass 1 has already converged and needs no extra confirmation frame.
++  const didRevealSettle = previousResolvedOffset === void 0 || Math.abs(previousResolvedOffset - resolvedOffset) <= DEFAULT_BOOTSTRAP_REVEAL_EPSILON && doVisibleIndicesMatch(previousVisibleIndices, visibleIndices);
+   if (!didRevealSettle) {
+     queueBootstrapInitialScrollReevaluation(state);
+     return;
+@@ -7344,20 +7418,25 @@ function doInitialAllocateContainers(ctx) {
+   const state = ctx.state;
+   const {
+     scrollLength,
+-    props: { data, getFixedItemSize, getItemType, numColumns, estimatedItemSize }
++    props: { data, getEstimatedItemSize, getFixedItemSize, getItemType, numColumns, estimatedItemSize }
+   } = state;
+   const drawDistance = getEffectiveDrawDistance(ctx);
+   const hasContainers = peek$(ctx, "numContainers");
+   if (scrollLength > 0 && data.length > 0 && !hasContainers) {
+     let averageItemSize;
+-    if (getFixedItemSize) {
++    if (getFixedItemSize || getEstimatedItemSize) {
++      var _c;
+       let totalSize = 0;
+       const num = Math.min(20, data.length);
+-      for (let i = 0; i < num; i++) {
++      const fromEnd = ((_c = state.initialScroll) == null ? void 0 : _c.viewPosition) === 1;
++      for (let offset = 0; offset < num; offset++) {
++        const i = fromEnd ? data.length - 1 - offset : offset;
+         const item = data[i];
+         if (item !== void 0) {
+           const itemType = (_a3 = getItemType == null ? void 0 : getItemType(item, i)) != null ? _a3 : "";
+-          totalSize += ((_b = getFixedItemSize(item, i, itemType)) != null ? _b : estimatedItemSize) + ctx.scrollAxisGap;
++          const fixed = getFixedItemSize == null ? void 0 : getFixedItemSize(item, i, itemType);
++          const est = fixed !== void 0 ? fixed : getEstimatedItemSize == null ? void 0 : getEstimatedItemSize(item, i, itemType);
++          totalSize += ((_b = est) != null ? _b : estimatedItemSize) + ctx.scrollAxisGap;
+         }
+       }
+       averageItemSize = totalSize / num;
+@@ -8222,7 +8301,13 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         };
+       }
+     }
+     clearItemSizeEstimates(ctx);
++    if (mode === "sizes" && state.estimatedItemSizeKeys) {
++      for (const key of state.estimatedItemSizeKeys) {
++        if (!state.sizesKnown.has(key)) state.sizes.delete(key);
++      }
++      state.estimatedItemSizeKeys.clear();
++    }
+     state.sizesKnown.clear();
+     invalidateFixedItemSizes(state);
+     for (const key in state.averageSizes) {
+@@ -8288,7 +8373,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -24,11 +209,135 @@ index 785118ab1ac204e831ea6167331a6e8dbc34ed98..74ef4bfba918098ed5bac72b0e94f79f
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+@@ -8667,6 +8755,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     estimatedItemSize = 100,
+     estimatedListSize,
+     extraData,
++    getEstimatedItemSize,
+     getFixedItemSize,
+     getItemType,
+     horizontal,
+@@ -8968,6 +9057,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     drawDistance,
+     estimatedItemSize,
+     getFixedItemSize: useWrapIfItem(getFixedItemSize),
++    getEstimatedItemSize: useWrapIfItem(getEstimatedItemSize),
+     getItemType: useWrapIfItem(getItemType),
+     hasExternalScroll,
+     hideItemsUntilMeasured: experimental_hideItemsUntilMeasured,
+@@ -9285,8 +9375,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     var _a4, _b2;
+     const hadFixedItemSize = !!previousGetFixedItemSize.current;
+     previousGetFixedItemSize.current = getFixedItemSize;
+-    if (!isFirstLocal && (getFixedItemSize || hadFixedItemSize)) {
+-      invalidateFixedItemSizes(state);
++    if (!isFirstLocal && (getFixedItemSize || hadFixedItemSize) && invalidateChangedFixedItemSizes(ctx)) {
+       state.positionsAreCurrent = false;
+       state.positionRecalculationStartIndex = 0;
+       state.scrollForNextCalculateItemsInView = void 0;
 diff --git a/react-native.mjs b/react-native.mjs
-index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6002863e6 100644
+index 8aae009..9633bd9 100644
 --- a/react-native.mjs
 +++ b/react-native.mjs
-@@ -1323,7 +1323,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
+@@ -459,11 +459,12 @@ function resolveContainerItemMetadata(state, containerId, itemIndex, itemData) {
+   return metadata;
+ }
+ function invalidateFixedItemSizes(state) {
+-  var _a3, _b, _c;
++  var _a3, _b, _c, _d;
+   for (const key of (_a3 = state.fixedItemSizeKeys) != null ? _a3 : []) {
+     state.sizesKnown.delete(key);
+   }
+   (_b = state.fixedItemSizeKeys) == null ? void 0 : _b.clear();
++  (_d = state.estimatedItemSizeKeys) == null ? void 0 : _d.clear();
+   const { data, getFixedItemSize, getItemType } = state.props;
+   if (getFixedItemSize) {
+     for (let index = 0; index < data.length; index++) {
+@@ -479,6 +480,60 @@ function invalidateFixedItemSizes(state) {
+     metadata.fixedItemSize = void 0;
+   }
+ }
++// T3 patch: only invalidate fixed item sizes whose resolved value actually changed, so unrelated
++// extraData updates do not wipe sizesKnown and force a full layout pass.
++function invalidateChangedFixedItemSizes(ctx) {
++  var _a3, _b;
++  const state = ctx.state;
++  const { data, getFixedItemSize, getItemType } = state.props;
++  if (!getFixedItemSize) {
++    const hadFixed = (((_a3 = state.fixedItemSizeKeys) == null ? void 0 : _a3.size) || 0) > 0;
++    invalidateFixedItemSizes(state);
++    return hadFixed;
++  }
++  let didChange = false;
++  const fixedKeys = state.fixedItemSizeKeys;
++  const seenFixedKeys = /* @__PURE__ */ new Set();
++  for (let index = 0; index < data.length; index++) {
++    const key = getId(state, index);
++    const item = data[index];
++    const itemType = getItemType ? (_b = getItemType(item, index)) != null ? _b : "" : "";
++    const fixed = getFixedItemSize(item, index, itemType);
++    const nextSize = fixed !== void 0 ? fixed + ctx.scrollAxisGap : void 0;
++    const wasFixed = fixedKeys != null && fixedKeys.has(key);
++    if (nextSize !== void 0) {
++      seenFixedKeys.add(key);
++      const known = state.sizesKnown.get(key);
++      if (known !== void 0 && known !== nextSize) {
++        state.sizesKnown.delete(key);
++        didChange = true;
++      } else if (known === void 0 && !wasFixed) {
++        const prev = state.sizes.get(key);
++        if (prev !== void 0 && prev !== nextSize) didChange = true;
++      }
++    } else if (wasFixed) {
++      state.sizesKnown.delete(key);
++      fixedKeys.delete(key);
++      didChange = true;
++    }
++  }
++  if (fixedKeys) {
++    for (const key of fixedKeys) {
++      if (!seenFixedKeys.has(key)) {
++        state.sizesKnown.delete(key);
++        fixedKeys.delete(key);
++        didChange = true;
++      }
++    }
++  }
++  if (didChange) {
++    for (const metadata of state.containerItemMetadata.values()) {
++      metadata.didResolveFixedItemSize = false;
++      metadata.fixedItemSize = void 0;
++    }
++  }
++  return didChange;
++}
+ 
+ // src/utils/devEnvironment.ts
+ var metroDev = typeof __DEV__ !== "undefined" ? __DEV__ : void 0;
+@@ -745,6 +800,22 @@ function getItemSize(ctx, key, index, data, useAverageSize, preferCachedSize, no
+     return renderedSize;
+   }
+   const itemType = (_b = resolved == null ? void 0 : resolved.itemType) != null ? _b : getItemType ? (_a3 = getItemType(data, index)) != null ? _a3 : "" : "";
++  // T3 patch: a per-item estimate for rows not measured yet, so an initial scroll to the end
++  // mounts the right rows on its first pass instead of correcting a uniform guess row by row.
++  // Only a size that came from the estimate is kept. A row with no estimate goes on to the
++  // per-type average below, as it does without this prop.
++  if (state.props.getEstimatedItemSize) {
++    const estimatedKeys = state.estimatedItemSizeKeys != null ? state.estimatedItemSizeKeys : state.estimatedItemSizeKeys = /* @__PURE__ */ new Set();
++    if (renderedSize !== void 0 && estimatedKeys.has(key)) return renderedSize;
++    const estimate = state.props.getEstimatedItemSize(data, index, itemType);
++    if (estimate !== void 0) {
++      size = roundSize(estimate) + ctx.scrollAxisGap;
++      estimatedKeys.add(key);
++      setSize(ctx, key, size, notifyTotalSize);
++      return size;
++    }
++    estimatedKeys.delete(key);
++  }
+   if (useAverageSize && !scrollingTo) {
+     const averageSizeForType = (_c = averageSizes[itemType]) == null ? void 0 : _c.avg;
+     if (averageSizeForType !== void 0) {
+@@ -1323,7 +1394,8 @@ function checkAtBottom(ctx, allowedEdge, allowGateCreatedInCurrentCheck) {
      return;
    }
    if (contentSize > 0 && queuedInitialLayout) {
@@ -38,7 +347,62 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
      const isAtEnd = isContentLess || distanceFromEnd <= EDGE_POSITION_EPSILON;
      const deferEndExit = !isAtEnd && state.measuringContainersInLayout && (maintainingScrollAtEnd === "pending-instant" || maintainingScrollAtEnd === "pending-animated") && !state.endFollowInterrupted && peek$(ctx, "isAtEnd");
      if (!deferEndExit) set$(ctx, "isAtEnd", isAtEnd);
-@@ -8267,7 +8268,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+@@ -3490,7 +3562,9 @@ function evaluateBootstrapInitialScroll(ctx) {
+   if (!areMountedBufferedIndicesMeasured || !areVisibleIndicesMeasured) {
+     return;
+   }
+-  const didRevealSettle = previousResolvedOffset !== void 0 && Math.abs(previousResolvedOffset - resolvedOffset) <= DEFAULT_BOOTSTRAP_REVEAL_EPSILON && doVisibleIndicesMatch(previousVisibleIndices, visibleIndices);
++  // T3 patch: if every mounted and visible row is already measured and the offset did not move,
++  // pass 1 has already converged and needs no extra confirmation frame.
++  const didRevealSettle = previousResolvedOffset === void 0 || Math.abs(previousResolvedOffset - resolvedOffset) <= DEFAULT_BOOTSTRAP_REVEAL_EPSILON && doVisibleIndicesMatch(previousVisibleIndices, visibleIndices);
+   if (!didRevealSettle) {
+     queueBootstrapInitialScrollReevaluation(state);
+     return;
+@@ -7323,20 +7397,25 @@ function doInitialAllocateContainers(ctx) {
+   const state = ctx.state;
+   const {
+     scrollLength,
+-    props: { data, getFixedItemSize, getItemType, numColumns, estimatedItemSize }
++    props: { data, getEstimatedItemSize, getFixedItemSize, getItemType, numColumns, estimatedItemSize }
+   } = state;
+   const drawDistance = getEffectiveDrawDistance(ctx);
+   const hasContainers = peek$(ctx, "numContainers");
+   if (scrollLength > 0 && data.length > 0 && !hasContainers) {
+     let averageItemSize;
+-    if (getFixedItemSize) {
++    if (getFixedItemSize || getEstimatedItemSize) {
++      var _c;
+       let totalSize = 0;
+       const num = Math.min(20, data.length);
+-      for (let i = 0; i < num; i++) {
++      const fromEnd = ((_c = state.initialScroll) == null ? void 0 : _c.viewPosition) === 1;
++      for (let offset = 0; offset < num; offset++) {
++        const i = fromEnd ? data.length - 1 - offset : offset;
+         const item = data[i];
+         if (item !== void 0) {
+           const itemType = (_a3 = getItemType == null ? void 0 : getItemType(item, i)) != null ? _a3 : "";
+-          totalSize += ((_b = getFixedItemSize(item, i, itemType)) != null ? _b : estimatedItemSize) + ctx.scrollAxisGap;
++          const fixed = getFixedItemSize == null ? void 0 : getFixedItemSize(item, i, itemType);
++          const est = fixed !== void 0 ? fixed : getEstimatedItemSize == null ? void 0 : getEstimatedItemSize(item, i, itemType);
++          totalSize += ((_b = est) != null ? _b : estimatedItemSize) + ctx.scrollAxisGap;
+         }
+       }
+       averageItemSize = totalSize / num;
+@@ -8201,7 +8280,13 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
+         };
+       }
+     }
+     clearItemSizeEstimates(ctx);
++    if (mode === "sizes" && state.estimatedItemSizeKeys) {
++      for (const key of state.estimatedItemSizeKeys) {
++        if (!state.sizesKnown.has(key)) state.sizes.delete(key);
++      }
++      state.estimatedItemSizeKeys.clear();
++    }
+     state.sizesKnown.clear();
+     invalidateFixedItemSizes(state);
+     for (const key in state.averageSizes) {
+@@ -8267,7 +8352,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
        contentLength: getContentSize(ctx),
        data: state.props.data,
        dataKey: state.props.dataKey,
@@ -50,8 +414,34 @@ index 8aae009e1fcd890150e5f216c488ef8ee1747940..65330874626f55b3acb98e40dff999d6
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+@@ -8646,6 +8734,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     estimatedItemSize = 100,
+     estimatedListSize,
+     extraData,
++    getEstimatedItemSize,
+     getFixedItemSize,
+     getItemType,
+     horizontal,
+@@ -8947,6 +9036,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     drawDistance,
+     estimatedItemSize,
+     getFixedItemSize: useWrapIfItem(getFixedItemSize),
++    getEstimatedItemSize: useWrapIfItem(getEstimatedItemSize),
+     getItemType: useWrapIfItem(getItemType),
+     hasExternalScroll,
+     hideItemsUntilMeasured: experimental_hideItemsUntilMeasured,
+@@ -9264,8 +9354,7 @@ var LegendListInner = typedForwardRef(function LegendListInner2(props, forwarded
+     var _a4, _b2;
+     const hadFixedItemSize = !!previousGetFixedItemSize.current;
+     previousGetFixedItemSize.current = getFixedItemSize;
+-    if (!isFirstLocal && (getFixedItemSize || hadFixedItemSize)) {
+-      invalidateFixedItemSizes(state);
++    if (!isFirstLocal && (getFixedItemSize || hadFixedItemSize) && invalidateChangedFixedItemSizes(ctx)) {
+       state.positionsAreCurrent = false;
+       state.positionRecalculationStartIndex = 0;
+       state.scrollForNextCalculateItemsInView = void 0;
 diff --git a/react-native.web.js b/react-native.web.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6c1b06c53 100644
+index ca0217a..43db684 100644
 --- a/react-native.web.js
 +++ b/react-native.web.js
 @@ -9024,7 +9024,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
@@ -67,7 +457,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..43db6848f3303fe6628e2402ce6d7df6
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react-native.web.mjs b/react-native.web.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196adb3ba5c0 100644
+index 801cd3d..5907106 100644
 --- a/react-native.web.mjs
 +++ b/react-native.web.mjs
 @@ -9003,7 +9003,10 @@ function createImperativeHandle(ctx, scheduleImperativeScrollCommit) {
@@ -83,7 +473,7 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..590710611f4ceb3b77d84883d2ac196a
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.js b/react.js
-index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee5981322d28 100644
+index ca0217a..05a943f 100644
 --- a/react.js
 +++ b/react.js
 @@ -6415,7 +6415,8 @@ function useOnLayoutSync({
@@ -212,7 +602,7 @@ index ca0217afce6086dcd0bb6d50492abd7a624cd2ae..05a943fa9e56cfcdfbba8e89fc37ee59
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
 diff --git a/react.mjs b/react.mjs
-index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc533c597599 100644
+index 801cd3d..a1c3fac 100644
 --- a/react.mjs
 +++ b/react.mjs
 @@ -6394,7 +6394,8 @@ function useOnLayoutSync({
@@ -340,3 +730,19 @@ index 801cd3d7ab65c0abe63f7ceedac69a524d283fe8..a1c3fac58ca702836252bf774e8ccc53
        elementAtIndex: (index) => {
          var _a3;
          return (_a3 = ctx.viewRefs.get(findContainerId(ctx, getId(state, index)))) == null ? void 0 : _a3.current;
+diff --git a/reanimated.d.ts b/reanimated.d.ts
+index 2b2cde9..2ec48b5 100644
+--- a/reanimated.d.ts
++++ b/reanimated.d.ts
+@@ -207,6 +207,11 @@ interface LegendListSpecificProps<ItemT, TItemType extends string | undefined> {
+      * Change extraData when the fixed sizes returned by this callback change.
+      */
+     getFixedItemSize?: (item: ItemT, index: number, type: TItemType) => number | undefined;
++    /**
++     * T3 patch: a per-item size estimate for rows not measured yet. Unlike getFixedItemSize, the row is
++     * still measured and its measurement wins. Native only.
++     */
++    getEstimatedItemSize?: (item: ItemT, index: number, type: TItemType) => number | undefined;
+     /**
+      * Returns a stable item type used for pooling and size estimation.
+      */

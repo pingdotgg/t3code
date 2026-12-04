@@ -5,6 +5,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
 import { environmentCatalog } from "../../connection/catalog";
+import { onPostLaunchIdleReady } from "../home/home-launch-splash";
 import {
   loadRecentThreadShortcuts,
   saveRecentThreadShortcuts,
@@ -157,28 +158,40 @@ export function installAppShortcuts(navigate: (href: string) => void): () => voi
   });
   if (Platform.OS !== "android") return () => subscription.remove();
 
-  const recents = createRecentThreadShortcuts({
-    load: loadRecentThreadShortcuts,
-    save: saveRecentThreadShortcuts,
-    publish: (list) => QuickActions.setItems(buildShortcutActions(list)),
+  // Android launcher shortcuts load SecureStore and subscribe to thread shells; wait until after
+  // launch reaches post-live idle so they never compete with first paint or initial sync.
+  let disposed = false;
+  let unsubscribeRecents: (() => void) | null = null;
+  const cancelPostSplash = onPostLaunchIdleReady(() => {
+    if (disposed) return;
+    const recents = createRecentThreadShortcuts({
+      load: loadRecentThreadShortcuts,
+      save: saveRecentThreadShortcuts,
+      publish: (list) => QuickActions.setItems(buildShortcutActions(list)),
+    });
+    installedRecents = recents;
+    const unsubscribe = appAtomRegistry.subscribe(
+      activeThreadShortcutAtom,
+      (active) => recents.recordActiveThread(active),
+      { immediate: true },
+    );
+    const unsubscribeCatalog = appAtomRegistry.subscribe(
+      environmentCatalog.catalogValueAtom,
+      (catalog) => {
+        if (catalog.isReady) recents.retainEnvironments(new Set(catalog.entries.keys()));
+      },
+      { immediate: true },
+    );
+    unsubscribeRecents = () => {
+      if (installedRecents === recents) installedRecents = null;
+      unsubscribe();
+      unsubscribeCatalog();
+    };
   });
-  installedRecents = recents;
-  const unsubscribe = appAtomRegistry.subscribe(
-    activeThreadShortcutAtom,
-    (active) => recents.recordActiveThread(active),
-    { immediate: true },
-  );
-  const unsubscribeCatalog = appAtomRegistry.subscribe(
-    environmentCatalog.catalogValueAtom,
-    (catalog) => {
-      if (catalog.isReady) recents.retainEnvironments(new Set(catalog.entries.keys()));
-    },
-    { immediate: true },
-  );
   return () => {
-    if (installedRecents === recents) installedRecents = null;
+    disposed = true;
+    cancelPostSplash();
     subscription.remove();
-    unsubscribe();
-    unsubscribeCatalog();
+    unsubscribeRecents?.();
   };
 }

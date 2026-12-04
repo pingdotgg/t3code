@@ -28,13 +28,30 @@ export class MobileSecureStorage extends Context.Service<
   }
 >()("@t3tools/mobile/persistence/mobile-secure-storage/MobileSecureStorage") {}
 
+function getItemSyncFn(): ((key: string) => string | null) | null {
+  try {
+    const fn = SecureStore.getItem;
+    return typeof fn === "function" ? fn : null;
+  } catch {
+    return null;
+  }
+}
+
+// Reads are synchronous when expo-secure-store provides getItem: launch reads saved connections
+// in the task that starts them instead of yielding behind UI evaluation.
 const make = MobileSecureStorage.of({
-  getItem: Effect.fn("MobileSecureStorage.getItem")((key) =>
-    Effect.tryPromise({
-      try: () => SecureStore.getItemAsync(key),
-      catch: (cause) => new MobileSecureStorageError({ operation: "read", key, cause }),
-    }),
-  ),
+  getItem: Effect.fn("MobileSecureStorage.getItem")((key) => {
+    const getItemSync = getItemSyncFn();
+    return getItemSync
+      ? Effect.try({
+          try: () => getItemSync(key),
+          catch: (cause) => new MobileSecureStorageError({ operation: "read", key, cause }),
+        })
+      : Effect.tryPromise({
+          try: () => SecureStore.getItemAsync(key),
+          catch: (cause) => new MobileSecureStorageError({ operation: "read", key, cause }),
+        });
+  }),
   setItem: Effect.fn("MobileSecureStorage.setItem")((key, value) =>
     Effect.tryPromise({
       try: () => SecureStore.setItemAsync(key, value),

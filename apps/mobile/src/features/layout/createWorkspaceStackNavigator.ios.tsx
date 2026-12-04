@@ -20,7 +20,17 @@ import {
   type NativeStackNavigatorProps,
   type NativeStackTypeBag,
 } from "@react-navigation/native-stack";
-import { Fragment, use, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import {
+  Fragment,
+  use,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ReactNode,
+} from "react";
+import { isThreadFeedLanded, useThreadFeedLanded } from "../threads/thread-feed-landing";
 import { withKnownPullRequestSummary } from "../../state/use-thread-pr";
 import {
   currentWorkspaceSelections,
@@ -105,6 +115,7 @@ function ColumnScreen(props: {
   readonly descriptor: Descriptor;
   readonly screenKey?: string;
   readonly primary?: boolean;
+  readonly deferContent?: boolean;
   readonly attached?: boolean;
   readonly animatesPush?: boolean;
   readonly selectedThreadKey?: string | null;
@@ -130,14 +141,22 @@ function ColumnScreen(props: {
     descriptor.options,
   );
   const [presented, setPresented] = useState(false);
-  const primaryColumn = props.primary
-    ? {
-        presented,
-        selectedThreadKey: props.selectedThreadKey ?? null,
-        selectedPullRequestKey: props.selectedPullRequestKey ?? null,
-        selectedIssueKey: props.selectedIssueKey ?? null,
-      }
-    : null;
+  const isPrimary = props.primary === true;
+  const selectedThreadKey = props.selectedThreadKey ?? null;
+  const selectedPullRequestKey = props.selectedPullRequestKey ?? null;
+  const selectedIssueKey = props.selectedIssueKey ?? null;
+  const primaryColumn = useMemo(
+    () =>
+      isPrimary
+        ? {
+            presented,
+            selectedThreadKey,
+            selectedPullRequestKey,
+            selectedIssueKey,
+          }
+        : null,
+    [isPrimary, presented, selectedIssueKey, selectedPullRequestKey, selectedThreadKey],
+  );
   const key = descriptor.route.key;
   return (
     <Stack.Screen
@@ -183,7 +202,11 @@ function ColumnScreen(props: {
             >
               <NativePrimaryColumnContext value={primaryColumn}>
                 {/* The Settings slot swaps pages here; its column keeps its measured insets. */}
-                <Fragment key={key}>{descriptor.render()}</Fragment>
+                {props.deferContent ? (
+                  <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"} />
+                ) : (
+                  <Fragment key={key}>{descriptor.render()}</Fragment>
+                )}
               </NativePrimaryColumnContext>
             </ColumnContent>
             {props.footer}
@@ -317,6 +340,32 @@ function WorkspaceColumns(
           ThreadId.make(threadParams.threadId),
         )
       : null;
+  // Cold launch directly into a thread on iPad: let the active thread feed land before mounting
+  // the primary Home list so both columns do not compete for the JS thread on Frame 1.
+  const [initialLaunchThreadKey] = useState<string | null>(() =>
+    !headerOnly &&
+    layout.usesSplitView &&
+    deviceType === "pad" &&
+    props.primary.name === "Home" &&
+    selectedThreadKey !== null &&
+    !isThreadFeedLanded(selectedThreadKey)
+      ? selectedThreadKey
+      : null,
+  );
+  const initialThreadLanded = useThreadFeedLanded(initialLaunchThreadKey);
+  const [primaryDeferTimedOut, setPrimaryDeferTimedOut] = useState(false);
+  const deferPrimaryContent =
+    initialLaunchThreadKey !== null &&
+    !initialThreadLanded &&
+    !primaryDeferTimedOut &&
+    layout.usesSplitView &&
+    selectedThreadKey === initialLaunchThreadKey;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- ensures the iPad Home sidebar mounts after a safety timeout if the initial thread never lands
+  useEffect(() => {
+    if (!deferPrimaryContent) return;
+    const timer = setTimeout(() => setPrimaryDeferTimedOut(true), 2_000);
+    return () => clearTimeout(timer);
+  }, [deferPrimaryContent]);
   const handleNativeDismiss = (key: string, native: boolean) => {
     setScreens((current) => ({
       ...current,
@@ -398,6 +447,7 @@ function WorkspaceColumns(
           <ColumnScreen
             descriptor={primary}
             primary
+            deferContent={deferPrimaryContent}
             footer={deviceType === "pad" ? <WorkspaceTabDock placement="column" /> : undefined}
             selectedThreadKey={selectedThreadKey}
             selectedPullRequestKey={selectedPullRequestKey}

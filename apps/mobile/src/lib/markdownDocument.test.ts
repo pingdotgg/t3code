@@ -2,8 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import {
+  extractMarkdownLinkUrls,
   markdownForNativeRendering,
   markdownWithFileEmbeds,
+  markdownWithInlineFileLinks,
   markdownWithTextDirection,
   parseMarkdownDocument,
 } from "./markdownDocument";
@@ -115,5 +117,69 @@ describe("bare URLs next to CJK text", () => {
     "\\[\n\\text{参考：https://example.com } + x\n\\]",
   ])("are left alone when md4c already decides them: %s", (markdown) => {
     expect(render(markdown)).toBe(markdown);
+  });
+});
+
+describe("extractMarkdownLinkUrls", () => {
+  it("extracts inline, angled, reference, autolink, and bare URLs synchronously", () => {
+    const markdown = [
+      "Visit [Docs](https://example.com/docs) and [File](<file:///tmp/my file.ts>).",
+      "Check [ref][id], <https://autolink.example.com>, and https://bare.example.com/path.",
+      "Also www.example.org/guide?a=1.",
+      "Ignore ![image](https://example.com/img.png) and `https://inline-code.example.com`.",
+      "```ts",
+      "const ignored = 'https://fenced.example.com';",
+      "```",
+      "[id]: https://ref.example.com/target",
+    ].join("\n");
+
+    expect(extractMarkdownLinkUrls(markdown)).toEqual([
+      "https://example.com/docs",
+      "file:///tmp/my file.ts",
+      "https://ref.example.com/target",
+      "https://autolink.example.com",
+      "https://bare.example.com/path",
+      "http://www.example.org/guide?a=1",
+    ]);
+  });
+
+  it("returns an empty array for plain text without links", () => {
+    expect(extractMarkdownLinkUrls("Just plain prose with `src/app.ts` code.")).toEqual([]);
+  });
+});
+
+describe("fast single-pass inline file link rewriting", () => {
+  it("rewrites inline code and prose file paths while keeping fences untouched", () => {
+    const markdown = [
+      "Updated `src/app.ts:42` and /tmp/output.log.",
+      "```ts",
+      "const path = 'src/ignored.ts';",
+      "```",
+    ].join("\n");
+    const rewritten = markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+    expect(rewritten).toContain("[src/app.ts:42](<src/app.ts:42>)");
+    expect(rewritten).toContain("[/tmp/output.log](</tmp/output.log>)");
+    expect(rewritten).toContain("const path = 'src/ignored.ts';");
+    // Repeat call hits bounded LRU cache and returns identical string.
+    expect(markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX)).toBe(rewritten);
+  });
+
+  it("leaves plain prose with no link candidates completely unchanged", () => {
+    const plain = "No file paths or tables here, just regular text.";
+    expect(render(plain)).toBe(plain);
+  });
+
+  it("preserves exact offsets when Markdown starts with a UTF-8 BOM", () => {
+    const markdown = "\uFEFFSee `src/app.ts:42` and /tmp/output.log.";
+    const rewritten = markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+    expect(rewritten).toBe(
+      "\uFEFFSee [src/app.ts:42](<src/app.ts:42>) and [/tmp/output.log](</tmp/output.log>).",
+    );
+    expect(extractMarkdownLinkUrls("\uFEFFhttps://example.com/bom")).toEqual([
+      "https://example.com/bom",
+    ]);
+    expect(extractMarkdownLinkUrls("\uFEFF[ref][id]\n[id]: https://ref.example.com/bom")).toEqual([
+      "https://ref.example.com/bom",
+    ]);
   });
 });
