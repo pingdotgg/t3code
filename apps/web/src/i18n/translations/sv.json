@@ -12246,7 +12246,6 @@
   "af7899e312a4e8a6": "Lägg till en kommentar…",
   "2460963f1dc69e20": ["Kommentera raderna ", ["rangeLabel"]],
   "e0148ba13fb4142d": "Kommentera",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter för att skicka",
   "b69b7d542a6b90d3": "Försök läsa in diffen igen",
   "77b6eadd6d957a32": "Partiell diffförhandsvisning",
   "d0cb6c38a4897276": "Den här filen är för stor för att visas i sin helhet. Antalen inkluderar alla ändringar.",
@@ -23233,5 +23232,13 @@
   "08ec49219b8af68b": "Att lista den här skivavbilden kräver mer än 128 MB data.",
   "4759a926847895e6": "Den här skivavbilden innehåller fler än 100 000 poster.",
   "329513aa4f6f5551": "Den här skivavbilden använder ett komprimeringsformat som inte kan förhandsvisas. Zlib- och ADC-avbilder stöds.",
-  "9f09c8b236bb151d": "Den här filen är lagrad komprimerad och kan inte förhandsvisas."
+  "9f09c8b236bb151d": "Den här filen är lagrad komprimerad och kan inte förhandsvisas.",
+  "be7ff035ead03fdb": [["shortcut"], " för att skicka"],
+  "64b7380f4187297c": "Taligenkänningen är upptagen.",
+  "0f9626425493a0bf": "Ingen taligenkänningsmodell är inläst.",
+  "2dcf064bdd98aea1": "Det går inte att kontrollera modellens minnesstatus.",
+  "7a04546cd84a02fd": "Modellen läses in igen nästa gång du transkriberar.",
+  "dc6f407ba5e69d41": "Modell i minnet",
+  "eeb001ea5e6cefc8": "Det gick inte att frigöra modellen",
+  "adbdddea9a7ee3ec": "Frigör nu"
 }
