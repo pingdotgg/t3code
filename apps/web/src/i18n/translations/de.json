@@ -22537,8 +22537,6 @@
   "0dd0a285531c9cf9": "Prüfe den Pull Request erneut.",
   "a9d71ec903e0cf8c": "Der Lauf ist beendet. Kein aufgezeichnetes Ergebnis belegt, dass die Anfrage abgeschlossen ist.",
   "320a83273f0ff600": "Lies die letzte Antwort und entscheide, ob die Anfrage abgeschlossen ist.",
-  "ecd72242b151c04b": "In diesem Thread wurde kein Lauf gestartet.",
-  "4d67ad729646db5d": "Sende eine Nachricht, um die Arbeit zu starten, oder erledige den Thread.",
   "184781b153fa16a1": "Intelligente Bereinigung öffnen",
   "0f03c6ce3653fded": "Berichtet, welche unerledigten Threads fertig sind und was jeder der anderen als Nächstes braucht. Öffne sie über die Seitenleiste oder die Befehlspalette. Der Bericht liest nur: Er erledigt nichts und sendet keine Nachricht.",
   "764a1d5c4479850b": "Intelligente Bereinigung",
@@ -22640,8 +22638,6 @@
   "24d193246e156196": "Warte, bis die Verschiebung abgeschlossen ist.",
   "7ea5fbdb418e8a38": "Dieser Thread gehört zu anderer Arbeit und wird deshalb nicht als bereit aufgeführt.",
   "2a8c4399600a60fd": "Prüfe die Arbeit, zu der er gehört.",
-  "34a46a2fa634101f": "Eine Aufgabe, die dieser Thread an einen anderen Rechner gegeben hat, ist nicht als abgeschlossen bestätigt.",
-  "b5dc609f12b4a92e": "Prüfe diese Aufgabe. Erledige sie, wenn sie abgeschlossen ist.",
   "42a93085c4fc8a25": "Der verknüpfte Pull Request ist nicht mit seinem Host synchronisiert.",
   "cb0cdb7329c04f06": "Prüfe den Pull Request auf seinem Host.",
   "dfb267e38ba7d393": "Prüfe, ob die Änderung noch gebraucht wird. Öffne den Pull Request wieder, wenn ja.",
@@ -22651,5 +22647,9 @@
   "2d0bf5cb5a89748c": "Öffne den Thread und versuche es erneut.",
   "912ff2ea376d6085": "Eine eingereihte Nachricht wartet auf ihren Start.",
   "1842ce4007861b8b": "Warte, bis sie startet. Öffne den Thread, wenn sie nicht startet.",
-  "87b7716c683c41cc": "Warte auf die Meldung der Beobachtung oder beende sie im Thread."
+  "87b7716c683c41cc": "Warte auf die Meldung der Beobachtung oder beende sie im Thread.",
+  "cfe3712014be9ef2": "Ein Thread unter diesem ist nicht als abgeschlossen bestätigt.",
+  "29f9ff41ceed2e9c": "Prüfe diesen Thread. Erledige ihn, wenn er abgeschlossen ist.",
+  "bf7800cce6044e8c": "In diesem Thread ist kein Lauf aufgezeichnet.",
+  "db70ffa49219476e": "Lies die Nachrichten und entscheide, ob Arbeit nötig ist."
 }

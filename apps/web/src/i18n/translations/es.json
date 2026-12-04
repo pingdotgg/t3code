@@ -22470,8 +22470,6 @@
   "0dd0a285531c9cf9": "Comprueba la pull request de nuevo.",
   "a9d71ec903e0cf8c": "La ejecución terminó. Ningún resultado registrado demuestra que la solicitud esté completada.",
   "320a83273f0ff600": "Lee la última respuesta y decide si la solicitud está completada.",
-  "ecd72242b151c04b": "No se inició ninguna ejecución en este hilo.",
-  "4d67ad729646db5d": "Envía un mensaje para empezar el trabajo, o resuelve el hilo.",
   "184781b153fa16a1": "Abrir Limpieza inteligente",
   "0f03c6ce3653fded": "Informa de qué hilos sin resolver están terminados y qué necesita cada uno de los demás a continuación. Ábrela desde la barra lateral o la paleta de comandos. El informe solo lee: no resuelve nada ni envía ningún mensaje.",
   "764a1d5c4479850b": "Limpieza inteligente",
@@ -22573,8 +22571,6 @@
   "24d193246e156196": "Espera a que termine el traslado.",
   "7ea5fbdb418e8a38": "Este hilo forma parte de otro trabajo, por eso no aparece como listo.",
   "2a8c4399600a60fd": "Revisa el trabajo al que pertenece.",
-  "34a46a2fa634101f": "Una tarea que este hilo dio a otra máquina no está confirmada como terminada.",
-  "b5dc609f12b4a92e": "Revisa esa tarea. Resuélvela cuando haya terminado.",
   "42a93085c4fc8a25": "La pull request vinculada no está sincronizada con su host.",
   "cb0cdb7329c04f06": "Comprueba la pull request en su host.",
   "dfb267e38ba7d393": "Comprueba si el cambio todavía es necesario. Reabre la pull request si lo es.",
@@ -22584,5 +22580,9 @@
   "2d0bf5cb5a89748c": "Abre el hilo e inténtalo de nuevo.",
   "912ff2ea376d6085": "Un mensaje en cola espera para empezar.",
   "1842ce4007861b8b": "Espera a que empiece. Abre el hilo si no empieza.",
-  "87b7716c683c41cc": "Espera a que el seguimiento informe, o detenlo en el hilo."
+  "87b7716c683c41cc": "Espera a que el seguimiento informe, o detenlo en el hilo.",
+  "cfe3712014be9ef2": "Un hilo bajo este no está confirmado como terminado.",
+  "29f9ff41ceed2e9c": "Revisa ese hilo. Resuélvelo cuando haya terminado.",
+  "bf7800cce6044e8c": "No hay ninguna ejecución registrada en este hilo.",
+  "db70ffa49219476e": "Lee los mensajes y decide si hace falta trabajo."
 }

@@ -22486,8 +22486,6 @@
   "0dd0a285531c9cf9": "Verifique o pull request novamente.",
   "a9d71ec903e0cf8c": "A execução terminou. Nenhum resultado registrado prova que o pedido foi atendido.",
   "320a83273f0ff600": "Leia a última resposta e decida se o pedido foi atendido.",
-  "ecd72242b151c04b": "Nenhuma execução foi iniciada nesta thread.",
-  "4d67ad729646db5d": "Envie uma mensagem para iniciar o trabalho, ou conclua a thread.",
   "184781b153fa16a1": "Abrir Limpeza inteligente",
   "0f03c6ce3653fded": "Informa quais threads não concluídas já terminaram o trabalho e o que cada uma das outras precisa em seguida. Abra pela barra lateral ou pela paleta de comandos. O relatório só lê: não conclui nada e não envia nenhuma mensagem.",
   "764a1d5c4479850b": "Limpeza inteligente",
@@ -22589,8 +22587,6 @@
   "24d193246e156196": "Aguarde o fim da mudança.",
   "7ea5fbdb418e8a38": "Esta thread faz parte de outro trabalho, por isso não aparece como pronta.",
   "2a8c4399600a60fd": "Verifique o trabalho ao qual ela pertence.",
-  "34a46a2fa634101f": "Uma tarefa que esta thread passou para outra máquina não está confirmada como concluída.",
-  "b5dc609f12b4a92e": "Verifique essa tarefa. Conclua-a quando ela terminar.",
   "42a93085c4fc8a25": "O pull request vinculado não está sincronizado com o host.",
   "cb0cdb7329c04f06": "Verifique o pull request no host.",
   "dfb267e38ba7d393": "Verifique se a mudança ainda é necessária. Reabra o pull request se for.",
@@ -22600,5 +22596,9 @@
   "2d0bf5cb5a89748c": "Abra a thread e tente novamente.",
   "912ff2ea376d6085": "Uma mensagem na fila aguarda para começar.",
   "1842ce4007861b8b": "Aguarde ela começar. Abra a thread se ela não começar.",
-  "87b7716c683c41cc": "Aguarde o acompanhamento informar, ou pare-o na thread."
+  "87b7716c683c41cc": "Aguarde o acompanhamento informar, ou pare-o na thread.",
+  "cfe3712014be9ef2": "Uma thread abaixo desta não está confirmada como concluída.",
+  "29f9ff41ceed2e9c": "Verifique essa thread. Conclua-a quando ela terminar.",
+  "bf7800cce6044e8c": "Nenhuma execução está registrada nesta thread.",
+  "db70ffa49219476e": "Leia as mensagens e decida se é preciso trabalhar."
 }

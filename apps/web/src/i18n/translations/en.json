@@ -22178,8 +22178,6 @@
   "0dd0a285531c9cf9": "Check the pull request again.",
   "a9d71ec903e0cf8c": "The run ended. No recorded result proves that the request is done.",
   "320a83273f0ff600": "Read the last reply and decide if the request is done.",
-  "ecd72242b151c04b": "No run started in this thread.",
-  "4d67ad729646db5d": "Send a message to start the work, or settle the thread.",
   "184781b153fa16a1": "Open Smart cleanup",
   "0f03c6ce3653fded": "Report which unsettled threads are done and what each of the others needs next. Open it from the sidebar or the command palette. The report only reads: it settles nothing and sends no message.",
   "764a1d5c4479850b": "Smart cleanup",
@@ -22281,8 +22279,6 @@
   "24d193246e156196": "Wait for the move to end.",
   "7ea5fbdb418e8a38": "This thread is part of other work, so it is not listed as ready.",
   "2a8c4399600a60fd": "Check the work it belongs to.",
-  "34a46a2fa634101f": "A task this thread gave to another machine is not confirmed as done.",
-  "b5dc609f12b4a92e": "Check that task. Settle it when it is done.",
   "42a93085c4fc8a25": "The linked pull request is not synced with its host.",
   "cb0cdb7329c04f06": "Check the pull request on its host.",
   "dfb267e38ba7d393": "Check if the change is still needed. Reopen the pull request if it is.",
@@ -22292,5 +22288,9 @@
   "2d0bf5cb5a89748c": "Open the thread and try again.",
   "912ff2ea376d6085": "A queued message waits to start.",
   "1842ce4007861b8b": "Wait for it to start. Open the thread if it does not.",
-  "87b7716c683c41cc": "Wait for the watch to report, or stop it in the thread."
+  "87b7716c683c41cc": "Wait for the watch to report, or stop it in the thread.",
+  "cfe3712014be9ef2": "A thread under this one is not confirmed as done.",
+  "29f9ff41ceed2e9c": "Check that thread. Settle it when it is done.",
+  "bf7800cce6044e8c": "No run is recorded in this thread.",
+  "db70ffa49219476e": "Read the messages and decide if work is needed."
 }

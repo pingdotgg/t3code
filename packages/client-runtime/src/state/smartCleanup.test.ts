@@ -19,11 +19,11 @@ import {
   buildSmartCleanupView,
   currentSmartCleanupReport,
   mergeSmartCleanupRows,
-  remoteWorkParentKeys,
+  heldThreadKeys,
   smartCleanupLiveDelta,
   type SmartCleanupEnvironmentInput,
   visibleSmartCleanupRows,
-  withholdReadyForRemoteWork,
+  withholdForThreadsUnder,
 } from "./smartCleanup.ts";
 
 const assessedAt = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
@@ -214,7 +214,7 @@ describe("visibleSmartCleanupRows", () => {
   });
 });
 
-describe("withholdReadyForRemoteWork", () => {
+describe("withholdForThreadsUnder", () => {
   it("makes a Ready row wait until a task it gave to another machine is known to be done", () => {
     const delegatedFrom = (id: string) => ({
       delegatedFrom: { environmentId: desk, threadId: ThreadId.make(id), title: id },
@@ -243,12 +243,14 @@ describe("withholdReadyForRemoteWork", () => {
     const parentKeys = (ids: ReadonlyArray<string>) =>
       new Set(ids.map((id) => threadKey({ environmentId: desk, threadId: ThreadId.make(id) })));
     const rows = taskRows;
-    const working = remoteWorkParentKeys([{ environmentId: laptop, threads: tasks, rows }]);
+    const working = heldThreadKeys([
+      { environmentId: laptop, threads: tasks, rows, current: true },
+    ]);
     expect(working).toEqual(parentKeys(["ready", "asks", "unassessed"]));
     // With no report (it loads, it failed, or Smart cleanup is off there), no task is known done.
-    expect(remoteWorkParentKeys([{ environmentId: laptop, threads: tasks, rows: null }])).toEqual(
-      parentKeys(["ready", "asks", "unassessed", "idle"]),
-    );
+    expect(
+      heldThreadKeys([{ environmentId: laptop, threads: tasks, rows, current: false }]),
+    ).toEqual(parentKeys(["ready", "asks", "unassessed", "idle"]));
 
     const parents = new Map(
       [
@@ -260,7 +262,7 @@ describe("withholdReadyForRemoteWork", () => {
         row("idle", "pull_request_merged"),
       ].map((entry) => [entry.threadId, entry] as const),
     );
-    const next = withholdReadyForRemoteWork(parents, (threadId) =>
+    const next = withholdForThreadsUnder(parents, (threadId) =>
       working.has(threadKey({ environmentId: desk, threadId })),
     );
 
@@ -275,14 +277,14 @@ describe("withholdReadyForRemoteWork", () => {
   });
 });
 
-describe("remoteWorkParentKeys", () => {
+describe("heldThreadKeys", () => {
   it("passes a hold up a chain of tasks on three machines", () => {
     const phone = EnvironmentId.make("phone");
     const first = ThreadId.make("first");
     const second = ThreadId.make("second");
     const third = ThreadId.make("third");
-    const keys = remoteWorkParentKeys([
-      { environmentId: desk, threads: [thread({ id: first })], rows: null },
+    const keys = heldThreadKeys([
+      { environmentId: desk, threads: [thread({ id: first })], rows: null, current: true },
       {
         environmentId: laptop,
         threads: [
@@ -293,6 +295,7 @@ describe("remoteWorkParentKeys", () => {
         ],
         // The second thread reads idle: only the third knows about the new work.
         rows: new Map([[second, row("second", "follows_parent")]]),
+        current: true,
       },
       {
         environmentId: phone,
@@ -305,6 +308,7 @@ describe("remoteWorkParentKeys", () => {
           }),
         ],
         rows: new Map([[third, row("third", "follows_parent")]]),
+        current: true,
       },
     ]);
 
@@ -317,7 +321,7 @@ describe("remoteWorkParentKeys", () => {
   });
 });
 
-describe("remoteWorkParentKeys with a local subagent in the chain", () => {
+describe("heldThreadKeys with a local subagent in the chain", () => {
   it("passes the hold through a nested thread to the thread above it", () => {
     const top = ThreadId.make("top");
     const subagent = ThreadId.make("subagent");
@@ -328,11 +332,12 @@ describe("remoteWorkParentKeys with a local subagent in the chain", () => {
       rootThreadId: top,
     };
     const held = (deskThreads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
-      remoteWorkParentKeys([
+      heldThreadKeys([
         {
           environmentId: desk,
           threads: deskThreads,
           rows: new Map([[subagent, row("subagent", "follows_parent", "top")]]),
+          current: true,
         },
         {
           environmentId: laptop,
@@ -345,6 +350,7 @@ describe("remoteWorkParentKeys with a local subagent in the chain", () => {
             }),
           ],
           rows: new Map([[remote, row("remote", "follows_parent")]]),
+          current: true,
         },
       ]);
     const both = new Set([
@@ -360,6 +366,36 @@ describe("remoteWorkParentKeys with a local subagent in the chain", () => {
     ).toEqual(both);
     // The thread list leaves an idle subagent out. Its row still names its parent.
     expect(held([thread({ id: top })])).toEqual(both);
+  });
+});
+
+describe("heldThreadKeys with a nested thread that needs the user", () => {
+  it("holds the thread above a side chat that asks for approval, also a snoozed one", () => {
+    const rows = new Map(
+      [
+        row("parent", "pull_request_merged"),
+        // An idle side chat is not in the thread list. Its row says what it needs.
+        row("side-chat", "approval", "parent"),
+        row("napping", "snoozed"),
+        row("asks", "question", "napping"),
+        row("alone", "pull_request_merged"),
+        row("idle-child", "follows_parent", "alone"),
+      ].map((entry) => [entry.threadId, entry] as const),
+    );
+    const held = heldThreadKeys([{ environmentId: desk, threads: [], rows, current: true }]);
+    const next = withholdForThreadsUnder(rows, (threadId) =>
+      held.has(threadKey({ environmentId: desk, threadId })),
+    );
+
+    expect(Object.fromEntries([...next].map(([id, entry]) => [id, entry.reason]))).toEqual({
+      parent: "delegated_work",
+      "side-chat": "approval",
+      // The sidebar wakes a snoozed thread when a thread under it needs the user.
+      napping: "delegated_work",
+      asks: "question",
+      alone: "pull_request_merged",
+      "idle-child": "follows_parent",
+    });
   });
 });
 

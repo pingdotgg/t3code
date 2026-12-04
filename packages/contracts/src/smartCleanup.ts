@@ -43,7 +43,7 @@ export const SMART_CLEANUP_REASON_OUTCOMES = {
   usage_limit_reset: "waiting",
   snoozed: "waiting",
   follows_parent: "waiting",
-  // Set by clients: only one connected to both machines sees the task.
+  // Set by clients, which see every connected machine: a thread under this one is not done.
   delegated_work: "waiting",
   pull_request_open: "waiting",
   moving: "waiting",

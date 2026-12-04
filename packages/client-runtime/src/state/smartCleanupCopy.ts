@@ -96,8 +96,8 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
     next: msg("Check the work it belongs to."),
   },
   delegated_work: {
-    why: msg("A task this thread gave to another machine is not confirmed as done."),
-    next: msg("Check that task. Settle it when it is done."),
+    why: msg("A thread under this one is not confirmed as done."),
+    next: msg("Check that thread. Settle it when it is done."),
   },
   pull_request_open: {
     why: msg("The linked pull request is open."),
@@ -124,8 +124,8 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
     next: msg("Read the last reply and decide if the request is done."),
   },
   not_started: {
-    why: msg("No run started in this thread."),
-    next: msg("Send a message to start the work, or settle the thread."),
+    why: msg("No run is recorded in this thread."),
+    next: msg("Read the messages and decide if work is needed."),
   },
 };
 

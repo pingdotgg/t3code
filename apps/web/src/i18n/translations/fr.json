@@ -22581,8 +22581,6 @@
   "0dd0a285531c9cf9": "Vérifiez de nouveau la pull request.",
   "a9d71ec903e0cf8c": "L’exécution est terminée. Aucun résultat enregistré ne prouve que la demande est traitée.",
   "320a83273f0ff600": "Lisez la dernière réponse et décidez si la demande est traitée.",
-  "ecd72242b151c04b": "Aucune exécution n’a démarré dans ce fil.",
-  "4d67ad729646db5d": "Envoyez un message pour démarrer le travail. Sinon, vous pouvez clore le fil.",
   "184781b153fa16a1": "Ouvrir Nettoyage intelligent",
   "0f03c6ce3653fded": "Indique quels fils non clos sont terminés et ce dont chacun des autres a besoin ensuite. Ouvrez-le depuis la barre latérale ou la palette de commandes. Le rapport se contente de lire : il ne clôt rien et n’envoie aucun message.",
   "764a1d5c4479850b": "Nettoyage intelligent",
@@ -22684,8 +22682,6 @@
   "24d193246e156196": "Attendez la fin du déplacement.",
   "7ea5fbdb418e8a38": "Ce fil fait partie d'un autre travail, il n'est donc pas listé comme prêt.",
   "2a8c4399600a60fd": "Vérifiez le travail auquel il appartient.",
-  "34a46a2fa634101f": "Une tâche que ce fil a confiée à une autre machine n'est pas confirmée comme terminée.",
-  "b5dc609f12b4a92e": "Vérifiez cette tâche. Clôturez-la quand elle est terminée.",
   "42a93085c4fc8a25": "La pull request associée n'est pas synchronisée avec son hôte.",
   "cb0cdb7329c04f06": "Vérifiez la pull request sur son hôte.",
   "dfb267e38ba7d393": "Vérifiez si le changement est encore nécessaire. Rouvrez la pull request si c'est le cas.",
@@ -22695,5 +22691,9 @@
   "2d0bf5cb5a89748c": "Ouvrez le fil et réessayez.",
   "912ff2ea376d6085": "Un message en file d'attente attend de démarrer.",
   "1842ce4007861b8b": "Attendez qu'il démarre. Ouvrez le fil s'il ne démarre pas.",
-  "87b7716c683c41cc": "Attendez le rapport de la surveillance, ou arrêtez-la dans le fil."
+  "87b7716c683c41cc": "Attendez le rapport de la surveillance, ou arrêtez-la dans le fil.",
+  "cfe3712014be9ef2": "Un fil sous celui-ci n'est pas confirmé comme terminé.",
+  "29f9ff41ceed2e9c": "Vérifiez ce fil. Clôturez-le quand il est terminé.",
+  "bf7800cce6044e8c": "Aucune exécution n'est enregistrée dans ce fil.",
+  "db70ffa49219476e": "Lisez les messages et décidez si du travail est nécessaire."
 }

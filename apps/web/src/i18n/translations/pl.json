@@ -24087,8 +24087,6 @@
   "0dd0a285531c9cf9": "Sprawdź pull request ponownie.",
   "a9d71ec903e0cf8c": "Uruchomienie się zakończyło. Żaden zapisany wynik nie dowodzi, że żądanie zostało wykonane.",
   "320a83273f0ff600": "Przeczytaj ostatnią odpowiedź i zdecyduj, czy żądanie zostało wykonane.",
-  "ecd72242b151c04b": "W tym wątku nie rozpoczęto żadnego uruchomienia.",
-  "4d67ad729646db5d": "Wyślij wiadomość, aby rozpocząć pracę, albo dokończ wątek.",
   "184781b153fa16a1": "Otwórz Inteligentne czyszczenie",
   "0f03c6ce3653fded": "Pokazuje, w których niedokończonych wątkach praca jest zakończona i czego każdy z pozostałych potrzebuje w następnej kolejności. Otwórz je z paska bocznego lub palety poleceń. Raport tylko odczytuje: niczego nie dokańcza i nie wysyła żadnej wiadomości.",
   "764a1d5c4479850b": "Inteligentne czyszczenie",
@@ -24196,8 +24194,6 @@
   "24d193246e156196": "Poczekaj na zakończenie przenoszenia.",
   "7ea5fbdb418e8a38": "Ten wątek jest częścią innej pracy, więc nie jest wymieniony jako gotowy.",
   "2a8c4399600a60fd": "Sprawdź pracę, do której należy.",
-  "34a46a2fa634101f": "Zadanie przekazane przez ten wątek na inny komputer nie jest potwierdzone jako ukończone.",
-  "b5dc609f12b4a92e": "Sprawdź to zadanie. Dokończ je, gdy będzie ukończone.",
   "42a93085c4fc8a25": "Powiązany pull request nie jest zsynchronizowany z hostem.",
   "cb0cdb7329c04f06": "Sprawdź pull request na hoście.",
   "dfb267e38ba7d393": "Sprawdź, czy zmiana jest nadal potrzebna. Jeśli tak, otwórz pull request ponownie.",
@@ -24207,5 +24203,9 @@
   "2d0bf5cb5a89748c": "Otwórz wątek i spróbuj ponownie.",
   "912ff2ea376d6085": "Wiadomość w kolejce czeka na rozpoczęcie.",
   "1842ce4007861b8b": "Poczekaj, aż się rozpocznie. Otwórz wątek, jeśli się nie rozpocznie.",
-  "87b7716c683c41cc": "Poczekaj na raport obserwacji albo zatrzymaj ją w wątku."
+  "87b7716c683c41cc": "Poczekaj na raport obserwacji albo zatrzymaj ją w wątku.",
+  "cfe3712014be9ef2": "Wątek pod tym wątkiem nie jest potwierdzony jako ukończony.",
+  "29f9ff41ceed2e9c": "Sprawdź ten wątek. Dokończ go, gdy będzie ukończony.",
+  "bf7800cce6044e8c": "W tym wątku nie zapisano żadnego uruchomienia.",
+  "db70ffa49219476e": "Przeczytaj wiadomości i zdecyduj, czy potrzebna jest praca."
 }

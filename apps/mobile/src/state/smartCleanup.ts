@@ -8,10 +8,10 @@ import {
   environmentIdsAtom,
   environmentPresentations,
 } from "./presentation";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ThreadShell } from "@t3tools/contracts";
 
 import { environmentShell } from "./shell";
-import { environmentThreadShells } from "./threads";
+import { environmentThreadShells, threadFamilies } from "./threads";
 
 const threadListStatusAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -20,12 +20,19 @@ const threadListStatusAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
+const NO_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
+// The list before the settles and snoozes this client shows ahead of the server's answer.
+const confirmedThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => get(threadFamilies.snapshotAtom(environmentId))?.threads ?? NO_THREADS),
+);
+
 export const smartCleanup = createSmartCleanupAtoms(connectionAtomRuntime, {
   environmentIdsAtom,
   connectedEnvironmentIdsAtom,
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
   liveThreadsAtom: environmentThreadShells.environmentThreadIndexAtom,
   threadListStatusAtom,
+  confirmedThreadsAtom,
   hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
   tagFilterActiveAtom: environmentThreadShells.anyEnvironmentHidingAtom,
 });
