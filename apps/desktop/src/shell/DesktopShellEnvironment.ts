@@ -765,6 +765,10 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(latest, Option.some(message));
     yield* PubSub.publish(changes, message);
   });
+  // A fallback shell's PATH can miss folders the user's own shell adds, so keep asking that shell.
+  const awaitsUserShell = environment.platform === "win32" || listUserShells(inherited).length > 0;
+  const settled = ({ prepared, fromUserShell }: ShellDiscovery) =>
+    fromUserShell || (prepared && !awaitsUserShell);
   const probe = Effect.fn("desktop.shellEnvironment.refresh")(
     function* (budget: ProbeBudget) {
       // Refresh from the inherited baseline so removed cached paths and values do not survive.
@@ -775,12 +779,14 @@ export const make = Effect.gen(function* () {
         budget,
       });
       const { prepared } = discovery;
+      // A fallback answer must not replace or overwrite the user shell's last working result.
+      const final = settled(discovery);
       stripAppImagePaths(fresh);
       const patch = Object.fromEntries(
         Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
       );
-      if (prepared || Option.isNone(yield* Ref.get(latest))) yield* publish(patch, prepared);
-      if (prepared) {
+      if (final || Option.isNone(yield* Ref.get(latest))) yield* publish(patch, prepared);
+      if (final) {
         const cached = Object.fromEntries(
           CACHED_ENV_NAMES.flatMap((name) => (fresh[name] ? [[name, fresh[name]]] : [])),
         );
@@ -799,10 +805,6 @@ export const make = Effect.gen(function* () {
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
   );
-  // A fallback shell's PATH can miss folders the user's own shell adds, so keep asking that shell.
-  const awaitsUserShell = environment.platform === "win32" || listUserShells(inherited).length > 0;
-  const settled = ({ prepared, fromUserShell }: ShellDiscovery) =>
-    fromUserShell || (prepared && !awaitsUserShell);
   const refresh = probe(STARTUP_PROBE).pipe(
     Effect.onExit((exit) => Deferred.done(discovered, exit)),
     Effect.flatMap((discovery) =>
