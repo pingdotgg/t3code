@@ -329,6 +329,7 @@ function makeService(input: {
   readonly onProjectRead?: () => void;
   readonly onListShells?: () => void;
   readonly topologyRevision?: () => number;
+  readonly onReadCacheInvalidate?: (scope: string) => Effect.Effect<void>;
 }) {
   // Build in the test scope; per-call Effect.provide would close the marks database on service acquisition.
   return Effect.flatMap(
@@ -372,7 +373,22 @@ function makeService(input: {
         }),
         SourceControlRateLimit.layer,
         PullRequestFilesViewed.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
-        Layer.effect(PullRequestReadCache.PullRequestReadCache, PullRequestReadCache.make).pipe(
+        Layer.effect(
+          PullRequestReadCache.PullRequestReadCache,
+          PullRequestReadCache.make.pipe(
+            Effect.map((cache) =>
+              input.onReadCacheInvalidate === undefined
+                ? cache
+                : {
+                    ...cache,
+                    invalidate: (scope) =>
+                      input.onReadCacheInvalidate!(scope).pipe(
+                        Effect.andThen(cache.invalidate(scope)),
+                      ),
+                  },
+            ),
+          ),
+        ).pipe(
           Layer.provide(KeyValueStore.layerMemory),
           Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
         ),
@@ -7074,5 +7090,109 @@ it.effect(
           reason: "turn",
         },
       ]);
+    }),
+);
+
+it.effect(
+  "preserves newer project and repository epochs when overlapping refreshAfterTurn calls finish out of order",
+  () =>
+    Effect.gen(function* () {
+      let currentTitle = "Stale v1";
+      let summaryReads = 0;
+      const pauseFirstP2 = yield* Deferred.make<void>();
+      const releaseFirstP2 = yield* Deferred.make<void>();
+      const pauseSecondWaveP1 = yield* Deferred.make<void>();
+      const releaseSecondWaveP1 = yield* Deferred.make<void>();
+      let pausedFirstP2 = false;
+      let pauseWave2Armed = false;
+      let pausedWave2P1 = false;
+
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web-a", workspaceRoot: "/a", repository: "acme/web" }),
+          project({ id: "p2", title: "web-b", workspaceRoot: "/b", repository: "acme/web" }),
+        ],
+        onReadCacheInvalidate: (scope) =>
+          Effect.gen(function* () {
+            if (scope === "project:p2" && !pausedFirstP2) {
+              pausedFirstP2 = true;
+              yield* Deferred.succeed(pauseFirstP2, undefined);
+              yield* Deferred.await(releaseFirstP2);
+              return;
+            }
+            if (scope === "project:p1" && pauseWave2Armed && !pausedWave2P1) {
+              pausedWave2P1 = true;
+              yield* Deferred.succeed(pauseSecondWaveP1, undefined);
+              yield* Deferred.await(releaseSecondWaveP1);
+            }
+          }),
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            listChangeRequests: () =>
+              Effect.succeed({ items: [], truncated: false, continues: false }),
+            getChangeRequestSummary: () =>
+              Effect.sync(() => {
+                summaryReads += 1;
+                return {
+                  ...changeRequest(42, "2026-07-02T00:00:00Z"),
+                  title: currentTitle,
+                };
+              }),
+          }),
+        ],
+      });
+
+      const refP1 = {
+        projectId: "p1" as ProjectId,
+        host: "github.com",
+        repository: "acme/web",
+        number: 42,
+      };
+      const refP2 = {
+        projectId: "p2" as ProjectId,
+        host: "github.com",
+        repository: "acme/web",
+        number: 42,
+      };
+
+      // Warm the workspace repo index so refreshAfterTurn(p1) covers both p1 and p2.
+      yield* service.list({ state: "open" });
+
+      // Start older refresh (epoch 1): bumps p1 and p2, then pauses before bumping repoEpochs.
+      const olderRefresh = yield* Effect.forkChild(service.refreshAfterTurn("p1" as ProjectId));
+      yield* Deferred.await(pauseFirstP2);
+
+      // Populate p1's lastGoodSummary under epoch 1 with the stale title.
+      assert.strictEqual((yield* service.summary(refP1)).title, "Stale v1");
+
+      // Expire the index so the newer refresh on p2 updates p2 and repoEpochs to epoch 2 without touching p1.
+      yield* TestClock.adjust("61 seconds");
+      currentTitle = "Fresh v2";
+      yield* service.refreshAfterTurn("p2" as ProjectId);
+      assert.strictEqual((yield* service.summary(refP1)).title, "Fresh v2");
+
+      // Resume the older refresh; its bumpRepoEpoch(repo, 1) must not regress repoEpochs back to 1.
+      yield* Deferred.succeed(releaseFirstP2, undefined);
+      yield* Fiber.join(olderRefresh);
+      assert.strictEqual((yield* service.summary(refP1)).title, "Fresh v2");
+
+      // Also verify bumpProjectEpoch cannot regress: pause an older warm refresh on project:p1
+      // before it writes projectEpochs[p2] and repoEpochs, let a newer refresh complete, then resume.
+      yield* service.list({ state: "open" });
+      pauseWave2Armed = true;
+      const olderWave2 = yield* Effect.forkChild(service.refreshAfterTurn("p1" as ProjectId));
+      yield* Deferred.await(pauseSecondWaveP1);
+
+      currentTitle = "Fresh v3";
+      yield* service.refreshAfterTurn("p2" as ProjectId);
+      const readsBeforeV3 = summaryReads;
+      assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
+      assert.strictEqual(summaryReads, readsBeforeV3 + 1);
+
+      yield* Deferred.succeed(releaseSecondWaveP1, undefined);
+      yield* Fiber.join(olderWave2);
+      // Epoch for p2 stays at the newer refresh, hitting the cached v3 summary without regressing.
+      assert.strictEqual((yield* service.summary(refP2)).title, "Fresh v3");
+      assert.strictEqual(summaryReads, readsBeforeV3 + 1);
     }),
 );

@@ -3486,24 +3486,39 @@ export const make = Effect.gen(function* () {
     bumpEpoch(refEpochs, ref, (evicted) => {
       refEpochFloor = Math.max(refEpochFloor, evicted);
     });
+  const setMonotonicBoundedEpoch = <K>(
+    epochs: Map<K, number>,
+    key: K,
+    epoch: number,
+    floor: number,
+    onEvict: (evicted: number) => number,
+  ) => {
+    const current = Math.max(epochs.get(key) ?? 0, floor);
+    if (epoch <= current) return;
+    epochs.delete(key);
+    let nextFloor = floor;
+    if (epochs.size >= REF_EPOCH_CAPACITY) {
+      const oldest = epochs.keys().next().value;
+      if (oldest !== undefined) {
+        const evicted = epochs.get(oldest);
+        if (evicted !== undefined) {
+          nextFloor = onEvict(evicted);
+        }
+        epochs.delete(oldest);
+      }
+    }
+    epochs.set(key, Math.max(nextFloor, epoch));
+  };
   const bumpRepoRefEpoch = (
     ref: Pick<PullRequestRef, "host" | "repository" | "number">,
     epoch: number,
   ) => {
     const repoScope = repoRefScope(ref);
     if (repoScope === null) return;
-    repoRefEpochs.delete(repoScope);
-    if (repoRefEpochs.size >= REF_EPOCH_CAPACITY) {
-      const oldest = repoRefEpochs.keys().next().value;
-      if (oldest !== undefined) {
-        const evicted = repoRefEpochs.get(oldest);
-        if (evicted !== undefined) {
-          repoRefEpochFloor = Math.max(repoRefEpochFloor, evicted);
-        }
-        repoRefEpochs.delete(oldest);
-      }
-    }
-    repoRefEpochs.set(repoScope, epoch);
+    setMonotonicBoundedEpoch(repoRefEpochs, repoScope, epoch, repoRefEpochFloor, (evicted) => {
+      repoRefEpochFloor = Math.max(repoRefEpochFloor, evicted);
+      return repoRefEpochFloor;
+    });
   };
   const bumpRefEpoch = (ref: PullRequestRef): number => {
     const next = bumpSingleRefEpoch(ref);
@@ -3513,18 +3528,10 @@ export const make = Effect.gen(function* () {
   const bumpRepoEpoch = (ref: Pick<PullRequestRef, "host" | "repository">, epoch: number) => {
     const scope = repoScopeKey(ref);
     if (scope === null) return;
-    repoEpochs.delete(scope);
-    if (repoEpochs.size >= REF_EPOCH_CAPACITY) {
-      const oldest = repoEpochs.keys().next().value;
-      if (oldest !== undefined) {
-        const evicted = repoEpochs.get(oldest);
-        if (evicted !== undefined) {
-          repoEpochFloor = Math.max(repoEpochFloor, evicted);
-        }
-        repoEpochs.delete(oldest);
-      }
-    }
-    repoEpochs.set(scope, epoch);
+    setMonotonicBoundedEpoch(repoEpochs, scope, epoch, repoEpochFloor, (evicted) => {
+      repoEpochFloor = Math.max(repoEpochFloor, evicted);
+      return repoEpochFloor;
+    });
   };
   const filesViewedEpochs = new Map<string, number>();
   const filesViewedEpoch = (ref: PullRequestRef) => filesViewedEpochs.get(refScope(ref)) ?? 0;
@@ -4448,15 +4455,10 @@ export const make = Effect.gen(function* () {
   });
 
   const bumpProjectEpoch = (projectId: ProjectId, epoch: number) => {
-    projectEpochs.delete(projectId);
-    if (projectEpochs.size >= REF_EPOCH_CAPACITY) {
-      const oldest = projectEpochs.keys().next().value;
-      if (oldest !== undefined) {
-        projectEpochFloor = Math.max(projectEpochFloor, projectEpochs.get(oldest)!);
-        projectEpochs.delete(oldest);
-      }
-    }
-    projectEpochs.set(projectId, epoch);
+    setMonotonicBoundedEpoch(projectEpochs, projectId, epoch, projectEpochFloor, (evicted) => {
+      projectEpochFloor = Math.max(projectEpochFloor, evicted);
+      return projectEpochFloor;
+    });
   };
 
   const invalidate: PullRequestService["Service"]["invalidate"] = Effect.fn(
@@ -4600,7 +4602,7 @@ export const make = Effect.gen(function* () {
     }
     const epoch = ++epochCounter;
     // A push can open or move a PR; a plain turn waits for the listing TTL to spare the API quota.
-    if (options?.pushed === true) listingsEpoch = epoch;
+    if (options?.pushed === true) listingsEpoch = Math.max(listingsEpoch, epoch);
     for (const affectedProjectId of affectedProjectIds) {
       bumpProjectEpoch(affectedProjectId, epoch);
       yield* readCache.invalidate(`project:${affectedProjectId}`);

@@ -4,6 +4,7 @@ import { pullRequestPendingEditsFor } from "@t3tools/client-runtime/state/pull-r
 import {
   AuthSourceControlWriteScope,
   type EnvironmentId,
+  type PullRequestActivity,
   type PullRequestListEntry,
   type PullRequestRef,
   type ProjectId,
@@ -137,7 +138,18 @@ export function usePullRequestDetail(
     restoreDetail: true,
   });
   const pendingEdits = useAtomValue(pullRequestPendingEditsFor(environmentId, reference));
-  const activity = activityQuery.data;
+  // Retain loaded activity for the same PR when reads defer (e.g. backgrounded thread) so open editors stay mounted.
+  const [retainedActivity, setRetainedActivity] = useState<{
+    readonly key: string;
+    readonly data: PullRequestActivity | null;
+  }>(() => ({ key: scopeKey, data: activityQuery.data }));
+  const currentRetainedActivity = retainedActivity.key === scopeKey ? retainedActivity.data : null;
+  if (retainedActivity.key !== scopeKey) {
+    setRetainedActivity({ key: scopeKey, data: activityQuery.data });
+  } else if (activityQuery.data !== null && activityQuery.data !== retainedActivity.data) {
+    setRetainedActivity({ key: scopeKey, data: activityQuery.data });
+  }
+  const activity = activityQuery.data ?? currentRetainedActivity;
   const resolvedCoreDetail = resolveDisplayedPullRequestDetail({
     live: liveDetail,
     cached: cachedDetail,

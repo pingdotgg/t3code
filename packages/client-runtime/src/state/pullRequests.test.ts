@@ -3214,7 +3214,11 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
 
   const p2Turn = { revision: 1, scope: { projectId: p2 }, reason: "turn" as const };
   const p2TurnPushed = { revision: 1, scope: { projectId: p2 }, reason: "turn-pushed" as const };
-  expect(pullRequestRefreshMatchesRef(p2Turn, pr1)).toBe(false);
+  // Known serving project p1 excludes unrelated p2 turns; hostless refs never fall back across projects.
+  expect(pullRequestRefreshMatchesRef(p2Turn, pr1, p1)).toBe(false);
+  expect(pullRequestRefreshMatchesRef(p2Turn, pr1WithoutHost)).toBe(false);
+  // Hosted refs without a known serving project conservatively match project-scoped turns without host info.
+  expect(pullRequestRefreshMatchesRef(p2Turn, pr1)).toBe(true);
   expect(pullRequestRefreshMatchesRef(p2Turn, otherProjectPr)).toBe(true);
   // Plain non-push turns skip PR lists; pushed turns refresh only matching lists.
   expect(pullRequestRefreshMatchesList(p2Turn, { projectId: p1 })).toBe(false);
@@ -3295,12 +3299,12 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
     reason: "turn" as const,
   };
   expect(pullRequestRefreshMatchesRef(p2RepoTurn, crossProjectRef)).toBe(true);
-  expect(pullRequestRefreshMatchesRef(p2RepoTurn, pr1)).toBe(false);
+  expect(pullRequestRefreshMatchesRef(p2RepoTurn, pr1, p1)).toBe(false);
   expect(pullRequestRefreshMatchesRef(p2Turn, crossProjectRef, p2)).toBe(true);
   expect(pullRequestRefreshMatchesRef(p2Turn, pr1, p1)).toBe(false);
 
-  // Stack reader without a known serving project conservatively matches same-host project events,
-  // excludes other hosts, and narrows once the serving project is known.
+  // Ref and stack readers without a known serving project conservatively match same-host project events,
+  // exclude other hosts and hostless refs, and narrow once the serving project is known.
   const externalStackRef = {
     projectId: p1,
     host: "github.com",
@@ -3316,6 +3320,11 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
     },
     reason: "turn" as const,
   };
+  expect(pullRequestRefreshMatchesRef(p2RepoTurn, externalStackRef)).toBe(true);
+  expect(pullRequestRefreshMatchesRef(gitlabP3Turn, externalStackRef)).toBe(false);
+  expect(pullRequestRefreshMatchesRef(p2RepoTurn, externalStackRef, p1)).toBe(false);
+  expect(pullRequestRefreshMatchesRef(p2RepoTurn, externalStackRef, p2)).toBe(true);
+  expect(pullRequestRefreshMatchesRef(p2RepoTurn, pr1WithoutHost)).toBe(false);
   expect(pullRequestRefreshMatchesStack(p2RepoTurn, externalStackRef)).toBe(true);
   expect(pullRequestRefreshMatchesStack(gitlabP3Turn, externalStackRef)).toBe(false);
   expect(pullRequestRefreshMatchesStack(p2RepoTurn, externalStackRef, p1)).toBe(false);
@@ -3325,7 +3334,7 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
   // Mounted query ignores >64 unrelated events; quiet reconnect replays do not bump revision.
   let log = EMPTY_PULL_REQUEST_REFRESH_LOG;
   let mountedState = advanceScopedPullRequestRefreshState(undefined, log, (event) =>
-    pullRequestRefreshMatchesRef(event, pr1),
+    pullRequestRefreshMatchesRef(event, pr1, p1),
   );
   for (let revision = 1; revision <= 70; revision += 1) {
     log = appendPullRequestRefreshLog(log, {
@@ -3334,7 +3343,7 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
       reason: "turn",
     });
     mountedState = advanceScopedPullRequestRefreshState(mountedState, log, (event) =>
-      pullRequestRefreshMatchesRef(event, pr1),
+      pullRequestRefreshMatchesRef(event, pr1, p1),
     );
   }
   expect(mountedState.matchingRevision).toBe(0);
@@ -3351,7 +3360,7 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
   const idleState = advanceScopedPullRequestRefreshState(
     { scannedRevision: 1, matchingRevision: 0 },
     log,
-    (event) => pullRequestRefreshMatchesRef(event, pr1),
+    (event) => pullRequestRefreshMatchesRef(event, pr1, p1),
   );
   expect(idleState.matchingRevision).toBe(70);
 
@@ -3362,7 +3371,7 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
     reason: "turn",
   });
   const afterGap = advanceScopedPullRequestRefreshState(mountedState, gapped, (event) =>
-    pullRequestRefreshMatchesRef(event, pr1),
+    pullRequestRefreshMatchesRef(event, pr1, p1),
   );
   expect(afterGap.matchingRevision).toBe(75);
 
@@ -3375,7 +3384,7 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
   });
   expect(restarted.latestRevision).toBe(76);
   const afterRestart = advanceScopedPullRequestRefreshState(afterGap, restarted, (event) =>
-    pullRequestRefreshMatchesRef(event, pr1),
+    pullRequestRefreshMatchesRef(event, pr1, p1),
   );
   expect(afterRestart.matchingRevision).toBe(76);
 
@@ -3393,7 +3402,7 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
   });
   expect(nextAfterRestart.latestRevision).toBe(77);
   const afterNext = advanceScopedPullRequestRefreshState(afterRestart, nextAfterRestart, (event) =>
-    pullRequestRefreshMatchesRef(event, pr1),
+    pullRequestRefreshMatchesRef(event, pr1, p1),
   );
   expect(afterNext.matchingRevision).toBe(76);
 
@@ -4272,3 +4281,154 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
     false,
   );
 });
+
+it.effect(
+  "refreshes standalone preview and activity readers on same-host turns before serving project is known and narrows once preview answers",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const subscribed = yield* Deferred.make<void>();
+        const p1 = ProjectId.make("project-1");
+        const p2 = ProjectId.make("project-2");
+        const p3 = ProjectId.make("project-3");
+        const p4 = ProjectId.make("project-4");
+        const crossRef = {
+          projectId: p1,
+          host: "github.example.com",
+          repository: "external/oss",
+          number: 9,
+        };
+        let activityReads = 0;
+        let previewCardReads = 0;
+        const client = actionReplyClient({
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () =>
+            Stream.unwrap(
+              PubSub.subscribe(signals).pipe(
+                Effect.tap(() => Deferred.succeed(subscribed, undefined)),
+                Effect.map((subscription) => Stream.fromSubscription(subscription)),
+              ),
+            ),
+          [WS_METHODS.pullRequestsActivity]: () =>
+            Effect.sync(() => {
+              activityReads += 1;
+              return {
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+                reactions: [],
+              };
+            }),
+          [WS_METHODS.pullRequestsPreview]: () =>
+            Effect.sync(() => {
+              previewCardReads += 1;
+              // Server served the cross-project preview through same-host checkout p2.
+              return {
+                projectId: p2,
+                repository: crossRef.repository,
+                number: crossRef.number,
+                title: "External OSS PR",
+                url: "https://github.example.com/external/oss/pull/9",
+                author: null,
+                state: "open",
+                isDraft: false,
+                createdAt: "2026-10-27T08:00:00Z",
+                updatedAt: "2026-10-27T08:00:00Z",
+                observedAt: 100,
+              };
+            }),
+        });
+        const { atoms, registry } = yield* makeTestRuntime(client);
+        const activityAtom = atoms.activity({
+          environmentId: TARGET.environmentId,
+          input: crossRef,
+        });
+        const unmountActivity = registry.mount(activityAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmountActivity));
+        yield* Effect.promise(() => executeAtomQuery(registry, activityAtom));
+        yield* Deferred.await(subscribed);
+        const publishRefresh = makeRefreshStreamDriver(
+          signals,
+          registry,
+          atoms.refreshes({ environmentId: TARGET.environmentId, input: {} }),
+        );
+        expect(activityReads).toBe(1);
+
+        // Before preview answers, a same-host turn (p2) refreshes standalone activity.
+        yield* publishRefresh(
+          {
+            revision: 1,
+            scope: {
+              projectId: p2,
+              projectIds: [p2],
+              repositories: [{ host: "github.example.com", repository: "acme/api" }],
+            },
+            reason: "turn",
+          },
+          1,
+          [activityAtom],
+        );
+        expect(activityReads).toBe(2);
+
+        // A different-host turn (p4 on gitlab) is ignored even when serving project is unknown.
+        yield* publishRefresh(
+          {
+            revision: 2,
+            scope: {
+              projectId: p4,
+              projectIds: [p4],
+              repositories: [{ host: "gitlab.example.com", repository: "acme/ops" }],
+            },
+            reason: "turn",
+          },
+          2,
+          [activityAtom],
+        );
+        expect(activityReads).toBe(2);
+
+        // Once previewCard answers with serving project p2, unrelated same-host p3 is ignored while p2 refreshes both.
+        const previewCardAtom = atoms.previewCard({
+          environmentId: TARGET.environmentId,
+          input: crossRef,
+        });
+        const unmountPreview = registry.mount(previewCardAtom);
+        yield* Effect.addFinalizer(() => Effect.sync(unmountPreview));
+        yield* Effect.promise(() => executeAtomQuery(registry, previewCardAtom));
+        expect(previewCardReads).toBe(1);
+
+        yield* publishRefresh(
+          {
+            revision: 3,
+            scope: {
+              projectId: p3,
+              projectIds: [p3],
+              repositories: [{ host: "github.example.com", repository: "acme/other" }],
+            },
+            reason: "turn",
+          },
+          3,
+          [activityAtom, previewCardAtom],
+        );
+        expect(activityReads).toBe(2);
+        expect(previewCardReads).toBe(1);
+
+        yield* publishRefresh(
+          {
+            revision: 4,
+            scope: {
+              projectId: p2,
+              projectIds: [p2],
+              repositories: [{ host: "github.example.com", repository: "acme/api" }],
+            },
+            reason: "turn",
+          },
+          4,
+          [activityAtom, previewCardAtom],
+        );
+        expect(activityReads).toBe(3);
+        expect(previewCardReads).toBe(2);
+      }),
+    ),
+);

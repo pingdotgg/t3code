@@ -990,6 +990,18 @@ function scopeMatchesProject(
   return true;
 }
 
+function scopeMatchesUnknownServingHost(
+  scope: PullRequestRefreshScope,
+  target: Pick<PullRequestRef, "host">,
+): boolean {
+  if (target.host === undefined) return false;
+  if (scope.repositories === undefined || scope.repositories.length === 0) {
+    return true;
+  }
+  const targetHost = target.host.toLowerCase();
+  return scope.repositories.some((entry) => entry.host.toLowerCase() === targetHost);
+}
+
 export function pullRequestRefreshMatchesRef(
   event: PullRequestRefreshEvent,
   target: PullRequestRef,
@@ -1008,7 +1020,14 @@ export function pullRequestRefreshMatchesRef(
     return true;
   }
   if (scope.projectIds !== undefined || scope.projectId !== undefined) {
-    return scopeMatchesProject(scope, target.projectId, resolvedProjectId);
+    if (scopeMatchesProject(scope, target.projectId, resolvedProjectId)) {
+      return true;
+    }
+    // Without a known serving project, cross-project reads can route through any same-host checkout.
+    if (resolvedProjectId === undefined) {
+      return scopeMatchesUnknownServingHost(scope, target);
+    }
+    return false;
   }
   return true;
 }
@@ -1046,12 +1065,8 @@ export function pullRequestRefreshMatchesStack(
       return true;
     }
     // Without a known serving project, cross-project reads can route through any same-host checkout.
-    if (resolvedProjectId === undefined && target.host !== undefined) {
-      if (scope.repositories === undefined || scope.repositories.length === 0) {
-        return true;
-      }
-      const targetHost = target.host.toLowerCase();
-      return scope.repositories.some((entry) => entry.host.toLowerCase() === targetHost);
+    if (resolvedProjectId === undefined) {
+      return scopeMatchesUnknownServingHost(scope, target);
     }
     return false;
   }
@@ -1114,7 +1129,8 @@ export function pullRequestRefreshMatchesListStats(
   if (input.refs.length === 0) return false;
   if (event.scope === undefined) return true;
   return input.refs.some((ref) =>
-    pullRequestRefreshMatchesRef(event, ref, resolveProjectId?.(ref)),
+    // listStats only queries each ref's own project checkout, never cross-project host fallback.
+    pullRequestRefreshMatchesRef(event, ref, resolveProjectId?.(ref) ?? ref.projectId),
   );
 }
 
@@ -1627,6 +1643,10 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           execute: (input) => routedRequest(WS_METHODS.pullRequestsPreview, input),
           staleTimeMs: 60_000,
           refreshTrigger: refRefreshTrigger,
+          onAnswer: (target, value) =>
+            Effect.sync(() => {
+              recordServingProject(refreshes, target.environmentId, target.input, value.projectId);
+            }),
         }),
         {
           label,
