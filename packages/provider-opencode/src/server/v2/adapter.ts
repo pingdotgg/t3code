@@ -914,7 +914,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const sessionScope = yield* Effect.scope;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
-    const compactionBuffers = new Map<string, number>();
+    const compactionBuffers = new Map<string, number | undefined>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
@@ -4160,6 +4160,29 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     }
 
+    const readCompaction = Effect.fnUntraced(function* (directory: string) {
+      const entries = yield* client.config
+        .get({ location: { directory } })
+        .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option);
+      if (Option.isNone(entries)) {
+        compactionBuffers.delete(directory);
+        return;
+      }
+      let enabled = true;
+      let buffer: number | undefined;
+      for (const entry of entries.value) {
+        if (entry.type === "document" && entry.info.compaction) {
+          enabled = entry.info.compaction.auto ?? enabled;
+          buffer = entry.info.compaction.buffer ?? buffer;
+        }
+      }
+      // A successful read can have no configured threshold.
+      compactionBuffers.set(
+        directory,
+        enabled && buffer !== undefined && buffer > 0 ? buffer : undefined,
+      );
+    });
+
     const readModels = (directory: string) =>
       Effect.suspend(() => {
         const windows = contextWindows.get(directory) ?? new Map<string, number>();
@@ -4167,25 +4190,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
         modelVariants.set(directory, variants);
         const location = { directory };
-        const compaction = client.config.get({ location }).pipe(
-          Effect.timeout("5 seconds"),
-          Effect.orElseSucceed(() => []),
-          Effect.map((entries) => {
-            let enabled = true;
-            let buffer: number | undefined;
-            for (const entry of entries) {
-              if (entry.type === "document" && entry.info.compaction) {
-                enabled = entry.info.compaction.auto ?? enabled;
-                buffer = entry.info.compaction.buffer ?? buffer;
-              }
-            }
-            if (enabled && buffer !== undefined && buffer > 0) {
-              compactionBuffers.set(directory, buffer);
-            } else {
-              compactionBuffers.delete(directory);
-            }
-          }),
-        );
         const catalog = client.model.list({ location }).pipe(
           Effect.timeout("5 seconds"),
           Effect.tap((models) =>
@@ -4199,7 +4203,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           ),
           Effect.ignore({ log: true }),
         );
-        return Effect.all([catalog, compaction], { concurrency: 2, discard: true });
+        return Effect.all([catalog, readCompaction(directory)], { concurrency: 2, discard: true });
       });
     const readModelsOnce = (cwd: string | null | undefined) =>
       contextWindows.has(directoryOf(cwd)) ? Effect.void : readModels(directoryOf(cwd));
@@ -5035,6 +5039,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
+      if (!compactionBuffers.has(location.directory)) {
+        yield* readCompaction(location.directory);
+      }
       const command = bare ? commandOf(text) : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(

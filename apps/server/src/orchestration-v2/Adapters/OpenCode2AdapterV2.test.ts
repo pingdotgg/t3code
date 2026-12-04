@@ -6957,14 +6957,16 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         }),
         event("session.execution.succeeded", { sessionID: SESSION }),
       ];
+      let configReads = 0;
       const runtime = yield* openCode2ReplayRuntimeWithInstructions(entries, {
-        configDocuments: (directory) =>
-          directory === custom
-            ? [
-                { type: "document", info: { compaction: { auto: false, buffer: 8000 } } },
-                { type: "document", info: { compaction: { auto: true } } },
-              ]
-            : [],
+        configDocuments: (directory) => {
+          if (directory !== custom) return [];
+          if (++configReads === 1) throw new Error("Temporary config read failure");
+          return [
+            { type: "document", info: { compaction: { auto: false, buffer: 8000 } } },
+            { type: "document", info: { compaction: { auto: true } } },
+          ];
+        },
       });
       const customPolicy = { ...policy(), cwd: custom };
       const thread = yield* runtime.ensureThread({
