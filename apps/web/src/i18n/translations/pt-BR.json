@@ -22288,5 +22288,7 @@
   "08ec49219b8af68b": "Listar esta imagem de disco exige mais de 128 MB de dados.",
   "4759a926847895e6": "Esta imagem de disco contém mais de 100.000 itens.",
   "329513aa4f6f5551": "Esta imagem de disco usa um formato de compressão que não pode ser pré-visualizado. Imagens zlib e ADC são compatíveis.",
-  "9f09c8b236bb151d": "Este arquivo está armazenado compactado e não pode ser pré-visualizado."
+  "9f09c8b236bb151d": "Este arquivo está armazenado compactado e não pode ser pré-visualizado.",
+  "a566f3a686c0a46f": "concluída",
+  "153dca26049e2574": "Concluída"
 }
