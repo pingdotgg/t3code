@@ -3171,7 +3171,9 @@ it.layer(
         );
         yield* Ref.set(h.instances, [replacement.instance]);
         yield* PubSub.publish(h.changes, undefined);
-        yield* Fiber.join(rebuilt);
+        const rebuiltProviders = yield* Fiber.join(rebuilt);
+        // Clients holding the old instance's snapshots must fetch them again.
+        assert.isDefined(Option.getOrThrow(rebuiltProviders)[0]?.workspaceRescannedAt);
         yield* h.seed("/workspace");
         yield* h.seed("/barrier");
         // The forwarder pulls the second report only after queueing the first.
