@@ -306,12 +306,18 @@ export function closeLayoutTabsByUser(tabIds: readonly string[]): void {
     const rememberedNonSurfaces: typeof locations = [];
     const rememberNonSurface = (location: (typeof locations)[number]) => {
       const { tab } = location;
-      // Tabs remembered earlier reopen later and are still absent at insertion.
+      // Later-restored tabs and tabs without a saved position are absent at insertion.
       const index =
         location.tabIndex -
-        rememberedNonSurfaces.filter(
+        locations.filter(
           (earlier) =>
-            earlier.pane.id === location.pane.id && earlier.tabIndex < location.tabIndex,
+            earlier.pane.id === location.pane.id &&
+            earlier.tabIndex < location.tabIndex &&
+            (rememberedNonSurfaces.includes(earlier) ||
+              (earlier.tab.content.kind !== "chat" &&
+                earlier.tab.content.kind !== "issues" &&
+                earlier.tab.content.kind !== "pull-requests" &&
+                earlier.tab.content.kind !== "workflows")),
         ).length;
       rememberedNonSurfaces.push(location);
       if (tab.content.kind === "chat") {
