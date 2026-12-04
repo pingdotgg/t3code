@@ -6937,7 +6937,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           location: { directory: custom },
           data: modelCatalog.data.map((model) => ({
             ...model,
-            limit: { context: 64000, input: 48000, output: 8000 },
+            limit: { context: 48000, input: 96000, output: 8000 },
           })),
         }),
         out("session.create", {
@@ -6959,6 +6959,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       ];
       let configUnavailable = true;
       const runtime = yield* openCode2ReplayRuntimeWithInstructions(entries, {
+        version: "2.4.3",
         configDocuments: (directory) => {
           if (directory !== custom) return [];
           if (configUnavailable) {
@@ -6998,6 +6999,59 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         maxTokens: 48000,
         autoCompactThreshold: 40000,
       });
+    }),
+  );
+
+  it.effect("reloads the compaction buffer on the first turn after reconnecting", () =>
+    Effect.gen(function* () {
+      let buffer = 8000;
+      const prompt = [out("session.prompt", { sessionID: SESSION, text: "<any>" }), promptAccepted];
+      const runtime = yield* openCode2ReplayRuntimeWithInstructions(
+        [
+          ...opening,
+          out("session.create", {
+            location: { directory: WORK },
+            model: "<any>",
+            permissions: t3Rules,
+          }),
+          replyData("session.create", sessionInfo()),
+          ...prompt,
+          ...reconnected({}, "succeeded"),
+          ...prompt,
+          event("session.step.ended", {
+            sessionID: SESSION,
+            assistantMessageID: "msg_after_reconnect",
+            finish: "stop",
+            cost: 0,
+            tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ],
+        {
+          configDocuments: () => [{ type: "document", info: { compaction: { buffer } } }],
+        },
+      );
+      const thread = yield* runtime.ensureThread({
+        threadId,
+        modelSelection: bigPickle,
+        runtimePolicy: policy(),
+      });
+      const terminal = yield* terminalOf(runtime).pipe(Effect.forkScoped);
+      yield* runtime.startTurn(turnInput(thread));
+      yield* Fiber.join(terminal);
+      buffer = 16000;
+      const settled = yield* runtime.events.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "provider_turn.updated" && event.providerTurn.completedAt !== null,
+        ),
+        Stream.runHead,
+        Effect.forkScoped,
+      );
+      yield* runtime.startTurn(turnInput(thread));
+      const turn = Option.getOrUndefined(yield* Fiber.join(settled));
+      assert(turn?.type === "provider_turn.updated");
+      assert.equal(turn.providerTurn.tokenUsage?.autoCompactThreshold, 144000);
     }),
   );
 

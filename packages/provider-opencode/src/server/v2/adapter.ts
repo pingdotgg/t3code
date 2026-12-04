@@ -914,7 +914,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     const sessionScope = yield* Effect.scope;
     // Project config changes model limits; key by directory because this runtime serves all instance threads.
     const contextWindows = new Map<string, Map<string, number>>();
-    const compactionBuffers = new Map<string, number | undefined>();
+    let compactionBuffers = new Map<string, number | undefined>();
     const modelVariants = new Map<string, Map<string, ReadonlySet<string>>>();
     const directoryOf = (cwd: string | null | undefined) => cwd ?? host.paths.cwd;
     const windowOf = (cwd: string | null | undefined, model: string) =>
@@ -3997,6 +3997,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const previous = currentScope;
       connection = next;
       client = next.client;
+      compactionBuffers = new Map();
       nativeGoalSupport = supportsNativeGoals();
       session = {
         ...session,
@@ -4161,11 +4162,13 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     }
 
     const readCompaction = Effect.fnUntraced(function* (directory: string) {
+      // A read started before reconnect must only update the previous connection's cache.
+      const buffers = compactionBuffers;
       const entries = yield* client.config
         .get({ location: { directory } })
         .pipe(Effect.timeout(INVENTORY_TIMEOUT), Effect.option);
       if (Option.isNone(entries)) {
-        compactionBuffers.delete(directory);
+        buffers.delete(directory);
         return;
       }
       let enabled = true;
@@ -4177,10 +4180,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
       }
       // A successful read can have no configured threshold.
-      compactionBuffers.set(
-        directory,
-        enabled && buffer !== undefined && buffer > 0 ? buffer : undefined,
-      );
+      buffers.set(directory, enabled && buffer !== undefined && buffer > 0 ? buffer : undefined);
     });
 
     const readModels = (directory: string) =>
@@ -4190,13 +4190,17 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         const variants = modelVariants.get(directory) ?? new Map<string, ReadonlySet<string>>();
         modelVariants.set(directory, variants);
         const location = { directory };
+        const capsInputWindow = compareSemverVersions(connection.version, "2.2.5") >= 0;
         const catalog = client.model.list({ location }).pipe(
           Effect.timeout(INVENTORY_TIMEOUT),
           Effect.tap((models) =>
             Effect.sync(() => {
               for (const model of models.data) {
                 const slug = `${model.providerID}/${model.id}`;
-                windows.set(slug, model.limit.input ?? model.limit.context);
+                const { input, context } = model.limit;
+                const window =
+                  capsInputWindow && input && context ? Math.min(input, context) : input || context;
+                windows.set(slug, window);
                 variants.set(slug, new Set(model.variants.map((variant) => variant.id)));
               }
             }),
