@@ -1,8 +1,8 @@
 import { CommandId, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
-import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 
 import { T3_HOME } from "../e2e.config.ts";
@@ -10,7 +10,6 @@ import { SECOND_HOME, startSecondServer } from "./second-server.ts";
 import { ScenarioError } from "./shell.ts";
 import { environmentId, makeState, rpcClient, runPromise, test, WEB } from "./t3.ts";
 
-const isScenarioError = Schema.is(ScenarioError);
 const decodePairing = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
 );
@@ -118,6 +117,24 @@ test(
           const projectId = projects.find((entry) => entry.workspaceRoot === remoteProject)?.id;
           if (projectId === undefined)
             return yield* new ScenarioError({ message: "Missing worker project" });
+          // Until its first probe finishes, the replay provider advertises only a placeholder model.
+          for (const connection of [primary, client]) {
+            yield* connection.subscribeServerConfig({}).pipe(
+              Stream.filter((event) =>
+                (event.type === "snapshot"
+                  ? event.config.providers
+                  : event.type === "providerStatuses" || event.type === "providerStatusDeltas"
+                    ? event.payload.providers
+                    : []
+                ).some(
+                  (provider) =>
+                    provider.instanceId === "devReplay" &&
+                    (provider.models ?? []).some((model) => model.slug === "showcase"),
+                ),
+              ),
+              Stream.runHead,
+            );
+          }
           return yield* launchThroughMcp(origin, {
             environmentId: yield* environmentId(host),
             projectId,
@@ -128,16 +145,7 @@ test(
               threadId: ThreadId.make(parent.threadId),
               title: "Coordinator",
             },
-          }).pipe(
-            // Before its first probe, the replay provider only advertises a placeholder model.
-            Effect.retry({
-              schedule: Schedule.spaced("250 millis"),
-              times: 40,
-              while: (error) =>
-                isScenarioError(error) &&
-                error.message.includes("Model showcase is not advertised"),
-            }),
-          );
+          });
         }).pipe(Effect.scoped),
       );
       await runPromise(

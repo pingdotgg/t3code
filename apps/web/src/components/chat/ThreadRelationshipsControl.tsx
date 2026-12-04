@@ -13,6 +13,7 @@ import {
   type RuntimeSubagent,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import { untrackedDelegatedLaunches } from "@t3tools/client-runtime/state/threads";
 import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
 import {
   deriveThreadRelationshipGraph,
@@ -751,33 +752,26 @@ export function ThreadRelationshipsPanel(props: {
   const remoteTasks = projected.filter(
     (agent): agent is RemoteSubagent => agent.remoteChild !== undefined,
   );
-  const trackedChildren = new Set(remoteTasks.map(({ remoteChild }) => threadKey(remoteChild)));
-  // A linked thread launch records its parent on the child, without creating a task on the parent.
-  const linkedLaunches = useDelegatedThreadShells(props.showLineage ? ref : null).flatMap(
-    ({ environmentId, id, source }) => {
-      const remoteChild = scopeThreadRef(environmentId, id);
-      const key = threadKey(remoteChild);
-      if (trackedChildren.has(key)) return [];
-      const status = subagentStatusFromRun(source.activityRunStatus ?? source.status);
-      return [
-        {
-          key: `launch:${key}`,
-          remote: {
-            remoteChild,
-            title: source.title,
-            providerInstanceId: source.providerInstanceId,
-            status,
-            startedAt: source.activityRunStatus
-              ? (source.activityRunStartedAt ?? null)
-              : (source.latestRunStartedAt ?? null),
-            completedAt: isFinishedAgentStatus(status)
-              ? (source.latestRunCompletedAt ?? null)
-              : null,
-          },
-        },
-      ];
-    },
-  );
+  const linkedLaunches = untrackedDelegatedLaunches(
+    useDelegatedThreadShells(props.showLineage ? ref : null),
+    remoteTasks,
+  ).map(({ environmentId, id, source }) => {
+    const remoteChild = scopeThreadRef(environmentId, id);
+    const status = subagentStatusFromRun(source.activityRunStatus ?? source.status);
+    return {
+      key: `launch:${threadKey(remoteChild)}`,
+      remote: {
+        remoteChild,
+        title: source.title,
+        providerInstanceId: source.providerInstanceId,
+        status,
+        startedAt: source.activityRunStatus
+          ? (source.activityRunStartedAt ?? null)
+          : (source.latestRunStartedAt ?? null),
+        completedAt: isFinishedAgentStatus(status) ? (source.latestRunCompletedAt ?? null) : null,
+      },
+    };
+  });
   const { remoteActive = [], remotePrevious = [] } = groupBy(
     [
       ...remoteTasks.map((remote) => ({

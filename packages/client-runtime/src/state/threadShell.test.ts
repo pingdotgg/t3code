@@ -23,6 +23,7 @@ import {
   createEnvironmentThreadShellAtoms,
   movedThreadCopyKeys,
   resolveListedAncestorThreadRef,
+  untrackedDelegatedLaunches,
 } from "./threadShell.ts";
 
 const environmentId = EnvironmentId.make("environment-v2");
@@ -499,6 +500,18 @@ describe("v2 thread shell lists", () => {
         .get(threads.navigationThreadShellsAtom)
         .map((thread) => `${thread.environmentId}/${thread.id}`);
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+    // Hidden from lists, it stays reachable from the parent: as its task when the parent has one,
+    // else from the parent's own list of linked launches.
+    const launches = registry.get(threads.delegatedThreadShellsAtom(parentRef));
+    expect(launches.map((thread) => `${thread.environmentId}/${thread.id}`)).toEqual([
+      `${remoteEnvironmentId}/${task.id}`,
+    ]);
+    expect(untrackedDelegatedLaunches(launches, undefined)).toEqual(launches);
+    expect(
+      untrackedDelegatedLaunches(launches, [
+        { remoteChild: { environmentId: remoteEnvironmentId, threadId: task.id } },
+      ]),
+    ).toEqual([]);
 
     // The helper the task started there asks for approval: the parent here hears of it.
     registry.set(snapshotAtom(remoteEnvironmentId), {
