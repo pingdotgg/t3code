@@ -626,6 +626,87 @@ it.effect(
     }),
 );
 
+it.effect("an agent's launch on the default model without options gets the default's effort", () =>
+  Effect.gen(function* () {
+    const launched: Array<ThreadLaunch.ThreadLaunchInput> = [];
+    const claude = ProviderInstanceId.make("claudeAgent");
+    const providers: ServerProvider[] = [
+      {
+        instanceId: claude,
+        driver: ProviderDriverKind.make("claudeAgent"),
+        enabled: true,
+        installed: true,
+        status: "ready",
+        version: null,
+        auth: { status: "authenticated" },
+        checkedAt: "2026-01-01T00:00:00Z",
+        models: [
+          {
+            slug: "claude-opus-5-5",
+            name: "Claude Opus 5.5",
+            isCustom: false,
+            capabilities: {
+              optionDescriptors: [
+                {
+                  id: "effort",
+                  role: "reasoning",
+                  label: "Effort",
+                  type: "select",
+                  options: [
+                    { id: "medium", label: "Medium", isDefault: true },
+                    { id: "high", label: "High" },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+        slashCommands: [],
+        skills: [],
+      },
+    ];
+    const defaultSelection: ModelSelection = {
+      instanceId: claude,
+      model: "claude-opus-5-5",
+      options: [{ id: "effort", value: "high" }],
+    };
+    const { projectId, dependencies } = clientLaunchHarness({
+      runtimeModeCeiling: "full-access",
+      launched,
+      providers,
+      overrideModel: defaultSelection,
+      callerThread: {
+        id: ThreadId.make("thread:caller"),
+        projectId: ProjectId.make("project:client-target"),
+        modelSelection: {
+          instanceId: ProviderInstanceId.make("opencode"),
+          model: "anthropic/claude-haiku-5-5",
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        providerInstanceId: ProviderInstanceId.make("opencode"),
+        activeRunId: "run:caller",
+        archivedAt: null,
+        deletedAt: null,
+      } as unknown as OrchestrationV2ThreadShell,
+    });
+    const toolkit = yield* ProjectToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(ProjectHandlers.layer).pipe(Layer.provide(dependencies)),
+      ),
+    );
+    yield* toolkit
+      .handle("t3_thread_launch", {
+        projectId,
+        title: "Worker",
+        modelSelection: { instanceId: claude, model: "claude-opus-5-5" },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.provide(dependencies));
+
+    expect(launched[0]?.modelSelection).toEqual(defaultSelection);
+  }),
+);
+
 it.effect("only a full-access client may pick the agent's own mode at launch", () =>
   Effect.gen(function* () {
     const agent = ProviderInstanceId.make("acp-agent");
