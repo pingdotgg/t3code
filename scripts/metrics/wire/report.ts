@@ -40,12 +40,12 @@ export const WireBucketSchema = Schema.Struct({
   weight: NonNegativeInt,
   raw: WireByteTotalsSchema,
   weighted: WireByteTotalsSchema,
-  scenarios: Schema.Array(WireScenarioSchema),
+  scenarios: Schema.Array(WireScenarioSchema).check(Schema.isMinLength(1)),
 });
 
 export const WireModeSummarySchema = Schema.Struct({
-  mode: Schema.Literals(["remote", "desktop-local"]),
-  buckets: Schema.Array(WireBucketSchema),
+  mode: Schema.Literals(["remote", "uncompressed"]),
+  buckets: Schema.Array(WireBucketSchema).check(Schema.isMinLength(1)),
   composite: Schema.Struct({
     rxWireBytes: NonNegativeInt,
     txWireBytes: NonNegativeInt,
@@ -61,7 +61,7 @@ export const WireTransferBenchmarkSchema = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   modes: Schema.Struct({
     remote: WireModeSummarySchema,
-    "desktop-local": WireModeSummarySchema,
+    uncompressed: WireModeSummarySchema,
   }),
 });
 export type WireTransferBenchmark = typeof WireTransferBenchmarkSchema.Type;
@@ -77,7 +77,7 @@ export type ClientWireMetric = typeof ClientWireMetricSchema.Type;
 
 export const ClientWireBenchmarkSchema = Schema.Struct({
   schemaVersion: Schema.Literal(1),
-  metrics: Schema.Array(ClientWireMetricSchema),
+  metrics: Schema.Array(ClientWireMetricSchema).check(Schema.isMinLength(1)),
 });
 export type ClientWireBenchmark = typeof ClientWireBenchmarkSchema.Type;
 
@@ -134,10 +134,10 @@ export function formatDelta(
   return `${sign}${magnitude}${pct}`;
 }
 
-const MODES = ["remote", "desktop-local"] as const;
+const MODES = ["remote", "uncompressed"] as const;
 
 function modeLabel(mode: (typeof MODES)[number]): string {
-  return mode === "remote" ? "Remote" : "Desktop local";
+  return mode === "remote" ? "Remote" : "Uncompressed";
 }
 
 function isRemoteNoise(beforeWire: number, afterWire: number): boolean {
@@ -231,7 +231,7 @@ export function compareWireSnapshots(
       if (!wirePass || !decodedPass) hasCeilingViolation = true;
       if (
         beforeComp &&
-        ((mode === "desktop-local" && afterComp.totalWireBytes > beforeComp.totalWireBytes) ||
+        ((mode === "uncompressed" && afterComp.totalWireBytes > beforeComp.totalWireBytes) ||
           (mode === "remote" &&
             afterComp.totalWireBytes > beforeComp.totalWireBytes &&
             !isRemoteNoise(beforeComp.totalWireBytes, afterComp.totalWireBytes)) ||
@@ -287,7 +287,7 @@ export function compareWireSnapshots(
           if (!pass) hasCeilingViolation = true;
           const wireChanged =
             prev !== undefined &&
-            (mode === "desktop-local"
+            (mode === "uncompressed"
               ? scenario.totalWireBytes !== prev.totalWireBytes
               : !isRemoteNoise(prev.totalWireBytes, scenario.totalWireBytes));
           const decodedChanged =
@@ -349,6 +349,23 @@ export function compareWireSnapshots(
         `| ${metric.label} | ${prevObserved === undefined ? "—" : formatValue(prevObserved, metric.unit)} | ${formatValue(metric.observed, metric.unit)} | ${formatDelta(metric.observed, prevObserved, metric.unit)} | ${formatValue(metric.ceiling, metric.unit)} | ${pass ? "PASS" : "FAIL"} |`,
       );
     }
+    const afterIds = new Set(after.client.metrics.map((m) => m.id));
+    for (const prev of before.client?.metrics ?? []) {
+      if (!afterIds.has(prev.id)) {
+        hasRegression = true;
+        lines.push(
+          `| ${prev.label} | ${formatValue(prev.observed, prev.unit)} | MISSING | — | ${formatValue(prev.ceiling, prev.unit)} | FAIL |`,
+        );
+      }
+    }
+  } else if (before.client) {
+    hasRegression = true;
+    lines.push("", "### Client wire efficiency", "", "Missing from candidate snapshot.");
+  }
+
+  if (!after.server && before.server) {
+    hasRegression = true;
+    lines.push("", "### Server composite (RX + TX)", "", "Missing from candidate snapshot.");
   }
 
   return {

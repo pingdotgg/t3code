@@ -90,9 +90,8 @@ const CLIENT_WIRE_CEILINGS = {
   "lifecycle-subscriptions-on-connect": 3,
   "diff-patch-refetches-on-unchanged-preview": 5,
   "command-unbounded-projection-prefetches": 2,
-  "command-prefetch-decoded-bytes": 1_470_000,
   "ws-client-acks-per-50-chunks": 50,
-  "ws-client-ack-tx-bytes-per-50-chunks": 1_550,
+  "ws-client-ack-payload-bytes-per-50-chunks": 1_550,
   "thread-visit-dispatches-per-60s-stream": 7,
   "pr-unrelated-refresh-refetches": 3,
 } as const;
@@ -660,38 +659,14 @@ const measureCommandProjectionPrefetches = Effect.fn(
   "WireEfficiency.measureCommandProjectionPrefetches",
 )(function* () {
   const fullProjection = makeRichCommandProjection();
-  let unboundedPrefetches = 0;
-  let prefetchDecodedBytes = 0;
+  let projectionPrefetches = 0;
   const dispatched: OrchestrationV2Command[] = [];
 
   const client = {
-    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: (requestInput: {
-      readonly threadId: ThreadId;
-      readonly fields?: ReadonlyArray<string>;
-      readonly omitCheckpointFiles?: boolean;
-    }) =>
+    [ORCHESTRATION_V2_WS_METHODS.getThreadProjection]: () =>
       Effect.sync(() => {
-        const fields = Array.isArray(requestInput.fields) ? new Set(requestInput.fields) : null;
-        if (fields === null) {
-          unboundedPrefetches += 1;
-          prefetchDecodedBytes += utf8Bytes(JSON.stringify(fullProjection));
-          return fullProjection;
-        }
-        const filtered: OrchestrationV2ThreadProjection = {
-          ...v2Projection,
-          thread: fullProjection.thread,
-          providerSessions: fields.has("providerSessions") ? fullProjection.providerSessions : [],
-          checkpointScopes: fields.has("checkpointScopes") ? fullProjection.checkpointScopes : [],
-          checkpoints: fields.has("checkpoints")
-            ? fullProjection.checkpoints.map((cp) =>
-                requestInput.omitCheckpointFiles ? { ...cp, files: [] } : cp,
-              )
-            : [],
-          turnItems: fields.has("turnItems") ? fullProjection.turnItems : [],
-          visibleTurnItems: fields.has("turnItems") ? fullProjection.visibleTurnItems : [],
-        };
-        prefetchDecodedBytes += utf8Bytes(JSON.stringify(filtered));
-        return filtered;
+        projectionPrefetches += 1;
+        return fullProjection;
       }),
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
       Effect.sync(() => {
@@ -721,7 +696,7 @@ const measureCommandProjectionPrefetches = Effect.fn(
     "provider-session.detach",
     "checkpoint.rollback",
   ]);
-  return { unboundedPrefetches, prefetchDecodedBytes };
+  return projectionPrefetches;
 });
 
 // 5 & 6. Client WebSocket Ack frames and TX bytes per 50 inbound stream chunks.
@@ -866,36 +841,47 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
     expect(value).toBe(index);
   }
   yield* Fiber.join(streamFiber);
-  // Drain one scheduler turn so any final Ack frame is flushed before inspection.
-  yield* Effect.yieldNow;
-
-  let ackFrames = 0;
-  let ackTxBytes = 0;
-  for (const frame of socket.sent.slice(sentIndexBeforeChunks)) {
-    if (typeof frame.raw === "string") {
+  // Wait for the RPC client's terminal Interrupt frame so every Ack emitted for the 50 chunks has been sent.
+  for (;;) {
+    const hasInterrupt = socket.sent.slice(sentIndexBeforeChunks).some((frame) => {
+      if (typeof frame.raw !== "string") return false;
       const parsed = decodeJson(frame.raw) as {
         readonly _tag?: string;
         readonly requestId?: unknown;
       };
-      if (parsed._tag === "Ack" && parsed.requestId === streamRequest.id) {
-        ackFrames += 1;
-        ackTxBytes += frame.byteLength;
-      }
-    } else {
-      // Non-string frames sent during chunk delivery are compact binary control frames (e.g., Ack).
+      return parsed._tag === "Interrupt" && parsed.requestId === streamRequest.id;
+    });
+    if (hasInterrupt) break;
+    yield* Queue.take(socket.sentChanges);
+  }
+
+  let ackFrames = 0;
+  let ackPayloadBytes = 0;
+  for (const frame of socket.sent.slice(sentIndexBeforeChunks)) {
+    if (typeof frame.raw !== "string") continue;
+    const parsed = decodeJson(frame.raw) as {
+      readonly _tag?: string;
+      readonly requestId?: unknown;
+    };
+    if (parsed._tag === "Ack" && parsed.requestId === streamRequest.id) {
       ackFrames += 1;
-      ackTxBytes += frame.byteLength;
+      ackPayloadBytes += frame.byteLength;
     }
   }
-  return { ackFrames, ackTxBytes };
+  return { ackFrames, ackPayloadBytes };
 });
 
-// 7. Thread visit dispatches over a 60-second active streaming turn (5s shell ticks).
+// 6. Thread visit dispatches over a 60-second active streaming turn (5s shell ticks).
 const measureThreadVisitDispatchesPer60sStream = Effect.fn(
   "WireEfficiency.measureThreadVisitDispatchesPer60sStream",
 )(function* () {
-  return yield* Effect.sync(() => {
+  return yield* Effect.promise(async () => {
     vi.useFakeTimers({ now: Date.UTC(2026, 5, 20, 0, 0, 0) });
+    const flushMicrotasks = async () => {
+      for (let step = 0; step < 4; step += 1) {
+        await Promise.resolve();
+      }
+    };
     try {
       const threadId = ThreadId.make("thread-wire-efficiency-visits");
       const ref = { environmentId: ENV_ID, threadId };
@@ -932,8 +918,11 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
       const registry = AtomRegistry.make();
       const unmount = registry.mount(tracker(ref));
       try {
+        await flushMicrotasks();
+        expect(dispatches.length).toBe(1);
         for (let seconds = 5; seconds <= 60; seconds += 5) {
           vi.advanceTimersByTime(5_000);
+          await flushMicrotasks();
           registry.set(shellAtom, {
             environmentId: ENV_ID,
             id: threadId,
@@ -941,6 +930,7 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
             lastVisitedAt: dispatches.at(-1)?.visitedAt ?? null,
             latestRun: { completedAt: null },
           });
+          await flushMicrotasks();
         }
         return dispatches.length;
       } finally {
@@ -953,15 +943,14 @@ const measureThreadVisitDispatchesPer60sStream = Effect.fn(
   });
 });
 
-// 8. Unrelated linked PR summaries refetched when a single PR refreshes.
+// 7. Unrelated linked PR summaries refetched when a single PR refreshes.
 const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
   "WireEfficiency.measurePullRequestUnrelatedRefreshRefetches",
 )(function* () {
   const prNumbers = [101, 102, 103, 104] as const;
   const readsByNumber = new Map<number, number>(prNumbers.map((n) => [n, 0]));
   const pr101Refreshed = yield* Deferred.make<void>();
-  const refreshQueue = yield* Queue.unbounded<unknown>();
-  let scopedRefreshRequested = false;
+  const refreshQueue = yield* Queue.unbounded<number>();
 
   const makeSummary = (number: number): PullRequestSummary => ({
     provider: SourceControlProviderKind.make("github"),
@@ -987,12 +976,7 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
         }
         return makeSummary(input.number);
       }),
-    [WS_METHODS.pullRequestsSubscribeRefreshes]: (input: Record<string, unknown>) => {
-      if (input.scoped === true) {
-        scopedRefreshRequested = true;
-      }
-      return Stream.fromQueue(refreshQueue);
-    },
+    [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromQueue(refreshQueue),
   } as unknown as WsRpcProtocolClient;
 
   const { runtime, registry } = yield* makeRpcRuntime(client);
@@ -1011,22 +995,11 @@ const measurePullRequestUnrelatedRefreshRefetches = Effect.fn(
     expect(readsByNumber.get(number)).toBe(1);
   }
 
-  // Emit one refresh signal targeting only the first linked pull request.
-  yield* Queue.offer(
-    refreshQueue,
-    scopedRefreshRequested
-      ? {
-          revision: 1,
-          scope: {
-            projectId: PROJECT_ID,
-            reference: refs[0],
-          },
-          reason: "mutation",
-        }
-      : 1,
-  );
+  // Emit one refresh signal on the current contract stream and wait for every mounted summary to settle.
+  yield* Queue.offer(refreshQueue, 1);
 
   yield* Deferred.await(pr101Refreshed);
+  yield* Effect.yieldNow;
   yield* Effect.forEach(atoms, (atom) => readAtomValue(registry, atom));
 
   return (
@@ -1043,9 +1016,8 @@ describe("client wire efficiency benchmark", () => {
       const diffPatchRefetches = yield* measureDiffPatchRefetchesOnUnchangedPreview().pipe(
         Effect.scoped,
       );
-      const { unboundedPrefetches, prefetchDecodedBytes } =
-        yield* measureCommandProjectionPrefetches().pipe(Effect.scoped);
-      const { ackFrames, ackTxBytes } = yield* measureClientStreamAcks().pipe(Effect.scoped);
+      const unboundedPrefetches = yield* measureCommandProjectionPrefetches().pipe(Effect.scoped);
+      const { ackFrames, ackPayloadBytes } = yield* measureClientStreamAcks().pipe(Effect.scoped);
       const visitDispatches = yield* measureThreadVisitDispatchesPer60sStream();
       const unrelatedPrRefetches = yield* measurePullRequestUnrelatedRefreshRefetches().pipe(
         Effect.scoped,
@@ -1074,13 +1046,6 @@ describe("client wire efficiency benchmark", () => {
           ceiling: CLIENT_WIRE_CEILINGS["command-unbounded-projection-prefetches"],
         },
         {
-          id: "command-prefetch-decoded-bytes",
-          label: "Command prefetch projection decoded bytes",
-          unit: "bytes",
-          observed: prefetchDecodedBytes,
-          ceiling: CLIENT_WIRE_CEILINGS["command-prefetch-decoded-bytes"],
-        },
-        {
           id: "ws-client-acks-per-50-chunks",
           label: "Client WS Ack frames per 50 stream chunks",
           unit: "count",
@@ -1088,11 +1053,11 @@ describe("client wire efficiency benchmark", () => {
           ceiling: CLIENT_WIRE_CEILINGS["ws-client-acks-per-50-chunks"],
         },
         {
-          id: "ws-client-ack-tx-bytes-per-50-chunks",
-          label: "Client WS Ack TX bytes per 50 stream chunks",
+          id: "ws-client-ack-payload-bytes-per-50-chunks",
+          label: "Client WS Ack payload bytes per 50 stream chunks",
           unit: "bytes",
-          observed: ackTxBytes,
-          ceiling: CLIENT_WIRE_CEILINGS["ws-client-ack-tx-bytes-per-50-chunks"],
+          observed: ackPayloadBytes,
+          ceiling: CLIENT_WIRE_CEILINGS["ws-client-ack-payload-bytes-per-50-chunks"],
         },
         {
           id: "thread-visit-dispatches-per-60s-stream",

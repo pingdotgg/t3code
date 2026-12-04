@@ -26,8 +26,8 @@ Payload budgets are enforced in
 [`transferBudgetV2.integration.test.ts`](../../apps/server/integration/transferBudgetV2.integration.test.ts)
 (whose opt-in objects are typed `Required` against contracts so new client opt-ins must be tested)
 and reported on PRs by `TransferBudgetReport.integration.ts`. Broad bidirectional (RX + TX) wire
-transfer across real HTTP, SSE, and WebSocket handlers (in both compressed `remote` and uncompressed
-`desktop-local` modes) is enforced in
+transfer across real HTTP, SSE, and WebSocket handlers (in both `remote` compressed and
+`uncompressed` modes) is enforced in
 [`wireTransferBenchmark.integration.test.ts`](../../apps/server/integration/wireTransferBenchmark.integration.test.ts),
 and client-side subscription, prefetch, Ack, and refetch efficiency is enforced in
 [`wireEfficiency.test.ts`](../../packages/client-runtime/src/state/wireEfficiency.test.ts). Run

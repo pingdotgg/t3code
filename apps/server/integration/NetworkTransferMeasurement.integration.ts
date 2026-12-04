@@ -212,16 +212,32 @@ export interface BidirectionalWebSocketTransferTotals extends WebSocketTransferT
   readonly upgradeTxBytes: number;
 }
 
+function assertNonNegativeDelta(label: string, after: number, before: number): number {
+  const delta = after - before;
+  if (delta < 0) {
+    throw new Error(`WebSocket transfer counter ${label} moved backwards (${before} -> ${after})`);
+  }
+  return delta;
+}
+
 export function diffWebSocketTransferTotals(
   after: BidirectionalWebSocketTransferTotals,
   before: BidirectionalWebSocketTransferTotals,
 ): BidirectionalWebSocketTransferTotals {
-  const rxWireBytes = Math.max(0, after.rxWireBytes - before.rxWireBytes);
-  const txWireBytes = Math.max(0, after.txWireBytes - before.txWireBytes);
-  const rxDecodedBytes = Math.max(0, after.rxDecodedBytes - before.rxDecodedBytes);
-  const txDecodedBytes = Math.max(0, after.txDecodedBytes - before.txDecodedBytes);
-  const rxMessages = Math.max(0, after.rxMessages - before.rxMessages);
-  const txMessages = Math.max(0, after.txMessages - before.txMessages);
+  const rxWireBytes = assertNonNegativeDelta("rxWireBytes", after.rxWireBytes, before.rxWireBytes);
+  const txWireBytes = assertNonNegativeDelta("txWireBytes", after.txWireBytes, before.txWireBytes);
+  const rxDecodedBytes = assertNonNegativeDelta(
+    "rxDecodedBytes",
+    after.rxDecodedBytes,
+    before.rxDecodedBytes,
+  );
+  const txDecodedBytes = assertNonNegativeDelta(
+    "txDecodedBytes",
+    after.txDecodedBytes,
+    before.txDecodedBytes,
+  );
+  const rxMessages = assertNonNegativeDelta("rxMessages", after.rxMessages, before.rxMessages);
+  const txMessages = assertNonNegativeDelta("txMessages", after.txMessages, before.txMessages);
   return {
     wireBytes: rxWireBytes,
     decodedBytes: rxDecodedBytes,
@@ -288,11 +304,22 @@ function makeWebSocketTransferRecorder(options?: {
   let rxMessages = 0;
   let txMessages = 0;
   let pendingSends = 0;
-  const flushWaiters = new Set<() => void>();
+  let flushError: Error | null = null;
+  const flushWaiters = new Set<(error?: Error) => void>();
   const notifyFlushWaiters = () => {
+    if (flushError !== null) {
+      const error = flushError;
+      for (const waiter of flushWaiters) waiter(error);
+      flushWaiters.clear();
+      return;
+    }
     if (pendingSends > 0) return;
     for (const waiter of flushWaiters) waiter();
     flushWaiters.clear();
+  };
+  const recordFlushError = (error: Error) => {
+    if (flushError === null) flushError = error;
+    notifyFlushWaiters();
   };
   let resolveOpen: () => void = () => {};
   let rejectOpen: (error: Error) => void = () => {};
@@ -343,32 +370,36 @@ function makeWebSocketTransferRecorder(options?: {
             txMessages += 1;
           }
           let settled = false;
-          const onDone = () => {
+          const onDone = (err?: Error) => {
             if (settled) return;
             settled = true;
             pendingSends = Math.max(0, pendingSends - 1);
+            if (err) {
+              recordFlushError(err);
+              return;
+            }
             notifyFlushWaiters();
           };
           pendingSends += 1;
           try {
             if (typeof optionsOrCallback === "function") {
               rawSend.call(nextSocket, data, {}, (err) => {
-                onDone();
+                onDone(err);
                 optionsOrCallback(err);
               });
             } else if (optionsOrCallback !== undefined) {
               rawSend.call(nextSocket, data, optionsOrCallback, (err) => {
-                onDone();
+                onDone(err);
                 callback?.(err);
               });
             } else {
               rawSend.call(nextSocket, data, {}, (err) => {
-                onDone();
+                onDone(err);
                 callback?.(err);
               });
             }
           } catch (error) {
-            onDone();
+            onDone(error instanceof Error ? error : new Error(String(error)));
             throw error;
           }
         },
@@ -395,11 +426,17 @@ function makeWebSocketTransferRecorder(options?: {
         }
       });
       nextSocket.once("close", (code, reason) => {
+        const detail = reason.length > 0 ? ` (${reason.toString("utf8")})` : "";
         if (!isOpen) {
-          const detail = reason.length > 0 ? ` (${reason.toString("utf8")})` : "";
           rejectOpen(new Error(`WebSocket closed before opening with code ${code}${detail}`));
         }
-        pendingSends = 0;
+        if (pendingSends > 0) {
+          pendingSends = 0;
+          recordFlushError(
+            new Error(`WebSocket closed with code ${code}${detail} while sends were pending`),
+          );
+          return;
+        }
         notifyFlushWaiters();
       });
       nextSocket.on("message", (data) => {
@@ -440,11 +477,17 @@ function makeWebSocketTransferRecorder(options?: {
       }),
     ),
     awaitFlushed: Effect.callback<void>((resume) => {
+      if (flushError !== null) {
+        resume(Effect.die(flushError));
+        return;
+      }
       if (pendingSends === 0) {
         resume(Effect.void);
         return;
       }
-      const onFlush = () => resume(Effect.void);
+      const onFlush = (error?: Error) => {
+        resume(error ? Effect.die(error) : Effect.void);
+      };
       flushWaiters.add(onFlush);
       return Effect.sync(() => {
         flushWaiters.delete(onFlush);

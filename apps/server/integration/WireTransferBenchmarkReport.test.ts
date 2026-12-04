@@ -60,7 +60,7 @@ describe("WireTransferBenchmarkReport", () => {
   it("computes weighted bucket totals, composite sums, and clean passing reports", () => {
     const report = buildWireTransferBenchmarkReport({
       remote: { mode: "remote", scenarios: makeScenarios() },
-      desktopLocal: { mode: "desktop-local", scenarios: makeScenarios() },
+      uncompressed: { mode: "uncompressed", scenarios: makeScenarios() },
     });
 
     expect(report.schemaVersion).toBe(1);
@@ -99,7 +99,7 @@ describe("WireTransferBenchmarkReport", () => {
           },
         }),
       },
-      desktopLocal: { mode: "desktop-local", scenarios: makeScenarios() },
+      uncompressed: { mode: "uncompressed", scenarios: makeScenarios() },
     });
 
     const violations = wireTransferBenchmarkViolations(report);
@@ -110,5 +110,23 @@ describe("WireTransferBenchmarkReport", () => {
     expect(
       violations.some((v) => v.includes("remote: turn-streaming-chunks total decoded bytes")),
     ).toBe(true);
+  });
+
+  it("rejects missing or duplicate scenarios", () => {
+    const partial = makeScenarios().slice(1);
+    expect(() =>
+      buildWireTransferBenchmarkReport({
+        remote: { mode: "remote", scenarios: partial },
+        uncompressed: { mode: "uncompressed", scenarios: makeScenarios() },
+      }),
+    ).toThrow(/Missing wire benchmark scenarios/);
+
+    const duplicate = [...makeScenarios(), makeScenarios()[0]!];
+    expect(() =>
+      buildWireTransferBenchmarkReport({
+        remote: { mode: "remote", scenarios: duplicate },
+        uncompressed: { mode: "uncompressed", scenarios: makeScenarios() },
+      }),
+    ).toThrow(/Duplicate wire benchmark scenario/);
   });
 });
