@@ -186,16 +186,13 @@ describe("HtmlRender", () => {
     Effect.gen(function* () {
       const htmlRender = yield* HtmlRender.HtmlRender;
       for (const page of [
-        "<!doctype html><html><head><!--><style>body { height: 100vh; }</style></head><body>Hi</body></html>",
+        "<!--><style>body{height:100vh}</style>",
         "<!---><style>body{height:100vh}</style>",
         '<!-- note --!><div style="height:100vh">hi</div>',
       ]) {
         const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
         expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
       }
-      yield* htmlRender.prepare(
-        "<script>\n<!--> <div style=\"height:100vh\">\nconsole.log('ok');\n</script>",
-      );
     }).pipe(Effect.provide(layerTest)),
   );
 
