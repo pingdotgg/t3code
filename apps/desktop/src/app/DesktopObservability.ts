@@ -168,6 +168,8 @@ function appendBoundedOutputChunk(
       ? chunk.slice(chunk.byteLength - DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES)
       : chunk.slice();
   const chunks = [...session.chunks, { streamName, chunk: retainedChunk, offset: 0 }];
+  const trimmedStreams = new Set<"stdout" | "stderr">();
+  if (retainedChunk.byteLength < chunk.byteLength) trimmedStreams.add(streamName);
   let byteLength = session.byteLength + retainedChunk.byteLength;
   let overflow = Math.max(0, byteLength - DESKTOP_BACKEND_OUTPUT_BUFFER_MAX_BYTES);
   let firstRetainedIndex = 0;
@@ -175,6 +177,7 @@ function appendBoundedOutputChunk(
   while (overflow > 0) {
     const first = chunks[firstRetainedIndex];
     if (!first) break;
+    trimmedStreams.add(first.streamName);
     const retainedByteLength = first.chunk.byteLength - first.offset;
     if (retainedByteLength <= overflow) {
       overflow -= retainedByteLength;
@@ -197,13 +200,33 @@ function appendBoundedOutputChunk(
   );
   for (let index = firstRetainedIndex; index < firstRetainedIndex + excessChunks; index += 1) {
     const chunk = chunks[index];
-    byteLength -= chunk ? chunk.chunk.byteLength - chunk.offset : 0;
+    if (!chunk) continue;
+    trimmedStreams.add(chunk.streamName);
+    byteLength -= chunk.chunk.byteLength - chunk.offset;
   }
   firstRetainedIndex += excessChunks;
 
+  // A trimmed stream must not start with the continuation bytes of a character cut off before it.
+  const retained = chunks.slice(firstRetainedIndex);
+  for (const trimmedStream of trimmedStreams) {
+    const index = retained.findIndex((output) => output.streamName === trimmedStream);
+    const first = retained[index];
+    if (!first) continue;
+    let offset = first.offset;
+    while (
+      offset < first.chunk.byteLength &&
+      offset - first.offset < 3 &&
+      ((first.chunk[offset] ?? 0) & 0xc0) === 0x80
+    ) {
+      offset += 1;
+    }
+    byteLength -= offset - first.offset;
+    retained[index] = { ...first, offset };
+  }
+
   return {
     ...session,
-    chunks: chunks.slice(firstRetainedIndex),
+    chunks: retained,
     byteLength,
   };
 }
