@@ -25,6 +25,7 @@ vi.mock("electron", () => ({
   BrowserWindow: { fromWebContents: ownerWindow },
 }));
 
+import * as DesktopEnvironment from "../../app/DesktopEnvironment.ts";
 import * as DesktopBackendConfiguration from "../../backend/DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "../../backend/DesktopBackendManager.ts";
 import * as DesktopBackendPool from "../../backend/DesktopBackendPool.ts";
@@ -39,6 +40,7 @@ import * as DesktopIpc from "../DesktopIpc.ts";
 import {
   getLocalEnvironmentBootstraps,
   installRelayTelemetryEnabled,
+  pickFolder,
   pickProjectFavicon,
   probeRemoteEditors,
   readMedia,
@@ -222,6 +224,40 @@ describe("getLocalEnvironmentBootstraps", () => {
       assert.deepEqual(result, []);
     }).pipe(Effect.provide(bootstrapsLayer([stoppedInstance])));
   });
+});
+
+it.effect("keeps the selected folder's distro when it differs from the WSL target", () => {
+  const selectedFolder = "\\\\wsl$\\Debian\\tmp\\demo";
+  return Effect.gen(function* () {
+    const result = yield* pickFolder.handler({ targetEnvironmentId: "wsl:Ubuntu" });
+    assert.strictEqual(result, selectedFolder);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        Layer.succeed(DesktopEnvironment.DesktopEnvironment, {
+          platform: "win32",
+        } as unknown as DesktopEnvironment.DesktopEnvironment["Service"]),
+        Layer.mock(ElectronDialog.ElectronDialog)({
+          pickFolder: () => Effect.succeedSome(selectedFolder),
+        }),
+        Layer.mock(ElectronWindow.ElectronWindow)({ focusedMainOrFirst: Effect.succeedNone }),
+        DesktopBackendPool.layerTest([defaultWslInstance]),
+        DesktopAppSettings.layerTest({
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          localEnvironmentEnabled: true,
+          wslBackendEnabled: true,
+          wslDistro: "Ubuntu",
+        }),
+        DesktopWslEnvironment.layerTest({
+          isAvailable: true,
+          distros: [
+            { name: "Ubuntu", isDefault: true, version: 2 },
+            { name: "Debian", isDefault: false, version: 2 },
+          ],
+        }),
+      ),
+    ),
+  );
 });
 
 describe("toLocalBackendPath", () => {
