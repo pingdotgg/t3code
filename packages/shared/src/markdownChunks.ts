@@ -982,6 +982,7 @@ function splitMarkdownBlocks(
   let flowStart = 0;
   let parsedThrough = 0;
   let htmlStarts: Set<number> | undefined;
+  let flowDefinitions: Set<number> | undefined;
   let parseBudget = HTML_PARSE_BUDGET_CHARS;
   let afterClosedBlock = false;
   let afterPlainProse = false;
@@ -989,6 +990,7 @@ function splitMarkdownBlocks(
     flowStart = start;
     parsedThrough = start;
     htmlStarts = undefined;
+    flowDefinitions = undefined;
   };
   for (const [lineIndex, sourceLine] of sourceLines.entries()) {
     const line = knownLines && first ? sourceLine.replace(/^\uFEFF/, "") : sourceLine;
@@ -1348,6 +1350,7 @@ function splitMarkdownBlocks(
               }
               parsedThrough = end;
               htmlStarts = new Set();
+              flowDefinitions = new Set();
               if (lineIndex < end) {
                 const flowText = sourceLines.slice(flowStart, end).join("\n");
                 parseBudget -= flowText.length;
@@ -1355,6 +1358,14 @@ function splitMarkdownBlocks(
                 for (const node of flow.children) {
                   if (node.type === "html" && node.position) {
                     htmlStarts.add(flowStart + node.position.start.line - 1);
+                  }
+                }
+                const nodes: RootContent[] = [...flow.children];
+                for (const node of nodes) {
+                  if (node.type === "definition" && node.position) {
+                    flowDefinitions.add(flowStart + node.position.start.line - 1);
+                  } else if ("children" in node) {
+                    nodes.push(...node.children);
                   }
                 }
               }
@@ -1377,6 +1388,8 @@ function splitMarkdownBlocks(
           if (
             !ambiguousHtml &&
             (first ||
+              !paragraphOpen ||
+              flowDefinitions?.has(lineIndex) ||
               afterBlankLine ||
               lineIndex === definitionEnd + 1 ||
               afterHeading ||
