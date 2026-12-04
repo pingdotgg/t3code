@@ -101,6 +101,21 @@ it.effect("pull requests: groups, filters, reviews, replies and merges", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("pull requests: a stacked row's Merge quick action stays hoverable for its tooltip", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* play.expect(HtmlLocator.role("heading", { name: "Authored" })).toExist();
+
+    yield* play.press("Shift", { shift: true, editable: false });
+    const merge = HtmlLocator.role("button", { name: "Merge #142" });
+    yield* play.expect(merge).toHaveAttributes({
+      "aria-disabled": "true",
+      "aria-description": "Open this pull request to merge its stack",
+      disabled: false,
+    });
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("pull requests: reactions, replies, guide, checkout, keyboard and stacks", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });

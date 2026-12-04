@@ -1731,22 +1731,27 @@ export const PullRequestsView = Html.component({
           )
           .children(
             actions.map((action) => {
-              const stacked = action === "merge" && entry.stack !== undefined;
-              return Tooltip.Trigger(h, {
-                key: `quick:${key}:${action}`,
-                label: stacked
+              // A stacked Merge stays hoverable, unlike a disabled button, so its tooltip shows.
+              const stackTooltip =
+                action === "merge" && entry.stack !== undefined
                   ? m(
                       msg`Open this ${select({ term }, { mr: "merge request", cr: "change request", other: "pull request" })} to merge its stack`,
                     )
-                  : action === "close"
+                  : undefined;
+              return Tooltip.Trigger(h, {
+                key: `quick:${key}:${action}`,
+                label:
+                  stackTooltip ??
+                  (action === "close"
                     ? m(msg("Close immediately, or drag across rows to close several"))
-                    : m(QUICK_ACTION_IMMEDIATE[action]),
+                    : m(QUICK_ACTION_IMMEDIATE[action])),
                 render: (trigger) =>
                   trigger(
                     Button(h, {
                       variant: action === "close" ? "destructive-outline" : "outline",
                       size: "xs",
-                      disabled: busy || stacked,
+                      disabled: busy || stackTooltip !== undefined,
+                      focusableWhenDisabled: !busy && stackTooltip !== undefined,
                       onPress: PullRequestsMessage.PressedQuickAction({
                         reference: entryRef(entry),
                         action,
@@ -1754,6 +1759,7 @@ export const PullRequestsView = Html.component({
                       }),
                     }),
                   )
+                    .attr("aria-description", stackTooltip)
                     .attr("aria-label", m(quickActionNumbered(action, entry.number)))
                     .on("pointerdown", ({ button }) =>
                       action === "close" && button === 0
