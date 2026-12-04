@@ -248,6 +248,46 @@ function hiddenChildAncestorIds(
   return ancestorIds;
 }
 
+function keepTrimmedThreads<T extends ActiveShellIndexEntry | OrchestrationV2ThreadShell>(
+  rows: ReadonlyArray<T>,
+  omitOlderSettled: boolean,
+  beforeMs: number | undefined,
+  isActive: (row: T) => boolean,
+  nowMs?: number,
+): ReadonlyArray<T> {
+  const byId = new Map(rows.map((row) => [row.id, row] as const));
+  const kept = new Set<string>();
+  const queue: Array<T> = [];
+  const add = (row: T | undefined) => {
+    if (row === undefined || kept.has(row.id)) return;
+    kept.add(row.id);
+    queue.push(row);
+  };
+  for (const row of rows) {
+    if (
+      isActive(row) ||
+      (row.lineage.relationshipToParent !== "subagent" &&
+        (!isListedThreadLineage(row.lineage) ||
+          !omitOlderSettled ||
+          beforeMs === undefined ||
+          !isOlderSettledThreadShell(row, beforeMs) ||
+          row.pinnedAt != null ||
+          (row.snoozedUntil != null &&
+            (nowMs === undefined || DateTime.toEpochMillis(row.snoozedUntil) > nowMs))))
+    )
+      add(row);
+  }
+  for (let i = 0; i < queue.length; i += 1) {
+    const { lineage } = queue[i]!;
+    const parent = lineage.parentThreadId === null ? undefined : byId.get(lineage.parentThreadId);
+    if (!isListedThreadLineage(lineage)) {
+      add(parent);
+      if (omitOlderSettled) add(byId.get(lineage.rootThreadId));
+    } else if (parent?.lineage.relationshipToParent === "subagent") add(parent);
+  }
+  return rows.filter((row) => kept.has(row.id));
+}
+
 function omitIdleSubagentShellsWith(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
   facts: Pick<ShellTrimFacts, "subagentParentIds" | "remoteTaskParentIds">,
@@ -305,8 +345,11 @@ function omitOlderSettledShellsWith(
  */
 export function omitIdleSubagentShells(
   threads: ReadonlyArray<OrchestrationV2ThreadShell>,
+  options: { readonly omitIdleSubagentParents: boolean } = { omitIdleSubagentParents: false },
 ): ReadonlyArray<OrchestrationV2ThreadShell> {
-  return omitIdleSubagentShellsWith(threads, shellTrimFacts(threads));
+  return options.omitIdleSubagentParents
+    ? keepTrimmedThreads(threads, false, undefined, isLiveSubagentShell)
+    : omitIdleSubagentShellsWith(threads, shellTrimFacts(threads));
 }
 
 /**
@@ -346,6 +389,7 @@ export function omitOlderSettledShells(input: {
 
 interface ShellSubscriberOptions {
   readonly omitIdleSubagents: boolean;
+  readonly omitIdleSubagentParents: boolean;
   readonly omitOlderSettled: boolean;
 }
 
@@ -354,6 +398,23 @@ function trimShellSnapshot(
   facts: ShellTrimFacts,
   options: ShellSubscriberOptions & { readonly now: DateTime.Utc },
 ): OrchestrationV2ShellSnapshot {
+  if (options.omitIdleSubagents && options.omitIdleSubagentParents) {
+    const nowMs = DateTime.toEpochMillis(options.now);
+    const threads = keepTrimmedThreads(
+      base.threads,
+      options.omitOlderSettled,
+      facts.olderSettledBeforeMs,
+      (thread) => isLiveSubagentShell(thread) || facts.remoteTaskParentIds.has(thread.id),
+      nowMs,
+    );
+    if (!options.omitOlderSettled) return { ...base, threads };
+    const olderSettled = {
+      before: DateTime.formatIso(DateTime.makeUnsafe(facts.olderSettledBeforeMs ?? nowMs)),
+      asOfSequence: base.snapshotSequence,
+      counts: facts.olderSettledCounts,
+    };
+    return { ...base, threads, olderSettled };
+  }
   const threads = options.omitIdleSubagents
     ? omitIdleSubagentShellsWith(base.threads, facts)
     : base.threads;
@@ -374,6 +435,13 @@ function shellSubscriberThreadIds(
   options: ShellSubscriberOptions,
 ): ReadonlyArray<ThreadId> {
   const facts = shellTrimFacts(index);
+  if (options.omitIdleSubagents && options.omitIdleSubagentParents)
+    return keepTrimmedThreads(
+      index,
+      options.omitOlderSettled,
+      facts.olderSettledBeforeMs,
+      (entry) => entry.mayBeLive || entry.hasRemoteTasks,
+    ).map((entry) => entry.id);
   const subagents = index.filter(
     (entry) =>
       entry.lineage.relationshipToParent === "subagent" &&
@@ -384,7 +452,7 @@ function shellSubscriberThreadIds(
   );
   const ancestorIds = hiddenChildAncestorIds([
     ...subagents,
-    ...index.filter((entry) => entry.lineage.sideChat === true),
+    ...index.filter(({ lineage }) => lineage.sideChat === true || lineage.workflowStep === true),
   ]);
   const keptSubagentIds = new Set(subagents.map((entry) => entry.id));
   const beforeMs = facts.olderSettledBeforeMs;

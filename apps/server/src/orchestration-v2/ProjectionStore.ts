@@ -1373,6 +1373,7 @@ const shellIndexLineage = (row: {
   readonly parent_thread_id: string | null;
   readonly root_thread_id: string;
   readonly side_chat: number | null;
+  readonly workflow_step: number | null;
 }): OrchestrationV2ThreadShell["lineage"] => ({
   parentThreadId: row.parent_thread_id === null ? null : ThreadId.make(row.parent_thread_id),
   relationshipToParent:
@@ -1381,6 +1382,7 @@ const shellIndexLineage = (row: {
       : null,
   rootThreadId: ThreadId.make(row.root_thread_id),
   ...(row.side_chat === null ? {} : { sideChat: row.side_chat === 1 }),
+  ...(row.workflow_step === 1 ? { workflowStep: true } : {}),
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -9102,7 +9104,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE ${includeDeleted ? sql`1 = 1` : sql`t.deleted_at IS NULL`}${
               listedOnly
                 ? sql` AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
-                    AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1`
+                    AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+                    AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1`
                 : sql``
             }${threadId === undefined ? sql`` : sql` AND t.thread_id = ${threadId}`}${
               projectId === undefined ? sql`` : sql` AND t.project_id = ${projectId}`
@@ -10162,6 +10165,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly parent_thread_id: string | null;
         readonly root_thread_id: string;
         readonly side_chat: number | null;
+        readonly workflow_step: number | null;
         readonly delegated_from_environment_id: string | null;
         readonly delegated_from_thread_id: string | null;
         readonly delegated_from_title: string | null;
@@ -10180,6 +10184,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ${indexedField("$.lineage.parentThreadId")} AS parent_thread_id,
           ${indexedField("$.lineage.rootThreadId")} AS root_thread_id,
           ${indexedField("$.lineage.sideChat")} AS side_chat,
+          json_extract(t.payload_json, '$.lineage.workflowStep') AS workflow_step,
           ${indexedField("$.delegatedFrom.environmentId")} AS delegated_from_environment_id,
           ${indexedField("$.delegatedFrom.threadId")} AS delegated_from_thread_id,
           ${indexedField("$.delegatedFrom.title")} AS delegated_from_title,
@@ -10206,6 +10211,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               FROM orchestration_v2_projection_turn_items item ${PENDING_ITEMS_INDEX}
               WHERE item.type IN ('command_execution', 'dynamic_tool', 'subagent')
                 AND item.status NOT IN ('completed', 'interrupted', 'failed', 'cancelled')
+            )
+            OR t.thread_id IN (
+              SELECT task.thread_id FROM orchestration_v2_projection_subagents task
+                INDEXED BY orchestration_v2_projection_subagents_settled_idx
+              WHERE task.status IN ('completed', 'interrupted', 'failed', 'cancelled')
+                AND task.completion_delivery_state IN ('claimed', 'pending')
             )
             OR t.thread_id IN (
               SELECT link_request.thread_id FROM orchestration_v2_projection_turn_items link_request
@@ -10310,10 +10321,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         id: ThreadId.make(row.thread_id),
         projectId: ProjectId.make(row.project_id),
         title: row.title,
-        lineage: {
-          ...shellIndexLineage(row),
-          ...(row.workflow_step === 1 ? { workflowStep: true } : {}),
-        },
+        lineage: shellIndexLineage(row),
         ...(row.delegated_from_environment_id === null || row.delegated_from_thread_id === null
           ? {}
           : {
@@ -10387,6 +10395,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           AND t.archived_at IS NULL
           AND json_extract(t.payload_json, '$.lineage.relationshipToParent') IS NOT 'subagent'
           AND json_extract(t.payload_json, '$.lineage.sideChat') IS NOT 1
+          AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
           AND json_type(t.payload_json, '$.delegatedFrom') IS NOT 'object'
           AND json_extract(t.payload_json, '$.settledOverride') = 'settled'
           AND json_extract(t.payload_json, '$.settledAt') IS NOT NULL${

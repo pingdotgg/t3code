@@ -4451,6 +4451,8 @@ export const OrchestrationV2SubscribeShellInput = Schema.Struct({
    * servers that advertise `shellThreadFamilies`.
    */
   omitIdleSubagents: Schema.optionalKey(Schema.Boolean),
+  /** With `omitIdleSubagents`, omits idle subagent parents above only idle subagents. */
+  omitIdleSubagentParents: Schema.optionalKey(Schema.Boolean),
   /**
    * Snapshots leave out older settled threads and count them in `olderSettled`; read them with
    * `getOlderSettledThreads`. Send only to servers that advertise `shellOlderSettled`.
