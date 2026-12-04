@@ -550,7 +550,7 @@ it("keeps mixed-case local editor file links by lowercasing the scheme before sa
   ]);
 });
 
-it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before sanitizing", () => {
+it("keeps uppercase HTTP(S) and mailto link and image URLs by lowercasing approved schemes before sanitizing", () => {
   const processor = unified()
     .use(remarkParse)
     .use(CHAT_MARKDOWN_REMARK_PLUGINS)
@@ -564,7 +564,7 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
   const tree = processor.runSync(
     processor.parse(
       [
-        "[upper](HTTPS://Example.com/A?Key=Value#Part) [mixed](hTtP://Example.com/B) [js](JAVASCRIPT:alert(1))",
+        "[upper](HTTPS://Example.com/A?Key=Value#Part) [mixed](hTtP://Example.com/B) [mail](MAILTO:Hello@Example.com) [js](JAVASCRIPT:alert(1))",
         "",
         "![shot](HTTPS://Example.com/Shot.png)",
         "",
@@ -575,6 +575,7 @@ it("keeps uppercase HTTP(S) link and image URLs by lowercasing the scheme before
   expect(elements(tree).map((node) => node.properties)).toEqual([
     { href: "https://Example.com/A?Key=Value#Part" },
     { href: "http://Example.com/B" },
+    { href: "mailto:Hello@Example.com" },
     {},
     { src: "https://Example.com/Shot.png", alt: "shot", dataStandalone: true },
     {
