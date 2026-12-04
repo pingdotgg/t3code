@@ -167,6 +167,11 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           "",
         ].join("\n"),
       );
+      // An unreadable workspace file sorted first does not hide the valid one.
+      yield* fileSystem.writeFileString(
+        path.join(root, "old.code-workspace"),
+        "{ this file is incomplete",
+      );
       yield* fileSystem.writeFileString(
         path.join(root, "team.code-workspace"),
         `{
