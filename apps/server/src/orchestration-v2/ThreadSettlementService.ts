@@ -913,7 +913,8 @@ export const make = Effect.gen(function* () {
         settleActionRunAt.get(threadId) !== toMillis(settled.settledAt)
           ? settled.settledAt
           : null;
-      // Queue before closing terminals so a stop while they close still runs the script on restart.
+      // The settlement's write persisted the queue entry; marking it here keeps storage cleanup
+      // off the worktree while its terminals close.
       if (settledAt !== null) yield* pendingSettleScripts.enqueue(threadId, settledAt);
       yield* terminals.closeOnSettle({ threadId });
       if (settledAt === null) return;
