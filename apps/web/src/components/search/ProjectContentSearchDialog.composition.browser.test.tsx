@@ -105,3 +105,23 @@ it("keeps typing in the search after clicking an option toggle", async () => {
   await userEvent.keyboard(" ");
   await expect.element(matchCase).toHaveAttribute("aria-pressed", "false");
 });
+
+it("shows only the searching status while a query has no answer yet", async () => {
+  const shownMatches = search.matches;
+  search.isPending = true;
+  search.matches = [];
+  using _restore = {
+    [Symbol.dispose]() {
+      search.isPending = false;
+      search.matches = shownMatches;
+    },
+  };
+  await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+  await page.getByRole("combobox").fill("sandbox");
+
+  await expect.element(page.getByText("Searching…")).toBeVisible();
+  await expect
+    .element(page.getByText("Type to search across your project."))
+    .not.toBeInTheDocument();
+  await expect.element(page.getByText("No results found.")).not.toBeInTheDocument();
+});
