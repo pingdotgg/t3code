@@ -763,6 +763,61 @@ describe("withMarkdownDefinitions", () => {
     expect(marker! - (definitions.length + 2)).toBe(text.indexOf("[ ]"));
   });
 
+  it.each([
+    ["a blockquote", "> [release]: /quoted", 'href="/quoted"'],
+    ["a list item", "- [release]: /listed", 'href="/listed"'],
+    ["a quote in a list item", "1. > [release]:\n   > /nested", 'href="/nested"'],
+    [
+      "a quote with escapes",
+      '> [release]: <a\\<b&amp;c> "T \\"q\\" &amp;"',
+      'href="a%3Cb&#x26;c" title="T &#x22;q&#x22; &#x26;"',
+    ],
+    ["a label wrapped across quoted lines", "> [\n> release]: /wrapped", 'href="/wrapped"'],
+    ["a quote indented in a list item", "10. Intro\n\n    > [release]: /item", 'href="/item"'],
+    [
+      "a title with encoded line endings",
+      '> [release]: /quoted "a&#10;&#10;[release]: /wrong"',
+      'href="/quoted" title="a\n\n[release]: /wrong"',
+    ],
+    [
+      "a quote ending in a long line",
+      `> [release]: /quoted\n> ${"y".repeat(66_000)}`,
+      'href="/quoted"',
+    ],
+    ["a quoted paragraph", "> Text\n> [release]: /quoted", 'href="/later"'],
+    [
+      "a quoted fence in a list item",
+      "- item\n\n    > ```\n  > [release]: /no\n  > ```",
+      'href="/later"',
+    ],
+    ["a quoted fence", "> ```\n> [release]: /fenced\n> ```", 'href="/later"'],
+  ])("resolves references from definitions in %s", (_, sources, expected) => {
+    const text = `[Release notes][release]\n\n${"x".repeat(4100)}\n\n## Sources\n\n${sources}\n\n[release]: /later`;
+    const { chunks, definitions } = splitMarkdown(text);
+    expect(chunks.length).toBeGreaterThan(1);
+    expect(html(withMarkdownDefinitions(chunks[0]!.text, definitions))).toContain(expected);
+    expect(html(text)).toContain(expected);
+  });
+
+  it.each(["> [^n]: [release]: /note", "[^n]: Note\n\n    [release]: /note"])(
+    "shares a definition inside the footnote %j",
+    (footnote) => {
+      const text = `[Release notes][release]\n\n${footnote}\n\nSee[^n]\n\n[release]: /later`;
+      expect(splitMarkdown(text).definitions).toBe("[release]: </note>");
+    },
+  );
+
+  it("keeps a quoted definition local when its quote is too long to parse", () => {
+    const text = `[Release notes][release]\n\n${"x".repeat(4100)}\n\n> ${"y".repeat(70_000)}\n>\n> [release]: /quoted\n\n[release]: /later`;
+    expect(splitMarkdown(text).definitions).toBe("");
+  });
+
+  it("spends the shared budget only on the first definition of a label", () => {
+    const repeats = Array.from({ length: 10 }, () => `> [dup]: /d "${"t".repeat(1800)}"`);
+    const { definitions } = splitMarkdown(`${repeats.join("\n>\n")}\n\n[other]: /other`);
+    expect(definitions).toBe(`[dup]: </d> "${"t".repeat(1800)}"\n[other]: /other`);
+  });
+
   it("keeps shared definitions out of a trailing unclosed code fence", () => {
     const text = "[ref]: /dst\n\n```text\nshown";
     const { definitions } = splitMarkdown(text);
