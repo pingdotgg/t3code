@@ -22577,6 +22577,8 @@
   "24d193246e156196": "Espera a que termine el traslado.",
   "7ea5fbdb418e8a38": "Este hilo forma parte de otro trabajo, por eso no aparece como listo.",
   "2a8c4399600a60fd": "Revisa el trabajo al que pertenece.",
-  "fe6b8824d6dd2715": "Una tarea que este hilo dio a otra máquina no ha terminado.",
-  "f0cd661734ea3380": "Revisa esa tarea."
+  "34a46a2fa634101f": "Una tarea que este hilo dio a otra máquina no está confirmada como terminada.",
+  "b5dc609f12b4a92e": "Revisa esa tarea. Resuélvela cuando haya terminado.",
+  "0e20c827cd37efff": "La pull request vinculada cambió en su host después de la última sincronización.",
+  "9e846e727a6bec7e": "Comprueba la pull request de nuevo después de la próxima sincronización."
 }

@@ -17,11 +17,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import {
-  backgroundWorkHoldsCompletion,
-  monitorHoldsWakeCompletion,
-} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
-
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { arrayElementsEqual, threadKey } from "./entities.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
@@ -104,22 +99,6 @@ const liveRevision = (thread: OrchestrationV2ThreadShell) => {
   return revision;
 };
 
-/**
- * The digest a row's live thread must still have. A row that read pull requests from their host
- * stands on those answers until a sync runs after the read. That sync is the newer observation,
- * so from then on the row holds only if the synced facts agree with what it read.
- */
-const assessedRevision = (row: SmartCleanupRow, live: OrchestrationV2ThreadShell) => {
-  const read = row.hostRead;
-  if (read === undefined) return row.revision;
-  const readMs = DateTime.toEpochMillis(read.at);
-  return (live.pullRequests ?? []).some(
-    (link) => Date.parse(link.snapshot?.syncedAt ?? "") > readMs,
-  )
-    ? read.revision
-    : row.revision;
-};
-
 /** A report's rows, with each later inspect replacing or removing its row. */
 export function mergeSmartCleanupRows(
   report: SmartCleanupReport,
@@ -158,24 +137,17 @@ export function visibleSmartCleanupRows(
   return new Map([...rows].filter(([, row]) => shown(row, 0)));
 }
 
-const LIVE_STATUSES: ReadonlySet<OrchestrationV2ThreadShell["status"]> = new Set([
-  "queued",
-  "preparing",
-  "starting",
-  "running",
-  "waiting",
-]);
-
 /**
- * Keys of the threads with a task on another environment that is not done: its thread has a live
- * run (also one that waits on another thread, which the sidebar leaves out) or background work
- * that holds it, or its row in that environment's report has a reason of its own. The report
- * sees work the thread list does not, such as a held message.
+ * Keys of the threads with a task on another environment that is not known to be done. A task
+ * is done only when its own thread, if still active, has a row in that environment's report
+ * with no reason of its own, and has not changed since. The report sees what the thread list
+ * does not (a held message), so a missing report, row or match all count as not done.
  */
 export function remoteWorkParentKeys(
   environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly threads: Iterable<OrchestrationV2ThreadShell>;
+    /** The environment's report: null while it loads, failed, or with Smart cleanup off. */
     readonly rows: ReadonlyMap<ThreadId, SmartCleanupRow> | null;
   }>,
 ): ReadonlySet<string> {
@@ -183,21 +155,11 @@ export function remoteWorkParentKeys(
   for (const { environmentId, threads, rows } of environments) {
     for (const thread of threads) {
       const parent = thread.delegatedFrom;
-      if (
-        parent === undefined ||
-        parent.environmentId === environmentId ||
-        thread.archivedAt !== null
-      ) {
+      if (parent === undefined || parent.environmentId === environmentId || !isActive(thread)) {
         continue;
       }
-      const reason = rows?.get(thread.id)?.reason;
-      if (
-        LIVE_STATUSES.has(thread.status) ||
-        thread.activityRunStatus != null ||
-        backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
-        monitorHoldsWakeCompletion(thread) ||
-        (reason !== undefined && reason !== "follows_parent")
-      ) {
+      const row = rows?.get(thread.id);
+      if (row?.reason !== "follows_parent" || liveRevision(thread) !== row.revision) {
         keys.add(threadKey(parent));
       }
     }
@@ -206,8 +168,8 @@ export function remoteWorkParentKeys(
 }
 
 /**
- * A task a thread delegated to another machine can get new work there, which only a client
- * connected to both machines sees. While one is not done, a Ready row waits.
+ * A task a thread gave to another machine can get new work there, which only a client connected
+ * to both machines sees. A Ready row waits until that task is known to be done.
  */
 export function withholdReadyForRemoteWork(
   rows: ReadonlyMap<ThreadId, SmartCleanupRow>,
@@ -242,7 +204,7 @@ export function smartCleanupLiveDelta(
     const row = rows.get(threadId);
     if (row === undefined) {
       if (isActive(live) && !isHidden(threadId)) arrivals += 1;
-    } else if (liveRevision(live) !== assessedRevision(row, live)) {
+    } else if (liveRevision(live) !== row.revision) {
       changed.push(threadId);
     }
   }

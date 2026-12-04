@@ -22688,6 +22688,8 @@
   "24d193246e156196": "Attendez la fin du déplacement.",
   "7ea5fbdb418e8a38": "Ce fil fait partie d'un autre travail, il n'est donc pas listé comme prêt.",
   "2a8c4399600a60fd": "Vérifiez le travail auquel il appartient.",
-  "fe6b8824d6dd2715": "Une tâche que ce fil a confiée à une autre machine n'est pas terminée.",
-  "f0cd661734ea3380": "Vérifiez cette tâche."
+  "34a46a2fa634101f": "Une tâche que ce fil a confiée à une autre machine n'est pas confirmée comme terminée.",
+  "b5dc609f12b4a92e": "Vérifiez cette tâche. Clôturez-la quand elle est terminée.",
+  "0e20c827cd37efff": "La pull request associée a changé sur son hôte depuis la dernière synchronisation.",
+  "9e846e727a6bec7e": "Vérifiez de nouveau la pull request après la prochaine synchronisation."
 }

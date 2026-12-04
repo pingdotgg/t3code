@@ -4,7 +4,6 @@ import {
   smartCleanupRevision,
   type OrchestrationV2ThreadShell,
   type PullRequestSummary,
-  type SmartCleanupPullRequestFacts as PullRequestFacts,
   type SmartCleanupProtection,
   type SmartCleanupPullRequest,
   type SmartCleanupReason,
@@ -27,6 +26,35 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+
+/** What one read of a pull request says about it, from the synced snapshot or its host. */
+type PullRequestFacts = Pick<
+  PullRequestSummary,
+  | "state"
+  | "mergedAt"
+  | "closedAt"
+  | "checksState"
+  | "reviewDecision"
+  | "mergeability"
+  | "rebaseRequired"
+  | "isDraft"
+>;
+
+/**
+ * What a decision reads from one observation of a pull request. A sync stores some facts in
+ * another form than the host gives them (a missing draft flag, a brief unknown mergeability), so
+ * two observations are compared by this and not field by field.
+ */
+const standingOf = (facts: PullRequestFacts) =>
+  [
+    facts.state,
+    facts.checksState === "failing",
+    facts.checksState === "pending",
+    facts.reviewDecision === "changes-requested",
+    facts.reviewDecision === "approved",
+    facts.mergeability === "conflicting" || facts.rebaseRequired === true,
+    facts.isDraft === true,
+  ].join();
 
 export interface AssessThreadInput {
   readonly thread: OrchestrationV2ThreadShell;
@@ -89,21 +117,23 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
   const requestAt = input.openWork?.request?.at ?? thread.latestUserMessageAt ?? null;
   const protections = protectionsOf(thread);
 
-  // The host answers this row uses, by `threadPullRequestKeyOf`.
-  const hostAnswers = new Map<string, PullRequestSummary>();
   const links = visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) => {
-    const key = threadPullRequestKeyOf(link);
-    const read = input.freshPullRequests?.get(key);
-    const syncedMs = parseMs(link.snapshot?.syncedAt);
-    // A recorded merge is final, and a sync that ran after the host read is the newer
-    // observation. Neither is replaced by the host answer.
+    const snapshot = link.snapshot;
+    // A recorded merge is final: a host answer from before it does not replace it.
     const fresh =
-      link.snapshot?.state === "merged" ||
-      (read?.observedAt !== undefined && syncedMs !== null && syncedMs > read.observedAt)
+      snapshot?.state === "merged"
         ? undefined
-        : read;
-    if (fresh != null) hostAnswers.set(key, fresh);
-    const facts: PullRequestFacts | null = fresh === undefined ? link.snapshot : fresh;
+        : input.freshPullRequests?.get(threadPullRequestKeyOf(link));
+    const observed: PullRequestFacts | null = fresh === undefined ? snapshot : fresh;
+    // Only a merge is final. Any other host answer can change back before a sync records it,
+    // and no client is told when it does. So one that differs from the synced snapshot decides
+    // nothing: the row shows it, and the link counts as unsynced until the two agree.
+    const unsynced =
+      fresh != null &&
+      fresh.state !== "merged" &&
+      snapshot !== null &&
+      standingOf(fresh) !== standingOf(snapshot);
+    const facts = unsynced ? null : observed;
     // A link added after its pull request merged records finished work, as in auto-settlement.
     // Only a merge is final: one added after a close can reopen, so it keeps counting.
     const mergeMs = facts?.state === "merged" ? parseMs(endedAtOf(facts)) : null;
@@ -114,19 +144,19 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       url: link.url,
       repository: link.repository,
       number: link.number,
-      state: facts?.state ?? null,
-      endedAt: facts === null ? null : endedAtOf(facts),
+      state: observed?.state ?? null,
+      endedAt: observed === null ? null : endedAtOf(observed),
       observedAt:
-        facts === null
+        observed === null
           ? null
           : fresh == null
-            ? (link.snapshot?.syncedAt ?? null)
+            ? (snapshot?.syncedAt ?? null)
             : // A slow inspect must not make an earlier host read look newer.
               fresh.observedAt === undefined
               ? nowIso
               : DateTime.formatIso(DateTime.makeUnsafe(fresh.observedAt)),
     };
-    return [{ facts, view, watched }];
+    return [{ facts, view, watched, unsynced }];
   });
 
   const decide = (): {
@@ -257,7 +287,12 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     }
     // After the known problems, so an unread change does not hide one that needs the user.
     const unread = links.find((link) => link.facts === null);
-    if (unread !== undefined) return { reason: "pull_request_unverified", link: unread };
+    if (unread !== undefined) {
+      return {
+        reason: unread.unsynced ? "pull_request_unsynced" : "pull_request_unverified",
+        link: unread,
+      };
+    }
     if (open.length > 0) {
       const approved = open.find(
         (link) =>
@@ -312,18 +347,5 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     resultAt: thread.latestRunCompletedAt ?? null,
     pullRequests: links.map((entry) => entry.view),
     ...(link === undefined ? {} : { reasonPullRequestUrl: link.view.url }),
-    ...(hostAnswers.size === 0
-      ? {}
-      : {
-          hostRead: {
-            at: DateTime.makeUnsafe(
-              Math.min(...Array.from(hostAnswers.values(), (read) => read.observedAt ?? nowMs)),
-            ),
-            revision: smartCleanupRevision(
-              thread,
-              (entry) => hostAnswers.get(threadPullRequestKeyOf(entry)) ?? entry.snapshot,
-            ),
-          },
-        }),
   };
 }

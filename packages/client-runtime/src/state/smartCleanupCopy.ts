@@ -88,8 +88,8 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
     next: msg("Check the work it belongs to."),
   },
   delegated_work: {
-    why: msg("A task this thread gave to another machine is not done."),
-    next: msg("Check that task."),
+    why: msg("A task this thread gave to another machine is not confirmed as done."),
+    next: msg("Check that task. Settle it when it is done."),
   },
   pull_request_open: {
     why: msg("The linked pull request is open."),
@@ -102,6 +102,10 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
   moved: {
     why: msg("This thread moved to another machine."),
     next: msg("Continue the work on that machine."),
+  },
+  pull_request_unsynced: {
+    why: msg("The linked pull request changed on its host after the last sync."),
+    next: msg("Check the pull request again after the next sync."),
   },
   pull_request_unverified: {
     why: msg("The linked pull request could not be read."),

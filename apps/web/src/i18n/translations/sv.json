@@ -22430,6 +22430,8 @@
   "24d193246e156196": "Vänta tills flytten är klar.",
   "7ea5fbdb418e8a38": "Den här tråden är en del av annat arbete och listas därför inte som redo.",
   "2a8c4399600a60fd": "Kontrollera arbetet som den hör till.",
-  "fe6b8824d6dd2715": "En uppgift som den här tråden gav till en annan dator är inte klar.",
-  "f0cd661734ea3380": "Kontrollera den uppgiften."
+  "34a46a2fa634101f": "En uppgift som den här tråden gav till en annan dator är inte bekräftad som klar.",
+  "b5dc609f12b4a92e": "Kontrollera den uppgiften. Markera den som klar när den är färdig.",
+  "0e20c827cd37efff": "Den länkade pull requesten ändrades på sin värd efter den senaste synkroniseringen.",
+  "9e846e727a6bec7e": "Kontrollera pull requesten igen efter nästa synkronisering."
 }

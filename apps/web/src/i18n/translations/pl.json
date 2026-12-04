@@ -24200,6 +24200,8 @@
   "24d193246e156196": "Poczekaj na zakończenie przenoszenia.",
   "7ea5fbdb418e8a38": "Ten wątek jest częścią innej pracy, więc nie jest wymieniony jako gotowy.",
   "2a8c4399600a60fd": "Sprawdź pracę, do której należy.",
-  "fe6b8824d6dd2715": "Zadanie przekazane przez ten wątek na inny komputer nie jest ukończone.",
-  "f0cd661734ea3380": "Sprawdź to zadanie."
+  "34a46a2fa634101f": "Zadanie przekazane przez ten wątek na inny komputer nie jest potwierdzone jako ukończone.",
+  "b5dc609f12b4a92e": "Sprawdź to zadanie. Dokończ je, gdy będzie ukończone.",
+  "0e20c827cd37efff": "Powiązany pull request zmienił się na hoście po ostatniej synchronizacji.",
+  "9e846e727a6bec7e": "Sprawdź pull request ponownie po następnej synchronizacji."
 }

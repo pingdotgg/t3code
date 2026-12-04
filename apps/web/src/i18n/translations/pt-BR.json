@@ -22593,6 +22593,8 @@
   "24d193246e156196": "Aguarde o fim da mudança.",
   "7ea5fbdb418e8a38": "Esta thread faz parte de outro trabalho, por isso não aparece como pronta.",
   "2a8c4399600a60fd": "Verifique o trabalho ao qual ela pertence.",
-  "fe6b8824d6dd2715": "Uma tarefa que esta thread passou para outra máquina não foi concluída.",
-  "f0cd661734ea3380": "Verifique essa tarefa."
+  "34a46a2fa634101f": "Uma tarefa que esta thread passou para outra máquina não está confirmada como concluída.",
+  "b5dc609f12b4a92e": "Verifique essa tarefa. Conclua-a quando ela terminar.",
+  "0e20c827cd37efff": "O pull request vinculado mudou no host depois da última sincronização.",
+  "9e846e727a6bec7e": "Verifique o pull request novamente depois da próxima sincronização."
 }

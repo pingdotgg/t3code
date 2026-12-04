@@ -22644,6 +22644,8 @@
   "24d193246e156196": "Warte, bis die Verschiebung abgeschlossen ist.",
   "7ea5fbdb418e8a38": "Dieser Thread gehört zu anderer Arbeit und wird deshalb nicht als bereit aufgeführt.",
   "2a8c4399600a60fd": "Prüfe die Arbeit, zu der er gehört.",
-  "fe6b8824d6dd2715": "Eine Aufgabe, die dieser Thread an einen anderen Rechner gegeben hat, ist nicht abgeschlossen.",
-  "f0cd661734ea3380": "Prüfe diese Aufgabe."
+  "34a46a2fa634101f": "Eine Aufgabe, die dieser Thread an einen anderen Rechner gegeben hat, ist nicht als abgeschlossen bestätigt.",
+  "b5dc609f12b4a92e": "Prüfe diese Aufgabe. Erledige sie, wenn sie abgeschlossen ist.",
+  "0e20c827cd37efff": "Der verknüpfte Pull Request hat sich auf seinem Host seit der letzten Synchronisierung geändert.",
+  "9e846e727a6bec7e": "Prüfe den Pull Request nach der nächsten Synchronisierung erneut."
 }
