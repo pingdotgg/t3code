@@ -31,12 +31,15 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
   let prose = text;
   const codeBlocks: SourceRange[] = [];
   if (hasRightToLeftLetter(text)) {
-    const source = maskRanges(text, chips, "\ufffc");
+    const source = maskRanges(text, chips, "\ufffc").replaceAll("\u2029", "\n");
     const bomLength = source.startsWith("\ufeff") ? 1 : 0;
-    const masks = Array.from(source.matchAll(/https?:\/\/\S+/g), (match) => ({
-      start: match.index,
-      end: match.index + match[0].length,
-    }));
+    const masks = Array.from(
+      source.matchAll(/<https?:\/\/[^\s<>]+>|https?:\/\/\S+/gi),
+      (match) => ({
+        start: match.index,
+        end: match.index + match[0].length,
+      }),
+    );
     const visit = (node: Root | RootContent) => {
       if (
         node.type === "code" ||
@@ -65,7 +68,11 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
     const start = line.index;
     const end = start + line[0].length;
     if (start === end && start > 0 && !hasTrailingBreak) break;
-    if (codeBlocks.some((block) => start < block.end && end > block.start)) {
+    if (
+      codeBlocks.some(
+        (block) => (start < block.end && end > block.start) || (start === end && end === block.end),
+      )
+    ) {
       paragraphs.push({ start, end, direction: "ltr" });
       continue;
     }

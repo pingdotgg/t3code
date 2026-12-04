@@ -75,6 +75,27 @@ func makeEditor(_ value: String, tokensJson: String = "[]") -> T3ComposerEditorV
   return view
 }
 
+do {
+  let view = makeEditor("é שלום\nEnglish.")
+  let firstLine = "e\u{0301} שלום\n"
+  let text = firstLine + "English."
+  let boundary = firstLine.utf16.count
+  let length = text.utf16.count
+  let payload: [String: Any] = [
+    "value": text, "tokensJson": "[]", "mostRecentEventCount": 1, "isNativeEcho": false,
+    "resetGeneration": 0, "selection": ["start": boundary, "end": boundary],
+    "paragraphDirections": [
+      ["start": 0, "end": boundary, "direction": "rtl"],
+      ["start": boundary, "end": length, "direction": "ltr"],
+    ],
+  ]
+  view.setControlledDocumentJson(String(data: try! JSONSerialization.data(withJSONObject: payload), encoding: .utf8)!)
+  check(view.text.utf16.elementsEqual(text.utf16), "The controlled draft must preserve its exact UTF-16 offsets")
+  let style = view.editor.textStorage.attribute(.paragraphStyle, at: boundary, effectiveRange: nil) as? NSParagraphStyle
+  check(style?.baseWritingDirection == .leftToRight, "Paragraph style must apply at the new UTF-16 boundary")
+  check(view.editor.selectedRange.location == boundary, "The caret must follow the new UTF-16 boundary")
+}
+
 // The stack's back gesture waits on drags in the composer, and only while it has focus.
 do {
   let view = makeEditor("hello")
