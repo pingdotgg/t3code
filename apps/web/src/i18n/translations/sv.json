@@ -1898,10 +1898,10 @@
   "5cfaaa20c460c328": "Fäst projekt",
   "24adf508b4c5d6b5": "Projektinställningar",
   "60e47b3da5901619": "Inställningar · {section}",
-  "7a73cfdff2d36528": "Private repository",
-  "0dcc4139d0a64a47": "Public repository",
-  "99e0f614982890b9": "Loading repositories…",
-  "51af09a996d986cd": "No repositories found.",
+  "7a73cfdff2d36528": "Privat repo",
+  "0dcc4139d0a64a47": "Publikt repo",
+  "99e0f614982890b9": "Läser in repon…",
+  "51af09a996d986cd": "Inga repon hittades.",
   "0c659f9a193255dd": "Det gick inte att lägga till projektet",
   "4b3fc098d5a08a66": "Sökvägar i Windows-stil stöds bara i Windows.",
   "2c2637dc1e236fb4": "Relativa sökvägar kräver ett aktivt projekt.",
@@ -3647,7 +3647,7 @@
   "198ebc7ab395b090": "Klicka för att dölja kontot",
   "6df4c22a9ae17336": "Hantera användning",
   "0469747f4bb9caac": "{additions} tillägg, {deletions} borttagningar",
-  "08a43c4121c721c8": "GitHub repositories",
+  "08a43c4121c721c8": "GitHub-repon",
   "a0e0e2640219f1b0": "Välj ett projekt",
   "074db680e148e829": "Lägg till ett projekt",
   "1bbfd30a652f7e0f": "eller starta utan projekt",
@@ -13295,5 +13295,7 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Söker efter pull requests} completed {Sökte efter pull requests} failed {Det gick inte att söka efter pull requests} declined {Sökning efter pull requests nekades} stopped {Sökning efter pull requests stoppades} other {Söker efter pull requests}}",
   "0ab16faca23d31b4": "Bifoga i chatten",
   "5fa1bf9356566f49": "Öppna chatten som den här skärmbilden eller inspelningen kommer från och försök igen.",
-  "fe58cbefbe807434": "Försök igen eller ta bort misslyckade filuppladdningar innan du sparar denna prompt"
+  "fe58cbefbe807434": "Försök igen eller ta bort misslyckade filuppladdningar innan du sparar denna prompt",
+  "e2a30ad438ff5861": "Det gick inte att läsa in repon",
+  "61e3a3b6e8acb128": "Välj för att försöka igen."
 }

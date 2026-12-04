@@ -601,7 +601,9 @@ function OpenCommandPaletteDialog(props: {
   const newProjectSubmittingRef = useRef(false);
   // "Add project" from a draft's project picker picks the new project for that draft.
   const [addProjectDraftId] = useState(() =>
-    props.openIntent?.kind === "add-project" ? (props.openIntent.draftId ?? null) : null,
+    props.openIntent?.kind === "add-project" || props.openIntent?.kind === "add-project-github"
+      ? (props.openIntent.draftId ?? null)
+      : null,
   );
   const captureProjectOpen = () => {
     const draftId = addProjectDraftId;
@@ -2002,7 +2004,10 @@ function OpenCommandPaletteDialog(props: {
     .map((repository) => ({
       kind: "action" as const,
       value: `github-repository:${repository.nameWithOwner}`,
-      searchTerms: [repository.nameWithOwner],
+      // The filter above also matches descriptions, so ranking has to see them too.
+      searchTerms: repository.description
+        ? [repository.nameWithOwner, repository.description]
+        : [repository.nameWithOwner],
       title: repository.nameWithOwner,
       description:
         repository.visibility === "private" ? gt("Private repository") : gt("Public repository"),
@@ -2010,6 +2015,9 @@ function OpenCommandPaletteDialog(props: {
       keepOpen: true,
       run: async () => {
         if (primaryEnvironmentId === null) return;
+        // A typed lookup may still be in flight; drop it so it cannot replace this pick.
+        cloneLookupGeneration.current += 1;
+        setIsRemoteProjectLookingUp(false);
         const remoteUrl = getDefaultCloneUrl(repository);
         const destinationPath = getDefaultCloneDestination(
           primaryEnvironmentId,
@@ -2036,19 +2044,32 @@ function OpenCommandPaletteDialog(props: {
     items:
       githubRepositoryItems.length > 0
         ? githubRepositoryItems
-        : [
-            {
-              kind: "action",
-              value: "github-repositories:none",
-              searchTerms: [],
-              title: githubRepositories.isPending
-                ? gt("Loading repositories…")
-                : gt("No repositories found."),
-              icon: <GlobeIcon className={ITEM_ICON_CLASS} />,
-              disabled: true,
-              run: async () => {},
-            },
-          ],
+        : githubRepositories.error !== null
+          ? [
+              {
+                kind: "action",
+                value: "github-repositories:error",
+                searchTerms: [],
+                title: gt("Couldn't load repositories"),
+                description: `${gt("Select to retry.")} ${githubRepositories.error}`,
+                icon: <GlobeIcon className={ITEM_ICON_CLASS} />,
+                keepOpen: true,
+                run: async () => githubRepositories.refresh(),
+              },
+            ]
+          : [
+              {
+                kind: "action",
+                value: "github-repositories:none",
+                searchTerms: [],
+                title: githubRepositories.isPending
+                  ? gt("Loading repositories…")
+                  : gt("No repositories found."),
+                icon: <GlobeIcon className={ITEM_ICON_CLASS} />,
+                disabled: true,
+                run: async () => {},
+              },
+            ],
   };
   const activeGroups =
     addProjectEnvironmentId !== null &&
@@ -3006,6 +3027,21 @@ function OpenCommandPaletteDialog(props: {
     }
 
     if (addProjectCloneFlow?.step === "repository" && event.key === "Enter") {
+      const highlightedItem = findHighlightedCommandPaletteItem(
+        displayedGroups,
+        highlightedItemValue ??
+          (autoHighlightsFirstRow ? resultRows.itemValues[0] : undefined) ??
+          null,
+      );
+      // A listed repository under the cursor wins over looking up the typed text;
+      // a disabled status row keeps the typed lookup.
+      if (highlightedItem && !highlightedItem.disabled) {
+        (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+        event.preventDefault();
+        event.stopPropagation();
+        executeItem(highlightedItem);
+        return;
+      }
       event.preventDefault();
       void submitAddProjectCloneFlow();
       return;

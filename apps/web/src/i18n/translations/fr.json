@@ -1898,10 +1898,10 @@
   "5cfaaa20c460c328": "Épingler le projet",
   "24adf508b4c5d6b5": "Paramètres du projet",
   "60e47b3da5901619": "Paramètres · {section}",
-  "7a73cfdff2d36528": "Private repository",
-  "0dcc4139d0a64a47": "Public repository",
-  "99e0f614982890b9": "Loading repositories…",
-  "51af09a996d986cd": "No repositories found.",
+  "7a73cfdff2d36528": "Dépôt privé",
+  "0dcc4139d0a64a47": "Dépôt public",
+  "99e0f614982890b9": "Chargement des dépôts…",
+  "51af09a996d986cd": "Aucun dépôt trouvé.",
   "0c659f9a193255dd": "Échec de l’ajout du projet",
   "4b3fc098d5a08a66": "Les chemins de style Windows ne sont pris en charge que sous Windows.",
   "2c2637dc1e236fb4": "Les chemins relatifs nécessitent un projet actif.",
@@ -3647,7 +3647,7 @@
   "198ebc7ab395b090": "Cliquez pour masquer le compte",
   "6df4c22a9ae17336": "Gérer l’utilisation",
   "0469747f4bb9caac": "{additions} ajouts, {deletions} suppressions",
-  "08a43c4121c721c8": "GitHub repositories",
+  "08a43c4121c721c8": "Dépôts GitHub",
   "a0e0e2640219f1b0": "Choisir un projet",
   "074db680e148e829": "Ajouter un projet",
   "1bbfd30a652f7e0f": "ou commencer sans projet",
@@ -13288,5 +13288,7 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Recherche de pull requests} completed {Pull requests recherchées} failed {Échec de la recherche de pull requests} declined {Recherche de pull requests refusée} stopped {Recherche de pull requests arrêtée} other {Recherche de pull requests}}",
   "0ab16faca23d31b4": "Joindre au chat",
   "5fa1bf9356566f49": "Ouvrez le chat d’où provient cette capture, puis réessayez.",
-  "fe58cbefbe807434": "Réessayez ou supprimez les téléversements de fichiers échoués avant de mettre ce prompt de côté"
+  "fe58cbefbe807434": "Réessayez ou supprimez les téléversements de fichiers échoués avant de mettre ce prompt de côté",
+  "e2a30ad438ff5861": "Impossible de charger les dépôts",
+  "61e3a3b6e8acb128": "Sélectionnez pour réessayer."
 }

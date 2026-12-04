@@ -1898,10 +1898,10 @@
   "5cfaaa20c460c328": "Fixar projeto",
   "24adf508b4c5d6b5": "Configurações do projeto",
   "60e47b3da5901619": "Configurações · {section}",
-  "7a73cfdff2d36528": "Private repository",
-  "0dcc4139d0a64a47": "Public repository",
-  "99e0f614982890b9": "Loading repositories…",
-  "51af09a996d986cd": "No repositories found.",
+  "7a73cfdff2d36528": "Repositório privado",
+  "0dcc4139d0a64a47": "Repositório público",
+  "99e0f614982890b9": "Carregando repositórios…",
+  "51af09a996d986cd": "Nenhum repositório encontrado.",
   "0c659f9a193255dd": "Falha ao adicionar o projeto",
   "4b3fc098d5a08a66": "Caminhos no estilo Windows só são compatíveis com o Windows.",
   "2c2637dc1e236fb4": "Caminhos relativos exigem um projeto ativo.",
@@ -3647,7 +3647,7 @@
   "198ebc7ab395b090": "Clique para ocultar a conta",
   "6df4c22a9ae17336": "Gerenciar uso",
   "0469747f4bb9caac": "{additions} adições, {deletions} remoções",
-  "08a43c4121c721c8": "GitHub repositories",
+  "08a43c4121c721c8": "Repositórios do GitHub",
   "a0e0e2640219f1b0": "Escolha um projeto",
   "074db680e148e829": "Adicione um projeto",
   "1bbfd30a652f7e0f": "ou comece sem projeto",
@@ -13288,5 +13288,7 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {Buscando pull requests} completed {Pull requests buscados} failed {Falha ao buscar pull requests} declined {Busca de pull requests recusada} stopped {Busca de pull requests interrompida} other {Buscando pull requests}}",
   "0ab16faca23d31b4": "Anexar ao chat",
   "5fa1bf9356566f49": "Abra o chat de onde veio esta captura e tente novamente.",
-  "fe58cbefbe807434": "Tente novamente ou remova os uploads de arquivos que falharam antes de guardar este prompt"
+  "fe58cbefbe807434": "Tente novamente ou remova os uploads de arquivos que falharam antes de guardar este prompt",
+  "e2a30ad438ff5861": "Não foi possível carregar os repositórios",
+  "61e3a3b6e8acb128": "Selecione para tentar novamente."
 }

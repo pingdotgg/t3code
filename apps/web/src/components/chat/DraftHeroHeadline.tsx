@@ -217,7 +217,7 @@ export function DraftHeroHeadline({
           return;
         }
         if (item.value === GITHUB_REPOSITORIES_VALUE) {
-          openCommandPalette({ open: "add-project-github" });
+          openCommandPalette({ open: "add-project-github", draftId });
           return;
         }
         const entry = projectEntryByKey.get(item.value);

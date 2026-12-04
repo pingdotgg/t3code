@@ -1898,10 +1898,10 @@
   "5cfaaa20c460c328": "置顶项目",
   "24adf508b4c5d6b5": "项目设置",
   "60e47b3da5901619": "设置 · {section}",
-  "7a73cfdff2d36528": "Private repository",
-  "0dcc4139d0a64a47": "Public repository",
-  "99e0f614982890b9": "Loading repositories…",
-  "51af09a996d986cd": "No repositories found.",
+  "7a73cfdff2d36528": "私有仓库",
+  "0dcc4139d0a64a47": "公开仓库",
+  "99e0f614982890b9": "正在加载仓库…",
+  "51af09a996d986cd": "未找到仓库。",
   "0c659f9a193255dd": "添加项目失败",
   "4b3fc098d5a08a66": "仅 Windows 支持 Windows 风格路径。",
   "2c2637dc1e236fb4": "相对路径需要先有活动项目。",
@@ -3652,7 +3652,7 @@
   "198ebc7ab395b090": "点击隐藏账户",
   "6df4c22a9ae17336": "管理用量",
   "0469747f4bb9caac": "{additions} 处新增，{deletions} 处删除",
-  "08a43c4121c721c8": "GitHub repositories",
+  "08a43c4121c721c8": "GitHub 仓库",
   "a0e0e2640219f1b0": "选择项目",
   "074db680e148e829": "添加项目",
   "1bbfd30a652f7e0f": "或不使用项目开始",
@@ -13302,5 +13302,7 @@
   "f0dd2a6ab5be5bf0": "{status, select, inProgress {正在搜索 PR} completed {已搜索 PR} failed {搜索 PR 失败} declined {已拒绝搜索 PR} stopped {已停止搜索 PR} other {正在搜索 PR}}",
   "0ab16faca23d31b4": "附加到聊天",
   "5fa1bf9356566f49": "请打开此捕获所属的聊天，然后重试。",
-  "fe58cbefbe807434": "暂存此提示词前，请重试或移除上传失败的文件"
+  "fe58cbefbe807434": "暂存此提示词前，请重试或移除上传失败的文件",
+  "e2a30ad438ff5861": "无法加载仓库",
+  "61e3a3b6e8acb128": "选择以重试。"
 }
