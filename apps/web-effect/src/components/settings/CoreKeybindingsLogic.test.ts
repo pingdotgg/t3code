@@ -1,8 +1,15 @@
-import { mergeWithDefaultKeybindings, parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import {
+  compileResolvedKeybindingsConfig,
+  mergeWithDefaultKeybindings,
+  parseKeybindingShortcut,
+} from "@t3tools/shared/keybindings";
 import { assert, describe, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
+import { loadLocale, messagesFor } from "../../i18n/messages.ts";
 import {
   buildKeybindingRows,
+  commandMatchesQuery,
   filterKeybindingRows,
   groupKeybindingRows,
   keybindingCommandShortcuts,
@@ -37,6 +44,25 @@ describe("keybinding rows match apps/web", () => {
     const found = filterKeybindingRows(rows, "⌘K", undefined, MAC).map((row) => row.command);
     assert.include(found, "commandPalette.toggle");
   });
+
+  it.effect("matches French command labels and source badges typed with decomposed accents", () =>
+    Effect.gen(function* () {
+      assert.isTrue(yield* loadLocale("fr"));
+      const french = messagesFor("fr");
+      const custom = buildKeybindingRows(
+        compileResolvedKeybindingsConfig([
+          { command: "sidebar.toggle", key: "mod+b" },
+          { command: "chat.new", key: "mod+alt+n" },
+        ]),
+        MAC,
+      );
+      const search = (query: string) =>
+        filterKeybindingRows(custom, query, french, MAC).map((row) => row.command);
+      assert.deepStrictEqual(search("latérale"), ["sidebar.toggle"]);
+      assert.deepStrictEqual(search("personnalisé"), ["chat.new"]);
+      assert.isTrue(commandMatchesQuery("sidebar.toggle", "latérale", french));
+    }).pipe(Effect.ensuring(loadLocale("en"))),
+  );
 
   it("previews the opposite send with Shift when Mod+Enter sends", () => {
     const keybindings = mergeWithDefaultKeybindings([]);

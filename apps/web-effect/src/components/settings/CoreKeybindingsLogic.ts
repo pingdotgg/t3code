@@ -435,21 +435,28 @@ export function filterKeybindingRows(
   resolve: M = mFallback,
   platform: string = currentPlatform(),
 ): ReadonlyArray<KeybindingRow> {
-  const normalized = query.trim().toLowerCase();
-  if (normalized.length === 0) return rows;
+  if (query.trim().length === 0) return rows;
+  const matches = (text: string) => matchesSearchQuery(text, query);
   return rows.filter(
     (row) =>
-      row.command.toLowerCase().includes(normalized) ||
-      commandLabel(row.command, resolve).toLowerCase().includes(normalized) ||
-      row.key.toLowerCase().includes(normalized) ||
+      matches(row.command) ||
+      matches(commandLabel(row.command, resolve)) ||
+      matches(row.key) ||
       // The row shows the platform label ("Ctrl+K"), not the stored "mod+k".
-      formatShortcutLabel(row.binding.shortcut, platform).toLowerCase().includes(normalized) ||
-      row.when.toLowerCase().includes(normalized) ||
-      row.source.toLowerCase().includes(normalized) ||
-      (row.source !== "Default" &&
-        resolve(KEYBINDING_SOURCE_LABELS[row.source]).toLowerCase().includes(normalized)),
+      matches(formatShortcutLabel(row.binding.shortcut, platform)) ||
+      matches(row.when) ||
+      matches(row.source) ||
+      (row.source !== "Default" && matches(resolve(KEYBINDING_SOURCE_LABELS[row.source]))),
   );
 }
+
+// Labels and queries can arrive decomposed (macOS input, pasted text), so "é" must match "é".
+function matchesSearchQuery(text: string, query: string): boolean {
+  return text.normalize("NFC").toLowerCase().includes(query.trim().normalize("NFC").toLowerCase());
+}
+
+export const commandMatchesQuery = (command: string, query: string, resolve: M = mFallback) =>
+  matchesSearchQuery(`${command} ${commandLabel(command, resolve)}`, query);
 
 export const KEYBINDING_SOURCE_LABELS = {
   Custom: msg({ context: "keybinding source badge" })`Custom`,

@@ -26,6 +26,7 @@ import { Icons } from "../Icons.ts";
 import {
   buildKeybindingRows,
   commandLabel,
+  commandMatchesQuery,
   currentPlatform,
   filterKeybindingRows,
   groupKeybindingRows,
@@ -880,13 +881,9 @@ function CommandPicker(
 ) {
   const keybindings = mergeWithDefaultKeybindings(model.server?.keybindings ?? []);
   const shortcuts = keybindingCommandShortcuts(keybindings, currentPlatform(), sendShortcut);
-  const query = model.commandQuery.trim().toLowerCase();
   const commands = keybindingCommandOptions(keybindings, m)
-    .map((command) => ({ value: command, label: commandLabel(command, m) }))
-    .filter(
-      (command) =>
-        query === "" || `${command.value} ${command.label}`.toLowerCase().includes(query),
-    );
+    .filter((command) => commandMatchesQuery(command, model.commandQuery, m))
+    .map((command) => ({ value: command, label: commandLabel(command, m) }));
   const commandText = m(msg("Command"));
   const search = m(msg({ context: "search field placeholder" })`Search`);
   return Menu.Root(h, {
