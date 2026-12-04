@@ -714,6 +714,46 @@ describe("AcpRegistrySupport", () => {
       yield* fs.writeFileString(path.join(lock, `${deadPid}-dead`), "");
       yield* install("1.2.4").pipe(Effect.scoped);
       expect(yield* fs.exists(lock)).toBe(false);
+      // Simulate an exited owner whose PID now belongs to this test process.
+      yield* fs.makeDirectory(lock);
+      yield* fs.writeFileString(path.join(lock, `${process.pid}-${"0".repeat(48)}-dead`), "");
+      yield* install("1.2.4").pipe(Effect.scoped);
+      expect(yield* fs.exists(lock)).toBe(false);
+
+      const contention = yield* Deferred.make<void>();
+      const liveOwner = path.join(lock, `${process.pid}-feed`);
+      yield* fs.makeDirectory(lock);
+      yield* fs.writeFileString(liveOwner, "");
+      const waitingCatalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          readDirectory: (directory) =>
+            fs
+              .readDirectory(directory)
+              .pipe(
+                Effect.tap(() =>
+                  directory === lock ? Deferred.succeed(contention, undefined) : Effect.void,
+                ),
+              ),
+        }),
+      );
+      agent = npmAgent("1.2.3");
+      yield* waitingCatalog.refreshIndex();
+      const waiting = yield* waitingCatalog
+        .resolve(settings(), cacheDir, toolchain.environment)
+        .pipe(Effect.scoped, Effect.forkChild);
+      yield* Deferred.await(contention);
+      yield* TestClock.adjust("31 seconds");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      expect(yield* fs.exists(liveOwner)).toBe(true);
+      yield* fs.remove(lock, { recursive: true });
+      yield* TestClock.adjust("1 second");
+      expect((yield* Fiber.join(waiting)).agent?.version).toBe("1.2.3");
+
       const failed = yield* install("1.2.5", true).pipe(Effect.flip);
       expect(failed.reason).toBe("install_failed");
       expect(yield* fs.exists(prefix("1.2.3"))).toBe(true);
@@ -762,6 +802,11 @@ describe("AcpRegistrySupport", () => {
       expect(yield* fs.exists(prefix("1.2.5"))).toBe(true); // Still leased by selected.
       expect(yield* fs.exists(prefix("1.2.7"))).toBe(true); // Rollback.
       expect(yield* fs.exists(sibling)).toBe(true); // Binary distribution is separate.
+      // A partial install with a valid manifest but unusable bin cannot displace the rollback.
+      yield* install("1.2.9").pipe(Effect.scoped);
+      yield* fs.chmod(path.join(prefix("1.2.9"), "bin", "example-agent"), 0o644);
+      yield* install("1.2.10").pipe(Effect.scoped);
+      expect(yield* fs.exists(prefix("1.2.8"))).toBe(true);
     }).pipe(
       Effect.scoped,
       Effect.provide(

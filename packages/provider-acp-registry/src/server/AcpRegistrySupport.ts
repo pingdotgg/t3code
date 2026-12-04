@@ -70,6 +70,9 @@ const REGISTRY_SEARCH_MAX_AGE_MS = 5 * 60 * 1_000;
 const ARCHIVE_REQUEST_TIMEOUT = "20 minutes";
 const PACKAGE_INSTALL_TIMEOUT = "20 minutes";
 const PACKAGE_QUERY_TIMEOUT = "30 seconds";
+// Allow one download and its package-manager validation queries to finish.
+const NPM_INSTALL_LOCK_TIMEOUT = "25 minutes";
+const NPM_INSTALL_LOCK_RETRY_DELAY = "500 millis";
 
 const BoundedAgentId = Schema.String.check(
   Schema.isMaxLength(128),
@@ -1523,7 +1526,8 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     },
   );
 
-  const npmOwnerPid = (entry: string) => /^([1-9]\d{0,9})-[a-f0-9-]+$/u.exec(entry)?.[1];
+  const npmOwnerPid = (entry: string) =>
+    /^([1-9]\d{0,9})-(?:unknown-)?[a-f0-9-]+$/u.exec(entry)?.[1];
   const npmOwnerIsAlive = (pid: string) => {
     const number = Number(pid);
     if (number > 0x7fffffff) return true;
@@ -1608,7 +1612,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       const executable = npmCommandName(agent, name, manifest.value);
       if (
         executable !== undefined &&
-        (yield* fileSystem.exists(path.join(prefix, "bin", executable)))
+        (yield* assertExecutableInRoot(prefix, path.join(prefix, "bin", executable)).pipe(
+          Effect.as(true),
+          Effect.orElseSucceed(() => false),
+        ))
       ) {
         installed.push({ root, prefix });
       }
@@ -1795,48 +1802,82 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       Effect.andThen(removeEmptyNpmLock(lockPath)),
     );
 
-  const acquireNpmInstallLock = Effect.fn("AcpRegistryCatalog.acquireNpmInstallLock")(function* (
-    lockPath: string,
+  const npmLockProcessStart = Effect.fn("AcpRegistryCatalog.npmLockProcessStart")(function* (
+    pid: string,
   ) {
-    const owner = `${process.pid}-${yield* random.uuidV4()}`;
-    const candidate = yield* Effect.acquireRelease(
-      fileSystem.makeTempDirectory({ directory: path.dirname(lockPath), prefix: ".npm-lock-" }),
-      (directory) =>
-        fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
-    );
-    yield* fileSystem.writeFileString(path.join(candidate, owner), "");
-    for (let attempt = 0; attempt < INSTALL_LOCK_RETRY_COUNT; attempt += 1) {
-      const acquired = yield* Effect.acquireRelease(
-        // Publishing a populated directory avoids an ownerless lock after a crash.
-        fileSystem.rename(candidate, lockPath),
-        () => releaseNpmInstallLock(lockPath, owner),
-      ).pipe(
-        Effect.as(true),
-        Effect.catchIf(
-          (error) =>
-            isAlreadyExists(error) ||
-            (error.reason.cause as NodeJS.ErrnoException | undefined)?.code === "ENOTEMPTY",
-          () => Effect.succeed(false),
-        ),
-      );
-      if (acquired) return;
-
-      const entries = yield* fileSystem.readDirectory(lockPath).pipe(Effect.option);
-      if (Option.isNone(entries)) continue;
-      for (const entry of entries.value) {
-        const pid = npmOwnerPid(entry);
-        if (pid !== undefined && !npmOwnerIsAlive(pid)) {
-          yield* releaseNpmInstallLock(lockPath, entry);
-        }
-      }
-      if (!(yield* fileSystem.exists(lockPath))) continue;
-      yield* Effect.sleep(INSTALL_LOCK_RETRY_DELAY);
+    // Only query the lock owner's start time, in a stable locale and time zone.
+    const output = yield* runCommand("/bin/ps", ["-p", pid, "-o", "lstart="], {
+      env: { ...hostEnvironment, LC_ALL: "C", TZ: "UTC" },
+      timeout: "5 seconds",
+      maxStdoutBytes: 256,
+      truncatedOutputReason: "install_failed",
+    }).pipe(Effect.orElseSucceed(() => ""));
+    const started = output.trim().replace(/\s+/gu, " ");
+    if (!/^[A-Z][a-z]{2} [A-Z][a-z]{2} \d{1,2} \d{2}:\d{2}:\d{2} \d{4}$/u.test(started)) {
+      return undefined;
     }
-    return yield* new AcpRegistryError({
-      reason: "install_failed",
-      detail: `Timed out waiting for ACP Registry npm install lock ${lockPath}.`,
-    });
+    // Normalize single-digit days so the encoded identity has a fixed length.
+    return Hex.encode(new TextEncoder().encode(started.replace(/ (\d) /u, " 0$1 ")));
   });
+
+  const acquireNpmInstallLock = Effect.fn("AcpRegistryCatalog.acquireNpmInstallLock")(
+    function* (lockPath: string) {
+      const started = yield* npmLockProcessStart(String(process.pid));
+      const owner = `${process.pid}-${started ?? "unknown"}-${yield* random.uuidV4()}`;
+      const candidate = yield* Effect.acquireRelease(
+        fileSystem.makeTempDirectory({ directory: path.dirname(lockPath), prefix: ".npm-lock-" }),
+        (directory) =>
+          fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
+      );
+      yield* fileSystem.writeFileString(path.join(candidate, owner), "");
+      while (true) {
+        const acquired = yield* Effect.acquireRelease(
+          // Publishing a populated directory avoids an ownerless lock after a crash.
+          fileSystem.rename(candidate, lockPath),
+          () => releaseNpmInstallLock(lockPath, owner),
+        ).pipe(
+          Effect.as(true),
+          Effect.catchIf(
+            (error) =>
+              isAlreadyExists(error) ||
+              (error.reason.cause as NodeJS.ErrnoException | undefined)?.code === "ENOTEMPTY",
+            () => Effect.succeed(false),
+          ),
+        );
+        if (acquired) return;
+
+        const entries = yield* fileSystem.readDirectory(lockPath).pipe(Effect.option);
+        for (const entry of Option.getOrElse(entries, () => [])) {
+          const pid = npmOwnerPid(entry);
+          if (pid === undefined) continue;
+          const recorded = /^[0-9]+-([a-f0-9]{48})-/u.exec(entry)?.[1];
+          if (!npmOwnerIsAlive(pid)) {
+            yield* releaseNpmInstallLock(lockPath, entry);
+          } else if (recorded !== undefined) {
+            const current = yield* npmLockProcessStart(pid);
+            if (current !== undefined && current !== recorded) {
+              yield* releaseNpmInstallLock(lockPath, entry);
+            }
+          }
+        }
+        if (!(yield* fileSystem.exists(lockPath))) continue;
+        yield* Effect.sleep(NPM_INSTALL_LOCK_RETRY_DELAY);
+      }
+    },
+    (effect, lockPath) =>
+      effect.pipe(
+        Effect.timeoutOrElse({
+          duration: NPM_INSTALL_LOCK_TIMEOUT,
+          orElse: () =>
+            Effect.fail(
+              new AcpRegistryError({
+                reason: "install_failed",
+                detail: `Timed out waiting for ACP Registry npm install lock ${lockPath}.`,
+              }),
+            ),
+        }),
+      ),
+  );
 
   const useManagedPackage = Effect.fn("AcpRegistryCatalog.useManagedPackage")(function* (
     agent: AcpRegistryAgent,
