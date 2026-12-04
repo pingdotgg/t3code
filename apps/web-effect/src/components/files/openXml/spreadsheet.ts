@@ -269,8 +269,33 @@ function shiftGrid(
   };
 }
 
+/** The drawing calls the header and selection painters make, so a test can record them. */
+export type SheetPainter = Pick<
+  CanvasRenderingContext2D,
+  | "save"
+  | "restore"
+  | "setTransform"
+  | "beginPath"
+  | "closePath"
+  | "rect"
+  | "clip"
+  | "fill"
+  | "fillRect"
+  | "fillText"
+  | "strokeRect"
+  | "moveTo"
+  | "lineTo"
+  | "stroke"
+  | "fillStyle"
+  | "strokeStyle"
+  | "lineWidth"
+  | "font"
+  | "textAlign"
+  | "textBaseline"
+> & { readonly measureText: (text: string) => { readonly width: number } };
+
 const line = (
-  context: CanvasRenderingContext2D,
+  context: SheetPainter,
   colour: string,
   x1: number,
   y1: number,
@@ -286,8 +311,8 @@ const line = (
 };
 
 /** apps/web's `paintHeaders`: column letters and row numbers, the selected ones tinted. */
-function paintHeaders(
-  context: CanvasRenderingContext2D,
+export function paintHeaders(
+  context: SheetPainter,
   grid: GridMeta,
   input: {
     readonly ratio: number;
@@ -385,8 +410,8 @@ function paintHeaders(
 }
 
 /** apps/web's `paintSelection`: the selected range outlined and tinted, its active cell clear. */
-function paintSelection(
-  context: CanvasRenderingContext2D,
+export function paintSelection(
+  context: SheetPainter,
   grid: GridMeta,
   input: {
     readonly ratio: number;
@@ -397,7 +422,7 @@ function paintSelection(
   },
 ) {
   const range = rangeRect(grid, input.range);
-  if (!range) return;
+  if (!range || range.w <= 0 || range.h <= 0) return;
   const active = rangeRect(grid, input.active);
   context.save();
   context.setTransform(
