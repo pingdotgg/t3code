@@ -13856,5 +13856,6 @@
   "6837963e9a802a65": "Bieżący folder",
   "a945a6b908426a80": "Osiągnięto limit",
   "4dba4198ec9b3270": ["Skończy się za około ", ["duration"]],
-  "b0c9d20da39e4c77": "Wystarczy do resetu"
+  "b0c9d20da39e4c77": "Wystarczy do resetu",
+  "e5e8ba5c8b18773d": ["Reset za ", ["duration"]]
 }

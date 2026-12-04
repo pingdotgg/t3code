@@ -12612,5 +12612,6 @@
   "6837963e9a802a65": "Current folder",
   "a945a6b908426a80": "Limit reached",
   "4dba4198ec9b3270": ["Runs out in about ", ["duration"]],
-  "b0c9d20da39e4c77": "On track to last until reset"
+  "b0c9d20da39e4c77": "On track to last until reset",
+  "e5e8ba5c8b18773d": ["Resets in ", ["duration"]]
 }

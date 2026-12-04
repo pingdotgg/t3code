@@ -12857,5 +12857,6 @@
   "6837963e9a802a65": "Aktueller Ordner",
   "a945a6b908426a80": "Limit erreicht",
   "4dba4198ec9b3270": ["Aufgebraucht in etwa ", ["duration"]],
-  "b0c9d20da39e4c77": "Reicht bis zum Zurücksetzen"
+  "b0c9d20da39e4c77": "Reicht bis zum Zurücksetzen",
+  "e5e8ba5c8b18773d": ["Zurückgesetzt in ", ["duration"]]
 }

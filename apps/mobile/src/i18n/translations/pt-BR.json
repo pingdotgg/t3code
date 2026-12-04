@@ -12812,5 +12812,6 @@
   "6837963e9a802a65": "Pasta atual",
   "a945a6b908426a80": "Limite atingido",
   "4dba4198ec9b3270": ["Acaba em cerca de ", ["duration"]],
-  "b0c9d20da39e4c77": "Dura até redefinir"
+  "b0c9d20da39e4c77": "Dura até redefinir",
+  "e5e8ba5c8b18773d": ["Redefine em ", ["duration"]]
 }

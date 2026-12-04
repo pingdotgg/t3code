@@ -12820,5 +12820,6 @@
   "6837963e9a802a65": "Carpeta actual",
   "a945a6b908426a80": "Límite alcanzado",
   "4dba4198ec9b3270": ["Se agota en unos ", ["duration"]],
-  "b0c9d20da39e4c77": "Te alcanza hasta el reinicio"
+  "b0c9d20da39e4c77": "Te alcanza hasta el reinicio",
+  "e5e8ba5c8b18773d": ["Se reinicia en ", ["duration"]]
 }

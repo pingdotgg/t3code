@@ -11,6 +11,7 @@ import {
   displayLimitWindows,
   paceRemainingPercent,
   remainingPercent,
+  resetCountdown,
   type LimitAccount,
   limitAtRisk,
   type LimitPoolWindow,
@@ -19,6 +20,7 @@ import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
+  formatDuration,
   formatLimitOutlook,
 } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react-native";
@@ -206,6 +208,64 @@ function PoolWindowCard({
       windowKind: pool.kind,
       environmentIds,
     });
+  const lone = pool.columns.length === 1 ? pool.members[0] : undefined;
+  if (lone) {
+    const reset = resetCountdown(lone.window, now);
+    const resetsIn =
+      reset?.kind === "in"
+        ? gt`Resets in ${{ duration: formatDuration(reset.ms, m) }}`
+        : resetLabels(lone.window, now, m)?.full;
+    const fill = warn
+      ? themeVariables["--color-warning-foreground"]
+      : themeVariables["--color-primary"];
+    return (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={[
+          label ?? pool.label,
+          gt`${{ remaining: pool.remainingPercent }}% left`,
+          outlook,
+          resetsIn,
+        ]
+          .filter(Boolean)
+          .join(", ")}
+        accessibilityHint={gt`Show account details`}
+        onPress={() => openAccount(lone.account)}
+        className="gap-2.5 rounded-[24px] border-continuous bg-grouped-card p-4 active:opacity-60"
+      >
+        <View className="flex-row items-baseline justify-between gap-3">
+          <Text
+            numberOfLines={1}
+            className="min-w-0 shrink text-base font-t3-medium text-foreground"
+          >
+            {label ?? pool.label}
+          </Text>
+          <Text className="text-base font-t3-medium tabular-nums text-foreground">
+            {gt`${{ remaining: pool.remainingPercent }}% left`}
+          </Text>
+        </View>
+        <View className="h-1.5 overflow-hidden rounded-full bg-subtle">
+          <View
+            className="h-full rounded-full"
+            style={{ width: `${pool.remainingPercent}%`, backgroundColor: fill }}
+          />
+        </View>
+        {outlook || resetsIn ? (
+          <View className="flex-row flex-wrap justify-between gap-x-3 gap-y-0.5">
+            <Text
+              className={warn ? "text-sm text-warning-foreground" : "text-sm text-foreground-muted"}
+            >
+              {outlook ?? ""}
+            </Text>
+            {resetsIn ? (
+              <Text className="text-sm tabular-nums text-foreground-muted">{resetsIn}</Text>
+            ) : null}
+          </View>
+        ) : null}
+        {description ? <Text className="text-xs text-foreground-muted">{description}</Text> : null}
+      </Pressable>
+    );
+  }
   const summary = (
     <>
       <View className={wide ? "gap-1" : "flex-row items-start justify-between gap-3"}>

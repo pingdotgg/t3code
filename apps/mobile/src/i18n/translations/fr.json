@@ -12865,5 +12865,6 @@
   "6837963e9a802a65": "Dossier actuel",
   "a945a6b908426a80": "Limite atteinte",
   "4dba4198ec9b3270": ["Épuisé dans environ ", ["duration"]],
-  "b0c9d20da39e4c77": "Suffisant jusqu’à la réinitialisation"
+  "b0c9d20da39e4c77": "Suffisant jusqu’à la réinitialisation",
+  "e5e8ba5c8b18773d": ["Réinitialisation dans ", ["duration"]]
 }
