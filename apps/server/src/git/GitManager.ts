@@ -305,6 +305,9 @@ const STATUS_RESULT_CACHE_TTL = Duration.seconds(1);
 const STATUS_RESULT_CACHE_CAPACITY = 2_048;
 const PR_LOOKUP_CACHE_TTL = Duration.seconds(60);
 const PR_LOOKUP_NO_OPEN_PR_CACHE_TTL = Duration.minutes(5);
+// The default branch rarely heads a PR, so idle checkouts on it would otherwise spend the
+// forge's rate limit on lookups. Turn completion and PR creation still refresh it at once.
+const DEFAULT_BRANCH_NO_OPEN_PR_CACHE_TTL = Duration.minutes(30);
 const PR_LOOKUP_FAILURE_BASE_TTL = Duration.seconds(20);
 const PR_LOOKUP_FAILURE_MAX_TTL = Duration.minutes(15);
 const PR_LOOKUP_CACHE_CAPACITY = 2_048;
@@ -1756,8 +1759,14 @@ export const make = Effect.gen(function* () {
       timeToLive: (exit, key) => {
         if (Exit.isSuccess(exit)) {
           prLookupFailureStreakByKey.delete(key);
-          return exit.value.latest?.state === "open"
-            ? PR_LOOKUP_CACHE_TTL
+          if (exit.value.latest?.state === "open") return PR_LOOKUP_CACHE_TTL;
+          const [, branch = "", , defaultBranch = ""] = key.split("\u0000");
+          const isDefaultBranch =
+            defaultBranch.length > 0
+              ? branch === defaultBranch
+              : branch === "main" || branch === "master";
+          return isDefaultBranch
+            ? DEFAULT_BRANCH_NO_OPEN_PR_CACHE_TTL
             : PR_LOOKUP_NO_OPEN_PR_CACHE_TTL;
         }
         return nextPrLookupFailureTtl(key);

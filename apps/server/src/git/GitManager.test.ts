@@ -3240,6 +3240,35 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("status rarely asks the host for PRs headed by an idle default branch", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "main"]);
+      yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/idle"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/idle"]);
+      yield* runGit(repoDir, ["checkout", "main"]);
+      const featureDir = yield* makeTempDir("t3code-git-manager-");
+      yield* runGit(repoDir, ["worktree", "add", featureDir, "feature/idle"]);
+
+      const { manager, providerCalls } = yield* makeManager({});
+      const lookupsOver = Effect.fn(function* (cwd: string) {
+        providerCalls.length = 0;
+        for (let minute = 0; minute < 60; minute++) {
+          yield* manager.status({ cwd });
+          yield* TestClock.adjust("1 minute");
+        }
+        return listed(providerCalls).length;
+      });
+
+      expect(yield* lookupsOver(repoDir)).toBe(2);
+      expect(yield* lookupsOver(featureDir)).toBe(12);
+    }),
+  );
+
   it.effect("status does not inherit a merged PR from a feature branch's default upstream", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
