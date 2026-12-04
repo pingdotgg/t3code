@@ -196,6 +196,7 @@ export function CollapsedComposerStopAction({
   runId,
   hasSendableContent,
   isEditingQueuedMessage,
+  isSendHeld = false,
   onInterrupt,
 }: {
   children: ReactNode;
@@ -204,13 +205,15 @@ export function CollapsedComposerStopAction({
   runId: string | null;
   hasSendableContent: boolean;
   isEditingQueuedMessage: boolean;
+  isSendHeld?: boolean;
   onInterrupt: () => void;
 }) {
   const [stopPhase, setStopPhase] = useStopPhase({ runId, canInterrupt, canOperateThread });
   if (
     !(canInterrupt || stopPhase === "pending" || stopPhase === "timedOut") ||
     hasSendableContent ||
-    isEditingQueuedMessage
+    isEditingQueuedMessage ||
+    isSendHeld
   ) {
     return children;
   }
