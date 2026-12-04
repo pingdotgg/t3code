@@ -367,8 +367,9 @@ export function WorkflowInbox({
             names(row, picked.runId) || (picked.ask !== null && row.ask?.key === picked.ask.key),
         ) ??
         null);
+  // Opening the picked question's run names that run; the question stays the one picked.
   const selected: WorkflowInboxRow | null =
-    named !== null
+    named !== null && pickedRow?.runId !== named
       ? namedRow === null
         ? null
         : (queueByKey.get(namedRow.key) ?? namedRow)
