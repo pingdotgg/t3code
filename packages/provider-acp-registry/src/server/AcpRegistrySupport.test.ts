@@ -670,6 +670,108 @@ describe("AcpRegistrySupport", () => {
     );
   });
 
+  it.effect("prunes unused managed npm versions after a successful upgrade", () => {
+    const npmAgent = (version: string) => ({
+      ...makeAgent({ npx: { package: `@example/acp@${version}` } }),
+      version,
+    });
+    let agent = npmAgent("1.2.3");
+    return Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cacheDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-acp-npm-retention-" });
+      const toolsDir = path.join(cacheDir, "tools");
+      const toolchain = yield* makeFakeNpmToolchain(cacheDir);
+      const catalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      });
+      const install = (version: string, fail = false) =>
+        Effect.gen(function* () {
+          agent = npmAgent(version);
+          yield* catalog.refreshIndex();
+          return yield* catalog.resolve(settings(), cacheDir, {
+            ...toolchain.environment,
+            FAKE_NPM_MANIFEST: encodeUnknownJson({
+              name: "@example/acp",
+              version,
+              bin: { "example-agent": "dist/cli.js" },
+            }),
+            ...(fail ? { FAKE_NPM_INSTALL_FAILURE_LINES: "1" } : {}),
+          });
+        });
+      const prefix = (version: string) => path.join(toolsDir, "example-agent", version, "npm");
+      yield* install("1.2.3").pipe(Effect.scoped);
+      const lock = path.join(toolsDir, "example-agent", ".npm-install-lock");
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const deadPid = yield* Effect.gen(function* () {
+        const child = yield* spawner.spawn(ChildProcess.make("/usr/bin/true"));
+        yield* child.exitCode;
+        return child.pid;
+      }).pipe(Effect.scoped);
+      yield* fs.makeDirectory(lock);
+      yield* fs.writeFileString(path.join(lock, `${deadPid}-dead`), "");
+      yield* install("1.2.4").pipe(Effect.scoped);
+      expect(yield* fs.exists(lock)).toBe(false);
+      const failed = yield* install("1.2.5", true).pipe(Effect.flip);
+      expect(failed.reason).toBe("install_failed");
+      expect(yield* fs.exists(prefix("1.2.3"))).toBe(true);
+      expect(yield* fs.exists(prefix("1.2.4"))).toBe(true);
+
+      const selected = yield* install("1.2.5");
+      expect(selected.spawn.command).toBe(path.join(prefix("1.2.5"), "bin", "example-agent"));
+      expect(yield* fs.exists(prefix("1.2.4"))).toBe(true);
+      expect(yield* fs.exists(prefix("1.2.3"))).toBe(false);
+      const otherCatalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
+        cacheDir,
+        toolsDir,
+        registryUrl,
+      });
+      agent = npmAgent("1.2.4");
+      const sibling = path.join(path.dirname(prefix("1.2.4")), "linux-x86_64");
+      yield* fs.makeDirectory(sibling);
+      yield* Effect.gen(function* () {
+        // A separate catalog can resolve an old version before the child has started.
+        yield* otherCatalog.refreshIndex();
+        const older = yield* otherCatalog.resolve(settings(), cacheDir, toolchain.environment);
+        expect(older.agent?.version).toBe("1.2.4");
+        yield* install("1.2.6").pipe(Effect.scoped);
+        expect(yield* fs.exists(prefix("1.2.4"))).toBe(true);
+      }).pipe(Effect.scoped);
+
+      yield* Effect.gen(function* () {
+        // An older T3 can launch a CLI without publishing a lease.
+        yield* Effect.acquireRelease(
+          spawner.spawn(
+            ChildProcess.make(process.execPath, [
+              "-e",
+              "setInterval(() => {}, 10000)",
+              "--",
+              path.join(prefix("1.2.4"), "bin", "example-agent"),
+            ]),
+          ),
+          (child) => child.kill().pipe(Effect.ignore),
+        );
+        yield* install("1.2.7").pipe(Effect.scoped);
+        expect(yield* fs.exists(prefix("1.2.4"))).toBe(true);
+      }).pipe(Effect.scoped);
+
+      yield* install("1.2.8").pipe(Effect.scoped);
+      expect(yield* fs.exists(prefix("1.2.4"))).toBe(false);
+      expect(yield* fs.exists(prefix("1.2.5"))).toBe(true); // Still leased by selected.
+      expect(yield* fs.exists(prefix("1.2.7"))).toBe(true); // Rollback.
+      expect(yield* fs.exists(sibling)).toBe(true); // Binary distribution is separate.
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        layerResolver((request) =>
+          Effect.succeed(HttpClientResponse.fromWeb(request, new Response(makeRegistry(agent)))),
+        ),
+      ),
+    );
+  });
+
   it.effect("uses its managed prefix despite a system-owned npm prefix", () => {
     const agent = makeAgent({ npx: { package: "@example/acp@1.2.3" } });
     return Effect.gen(function* () {
