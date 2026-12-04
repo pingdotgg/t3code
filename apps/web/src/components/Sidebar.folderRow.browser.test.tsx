@@ -1,7 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
@@ -33,10 +33,10 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-it("offers snooze on an active thread row inside a boring sidebar folder", async () => {
+async function renderSnoozableFolderRow() {
   await page.viewport(1400, 900);
   const thread = threadWithHistory("snoozable", 1);
-  using _environment = installFakeEnvironment([thread]);
+  const environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     boringSidebarEnabled: true,
@@ -44,8 +44,20 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
   });
   const router = getRouter(createMemoryHistory({ initialEntries: ["/"] }));
   await router.load();
-  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const app = await render(<AppRoot router={router} />, { router: false });
   const row = page.getByTestId("sidebar-row-folder").filter({ hasText: thread.title });
+  return {
+    row,
+    async [Symbol.asyncDispose]() {
+      await app[Symbol.asyncDispose]();
+      environment[Symbol.dispose]();
+    },
+  };
+}
+
+it("offers snooze on an active thread row inside a boring sidebar folder", async () => {
+  await using screen = await renderSnoozableFolderRow();
+  const { row } = screen;
   await expect.element(row.getByRole("button", { name: "Settle thread" })).toBeInTheDocument();
   await expect.element(row.getByRole("button", { name: "Snooze thread" })).toBeInTheDocument();
 
@@ -59,7 +71,7 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
     expect(row.getByRole("button", { name }).element().getBoundingClientRect().height).toBe(24);
   }
 
-  // Clicking the lazily mounted snooze button opens the menu anchored to it.
+  // Clicking the snooze button opens the menu anchored to it.
   const snoozeButton = row.getByRole("button", { name: "Snooze thread" });
   await userEvent.click(snoozeButton);
   const menu = page.getByRole("menu");
@@ -68,4 +80,35 @@ it("offers snooze on an active thread row inside a boring sidebar folder", async
   const buttonRect = snoozeButton.element().getBoundingClientRect();
   const menuRect = menu.element().getBoundingClientRect();
   expect(menuRect.top).toBeGreaterThanOrEqual(buttonRect.top);
+});
+
+describe("opening the snooze menu from a fresh row", () => {
+  it.each([
+    { open: "a click", key: null, focus: "popup" },
+    { open: "Enter", key: "{Enter}", focus: "first" },
+    { open: "Space", key: "[Space]", focus: "first" },
+    { open: "ArrowDown", key: "{ArrowDown}", focus: "first" },
+    { open: "ArrowUp", key: "{ArrowUp}", focus: "last" },
+  ])("$open focuses the $focus item, Escape returns to the button", async ({ key, focus }) => {
+    await using screen = await renderSnoozableFolderRow();
+    await userEvent.hover(screen.row);
+    const snoozeButton = screen.row.getByRole("button", { name: "Snooze thread" });
+    await expect.element(snoozeButton).toBeInTheDocument();
+    if (key === null) {
+      await userEvent.click(snoozeButton);
+    } else {
+      snoozeButton.element().focus();
+      await userEvent.keyboard(key);
+    }
+    const menu = page.getByRole("menu");
+    await expect.element(menu.getByRole("menuitem", { name: "Custom…" })).toBeVisible();
+    const items = menu.getByRole("menuitem").elements();
+    const expected =
+      focus === "popup" ? menu.element() : focus === "first" ? items[0] : items.at(-1);
+    await expect.poll(() => document.activeElement).toBe(expected);
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(menu).not.toBeInTheDocument();
+    await expect.poll(() => document.activeElement).toBe(snoozeButton.element());
+  });
 });

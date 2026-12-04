@@ -603,47 +603,6 @@ function SidebarThreadTooltip({
   );
 }
 
-function SnoozeMenuPopupContent(props: {
-  open: boolean;
-  onSnooze: (preset: Pick<SnoozePreset, "snoozedUntil">) => void;
-  timestampFormat: TimestampFormat;
-  environmentId: EnvironmentId;
-}) {
-  const { open, onSnooze, timestampFormat, environmentId } = props;
-  const messages = useMessages();
-  const presets = open
-    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
-      resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
-    : [];
-  return (
-    <MenuPopup side="bottom" align="end">
-      {presets.map((preset) => (
-        <MenuItem
-          key={preset.id}
-          onClick={(event) => {
-            event.stopPropagation();
-            const picked = pickSnoozePreset(presets, preset.id, timestampFormat, environmentId);
-            if (picked) onSnooze(picked);
-          }}
-        >
-          {preset.label}
-          <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
-        </MenuItem>
-      ))}
-      {presets.length > 0 ? <MenuSeparator /> : null}
-      <MenuItem
-        onClick={async (event) => {
-          event.stopPropagation();
-          const choice = await requestCustomSnooze();
-          if (choice) onSnooze(choice);
-        }}
-      >
-        <T>Custom…</T>
-      </MenuItem>
-    </MenuPopup>
-  );
-}
-
 function SnoozeMenuButton(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -655,63 +614,59 @@ function SnoozeMenuButton(props: {
 }) {
   const { open, onOpenChange, onSnooze, timestampFormat, environmentId } = props;
   const gt = useGT();
-  const [menuMounted, setMenuMounted] = useState(open);
-  if (open && !menuMounted) setMenuMounted(true);
-  const triggerButton = (
-    <button
-      type="button"
-      aria-label={gt`Snooze thread`}
-      aria-haspopup="menu"
-      aria-expanded={open}
-      onClick={(event) => {
-        event.stopPropagation();
-        if (!menuMounted) {
-          // Keep the opening click from reaching document after Menu mounts and registers outside-dismiss.
-          event.nativeEvent.stopPropagation();
-          setMenuMounted(true);
-          onOpenChange(true);
-        }
-      }}
-      onKeyDown={
-        menuMounted
-          ? undefined
-          : (event) => {
-              if (event.key === "ArrowDown") {
-                event.preventDefault();
-                event.stopPropagation();
-                setMenuMounted(true);
-                onOpenChange(true);
-              }
-            }
-      }
-      onDoubleClick={(event) => event.stopPropagation()}
-      className={cn(
-        "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-badge bg-transparent text-muted-foreground outline-none transition-colors hover:surface-ghost-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-        props.fillSlot ? "w-5 self-stretch" : "size-5",
-      )}
-    />
-  );
-  if (!menuMounted) {
-    return (
-      <SharedTooltipTrigger render={triggerButton} label={<T>Snooze thread</T>}>
-        <ClockIcon className="size-3" />
-      </SharedTooltipTrigger>
-    );
-  }
+  const messages = useMessages();
+  const presets = open
+    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
+      resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
+    : [];
   return (
     <Menu open={open} onOpenChange={onOpenChange}>
       <SharedTooltipTrigger
-        render={<MenuTrigger render={triggerButton} />}
+        render={
+          <MenuTrigger
+            render={
+              <button
+                type="button"
+                aria-label={gt`Snooze thread`}
+                onClick={(event) => event.stopPropagation()}
+                onDoubleClick={(event) => event.stopPropagation()}
+                className={cn(
+                  "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-badge bg-transparent text-muted-foreground outline-none transition-colors hover:surface-ghost-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+                  props.fillSlot ? "w-5 self-stretch" : "size-5",
+                )}
+              />
+            }
+          />
+        }
         label={<T>Snooze thread</T>}
       >
         <ClockIcon className="size-3" />
       </SharedTooltipTrigger>
-      <SnoozeMenuPopupContent
-        open={open}
-        onSnooze={onSnooze}
-        timestampFormat={timestampFormat}
-        environmentId={environmentId}
-      />
+      <MenuPopup side="bottom" align="end">
+        {presets.map((preset) => (
+          <MenuItem
+            key={preset.id}
+            onClick={(event) => {
+              event.stopPropagation();
+              const picked = pickSnoozePreset(presets, preset.id, timestampFormat, environmentId);
+              if (picked) onSnooze(picked);
+            }}
+          >
+            {preset.label}
+            <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
+          </MenuItem>
+        ))}
+        {presets.length > 0 ? <MenuSeparator /> : null}
+        <MenuItem
+          onClick={async (event) => {
+            event.stopPropagation();
+            const choice = await requestCustomSnooze();
+            if (choice) onSnooze(choice);
+          }}
+        >
+          <T>Custom…</T>
+        </MenuItem>
+      </MenuPopup>
     </Menu>
   );
 }

@@ -32,8 +32,6 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
   const gt = useGT();
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [hasHorizontalOverflow, setHasHorizontalOverflow] = useState(false);
-  const [menuMounted, setMenuMounted] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const {
     copyToClipboard,
     copyPngToClipboard,
@@ -108,68 +106,44 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
       </div>
       {/* Stays within the row's px-1: the chat lane clips sideways overflow. */}
       <div className="mt-0.5 -mx-1 flex items-center justify-end select-none">
-        {menuMounted ? (
-          <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-            <SharedTooltipTrigger
-              render={
-                <MenuTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="ghost-muted"
-                      size="icon-xs"
-                      aria-label={copyLabel}
-                    />
-                  }
-                />
-              }
-              label={copyLabel}
-            >
-              {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
-            </SharedTooltipTrigger>
-            <MenuPopup align="end">
-              <MenuItem onClick={() => handleCopy("markdown")}>
-                <T>Copy as Markdown</T>
-              </MenuItem>
-              <MenuItem onClick={() => handleCopy("csv")}>
-                <T>Copy as CSV</T>
-              </MenuItem>
-              <MenuItem onClick={() => handleCopy("html")}>
-                <T>Copy as HTML</T>
-              </MenuItem>
-              <MenuItem onClick={handleCopyForChat}>
-                <T>Copy for chat apps</T>
-              </MenuItem>
-              {canCopyPng ? (
-                <MenuItem onClick={handleCopyPng}>
-                  <T>Copy as PNG</T>
-                </MenuItem>
-              ) : null}
-            </MenuPopup>
-          </Menu>
-        ) : (
+        <Menu>
           <SharedTooltipTrigger
             render={
-              <Button
-                type="button"
-                variant="ghost-muted"
-                size="icon-xs"
-                aria-label={copyLabel}
-                aria-haspopup="menu"
-                aria-expanded={false}
-                onClick={(event) => {
-                  // Keep the opening click from reaching document after Menu mounts and registers outside-dismiss.
-                  event.nativeEvent.stopPropagation();
-                  setMenuMounted(true);
-                  setMenuOpen(true);
-                }}
+              <MenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost-muted"
+                    size="icon-xs"
+                    aria-label={copyLabel}
+                  />
+                }
               />
             }
             label={copyLabel}
           >
             {copied ? <CheckIcon className="size-3" /> : <CopyIcon className="size-3" />}
           </SharedTooltipTrigger>
-        )}
+          <MenuPopup align="end">
+            <MenuItem onClick={() => handleCopy("markdown")}>
+              <T>Copy as Markdown</T>
+            </MenuItem>
+            <MenuItem onClick={() => handleCopy("csv")}>
+              <T>Copy as CSV</T>
+            </MenuItem>
+            <MenuItem onClick={() => handleCopy("html")}>
+              <T>Copy as HTML</T>
+            </MenuItem>
+            <MenuItem onClick={handleCopyForChat}>
+              <T>Copy for chat apps</T>
+            </MenuItem>
+            {canCopyPng ? (
+              <MenuItem onClick={handleCopyPng}>
+                <T>Copy as PNG</T>
+              </MenuItem>
+            ) : null}
+          </MenuPopup>
+        </Menu>
       </div>
     </div>
   );
