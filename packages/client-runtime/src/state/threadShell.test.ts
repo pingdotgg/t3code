@@ -816,6 +816,28 @@ describe("movedThreadCopyKeys", () => {
       threadKey({ environmentId, threadId: ThreadId.make("thread-followed") }),
     ]);
   });
+
+  it("hides the source copy its continuation's movedFrom points at", () => {
+    const box = EnvironmentId.make("environment-box");
+    const keys = movedThreadCopyKeys([
+      { environmentId, id: ThreadId.make("thread-stale-source"), handoff: null },
+      {
+        environmentId: box,
+        id: ThreadId.make("thread-continued"),
+        handoff: null,
+        movedFrom: { environmentId, threadId: ThreadId.make("thread-stale-source") },
+      },
+      {
+        environmentId: box,
+        id: ThreadId.make("thread-self"),
+        handoff: null,
+        movedFrom: { environmentId: box, threadId: ThreadId.make("thread-self") },
+      },
+    ]);
+    expect([...keys]).toEqual([
+      threadKey({ environmentId, threadId: ThreadId.make("thread-stale-source") }),
+    ]);
+  });
 });
 
 describe("resolveListedAncestorThreadRef", () => {

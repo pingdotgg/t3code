@@ -602,6 +602,7 @@ export function filterSidebarV2VisibleThreads<
   T extends Pick<SidebarThreadSummary, "archivedAt" | "environmentId" | "id" | "lineage"> & {
     projectId: string;
     handoff?: SidebarThreadSummary["handoff"];
+    movedFrom?: SidebarThreadSummary["movedFrom"];
   },
 >(
   threads: readonly T[],

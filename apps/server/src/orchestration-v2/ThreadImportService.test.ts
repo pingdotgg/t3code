@@ -110,6 +110,11 @@ it.effect("an import writes the conversation as imported history, once", () =>
       const projection = yield* projections.getThreadProjection(first.threadId);
       assert.equal(projection.thread.historyOrigin, "v1_import");
       assert.deepEqual(projection.thread.linkOrigin, request.linkOrigin);
+      const shell = yield* projections.getThreadShell(first.threadId);
+      assert.deepEqual(shell?.movedFrom, {
+        environmentId: source.environmentId,
+        threadId: source.threadId,
+      });
       assert.deepEqual(
         projection.messages.map((message) => [message.role, message.text, message.runId]),
         history.map((message) => [message.role, message.text, null]),
