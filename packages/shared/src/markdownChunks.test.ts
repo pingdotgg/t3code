@@ -790,6 +790,11 @@ describe("withMarkdownDefinitions", () => {
       'href="/quote"',
     ],
     [
+      "a sibling list item after a long list fence",
+      `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n- [release]: /sibling`,
+      'href="/sibling"',
+    ],
+    [
       "a quote directly after a long list fence",
       `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n> [release]: /quote`,
       'href="/quote"',
