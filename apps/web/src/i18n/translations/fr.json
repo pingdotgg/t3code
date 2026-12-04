@@ -15240,8 +15240,45 @@
   "461ee89588d5a7df": "Mot entier",
   "d4e4b2126eba7df0": "Utiliser une expression régulière",
   "fdf7427f8ae3ab9f": ["Rechercher dans ", ["project"]],
-  "a2a27acd6d1908e1": ["Plus de ", ["results"], " résultats dans ", ["files"], " fichiers"],
-  "bf85cd584645f3df": [["results"], " résultats dans ", ["files"], " fichiers"],
+  "b22081731a91c44d": [
+    "Plus de ",
+    ["results"],
+    " résultats",
+    " dans ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fichier",
+        "other": "fichiers"
+      }
+    ]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " ",
+    [
+      "resultCount",
+      "plural",
+      {
+        "one": "résultat",
+        "other": "résultats"
+      }
+    ],
+    " dans ",
+    ["files"],
+    " ",
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fichier",
+        "other": "fichiers"
+      }
+    ]
+  ],
   "3f7cc599f76d9a2b": "Vérification de l’accès aux fichiers…",
   "1dba319be363366f": "Aucun résultat trouvé.",
   "c1e21a2592faaa88": "Tapez pour rechercher dans tout votre projet.",
