@@ -18,11 +18,9 @@ const runtimeVersionPolicy =
 const personalTeamBundleIdentifier = repoEnv.T3CODE_IOS_PERSONAL_TEAM_BUNDLE_ID?.trim();
 const IOS_BUNDLE_IDENTIFIER_PATTERN = /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/;
 
-// Compiled into the native project. Without a relay, Observe's native side could dispatch to
-// Expo's own ingest before observe.ts turns it off; `.invalid` never resolves (RFC 6761).
-const observeEndpointUrl = repoEnv.T3CODE_RELAY_URL?.trim()
-  ? new URL("/v1/mobile/observe", repoEnv.T3CODE_RELAY_URL.trim()).toString()
-  : "https://observe.invalid";
+// Compiled into the native project. Halo never reports to T3 Code's relay, and an unset endpoint
+// would fall back to Expo's own ingest; `.invalid` never resolves (RFC 6761).
+const observeEndpointUrl = "https://observe.invalid";
 
 const HALO_ICON = "./assets/halo/icon.png";
 const androidAdaptiveForeground = "./assets/halo/android-foreground.png";
