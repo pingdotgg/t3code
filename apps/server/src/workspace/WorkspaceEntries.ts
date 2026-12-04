@@ -633,9 +633,7 @@ export const make = Effect.gen(function* () {
           if (tracked?.exitCode === 0) {
             const trackedPaths = tracked.stdout.split("\0").map((p) => gitPrefix + p);
             for (const ignoredPath of ignoredGlobPaths) {
-              if (
-                !trackedPaths.some((p) => p === ignoredPath || p.startsWith(`${ignoredPath}/`))
-              ) {
+              if (!trackedPaths.some((p) => p === ignoredPath || p.startsWith(`${ignoredPath}/`))) {
                 ignored.add(ignoredPath);
               }
             }
