@@ -381,16 +381,20 @@ function footnoteLabelKey(label: string): string {
     .toUpperCase();
 }
 
-/** Last lines of the footnote definitions inside quotes and lists, by first line. */
-function readContainedFootnotes(lines: readonly string[], start: number) {
+// What could end or decode differently in an angle-bracket destination or a quoted title.
+const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
+
+/** Footnote definitions inside quotes and lists by first line, with their last lines, and the link definitions there. */
+function readContainedDefinitions(lines: readonly string[], start: number) {
   const found = new Map<number, number>();
+  const links = new Map<number, { text: string; identifier: string }>();
   let tree;
   try {
     // Parse as the preview does, so quoted display math stays math.
     tree = parseMarkdownWithMath(lines.join("\n"));
   } catch {
     // Deeply nested containers can exhaust the parser's stack; those definitions stay local.
-    return found;
+    return { footnotes: found, links };
   }
   const pending: Array<readonly [node: RootContent, contained: boolean]> = tree.children.map(
     (node) => [node, false],
@@ -400,12 +404,20 @@ function readContainedFootnotes(lines: readonly string[], start: number) {
       // The definition's own end also covers the blank lines it absorbed after its content.
       const end = node.children.at(-1)?.position?.end.line ?? node.position.start.line;
       found.set(start + node.position.start.line - 1, start + end - 1);
+    } else if (contained && node.type === "definition" && node.position) {
+      // Rebuilt without the container markers; the identifier keeps the label's escapes.
+      const escape = (value: string) => value.replace(DEFINITION_LITERAL_ESCAPES, "\\$&");
+      const title = node.title == null ? "" : ` "${escape(node.title)}"`;
+      links.set(start + node.position.start.line - 1, {
+        text: `[${node.identifier}]: <${escape(node.url)}>${title}`,
+        identifier: node.identifier,
+      });
     } else if ("children" in node) {
       const containsChildren = contained || node.type === "blockquote" || node.type === "list";
       for (const child of node.children) pending.push([child, containsChildren]);
     }
   }
-  return found;
+  return { footnotes: found, links };
 }
 
 const TABLE_URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*>/y;
@@ -924,6 +936,7 @@ function splitMarkdownBlocks(
   // A definition inside a quote or list ends where the parser ends it, as their content can be any block.
   let containedFootnoteEnd = -1;
   let containedFootnotes = new Map<number, number>();
+  let containedLinks: ReturnType<typeof readContainedDefinitions>["links"] = new Map();
   let containedFootnotesParsedThrough = -1;
   let containedFootnotesSkipped = false;
   let pendingFootnoteBlanks: string[] = [];
@@ -945,6 +958,19 @@ function splitMarkdownBlocks(
     activeFootnoteLabel = null;
     activeFootnoteLines = null;
     pendingFootnoteBlanks = [];
+  };
+
+  const shareDefinition = (definition: { text?: string; identifier: string }) => {
+    if (omittedDefinitions.has(definition.identifier)) return;
+    if (
+      definition.text !== undefined &&
+      definitionChars + definition.text.length < SHARED_DEFINITIONS_MAX_CHARS
+    ) {
+      definitions.push(definition.text);
+      definitionChars += definition.text.length + 1;
+    } else {
+      omittedDefinitions.add(definition.identifier);
+    }
   };
 
   const sourceLines: string[] = [];
@@ -1104,11 +1130,13 @@ function splitMarkdownBlocks(
         }
 
         const mayStartFootnote = mayHaveFootnotes && line.includes("[^");
-        const containerMarkers = mayStartFootnote ? CONTAINER_MARKERS.exec(line)?.[0] : undefined;
+        const containerMarkers = line.includes("[") ? CONTAINER_MARKERS.exec(line)?.[0] : undefined;
         let fnMatch = mayStartFootnote ? FOOTNOTE_DEFINITION_START.exec(line) : null;
+        const containedContent = containerMarkers && line.slice(containerMarkers.length);
         if (
-          containerMarkers &&
-          FOOTNOTE_DEFINITION_START.test(line.slice(containerMarkers.length))
+          containedContent &&
+          ((mayStartFootnote && FOOTNOTE_DEFINITION_START.test(containedContent)) ||
+            LINK_DEFINITION_START.test(containedContent))
         ) {
           if (lineIndex > containedFootnotesParsedThrough) {
             // Parse this container's lines once; past the cap its definitions stay local.
@@ -1139,17 +1167,20 @@ function splitMarkdownBlocks(
               while (start > flowStart && CONTAINER_MARKERS.test(sourceLines[start - 1]!)) start--;
             }
             containedFootnotesSkipped = charsFrom(start) > SHARED_FOOTNOTES_MAX_CHARS;
-            containedFootnotes = containedFootnotesSkipped
-              ? new Map()
-              : readContainedFootnotes(sourceLines.slice(start, end), start);
+            ({ footnotes: containedFootnotes, links: containedLinks } = containedFootnotesSkipped
+              ? { footnotes: new Map(), links: new Map() }
+              : readContainedDefinitions(sourceLines.slice(start, end), start));
             containedFootnotesParsedThrough = end - 1;
           }
           const containedEnd = containedFootnotes.get(lineIndex);
           if (containedEnd !== undefined) {
-            fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(containerMarkers.length));
+            fnMatch = FOOTNOTE_DEFINITION_START.exec(containedContent);
             containedFootnoteEnd = containedEnd;
           }
-          skippedContainedFootnote = containedFootnotesSkipped;
+          const link = containedLinks.get(lineIndex);
+          if (link) shareDefinition(link);
+          skippedContainedFootnote =
+            containedFootnotesSkipped && FOOTNOTE_DEFINITION_START.test(containedContent);
         }
         if (fnMatch) {
           const label = fnMatch[1]!;
@@ -1398,17 +1429,7 @@ function splitMarkdownBlocks(
             if (definition) {
               isDefinition = true;
               definitionEnd = definition.end;
-              if (!omittedDefinitions.has(definition.identifier)) {
-                if (
-                  definition.text !== undefined &&
-                  definitionChars + definition.text.length < SHARED_DEFINITIONS_MAX_CHARS
-                ) {
-                  definitions.push(definition.text);
-                  definitionChars += definition.text.length + 1;
-                } else {
-                  omittedDefinitions.add(definition.identifier);
-                }
-              }
+              shareDefinition(definition);
             }
           }
           paragraphOpen =
