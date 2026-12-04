@@ -48,6 +48,7 @@ import {
   type CoreMicrophone,
   type CoreServerState,
   type CoreSpeechAction,
+  type CoreSpeechModelLoadState,
   type CoreSpeechCatalog,
   type CoreSpeechModel,
   type CoreSpeechStatus,
@@ -251,6 +252,8 @@ export class SettingsCoreApi extends Context.Service<
     /** The environment's speech status and model catalog, from its /api/voice endpoints. */
     readonly speechCatalog: Effect.Effect<CoreSpeechCatalog, SpeechReadError>;
     readonly runSpeechAction: (action: CoreSpeechAction) => Effect.Effect<void, SpeechRequestError>;
+    /** Whether the selected model is in memory; null when the environment doesn't say. */
+    readonly speechModelLoadState: Effect.Effect<CoreSpeechModelLoadState | null, SpeechReadError>;
     /** Which cloud speech providers have an API key saved on the environment. */
     readonly cloudSpeechKeys: Effect.Effect<CloudSpeechKeys, SpeechReadError>;
     /** OpenRouter's transcription models, which the environment fetches from OpenRouter. */
@@ -610,6 +613,7 @@ function speechStatusFrom(status: EnvironmentSpeechStatus): CoreSpeechStatus {
     languages: [...(status.languages ?? [])],
     acceleration: status.acceleration,
     modelUnloadTimeout: status.modelUnloadTimeout,
+    ...(status.modelLoadState === undefined ? {} : { modelLoadState: status.modelLoadState }),
     gpuDevices: status.gpuDevices.map((device) => ({ id: device.id, name: device.name })),
     benchmarkTier: status.benchmarkTier,
     supportsModelLinking: status.supportsModelLinking === true,
@@ -844,6 +848,9 @@ const make = Effect.gen(function* () {
         models: speechModelsFrom(models),
       })),
     ),
+    speechModelLoadState: speechGet("/api/voice/status", EnvironmentSpeechStatus).pipe(
+      Effect.map((status) => (status.supported ? (status.modelLoadState ?? null) : null)),
+    ),
     cloudSpeechKeys: speechGet("/api/voice/cloud/keys", CloudSpeechKeys),
     cloudSpeechModels: speechGet("/api/voice/cloud/openrouter/models", CloudSpeechModels).pipe(
       Effect.map(({ models }) => models),
@@ -876,6 +883,8 @@ const make = Effect.gen(function* () {
           return yield* speechPost("/api/voice/model-unload-timeout", {
             timeout: action.timeout,
           });
+        case "Unload":
+          return yield* speechPost("/api/voice/models/unload", {});
         case "Link":
           return yield* speechPost("/api/voice/models/link", { path: action.path });
       }

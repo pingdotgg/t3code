@@ -107,6 +107,7 @@ const MEMORY_SPEECH_CATALOG: CoreSpeechCatalog = {
     languages: ["en", "de", "fr"],
     acceleration: "auto",
     modelUnloadTimeout: "min_15",
+    modelLoadState: "loaded",
     gpuDevices: [{ id: "0", name: "Memory GPU" }],
     benchmarkTier: "accelerated",
     supportsModelLinking: true,
@@ -190,6 +191,8 @@ function applyMemorySpeechAction(
       return { ...catalog, status: { ...catalog.status, acceleration: action.acceleration } };
     case "UnloadTimeout":
       return { ...catalog, status: { ...catalog.status, modelUnloadTimeout: action.timeout } };
+    case "Unload":
+      return { ...catalog, status: { ...catalog.status, modelLoadState: "unloaded" } };
     case "Link":
       return catalog;
   }
@@ -298,6 +301,9 @@ export const makeMemory = (options?: {
         checkFontFamily: checkFontFamilyMemory,
         readTextFile,
         speechCatalog: SubscriptionRef.get(speech),
+        speechModelLoadState: SubscriptionRef.get(speech).pipe(
+          Effect.map((catalog) => catalog.status.modelLoadState ?? null),
+        ),
         cloudSpeechKeys: SubscriptionRef.get(cloudKeys),
         cloudSpeechModels: Effect.succeed(MEMORY_CLOUD_MODELS),
         setCloudSpeechKey: Effect.fn("SettingsCoreApiMemory.setCloudSpeechKey")(function* (

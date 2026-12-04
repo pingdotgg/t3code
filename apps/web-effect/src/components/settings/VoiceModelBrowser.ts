@@ -19,10 +19,13 @@ import {
   CoreSpeechAction,
   type CoreSpeechCatalog,
   type CoreSpeechModel,
+  type CoreSpeechModelLoadState,
 } from "../../domain/settings/CoreSettingsDomain.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { GetSpeechCatalog } from "../../queries/settings/GetSpeechCatalog.ts";
+import { GetSpeechModelLoadState } from "../../queries/settings/GetSpeechModelLoadState.ts";
+import type { SessionGrantsResult } from "./connections/connectionsData.ts";
 import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
 import { LiveClientSettings } from "../../queries/LiveClientSettings.ts";
 import { UpdateClientSettings } from "./CoreSettingsForm.ts";
@@ -89,6 +92,7 @@ export const VoiceModelBrowserMessage = UiSchema.TaggedEnum({
     failure: Schema.NullOr(Schema.Struct({ title: Schema.String, description: Schema.String })),
   },
   TickedProgress: {},
+  TickedLoadState: {},
   Refreshed: {},
   FailedLoad: { message: Schema.String },
   ToggledAdvanced: {},
@@ -123,6 +127,7 @@ export class RunModelAction extends Command.Service<RunModelAction>()(
               }),
           }),
           Effect.tap(() => GetSpeechCatalog.invalidate()),
+          Effect.tap(() => GetSpeechModelLoadState.invalidate()),
         );
     }),
   );
@@ -136,6 +141,18 @@ export class RefreshCatalog extends Command.Service<RefreshCatalog>()(
   static readonly layer = this.toLayer(
     Effect.succeed(() =>
       GetSpeechCatalog.invalidate().pipe(Effect.as(VoiceModelBrowserMessage.Refreshed())),
+    ),
+  );
+}
+
+/** Reads again whether the model is in memory, which changes on the environment. */
+export class RefreshLoadState extends Command.Service<RefreshLoadState>()(
+  "settings/voice/RefreshLoadState",
+  { success: VoiceModelBrowserMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() =>
+      GetSpeechModelLoadState.invalidate().pipe(Effect.as(VoiceModelBrowserMessage.Refreshed())),
     ),
   );
 }
@@ -174,6 +191,29 @@ const downloading = (model: BrowserModel, catalog: CoreSpeechCatalog | null) =>
 const loaded = (result: AsyncResult.AsyncResult<CoreSpeechCatalog, unknown>) =>
   Option.getOrNull(AsyncResult.value(result));
 
+const controlsDisabledFor = (
+  model: BrowserModel,
+  catalog: CoreSpeechCatalog | null,
+  grants: AsyncResult.AsyncResult<SessionGrantsResult, unknown>,
+) =>
+  model.busy ||
+  downloading(model, catalog) ||
+  !grantsScope(Option.getOrNull(AsyncResult.value(grants)), AuthSettingsWriteScope);
+
+/** apps/web's SpeechModelMemoryRow wording, before the first read too. */
+const loadStateDescription = (state: Option.Option<CoreSpeechModelLoadState | null>, m: M) =>
+  Option.match(state, {
+    onNone: () => m(msg("The model reloads the next time you transcribe.")),
+    onSome: (value) =>
+      value === "busy"
+        ? m(msg("The speech engine is busy."))
+        : value === "unloaded"
+          ? m(msg("No speech model is loaded."))
+          : value === null
+            ? m(msg("Model memory status is unavailable."))
+            : m(msg("The model reloads the next time you transcribe.")),
+  });
+
 export const VoiceModelBrowser = Html.component({
   name: "VoiceModelBrowser",
   props: Schema.Struct({}),
@@ -209,6 +249,11 @@ export const VoiceModelBrowser = Html.component({
     // apps/web's useEnvironmentScope on the primary environment, which Voice transcribes on.
     grants: { query: GetSessionGrants, args: () => ({ environmentId: null }) },
     client: { query: LiveClientSettings, args: () => ({}) },
+    // apps/web's SpeechModelMemoryRow lives in Advanced and reads the state only while it shows.
+    loadState: {
+      query: GetSpeechModelLoadState,
+      args: ({ model }) => (model.advancedOpen ? {} : undefined),
+    },
   },
 })
   .make({
@@ -281,6 +326,7 @@ export const VoiceModelBrowser = Html.component({
             );
       },
       TickedProgress: ($) => $.run(RefreshCatalog.make({})),
+      TickedLoadState: ($) => $.run(RefreshLoadState.make({})),
       Refreshed: ($) => $.model,
       FailedLoad: ($, { message }) =>
         $.send(
@@ -301,18 +347,35 @@ export const VoiceModelBrowser = Html.component({
         ),
       SavedClientSettings: ($) => $.model,
     },
-    subscriptions: ({ model, queries }) =>
-      downloading(model, loaded(queries.catalog))
-        ? [
-            Subscription.make(
-              "speech-download-progress",
-              Stream.tick("1 second").pipe(
-                Stream.drop(1),
-                Stream.map(() => VoiceModelBrowserMessage.TickedProgress()),
+    subscriptions: ({ model, queries }) => {
+      const catalog = loaded(queries.catalog);
+      return [
+        ...(downloading(model, catalog)
+          ? [
+              Subscription.make(
+                "speech-download-progress",
+                Stream.tick("1 second").pipe(
+                  Stream.drop(1),
+                  Stream.map(() => VoiceModelBrowserMessage.TickedProgress()),
+                ),
               ),
-            ),
-          ]
-        : [],
+            ]
+          : []),
+        ...(model.advancedOpen &&
+        catalog?.status.modelLoadState !== undefined &&
+        !controlsDisabledFor(model, catalog, queries.grants)
+          ? [
+              Subscription.make(
+                "speech-model-load-state",
+                Stream.tick("1 second").pipe(
+                  Stream.drop(1),
+                  Stream.map(() => VoiceModelBrowserMessage.TickedLoadState()),
+                ),
+              ),
+            ]
+          : []),
+      ];
+    },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const locale = h.reads.i18n.locale;
@@ -362,7 +425,7 @@ export const VoiceModelBrowser = Html.component({
       const grants = Option.getOrNull(AsyncResult.value(h.queries.grants));
       const canManage = grantsScope(grants, AuthSettingsWriteScope);
       const canReadFiles = grantsScope(grants, AuthFilesystemReadScope);
-      const controlsDisabled = model.busy || downloading(model, catalog) || !canManage;
+      const controlsDisabled = controlsDisabledFor(model, catalog, h.queries.grants);
       const canCancel = canManage && !model.busy;
       const languagesLabel =
         selected.length === 0
@@ -679,6 +742,7 @@ export const VoiceModelBrowser = Html.component({
         ],
       });
       const client = Option.getOrNull(AsyncResult.value(h.queries.client));
+      const loadState = AsyncResult.value(h.queries.loadState);
       const unloadTimeout = isUnloadTimeout(status.modelUnloadTimeout)
         ? status.modelUnloadTimeout
         : "min_15";
@@ -757,6 +821,20 @@ export const VoiceModelBrowser = Html.component({
               width: "max-w-72",
             }),
           }),
+          status.modelLoadState === undefined
+            ? null
+            : Settings.Row(h, {
+                title: m(msg("Model memory")),
+                description: h.span
+                  .attr("aria-live", "polite")
+                  .children(loadStateDescription(loadState, m)),
+                control: Button(h, {
+                  variant: "outline",
+                  size: "sm",
+                  disabled: controlsDisabled || Option.getOrNull(loadState) !== "loaded",
+                  onPress: action({ _tag: "Unload" }, m(msg("Could not unload the model"))),
+                }).children(m(msg("Unload now"))),
+              }),
         ],
       });
       // Both card rows come from this one element, so the card's divider above Advanced is drawn here.
@@ -772,6 +850,8 @@ export const VoiceModelBrowser = Html.component({
     Component.provide(RunModelAction.layer),
     Component.provide(RefreshCatalog.layer),
     Component.provide(GetSpeechCatalog.layer),
+    Component.provide(RefreshLoadState.layer),
+    Component.provide(GetSpeechModelLoadState.layer),
     Component.provide(GetSessionGrants.layer),
     Component.provide(LiveClientSettings.layer),
     Component.provide(UpdateClientSettings.layer),

@@ -267,6 +267,27 @@ it.effect("voice tells an unchosen destination apart from a saved Off", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("voice's Advanced unloads the speech model from memory", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));
+
+    yield* play.click(HtmlLocator.label("Transcribe with"));
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("data-slot", "select-popup"),
+        Locator.text("Memory", { exact: true }),
+      ),
+    );
+    const advanced = HtmlLocator.role("button", { name: "Advanced" });
+    yield* play.expect(advanced).toExist();
+    yield* play.click(advanced);
+    yield* play.expect(Locator.text("Model memory")).toExist();
+    yield* play.click(Locator.text("Unload now", { exact: true }));
+    yield* play.expect(Locator.text("No speech model is loaded.")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Unload now" })).toBeDisabled();
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("voice loads the environment's models and downloads one", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));

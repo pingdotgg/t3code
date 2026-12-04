@@ -106,6 +106,10 @@ export function errorMessage(error: unknown): string {
   return String(error);
 }
 
+/** Whether the selected model is in the environment's memory; servers before Unload omit it. */
+export const CoreSpeechModelLoadState = Schema.Literals(["unloaded", "loaded", "busy"]);
+export type CoreSpeechModelLoadState = typeof CoreSpeechModelLoadState.Type;
+
 export const CoreSpeechStatus = Schema.Struct({
   supported: Schema.Boolean,
   reason: Schema.NullOr(Schema.String),
@@ -118,6 +122,7 @@ export const CoreSpeechStatus = Schema.Struct({
   languages: Schema.Array(Schema.String),
   acceleration: Schema.String,
   modelUnloadTimeout: Schema.String,
+  modelLoadState: Schema.optionalKey(CoreSpeechModelLoadState),
   gpuDevices: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.String })),
   /** The reference hardware the catalog's grades and timings are for; null when unsupported. */
   benchmarkTier: Schema.NullOr(Schema.Literals(["cpu", "accelerated"])),
@@ -172,6 +177,8 @@ export const CoreSpeechAction = Schema.Union([
   Schema.TaggedStruct("Cancel", { modelId: Schema.String }),
   Schema.TaggedStruct("Acceleration", { acceleration: Schema.String }),
   Schema.TaggedStruct("UnloadTimeout", { timeout: Schema.String }),
+  /** Frees the loaded model's memory now; it loads again on the next transcription. */
+  Schema.TaggedStruct("Unload", {}),
   /** A model file, or a folder of them, already on the environment's disk. */
   Schema.TaggedStruct("Link", { path: Schema.String }),
 ]);
