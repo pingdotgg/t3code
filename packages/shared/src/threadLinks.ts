@@ -463,13 +463,15 @@ function parsedLinkSource(markdown: string) {
     if (node.type === "html" && skippedRanges && start !== undefined && end !== undefined) {
       // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
       lines ??= codeSpanLines(text);
+      // Bounded to the node: a span never leaves its block, and later blocks are not rescanned.
+      const block = text.slice(0, end);
       const ticks = new RegExp(String.raw`${ESCAPED_CHARACTER}|\`+`, "g");
       ticks.lastIndex = start;
-      for (let match = ticks.exec(text); match && match.index < end; match = ticks.exec(text)) {
+      for (let match = ticks.exec(block); match; match = ticks.exec(block)) {
         if (match[0][0] !== "`") continue;
         while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
           lineIndex++;
-        const spanEnd = findCodeSpanEnd(text, match.index, match[0].length, lines, lineIndex);
+        const spanEnd = findCodeSpanEnd(block, match.index, match[0].length, lines, lineIndex);
         if (spanEnd === -1) continue;
         skippedRanges.push({ start: match.index, end: spanEnd });
         ticks.lastIndex = spanEnd;

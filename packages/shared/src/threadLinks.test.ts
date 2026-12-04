@@ -406,6 +406,14 @@ describe("thread links", () => {
     );
   });
 
+  it("ends a raw HTML block's code-span search at the block", () => {
+    const markdown =
+      '<script title="`">\n`\n</script>\n[Live](t3-thread://v2/env/live) `\n\n```\nx\n```';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      markdown.replace("[Live](t3-thread://v2/env/live)", "{live}"),
+    );
+  });
+
   it("keeps an escaped HTML opener's backtick as a code span", () => {
     const markdown = '\\<span title="`"> [Thread](t3-thread://v2/env/id) `';
     expect(replaceThreadLinks(markdown, () => "chip")).toBe(markdown);
