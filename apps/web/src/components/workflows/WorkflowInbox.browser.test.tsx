@@ -59,6 +59,8 @@ const state = vi.hoisted(() => ({
   references: {} as Record<string, ReadonlyArray<unknown>>,
   // What the live subscription says once an answer lands.
   onAnswer: null as (() => void) | null,
+  // Holds the answer's reply until it settles, as on a slow connection.
+  reply: null as Promise<void> | null,
 }));
 const canOperate = Atom.make(true);
 
@@ -102,11 +104,11 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   useAtomCommand: (() => (value: { readonly input: unknown }) => {
     state.commands.push(value.input);
     if (state.fail === null) state.onAnswer?.();
-    return Promise.resolve(
+    const result =
       state.fail === null
         ? AsyncResult.success(undefined)
-        : AsyncResult.failure(Cause.fail({ problem: state.fail })),
-    );
+        : AsyncResult.failure(Cause.fail({ problem: state.fail }));
+    return (state.reply ?? Promise.resolve()).then(() => result);
   }) as never,
 }));
 // Doubles for the Issues and Pull requests pages' own views: no tracker is read or written.
@@ -188,6 +190,7 @@ function setup() {
   state.fail = null;
   state.references = {};
   state.onAnswer = null;
+  state.reply = null;
 }
 
 describe("WorkflowInbox", () => {
@@ -591,6 +594,32 @@ describe("WorkflowInbox selection", () => {
     await expect.element(screen.getByText("Run detail #2 Newer")).toBeVisible();
     expect(selectedRow()).toContain("#2 Newer");
     state.onAnswer = null;
+  });
+
+  it("stays on the answered run when the scope changes to All runs before the reply", async () => {
+    setup();
+    await using _ = await desktop();
+    const waiting = (runId: string, title: string, minute: number) => ({
+      ...run(runId, title),
+      updatedAt: at(minute),
+    });
+    state.snapshot = {
+      workflows: [],
+      runs: [waiting("a", "#1 Older", 1), waiting("b", "#2 Newer", 5)],
+      questions: [question("a", 1), question("b", 5)],
+    };
+    const reply = Promise.withResolvers<void>();
+    state.reply = reply.promise;
+    await using screen = await render(<QueueWithPane />);
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await userEvent.keyboard("1");
+    await userEvent.keyboard("{Enter}");
+    await screen.getByRole("button", { name: "Switch scope" }).click();
+    await expect.element(screen.getByRole("listbox", { name: "Runs" })).toBeVisible();
+    expect(selectedRow()).toContain("#1 Older");
+    reply.resolve();
+    await expect.element(screen.getByText("1 answered", { exact: false })).toBeVisible();
+    expect(selectedRow()).toContain("#1 Older");
   });
 
   it("moves on after answering a linked question, whichever arrives first", async () => {
