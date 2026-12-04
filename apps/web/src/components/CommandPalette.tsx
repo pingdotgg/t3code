@@ -66,6 +66,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
+  BotIcon,
   BugIcon,
   ChartNoAxesColumnIcon,
   CheckIcon,
@@ -144,6 +145,7 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useAtomQueryRunner } from "../state/use-atom-query-runner";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds";
+import { useJarvisEnabled } from "./jarvis/useJarvisToday";
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
@@ -544,6 +546,7 @@ function OpenCommandPaletteDialog(props: {
         : null;
   const openPanelPullRequestUrl = useOpenPanelPullRequestUrl(referenceThreadRef);
   const workflowsReachable = useWorkflowEnvironmentIds().length > 0;
+  const jarvisEnabled = useJarvisEnabled();
   const activeThreadServerConfig = useServerConfigs().get(
     activeThread?.environmentId ?? ("" as EnvironmentId),
   );
@@ -1895,6 +1898,16 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "board.open",
     run: () => navigate({ to: "/board" }),
   });
+  if (jarvisEnabled) {
+    actionItems.push({
+      kind: "action",
+      value: "action:jarvis",
+      searchTerms: ["jarvis", "today", "morning", "brief", "proposals"],
+      title: gt("Open Jarvis"),
+      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+      run: () => navigate({ to: "/jarvis" }),
+    });
+  }
 
   actionItems.push({
     kind: "action",
