@@ -16658,5 +16658,7 @@
   "c881c77ced4aa81e": ["Contexto: ", ["usedTokens"], " tokens usados"],
   "e284d76bb8a2f715": [["used"], " de ", ["max"], " tokens"],
   "0114626b2f60c7b9": ["Compacta automaticamente em cerca de ", ["tokens"], " tokens."],
-  "65ffeb57c792abf4": "Linhagem e conversas paralelas"
+  "65ffeb57c792abf4": "Linhagem e conversas paralelas",
+  "2c50aed59a4f08c7": [["value"], " min"],
+  "7fd6e543b3d475d1": [["value"], " h"]
 }

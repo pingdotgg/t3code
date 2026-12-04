@@ -12197,7 +12197,7 @@
       "count",
       "plural",
       {
-        "one": ["Échantillonnage toutes les ", ["seconds"], " seconde"],
+        "one": ["Échantillonnage à intervalles de ", ["seconds"], " seconde"],
         "other": ["Échantillonnage toutes les ", ["seconds"], " secondes"]
       }
     ]
@@ -16742,5 +16742,7 @@
   "c881c77ced4aa81e": ["Contexte : ", ["usedTokens"], " tokens utilisés"],
   "e284d76bb8a2f715": [["used"], " tokens sur ", ["max"]],
   "0114626b2f60c7b9": ["Compactage automatique vers ", ["tokens"], " tokens."],
-  "65ffeb57c792abf4": "Lignée et discussions annexes"
+  "65ffeb57c792abf4": "Lignée et discussions annexes",
+  "2c50aed59a4f08c7": [["value"], " min"],
+  "7fd6e543b3d475d1": [["value"], " h"]
 }

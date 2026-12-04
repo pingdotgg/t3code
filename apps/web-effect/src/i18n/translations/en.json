@@ -16294,5 +16294,7 @@
   "c881c77ced4aa81e": ["Context: ", ["usedTokens"], " tokens used"],
   "e284d76bb8a2f715": [["used"], " of ", ["max"], " tokens"],
   "0114626b2f60c7b9": ["Compacts automatically at about ", ["tokens"], " tokens."],
-  "65ffeb57c792abf4": "Lineage and side chats"
+  "65ffeb57c792abf4": "Lineage and side chats",
+  "2c50aed59a4f08c7": [["value"], "m"],
+  "7fd6e543b3d475d1": [["value"], "h"]
 }

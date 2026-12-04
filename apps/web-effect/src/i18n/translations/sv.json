@@ -16523,5 +16523,7 @@
   "c881c77ced4aa81e": ["Kontext: ", ["usedTokens"], " token använda"],
   "e284d76bb8a2f715": [["used"], " av ", ["max"], " token"],
   "0114626b2f60c7b9": ["Komprimeras automatiskt vid cirka ", ["tokens"], " token."],
-  "65ffeb57c792abf4": "Härkomst och sidochattar"
+  "65ffeb57c792abf4": "Härkomst och sidochattar",
+  "2c50aed59a4f08c7": [["value"], " min"],
+  "7fd6e543b3d475d1": [["value"], " tim"]
 }
