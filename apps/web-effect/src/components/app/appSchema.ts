@@ -84,6 +84,8 @@ export const AppModel = Schema.Struct({
   overlayOpen: Schema.Boolean,
   /** Whether the window is below md, where the sidebar overlays the page; null until known. */
   narrow: Schema.NullOr(Schema.Boolean),
+  /** Workflows collapsed the open sidebar, which opens again when the page is left. */
+  workflowsCollapsedSidebar: Schema.Boolean,
   /** The open thread's own load while the shells do not list it. */
   unlistedThread: Schema.NullOr(UnlistedThread),
   commandPaletteOpen: Schema.Boolean,

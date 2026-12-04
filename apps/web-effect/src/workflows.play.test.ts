@@ -1,5 +1,5 @@
 import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, TestMediaQueries } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import {
@@ -82,6 +82,27 @@ const twoReleases = (() => {
       ],
     },
     details: { ...state.details, "wf-3": { ...releaseDetail, run: nextRun } },
+  });
+})();
+
+/** The release run, about the thread that wrote its notes. */
+const linkedRelease = (() => {
+  if (releaseRun === undefined)
+    throw new Error("the default workflows fixture lost its release run");
+  const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+  const subject = {
+    kind: "thread",
+    key: "thread-1",
+    address: { threadId: "thread-1" },
+    title: "Release notes",
+    url: null,
+  };
+  return WorkflowsApiFixtures.makeMemory({
+    ...state,
+    snapshot: {
+      ...state.snapshot,
+      runs: state.snapshot.runs.map((run) => (run.runId === "wf-2" ? { ...run, subject } : run)),
+    },
   });
 })();
 
@@ -242,7 +263,7 @@ it.effect("a waiting question keeps focus and its typed reason when the run's st
   }),
 );
 
-it.effect("opens a run's transcript and pull request over the run, in the address", () =>
+it.effect("a run's transcript and pull request open one at a time in its place, with focus", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
@@ -250,48 +271,120 @@ it.effect("opens a run's transcript and pull request over the run, in the addres
       JSON.parse(
         new URL(router.location().url, "http://t3.local").searchParams.get("pane") ?? "null",
       );
+    const linked = HtmlLocator.role("region", { name: "Linked item" });
+    const run = HtmlLocator.role("region", { name: "The run" });
 
     yield* play.click(HtmlLocator.role("option", { name: /Nightly PR triage/ }));
     yield* play.click(HtmlLocator.role("button", { name: /Transcript/ }));
-    yield* play.expect(HtmlLocator.role("tab", { name: /review-agent · transcript/ })).toExist();
+    yield* play.expect(linked).toBeFocused();
     assert.deepStrictEqual(pane(), [{ thread: "thread-1" }]);
 
-    yield* play.click(HtmlLocator.role("button", { name: /Back to run/ }));
-    yield* play.expect(HtmlLocator.role("tab", { name: /review-agent · transcript/ })).toBeAbsent();
+    // Opened from the run, it gives focus back to the run.
+    yield* play.press("Escape");
+    yield* play.expect(linked).toBeAbsent();
+    yield* play.expect(run).toBeFocused();
     yield* play.click(
       Locator.inside(
         HtmlLocator.role("list", { name: "What the run touched" }),
         HtmlLocator.role("button", { name: /port T3 Code web app/ }),
       ),
     );
-    yield* play
-      .expect(HtmlLocator.role("tab", { name: /port T3 Code web app/ }))
-      .toHaveAttribute("aria-selected", "true");
+    yield* play.expect(linked).toBeFocused();
+    yield* play.expect(HtmlLocator.role("tab")).toBeAbsent();
     assert.deepStrictEqual(pane(), [{ kind: "pullRequest", key: "github:pingdotgg/t3code#142" }]);
 
-    yield* play.click(HtmlLocator.role("button", { name: "Close the pane" }));
-    yield* play.expect(HtmlLocator.role("tab", { name: /port T3 Code web app/ })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: /Back to run/ }));
+    yield* play.expect(linked).toBeAbsent();
     assert.notMatch(router.location().url, /pane=/);
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 
-it.effect("a link to a run shows that run, and O opens a question's run in its place", () =>
+it.effect("O opens a question's run with focus in it, and closing it goes Back", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    const run = HtmlLocator.role("region", { name: "The run" });
+    const openRun = HtmlLocator.role("button", { name: /Open run/ });
+
+    yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
+    yield* play.press("o");
+    yield* play.expect(run).toBeFocused();
+    assert.match(router.location().url, /detail=run/);
+    yield* play.press("Escape");
+    yield* play.expect(run).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("listbox", { name: "Questions" })).toBeFocused();
+    // Back, not a replace: Forward returns to the run.
+    yield* router.forward;
+    yield* play.expect(run).toExist();
+    assert.match(router.location().url, /detail=run/);
+    yield* router.back;
+    yield* play.expect(run).toBeAbsent();
+
+    // Opened with its button, the run gives focus back to that button.
+    yield* play.click(openRun);
+    yield* play.expect(run).toBeFocused();
+    yield* play.click(HtmlLocator.role("button", { name: /Back to decision/ }));
+    yield* play.expect(run).toBeAbsent();
+    yield* play.expect(openRun).toBeFocused();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, linkedRelease)),
+  ),
+);
+
+it.effect("a question's linked item takes focus, and gives it back to what opened it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const linked = HtmlLocator.role("region", { name: "Linked item" });
+    const chip = Locator.inside(
+      HtmlLocator.role("group", { name: "Linked items" }),
+      HtmlLocator.role("button", { name: /Release notes/ }),
+    );
+    const questions = HtmlLocator.role("listbox", { name: "Questions" });
+
+    yield* play.click(chip);
+    yield* play.expect(linked).toBeFocused();
+    yield* play.press("Escape");
+    yield* play.expect(linked).toBeAbsent();
+    yield* play.expect(chip).toBeFocused();
+
+    yield* play.focus(questions);
+    yield* play.press("l");
+    yield* play.expect(linked).toBeFocused();
+    yield* play.press("Escape");
+    yield* play.expect(linked).toBeAbsent();
+    yield* play.expect(questions).toBeFocused();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, linkedRelease)),
+  ),
+);
+
+it.effect("Workflows collapses the open sidebar, and leaving opens it again", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
 
     yield* play.expect(Locator.text("Ship release 2.0.1?")).toExist();
-    yield* play.press("o");
-    yield* play.expect(HtmlLocator.role("button", { name: /Back to decision/ })).toExist();
-    assert.match(router.location().url, /detail=run/);
-    yield* play.press("Escape");
-    yield* play.expect(HtmlLocator.role("button", { name: /Back to decision/ })).toBeAbsent();
-    assert.notMatch(router.location().url, /detail=/);
+    yield* play.expect(Locator.attr("data-sidebar-state", "collapsed")).toExist();
+    yield* router.push(AppRoute.Settings());
+    yield* play.expect(Locator.attr("data-sidebar-state", "expanded")).toExist();
+    yield* router.push(AppRoute.Workflows());
+    yield* play.expect(Locator.attr("data-sidebar-state", "collapsed")).toExist();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows" }, TestMediaQueries.layer)),
+  ),
+);
 
-    // Another page's link to the run, as a thread's "Open run" makes.
-    yield* router.push(AppRoute.Workflows({ search: { run: "wf-1" } }));
-    yield* play.expect(HtmlLocator.role("article", { name: "Nightly PR triage" })).toExist();
-    yield* play.expect(pickedOption(/Nightly PR triage/)).toExist();
+it.effect("the workflow picker leads each workflow with its colour chip", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+
+    yield* play.click(HtmlLocator.role("combobox", { name: "Workflow" }));
+    const release = HtmlLocator.role("option", { name: /release-gate/ });
+    yield* play.expect(Locator.inside(release, Locator.attr("aria-hidden", "true"))).toExist();
+    yield* play.click(release);
+    yield* play
+      .expect(HtmlLocator.role("combobox", { name: "Workflow" }))
+      .toHaveText(/release-gate/);
   }).pipe(Effect.provide(makeTestLayer("/workflows"))),
 );
 

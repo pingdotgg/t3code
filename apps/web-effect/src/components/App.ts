@@ -381,6 +381,26 @@ const pageAskLeft = (request: AppRequest | null, route: AppRoute) => {
   }
 };
 
+/**
+ * apps/web's Workflows page wants the width the sidebar takes: arriving there on a wide window
+ * collapses an open sidebar, and leaving opens it again.
+ */
+const workflowsSidebar = (
+  model: Pick<AppModel, "narrow" | "workflowsCollapsedSidebar">,
+  sidebarOpen: boolean,
+  route: AppRoute,
+  arriving: boolean,
+) => {
+  if (route._tag !== "Workflows") {
+    return model.workflowsCollapsedSidebar
+      ? { patch: { workflowsCollapsedSidebar: false }, open: true }
+      : null;
+  }
+  return arriving && model.narrow === false && sidebarOpen && !model.workflowsCollapsedSidebar
+    ? { patch: { workflowsCollapsedSidebar: true }, open: false }
+    : null;
+};
+
 /** The app without its domain services, for whole-app tests that provide fakes. */
 export const AppNoDeps = Html.component({
   name: "App",
@@ -453,6 +473,7 @@ export const AppNoDeps = Html.component({
         palette: stored.paletteId,
         overlayOpen: false,
         narrow: null,
+        workflowsCollapsedSidebar: false,
         unlistedThread: null,
         commandPaletteOpen: false,
         paletteOpened: false,
@@ -526,6 +547,12 @@ export const AppNoDeps = Html.component({
           return $.evolve({ route }).run(Router.replace(AppRoute, direct).pipe(Command.asNoop));
         }
         const active = activeThreadOf($.model, route);
+        const sidebar = workflowsSidebar(
+          $.model,
+          $.reads.sidebarOpenPreference,
+          route,
+          $.model.route._tag !== "Workflows",
+        );
         const workspaceDialog = $.model.threadWorkspaceDialog;
         const handoffDialog = $.model.threadHandoffDialog;
         const folderPicker = $.model.commandPaletteOpen
@@ -561,14 +588,16 @@ export const AppNoDeps = Html.component({
             : {}),
           // A page's ask that its page never took is dropped once that page is left.
           ...(pageAskLeft($.model.request, route) ? { request: null } : {}),
+          ...sidebar?.patch,
         });
         // apps/web's index starts a draft whenever it is reached, not only on load, so closing
         // settings with no history (or any navigation home) lands on a new draft.
         const landing =
           route._tag === "Home" ? mostRecentProject(stateOf($.model, $.queries)) : null;
+        const stepped = sidebar === null ? step : step.run(SidebarOpenPreference.set(sidebar.open));
         return landing === null
-          ? step
-          : step.run(
+          ? stepped
+          : stepped.run(
               Router.replace(
                 AppRoute,
                 AppRoute.NewThread({
@@ -877,7 +906,20 @@ export const AppNoDeps = Html.component({
       PressedWorkspaceFocusKey: ($, { backward }) => $.run(MoveWorkspaceFocus.make({ backward })),
       ChangedFocus: ($, { focus }) => $.evolve({ focus }),
       // Below md the sidebar overlays the page, so it starts closed there.
-      ChangedViewport: ($, { narrow }) => $.evolve({ narrow }),
+      ChangedViewport: ($, { narrow }) => {
+        // A page load on Workflows collapses the sidebar once the window's width is known.
+        const sidebar =
+          $.model.narrow === null
+            ? workflowsSidebar(
+                { ...$.model, narrow },
+                $.reads.sidebarOpenPreference,
+                $.model.route,
+                true,
+              )
+            : null;
+        const step = $.evolve({ narrow, ...sidebar?.patch });
+        return sidebar === null ? step : step.run(SidebarOpenPreference.set(sidebar.open));
+      },
       // NewThreadView cannot take a branch yet, so the draft opens on the project's default.
       RequestedNewThreadOnBranch: ($, { project }) =>
         $.evolve({ error: null, commandPaletteOpen: false }).run(

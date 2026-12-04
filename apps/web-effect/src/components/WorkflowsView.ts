@@ -1,4 +1,12 @@
-import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
+import {
+  Command,
+  Component,
+  type Renderer,
+  Router,
+  Subscription,
+  UiSchema,
+  type View,
+} from "effect/ui";
 import { formatRelativeTimeLabel } from "../lib/time.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
@@ -16,6 +24,7 @@ import {
   ScopedThreadRef,
   WorkflowRunDetail,
   WorkflowRunsSnapshot,
+  type WorkflowRunReference,
   type WorkflowRunSubject,
   type WorkflowStep,
 } from "@t3tools/contracts";
@@ -23,7 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { FileCode2, PanelsTopLeft } from "lucide";
+import { ExternalLink, FileCode2, Maximize2, PanelsTopLeft } from "lucide";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg, plural, part as gtPart } from "gt-i18n";
@@ -41,13 +50,13 @@ import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as WorkflowsApi from "../services/WorkflowsApi.ts";
 import { Icons } from "./Icons.ts";
 import { WorkflowDefinitions } from "./workflows/WorkflowDefinitions.ts";
-import { WorkflowPane } from "./workflows/WorkflowPane.ts";
+import { WorkflowFilterSelect } from "./workflows/WorkflowFilterSelect.ts";
+import { WorkflowLinkedItem, workflowReferencePage } from "./workflows/WorkflowLinkedItem.ts";
 import {
   activeWorkflowPaneTab,
   toggleWorkflowPaneTab,
   workflowPaneFromSearch,
   workflowPaneSearch,
-  WorkflowPaneTabSchema,
   type WorkflowPaneState,
   type WorkflowPaneTab,
 } from "./workflows/paneTabs.ts";
@@ -81,6 +90,7 @@ import {
   Empty,
   Input,
   Kbd,
+  LinkButton,
   LucideIcon,
   NativeSelect,
   PlainButton,
@@ -97,9 +107,22 @@ const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
 const ListRef = Html.ref("WorkflowInboxList", "ul");
 const FilterRef = Html.ref("WorkflowInboxFilter", "input");
 const ReasonRef = Html.ref("WorkflowInboxReason", "textarea");
+// The run and the linked item each take focus to be read; what opened them takes it back.
+const RunRegionRef = Html.ref("WorkflowRunRegion", "div");
+const ViewerRegionRef = Html.ref("WorkflowLinkedRegion", "div");
+const OpenRunRef = Html.ref("WorkflowOpenRun", "button");
+const ChipRef = Html.ref("WorkflowLinkChip", "button");
 const focusList = HtmlCommand.focus(ListRef, () => Component.noop);
 
 const rowId = (key: string) => `workflow-inbox-${encodeURIComponent(key)}`;
+
+/** The keys the run or the linked item takes while it has focus; the rest go to the page. */
+const layerKeys =
+  (layer: "run" | "viewer") =>
+  ({ key, editable, composing, meta, ctrl, alt }: Html.KeyPayload) =>
+    editable || composing || meta || ctrl || alt || !["Escape", "j", "k", "l"].includes(key)
+      ? undefined
+      : WorkflowsMessage.PressedLayerKey({ layer, key });
 
 /**
  * What the address keeps of the page: the open run and the linked item over it (apps/web's `pane`
@@ -140,6 +163,14 @@ export type WorkflowsProps = typeof WorkflowsProps.Type;
 
 const Decision = Schema.Struct({ row: WorkflowInboxRowData, choice: Schema.String });
 
+/** Where focus goes once it is there to take it: a layer as it opens, its opener as it closes. */
+const FocusTarget = Schema.Union([
+  Schema.Literals(["run", "viewer", "open-run"]),
+  /** The linked item chip, by `kind:key`. */
+  Schema.Struct({ chip: Schema.String }),
+]);
+type FocusTarget = typeof FocusTarget.Type;
+
 export const WorkflowsModel = Schema.Struct({
   /** All runs' workflow filter. */
   workflow: Schema.String,
@@ -179,6 +210,14 @@ export const WorkflowsModel = Schema.Struct({
   runOpen: Schema.Boolean,
   /** Whether the server has workflows on in Labs; null until it says. */
   enabled: Schema.NullOr(Schema.Boolean),
+  /** Focus asked for by a layer opening or closing, which waits for its target to show. */
+  focusPending: Schema.NullOr(FocusTarget),
+  /** The run was opened with its button, which takes focus back when it closes. */
+  runFromButton: Schema.Boolean,
+  /** This page pushed the entry that shows the run, so closing it goes Back to the one under. */
+  runPushed: Schema.Boolean,
+  /** What opened the linked item: "run" or a chip's `kind:key`; null for the list. */
+  linkedFrom: Schema.NullOr(Schema.String),
 });
 export type WorkflowsModel = typeof WorkflowsModel.Type;
 
@@ -223,9 +262,11 @@ export const WorkflowsMessage = UiSchema.TaggedEnum({
     environmentId: Schema.NullOr(Schema.String),
   },
   RequestedOpenReferenceFeed: { runId: Schema.String, kind: Schema.String, key: Schema.String },
-  ChangedPane: { pane: Schema.Array(WorkflowPaneTabSchema), tab: Schema.optional(Schema.Number) },
-  RequestedOpenThreadPane: { thread: ScopedThreadRef, via: Schema.NullOr(EnvironmentId) },
-  RequestedOpenRoutePane: { route: AppRoute },
+  RequestedOpenThreadPane: { thread: ScopedThreadRef },
+  PressedOpenLinkedPage: {},
+  /** A key pressed while the run or the linked item has focus, which it closes or moves on from. */
+  PressedLayerKey: { layer: Schema.Literals(["run", "viewer"]), key: Schema.String },
+  ReadiedFocus: {},
   SelectedEnvironment: { environmentId: EnvironmentId },
 });
 export type WorkflowsMessage = typeof WorkflowsMessage.Type;
@@ -339,6 +380,12 @@ const tabOf = (reference: WorkflowRunSubject): WorkflowPaneTab => {
   const threadId = workflowReferenceThreadId(reference);
   return threadId === null ? { kind: reference.kind, key: reference.key } : { thread: threadId };
 };
+
+const showsTab = (shown: WorkflowPaneTab | null, tab: WorkflowPaneTab) =>
+  shown !== null &&
+  ("thread" in shown
+    ? "thread" in tab && shown.thread === tab.thread && shown.env === tab.env
+    : "kind" in tab && shown.kind === tab.kind && shown.key === tab.key);
 
 /** Whether `tab` over the detail shows `reference`. */
 const showsReference = (tab: WorkflowPaneTab | null, reference: WorkflowRunSubject) => {
@@ -533,6 +580,31 @@ const linksOf = (
         ...(inbox.selected.runId === inbox.detailRunId ? [] : (rowDetail?.references ?? [])),
       ]);
 
+/**
+ * The linked item the address names, among what the run lists. It belongs to the run the address
+ * names; a link that names no run shows no other run's.
+ */
+const shownReferenceOf = (
+  r: Resolved,
+  detail: WorkflowRunDetail | null,
+  rowDetail: WorkflowRunDetail | null,
+): WorkflowRunReference | null => {
+  const tab = activeWorkflowPaneTab(paneOf(r.model));
+  const selected = r.inbox?.selected ?? null;
+  if (tab === null || r.model.selectedRunId === null || selected === null) return null;
+  const subject = selected.run?.subject;
+  // A subject read from the run list says nothing of where it stands.
+  const subjects: ReadonlyArray<WorkflowRunReference> =
+    subject === undefined || subject === null
+      ? []
+      : [{ ...subject, state: null, steps: [], origin: "step" }];
+  return (
+    [...subjects, ...(detail?.references ?? []), ...(rowDetail?.references ?? [])].find(
+      (reference) => showsReference(tab, reference),
+    ) ?? null
+  );
+};
+
 const setIn = <V>(
   record: Readonly<Record<string, V>>,
   key: string,
@@ -546,10 +618,19 @@ const setIn = <V>(
 
 const focusFilter = HtmlCommand.focus(FilterRef, () => Component.noop);
 const focusReason = HtmlCommand.focus(ReasonRef, () => Component.noop);
+const focusAt = <N extends HTMLElement>(ref: Renderer.Ref<N>) =>
+  HtmlCommand.focus(ref, () => Component.noop, { preventScroll: true });
+const focusOf = (target: FocusTarget) =>
+  typeof target !== "string"
+    ? focusAt(ChipRef.at(target.chip))
+    : target === "open-run"
+      ? focusAt(OpenRunRef)
+      : focusAt(target === "run" ? RunRegionRef : ViewerRegionRef);
+const goBack = Router.Back.make({}).pipe(Command.asNoop);
 type PlanCommand =
   | typeof focusList
-  | typeof focusFilter
-  | typeof focusReason
+  | ReturnType<typeof focusOf>
+  | typeof goBack
   | ReturnType<typeof DecideWorkflowQuestion.make>;
 
 /** What a message does: the Model's new fields, what the parent hears, and what runs. */
@@ -568,6 +649,11 @@ const stay = (r: Resolved, patch: Partial<WorkflowsModel> = {}): Plan => ({
 const withCommands = (plan: Plan, ...commands: ReadonlyArray<PlanCommand>): Plan => ({
   ...plan,
   commands: [...plan.commands, ...commands],
+});
+
+const withEvents = (plan: Plan, ...events: ReadonlyArray<WorkflowsEvents>): Plan => ({
+  ...plan,
+  events: [...plan.events, ...events],
 });
 
 /** A change to what is open, which the address keeps; "push" for a level Back steps out of. */
@@ -589,29 +675,110 @@ const paneChange = (r: Resolved, runId: string, tab: WorkflowPaneTab) => ({
   ...withPane(toggleWorkflowPaneTab(runId === r.model.selectedRunId ? paneOf(r.model) : {}, tab)),
 });
 
-const togglePane = (r: Resolved, runId: string, tab: WorkflowPaneTab) =>
-  address(r, paneChange(r, runId, tab), "replace");
+const paneShows = (model: WorkflowsModel) => activeWorkflowPaneTab(paneOf(model)) !== null;
 
-const closeLinked = (r: Resolved) => withCommands(address(r, NO_PANE, "replace"), focusList);
-
-const closeRun = (r: Resolved) =>
-  withCommands(address(r, { runOpen: false }, "replace"), focusList);
-
-/** O: the run, in place of the question; a run that asks nothing already shows. */
-const openRun = (r: Resolved) => {
-  const selected = r.inbox?.selected ?? null;
-  if (selected === null) return stay(r);
-  if (r.inbox?.ask == null) return stay(r, { reading: true });
-  return address(r, { selectedRunId: selected.runId, runOpen: true, reading: true }, "push");
+/**
+ * Shows `tab` in place of the detail, or closes it when it already shows. Focus moves into the
+ * item; `from` is what takes it back on close, unless an item already shows.
+ */
+const toggleLinkedTab = (
+  r: Resolved,
+  runId: string,
+  tab: WorkflowPaneTab,
+  from: string | null,
+): Plan => {
+  const showing = paneShows(r.model);
+  const plan = address(r, paneChange(r, runId, tab), "replace");
+  if (showing && showsTab(activeWorkflowPaneTab(paneOf(r.model)), tab)) return closeLinked(r, plan);
+  return {
+    ...plan,
+    patch: {
+      ...plan.patch,
+      focusPending: "viewer",
+      linkedFrom: showing ? r.model.linkedFrom : from,
+    },
+  };
 };
 
-const paneShows = (model: WorkflowsModel) => activeWorkflowPaneTab(paneOf(model)) !== null;
+/**
+ * apps/web's closeLinked: focus goes back to what opened the item (a chip once it shows again, or
+ * the run once it is no longer covered), else to the list.
+ */
+const closeLinked = (r: Resolved, plan: Plan = address(r, NO_PANE, "replace")): Plan => {
+  const from = r.model.linkedFrom;
+  const closed = { ...plan, patch: { ...plan.patch, linkedFrom: null } };
+  if (from === null || (from === "run" && r.inbox?.runShown !== true)) {
+    return withCommands({ ...closed, patch: { ...closed.patch, focusPending: null } }, focusList);
+  }
+  return {
+    ...closed,
+    patch: { ...closed.patch, focusPending: from === "run" ? "run" : { chip: from } },
+  };
+};
+
+/**
+ * apps/web's closeRunDetail: Back when this page pushed the run's entry, else the address drops
+ * it. Focus goes back to the Open run button that opened it, else to the list.
+ */
+const closeRun = (r: Resolved): Plan => {
+  const reset = { runOpen: false, runPushed: false, runFromButton: false };
+  const back = r.model.runPushed && r.model.runOpen;
+  const plan = back
+    ? withCommands(stay(r, reset), goBack)
+    : address(r, { ...reset, ...NO_PANE }, "replace");
+  return r.model.runFromButton
+    ? { ...plan, patch: { ...plan.patch, focusPending: "open-run" } }
+    : withCommands({ ...plan, patch: { ...plan.patch, focusPending: null } }, focusList);
+};
+
+/**
+ * O: the run, read in the detail; for a question, shown in its place as a level Browser Back
+ * steps out of. The entry under it names the run first, since a pick never reaches the address.
+ */
+const openRun = (r: Resolved, fromButton: boolean): Plan => {
+  const selected = r.inbox?.selected ?? null;
+  if (selected === null) return stay(r);
+  if (r.inbox?.ask == null) return stay(r, { reading: true, focusPending: "run" });
+  const named = { selectedRunId: selected.runId, runOpen: false, ...NO_PANE };
+  const opened = {
+    selectedRunId: selected.runId,
+    runOpen: true,
+    reading: true,
+    ...NO_PANE,
+  };
+  return withEvents(
+    {
+      patch: {
+        ...settled(r.model),
+        ...opened,
+        runPushed: true,
+        runFromButton: fromButton,
+        focusPending: "run",
+        linkedFrom: null,
+      },
+      events: [
+        WorkflowsEvents.RequestedSearch({
+          search: searchOf({ ...r.model, ...named }),
+          history: "replace",
+        }),
+      ],
+      commands: [],
+    },
+    WorkflowsEvents.RequestedSearch({
+      search: searchOf({ ...r.model, ...opened }),
+      history: "push",
+    }),
+  );
+};
 
 /** While a linked item is open, moving on shows the next row's own, or closes it. */
 const follow = (r: Resolved, row: WorkflowInboxRow | null): Partial<WorkflowsModel> | null => {
   if (!paneShows(r.model) || row === null || row.key === r.inbox?.current?.key) return null;
   const primary = workflowInboxPrimaryLink(row);
-  return primary === null ? NO_PANE : paneChange(r, row.runId, tabOf(primary));
+  // The opener belonged to the row being left.
+  return primary === null
+    ? { ...NO_PANE, linkedFrom: null }
+    : { ...paneChange(r, row.runId, tabOf(primary)), linkedFrom: null };
 };
 
 const pick = (r: Resolved, key: string | null): Plan => {
@@ -622,6 +789,7 @@ const pick = (r: Resolved, key: string | null): Plan => {
     armed: null,
     picks: r.model.picks + 1,
     reading: key !== null ? true : r.model.reading,
+    focusPending: null,
   };
   const followed = follow(r, row);
   return followed === null ? stay(r, patch) : address(r, { ...patch, ...followed }, "replace");
@@ -667,17 +835,31 @@ const submit = (r: Resolved, value: string): Plan => {
   );
 };
 
-const toggleRun = (r: Resolved) =>
-  r.inbox?.selected == null ? stay(r) : r.inbox.runLayer ? closeRun(r) : openRun(r);
+const toggleRun = (r: Resolved, fromButton: boolean) =>
+  r.inbox?.selected == null ? stay(r) : r.inbox.runLayer ? closeRun(r) : openRun(r, fromButton);
 
-/** L: the subject, or else the first linked item, over the detail; again, closed. */
-const toggleLinked = (r: Resolved, links: WorkflowInboxLinks | null) => {
+/**
+ * L: the subject, or else the first linked item, in place of the detail; again, closed. Opened
+ * while reading the run, it goes back to the run; else to the list.
+ */
+const toggleLinked = (r: Resolved, links: WorkflowInboxLinks | null, fromRun: boolean) => {
   const selected = r.inbox?.selected ?? null;
   if (selected === null || links === null) return stay(r);
   if (paneShows(r.model)) return closeLinked(r);
   const target = links.inApp[0];
   if (target === undefined) return stay(r);
-  return togglePane(r, selected.runId, tabOf(target));
+  return toggleLinkedTab(r, selected.runId, tabOf(target), fromRun ? "run" : null);
+};
+
+/** Whether the pending focus has its target on screen, so focusing it lands. */
+const focusReady = (r: Resolved): boolean => {
+  const target = r.model.focusPending;
+  if (target === null || r.inbox === null) return false;
+  const covered = paneShows(r.model);
+  if (target === "viewer") return covered;
+  if (target === "run") return r.inbox.runShown && !covered;
+  if (target === "open-run") return r.inbox.ask !== null && !r.inbox.runLayer;
+  return !covered;
 };
 
 const WorkflowsViewBase = Html.component({
@@ -746,6 +928,10 @@ const WorkflowsViewBase = Html.component({
       queue: false,
       runOpen: false,
       enabled: null,
+      focusPending: null,
+      runFromButton: false,
+      runPushed: false,
+      linkedFrom: null,
     };
   },
   update: {
@@ -765,7 +951,14 @@ const WorkflowsViewBase = Html.component({
       // The two views are one list in two scopes; the list keeps its own pick across the switch.
       const plan = address(
         r,
-        { queue: scope === "queue", selectedRunId: null, runOpen: false, ...NO_PANE },
+        {
+          queue: scope === "queue",
+          selectedRunId: null,
+          runOpen: false,
+          runPushed: false,
+          focusPending: null,
+          ...NO_PANE,
+        },
         "push",
       );
       return $.evolve(plan.patch).emit(...plan.events);
@@ -826,7 +1019,7 @@ const WorkflowsViewBase = Html.component({
           case "k":
             return move(r, -1);
           case "o":
-            return toggleRun(r);
+            return toggleRun(r, false);
           case "/":
             return withCommands(stay(r), focusFilter);
           case "l":
@@ -839,6 +1032,7 @@ const WorkflowsViewBase = Html.component({
                     detailOf($.queries.detail, r.inbox.detailRunId),
                     detailOf($.queries.rowDetail, r.inbox.selected?.runId ?? null),
                   ),
+                  false,
                 );
           case "Escape":
             return r.model.armed !== null
@@ -924,7 +1118,7 @@ const WorkflowsViewBase = Html.component({
         errors: (errors) => setIn(errors, key, message),
       }),
     PressedOpenRun: ($) => {
-      const plan = toggleRun(resolve($.model, $.props, $.queries.runs));
+      const plan = toggleRun(resolve($.model, $.props, $.queries.runs), true);
       return $.evolve(plan.patch)
         .emit(...plan.events)
         .run(...plan.commands);
@@ -941,15 +1135,7 @@ const WorkflowsViewBase = Html.component({
       const r = resolve($.model, $.props, $.queries.runs);
       const selected = r.inbox?.selected ?? null;
       if (selected === null) return $;
-      const reference = { kind, key };
-      const plan = showsReference(activeWorkflowPaneTab(paneOf(r.model)), {
-        ...reference,
-        address: null,
-        title: "",
-        url: null,
-      })
-        ? closeLinked(r)
-        : togglePane(r, selected.runId, { kind, key });
+      const plan = toggleLinkedTab(r, selected.runId, { kind, key }, `${kind}:${key}`);
       return $.evolve(plan.patch)
         .emit(...plan.events)
         .run(...plan.commands);
@@ -990,32 +1176,91 @@ const WorkflowsViewBase = Html.component({
       );
       return $.evolve(plan.patch).emit(...plan.events);
     },
+    // The run's own chips and transcripts open from the run, which takes focus back.
     RequestedOpenThreadFeed: ($, { runId, threadId, environmentId }) => {
-      const plan = togglePane(resolve($.model, $.props, $.queries.runs), runId, {
-        thread: threadId,
-        ...(environmentId === null ? {} : { env: environmentId }),
-      });
-      return $.evolve(plan.patch).emit(...plan.events);
+      const tab = { thread: threadId, ...(environmentId === null ? {} : { env: environmentId }) };
+      const plan = toggleLinkedTab(resolve($.model, $.props, $.queries.runs), runId, tab, "run");
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
     },
     RequestedOpenReferenceFeed: ($, { runId, kind, key }) => {
-      const plan = togglePane(resolve($.model, $.props, $.queries.runs), runId, { kind, key });
-      return $.evolve(plan.patch).emit(...plan.events);
-    },
-    ChangedPane: ($, { pane, tab }) => {
       const r = resolve($.model, $.props, $.queries.runs);
-      const plan = address(r, withPane({ pane, ...(tab === undefined ? {} : { tab }) }), "replace");
-      return $.evolve(plan.patch).emit(...plan.events);
+      const plan = toggleLinkedTab(r, runId, { kind, key }, "run");
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
     },
-    RequestedOpenThreadPane: ($, { thread, via }) =>
-      $.emit(WorkflowsEvents.RequestedOpenThread({ thread, via })),
-    RequestedOpenRoutePane: ($, { route }) => $.emit(WorkflowsEvents.RequestedOpenRoute({ route })),
+    RequestedOpenThreadPane: ($, { thread }) =>
+      $.emit(WorkflowsEvents.RequestedOpenThread({ thread, via: null })),
+    PressedOpenLinkedPage: ($) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      const reference =
+        r.inbox === null
+          ? null
+          : shownReferenceOf(
+              r,
+              detailOf($.queries.detail, r.inbox.detailRunId),
+              detailOf($.queries.rowDetail, r.inbox.selected?.runId ?? null),
+            );
+      const route =
+        reference === null ? null : workflowReferencePage($.props.environmentId, reference);
+      return route === null ? $ : $.emit(WorkflowsEvents.RequestedOpenRoute({ route }));
+    },
+    PressedLayerKey: ($, { layer, key }) => {
+      const r = resolve($.model, $.props, $.queries.runs);
+      const plan = ((): Plan => {
+        switch (key) {
+          case "j":
+            return move(r, 1);
+          case "k":
+            return move(r, -1);
+          case "l":
+            return layer === "viewer" || r.inbox === null
+              ? closeLinked(r)
+              : toggleLinked(
+                  r,
+                  linksOf(
+                    r.inbox,
+                    detailOf($.queries.detail, r.inbox.detailRunId),
+                    detailOf($.queries.rowDetail, r.inbox.selected?.runId ?? null),
+                  ),
+                  true,
+                );
+          case "Escape":
+            // The linked item, then the run over the question, then back to the list.
+            return layer === "viewer"
+              ? closeLinked(r)
+              : r.inbox?.runLayer === true
+                ? closeRun(r)
+                : withCommands(stay(r, { reading: false }), focusList);
+          default:
+            return stay(r);
+        }
+      })();
+      return $.evolve(plan.patch)
+        .emit(...plan.events)
+        .run(...plan.commands);
+    },
+    ReadiedFocus: ($) => {
+      const target = $.model.focusPending;
+      return target === null ? $ : $.evolve({ focusPending: null }).run(focusOf(target));
+    },
     SelectedEnvironment: ($, { environmentId }) =>
       $.emit(WorkflowsEvents.RequestedEnvironment({ environmentId })),
   },
   subscriptions: ({ model: stored, props, queries }) => {
-    const model = opened(stored, props);
-    const listShows = !model.editing && snapshotOf(queries.runs) !== null;
+    const r = resolve(stored, props, queries.runs);
+    const model = r.model;
+    const listShows = !model.editing && r.snapshot !== null;
     return [
+      // A layer that opens or closes through the address shows a render later than the message
+      // that asked; its focus waits for that render.
+      model.focusPending !== null &&
+        focusReady(r) &&
+        Subscription.make("workflows-focus", JSON.stringify(model.focusPending), () =>
+          Stream.make(WorkflowsMessage.ReadiedFocus()),
+        ),
       // J, K and L move through the list from anywhere they mean nothing else; numbers and Enter,
       // which decide, stay on the list.
       listShows &&
@@ -1268,7 +1513,43 @@ const WorkflowsViewBase = Html.component({
 
     const inbox = r.inbox;
     const runsInDetail = inbox?.runShown === true;
-    /** The linked item over the detail, with the way back above it. */
+    const viewerDetail = inbox === null ? null : detailOf(h.queries.detail, inbox.detailRunId);
+    const viewerRowDetail =
+      inbox === null ? null : detailOf(h.queries.rowDetail, inbox.selected?.runId ?? null);
+    const shownReference =
+      inbox === null ? null : shownReferenceOf(r, viewerDetail, viewerRowDetail);
+    const runProblem =
+      inbox?.namedMissing === true
+        ? m(msg("This run is not here"))
+        : model.selectedRunId === null
+          ? m(msg("This link does not say which run this is from."))
+          : null;
+    const referencesError = Option.getOrNull(
+      Option.map(
+        Option.orElse(AsyncResult.error(h.queries.detail), () =>
+          AsyncResult.error(h.queries.rowDetail),
+        ),
+        WorkflowsApi.workflowsErrorText,
+      ),
+    );
+    const referencesLoaded =
+      viewerDetail !== null &&
+      (inbox?.selected?.runId === inbox?.detailRunId || viewerRowDetail !== null);
+    // Why the linked item cannot show, once that is known; null while it loads or when it shows.
+    const viewerProblem =
+      shownReference !== null
+        ? null
+        : (runProblem ??
+          referencesError ??
+          (referencesLoaded ? m(msg("This run no longer lists it.")) : null));
+    const linkedPage =
+      shownReference === null ? null : workflowReferencePage(h.props.environmentId, shownReference);
+    const iconButton = (icon: Parameters<typeof LucideIcon>[1]) =>
+      LucideIcon(h, icon, { size: 14 }).attr("class", "pointer-events-none size-3.5");
+    /**
+     * apps/web's LinkedViewer: the one linked item in its page's own panel, over the question or
+     * run it belongs to, with the way back above it.
+     */
     const viewer =
       shownTab === null
         ? null
@@ -1286,38 +1567,52 @@ const WorkflowsViewBase = Html.component({
                   runsInDetail ? m(msg("Back to run")) : m(msg("Back to question")),
                   Kbd(h).children("Esc"),
                 ),
+                h.span.class("flex-1"),
+                linkedPage === null
+                  ? null
+                  : Button(h, {
+                      size: "icon-xs",
+                      variant: "ghost",
+                      onPress: WorkflowsMessage.PressedOpenLinkedPage(),
+                    })
+                      .attr("aria-label", m(msg("Open on its own page")))
+                      .children(iconButton(Maximize2)),
+                shownReference?.url == null
+                  ? null
+                  : LinkButton(h, {
+                      href: shownReference.url,
+                      variant: "ghost",
+                      size: "icon-xs",
+                      external: true,
+                    })
+                      .attr("aria-label", m(msg("Open on the web")))
+                      .children(iconButton(ExternalLink)),
               ),
-              h.div.class("flex min-h-0 flex-1 flex-col").children(
-                WorkflowPane(h, {
-                  props: {
-                    environmentId: h.props.environmentId,
-                    environmentLabel:
-                      (h.props.environments ?? []).find(
-                        (environment) => environment.environmentId === h.props.environmentId,
-                      )?.label ?? m(msg("this environment")),
-                    runId: model.selectedRunId,
-                    pane: paneOf(model).pane ?? [],
-                    ...(paneOf(model).tab === undefined ? {} : { tab: paneOf(model).tab }),
-                    theme,
-                  },
-                  onEmit: (event) => {
-                    switch (event._tag) {
-                      case "Changed":
-                        return WorkflowsMessage.ChangedPane({
-                          pane: event.pane,
-                          ...(event.tab === undefined ? {} : { tab: event.tab }),
-                        });
-                      case "RequestedOpenThread":
-                        return WorkflowsMessage.RequestedOpenThreadPane({
-                          thread: event.thread,
-                          via: event.via,
-                        });
-                      case "RequestedOpenRoute":
-                        return WorkflowsMessage.RequestedOpenRoutePane({ route: event.route });
-                    }
-                  },
-                }),
-              ),
+              h.div
+                .ref(ViewerRegionRef)
+                .attr("role", "region")
+                .attr("tabindex", "-1")
+                .attr("aria-label", m(msg("Linked item")))
+                .class("flex min-h-0 flex-1 flex-col overflow-y-auto outline-none")
+                .on("keydown", layerKeys("viewer"), { preventDefault: true })
+                .children(
+                  WorkflowLinkedItem(h, {
+                    props: {
+                      environmentId: h.props.environmentId,
+                      environmentLabel:
+                        (h.props.environments ?? []).find(
+                          (environment) => environment.environmentId === h.props.environmentId,
+                        )?.label ?? m(msg("this environment")),
+                      tab: shownTab,
+                      reference: shownReference,
+                      problem: viewerProblem,
+                      runProblem,
+                      theme,
+                    },
+                    onEmit: (event) =>
+                      WorkflowsMessage.RequestedOpenThreadPane({ thread: event.thread }),
+                  }),
+                ),
             );
 
     if (snapshot !== null && snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
@@ -1401,46 +1696,54 @@ const WorkflowsViewBase = Html.component({
         ),
         allRuns
           ? (inbox?.workflowNames.length ?? 0) > 1
-            ? NativeSelect(h, {
-                label: m(msg({ context: "picker that filters runs by workflow" })`Workflow`),
-                size: "sm",
-                width: "w-auto",
-                value: model.workflow,
-                options: [
-                  { value: EVERY_WORKFLOW, label: m(msg("All workflows")) },
-                  ...(inbox?.workflowNames ?? []).map((candidate) => ({
-                    value: candidate.name,
-                    label: candidate.name,
-                  })),
-                ],
-                onChange: (workflow) => WorkflowsMessage.SelectedWorkflow({ workflow }),
+            ? WorkflowFilterSelect(h, {
+                key: "workflow",
+                props: {
+                  label: m(msg({ context: "picker that filters runs by workflow" })`Workflow`),
+                  value: model.workflow,
+                  choices: [
+                    { value: EVERY_WORKFLOW, label: m(msg("All workflows")) },
+                    ...(inbox?.workflowNames ?? []).map((candidate) => ({
+                      value: candidate.name,
+                      label: candidate.name,
+                      chip: candidate.name,
+                    })),
+                  ],
+                },
+                onEmit: (event) => WorkflowsMessage.SelectedWorkflow({ workflow: event.value }),
               })
             : null
           : [
-              NativeSelect(h, {
-                label: m(msg("Kind of question")),
-                size: "sm",
-                width: "w-auto",
-                value: model.filterKind ?? EVERY_KIND,
-                options: [
-                  { value: EVERY_KIND, label: m(msg("All kinds")) },
-                  ...[...(inbox?.kindCounts ?? [])].map(([kind, count]) => ({
-                    value: kind,
-                    label: `${kindLabel(kind)} ${count}`,
-                  })),
-                ],
-                onChange: (kind) => WorkflowsMessage.SelectedKind({ kind }),
+              WorkflowFilterSelect(h, {
+                key: "kind",
+                props: {
+                  label: m(msg("Kind of question")),
+                  value: model.filterKind ?? EVERY_KIND,
+                  choices: [
+                    { value: EVERY_KIND, label: m(msg("All kinds")) },
+                    ...[...(inbox?.kindCounts ?? [])].map(([kind, count]) => ({
+                      value: kind,
+                      label: kindLabel(kind),
+                      count,
+                    })),
+                  ],
+                },
+                onEmit: (event) => WorkflowsMessage.SelectedKind({ kind: event.value }),
               }),
-              NativeSelect(h, {
-                label: m(msg("Order")),
-                size: "sm",
-                width: "w-auto",
-                value: model.sort,
-                options: [
-                  { value: "oldest" as const, label: m(msg("Oldest first")) },
-                  { value: "newest" as const, label: m(msg("Newest first")) },
-                ],
-                onChange: (sort) => WorkflowsMessage.SelectedSort({ sort }),
+              WorkflowFilterSelect(h, {
+                key: "sort",
+                props: {
+                  label: m(msg("Order")),
+                  value: model.sort,
+                  choices: [
+                    { value: "oldest", label: m(msg("Oldest first")) },
+                    { value: "newest", label: m(msg("Newest first")) },
+                  ],
+                },
+                onEmit: (event) =>
+                  WorkflowsMessage.SelectedSort({
+                    sort: event.value === "newest" ? "newest" : "oldest",
+                  }),
               }),
             ],
       );
@@ -1662,9 +1965,11 @@ const WorkflowsViewBase = Html.component({
         .class("absolute inset-0 isolate z-10 flex flex-col bg-background")
         .children(
           h.div
+            .ref(RunRegionRef)
             .attr("role", "region")
             .attr("tabindex", "-1")
             .attr("aria-label", m(msg("The run")))
+            .on("keydown", layerKeys("run"), { preventDefault: true })
             .class("@container/feed min-h-0 flex-1 overflow-y-auto outline-none")
             .children(children),
         );
@@ -1799,7 +2104,7 @@ const WorkflowsViewBase = Html.component({
                                 kind: reference.kind,
                                 key: reference.key,
                               }),
-                            }),
+                            }).ref(ChipRef.at(`${reference.kind}:${reference.key}`)),
                             index === 0 ? Kbd(h).children("L") : null,
                           ),
                       ),
@@ -1823,6 +2128,7 @@ const WorkflowsViewBase = Html.component({
                 variant: "ghost",
                 onPress: WorkflowsMessage.PressedOpenRun(),
               })
+                .ref(OpenRunRef)
                 .attr("aria-pressed", runOpen ? "true" : "false")
                 .children(
                   LucideIcon(h, PanelsTopLeft, { size: 14 }),
