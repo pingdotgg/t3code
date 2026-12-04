@@ -29,6 +29,10 @@ const EXTERNAL_SCHEME_PATTERN = /^([A-Za-z][A-Za-z0-9+.-]*):(.*)$/;
 
 const POSITION_SUFFIX_PATTERN = /:\d+(?::\d+|-\d+)?$/;
 
+const HASH_POSITION_PATTERN = /#L\d+(?:C\d+|-L?\d+)?$/i;
+
+const INLINE_CODE_POSITION_PATTERN = /(?::\d+(?::\d+|-\d+)?|#L\d+(?:C\d+|-L?\d+)?)$/i;
+
 const POSITION_ONLY_PATTERN = /^\d+(?::\d+|-\d+)?$/;
 
 const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
@@ -39,12 +43,12 @@ const INLINE_CODE_WHITESPACE_PATTERN = /\s/;
 // must sit under a user root, and nothing after a bin folder counts.
 const SPACED_ABSOLUTE_PATH_ROOT_PATTERN = /^(?:\/|~\/|[A-Za-z]:[\\/]|\\\\)/;
 const SPACED_PATH_BODY_PATTERN =
-  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: (?!-+\p{L})[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?:[\\/]|$))+$/u;
+  /^(?:[\p{L}\p{M}\p{N}._$+@()[\]-]+(?: +(?!-+\p{L})[\p{L}\p{M}\p{N}._$+@()[\]-]+)*(?:[\\/]|$))+$/u;
 
 function isSpacedAbsoluteFilePath(text: string): boolean {
   const root = SPACED_ABSOLUTE_PATH_ROOT_PATTERN.exec(text)?.[0];
   if (root === undefined) return false;
-  const body = text.slice(root.length).replace(POSITION_SUFFIX_PATTERN, "");
+  const body = text.slice(root.length).replace(INLINE_CODE_POSITION_PATTERN, "");
   if (!SPACED_PATH_BODY_PATTERN.test(body)) return false;
   const firstSpace = body.indexOf(" ");
   const foldersBeforeSpace = body.slice(0, firstSpace).split(PATH_SEPARATOR_PATTERN).slice(0, -1);
@@ -208,16 +212,19 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
   }
 
   const candidate = isWindowsAbsolutePath(trimmed) ? trimmed : trimmed.replaceAll("\\", "/");
-  const hasPosition = POSITION_SUFFIX_PATTERN.test(candidate);
+  const position = INLINE_CODE_POSITION_PATTERN.exec(candidate)?.[0];
+  const hasPosition = position !== undefined;
+  const withoutPosition = candidate.replace(INLINE_CODE_POSITION_PATTERN, "");
+  // Resolvers split at the first `#`, so a `#L` anchor only works on a path without another `#`.
+  if (position?.startsWith("#") && withoutPosition.includes("#")) return null;
   if (!hasPosition && !PATH_SEPARATOR_PATTERN.test(candidate)) return null;
-  if (ELIDED_PATH_SEGMENT_PATTERN.test(candidate.replace(POSITION_SUFFIX_PATTERN, ""))) return null;
+  if (ELIDED_PATH_SEGMENT_PATTERN.test(withoutPosition)) return null;
 
   const hasExplicitPathShape =
     RELATIVE_PATH_PREFIX_PATTERN.test(candidate) ||
     candidate.startsWith("/") ||
     isWindowsAbsolutePath(candidate);
   if (!hasExplicitPathShape) {
-    const withoutPosition = candidate.replace(POSITION_SUFFIX_PATTERN, "");
     // Markdown destinations accept `patches/`. Inline code still needs a
     // file-shaped final segment, so a trailing slash stays plain code.
     if (withoutPosition.endsWith("/")) return null;
@@ -315,11 +322,13 @@ export type MarkdownImageSource =
   | { readonly _tag: "WorkspaceFile"; readonly path: string; readonly relative?: true }
   | { readonly _tag: "Blocked" };
 
+// A POSIX filename may contain a backslash, so only Windows roots treat it as a separator.
 function joinWorkspacePath(workspaceRoot: string, relativePath: string): string {
-  const separator = isWindowsAbsolutePath(workspaceRoot) ? "\\" : "/";
+  if (!isWindowsAbsolutePath(workspaceRoot)) {
+    return `${workspaceRoot.replace(/\/+$/, "")}/${relativePath.replace(/^\/+/, "")}`;
+  }
   const root = workspaceRoot.replace(/[\\/]+$/, "");
-  const path = relativePath.replace(/[\\/]/g, separator).replace(/^[\\/]+/, "");
-  return `${root}${separator}${path}`;
+  return `${root}\\${relativePath.replace(/[\\/]/g, "\\").replace(/^\\+/, "")}`;
 }
 
 /** Rendering is not a click, so a network path loads only from the project's own share. */
@@ -640,9 +649,20 @@ function normalizeLoneCarriageReturns(text: string): string {
 
 export function extractInlineCodeSpans(text: string): string[] {
   if (!text.includes("`")) return [];
+  const markdown = normalizeLoneCarriageReturns(text);
+  let masked = "";
+  let copied = 0;
+  if (markdown.includes("](")) {
+    visitLinkTails(markdown, (_href, start, end) => {
+      masked += markdown.slice(copied, start) + markdown.slice(start, end).replaceAll("`", " ");
+      copied = end;
+    });
+  }
   const spans: string[] = [];
-  visitMarkdownLines(normalizeLoneCarriageReturns(text), (line, _start, code) => {
-    if (!code) collectLineCodeSpans(line, spans);
+  const inlineMarkdown = copied > 0 ? masked + markdown.slice(copied) : undefined;
+  visitMarkdownLines(markdown, (line, start, code) => {
+    if (code) return;
+    collectLineCodeSpans(inlineMarkdown?.slice(start, start + line.length) ?? line, spans);
   });
   return spans;
 }
@@ -921,9 +941,8 @@ function blankCodeBlocks(text: string): string {
 
 // Labels may nest balanced brackets (`[the [docs] guide](...)`), and the composer escapes them
 // (`[\[id\].tsx](...)`), so `\[` and `\]` never count. A blank line ends the paragraph and its labels.
-export function extractMarkdownLinkHrefs(text: string): string[] {
-  const markdown = blankCodeBlocks(normalizeLoneCarriageReturns(text));
-  const hrefs: string[] = [];
+function visitLinkTails(text: string, visit: (href: string, from: number, to: number) => void) {
+  const markdown = blankCodeBlocks(text);
   const scanDestination = markdownLinkDestinationScanner(markdown);
   const paragraphEnd = markdownRunEndFinder(markdown, /\n[ \t\r]*\n/g);
   // A code span closes at the next run of as many backticks in its paragraph.
@@ -958,9 +977,16 @@ export function extractMarkdownLinkHrefs(text: string): string[] {
       if (!image) openers.length = 0;
       bracket.lastIndex = destination.end;
       const href = markdown.slice(destination.hrefStart, destination.hrefEnd);
-      if (href) hrefs.push(href);
+      visit(href, match.index + 1, destination.end);
     }
   }
+}
+
+export function extractMarkdownLinkHrefs(text: string): string[] {
+  const hrefs: string[] = [];
+  visitLinkTails(normalizeLoneCarriageReturns(text), (href) => {
+    if (href) hrefs.push(href);
+  });
   return hrefs;
 }
 
@@ -1056,14 +1082,18 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
     )
       continue;
     // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
-    const basename = path.slice(path.lastIndexOf("/") + 1);
+    const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
+    const filePath = hashPosition ? path.slice(0, -hashPosition.length) : path;
+    const basename = filePath.slice(filePath.lastIndexOf("/") + 1);
     if (
       !POSITION_SUFFIX_PATTERN.test(path) &&
       !FILE_EXTENSION_PATTERN.test(basename) &&
       !EXTENSIONLESS_FILE_NAMES.has(basename)
     )
       continue;
-    if (!parseMarkdownFileLink(path)) continue;
+    if (hashPosition && /[?#]/.test(filePath)) continue;
+    const parsed = parseMarkdownFileLink(path);
+    if (!parsed || (hashPosition && parsed.line === undefined)) continue;
     paths.push({ index: match.index + match[1]!.length, path });
   }
   return paths;

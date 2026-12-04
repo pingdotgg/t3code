@@ -355,6 +355,92 @@ it("requests current dimensions after resizing and scrolling away and back befor
   expect(onError).not.toHaveBeenCalled();
 });
 
+it("keeps the selected cell in view after an earlier keyboard jump finishes", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sample" sheetId="1" r:id="sheet"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="sheet" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
+  );
+  archive.file(
+    "xl/worksheets/sheet1.xml",
+    '<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row><row r="1000"><c r="A1000"><v>99</v></c></row></sheetData></worksheet>',
+  );
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
+  await using screen = await render(
+    createElement(Spreadsheet, {
+      bytes: await archive.generateAsync({ type: "arraybuffer" }),
+      view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
+      onDetails: vi.fn(),
+      onError: vi.fn(),
+    }),
+    { container },
+  );
+  const grid = screen.getByRole("grid", { name: "Sample" });
+  await expect.element(grid).toBeVisible();
+  const root = grid.element();
+  const canvas = root.querySelector("canvas")!;
+  await vi.waitFor(() => {
+    const red = canvas.getContext("2d")!.getImageData(10, 10, 1, 1).data[0];
+    expect(red).toBeGreaterThan(0);
+    expect(red).toBeLessThan(255);
+  });
+  const postMessage = Worker.prototype.postMessage;
+  let finishJump: (() => Promise<void>) | undefined;
+  let jump: { ok: boolean; value?: { start: { y: number } } } | undefined;
+  using _hold = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+    this: Worker,
+    message: { method: string; id: number },
+    options?: Transferable[] | StructuredSerializeOptions,
+  ) {
+    if (message.method !== "position") {
+      Reflect.apply(postMessage, this, [message, options]);
+      return;
+    }
+    finishJump = () =>
+      new Promise<void>((resolve) => {
+        const receive = (
+          event: MessageEvent<{ id: number; ok: boolean; value?: { start: { y: number } } }>,
+        ) => {
+          if (event.data.id !== message.id) return;
+          this.removeEventListener("message", receive);
+          jump = event.data;
+          resolve();
+        };
+        this.addEventListener("message", receive);
+        Reflect.apply(postMessage, this, [message, options]);
+      });
+  });
+
+  root.focus();
+  await userEvent.keyboard("{Control>}{ArrowDown}{/Control}");
+  await expect.element(grid).toHaveAttribute("aria-activedescendant", "office-cell-999-0");
+  // Synthetic pointer events have no browser pointer to capture.
+  using _capture = vi.spyOn(root, "setPointerCapture").mockImplementation(() => {});
+  const rect = canvas.getBoundingClientRect();
+  const pointer = {
+    bubbles: true,
+    pointerId: 1,
+    button: 0,
+    clientX: rect.left + 60,
+    clientY: rect.top + 30,
+  };
+  await act(() => {
+    root.dispatchEvent(new PointerEvent("pointerdown", pointer));
+    root.dispatchEvent(new PointerEvent("pointerup", pointer));
+  });
+  await expect.element(grid).toHaveAttribute("aria-activedescendant", "office-cell-0-0");
+  if (!finishJump) throw new Error("Missing cell position request");
+  await act(finishJump);
+  expect(jump?.ok).toBe(true);
+  expect(jump?.value?.start.y).toBeGreaterThan(root.clientHeight);
+  expect(root.scrollTop).toBe(0);
+});
+
 it("Escape cancels a column resize without closing the panel sheet", async () => {
   const archive = new JSZip();
   archive.file(
@@ -482,4 +568,56 @@ it("Shift+Click on a hyperlinked cell does not follow the link", async () => {
 
   await clickLink(false);
   expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener,noreferrer");
+});
+
+it("leaves modified arrow keys on sheet tabs to the browser", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/><sheet name="Details" sheetId="2" r:id="rId2"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
+  );
+  for (const sheet of [1, 2])
+    archive.file(
+      `xl/worksheets/sheet${sheet}.xml`,
+      '<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>',
+    );
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
+  await using screen = await render(
+    createElement(Spreadsheet, {
+      bytes: await archive.generateAsync({ type: "arraybuffer" }),
+      view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
+      onDetails: vi.fn(),
+      onError: vi.fn(),
+    }),
+    { container },
+  );
+  const summaryTab = screen.getByRole("tab", { name: "Summary" });
+  const detailsTab = screen.getByRole("tab", { name: "Details" });
+  await expect.element(summaryTab).toHaveAttribute("aria-selected", "true");
+  await userEvent.click(summaryTab);
+  await expect.element(summaryTab).toHaveFocus();
+
+  const observed: boolean[] = [];
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "ArrowRight") observed.push(event.defaultPrevented);
+  };
+  container.addEventListener("keydown", onKeyDown);
+  for (const modifier of ["Alt", "Control", "Meta", "Shift"])
+    await userEvent.keyboard(`{${modifier}>}{ArrowRight}{/${modifier}}`);
+  container.removeEventListener("keydown", onKeyDown);
+  expect(observed).toEqual([false, false, false, false]);
+
+  await expect.element(summaryTab).toHaveFocus();
+  await expect.element(summaryTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("grid", { name: "Summary" })).toBeVisible();
+
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(detailsTab).toHaveFocus();
+  await expect.element(detailsTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("grid", { name: "Details" })).toBeVisible();
 });
