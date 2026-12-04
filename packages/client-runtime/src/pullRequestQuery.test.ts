@@ -127,7 +127,7 @@ describe("reading qualifiers out of a typed query", () => {
     });
   });
 
-  it("drops negated scalar qualifiers the list cannot apply while keeping unknown values as text", () => {
+  it("drops negated author, review and checks qualifiers, keeping unknown values as text", () => {
     expect(
       parsePullRequestQuery(
         "author:octocat -author:app/dependabot -review:approved -checks:passing -status:failure fix",
