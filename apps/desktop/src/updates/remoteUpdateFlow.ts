@@ -29,6 +29,13 @@ function isInstallableDesktopUpdateState(state: DesktopUpdateState): boolean {
   );
 }
 
+export function offersNotAppliedVersion(state: DesktopUpdateState): boolean {
+  return (
+    state.notAppliedVersion !== undefined &&
+    (state.downloadedVersion ?? state.availableVersion) === state.notAppliedVersion
+  );
+}
+
 export function nextRemoteDesktopUpdateStep(
   state: DesktopUpdateState,
   attempts: RemoteDesktopUpdateAttempts,
@@ -46,10 +53,11 @@ export function nextRemoteDesktopUpdateStep(
     return { action: "wait" };
   }
   // Reinstalling a failed version disrupts threads without updating; retries require the local user.
-  if (
-    state.notAppliedVersion !== undefined &&
-    (state.downloadedVersion ?? state.availableVersion) === state.notAppliedVersion
-  ) {
+  // The feed may have a replacement by now, so only refuse after this request's own check.
+  if (offersNotAppliedVersion(state)) {
+    if (attempts.checks === 0) {
+      return { action: "check" };
+    }
     return {
       action: "done",
       outcome: "failed",

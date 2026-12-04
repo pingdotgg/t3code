@@ -244,6 +244,56 @@ describe("DesktopRemoteUpdates", () => {
           terminalReports(reports).map((r) => r.outcome),
           ["up-to-date"],
         );
+      }),
+    );
+  });
+
+  const makeFailedInstallHarness = (publishedVersion: () => string) =>
+    makeHarness({
+      env: { APPIMAGE: "/opt/AgentVela.AppImage" },
+      installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),
+      fetchManifest: (baseUrl) =>
+        Effect.sync(() => ({
+          manifest: makeSampleManifest(publishedVersion()),
+          matchedManifestUrl: `${baseUrl}/latest/download/release-manifest.json`,
+        })),
+    });
+
+  it.effect("prepares the replacement for a release that did not apply before restart", () => {
+    let published = "1.2.4";
+    const harness = makeFailedInstallHarness(() => published);
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const checked = yield* updates.check("poll");
+        assert.equal(checked.state.notAppliedVersion, "1.2.4");
+        assert.equal(checked.state.availableVersion, "1.2.4");
+
+        published = "1.2.5";
+        yield* Queue.offer(requests, request("req-retry-after-failed-install"));
+        yield* settle;
+        const [retry] = terminalReports(reports);
+        assert.isUndefined(retry?.reason);
+        assert.equal(retry?.outcome, "ready-to-install");
+        assert.equal(retry?.state.downloadedVersion, "1.2.5");
+        assert.equal(harness.installCount(), 0);
+      }),
+    );
+  });
+
+  it.effect("refuses a remote retry while the manifest still offers the failed release", () => {
+    const harness = makeFailedInstallHarness(() => "1.2.4");
+    return runRemoteUpdatesTest(harness, ({ reports, requests }) =>
+      Effect.gen(function* () {
+        yield* (yield* DesktopUpdates.DesktopUpdates).check("poll");
+        yield* Queue.offer(requests, request("req-retry-same-release"));
+        yield* settle;
+        const [retry] = terminalReports(reports);
+        assert.deepEqual(
+          [retry?.outcome, harness.checkCount(), harness.downloadCount()],
+          ["failed", 2, 0],
+        );
+        assert.include(retry?.reason ?? "", "1.2.4 did not apply");
         assert.equal(harness.installCount(), 0);
       }),
     );
