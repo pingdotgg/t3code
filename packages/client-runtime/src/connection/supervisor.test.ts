@@ -52,6 +52,7 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import * as RpcSession from "../rpc/session.ts";
+import { nudgeReconnectDuringUpdateRestart } from "../state/server.ts";
 import { presentConnectionState } from "./presentation.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -900,6 +901,39 @@ describe("EnvironmentSupervisor", () => {
         expect(logs).toEqual([]);
         expect(yield* Ref.get(harness.prepareCount)).toBe(1);
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("update-restart reconnect nudges keep the failure ladder of a host still down", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        prepare: () => Effect.fail(transient("Host is restarting.")),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      const states: Array<SupervisorConnectionState> = [];
+      yield* SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.runForEach((state) => Effect.sync(() => states.push(state))),
+        Effect.forkChild,
+      );
+      yield* awaitState(supervisor.state, (state) => state.phase === "backoff");
+
+      yield* nudgeReconnectDuringUpdateRestart({
+        stateChanges: SubscriptionRef.changes(supervisor.state),
+        retryNow: supervisor.retryNow,
+      }).pipe(Effect.forkChild);
+      for (let second = 0; second < 30; second++) {
+        yield* TestClock.adjust("1 second");
+      }
+
+      const afterFirstFailure = states.slice(
+        states.findIndex((state) => state.lastFailure !== null),
+      );
+      expect(afterFirstFailure.map((state) => presentConnectionState(state).phase)).not.toContain(
+        "connecting",
+      );
+      expect(Math.max(...states.map((state) => state.attempt))).toBeGreaterThan(2);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect("explicit retry interrupts the current backoff", () =>
