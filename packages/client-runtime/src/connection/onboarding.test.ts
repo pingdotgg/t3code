@@ -681,6 +681,53 @@ describe("connection onboarding", () => {
     ),
   );
 
+  it.effect.each([
+    {
+      name: "the device key is unavailable",
+      failure: Effect.fail(
+        new ManagedRelay.ManagedRelayDpopProofCreationError({
+          method: "POST",
+          url: "https://remote.example.test/oauth/token",
+          cause: new Error("Device key unavailable"),
+        }),
+      ),
+    },
+    {
+      name: "Web Crypto raises an operation error",
+      failure: Effect.die(new DOMException("Signing failed", "OperationError")),
+    },
+  ])("keeps the pairing code for retry when $name", ({ failure }) =>
+    Effect.gen(function* () {
+      const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
+      let canSign = false;
+      const signer = Layer.mock(ManagedRelay.ManagedRelayDpopSigner)({
+        createProof: () => (canSign ? Effect.succeed("device-proof") : failure),
+      });
+      const pair = preparePairingRegistration(PAIRING_INPUT).pipe(
+        Effect.provide(
+          Layer.merge(layerPairingOnboarding({ accessTokenRenewal: true }, calls), signer),
+        ),
+      );
+
+      const error = yield* Effect.flip(pair);
+      expect(error).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "authentication",
+        hop: "device",
+      });
+      expect(calls.map((call) => call.url)).toEqual([
+        "https://remote.example.test/.well-known/t3/environment",
+      ]);
+
+      canSign = true;
+      const registration = yield* pair;
+      expect(registration.credential._tag).toBe("DpopConnectionCredential");
+      const exchanges = calls.filter((call) => call.url.endsWith("/oauth/token"));
+      expect(exchanges).toHaveLength(1);
+      expect(new Headers(exchanges[0]!.init.headers).get("dpop")).toBe("device-proof");
+    }),
+  );
+
   const layerDpopPairing = (failExchangeDpopReason?: DpopFailureReason) =>
     Layer.merge(
       layerPairingOnboarding({

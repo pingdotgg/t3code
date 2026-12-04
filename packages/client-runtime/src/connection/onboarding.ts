@@ -160,24 +160,39 @@ export const preparePairingRegistration = Effect.fn(
   if (compatibilityError !== null && compatibilityError.serverUpdateRequired !== true) {
     return yield* compatibilityError;
   }
-  // A key-bound session renews itself, but only on a host that can renew it. The proof is made
-  // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
   const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-  const dpopProof =
-    descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
-      ? yield* signer.value
-          .createProof({
-            method: "POST",
-            url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
-          })
-          .pipe(Effect.option)
-      : Option.none<string>();
-  if (Option.isSome(dpopProof)) {
+  if (descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)) {
+    // Finish signing before sending the one-time code so a local failure leaves it usable.
+    const dpopProof = yield* signer.value
+      .createProof({
+        method: "POST",
+        url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
+      })
+      .pipe(
+        // Web Crypto can reject signing with a DOMException outside the signer's typed errors.
+        Effect.catchDefect((error) =>
+          typeof DOMException !== "undefined" && error instanceof DOMException
+            ? Effect.fail(error)
+            : Effect.die(error),
+        ),
+        Effect.mapError(
+          () =>
+            new ConnectionBlockedError({
+              reason: "authentication",
+              hop: "device",
+              via: "direct",
+              ...translatableDetail(
+                msg("Could not create the environment authorization proof."),
+                msg("Try again."),
+              ),
+            }),
+        ),
+      );
     const access = yield* exchangeRemoteDpopAccessToken({
       httpBaseUrl: target.httpBaseUrl,
       credential: target.credential,
       clientMetadata: presentation.metadata,
-      dpopProof: dpopProof.value,
+      dpopProof,
     }).pipe(
       // A rejected pairing code carries no DPoP reason; only a reported DPoP failure gets its hint.
       Effect.mapError((error) =>
