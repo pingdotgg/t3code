@@ -11,6 +11,7 @@ import {
   type ProviderInstanceConfig,
   type ProviderInstanceMutation,
   defaultInstanceIdForDriver,
+  isUnconfiguredDefaultInstanceEnabled,
   isProviderDriverKind,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -230,13 +231,11 @@ export function applyProviderInstanceMutation(
   }
   const driver = providerInstances[mutation.instanceId]?.driver;
   delete providerInstances[mutation.instanceId];
-  // Resetting a pinned built-in default keeps its per-project switches; removed instances drop them.
+  // Resetting an always-on default slot keeps its per-project switches; a removed id may be reused.
   if (
     driver === undefined ||
     (mutation.instanceId === defaultInstanceIdForDriver(driver) &&
-      (driver === "codex" ||
-        driver === "claudeAgent" ||
-        resolveProviderInstanceEnabled({ driver })))
+      isUnconfiguredDefaultInstanceEnabled(mutation.instanceId))
   ) {
     return { ...settings, providerInstances };
   }
