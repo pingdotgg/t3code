@@ -652,6 +652,9 @@ describe("withMarkdownDefinitions", () => {
   it.each([
     ["a wrapped label with an inline destination", "[release\nnotes]: /first", "/first", ""],
     ["a wrapped label with a next-line destination", "[release\nnotes]:\n  /first", "/first", ""],
+    ["an empty list item", "-\n[release notes]: /first", "/first", ""],
+    ["HTML after a lazy list item", "- x\n<n>\n[release notes]: /first", "/first", ""],
+    ["HTML after a lazy quote", ">x\n</e>\n[release notes]: /first", "/first", ""],
     [
       "a definition after indented code",
       "    [release notes]: /example\n[release notes]: /first",
