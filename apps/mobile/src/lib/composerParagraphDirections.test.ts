@@ -11,6 +11,16 @@ it("uses UTF-16 paragraph ranges and carries direction to a trailing empty parag
   ]);
 });
 
+it("uses Unicode paragraph separators as boundaries for writing direction", () => {
+  const first = "שלום\u2029";
+  const text = first + "English.\u2029";
+  expect(composerParagraphDirections(text, [])).toEqual([
+    { start: 0, end: first.length, direction: "rtl" },
+    { start: first.length, end: text.length, direction: "ltr" },
+    { start: text.length, end: text.length, direction: "ltr" },
+  ]);
+});
+
 it("ignores chip labels, code and URLs when choosing the prose direction", () => {
   const chip = "@בדקתי את השינוי לפני המיזוג";
   const text =
