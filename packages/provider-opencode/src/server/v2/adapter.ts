@@ -3447,7 +3447,9 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
     });
 
-    const readCompaction = Effect.fnUntraced(function* (directory: string) {
+    const readCompaction = Effect.fn("OpenCode2Adapter.readCompaction")(function* (
+      directory: string,
+    ) {
       const cached = compactionReads.get(directory);
       if (cached !== undefined) return yield* cached;
 
@@ -5066,7 +5068,11 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
-      yield* readCompaction(location.directory);
+      if (!compactionBuffers.has(location.directory)) {
+        yield* readCompaction(location.directory);
+      } else if (!compactionReads.has(location.directory)) {
+        yield* Effect.forkIn(readCompaction(location.directory), sessionScope);
+      }
       const command = bare ? commandOf(text) : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(

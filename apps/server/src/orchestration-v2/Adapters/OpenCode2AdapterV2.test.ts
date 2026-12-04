@@ -7019,6 +7019,11 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           cost: 0,
           tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
         });
+        const measuredTurn = [
+          ...prompt,
+          step,
+          event("session.execution.succeeded", { sessionID: SESSION }),
+        ];
         const runtime = yield* openCode2ReplayRuntimeWithInstructions(
           [
             ...opening,
@@ -7036,9 +7041,8 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             step,
             ...(change === "config update" ? [event("config.updated", {})] : []),
             event("session.execution.succeeded", { sessionID: SESSION }),
-            ...prompt,
-            step,
-            event("session.execution.succeeded", { sessionID: SESSION }),
+            ...(change === "config update" ? measuredTurn : []),
+            ...measuredTurn,
           ],
           {
             beforeResponse: (path) =>
@@ -7072,6 +7076,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
           return completed.providerTurn.tokenUsage?.autoCompactThreshold;
         });
         assert.equal(yield* completeTurn, change === "config update" ? 152000 : 160000);
+        if (change === "config update") {
+          assert.equal(yield* completeTurn, 152000);
+        }
         yield* Deferred.succeed(releaseConfig, undefined);
         assert.equal(yield* completeTurn, 160000);
       }),
