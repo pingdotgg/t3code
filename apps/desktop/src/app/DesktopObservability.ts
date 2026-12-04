@@ -67,7 +67,6 @@ export class DesktopBackendOutputLogFactory extends Context.Service<
 >()("@t3tools/desktop/app/DesktopObservability/DesktopBackendOutputLogFactory") {}
 
 const textEncoder = new TextEncoder();
-const textDecoder = new TextDecoder();
 
 export type DesktopLogAnnotations = Record<string, unknown>;
 
@@ -487,7 +486,13 @@ const makeBackendOutputLogShape = (
             details: session.startDetails,
           },
         });
-        for (const output of session.chunks) {
+        // Pipe reads can split a UTF-8 character, so each stream decodes across its chunks.
+        const decoders = { stdout: new TextDecoder(), stderr: new TextDecoder() };
+        const lastIndex = {
+          stdout: session.chunks.findLastIndex((output) => output.streamName === "stdout"),
+          stderr: session.chunks.findLastIndex((output) => output.streamName === "stderr"),
+        };
+        for (const [index, output] of session.chunks.entries()) {
           yield* writeBackendChildLogRecord(logFile, {
             message: "backend child process output",
             level: output.streamName === "stderr" ? "ERROR" : "INFO",
@@ -496,7 +501,9 @@ const makeBackendOutputLogShape = (
               runId: session.runId,
               instanceId: id,
               stream: output.streamName,
-              text: textDecoder.decode(output.chunk.subarray(output.offset)),
+              text: decoders[output.streamName].decode(output.chunk.subarray(output.offset), {
+                stream: index !== lastIndex[output.streamName],
+              }),
             },
           });
         }
