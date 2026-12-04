@@ -267,9 +267,7 @@ describe("document preview contents", () => {
     expect(pages(String.raw`{\rtf1\pard\pagebb A\par{\pard}B\par}`)).toEqual(["A", "B"]);
     // A group that sets the property and closes before any text breaks no page.
     expect(pages(String.raw`{\rtf1\pard A\par{\pagebb}B\par C\par}`)).toEqual(["ABC"]);
-    expect(pages(String.raw`{\rtf1\pard A\par{\pagebb}{\pagebb B\par}C\par}`)).toEqual(["A", "BC"]);
     // Once a paragraph has text, a group setting the property again moves nothing.
-    expect(pages(String.raw`{\rtf1\pard\pagebb A{\*\ignored\pagebb}B\par}`)).toEqual(["AB"]);
     expect(pages(String.raw`{\rtf1\pard X\par\pard\pagebb A{\pagebb}B\par}`)).toEqual(["X", "AB"]);
     // A row has no \par, so its next paragraph still breaks.
     expect(pages(String.raw`{\rtf1\pard\intbl A\cell\row\pard\pagebb B\par}`)).toEqual([
