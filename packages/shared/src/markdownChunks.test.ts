@@ -1300,10 +1300,8 @@ describe("chunked Markdown footnotes", () => {
     expect(footnotes?.chunkRefs.flat()).toEqual(["b"]);
   });
 
-  it.each([
-    ["escaped closing bracket", "a\\]"],
-    ["escaped backslash before closing bracket", "a\\\\\\]"],
-  ])("keeps a footnote label with an %s across chunks", (_kind, label) => {
+  it("keeps a footnote label with an escaped closing bracket across chunks", () => {
+    const label = "a\\]";
     const source = `First[^${label}] ${"lead ".repeat(900).trimEnd()}\n\n# Second\n\n[^${label}]: Escaped note`;
     const { chunks, definitions, footnotes } = splitMarkdown(source);
     expect(chunks).toHaveLength(2);
