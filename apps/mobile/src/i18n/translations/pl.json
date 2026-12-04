@@ -12593,6 +12593,20 @@
   "52bae2226f9ab016": "Usuń",
   "b4ed06cfd051c3f4": "Obudź wątek",
   "d49a2e7210b8429e": "Zarchiwizuj",
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " przypięty wątek"],
+        "few": [["count"], " przypięte wątki"],
+        "many": [["count"], " przypiętych wątków"],
+        "other": [["count"], " przypiętego wątku"]
+      }
+    ]
+  ],
+  "fba35dcd2aeebbfe": "Zwija przypięte wątki.",
+  "6aee314692865189": "Rozwija przypięte wątki.",
   "d5b0e09ba936e07b": "Działające",
   "d6b473a058bd2034": [
     [

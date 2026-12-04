@@ -11624,6 +11624,18 @@
   "52bae2226f9ab016": "Supprimer",
   "b4ed06cfd051c3f4": "Réveiller le fil",
   "d49a2e7210b8429e": "Archiver",
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " discussion épinglée"],
+        "other": [["count"], " discussions épinglées"]
+      }
+    ]
+  ],
+  "fba35dcd2aeebbfe": "Réduit les discussions épinglées.",
+  "6aee314692865189": "Développe les discussions épinglées.",
   "d5b0e09ba936e07b": "En cours",
   "d6b473a058bd2034": [
     [

@@ -11477,6 +11477,18 @@
   "52bae2226f9ab016": "Ta bort",
   "b4ed06cfd051c3f4": "Väck tråd",
   "d49a2e7210b8429e": "Arkivera",
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " fäst tråd"],
+        "other": [["count"], " fästa trådar"]
+      }
+    ]
+  ],
+  "fba35dcd2aeebbfe": "Fäller ihop de fästa trådarna.",
+  "6aee314692865189": "Fäller ut de fästa trådarna.",
   "d5b0e09ba936e07b": "Arbetar",
   "d6b473a058bd2034": [
     [

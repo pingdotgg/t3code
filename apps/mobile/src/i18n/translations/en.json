@@ -11379,6 +11379,18 @@
   "52bae2226f9ab016": "Delete",
   "b4ed06cfd051c3f4": "Wake thread",
   "d49a2e7210b8429e": "Archive",
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " pinned thread"],
+        "other": [["count"], " pinned threads"]
+      }
+    ]
+  ],
+  "fba35dcd2aeebbfe": "Collapses the pinned threads.",
+  "6aee314692865189": "Expands the pinned threads.",
   "d5b0e09ba936e07b": "Working",
   "d6b473a058bd2034": [
     [

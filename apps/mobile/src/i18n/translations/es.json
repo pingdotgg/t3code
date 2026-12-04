@@ -11575,6 +11575,18 @@
   "52bae2226f9ab016": "Eliminar",
   "b4ed06cfd051c3f4": "Reactivar hilo",
   "d49a2e7210b8429e": "Archivar",
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo fijado"],
+        "other": [["count"], " hilos fijados"]
+      }
+    ]
+  ],
+  "fba35dcd2aeebbfe": "Contrae los hilos fijados.",
+  "6aee314692865189": "Expande los hilos fijados.",
   "d5b0e09ba936e07b": "En curso",
   "d6b473a058bd2034": [
     [

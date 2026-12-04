@@ -11617,6 +11617,18 @@
   "52bae2226f9ab016": "Löschen",
   "b4ed06cfd051c3f4": "Thread wecken",
   "d49a2e7210b8429e": "Archivieren",
+  "922db6175bbaef23": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " angehefteter Thread"],
+        "other": [["count"], " angeheftete Threads"]
+      }
+    ]
+  ],
+  "fba35dcd2aeebbfe": "Klappt die angehefteten Threads ein.",
+  "6aee314692865189": "Klappt die angehefteten Threads aus.",
   "d5b0e09ba936e07b": "In Arbeit",
   "d6b473a058bd2034": [
     [
