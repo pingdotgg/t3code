@@ -1641,6 +1641,11 @@ export function createServerEnvironmentAtoms<R, E>(
       tag: WS_METHODS.mcpGatewayServers,
       refreshTrigger: ({ environmentId }) => mcpGatewayInputs(environmentId),
     }),
+    /** Servers the environment's agents load from their own configs. */
+    agentMcpServers: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:agent-mcp-servers",
+      tag: WS_METHODS.toolsAgentMcpServers,
+    }),
     mcpGatewaySignInStart: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:mcp-gateway-sign-in-start",
       tag: WS_METHODS.mcpGatewaySignInStart,

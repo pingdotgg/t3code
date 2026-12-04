@@ -1,0 +1,44 @@
+import type { McpServerConfig } from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { configOf, draftOf, draftProblem } from "./mcpServerForm.logic";
+
+const saved: McpServerConfig = {
+  enabled: false,
+  transport: {
+    type: "http",
+    url: "https://tracker.example/mcp",
+    headers: [{ name: "Authorization", value: "", sensitive: true, valueRedacted: true }],
+    oauth: { clientId: "t3" },
+  },
+};
+
+describe("MCP server form", () => {
+  it("keeps a saved secret, moves it on a rename, and keeps what the form doesn't edit", () => {
+    const draft = draftOf("tracker", saved.transport);
+    expect(configOf(draft, saved)).toEqual(saved);
+
+    const renamed = {
+      ...draft,
+      variables: draft.variables.map((variable) => ({ ...variable, name: "X-Api-Key" })),
+    };
+    expect(configOf(renamed, saved).transport).toMatchObject({
+      headers: [
+        {
+          name: "X-Api-Key",
+          valueRedacted: true,
+          storedAs: { server: "tracker", variable: "Authorization" },
+        },
+      ],
+    });
+  });
+
+  it("asks for a value an import left behind", () => {
+    const draft = draftOf("tracker", {
+      type: "http",
+      url: "https://tracker.example/mcp",
+      headers: [{ name: "Authorization", value: "", sensitive: true }],
+    });
+    expect(draftProblem(draft, new Set())).toMatchObject({ field: "variable", reason: "value" });
+  });
+});

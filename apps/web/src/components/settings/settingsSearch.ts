@@ -1167,11 +1167,20 @@ export const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
-    id: "mcp-gateway-sign-ins",
-    title: msg("MCP server sign-ins"),
+    id: "mcp-servers",
+    title: msg("MCP servers"),
     to: "/settings/tools",
     scope: "environment",
-    searchTerms: [msg("tools mcp server sign in sign out oauth gateway connector token revoke")],
+    searchTerms: [
+      msg("tools mcp server add edit remove sign in sign out oauth gateway connector token revoke"),
+    ],
+  },
+  {
+    id: "agent-mcp-servers",
+    title: msg("MCP servers in your agents"),
+    to: "/settings/tools",
+    scope: "environment",
+    searchTerms: [msg("import mcp servers claude codex grok cursor kiro antigravity config")],
   },
   {
     id: "agent-browser-access",

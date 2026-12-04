@@ -1,36 +1,122 @@
-import type { EnvironmentId, McpGatewayServer } from "@t3tools/contracts";
+import {
+  mcpServerTransportSummary,
+  suggestMcpServerName,
+  type AgentMcpServer,
+  type EnvironmentId,
+  type McpGatewayServer,
+  type McpServerConfig,
+} from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
+import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useMcpSignInDialog } from "../chat/McpSignInDialog";
+import {
+  AlertDialog,
+  AlertDialogClose,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
+import { useMcpServerDialog } from "./McpServerDialog";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { useSettingsScope } from "./SettingsScopeContext";
 
 /**
- * Settings → Tools: the sign-ins T3 itself holds for the environment's MCP servers, which the
- * Labs MCP gateway adds on Claude's and Codex's behalf. Agents keep their own sign-ins elsewhere.
+ * Settings → Tools: the environment's own MCP servers, which every agent there gets, the sign-ins
+ * T3 holds for them, and the servers agents load from their own configs, ready to add.
  */
 export function ToolsSettingsPanel() {
   const gt = useGT();
   const { environment } = useSettingsScope();
+  if (environment === null) {
+    return (
+      <SettingsPageContainer>
+        <SettingsSection id="mcp-servers" title={gt`MCP servers`}>
+          {null}
+        </SettingsSection>
+      </SettingsPageContainer>
+    );
+  }
+  return (
+    <ToolsSections key={environment.environmentId} environmentId={environment.environmentId} />
+  );
+}
+
+function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentId }) {
+  const gt = useGT();
+  const { scope } = useSettingsScope();
+  const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
+  // Changing servers and reading other agents' configs both need the providers permission.
+  const canManage = useAtomValue(
+    serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
+  );
+  const configs = settings?.mcpServers ?? {};
+  const names = new Set(Object.keys(configs));
+  const servers = useMcpServerDialog({ environmentId, names });
+  const projectScope = scope.kind === "project" || scope.kind === "checkout";
+
   return (
     <SettingsPageContainer>
-      <SettingsSection id="mcp-gateway-sign-ins" title={gt`MCP server sign-ins`}>
-        {environment === null ? null : (
-          <McpGatewayServerRows environmentId={environment.environmentId} />
-        )}
+      <SettingsSection
+        id="mcp-servers"
+        title={gt`MCP servers`}
+        headerAction={
+          canManage ? (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={projectScope || settings === null}
+              onClick={servers.add}
+            >
+              <PlusIcon aria-hidden />
+              <T>Add server</T>
+            </Button>
+          ) : null
+        }
+      >
+        <McpServerRows
+          environmentId={environmentId}
+          configs={configs}
+          canManage={canManage}
+          onEdit={servers.edit}
+        />
       </SettingsSection>
+      {canManage ? (
+        <SettingsSection id="agent-mcp-servers" title={gt`Found in your agents`}>
+          <AgentMcpServerRows
+            environmentId={environmentId}
+            names={names}
+            onImport={servers.importServer}
+          />
+        </SettingsSection>
+      ) : null}
+      {servers.dialog}
     </SettingsPageContainer>
   );
 }
 
-function McpGatewayServerRows({ environmentId }: { readonly environmentId: EnvironmentId }) {
+function McpServerRows({
+  environmentId,
+  configs,
+  canManage,
+  onEdit,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly configs: Readonly<Record<string, McpServerConfig>>;
+  readonly canManage: boolean;
+  readonly onEdit: (name: string, config: McpServerConfig) => void;
+}) {
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
     useMessages(),
@@ -56,35 +142,48 @@ function McpGatewayServerRows({ environmentId }: { readonly environmentId: Envir
     );
   }
   if (query.data.servers.length === 0) {
-    return <SettingsRow title={<T>No MCP servers</T>} description={<NoServersDescription />} />;
+    return (
+      <SettingsRow
+        title={<T>No MCP servers</T>}
+        description={<T>Add one here, or from the servers your agents use below.</T>}
+      />
+    );
   }
   return query.data.servers.map((server) => (
-    <McpGatewayServerRow key={server.name} environmentId={environmentId} server={server} />
+    <McpGatewayServerRow
+      key={server.name}
+      environmentId={environmentId}
+      server={server}
+      config={configs[server.name]}
+      canManage={canManage}
+      onEdit={onEdit}
+    />
   ));
-}
-
-function NoServersDescription() {
-  return <T>Ask an agent to add one; it appears here once added.</T>;
 }
 
 function McpGatewayServerRow({
   environmentId,
   server,
+  config,
+  canManage,
+  onEdit,
 }: {
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
+  readonly config: McpServerConfig | undefined;
+  readonly canManage: boolean;
+  readonly onEdit: (name: string, config: McpServerConfig) => void;
 }) {
   const gt = useGT();
   const m = useMessages();
-  const allowed = useAtomValue(
-    serverEnvironment.mcpGatewaySignInStart.permissionAtom(environmentId),
-  );
   const start = useAtomCommand(serverEnvironment.mcpGatewaySignInStart, { reportFailure: false });
   const complete = useAtomCommand(serverEnvironment.mcpGatewaySignInComplete, {
     reportFailure: false,
   });
   const signOut = useAtomCommand(serverEnvironment.mcpGatewaySignOut, { reportFailure: false });
+  const save = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [signingOut, setSigningOut] = useState(false);
+  const [removing, setRemoving] = useState<"confirm" | "busy" | null>(null);
   const input = { server: server.name };
   const { begin, dialog } = useMcpSignInDialog({
     server: server.name,
@@ -115,38 +214,125 @@ function McpGatewayServerRow({
         : { type: "success", title: gt`Signed out of ${{ server: server.name }}` },
     );
   };
+  const remove = async () => {
+    setRemoving("busy");
+    // The sign-in goes first: a removed server's grant would outlive it, unreachable.
+    const signedOut =
+      server.signIn === "signed-in" ? await signOut({ environmentId, input }) : undefined;
+    const result =
+      signedOut?._tag === "Failure"
+        ? signedOut
+        : await save({
+            environmentId,
+            input: { patch: { mcpServers: { [server.name]: null } } },
+          });
+    setRemoving(null);
+    toastManager.add(
+      result._tag === "Failure"
+        ? {
+            type: "error",
+            title: gt`Couldn't remove ${{ server: server.name }}`,
+            description: formatEnvironmentQueryError(result.cause, m),
+          }
+        : { type: "success", title: gt`Removed ${{ server: server.name }}` },
+    );
+  };
 
-  const status = <McpGatewayServerStatus server={server} />;
-  const control = !allowed ? null : server.signIn === "signed-in" ? (
-    <Button
-      variant="outline"
-      size="sm"
-      disabled={signingOut}
-      aria-busy={signingOut}
-      aria-label={gt`Sign out of ${{ server: server.name }}`}
-      onClick={() => void leave()}
-    >
-      {signingOut ? <T>Signing out…</T> : <T>Sign out</T>}
-    </Button>
-  ) : server.signIn === "signed-out" && server.unavailable === undefined ? (
-    <Button
-      size="sm"
-      aria-label={gt`Sign in to ${{ server: server.name }}`}
-      onClick={() => void begin()}
-    >
-      <T>Sign in</T>
-    </Button>
-  ) : null;
+  const signInControl =
+    server.signIn === "signed-in" ? (
+      <Button
+        variant="outline"
+        size="sm"
+        disabled={signingOut}
+        aria-busy={signingOut}
+        aria-label={gt`Sign out of ${{ server: server.name }}`}
+        onClick={() => void leave()}
+      >
+        {signingOut ? <T>Signing out…</T> : <T>Sign out</T>}
+      </Button>
+    ) : server.signIn === "signed-out" && server.unavailable === undefined ? (
+      <Button
+        size="sm"
+        aria-label={gt`Sign in to ${{ server: server.name }}`}
+        onClick={() => void begin()}
+      >
+        <T>Sign in</T>
+      </Button>
+    ) : null;
+  const control = !canManage ? null : (
+    <div className="flex items-center gap-1.5">
+      {signInControl}
+      {config === undefined ? null : (
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label={gt`More for ${{ server: server.name }}`}
+              />
+            }
+          >
+            <EllipsisIcon aria-hidden />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <MenuItem onClick={() => onEdit(server.name, config)}>
+              <T>Edit</T>
+            </MenuItem>
+            <MenuItem variant="destructive" onClick={() => setRemoving("confirm")}>
+              <T>Remove</T>
+            </MenuItem>
+          </MenuPopup>
+        </Menu>
+      )}
+    </div>
+  );
 
   return (
     <>
       <SettingsRow
         title={server.name}
         description={server.summary}
-        status={status}
+        status={<McpGatewayServerStatus server={server} />}
         control={control}
+        serverScoped
       />
       {dialog}
+      <AlertDialog
+        open={removing !== null}
+        onOpenChange={(open) => {
+          if (!open && removing !== "busy") setRemoving(null);
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Remove ${{ server: server.name }}?`}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {server.signIn === "signed-in" ? (
+                <T>Agents stop getting it from T3 Code, and T3 Code signs out of it.</T>
+              ) : (
+                <T>Agents stop getting it from T3 Code.</T>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogClose
+              disabled={removing === "busy"}
+              render={<Button variant="outline" disabled={removing === "busy"} />}
+            >
+              <T>Cancel</T>
+            </AlertDialogClose>
+            <Button
+              variant="destructive"
+              disabled={removing === "busy"}
+              onClick={() => void remove()}
+            >
+              {removing === "busy" && <Spinner size="sm" />}
+              <T>Remove</T>
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
     </>
   );
 }
@@ -178,4 +364,91 @@ function McpGatewayServerStatus({ server }: { readonly server: McpGatewayServer 
         <T>Offers no sign-in T3 Code can use.</T>
       );
   }
+}
+
+function AgentMcpServerRows({
+  environmentId,
+  names,
+  onImport,
+}: {
+  readonly environmentId: EnvironmentId;
+  readonly names: ReadonlySet<string>;
+  readonly onImport: (server: AgentMcpServer, name: string) => void;
+}) {
+  const gt = useGT();
+  const query = useEnvironmentQuery(
+    serverEnvironment.agentMcpServers({ environmentId, input: {} }),
+    useMessages(),
+  );
+  if (query.data === null) {
+    return query.error === null ? (
+      <SettingsRow
+        title={<T>Reading your agents' configs…</T>}
+        role="status"
+        aria-live="polite"
+        aria-busy="true"
+      />
+    ) : (
+      <SettingsRow
+        title={<T>Couldn't read your agents' configs</T>}
+        description={<span role="alert">{query.error}</span>}
+        control={
+          <Button variant="outline" size="sm" onClick={() => query.refresh()}>
+            <T>Try again</T>
+          </Button>
+        }
+      />
+    );
+  }
+  const inT3 = (server: AgentMcpServer) => names.has(suggestMcpServerName(server.name, new Set()));
+  const servers = [...query.data.servers].sort(
+    (left, right) => Number(inT3(left)) - Number(inT3(right)),
+  );
+  if (servers.length === 0) {
+    return (
+      <SettingsRow
+        title={<T>No MCP servers found</T>}
+        description={
+          <T>None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.</T>
+        }
+      />
+    );
+  }
+  return servers.map((server) => {
+    const sources = server.sources
+      .map((source) =>
+        source.project === undefined ? source.agent : `${source.agent} · ${source.project}`,
+      )
+      .join(", ");
+    const added = inT3(server);
+    return (
+      <SettingsRow
+        key={`${server.name}\n${server.sources.map((source) => `${source.file}:${source.project ?? ""}`).join("\n")}`}
+        title={server.name}
+        description={
+          server.transport === undefined ? undefined : mcpServerTransportSummary(server.transport)
+        }
+        status={
+          added
+            ? gt`Already in T3 Code. From ${{ agents: sources }}.`
+            : server.unsupported === "sse"
+              ? gt`Uses SSE, which T3 Code doesn't support. From ${{ agents: sources }}.`
+              : gt`From ${{ agents: sources }}.`
+        }
+        control={
+          added || server.transport === undefined ? null : (
+            <Button
+              size="sm"
+              variant="outline"
+              aria-label={gt`Add ${{ server: server.name }} to T3 Code`}
+              onClick={() => onImport(server, suggestMcpServerName(server.name, names))}
+            >
+              <T>Add to T3 Code</T>
+            </Button>
+          )
+        }
+        serverScoped
+      />
+    );
+  });
 }
