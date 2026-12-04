@@ -1158,6 +1158,7 @@ const REF_DEFINITION_LINE = /^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*(?:<([^>\r\n]+)>|
 const ANGLE_SCHEME_AUTOLINK = /^<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]+)>/;
 const ANGLE_EMAIL_AUTOLINK = /^<([^@\s<>]+@[^@\s<>]+\.[^@\s<>]+)>/;
 const BARE_URL_AT = /^(?:https?:\/\/[^\s<>]+|www\.[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+[^\s<>]*)/i;
+const BARE_EMAIL_HINT = /[\w.+-]@[\w-]+\./;
 
 function unescapeMarkdownDestination(raw: string): string {
   return decodeHtmlEntities(raw.replace(ASCII_ESCAPABLE, "$1"));
@@ -1174,8 +1175,7 @@ function isTrailingAutolinkPunct(ch: string): boolean {
     ch === "_" ||
     ch === "~" ||
     ch === '"' ||
-    ch === "'" ||
-    ch === "`"
+    ch === "'"
   );
 }
 
@@ -1322,7 +1322,8 @@ export function extractMarkdownLinkUrls(markdown: string): ReadonlyArray<string>
     !markdown.includes("]:") &&
     !markdown.includes("<") &&
     !markdown.includes("://") &&
-    !/www\./i.test(markdown)
+    !/www\./i.test(markdown) &&
+    !BARE_EMAIL_HINT.test(markdown)
   ) {
     return [];
   }
@@ -1331,6 +1332,7 @@ export function extractMarkdownLinkUrls(markdown: string): ReadonlyArray<string>
   const definitions = new Map<string, string>();
   const nonFencedLines: string[] = [];
   let fence: { readonly run: string; readonly indent: number } | undefined;
+  let mayStartDefinition = true;
 
   for (const line of source.split(/\r\n|\r|\n/)) {
     if (fence !== undefined) {
@@ -1340,16 +1342,26 @@ export function extractMarkdownLinkUrls(markdown: string): ReadonlyArray<string>
       if (closes && indent <= 3) fence = undefined;
       continue;
     }
-    if (line.includes("<!--") || INDENTED_CODE_OR_TAB.test(line)) {
+    if (
+      line.includes("<!--") ||
+      INDENTED_CODE_OR_TAB.test(line) ||
+      // GFM links bare emails; the line scan does not follow their rules.
+      BARE_EMAIL_HINT.test(line)
+    ) {
       return extractMarkdownLinkUrlsFromAst(markdown);
     }
     const start = FENCE_START.exec(line);
     if (start) {
       fence = { run: start[2] ?? start[3]!, indent: start[1]!.length };
+      mayStartDefinition = false;
       continue;
     }
     const def = REF_DEFINITION_LINE.exec(line);
+    const canStartDefinition = mayStartDefinition;
+    mayStartDefinition = def !== null || BLANK_LINE.test(line);
     if (def) {
+      // A definition cannot interrupt a paragraph, so this line may be paragraph text.
+      if (!canStartDefinition) return extractMarkdownLinkUrlsFromAst(markdown);
       const label = def[1]!.trim().replace(/\s+/g, " ").toLowerCase();
       const dest = def[2] ?? def[3];
       if (dest && !definitions.has(label)) {
@@ -1443,14 +1455,16 @@ export function extractMarkdownLinkUrls(markdown: string): ReadonlyArray<string>
         }
         continue;
       }
+      // GFM starts `http` after any non-letter and `www.` after any non-alphanumeric.
       if (
-        (ch === "h" || ch === "H" || ch === "w" || ch === "W") &&
-        (i === 0 || /[\s([{"'*_~]/.test(line[i - 1]!))
+        ((ch === "h" || ch === "H") && (i === 0 || !/[A-Za-z]/.test(line[i - 1]!))) ||
+        ((ch === "w" || ch === "W") && (i === 0 || !/[A-Za-z0-9]/.test(line[i - 1]!)))
       ) {
         const match = BARE_URL_AT.exec(line.slice(i));
         if (match) {
-          if (bracketStack.length > 0) {
-            // A URL inside a link/image label needs full CommonMark resolution so the link destination wins.
+          // A URL inside a link/image label needs full CommonMark resolution so the link
+          // destination wins, and a "|" may end a table cell inside the URL.
+          if (bracketStack.length > 0 || match[0].includes("|")) {
             return extractMarkdownLinkUrlsFromAst(markdown);
           }
           const cleaned = trimGfmAutolinkUrl(match[0]);

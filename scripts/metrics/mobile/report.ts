@@ -89,7 +89,7 @@ const Reopen = Schema.Struct({
   splashMs: Schema.NullOr(Schema.Number),
   /** Home's thread list rows committed in React; null on warm resumes. */
   homeRowsCommittedMs: Schema.optional(Schema.NullOr(Schema.Number)),
-  /** Home's thread list rows loaded/painted (`home-rows-loaded`, falling back to `home-rows-committed`). */
+  /** Home's thread list rows loaded/painted (`home-rows-loaded`); null on warm resumes. */
   homeRowsMs: Schema.optional(Schema.NullOr(Schema.Number)),
   /** The thread's rows were on screen, from the cache. */
   contentMs: Schema.NullOr(Schema.Number),

@@ -3432,16 +3432,15 @@ describe("EnvironmentThreads", () => {
         yield* awaitThreadState(harness.observed, (value) => value.status === "live");
         expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
 
-        // Raw wakeup must NOT trigger a resubscribe while lease probe is unverified.
         yield* Queue.offer(harness.wakeups, "application-active-long");
-        yield* TestClock.adjust("50 millis");
-        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(1);
 
-        // Emitting leaseVerified for the active session resyncs once.
+        // Only leaseVerified for the active session resyncs, and it does so once.
         const active = Option.getOrThrow(yield* SubscriptionRef.get(harness.supervisorSession));
         yield* PubSub.publish(leaseVerified, active);
         yield* awaitSubscriptionCount(harness, 2);
         expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(2);
+        // The raw wakeup is still queued: nothing reads wakeups while the supervisor verifies leases.
+        expect(yield* Queue.size(harness.wakeups)).toBe(1);
       }),
   );
 

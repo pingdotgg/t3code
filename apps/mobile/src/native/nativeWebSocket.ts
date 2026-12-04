@@ -14,7 +14,6 @@ export interface WebSocketWithUpgradeStatus extends Socket.WebSocketLike {
   readonly sentBootstrapFrames?: number | undefined;
   readonly sentBootstrapFramePayloads?: ReadonlyArray<string> | undefined;
   readonly bufferOverflowed?: boolean | undefined;
-  readonly bufferedMessages?: ReadonlyArray<EarlyBufferedMessage> | undefined;
 }
 
 /** How the socket opened at process start fared. Times are milliseconds before the call. */

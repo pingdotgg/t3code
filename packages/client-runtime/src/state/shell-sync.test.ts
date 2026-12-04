@@ -2164,10 +2164,7 @@ describe("environment shell cold start", () => {
           Stream.runHead,
         );
 
-        // Raw wakeups MUST NOT cause a resubscribe storm while the supervisor probes the lease.
         yield* Queue.offer(wakeups, "application-active-long");
-        yield* TestClock.adjust("50 millis");
-        expect(Option.isNone(yield* Queue.poll(subscriptions))).toBe(true);
 
         // Once the supervisor verifies the lease, shell resyncs cleanly once and echoes knownProjectIdentities.
         yield* PubSub.publish(verified, active);
@@ -2176,6 +2173,9 @@ describe("environment shell cold start", () => {
           afterSequence: 10,
           knownProjectIdentities: "proj-digest-1",
         });
+        // The raw wakeup is still queued: nothing reads wakeups while the supervisor verifies leases.
+        expect(yield* Queue.size(wakeups)).toBe(1);
+        expect(yield* Queue.size(subscriptions)).toBe(0);
 
         // A WS full snapshot reuses unchanged thread shell references.
         const beforeThread = Option.getOrThrow((yield* SubscriptionRef.get(shellState)).snapshot)

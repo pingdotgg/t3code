@@ -271,6 +271,5 @@ describe("nativeWebSocket", () => {
     expect(socket.sentBootstrapFrames).toBeUndefined();
     expect(socket.sentBootstrapFramePayloads).toBeUndefined();
     expect(socket.bufferOverflowed).toBeUndefined();
-    expect(socket.bufferedMessages).toBeUndefined();
   });
 });

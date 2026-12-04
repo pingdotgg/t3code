@@ -167,7 +167,6 @@ describe("NativeWebSocket", () => {
     expect(claimed.sentBootstrapFrames).toBe(2);
     expect(claimed.sentBootstrapFramePayloads).toEqual(sentPayloads);
     expect(claimed.bufferOverflowed).toBe(false);
-    expect(claimed.bufferedMessages).toHaveLength(2);
     expect(native.connectWithHeaders).not.toHaveBeenCalled();
 
     // Multiple synchronously attached listeners (like RpcSession counter + Effect Socket reader)
@@ -289,6 +288,10 @@ describe("NativeWebSocket", () => {
     // Socket errors and closes before any JS listener attaches.
     emit("error", { id: 50, message: "connection reset" });
     emit("close", { id: 50, code: 1006, reason: "", wasClean: false });
+    // The transport is gone, so a write must not reach native while the buffered frame waits.
+    expect(claimed.readyState).toBe(NativeWebSocket.Connection.CLOSING);
+    claimed.send("after-native-close");
+    expect(native.sendText).not.toHaveBeenCalled();
     await flushMicrotasks();
 
     const events: Array<Record<string, unknown>> = [];

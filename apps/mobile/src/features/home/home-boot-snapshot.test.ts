@@ -342,14 +342,13 @@ describe("home-boot-snapshot", () => {
   });
 
   it("refuses to overwrite saved boot rows with a partial list while another environment's shell is still pending", () => {
-    // Env A loaded 1 row while env B is still loading its first shell -> must NOT clobber saved A+B rows.
+    // Env A loaded 1 row while connected env B is still loading its shell -> must NOT clobber saved A+B rows.
     expect(
       shouldSkipHomeBootSnapshotCapture({
         visible: true,
         itemCount: 1,
         isLoadingConnections: false,
-        hasPendingShellSnapshot: true,
-        hasSyncingConnectedEnvironment: false,
+        hasSyncingConnectedEnvironment: true,
         hasConnections: true,
         hasLoadedShellSnapshot: true,
         existingBootFilterKey: "all:all",
@@ -364,7 +363,6 @@ describe("home-boot-snapshot", () => {
         visible: false,
         itemCount: 5,
         isLoadingConnections: false,
-        hasPendingShellSnapshot: false,
         hasSyncingConnectedEnvironment: false,
         hasConnections: true,
         hasLoadedShellSnapshot: true,
@@ -380,7 +378,6 @@ describe("home-boot-snapshot", () => {
         visible: true,
         itemCount: 12,
         isLoadingConnections: false,
-        hasPendingShellSnapshot: false,
         hasSyncingConnectedEnvironment: false,
         hasConnections: true,
         hasLoadedShellSnapshot: true,

@@ -39,7 +39,8 @@ active connections stay manageable without extending the credential's lifetime.
   request, to save its round trip. Nothing an opening session sends is applied before its config
   validates the expected `environmentId` and origin: the shell buffers incoming items until
   `initialConfig` validates them, and the supervisor withdraws an opening session that fails,
-  ending its subscriptions. Everything else reads `session`.
+  ending its subscriptions. Thread subscriptions pipeline the same way and hold their items until
+  the session is published. Everything else reads `session`.
 - Cached projections stay readable offline, but must never imply a live connection or overwrite
   newer live data on reconnect.
 - **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older

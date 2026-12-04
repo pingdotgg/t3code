@@ -691,6 +691,47 @@ describe("mobile SQLite environment cache store", () => {
     }),
   );
 
+  it.effect(
+    "does not publish a boot cursor for a thread removed while its row write is pending",
+    () =>
+      Effect.gen(function* () {
+        resetBootSnapshotMemoryCacheForTests();
+        const memory = makeDatabase();
+        const writeStarted = yield* Deferred.make<void>();
+        const releaseWrite = yield* Deferred.make<void>();
+        const store = yield* make().pipe(
+          Effect.provideService(
+            MobileDatabase.MobileDatabase,
+            MobileDatabase.MobileDatabase.of({
+              ...memory.database,
+              saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
+                Deferred.succeed(writeStarted, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseWrite)),
+                  Effect.andThen(
+                    memory.database.saveCache(
+                      environmentId,
+                      kind,
+                      cacheKey,
+                      schemaVersion,
+                      payload,
+                    ),
+                  ),
+                ),
+            }),
+          ),
+        );
+        const save = yield* store
+          .saveThread(ENVIRONMENT_ID, THREAD_SNAPSHOT)
+          .pipe(Effect.forkChild({ startImmediately: true }));
+        yield* Deferred.await(writeStarted);
+        yield* store.removeThread(ENVIRONMENT_ID, THREAD_ID);
+        yield* Deferred.succeed(releaseWrite, undefined);
+        yield* Fiber.join(save);
+        expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)).toBeUndefined();
+        resetBootSnapshotMemoryCacheForTests();
+      }),
+  );
+
   it.effect("removes the older copy of a thread that grew past the cache limit", () =>
     Effect.gen(function* () {
       const memory = makeDatabase();
@@ -950,9 +991,21 @@ describe("mobile SQLite environment cache store", () => {
         const saveStarted = yield* Deferred.make<void>();
         const releaseSave = yield* Deferred.make<void>();
         let blockNextSave = false;
+        const loadStarted = yield* Deferred.make<void>();
+        const releaseLoad = yield* Deferred.make<void>();
+        let blockNextLoad = false;
         const baseSave = memory.database.saveCache;
         const interceptedDatabase: MobileDatabase.MobileDatabase["Service"] = {
           ...memory.database,
+          loadCache: (environmentId, kind, cacheKey) =>
+            Effect.gen(function* () {
+              if (kind === "server-config" && cacheKey === "config-digest" && blockNextLoad) {
+                blockNextLoad = false;
+                yield* Deferred.succeed(loadStarted, undefined);
+                yield* Deferred.await(releaseLoad);
+              }
+              return yield* memory.database.loadCache(environmentId, kind, cacheKey);
+            }),
           saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
             Effect.gen(function* () {
               if (kind === "server-config" && cacheKey === "config-digest" && blockNextSave) {
@@ -1068,6 +1121,48 @@ describe("mobile SQLite environment cache store", () => {
           expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.shellSequence).toBe(9);
           expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.threadSequences).toBeUndefined();
         }).pipe(Effect.provide(serviceLayer));
+
+        // 5. A read queued behind another read must not reinstall a digest that delete() removes.
+        yield* Effect.gen(function* () {
+          const digestCache = yield* ServerConfigDigestCache;
+          yield* digestCache.set!(ENVIRONMENT_ID, {
+            digest: "digest-deleted",
+            config: serverConfig,
+          });
+        }).pipe(
+          Effect.provide(
+            layer.pipe(
+              Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
+            ),
+          ),
+        );
+        expect(memory.values.has(rawDigestKey)).toBe(true);
+        blockNextLoad = true;
+        yield* Effect.gen(function* () {
+          const digestCache = yield* ServerConfigDigestCache;
+          const firstRead = yield* digestCache.get!(ENVIRONMENT_ID).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Deferred.await(loadStarted);
+          const queuedRead = yield* digestCache.get!(ENVIRONMENT_ID).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          const removal = yield* digestCache.delete!(ENVIRONMENT_ID).pipe(
+            Effect.forkChild({ startImmediately: true }),
+          );
+          yield* Deferred.succeed(releaseLoad, undefined);
+          expect(yield* Fiber.join(firstRead)).toEqual(Option.none());
+          expect(yield* Fiber.join(queuedRead)).toEqual(Option.none());
+          yield* Fiber.join(removal);
+          expect(digestCache.getSync?.(ENVIRONMENT_ID)).toBeUndefined();
+          expect(memory.values.has(rawDigestKey)).toBe(false);
+        }).pipe(
+          Effect.provide(
+            layer.pipe(
+              Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
+            ),
+          ),
+        );
 
         resetBootSnapshotMemoryCacheForTests();
       }),

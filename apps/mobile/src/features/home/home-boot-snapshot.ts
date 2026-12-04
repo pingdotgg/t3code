@@ -449,7 +449,6 @@ export function shouldSkipHomeBootSnapshotCapture(input: {
   readonly visible: boolean;
   readonly itemCount: number;
   readonly isLoadingConnections: boolean;
-  readonly hasPendingShellSnapshot: boolean;
   readonly hasSyncingConnectedEnvironment: boolean;
   readonly hasConnections: boolean;
   readonly hasLoadedShellSnapshot: boolean;
@@ -458,9 +457,10 @@ export function shouldSkipHomeBootSnapshotCapture(input: {
   readonly activeFilterKey: string;
 }): boolean {
   if (!input.visible) return true;
+  // A disconnected environment that keeps retrying leaves its shell synchronizing for as long as
+  // it is unreachable. Its cached rows are already listed, so only connected shells count here.
   const catalogIncomplete =
     input.isLoadingConnections ||
-    input.hasPendingShellSnapshot ||
     input.hasSyncingConnectedEnvironment ||
     (input.hasConnections && !input.hasLoadedShellSnapshot);
   if (!catalogIncomplete) return false;

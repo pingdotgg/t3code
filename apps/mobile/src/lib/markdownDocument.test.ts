@@ -158,6 +158,25 @@ describe("extractMarkdownLinkUrls", () => {
     expect(extractMarkdownLinkUrls(manyParens)).toEqual(["https://example.com/path"]);
   });
 
+  it.each([
+    [
+      "a definition-shaped paragraph line",
+      "Hello\n[id]: https://x.example.com",
+      ["https://x.example.com"],
+    ],
+    ["a bare URL after punctuation", "see:https://a.example.com", ["https://a.example.com"]],
+    ["a bare www URL after a colon", "see:www.a.example.com", ["http://www.a.example.com"]],
+    ["a bare email", "mail foo@bar.example.com", ["mailto:foo@bar.example.com"]],
+    ["a bare URL in a table cell", "|a|\n|-|\n|https://t.example.com|", ["https://t.example.com"]],
+    [
+      "a bare URL before an escaped backtick",
+      "x https://a.example.com\\` y",
+      ["https://a.example.com\\`"],
+    ],
+  ])("matches the parser on %s", (_name, markdown, expected) => {
+    expect(extractMarkdownLinkUrls(markdown)).toEqual(expected);
+  });
+
   it("returns an empty array for plain text without links", () => {
     expect(extractMarkdownLinkUrls("Just plain prose with `src/app.ts` code.")).toEqual([]);
   });

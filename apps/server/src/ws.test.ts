@@ -279,6 +279,46 @@ it.effect("resends a reveal kind and remote targets that outlast the snapshot ti
   }),
 );
 
+it.effect("gives a late-discovered config the digest a fresh snapshot of it gets", () =>
+  Effect.gen(function* () {
+    const editors = {
+      resolveAvailableEditors: () => Effect.succeed(["file-manager" as const]),
+      resolveFileManagerRevealKind: () => Effect.succeed("finder" as const),
+    };
+    const settings = { enableProviderUpdateChecks: true };
+    const late = Array.from(
+      yield* withLateConfigDiscovery(
+        snapshotConfig({ settings: settings as never }),
+        Stream.empty,
+        editors,
+        { resolveTargets: () => Effect.succeed([]) },
+        { resolve: () => Effect.succeed([]) },
+      ).pipe(Stream.runCollect),
+    );
+    assert.equal(late[0]?.type, "snapshot");
+    if (late[0]?.type !== "snapshot") return;
+
+    // A reconnect builds the same config with discovered fields in their schema positions.
+    const reordered = Object.fromEntries(
+      Object.entries(late[0].config).toReversed(),
+    ) as unknown as ServerConfig;
+    const fresh = Array.from(
+      yield* withLateConfigDiscovery(
+        reordered,
+        Stream.make(settingsUpdated(settings)),
+        editors,
+        { resolveTargets: () => Effect.succeed([]) },
+        { resolve: () => Effect.succeed([]) },
+      ).pipe(Stream.runCollect),
+    );
+    assert.equal(fresh.length, 1);
+    assert.equal(
+      fresh[0]?.type === "settingsUpdated" && fresh[0].configDigest,
+      late[0].configDigest,
+    );
+  }),
+);
+
 it.effect("runs editor, remote open target and direct endpoint discovery side by side", () =>
   Effect.gen(function* () {
     // Each discovery finishes only once the other two have started, so a

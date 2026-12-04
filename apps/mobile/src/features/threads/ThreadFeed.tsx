@@ -3287,6 +3287,7 @@ function DisclosureRow(props: {
 // A thread switch remounts the feed. Starting from the last split pane's size lays rows out once,
 // instead of at width 0 and again when the new feed's own layout reports the same width.
 let lastSplitViewport: {
+  layoutVariant: LayoutVariant;
   windowWidth: number;
   windowHeight: number;
   width: number;
@@ -3338,7 +3339,8 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const [initialViewport] = useState(() => {
     if (
       splitLayout &&
-      lastSplitViewport?.windowWidth === windowWidth &&
+      lastSplitViewport?.layoutVariant === layoutVariant &&
+      lastSplitViewport.windowWidth === windowWidth &&
       lastSplitViewport.windowHeight === windowHeight
     ) {
       return lastSplitViewport;
@@ -3348,7 +3350,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       windowHeight,
       layoutVariant,
     });
-    return { windowWidth, windowHeight, width: estimated.width, height: estimated.height };
+    return {
+      layoutVariant,
+      windowWidth,
+      windowHeight,
+      width: estimated.width,
+      height: estimated.height,
+    };
   });
   const [measuredViewportWidth, setViewportWidth] = useState(() => initialViewport.width);
   const viewportWidth =
@@ -4035,7 +4043,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         landingFallback.current = null;
       }
       setLandedListKey(feedThreadKey);
-      markLaunchNonHomeRoutePainted();
       landed = true;
     }
     // Offset 0 before the first positioning, and the gaps while rows measure in, are not the
@@ -4179,7 +4186,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
     if (splitLayout) {
-      lastSplitViewport = { windowWidth, windowHeight, width: nextWidth, height: nextHeight };
+      lastSplitViewport = {
+        layoutVariant,
+        windowWidth,
+        windowHeight,
+        width: nextWidth,
+        height: nextHeight,
+      };
     }
     setViewportWidth((current) => (Math.abs(current - nextWidth) > 1 ? nextWidth : current));
     setViewportHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
@@ -4329,7 +4342,10 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       (Boolean(props.worktreeSetup) || Boolean(props.preparingWorktree));
     const isUserExpanded =
       expandedWorkRows[info.itemKey] === true ||
-      (entry.type === "message" && expandedWorkRows[`message:${entry.message.id}`] === true) ||
+      (entry.type === "message" &&
+        (expandedWorkRows[`message:${entry.message.id}`] === true ||
+          expandedWorkRows[`agent:${entry.message.id}`] === true ||
+          expandedWorkRows[`automation:${entry.message.id}`] === true)) ||
       (entry.type === "work-toggle" && expandedWorkGroups[entry.groupId] === true) ||
       (entry.type === "run-fold" && expandedTurnIds.has(entry.runId)) ||
       (entry.type === "activity-group" &&
@@ -4339,12 +4355,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             (activity) =>
               expandedWorkRows[activity.id] === true || expandedWorkGroups[activity.id] === true,
           )));
-    // Assistant replies with `<details>` folds track expanded state locally inside
+    // Assistant and sent-message rows with `<details>` folds track expanded state locally inside
     // MarkdownDetailsFold; skip height caching so an opened fold never saves as its default size.
     const hasLocalDetailsFold =
-      entry.type === "message" &&
-      entry.message.role === "assistant" &&
-      HTML_DETAILS_TAG.test(entry.message.text);
+      (entry.type === "message" &&
+        entry.message.role === "assistant" &&
+        HTML_DETAILS_TAG.test(entry.message.text)) ||
+      (entry.type === "sent-message" && HTML_DETAILS_TAG.test(entry.text));
     if (
       contentWidth > 0 &&
       !isStreamingActiveTurn &&
@@ -4767,7 +4784,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                   if (currentFeedThreadKeyRef.current !== targetFeedThreadKey) return;
                   perfProbe?.mark("feed-landing-fallback");
                   setLandedListKey(targetFeedThreadKey);
-                  markLaunchNonHomeRoutePainted();
                 }, 1000);
               }
             }}

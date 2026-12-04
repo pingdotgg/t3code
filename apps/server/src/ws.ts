@@ -377,7 +377,8 @@ function serializeServerConfigValue(_key: string, value: unknown): unknown {
 function serverConfigDigest(config: ClientServerConfig): string {
   const { serverTime: _serverTime, ...stable } = config;
   const record = stable as Record<string, unknown>;
-  const keys = Object.keys(record);
+  // Late discovery appends fields a fresh snapshot holds in place; order must not change the digest.
+  const keys = Object.keys(record).toSorted();
   for (const entry of serverConfigDigestCache) {
     if (
       entry.keys.length === keys.length &&
@@ -389,7 +390,12 @@ function serverConfigDigest(config: ClientServerConfig): string {
     }
   }
   const digest = NodeCrypto.createHash("sha256")
-    .update(JSON.stringify(record, serializeServerConfigValue))
+    .update(
+      JSON.stringify(
+        Object.fromEntries(keys.map((key) => [key, record[key]])),
+        serializeServerConfigValue,
+      ),
+    )
     .digest("hex");
   serverConfigDigestCache.unshift({ stable: record, keys, digest });
   if (serverConfigDigestCache.length > SERVER_CONFIG_DIGEST_CACHE_SIZE) {

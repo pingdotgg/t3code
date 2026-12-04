@@ -27,7 +27,6 @@ export interface WebSocketWithUpgradeStatus extends Socket.WebSocketLike {
   readonly sentBootstrapFrames?: number | undefined;
   readonly sentBootstrapFramePayloads?: ReadonlyArray<string> | undefined;
   readonly bufferOverflowed?: boolean | undefined;
-  readonly bufferedMessages?: ReadonlyArray<EarlyBufferedMessage> | undefined;
 }
 
 /** How the socket opened at process start fared. Times are milliseconds before the call. */
@@ -165,7 +164,6 @@ export class Connection implements WebSocketWithUpgradeStatus {
   readonly sentBootstrapFrames: number;
   readonly sentBootstrapFramePayloads: ReadonlyArray<string> | undefined;
   bufferOverflowed: boolean;
-  readonly bufferedMessages: ReadonlyArray<EarlyBufferedMessage>;
   readyState: number = Connection.CONNECTING;
   upgradeStatus: number | undefined;
 
@@ -215,7 +213,6 @@ export class Connection implements WebSocketWithUpgradeStatus {
       this.sentBootstrapFrames = claim.sentBootstrapFrames;
       this.sentBootstrapFramePayloads = Object.freeze([...sentPayloads]);
       this.bufferOverflowed = claim.bufferOverflowed === true;
-      this.bufferedMessages = Object.freeze([...claim.bufferedMessages]);
       this.#pendingBuffered = claim.bufferedMessages.map((message) => ({ kind: "raw", message }));
       this.#pendingBufferedBytes = this.#pendingBuffered.reduce(
         (sum, entry) => sum + pendingEntryByteSize(entry),
@@ -245,7 +242,6 @@ export class Connection implements WebSocketWithUpgradeStatus {
       this.sentBootstrapFrames = 0;
       this.sentBootstrapFramePayloads = undefined;
       this.bufferOverflowed = false;
-      this.bufferedMessages = Object.freeze([]);
       sockets.register(this.#id, this);
     }
   }

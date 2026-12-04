@@ -35,6 +35,13 @@ model.
   one too, since it has no retry. A successful handshake grants no extra authority: every RPC
   declares and checks its required scope in
   [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
+- **Credentials before the descriptor.** A client reads `GET /.well-known/t3/environment` before it
+  sends a credential, with one exception: a mobile header upgrade with a key-bound DPoP token over
+  TLS or loopback opens the socket first, and the first `ServerConfig` validates the expected
+  `environmentId`
+  ([`service.ts`](../../packages/client-runtime/src/authorization/service.ts)). This saves a round
+  trip on each cold connect, and a wrong host gets a token it cannot use without the proof key.
+  Reusable bearer tokens and plain non-loopback `http:` always read the descriptor first.
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only

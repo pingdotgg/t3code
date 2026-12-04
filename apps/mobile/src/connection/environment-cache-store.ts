@@ -364,12 +364,14 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
     get: Effect.fn("MobileServerConfigDigestCache.get")(function* (environmentId: EnvironmentId) {
       const cached = memoryServerConfigDigests.get(environmentId);
       if (cached !== undefined) return Option.some(cached);
+      // Taken before the lock: a delete or clear that queues behind this read has already bumped
+      // the generation, and its row is still on disk when this read runs.
+      const generationAtStart = configDigestWriteGeneration.get(environmentId) ?? 0;
       return yield* withConfigDigestWriteLock(
         environmentId,
         Effect.gen(function* () {
           const liveBeforeRead = memoryServerConfigDigests.get(environmentId);
           if (liveBeforeRead !== undefined) return Option.some(liveBeforeRead);
-          const generationAtStart = configDigestWriteGeneration.get(environmentId) ?? 0;
           const loaded = yield* loadDecodedCache({
             database,
             environmentId,
