@@ -775,6 +775,16 @@ describe("withMarkdownDefinitions", () => {
     ["a label wrapped across quoted lines", "> [\n> release]: /wrapped", 'href="/wrapped"'],
     ["a quote indented in a list item", "10. Intro\n\n    > [release]: /item", 'href="/item"'],
     [
+      "a list item after its closed fence",
+      "100. Example\n     ```text\n     sample\n     ```\n\n     [release]: /item",
+      'href="/item"',
+    ],
+    [
+      "a list item directly after its closed fence",
+      "- ```\n  x\n  ```\n  [release]: /item",
+      'href="/item"',
+    ],
+    [
       "a title with encoded line endings",
       '> [release]: /quoted "a&#10;&#10;[release]: /wrong"',
       'href="/quoted" title="a\n\n[release]: /wrong"',
