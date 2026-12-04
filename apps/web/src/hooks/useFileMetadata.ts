@@ -70,8 +70,8 @@ export function useFileMetadata(
 ) {
   const canRead = useEnvironmentScope(environmentId ?? null, AuthFilesystemReadScope);
   const threadRef = useContext(FileMetadataThreadContext);
-  // The data alone: a message can hold dozens of file links, and each one rendered three
-  // times per metadata refetch on the result's `timestamp` and `waiting` flag.
+  // Data only: a message can hold dozens of file links, and the full result re-renders each
+  // one on every refetch's `waiting` and `timestamp` change.
   return useEnvironmentQueryData(
     environmentId && canRead
       ? getFileMetadataQueryAtom(environmentId, path, cwd, threadRef, true)
