@@ -145,4 +145,30 @@ describe("listDiskImage", () => {
       code: "archive-empty",
     });
   });
+
+  it("keeps looking for a volume after a catalog it cannot read", async () => {
+    // empty-first-volume.dmg with one volume's catalog B-tree node size zeroed.
+    const read = (name: string) =>
+      new Uint8Array(
+        NodeFS.readFileSync(new URL(`../../../test/fixtures/disk-images/${name}`, import.meta.url)),
+      );
+    const unreadableFirst = read("unreadable-first-catalog.dmg");
+    const listing = await listDiskImage(bytesSource(unreadableFirst));
+    expect(listing.volume).toBe("Demo 1.0");
+    expect(listing.entries.map(({ path }) => path)).toContain("Demo.app/Contents/MacOS/Demo");
+    await expect(
+      listDiskImage(
+        bytesSource(
+          withPlist(
+            (plist) => plist.replaceAll("Demo (Apple_HFS : 2)", "Demo (Apple_Free : 2)"),
+            unreadableFirst,
+          ),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "disk-image-damaged" });
+    // An empty volume must not turn a damaged catalog into an empty image.
+    await expect(
+      listDiskImage(bytesSource(read("empty-volume-then-unreadable-catalog.dmg"))),
+    ).rejects.toMatchObject({ code: "disk-image-damaged" });
+  });
 });
