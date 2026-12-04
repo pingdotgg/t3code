@@ -2469,6 +2469,7 @@ it.effect(
             nativeTurnId: "native-turn-usage-limit",
           }),
           runOrdinal: 1,
+          failureItemOrdinal: 1,
           status: "failed",
           failure: makeProviderFailure({
             class: "usage_limit",
