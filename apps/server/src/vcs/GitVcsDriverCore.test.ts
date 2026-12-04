@@ -10103,7 +10103,12 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const { initialBranch } = yield* initRepoWithCommit(cwd);
         const driver = yield* GitVcsDriver.GitVcsDriver;
         const head = yield* git(cwd, ["rev-parse", "HEAD"]);
-        yield* git(cwd, ["branch", "feature"]);
+        yield* git(cwd, ["switch", "--quiet", "-c", "feature"]);
+        yield* writeTextFile(cwd, "other.txt", "other\n");
+        yield* git(cwd, ["add", "other.txt"]);
+        yield* git(cwd, ["commit", "--quiet", "-m", "Add other"]);
+        const featureHead = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* git(cwd, ["switch", "--quiet", initialBranch]);
         yield* git(cwd, ["config", "core.hooksPath", ".git/hooks"]);
         yield* writeTextFile(cwd, "notes.txt", "notes\n");
         // Switch once staging writes the real index, as a concurrent terminal checkout would.
@@ -10122,9 +10127,10 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.include(error.detail, `${initialBranch} is no longer checked out`);
         assert.equal(yield* git(cwd, ["branch", "--show-current"]), "feature");
-        for (const branch of [initialBranch, "feature"]) {
-          assert.equal(yield* git(cwd, ["rev-parse", branch]), head);
-        }
+        assert.equal(yield* git(cwd, ["rev-parse", initialBranch]), head);
+        assert.equal(yield* git(cwd, ["rev-parse", "feature"]), featureHead);
+        // The rejected commit must keep the switched checkout's index, not restore the old one.
+        assert.equal(yield* git(cwd, ["status", "--porcelain"]), "A  notes.txt");
       }),
     );
 
