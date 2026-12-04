@@ -1136,7 +1136,8 @@ function splitMarkdownBlocks(
         if (
           containedContent &&
           ((mayStartFootnote && FOOTNOTE_DEFINITION_START.test(containedContent)) ||
-            LINK_DEFINITION_START.test(containedContent))
+            // Checks the label on this line only, so task items do not each parse their list.
+            hasDefinitionLabel([containedContent], 0))
         ) {
           if (lineIndex > containedFootnotesParsedThrough) {
             // Parse this container's lines once; past the cap its definitions stay local.
