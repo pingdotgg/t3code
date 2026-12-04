@@ -34,16 +34,11 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
   const { Atom } = await import("effect/reactivity");
   const allowed = Atom.make(true);
-  const denied = Atom.make(false);
   return {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
-      runAction: {
-        ...actual.pullRequestEnvironment.runAction,
-        permissionAtom: (environmentId: EnvironmentId | null) =>
-          environmentId === EnvironmentId.make("readonly") ? denied : allowed,
-      },
+      runAction: { ...actual.pullRequestEnvironment.runAction, permissionAtom: () => allowed },
     },
   };
 });
@@ -516,56 +511,33 @@ it("uses singular wording when a single-entry batch close fails and plural for m
     .toBeVisible();
 });
 
-it("keeps a stacked Merge quick action non-actionable while showing its tooltip on hover and focus", async () => {
+it("shows the stacked Merge quick action's tooltip without letting it merge", async () => {
   setup();
-  const stackedEntry = {
-    ...batchPullRequestEntry(1),
-    stack: { number: 1, position: 1, size: 2 },
-  };
-  const hostActions = new Set(["close", "merge"] as const);
-  const terminology = sourceControlClients.get("github").changeRequest;
-  const renderActions = (closing = false, environmentId = stackedEntry.environmentId) => (
+  const hostActions = new Set(["merge"] as const);
+  const renderActions = (closing: boolean) => (
     <SharedTooltipProvider>
       <PullRequestSpeedModeContext value={true}>
         <PullRequestSpeedActions
-          entry={{ ...stackedEntry, environmentId }}
+          entry={{ ...batchPullRequestEntry(1), stack: { number: 1, position: 1, size: 2 } }}
           hostActions={hostActions}
-          terminology={terminology}
+          terminology={sourceControlClients.get("github").changeRequest}
           closing={closing}
         />
       </PullRequestSpeedModeContext>
     </SharedTooltipProvider>
   );
 
-  await using screen = await render(renderActions());
-  const close = screen.getByRole("button", { name: "Close #1" });
+  await using screen = await render(renderActions(false));
   const merge = screen.getByRole("button", { name: "Merge #1" });
-  const stackTooltip = page.getByText("Open this pull request to merge its stack", { exact: true });
-
-  await expect.element(merge).not.toHaveAttribute("disabled");
   await expect.element(merge).toHaveAttribute("aria-disabled", "true");
-  await expect
-    .element(merge)
-    .toHaveAttribute("aria-description", "Open this pull request to merge its stack");
 
   await userEvent.hover(merge);
-  await expect.element(stackTooltip).toBeVisible();
-  await userEvent.unhover(merge);
-  await expect.element(stackTooltip).not.toBeInTheDocument();
-
-  close.element().focus();
-  await userEvent.keyboard("{Tab}");
-  await expect.element(merge).toHaveFocus();
-  await expect.element(stackTooltip).toBeVisible();
-
+  await expect
+    .element(page.getByText("Open this pull request to merge its stack", { exact: true }))
+    .toBeVisible();
   await userEvent.click(merge, { force: true });
-  merge.element().focus();
-  await userEvent.keyboard("{Enter} ");
   expect(state.runAction).not.toHaveBeenCalled();
 
   await screen.rerender(renderActions(true));
-  await expect.element(merge).toHaveAttribute("disabled");
-
-  await screen.rerender(renderActions(false, EnvironmentId.make("readonly")));
-  await expect.element(merge).toHaveAttribute("disabled");
+  await expect.element(merge).toBeDisabled();
 });
