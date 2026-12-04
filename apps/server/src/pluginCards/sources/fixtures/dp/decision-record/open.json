@@ -1,0 +1,31 @@
+{
+  "schema": "decision/1",
+  "id": "batch-approval-api-w1",
+  "kind": "batch-approval",
+  "part": "api",
+  "wave": 1,
+  "phase": "",
+  "question": "Approve the demo batch?",
+  "options": [
+    {
+      "key": "approve",
+      "label": "Approve the demo batch",
+      "command": ""
+    },
+    {
+      "key": "stop",
+      "label": "Park the initiative",
+      "command": ""
+    }
+  ],
+  "default": "stop",
+  "defaultReason": "Wait for explicit approval.",
+  "raisedAt": "2026-11-21T10:00:00Z",
+  "applyAfter": "2026-11-21T10:05:00Z",
+  "state": "open",
+  "choice": "",
+  "chosenBy": "",
+  "protection": "",
+  "grant": "",
+  "resolvedAt": ""
+}

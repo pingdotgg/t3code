@@ -1,0 +1,41 @@
+{
+  "schema": "dp-golden/1",
+  "fixtures": [
+    {
+      "file": "live-registry/current.json",
+      "kind": "live-registry",
+      "variant": "current",
+      "stageAs": ".live/demo.json",
+      "producedBy": "dp"
+    },
+    {
+      "file": "live-registry/minimal.json",
+      "kind": "live-registry",
+      "variant": "minimal",
+      "stageAs": ".live/demo-minimal.json",
+      "producedBy": "dp"
+    },
+    {
+      "file": "live-registry/older.json",
+      "kind": "live-registry",
+      "variant": "older",
+      "stageAs": ".live/demo-older.json",
+      "producedBy": "hand",
+      "lastWrittenBy": "dp 0.40.0"
+    },
+    {
+      "file": "decision-record/open.json",
+      "kind": "decision-record",
+      "variant": "open",
+      "stageAs": ".claude/work/decisions/batch-approval-api-w1.json",
+      "producedBy": "dp"
+    },
+    {
+      "file": "decision-record/answered-needs-person.json",
+      "kind": "decision-record",
+      "variant": "answered-needs-person",
+      "stageAs": ".claude/work/decisions/guard-failure-api-w1-np-6e356134eaee.json",
+      "producedBy": "dp"
+    }
+  ]
+}

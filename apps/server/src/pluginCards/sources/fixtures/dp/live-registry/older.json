@@ -1,0 +1,24 @@
+{
+  "slug": "demo-older",
+  "repos": [
+    {
+      "root": "/work/demo"
+    }
+  ],
+  "closed": false,
+  "parts": {
+    "api": {
+      "wave": 2,
+      "running": 1,
+      "settled": 3,
+      "costUsd": 12.5
+    }
+  },
+  "totalWave": 2,
+  "totalRunning": 1,
+  "totalSettled": 3,
+  "totalCostUsd": 12.5,
+  "started": "2026-11-21T10:00:00Z",
+  "touched": "2026-11-21T10:01:00Z",
+  "liveUntil": "2026-11-21T10:02:30Z"
+}
