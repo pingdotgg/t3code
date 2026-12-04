@@ -2063,6 +2063,19 @@ export const layerWsRpc = (
         [WS_METHODS.issueTrackersList]: () => issueTrackers.list,
         [WS_METHODS.issueTrackersConnect]: (input) => issueTrackers.connect(input),
         [WS_METHODS.issueTrackersBindProject]: (input) => issueTrackers.bindProject(input),
+        [ORCHESTRATION_V2_WS_METHODS.reorderProjectThreads]: (input) =>
+          startup.enqueueCommand(orchestrationEngine.reorderProjectThreads(input)).pipe(
+            Effect.mapError((cause) => {
+              const detail = userFacingDispatchErrorMessage(cause);
+              return new OrchestrationV2DispatchCommandError({
+                commandId: input.commandId,
+                commandType: ORCHESTRATION_V2_WS_METHODS.reorderProjectThreads,
+                message: detail ?? "Failed to reorder project threads",
+                ...(detail === undefined ? {} : { detail }),
+                cause,
+              });
+            }),
+          ),
         [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command) =>
           Effect.annotateCurrentSpan({
             "orchestration_v2.command_id": command.commandId,

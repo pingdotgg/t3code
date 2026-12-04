@@ -12,6 +12,8 @@ export type ThreadActionMenuId =
   | "project-settings"
   | "pin"
   | "unpin"
+  | "move-up"
+  | "move-down"
   | "settle"
   | "unsettle"
   | "auto-settle"
@@ -98,6 +100,8 @@ export interface ThreadActionMenuState {
   readonly canFind?: boolean;
   /** False where no inline title editor is rendered, such as sidebar search results. */
   readonly canRename?: boolean;
+  readonly canMoveUp?: boolean;
+  readonly canMoveDown?: boolean;
   readonly branch: string | null;
   readonly projectFilter: {
     readonly label: string;
@@ -165,6 +169,8 @@ export function buildThreadActionMenuItems(
             : { id: "pin" as const, label: resolve(msg("Pin thread")), icon: "pin" },
         ]
       : []),
+    ...(state.canMoveUp ? [{ id: "move-up" as const, label: resolve(msg("Move up")) }] : []),
+    ...(state.canMoveDown ? [{ id: "move-down" as const, label: resolve(msg("Move down")) }] : []),
     ...(state.supports.settlement
       ? [
           state.isSettled

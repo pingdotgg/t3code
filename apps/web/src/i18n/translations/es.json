@@ -13124,6 +13124,8 @@
   "0ad8139b912ad4fa": "Quitar de T3 Code…",
   "aed763efb0a6d555": "Nuevo hilo",
   "6e84ecf5a4e51f07": "{count, plural, one {Al menos {count} hilo} other {Al menos {count} hilos}}",
+  "035b0115bf807d00": "Subir",
+  "2b6c4d8b81e325b5": "Bajar",
   "4c407be0b218ac5e": "Detectar mis publicaciones en mis repositorios",
   "098bdbe23184d2a1": "Incluye las publicaciones de la cuenta de GitHub que supervisa la PR si es propietaria directa del repositorio de destino.",
   "eec2d25b83d205e4": "Detectar mis publicaciones en todos los repositorios",

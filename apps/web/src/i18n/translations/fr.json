@@ -13129,6 +13129,8 @@
   "0ad8139b912ad4fa": "Retirer de T3 Code…",
   "aed763efb0a6d555": "Nouveau fil",
   "6e84ecf5a4e51f07": "{count, plural, one {Au moins {count} fil} other {Au moins {count} fils}}",
+  "035b0115bf807d00": "Monter",
+  "2b6c4d8b81e325b5": "Descendre",
   "4c407be0b218ac5e": "Détecter mes publications dans mes dépôts",
   "098bdbe23184d2a1": "Inclut les publications du compte GitHub de surveillance s’il possède directement le dépôt cible de la PR.",
   "eec2d25b83d205e4": "Détecter mes publications dans tous les dépôts",

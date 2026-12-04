@@ -69,6 +69,11 @@ back. On mobile, both are in **Settings → Projects → Organize**.
 
 A project on several machines must have every machine connected to pin or archive it.
 
+On web and desktop, choose **Manual** under **Settings → General → Project order**. Then drag a
+project folder onto another folder in the project-grouped sidebar to move it. Pinned projects stay
+above unpinned ones. The current browser or desktop profile remembers the order, including projects
+whose environments are disconnected.
+
 ## Worktree branch names
 
 In **Settings → Worktrees → Worktree branch naming**, choose a static prefix,

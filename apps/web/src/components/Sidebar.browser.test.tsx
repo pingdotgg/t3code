@@ -35,7 +35,7 @@ import { useLinkedEnvironments } from "../state/peerLinks";
 import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
-import { useUiStateStore } from "../uiStateStore";
+import { parsePersistedState, PERSISTED_STATE_KEY, useUiStateStore } from "../uiStateStore";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
 import { readLocalApi } from "../localApi";
 import type { Project } from "../types";
@@ -165,6 +165,98 @@ describe("sidebar header new thread", () => {
       }
     },
   );
+});
+
+it("preserves a manual folder move when a grouped checkout reconnects", async () => {
+  using stack = new DisposableStack();
+  const initialUiState = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(initialUiState, true));
+  useUiStateStore.setState({
+    projectOrder: [
+      "local:/projects/alpha",
+      "remote:/projects/alpha",
+      "local:/projects/beta",
+      "local:/projects/charlie",
+    ],
+    sidebarProjectScopeKeys: [],
+  });
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    sidebarLayout: "projects",
+    sidebarProjectGroupingMode: "repository",
+  });
+  const alphaProject = {
+    ...project("alpha"),
+    repositoryIdentity: {
+      canonicalKey: "github.com/example/alpha",
+      locator: {
+        source: "git-remote" as const,
+        remoteName: "origin",
+        remoteUrl: "https://github.com/example/alpha.git",
+      },
+    },
+  };
+  const remoteAlpha = {
+    ...alphaProject,
+    id: ProjectId.make("remote-alpha"),
+    environmentId: EnvironmentId.make("remote"),
+  };
+  const projects = [
+    alphaProject,
+    project("beta"),
+    project("charlie"),
+    { ...project("pinned"), pinnedAt: "2026-01-01T00:00:00.000Z" },
+  ];
+  vi.mocked(useProjects).mockReturnValue(projects);
+  stack.defer(() => vi.mocked(useProjects).mockReset());
+
+  const tree = () => (
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>
+  );
+  await using screen = await render(tree());
+  const alpha = screen.getByRole("button", { name: "alpha", exact: true });
+  const beta = screen.getByRole("button", { name: "beta", exact: true });
+  await expect.element(alpha).toBeVisible();
+  await expect.element(beta).toBeVisible();
+  const dragAlphaOnto = (destination: typeof beta) =>
+    act(() => {
+      const source = alpha.element();
+      const target = destination.element();
+      const dataTransfer = new DataTransfer();
+      const dragEvent = (type: string) =>
+        new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
+      source.dispatchEvent(dragEvent("dragstart"));
+      const accepted = !target.dispatchEvent(dragEvent("dragover"));
+      if (accepted) target.dispatchEvent(dragEvent("drop"));
+      source.dispatchEvent(dragEvent("dragend"));
+      return accepted;
+    });
+
+  expect(await dragAlphaOnto(beta)).toBe(false);
+  __setClientSettingsForTests({ ...getClientSettings(), sidebarProjectSortOrder: "manual" });
+  await screen.rerender(tree());
+  const pinned = screen.getByRole("button", { name: "pinned", exact: true });
+  expect(await dragAlphaOnto(pinned)).toBe(false);
+  const charlie = screen.getByRole("button", { name: "charlie", exact: true });
+  expect(await dragAlphaOnto(charlie)).toBe(true);
+  const folders = screen.getByTestId("sidebar-project-folder");
+  await expect
+    .element(folders.nth(3).getByRole("button", { name: "alpha", exact: true }))
+    .toBeVisible();
+  window.dispatchEvent(new Event("beforeunload"));
+  const saved = parsePersistedState(JSON.parse(localStorage.getItem(PERSISTED_STATE_KEY)!));
+  expect(saved.projectOrder).toContain("remote:/projects/alpha");
+  await act(() => useUiStateStore.setState(saved));
+
+  vi.mocked(useProjects).mockReturnValue([...projects, remoteAlpha]);
+  await screen.rerender(tree());
+  await expect
+    .element(folders.nth(3).getByRole("button", { name: "alpha", exact: true }))
+    .toBeVisible();
 });
 
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them

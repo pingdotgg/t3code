@@ -197,14 +197,42 @@ For mobile verification, a missing or outdated native client is an install step,
 
 - In this fork, use a dedicated branch and a draft PR while implementation or verification is in progress. Mark the PR ready only when the work is complete and awaiting review.
 - A task completed in a single commit may start with a ready PR.
-- Merge into `main` only after YmSaki has reviewed and approved the PR. Passing checks alone are not approval.
 - `origin` is not always GitHub. Check `git remote get-url origin` before your first forge command and use that forge's CLI and skill. See [Forge mirror](docs/operations/development.md#forge-mirror-optional).
 - Conventional commit titles, plain language: `fix(web): new threads no longer spike CPU`.
 - Body: the problem in a sentence or two, then how you fixed it. End with the model and harness that did the work.
 - UI changes need before/after images. Motion or timing needs a short video.
 - Upload PR evidence to GitHub. Never commit PR-only screenshots or assets such as `.github/pr-assets/`.
 - One request is one PR. Split it only when the maintainer asks. Outside contributions follow the stricter [one problem per PR](CONTRIBUTING.md#one-problem) rule.
-- When babysitting: call `watch_pull_request` and end your turn. T3 Code wakes you on checks, comments, or conflicts. Do not poll or sleep. Verify each bot finding against the source, fix real ones, dismiss false positives with a written reason. Stay quiet when nothing is new. Stop when the bots are green on the latest commit.
+- When babysitting, call `watch_pull_request` and end your turn. T3 Code wakes you on checks, comments, or conflicts. Apply [Merge review](#merge-review) to bot findings, fix confirmed defects, and record the evidence when dismissing a finding. Wait for new events quietly. Babysitting is complete when the bots are green on the latest commit.
+
+## Merge review
+
+**State the purpose of the change as an observable result, then verify that the implementation produces it and that the tests would catch a violation.**
+
+### Establish what the PR must prove
+
+Confirm the PR is open and ready for review. Record base and HEAD, then read the full diff, linked issue, agreed specification, related code and tests, checks, and review threads for that revision. Write one acceptance condition naming who acts, what they do, and what they should observe. Identify the existing guarantee most exposed by the change. A material choice left open by those sources goes through the [Design Gate](#design-gate), since choosing an outcome in review would change the requirement.
+
+### Follow the operation and challenge the finding
+
+1. **Trace the normal path.** Start at the entry point used in practice. Follow the input through the changed decision to the result the user or downstream component observes. Where the path crosses storage or a worker, follow the value through reload or execution. Identify what each boundary guarantees and what the next consumer relies on.
+2. **Check meaning across boundaries.** A type constrains which values can pass. Two values of the same type can still mean different things. For each changed decision, identify what the input represents, which rule applies, and what result the consumer should receive.
+3. **Find the owner of the rule.** Follow the existing decision and its callers, including those outside the diff. When the proposed path duplicates a decision or changes a contract, check whether extending the owner would preserve the same behavior with fewer obligations for callers. Use [Hit every surface](#hit-every-surface) and the [design review dimensions](docs/internals/review.md#eight-review-dimensions) to assess the trade-off.
+4. **If the original defect returned, which assertion would fail?** For new behavior, ask the same question about a plausible implementation that violates the requirement. Read the test from setup to assertion. Does its entry point reach the changed decision, and does the assertion observe the result the requirement promises? If the answer is unclear, use a focused mutation test. Start with a passing test, temporarily change the implementation so it produces the wrong result, and rerun the same test. Confirm that the expected assertion fails, then restore the implementation and confirm it passes again. If the test stays green, check whether its input reaches the fault and whether its assertion distinguishes the two outcomes. See [Verifying](#verifying) and [Testing](docs/internals/testing.md).
+5. **Challenge each finding.** Identify the input, saved state, or operation order that can reach the suspected failure. For a changed storage contract, check data written by the base revision. For work that can be interrupted or overlap, check the state visible after failure, retry, or reversed completion. If an existing constraint rules out the failure, verify that it holds on every affected path at the point of use and cite it when closing the finding.
+
+### Decide what belongs in this PR
+
+- **Request changes** when the normal path misses the agreed result, the diff introduces or widens a hard-rule violation, or a changed guarantee lacks proof on the path that can break. For a design finding, identify the existing owner, the concrete alternative, and the failure or maintenance cost it avoids. For a proof gap, name the regressed implementation that would still pass and the observation that would distinguish it.
+- **Hold for evidence or a decision** when an unresolved fact could change the verdict. State what is established by code, what was observed in a run, what is missing, and how each outcome changes the decision. A failed or pending required check keeps the merge pending. Run the same case on base when attribution matters.
+- **Track an independent issue** when resolving it separately gives the work a clearer owner or a more efficient fix, and this PR meets its requirements and preserves safety and existing behavior on its own. Compare reachability and impact on base and HEAD. An old defect newly exposed by this PR belongs in this review. Priority describes urgency. Independence depends on that comparison. When authorized to split work, search for the existing issue, create one if needed, and link it in the PR with the reason it can be handled separately.
+- **Accept** when the affected paths meet the specification, the evidence covers the changed guarantees, and the design fits the agreed boundaries. When two implementations preserve the same guarantees at comparable cost, leave the choice to the author.
+
+Lead with the verdict and reviewed HEAD. For each actionable finding give the code location, triggering operation, expected and actual result, impact, and the smallest observation that would close it. Cite the test, run, or source location that supports the claim. For acceptance, name the path and evidence that settled the decision.
+
+### Re-review and merge
+
+On a new HEAD, inspect the additional diff and apply the original failure condition to the revised path. Check callers affected by the fix and record which findings the new evidence resolves. Before posting or opening an issue, read existing reviews and tracking links so another reviewer's work is reused. Immediately before merging into `main`, confirm that the PR is open and ready, the current HEAD is the reviewed SHA, required checks have passed, blockers are resolved, and YmSaki has reviewed and approved the PR. Bind the merge to that SHA. If it changes, review the new revision before merging.
 
 ## Documentation
 
