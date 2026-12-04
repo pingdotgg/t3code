@@ -1,8 +1,16 @@
+import { isListedSettledThread } from "@t3tools/client-runtime/state/threads";
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  isOlderSettledThreadShell,
+  ProjectId,
+  ProviderInstanceId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 
 import {
@@ -151,7 +159,25 @@ describe("home-boot-snapshot", () => {
     expect(hydrated).not.toBeNull();
     expect(hydrated?.threads).toHaveLength(20);
     expect(hydrated?.threads[0]?.connectionPhase).toBeUndefined();
-    expect(hydrated?.threads[0]?.source).toEqual({});
+    expect(hydrated?.threads[0]?.source).toEqual({
+      id: "thread-0",
+      projectId: "proj-1",
+      lineage: { relationshipToParent: null },
+      delegatedFrom: null,
+      settledOverride: null,
+      settledAt: null,
+    });
+    expect(
+      isOlderSettledThreadShell(
+        hydrated!.threads[0]!.source,
+        Date.parse("2026-06-01T00:00:00.000Z"),
+      ),
+    ).toBe(false);
+    expect(
+      isListedSettledThread(hydrated!.threads[0]!.source, {
+        settledAt: "2026-01-01T00:00:00.000Z",
+      }),
+    ).toBe(true);
     expect(hydrated?.projects).toHaveLength(1);
     expect(hydrated?.shelfCounts).toEqual({ working: 3, snoozed: 2, settled: 14 });
     expect(hydrated?.settlementEnvironmentIds.has(envId)).toBe(true);
@@ -184,7 +210,7 @@ describe("home-boot-snapshot", () => {
     );
 
     expect(overlaid).toEqual([
-      items[0],
+      { ...items[0], showTrailingDivider: false },
       {
         type: "v2-working-shelf",
         key: "v2-working-shelf",
@@ -238,5 +264,79 @@ describe("home-boot-snapshot", () => {
 
     expect(homeFirstScreenSignature(a)).toBe(homeFirstScreenSignature(b));
     expect(homeFirstScreenSignature(a)).not.toBe(homeFirstScreenSignature(c));
+  });
+
+  it("inserts missing collapsed Working and Snoozed headers before Settled in canonical order", () => {
+    const activeThread = makeThread("env-1", "proj-1", "active-1");
+    const settledThread = makeThread("env-1", "proj-1", "settled-1");
+    const items: ReadonlyArray<ThreadListV2ListItem> = [
+      makeThreadListItem(activeThread),
+      {
+        type: "v2-settled-shelf",
+        key: "v2-settled-shelf",
+        count: 1,
+        expanded: true,
+        disabled: false,
+      },
+      makeThreadListItem(settledThread),
+    ];
+
+    const overlaid = applyBootFirstScreenShelfCounts(
+      items,
+      { working: 2, snoozed: 1, settled: 5 },
+      {
+        workingShelfEnabled: true,
+        workingShelfExpanded: false,
+        snoozedShelfExpanded: false,
+        settledShelfExpanded: true,
+      },
+    );
+
+    expect(overlaid.map((item) => item.key)).toEqual([
+      items[0]!.key,
+      "v2-working-shelf",
+      "v2-snoozed-shelf",
+      "v2-settled-shelf",
+      items[2]!.key,
+    ]);
+  });
+
+  it("round-trips settledAt as DateTime.Utc so settled-shelf predicates never throw on boot rows", () => {
+    const envId = EnvironmentId.make("env-1");
+    const project = makeProject("env-1", "proj-1");
+    const projectByKey = new Map([[scopedProjectKey(project.environmentId, project.id), project]]);
+    const settledAt = DateTime.makeUnsafe("2026-01-15T12:00:00.000Z");
+    const thread = {
+      ...makeThread("env-1", "proj-1", "settled-1"),
+      source: {
+        id: "settled-1",
+        projectId: "proj-1",
+        lineage: { relationshipToParent: null },
+        delegatedFrom: null,
+        settledOverride: "settled",
+        settledAt,
+      } as unknown as EnvironmentThreadShell["source"],
+    };
+    const snapshot = captureHomeFirstScreenSnapshot({
+      filterKey: "all:all",
+      items: [makeThreadListItem(thread)],
+      layout: { workingCount: 0, snoozedCount: 0, settledCount: 1 },
+      projectByKey,
+      settlementEnvironmentIds: new Set([envId]),
+    });
+    updateBootSnapshot({ homeFirstScreen: snapshot });
+    resetHomeBootFirstScreenCacheForTests();
+
+    const hydrated = readHomeBootFirstScreenSync("all:all");
+    const hydratedSource = hydrated!.threads[0]!.source;
+    expect(isOlderSettledThreadShell(hydratedSource, Date.parse("2026-02-01T00:00:00.000Z"))).toBe(
+      true,
+    );
+    expect(isListedSettledThread(hydratedSource, { settledAt: "2026-02-01T00:00:00.000Z" })).toBe(
+      false,
+    );
+    expect(isListedSettledThread(hydratedSource, { settledAt: "2026-01-01T00:00:00.000Z" })).toBe(
+      true,
+    );
   });
 });

@@ -5,7 +5,6 @@ import {
   Wakeups,
 } from "@t3tools/client-runtime/connection";
 import { managedRelayAccountChanges, managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
-import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -85,18 +84,10 @@ const layerWakeups = Wakeups.layer({
     [
       Stream.callback<"application-active-probe" | "application-active-long">((queue) =>
         Effect.acquireRelease(
-          Effect.gen(function* () {
-            const nowMs = yield* Clock.currentTimeMillis;
-            let seeded = false;
+          Effect.sync(() => {
             const tracker = createMobileAppStateWakeupTracker({
               initialState: AppState.currentState,
-              now: () => {
-                if (!seeded) {
-                  seeded = true;
-                  return nowMs;
-                }
-                return Date.now();
-              },
+              now: () => Date.now(),
               onBackground: () => {
                 flushBootSnapshotSync();
                 refreshActiveLaunchHint();

@@ -40,7 +40,6 @@ import * as Persistence from "../platform/persistence.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
-import * as RpcSession from "../rpc/session.ts";
 import {
   PullRequestRoutingPermissions,
   pullRequestRoutingConnectionKey,
@@ -254,7 +253,6 @@ export const make = Effect.gen(function* () {
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
-  const upgradeHeaders = yield* RpcSession.WebSocketUpgradeHeaders;
   const ssh = yield* ClientCapabilities.SshEnvironmentGateway;
   const lastConnectedRoutes = yield* LastConnectedRoutes;
   const persistedTargets = yield* storage.list;
@@ -412,7 +410,6 @@ export const make = Effect.gen(function* () {
             Effect.provideService(Connectivity.Connectivity, connectivity),
             Effect.provideService(ConnectionDriver.ConnectionDriver, driver),
             Effect.provideService(ConnectionWakeups.ConnectionWakeups, wakeups),
-            Effect.provideService(RpcSession.WebSocketUpgradeHeaders, upgradeHeaders),
             Scope.provide(scope),
             Effect.onError(() => Scope.close(scope, Exit.void)),
           );
