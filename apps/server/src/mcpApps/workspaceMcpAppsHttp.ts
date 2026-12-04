@@ -18,7 +18,6 @@ import {
   injectMcpAppCsp,
   injectMcpAppDocumentBootstrap,
   injectMcpAppThemeBootstrap,
-  MCP_APP_EXTENSION_ID,
   MCP_APP_MAX_HTML_BYTES,
   MCP_APP_MIME_TYPE,
   readMcpAppCsp,
@@ -45,10 +44,12 @@ import {
   HttpServerResponse,
 } from "effect/http";
 
+import * as WorkspaceMcpClient from "./WorkspaceMcpClient.ts";
+import { WorkspaceMcpRequestError, type McpEndpointConfig } from "./WorkspaceMcpClient.ts";
+
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { eventStreamResponse } from "../eventStreamResponse.ts";
 import * as SecretResolverLayer from "../secrets/SecretResolver.ts";
-import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
 import * as ServerSettingsService from "../serverSettings.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
@@ -127,18 +128,6 @@ interface DiscoveryCache {
   readonly sidebarItemsBySlug: Readonly<Record<string, ReadonlyArray<WorkspaceMcpAppSidebarItem>>>;
   readonly error?: string;
 }
-
-interface McpEndpointConfig {
-  readonly mcpUrl: string;
-  readonly hostLabel: string;
-  readonly token: string;
-}
-
-class WorkspaceMcpRequestError extends Schema.TaggedError<WorkspaceMcpRequestError>()(
-  "WorkspaceMcpRequestError",
-  // Set when the server no longer knows the session the request carried.
-  { message: Schema.String, sessionExpired: Schema.optional(Schema.Boolean) },
-) {}
 
 const decodeUnknownJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -255,49 +244,6 @@ export function hardenWorkspaceMcpHtml(html: string, metaUi: unknown): string | 
   );
 }
 
-/** The endpoint `url` names, or null when it is empty or not an http(s) URL. */
-function parseWorkspaceMcpUrl(rawUrl: string): Omit<McpEndpointConfig, "token"> | null {
-  if (!URL.canParse(rawUrl)) return null;
-  const parsed = new URL(rawUrl);
-  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
-  const trimmed = rawUrl.replace(/\/+$/, "");
-  return {
-    mcpUrl: trimmed.endsWith("/mcp") ? trimmed : `${trimmed}/mcp`,
-    hostLabel: parsed.host,
-  };
-}
-
-const parseJsonRpcResponse = Effect.fn("WorkspaceMcpApps.parseJsonRpcResponse")(function* (
-  text: string,
-  contentType: string,
-  method: string,
-) {
-  let payload = text;
-  if (contentType.includes("text/event-stream")) {
-    const dataLine = text
-      .split("\n")
-      .map((line) => line.trim())
-      .find((line) => line.startsWith("data:"));
-    if (!dataLine) {
-      return yield* new WorkspaceMcpRequestError({
-        message: `Empty SSE response from MCP ${method}`,
-      });
-    }
-    payload = dataLine.slice(5).trim();
-  }
-  const decoded = yield* decodeUnknownJson(payload).pipe(
-    Effect.mapError(
-      () => new WorkspaceMcpRequestError({ message: `Invalid JSON from MCP ${method}` }),
-    ),
-  );
-  if (!Predicate.isObject(decoded)) {
-    return yield* new WorkspaceMcpRequestError({
-      message: `Unexpected JSON-RPC response from MCP ${method}`,
-    });
-  }
-  return decoded as Record<string, unknown>;
-});
-
 export function buildWorkspaceAppsPayload(cache: DiscoveryCache): WorkspaceMcpAppsPayload {
   const sorted = [...cache.apps].sort((a, b) => {
     const aHasItems = (cache.sidebarItemsBySlug[a.slug]?.length ?? 0) > 0 ? 0 : 1;
@@ -385,32 +331,18 @@ const routes = HttpRouter.use((router) =>
     );
     const eventsPubSub = yield* PubSub.unbounded<WorkspaceMcpEvent>();
 
-    // A named secret that cannot be read fails rather than falling back to the environment token.
-    const resolveEndpointConfig = Effect.fn("WorkspaceMcpApps.resolveEndpointConfig")(function* (
-      settings: ServerSettings["workspaceMcp"],
-    ): Effect.fn.Return<McpEndpointConfig | null, WorkspaceMcpRequestError> {
-      const endpoint = parseWorkspaceMcpUrl(settings.url);
-      if (endpoint === null) return null;
-      const settingsToken = yield* requireSettingsSecret(secretResolver, settings.token).pipe(
-        Effect.mapError((error) => new WorkspaceMcpRequestError({ message: error.message })),
-      );
-      const token =
-        settingsToken.trim() ||
-        Option.match(envToken, {
-          onNone: () => "",
-          onSome: (value) => Redacted.value(value).trim(),
-        });
-      return { ...endpoint, token };
-    });
-
     const currentEndpointConfig = settingsService.getSettings.pipe(
       Effect.mapError(
         () => new WorkspaceMcpRequestError({ message: "Could not read server settings" }),
       ),
-      Effect.flatMap((settings) => resolveEndpointConfig(settings.workspaceMcp)),
+      Effect.flatMap((settings) =>
+        WorkspaceMcpClient.resolveEndpointConfig(secretResolver, envToken, settings.workspaceMcp),
+      ),
     );
 
-    let cachedSession: { mcpUrl: string; token: string; sessionId: string | null } | null = null;
+    const client = yield* WorkspaceMcpClient.make;
+    const mcpRequest = client.request;
+    const ensureMcpSession = client.ensureSession;
     // Discovery stays cached only while the upstream notification stream is open, since only that
     // stream says when the list changes. The generation drops a fetch that raced an invalidation.
     let discoveryCache: DiscoveryCache | null = null;
@@ -420,129 +352,8 @@ const routes = HttpRouter.use((router) =>
       discoveryCache = null;
       discoveryGeneration += 1;
     };
-    let rpcSeq = 1;
     const activeSubscribers = yield* Ref.make(0);
     let upstreamFiber: Fiber.Fiber<void, never> | null = null;
-
-    const postMcp = Effect.fn("WorkspaceMcpApps.postMcp")(function* (
-      cfg: McpEndpointConfig,
-      method: string,
-      params: Record<string, unknown>,
-      sessionId: string | null,
-    ) {
-      let req = HttpClientRequest.post(cfg.mcpUrl).pipe(
-        HttpClientRequest.setHeader("accept", "application/json, text/event-stream"),
-        HttpClientRequest.bodyJsonUnsafe({
-          jsonrpc: "2.0",
-          id: rpcSeq++,
-          method,
-          params,
-        }),
-      );
-      if (cfg.token) {
-        req = HttpClientRequest.setHeader(req, "authorization", `Bearer ${cfg.token}`);
-      }
-      if (sessionId) {
-        req = HttpClientRequest.setHeader(req, "mcp-session-id", sessionId);
-      }
-      const res = yield* httpClient.execute(req).pipe(
-        Effect.mapError(
-          (cause) =>
-            new WorkspaceMcpRequestError({
-              message: cause instanceof Error ? cause.message : `MCP request failed on ${method}`,
-            }),
-        ),
-      );
-      const text = yield* res.text.pipe(
-        Effect.mapError(
-          (cause) =>
-            new WorkspaceMcpRequestError({
-              message: cause instanceof Error ? cause.message : `Failed reading MCP ${method}`,
-            }),
-        ),
-      );
-      if (res.status < 200 || res.status >= 300) {
-        return yield* new WorkspaceMcpRequestError({
-          message: `MCP HTTP ${res.status} on ${method}`,
-          sessionExpired: res.status === 404 && sessionId !== null,
-        });
-      }
-      const nextSid = res.headers["mcp-session-id"] ?? sessionId;
-      const contentType = res.headers["content-type"] ?? "";
-      const json = yield* parseJsonRpcResponse(text, contentType, method);
-      return { sessionId: nextSid, json };
-    });
-
-    const ensureMcpSession = Effect.fn("WorkspaceMcpApps.ensureMcpSession")(function* (
-      cfg: McpEndpointConfig,
-    ) {
-      if (
-        cachedSession &&
-        cachedSession.mcpUrl === cfg.mcpUrl &&
-        cachedSession.token === cfg.token &&
-        cachedSession.sessionId !== null
-      ) {
-        return cachedSession.sessionId;
-      }
-
-      const init = yield* postMcp(
-        cfg,
-        "initialize",
-        {
-          protocolVersion: "2025-11-25",
-          capabilities: {
-            extensions: {
-              [MCP_APP_EXTENSION_ID]: {
-                mimeTypes: [MCP_APP_MIME_TYPE],
-              },
-            },
-          },
-          clientInfo: { name: "t3-workspace-mcp-apps", version: "0.1.0" },
-        },
-        null,
-      );
-
-      if (init.json.error) {
-        const errObj = init.json.error as { message?: string };
-        return yield* new WorkspaceMcpRequestError({
-          message: `MCP initialize error: ${errObj.message ?? "unknown error"}`,
-        });
-      }
-
-      cachedSession = {
-        mcpUrl: cfg.mcpUrl,
-        token: cfg.token,
-        sessionId: init.sessionId,
-      };
-      return init.sessionId;
-    });
-
-    const mcpRequest = Effect.fn("WorkspaceMcpApps.mcpRequest")(function* (
-      cfg: McpEndpointConfig,
-      method: string,
-      params: Record<string, unknown>,
-      retry = true,
-    ): Effect.fn.Return<Record<string, unknown>, WorkspaceMcpRequestError> {
-      const attempt = Effect.gen(function* () {
-        const sid = yield* ensureMcpSession(cfg);
-        const { json } = yield* postMcp(cfg, method, params, sid);
-        if (json.error) {
-          const errObj = json.error as { message?: string };
-          return yield* new WorkspaceMcpRequestError({
-            message: errObj.message ?? "MCP request failed",
-          });
-        }
-        return (json.result as Record<string, unknown>) ?? {};
-      });
-      // Only a request the server never ran is safe to repeat, so a tool call never runs twice.
-      return yield* attempt.pipe(
-        Effect.catch((err) => {
-          if (!retry || err.sessionExpired !== true) return Effect.fail(err);
-          cachedSession = null;
-          return mcpRequest(cfg, method, params, false);
-        }),
-      );
-    });
 
     const discoverWorkspaceApps = Effect.fn("WorkspaceMcpApps.discover")(function* (
       cfg: McpEndpointConfig,
@@ -683,7 +494,7 @@ const routes = HttpRouter.use((router) =>
           }
           const res = yield* httpClient.execute(req);
           if (res.status < 200 || res.status >= 300) {
-            cachedSession = null;
+            client.clearSession();
             return false;
           }
           let buffer = "";
@@ -718,7 +529,7 @@ const routes = HttpRouter.use((router) =>
           return true;
         }).pipe(
           Effect.orElseSucceed(() => {
-            cachedSession = null;
+            client.clearSession();
             return false;
           }),
           Effect.ensuring(
@@ -751,7 +562,7 @@ const routes = HttpRouter.use((router) =>
           const next = settings.workspaceMcp;
           if (Equal.equals(next, lastWorkspaceMcp)) return;
           lastWorkspaceMcp = next;
-          cachedSession = null;
+          client.clearSession();
           invalidateDiscovery();
           const previous = upstreamFiber;
           upstreamFiber = null;
