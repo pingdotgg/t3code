@@ -1,5 +1,6 @@
 import {
   buildProjectGroups,
+  memberIconFallbacks,
   pickableProjectGroups,
   resolveScratchProjectScopeKey,
 } from "@t3tools/client-runtime/state/project-grouping";
@@ -79,6 +80,20 @@ export function buildHomeProjectScopes(
       archived: group.archived,
     };
   });
+}
+
+/** For each checkout, the projects in its group whose icons its rows try when it has none. */
+export function homeProjectIconFallbacksByKey(scopes: ReadonlyArray<HomeProjectScope>) {
+  return new Map(
+    scopes.flatMap((scope) =>
+      scope.projects.flatMap((project) => {
+        const fallbacks = memberIconFallbacks(scope.projects, scope.representative, project);
+        return fallbacks.length > 0
+          ? [[scopedProjectKey(project.environmentId, project.id), fallbacks] as const]
+          : [];
+      }),
+    ),
+  );
 }
 
 /** The scope the thread list's project filter shows; an archived or unknown key shows all projects. */
