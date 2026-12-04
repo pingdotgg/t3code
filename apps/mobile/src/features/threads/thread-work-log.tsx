@@ -1544,6 +1544,7 @@ export function ThreadWorkGroupToggle(props: {
   readonly summary: string;
   readonly summaryKind: ToolGroupSummaryKind;
   readonly summaryToolIcon?: "browser" | "device" | "t3-code" | "pull-request" | "brain";
+  readonly notificationIcon?: ThreadFeedActivity["icon"] | undefined;
   readonly themeAppearance: "light" | "dark";
   readonly toolSurface?: import("@t3tools/contracts").ToolActivitySurface;
   readonly toolIcon?: ToolActivityIcon;
@@ -1554,14 +1555,18 @@ export function ThreadWorkGroupToggle(props: {
 }) {
   const gt = useGT();
   const statusLabel = props.hasFailure
-    ? gt`${{ preview: props.summary }}, tool call failed`
+    ? props.notificationIcon
+      ? gt`${{ preview: props.summary }}, notification failed`
+      : gt`${{ preview: props.summary }}, tool call failed`
     : props.summary;
   const accessibilityLabel = props.thought ? `${props.thought} ${statusLabel}` : statusLabel;
   const icon =
     props.summaryToolIcon ??
-    (props.toolSurface
-      ? workRowSymbolName(props.toolSurface)
-      : toolGroupSummarySymbolName(props.summaryKind));
+    (props.notificationIcon
+      ? workRowSymbolName(props.notificationIcon)
+      : props.toolSurface
+        ? workRowSymbolName(props.toolSurface)
+        : toolGroupSummarySymbolName(props.summaryKind));
 
   return (
     <WorkLogBlock layout="group-header">
@@ -1591,21 +1596,37 @@ export function ThreadWorkGroupToggle(props: {
             accessibilityState={{ expanded: props.expanded }}
             accessibilityLabel={accessibilityLabel}
             accessibilityHint={
-              props.expanded
-                ? gt`${plural(
-                    { count: props.hiddenCount },
-                    {
-                      one: part`Double tap to hide ${{ count: props.hiddenCount }} tool call.`,
-                      other: part`Double tap to hide ${{ count: props.hiddenCount }} tool calls.`,
-                    },
-                  )}`
-                : gt`${plural(
-                    { count: props.hiddenCount },
-                    {
-                      one: part`Double tap to show ${{ count: props.hiddenCount }} tool call.`,
-                      other: part`Double tap to show ${{ count: props.hiddenCount }} tool calls.`,
-                    },
-                  )}`
+              props.notificationIcon
+                ? props.expanded
+                  ? gt`${plural(
+                      { count: props.hiddenCount },
+                      {
+                        one: part`Double tap to hide ${{ count: props.hiddenCount }} notification.`,
+                        other: part`Double tap to hide ${{ count: props.hiddenCount }} notifications.`,
+                      },
+                    )}`
+                  : gt`${plural(
+                      { count: props.hiddenCount },
+                      {
+                        one: part`Double tap to show ${{ count: props.hiddenCount }} notification.`,
+                        other: part`Double tap to show ${{ count: props.hiddenCount }} notifications.`,
+                      },
+                    )}`
+                : props.expanded
+                  ? gt`${plural(
+                      { count: props.hiddenCount },
+                      {
+                        one: part`Double tap to hide ${{ count: props.hiddenCount }} tool call.`,
+                        other: part`Double tap to hide ${{ count: props.hiddenCount }} tool calls.`,
+                      },
+                    )}`
+                  : gt`${plural(
+                      { count: props.hiddenCount },
+                      {
+                        one: part`Double tap to show ${{ count: props.hiddenCount }} tool call.`,
+                        other: part`Double tap to show ${{ count: props.hiddenCount }} tool calls.`,
+                      },
+                    )}`
             }
             onPress={() => {
               void Haptics.selectionAsync();

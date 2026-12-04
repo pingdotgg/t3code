@@ -12707,6 +12707,31 @@
   "ab6c733017464571": "Otwiera logowanie. Przytrzymaj, aby skopiować.",
   "27846e85774afe71": "Dotknij dwukrotnie, aby ukryć pełne szczegóły. Przytrzymaj, aby skopiować.",
   "cb17ac36a6e97019": "Dotknij dwukrotnie, aby pokazać pełne szczegóły. Przytrzymaj, aby skopiować.",
+  "4e43d7e20e925bb4": [["preview"], ", powiadomienie nie powiodło się"],
+  "acd5608608d19698": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Dotknij dwukrotnie, aby ukryć ", ["count"], " powiadomienie."],
+        "few": ["Dotknij dwukrotnie, aby ukryć ", ["count"], " powiadomienia."],
+        "many": ["Dotknij dwukrotnie, aby ukryć ", ["count"], " powiadomień."],
+        "other": ["Dotknij dwukrotnie, aby ukryć ", ["count"], " powiadomienia."]
+      }
+    ]
+  ],
+  "1a909455ec1e83a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Dotknij dwukrotnie, aby pokazać ", ["count"], " powiadomienie."],
+        "few": ["Dotknij dwukrotnie, aby pokazać ", ["count"], " powiadomienia."],
+        "many": ["Dotknij dwukrotnie, aby pokazać ", ["count"], " powiadomień."],
+        "other": ["Dotknij dwukrotnie, aby pokazać ", ["count"], " powiadomienia."]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

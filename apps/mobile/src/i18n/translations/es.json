@@ -11687,6 +11687,27 @@
   "ab6c733017464571": "Abre el inicio de sesión. Mantén pulsado para copiar.",
   "27846e85774afe71": "Toca dos veces para ocultar los detalles completos. Mantén pulsado para copiar.",
   "cb17ac36a6e97019": "Toca dos veces para mostrar los detalles completos. Mantén pulsado para copiar.",
+  "4e43d7e20e925bb4": [["preview"], ", notificación fallida"],
+  "acd5608608d19698": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Toca dos veces para ocultar ", ["count"], " notificación."],
+        "other": ["Toca dos veces para ocultar ", ["count"], " notificaciones."]
+      }
+    ]
+  ],
+  "1a909455ec1e83a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Toca dos veces para mostrar ", ["count"], " notificación."],
+        "other": ["Toca dos veces para mostrar ", ["count"], " notificaciones."]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

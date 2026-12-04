@@ -11725,6 +11725,27 @@
   "ab6c733017464571": "Öffnet die Anmeldung. Lange drücken zum Kopieren.",
   "27846e85774afe71": "Doppeltippen, um alle Details auszublenden. Lange drücken zum Kopieren.",
   "cb17ac36a6e97019": "Doppeltippen, um alle Details anzuzeigen. Lange drücken zum Kopieren.",
+  "4e43d7e20e925bb4": [["preview"], ", Benachrichtigung fehlgeschlagen"],
+  "acd5608608d19698": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Doppeltippen, um ", ["count"], " Benachrichtigung auszublenden."],
+        "other": ["Doppeltippen, um ", ["count"], " Benachrichtigungen auszublenden."]
+      }
+    ]
+  ],
+  "1a909455ec1e83a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Doppeltippen, um ", ["count"], " Benachrichtigung anzuzeigen."],
+        "other": ["Doppeltippen, um ", ["count"], " Benachrichtigungen anzuzeigen."]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

@@ -11585,6 +11585,27 @@
   "ab6c733017464571": "Öppnar inloggningen. Tryck länge för att kopiera.",
   "27846e85774afe71": "Dubbeltryck för att dölja alla detaljer. Tryck länge för att kopiera.",
   "cb17ac36a6e97019": "Dubbeltryck för att visa alla detaljer. Tryck länge för att kopiera.",
+  "4e43d7e20e925bb4": [["preview"], ", aviseringen misslyckades"],
+  "acd5608608d19698": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Dubbeltryck för att dölja ", ["count"], " avisering."],
+        "other": ["Dubbeltryck för att dölja ", ["count"], " aviseringar."]
+      }
+    ]
+  ],
+  "1a909455ec1e83a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Dubbeltryck för att visa ", ["count"], " avisering."],
+        "other": ["Dubbeltryck för att visa ", ["count"], " aviseringar."]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

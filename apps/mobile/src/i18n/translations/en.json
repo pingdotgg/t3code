@@ -11487,6 +11487,27 @@
   "ab6c733017464571": "Opens the sign-in. Long press to copy.",
   "27846e85774afe71": "Double tap to hide full details. Long press to copy.",
   "cb17ac36a6e97019": "Double tap to show full details. Long press to copy.",
+  "4e43d7e20e925bb4": [["preview"], ", notification failed"],
+  "acd5608608d19698": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Double tap to hide ", ["count"], " notification."],
+        "other": ["Double tap to hide ", ["count"], " notifications."]
+      }
+    ]
+  ],
+  "1a909455ec1e83a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Double tap to show ", ["count"], " notification."],
+        "other": ["Double tap to show ", ["count"], " notifications."]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",

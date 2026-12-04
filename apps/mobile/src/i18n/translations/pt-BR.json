@@ -11684,6 +11684,27 @@
   "ab6c733017464571": "Abre o login. Mantenha pressionado para copiar.",
   "27846e85774afe71": "Toque duas vezes para ocultar os detalhes completos. Mantenha pressionado para copiar.",
   "cb17ac36a6e97019": "Toque duas vezes para mostrar os detalhes completos. Mantenha pressionado para copiar.",
+  "4e43d7e20e925bb4": [["preview"], ", notificação falhou"],
+  "acd5608608d19698": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Toque duas vezes para ocultar ", ["count"], " notificação."],
+        "other": ["Toque duas vezes para ocultar ", ["count"], " notificações."]
+      }
+    ]
+  ],
+  "1a909455ec1e83a7": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Toque duas vezes para mostrar ", ["count"], " notificação."],
+        "other": ["Toque duas vezes para mostrar ", ["count"], " notificações."]
+      }
+    ]
+  ],
   "6d105eb6d0655ea7": [
     [
       "count",
