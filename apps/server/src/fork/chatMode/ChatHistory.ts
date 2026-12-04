@@ -1,9 +1,6 @@
 import {
   CHAT_REPLY_MESSAGE_ID_PREFIX,
   CHAT_REPLY_TURN_ITEM_ID_PREFIX,
-  CHAT_THREAD_TAG,
-  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
-  WHILE_IDLE_COMPACTION_ID_PREFIX,
   type ChatAttachment,
   isChatReplyMessageId,
   isChatReplyTurnItemId,
@@ -22,12 +19,14 @@ import {
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
+import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 
+import { inheritedRunFork } from "../../orchestration-v2/ProjectionStore.ts";
 import {
   decodeThreadHistoryCursor,
   encodeThreadHistoryCursor,
@@ -41,13 +40,21 @@ import {
   type ThreadHistoryCursorPayload,
 } from "../../orchestration-v2/threadHistoryPaging.ts";
 import { projectTurnItemForWire } from "../../orchestration-v2/WireProjection.ts";
-import { isChatVisibleMessage, isChatVisibleTurnItem, redactChatTurnItem } from "./ChatFilter.ts";
+import {
+  chatHiddenUserRecordSql,
+  chatThreadTagSql,
+  isChatVisibleMessage,
+  isChatVisibleTurnItem,
+  redactChatTurnItem,
+  sqlGlobPrefix,
+} from "./ChatFilter.ts";
 
 export const CHAT_HISTORY_PAGE_SIZE = 40;
 
 const CHAT_HISTORY_TARGETED_MAX_ITEMS = 2_000;
 const CHAT_HISTORY_TARGETED_MAX_BYTES = 2 * 1_048_576;
 const CHAT_HISTORY_BATCH_ROWS = 48;
+const CHAT_HISTORY_DETACHED_SCAN_BATCH_ROWS = 128;
 const CHAT_HISTORY_DETACHED_LEAD_ROWS = 30;
 const CHAT_HISTORY_DETACHED_NEAR_ROWS = 5;
 
@@ -168,58 +175,30 @@ function makeChatForkMarker(input: {
   };
 }
 
-export const chatVisibleUserTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") => {
-  const a = sql.literal(alias);
-  return sql`(
-    ${a}.type = 'user_message'
-    AND json_valid(${a}.payload_json)
-    AND json_extract(${a}.payload_json, '$.idleCompaction') IS NULL
-    AND json_extract(${a}.payload_json, '$.senderThreadId') IS NULL
-    AND (
-      COALESCE(json_extract(${a}.payload_json, '$.createdBy'), 'user') = 'user'
-      OR (
-        json_extract(${a}.payload_json, '$.createdBy') = 'agent'
-        AND json_extract(${a}.payload_json, '$.scheduledTaskId') IS NOT NULL
-      )
-    )
-    AND COALESCE(json_extract(${a}.payload_json, '$.messageId'), '') NOT LIKE ${`${WHILE_IDLE_COMPACTION_ID_PREFIX}%`}
-    AND COALESCE(json_extract(${a}.payload_json, '$.messageId'), '') NOT LIKE ${`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}%`}
-  )`;
-};
+export const chatVisibleUserTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") =>
+  sql.literal(`(
+    ${alias}.type = 'user_message'
+    AND json_valid(${alias}.payload_json)
+    AND NOT ${chatHiddenUserRecordSql(`json_extract(${alias}.payload_json, '$.messageId')`, `${alias}.payload_json`)}
+  )`);
 
-export const chatVisibleAssistantTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") => {
-  const a = sql.literal(alias);
-  return sql`(
-    ${a}.type = 'assistant_message'
-    AND ${a}.turn_item_id LIKE ${`${CHAT_REPLY_TURN_ITEM_ID_PREFIX}%`}
-    AND json_valid(${a}.payload_json)
-    AND json_extract(${a}.payload_json, '$.messageId') LIKE ${`${CHAT_REPLY_MESSAGE_ID_PREFIX}%`}
-  )`;
-};
+export const chatVisibleAssistantTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") =>
+  sql.literal(`(
+    ${alias}.type = 'assistant_message'
+    AND ${sqlGlobPrefix(`${alias}.turn_item_id`, CHAT_REPLY_TURN_ITEM_ID_PREFIX)}
+    AND json_valid(${alias}.payload_json)
+    AND ${sqlGlobPrefix(`json_extract(${alias}.payload_json, '$.messageId')`, CHAT_REPLY_MESSAGE_ID_PREFIX)}
+  )`);
 
-export const chatVisibleMessageSql = (sql: SqlClient.SqlClient, alias = "message") => {
-  const a = sql.literal(alias);
-  return sql`(
-    (${a}.role = 'assistant' AND ${a}.message_id LIKE ${`${CHAT_REPLY_MESSAGE_ID_PREFIX}%`})
+export const chatVisibleMessageSql = (sql: SqlClient.SqlClient, alias = "message") =>
+  sql.literal(`(
+    (${alias}.role = 'assistant' AND ${sqlGlobPrefix(`${alias}.message_id`, CHAT_REPLY_MESSAGE_ID_PREFIX)})
     OR (
-      ${a}.role = 'user'
-      AND json_valid(${a}.payload_json)
-      AND json_extract(${a}.payload_json, '$.idleCompaction') IS NULL
-      AND json_extract(${a}.payload_json, '$.senderThreadId') IS NULL
-      AND json_extract(${a}.payload_json, '$.delegatedCompletion') IS NULL
-      AND json_extract(${a}.payload_json, '$.notification') IS NULL
-      AND (
-        COALESCE(json_extract(${a}.payload_json, '$.createdBy'), 'user') = 'user'
-        OR (
-          json_extract(${a}.payload_json, '$.createdBy') = 'agent'
-          AND json_extract(${a}.payload_json, '$.scheduledTaskId') IS NOT NULL
-        )
-      )
-      AND ${a}.message_id NOT LIKE ${`${WHILE_IDLE_COMPACTION_ID_PREFIX}%`}
-      AND ${a}.message_id NOT LIKE ${`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}%`}
+      ${alias}.role = 'user'
+      AND json_valid(${alias}.payload_json)
+      AND NOT ${chatHiddenUserRecordSql(`${alias}.message_id`, `${alias}.payload_json`)}
     )
-  )`;
-};
+  )`);
 
 export const chatFindTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") => {
   const a = sql.literal(alias);
@@ -233,28 +212,8 @@ export const chatFindTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") =>
 export const isChatThreadSql = (sql: SqlClient.SqlClient, threadId: ThreadId) => sql`EXISTS (
   SELECT 1 FROM orchestration_v2_projection_threads AS chat_threads
   WHERE chat_threads.thread_id = ${threadId}
-    AND json_valid(chat_threads.payload_json)
-    AND json_type(chat_threads.payload_json, '$.tags') = 'array'
-    AND EXISTS (
-      SELECT 1 FROM json_each(chat_threads.payload_json, '$.tags') AS chat_tag
-      WHERE chat_tag.value = ${CHAT_THREAD_TAG}
-    )
+    AND ${sql.literal(chatThreadTagSql("chat_threads.payload_json"))}
 )`;
-
-export const isChatThreadId = Effect.fn("ChatHistory.isChatThreadId")(function* (
-  sql: SqlClient.SqlClient,
-  threadId: ThreadId,
-) {
-  const [row] = yield* sql<{ readonly payload_json: string }>`
-    SELECT payload_json FROM orchestration_v2_projection_threads
-    WHERE thread_id = ${threadId}
-    LIMIT 1
-  `;
-  if (row === undefined) return "not_found" as const;
-  const thread = yield* decodeThreadSegmentFields(row.payload_json);
-  if (thread.deletedAt !== null) return "not_found" as const;
-  return isChatThread(thread) ? ("chat" as const) : ("not_chat" as const);
-});
 
 export const chatCandidateTurnItemSql = (sql: SqlClient.SqlClient, alias = "item") => {
   const a = sql.literal(alias);
@@ -264,7 +223,7 @@ export const chatCandidateTurnItemSql = (sql: SqlClient.SqlClient, alias = "item
     OR (
       ${a}.type = 'dynamic_tool'
       AND ${a}.status = 'completed'
-      AND (${a}.payload_json LIKE '%htmlRender%' OR ${a}.payload_json LIKE '%t3McpApp%')
+      AND (${a}.payload_json LIKE '%htmlRender%' OR ${a}.payload_json LIKE ${`%${MCP_APP_OUTPUT_KEY}%`})
     )
     OR (${a}.type = 'approval_request' AND ${a}.status = 'pending')
     OR (${a}.type = 'user_input_request' AND ${a}.status IN ('pending', 'completed'))
@@ -454,8 +413,10 @@ const locateTarget = Effect.fn("ChatHistory.locateTarget")(function* (
   sql: SqlClient.SqlClient,
   segments: ReadonlyArray<ChatSegment>,
   entryId: string,
+  conversationOnly = false,
 ) {
   let target: ChatTarget | null = null;
+  const conversationFilter = conversationOnly ? sql`AND item.type <> 'dynamic_tool'` : sql``;
   for (const [index, segment] of segments.entries()) {
     if (segment.startAtMarkerOnly === true) continue;
     const boundClause = sql`
@@ -476,11 +437,13 @@ const locateTarget = Effect.fn("ChatHistory.locateTarget")(function* (
       WHERE item.thread_id = ${segment.threadId}
         AND item.turn_item_id = ${entryId}
         ${boundClause}
+        ${conversationFilter}
         AND ${chatCandidateTurnItemSql(sql, "item")}
         AND ${segmentVisibleSql(sql, segment)}
       UNION ALL
       SELECT item.ordinal, item.turn_item_id, item.payload_json
       FROM orchestration_v2_projection_turn_items AS item
+        INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
       LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
       WHERE item.thread_id = ${segment.threadId}
         AND item.type IN ('user_message', 'assistant_message')
@@ -493,6 +456,7 @@ const locateTarget = Effect.fn("ChatHistory.locateTarget")(function* (
     for (const row of rows) {
       const decoded = yield* decodeTurnItem(row.payload_json);
       if (!isChatVisibleTurnItem(decoded, { forLive: false })) continue;
+      if (conversationOnly && !isConversationHistoryItem(decoded)) continue;
       const key = { ordinal: row.ordinal, itemId: row.turn_item_id };
       if (
         target === null ||
@@ -745,7 +709,9 @@ export const chatHistoryPage = Effect.fn("ChatHistory.page")(function* <E>(
     return yield* new InvalidThreadHistoryCursorError();
   }
   const target =
-    throughEntryId === undefined ? null : yield* locateTarget(sql, from, throughEntryId);
+    throughEntryId === undefined
+      ? null
+      : yield* locateTarget(sql, from, throughEntryId, conversationOnly === true);
 
   const readSnapshotSequence = () =>
     sql<{ readonly sequence: number }>`
@@ -765,49 +731,58 @@ export const chatHistoryPage = Effect.fn("ChatHistory.page")(function* <E>(
     target.index === 0
   ) {
     const segment = from[0]!;
-    const [between] = yield* sql<{ readonly rows: number }>`
-      SELECT COUNT(*) AS rows FROM (
-        SELECT 1
+    const conversationFilter =
+      conversationOnly === true ? sql`AND item.type <> 'dynamic_tool'` : sql``;
+    let scanAfter: { readonly ordinal: number; readonly itemId: string } = {
+      ordinal: target.ordinal,
+      itemId: target.itemId,
+    };
+    let verifiedCount = 0;
+    let lead: { readonly turn_item_id: string; readonly ordinal: number } | undefined;
+    let near: { readonly turn_item_id: string; readonly ordinal: number } | undefined;
+    while (verifiedCount <= THREAD_HISTORY_DETACH_MIN_ROWS) {
+      const batch = yield* sql<{
+        readonly turn_item_id: string;
+        readonly ordinal: number;
+        readonly payload_json: string;
+      }>`
+        SELECT item.turn_item_id, item.ordinal, item.payload_json
         FROM orchestration_v2_projection_turn_items AS item
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
         WHERE item.thread_id = ${segment.threadId}
           AND (
-            item.ordinal > ${target.ordinal}
-            OR (item.ordinal = ${target.ordinal} AND item.turn_item_id > ${target.itemId})
+            item.ordinal > ${scanAfter.ordinal}
+            OR (item.ordinal = ${scanAfter.ordinal} AND item.turn_item_id > ${scanAfter.itemId})
           )
           AND item.ordinal <= ${segment.from.ordinal}
           AND (
             item.ordinal < ${segment.from.ordinal}
             OR item.turn_item_id ${sql.literal(segment.from.inclusive ? "<=" : "<")} ${segment.from.itemId}
           )
+          ${conversationFilter}
           AND ${chatCandidateTurnItemSql(sql, "item")}
           AND ${segmentVisibleSql(sql, segment)}
-        LIMIT ${THREAD_HISTORY_DETACH_MIN_ROWS + 1}
-      )
-    `;
-    if ((between?.rows ?? 0) > THREAD_HISTORY_DETACH_MIN_ROWS) {
-      const rowPast = (offset: number) =>
-        sql<{ readonly turn_item_id: string; readonly ordinal: number }>`
-          SELECT item.turn_item_id, item.ordinal
-          FROM orchestration_v2_projection_turn_items AS item
-          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
-          WHERE item.thread_id = ${segment.threadId}
-            AND (
-              item.ordinal > ${target.ordinal}
-              OR (item.ordinal = ${target.ordinal} AND item.turn_item_id > ${target.itemId})
-            )
-            AND item.ordinal <= ${segment.from.ordinal}
-            AND (
-              item.ordinal < ${segment.from.ordinal}
-              OR item.turn_item_id ${sql.literal(segment.from.inclusive ? "<=" : "<")} ${segment.from.itemId}
-            )
-            AND ${chatCandidateTurnItemSql(sql, "item")}
-            AND ${segmentVisibleSql(sql, segment)}
-          ORDER BY item.ordinal ASC, item.turn_item_id ASC
-          LIMIT 1 OFFSET ${offset}
-        `.pipe(Effect.map((rows) => rows[0]));
-      const lead = yield* rowPast(CHAT_HISTORY_DETACHED_LEAD_ROWS);
-      const near = yield* rowPast(CHAT_HISTORY_DETACHED_NEAR_ROWS);
+        ORDER BY item.ordinal ASC, item.turn_item_id ASC
+        LIMIT ${CHAT_HISTORY_DETACHED_SCAN_BATCH_ROWS}
+      `;
+      if (batch.length === 0) break;
+      for (const candidate of batch) {
+        const decodedItem = yield* decodeTurnItem(candidate.payload_json);
+        if (!isChatVisibleTurnItem(decodedItem, { forLive: false })) continue;
+        if (conversationOnly === true && !isConversationHistoryItem(decodedItem)) continue;
+        if (verifiedCount === CHAT_HISTORY_DETACHED_NEAR_ROWS) {
+          near = { turn_item_id: candidate.turn_item_id, ordinal: candidate.ordinal };
+        } else if (verifiedCount === CHAT_HISTORY_DETACHED_LEAD_ROWS) {
+          lead = { turn_item_id: candidate.turn_item_id, ordinal: candidate.ordinal };
+        }
+        verifiedCount += 1;
+        if (verifiedCount > THREAD_HISTORY_DETACH_MIN_ROWS) break;
+      }
+      if (batch.length < CHAT_HISTORY_DETACHED_SCAN_BATCH_ROWS) break;
+      const last = batch.at(-1)!;
+      scanAfter = { ordinal: last.ordinal, itemId: last.turn_item_id };
+    }
+    if (verifiedCount > THREAD_HISTORY_DETACH_MIN_ROWS) {
       const ends: Array<{ readonly turn_item_id: string; readonly ordinal: number }> = [];
       for (const candidate of [
         lead,
@@ -1117,9 +1092,6 @@ function extractChatMessageAuthor(
   return undefined;
 }
 
-const inheritedChatFork: ForkOf = (thread) =>
-  thread.forkedFrom?.type === "run" && thread.lineage.sideChat !== true ? thread.forkedFrom : null;
-
 interface PublishedMessageKey {
   readonly ordinal: number;
   readonly turnItemId: string;
@@ -1210,6 +1182,7 @@ const locatePublishedMessageCursor = Effect.fn("ChatHistory.locatePublishedMessa
           item.payload_json AS item_payload_json,
           msg.payload_json AS message_payload_json
         FROM orchestration_v2_projection_turn_items AS item
+          INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
         LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
         LEFT JOIN orchestration_v2_projection_messages AS msg
           ON msg.thread_id = item.thread_id
@@ -1299,7 +1272,7 @@ export const listChatPublishedMessages = Effect.fn("ChatHistory.listPublishedMes
     readonly getForkSourceRunIds: ForkSourceRunIds<E>;
   },
 ) {
-  const result = yield* chatSegments(sql, threadId, inheritedChatFork, options.getForkSourceRunIds);
+  const result = yield* chatSegments(sql, threadId, inheritedRunFork, options.getForkSourceRunIds);
   if (result.kind !== "chat") return result;
 
   const segmentThreadIds = result.segments.map((segment) => segment.threadId);
@@ -1313,17 +1286,21 @@ export const listChatPublishedMessages = Effect.fn("ChatHistory.listPublishedMes
   if (limit === 0) return emptyResult();
 
   const chronSegments = result.segments.toReversed();
-  const afterPos =
-    options.after === undefined
-      ? null
-      : yield* locatePublishedMessageCursor(sql, chronSegments, options.after);
+  const earliestPosByMessageId = new Map<string, PublishedMessagePos | null>();
+  const getEarliestPos = Effect.fnUntraced(function* (messageId: string) {
+    if (earliestPosByMessageId.has(messageId)) {
+      return earliestPosByMessageId.get(messageId)!;
+    }
+    const pos = yield* locatePublishedMessageCursor(sql, chronSegments, messageId);
+    earliestPosByMessageId.set(messageId, pos);
+    return pos;
+  });
+
+  const afterPos = options.after === undefined ? null : yield* getEarliestPos(options.after);
   if (options.after !== undefined && afterPos === null) {
     return emptyResult();
   }
-  const beforePos =
-    options.before === undefined
-      ? null
-      : yield* locatePublishedMessageCursor(sql, chronSegments, options.before);
+  const beforePos = options.before === undefined ? null : yield* getEarliestPos(options.before);
   if (options.before !== undefined && beforePos === null) {
     return emptyResult();
   }
@@ -1332,68 +1309,58 @@ export const listChatPublishedMessages = Effect.fn("ChatHistory.listPublishedMes
   }
 
   const collected: Array<ChatPublishedMessageRecord> = [];
-  const seenMessageIds = new Set<string>();
+  const direction: "asc" | "desc" = afterPos !== null ? "asc" : "desc";
+  const startSegIdx =
+    direction === "asc"
+      ? afterPos!.segIdx
+      : beforePos === null
+        ? chronSegments.length - 1
+        : beforePos.segIdx;
+  const endSegIdx =
+    direction === "asc" ? (beforePos === null ? chronSegments.length - 1 : beforePos.segIdx) : 0;
+  const step = direction === "asc" ? 1 : -1;
 
-  if (afterPos !== null) {
-    const endSegIdx = beforePos === null ? chronSegments.length - 1 : beforePos.segIdx;
-    for (
-      let segIdx = afterPos.segIdx;
-      segIdx <= endSegIdx && collected.length < limit;
-      segIdx += 1
-    ) {
-      const segment = chronSegments[segIdx]!;
-      let lower: PublishedMessageKey | null = segIdx === afterPos.segIdx ? afterPos : null;
-      const upper: PublishedMessageKey | null =
-        beforePos !== null && segIdx === beforePos.segIdx ? beforePos : null;
-      let batchSize = Math.min(Math.max(limit - collected.length, 1), PUBLISHED_MAX_BATCH_SIZE);
-      while (collected.length < limit) {
-        const batch = yield* readPublishedBatch(sql, segment, "asc", lower, upper, batchSize);
-        if (batch.length === 0) break;
-        for (const row of batch) {
-          const record = yield* decodePublishedMessageRow(segment.threadId, row);
-          if (record === null || seenMessageIds.has(record.id)) continue;
-          seenMessageIds.add(record.id);
-          collected.push(record);
-          if (collected.length >= limit) break;
-        }
-        if (batch.length < batchSize) break;
-        const last = batch.at(-1)!;
-        lower = { ordinal: last.ordinal, turnItemId: last.turn_item_id };
-        batchSize = Math.min(batchSize * 2, PUBLISHED_MAX_BATCH_SIZE);
-      }
-    }
-    return {
-      kind: "chat" as const,
-      segmentThreadIds,
-      messages: collected,
-    };
-  }
-
-  const startSegIdx = beforePos === null ? chronSegments.length - 1 : beforePos.segIdx;
-  for (let segIdx = startSegIdx; segIdx >= 0 && collected.length < limit; segIdx -= 1) {
+  for (
+    let segIdx = startSegIdx;
+    (direction === "asc" ? segIdx <= endSegIdx : segIdx >= endSegIdx) && collected.length < limit;
+    segIdx += step
+  ) {
     const segment = chronSegments[segIdx]!;
+    let lower: PublishedMessageKey | null =
+      afterPos !== null && segIdx === afterPos.segIdx ? afterPos : null;
     let upper: PublishedMessageKey | null =
       beforePos !== null && segIdx === beforePos.segIdx ? beforePos : null;
     let batchSize = Math.min(Math.max(limit - collected.length, 1), PUBLISHED_MAX_BATCH_SIZE);
     while (collected.length < limit) {
-      const batch = yield* readPublishedBatch(sql, segment, "desc", null, upper, batchSize);
+      const batch = yield* readPublishedBatch(sql, segment, direction, lower, upper, batchSize);
       if (batch.length === 0) break;
       for (const row of batch) {
         const record = yield* decodePublishedMessageRow(segment.threadId, row);
-        if (record === null || seenMessageIds.has(record.id)) continue;
-        seenMessageIds.add(record.id);
+        if (record === null) continue;
+        const earliest = yield* getEarliestPos(record.id);
+        const currentPos: PublishedMessagePos = {
+          segIdx,
+          ordinal: row.ordinal,
+          turnItemId: row.turn_item_id,
+        };
+        if (earliest === null || comparePublishedPos(earliest, currentPos) !== 0) continue;
         collected.push(record);
         if (collected.length >= limit) break;
       }
       if (batch.length < batchSize) break;
       const last = batch.at(-1)!;
-      upper = { ordinal: last.ordinal, turnItemId: last.turn_item_id };
+      const nextKey: PublishedMessageKey = { ordinal: last.ordinal, turnItemId: last.turn_item_id };
+      if (direction === "asc") {
+        lower = nextKey;
+      } else {
+        upper = nextKey;
+      }
       batchSize = Math.min(batchSize * 2, PUBLISHED_MAX_BATCH_SIZE);
     }
   }
   return {
     kind: "chat" as const,
     segmentThreadIds,
-    messages: collected.toReversed(),
+    messages: direction === "asc" ? collected : collected.toReversed(),
   };
 });

@@ -1,6 +1,7 @@
 import {
   CHAT_REPLY_MESSAGE_ID_PREFIX,
   CHAT_THREAD_TAG,
+  IDLE_COMPACTION_TEXT,
   SILENT_TRIGGER_MESSAGE_ID_PREFIX,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
   idleCompactionOf,
@@ -197,34 +198,87 @@ export function redactChatThreadStreamItem<Item extends OrchestrationV2ThreadStr
   return event === item.event ? item : ({ ...item, event } as Item);
 }
 
+const quoteSqlLiteral = (value: string): string => `'${value.replaceAll("'", "''")}'`;
+
+// ASCII-safe SQLite char(...) matching JavaScript's String.prototype.trim whitespace characters.
+const JS_TRIM_WHITESPACE_SQL =
+  "char(9, 10, 11, 12, 13, 32, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279)";
+
+export const sqlGlobPrefix = (expr: string, prefix: string): string =>
+  `COALESCE(${expr}, '') GLOB ${quoteSqlLiteral(`${prefix}*`)}`;
+
+/**
+ * Literal SQLite predicate testing whether a thread's JSON payload column carries the `t3:chat`
+ * tag. Returns raw SQL with literal `'t3:chat'` so it works inside both `CREATE TRIGGER` and
+ * parameterized queries.
+ */
+export const chatThreadTagSql = (column: string): string => `(
+  json_valid(${column})
+  AND json_type(${column}, '$.tags') = 'array'
+  AND EXISTS (
+    SELECT 1 FROM json_each(${column}, '$.tags') AS chat_tag
+    WHERE chat_tag.value = ${quoteSqlLiteral(CHAT_THREAD_TAG)}
+  )
+)`;
+
+/**
+ * Literal SQLite predicate mirroring `isHiddenInternalUserRecord` (always evaluates to 0 or 1 so
+ * `NOT (...)` is safe under SQLite three-valued logic).
+ */
+export const chatHiddenUserRecordSql = (idExpr: string, payloadExpr: string): string => `(
+  ${sqlGlobPrefix(idExpr, SILENT_TRIGGER_MESSAGE_ID_PREFIX)}
+  OR json_extract(${payloadExpr}, '$.idleCompaction') IS NOT NULL
+  OR (
+    json_type(${payloadExpr}, '$.text') IS 'text'
+    AND lower(trim(json_extract(${payloadExpr}, '$.text'), ${JS_TRIM_WHITESPACE_SQL})) IS ${quoteSqlLiteral(IDLE_COMPACTION_TEXT)}
+    AND CASE
+      WHEN json_type(${payloadExpr}, '$.attachments') = 'array'
+        THEN json_array_length(${payloadExpr}, '$.attachments')
+      ELSE 0
+    END = 0
+    AND (
+      ${sqlGlobPrefix(idExpr, WHILE_IDLE_COMPACTION_ID_PREFIX)}
+      OR (
+        json_extract(${payloadExpr}, '$.createdBy') IS 'agent'
+        AND json_extract(${payloadExpr}, '$.creationSource') IS 'server'
+      )
+    )
+  )
+  OR json_extract(${payloadExpr}, '$.senderThreadId') IS NOT NULL
+  OR json_extract(${payloadExpr}, '$.delegatedCompletion') IS NOT NULL
+  OR json_extract(${payloadExpr}, '$.notification') IS NOT NULL
+  OR json_extract(${payloadExpr}, '$.createdBy') IS 'system'
+  OR (
+    json_extract(${payloadExpr}, '$.createdBy') IS 'agent'
+    AND json_extract(${payloadExpr}, '$.scheduledTaskId') IS NULL
+  )
+)`;
+
+/**
+ * Raw SQLite condition for FTS5 triggers, rebuilds, and search scans: excludes silent triggers,
+ * unpublished raw assistant messages, and hidden internal user messages on `t3:chat` threads.
+ */
+export const chatIndexedMessageGuardSqlString = (row = "messages"): string => `(
+  NOT ${sqlGlobPrefix(`${row}.message_id`, SILENT_TRIGGER_MESSAGE_ID_PREFIX)}
+  AND NOT (
+    EXISTS (
+      SELECT 1 FROM orchestration_v2_projection_threads AS chat_threads
+      WHERE chat_threads.thread_id = ${row}.thread_id
+        AND ${chatThreadTagSql("chat_threads.payload_json")}
+    )
+    AND (
+      (${row}.role = 'assistant' AND NOT ${sqlGlobPrefix(`${row}.message_id`, CHAT_REPLY_MESSAGE_ID_PREFIX)})
+      OR (
+        ${row}.role = 'user'
+        AND ${chatHiddenUserRecordSql(`${row}.message_id`, `${row}.payload_json`)}
+      )
+    )
+  )
+)`;
+
 /**
  * SQLite condition for FTS5 triggers, rebuilds, and search scans: excludes unpublished raw
  * assistant messages and hidden internal user messages on `t3:chat` threads.
  */
 export const chatIndexedMessageGuardSql = (sql: SqlClient.SqlClient, row = "messages") =>
-  sql.literal(`
-  ${row}.message_id NOT LIKE '${SILENT_TRIGGER_MESSAGE_ID_PREFIX}%'
-  AND NOT (
-    EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_threads AS chat_threads
-      WHERE chat_threads.thread_id = ${row}.thread_id
-        AND json_valid(chat_threads.payload_json)
-        AND json_type(chat_threads.payload_json, '$.tags') = 'array'
-        AND EXISTS (
-          SELECT 1 FROM json_each(chat_threads.payload_json, '$.tags') AS chat_tag
-          WHERE chat_tag.value = '${CHAT_THREAD_TAG}'
-        )
-    )
-    AND (
-      (${row}.role = 'assistant' AND ${row}.message_id NOT LIKE '${CHAT_REPLY_MESSAGE_ID_PREFIX}%')
-      OR (
-        ${row}.role = 'user'
-        AND (
-          json_extract(${row}.payload_json, '$.idleCompaction') IS NOT NULL
-          OR json_extract(${row}.payload_json, '$.senderThreadId') IS NOT NULL
-          OR ${row}.message_id LIKE '${WHILE_IDLE_COMPACTION_ID_PREFIX}%'
-        )
-      )
-    )
-  )
-`);
+  sql.literal(chatIndexedMessageGuardSqlString(row));

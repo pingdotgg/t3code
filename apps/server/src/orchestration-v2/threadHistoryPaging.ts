@@ -1,13 +1,14 @@
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
+import {
+  isChatThread,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
-import { tryBuildChatBoundedThreadProjection } from "../fork/chatMode/ChatProjection.ts";
+import { trimPreBoundedWindowToBudget } from "../fork/chatMode/ChatProjection.ts";
 
 /**
  * Every window stops at the byte budget. A window that holds a user turn also
@@ -717,16 +718,7 @@ export function buildBoundedThreadProjection(input: {
   /** Set when the caller bounded the visible rows itself: all of them stay, with this cursor. */
   readonly window?: Pick<SelectTimelinePageResult, "nextCursor" | "hasMoreHistory"> | undefined;
 }): BoundedProjectionResult {
-  const chatBounded = tryBuildChatBoundedThreadProjection(input, {
-    bytesOfJson,
-    pendingRequestIdsOf,
-    isRetainedDependency,
-    renumberPositions,
-    localTurnItemsForVisibleWindow,
-    retainedInterruptRequestTurnItems,
-    messagesForBoundedProjection,
-  });
-  if (chatBounded !== null) return chatBounded;
+  const isChat = isChatThread(input.projection.thread);
   const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
   const threadId = input.projection.thread.id;
   const runOrdinals = new Map(input.projection.runs.map((run) => [run.id, run.ordinal]));
@@ -746,9 +738,11 @@ export function buildBoundedThreadProjection(input: {
   }
   const controlProjection = {
     ...input.projection,
-    plans: input.projection.plans.filter(
-      (plan) => plan.status === "active" || plan.id === latestTodoList?.id,
-    ),
+    plans: isChat
+      ? input.projection.plans
+      : input.projection.plans.filter(
+          (plan) => plan.status === "active" || plan.id === latestTodoList?.id,
+        ),
     contextHandoffs: input.projection.contextHandoffs.filter(
       (handoff) => handoff.status === "pending" || handoff.status === "ready",
     ),
@@ -778,12 +772,21 @@ export function buildBoundedThreadProjection(input: {
   );
   const windowPolicy: ThreadHistoryPagePolicy = { ...policy, maxEncodedBytes: windowBudget };
 
-  const window = selectRecentTimelineWindow({
-    items: controlProjection.visibleTurnItems,
-    snapshotSequence: input.snapshotSequence,
-    policy: windowPolicy,
-    rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
-  });
+  const window =
+    input.window === undefined
+      ? selectRecentTimelineWindow({
+          items: controlProjection.visibleTurnItems,
+          snapshotSequence: input.snapshotSequence,
+          policy: windowPolicy,
+          rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
+        })
+      : trimPreBoundedWindowToBudget({
+          rows: controlProjection.visibleTurnItems,
+          window: input.window,
+          threadId,
+          snapshotSequence: input.snapshotSequence,
+          maxEncodedBytes: windowPolicy.maxEncodedBytes,
+        });
   const visibleTurnItems = renumberPositions(window.items);
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
@@ -807,20 +810,22 @@ export function buildBoundedThreadProjection(input: {
   const visibleHandoffIds = new Set(
     turnItems.flatMap((item) => (item.type === "handoff" ? [String(item.contextHandoffId)] : [])),
   );
-  const plans = input.projection.plans
-    .filter(
-      (plan) =>
-        plan.status === "active" ||
-        plan.id === latestTodoList?.id ||
-        visiblePlanIds.has(String(plan.id)),
-    )
-    .map((plan) =>
-      plan.status === "active" || plan.id === latestTodoList?.id
-        ? plan
-        : plan.kind === "proposed_plan"
-          ? { ...plan, markdown: "", detailInTurnItem: true as const }
-          : { ...plan, explanation: undefined, detailInTurnItem: true as const },
-    );
+  const plans = isChat
+    ? input.projection.plans
+    : input.projection.plans
+        .filter(
+          (plan) =>
+            plan.status === "active" ||
+            plan.id === latestTodoList?.id ||
+            visiblePlanIds.has(String(plan.id)),
+        )
+        .map((plan) =>
+          plan.status === "active" || plan.id === latestTodoList?.id
+            ? plan
+            : plan.kind === "proposed_plan"
+              ? { ...plan, markdown: "", detailInTurnItem: true as const }
+              : { ...plan, explanation: undefined, detailInTurnItem: true as const },
+        );
   const contextHandoffs = input.projection.contextHandoffs
     .filter(
       (handoff) =>

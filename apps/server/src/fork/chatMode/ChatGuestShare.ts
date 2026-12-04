@@ -1,5 +1,4 @@
 import {
-  isChatReplyTurnItemId,
   isChatThread,
   isSilentTriggerMessageId,
   type ChatAttachment,
@@ -140,7 +139,6 @@ export function attachmentsFromTimelineItem(
   if (
     chatThread &&
     item.type === "assistant_message" &&
-    isChatReplyTurnItemId(item.id) &&
     isChatVisibleTurnItem(item, { forLive: false })
   ) {
     return item.attachments ?? [];

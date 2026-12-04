@@ -1,6 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
   CHAT_THREAD_TAG,
+  ChatAttachmentId,
+  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
   CheckpointId,
   CheckpointRef,
@@ -28,8 +30,13 @@ import {
 } from "@t3tools/contracts";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as SqlClient from "effect/sql/SqlClient";
 
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import {
+  chatIndexedMessageGuardSql,
+  chatThreadTagSql,
   filterChatThreadProjection,
   isChatVisibleDomainEvent,
   isChatVisibleMessage,
@@ -39,6 +46,7 @@ import {
   redactChatThreadStreamItem,
   redactChatTurnItem,
 } from "./ChatFilter.ts";
+import { chatVisibleMessageSql, chatVisibleUserTurnItemSql } from "./ChatHistory.ts";
 
 const now = DateTime.makeUnsafe("2026-12-03T00:00:00.000Z");
 const threadId = ThreadId.make("thread:chat-filter");
@@ -671,4 +679,226 @@ describe("ChatFilter", () => {
     };
     assert.strictEqual(filterChatThreadProjection(classic), classic);
   });
+
+  it("chatThreadTagSql emits literal SQL with no parameter placeholders", () => {
+    const fragment = chatThreadTagSql("t.payload_json");
+    assert.include(fragment, `'${CHAT_THREAD_TAG}'`);
+    assert.notInclude(fragment, "?");
+  });
+
+  it.effect(
+    "1.1 parity: SQL GLOB and attachment-free /compact predicates match TypeScript visibility",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const iso = DateTime.formatIso(now);
+        const chatThreadId = ThreadId.make("thread:parity-1-1");
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            active_provider_thread_id, created_at, updated_at, archived_at, deleted_at, payload_json
+          ) VALUES (
+            ${chatThreadId}, ${projectId}, 'Parity', 'codex', 'full-access', 'default',
+            NULL, ${iso}, ${iso}, NULL, NULL, ${JSON.stringify({ tags: [CHAT_THREAD_TAG] })}
+          )
+        `;
+
+        const attachment = {
+          type: "image" as const,
+          id: ChatAttachmentId.make("att-parity-1"),
+          name: "a.png",
+          mimeType: "image/png",
+          sizeBytes: 10,
+        };
+        const messages: ReadonlyArray<{
+          readonly label: string;
+          readonly msg: OrchestrationV2ConversationMessage;
+          readonly expectedVisible: boolean;
+        }> = [
+          {
+            label: "uppercase CHAT-REPLY assistant is hidden (case-sensitive GLOB)",
+            msg: baseMessage("CHAT-REPLY:upper", {
+              threadId: chatThreadId,
+              role: "assistant",
+              createdBy: "agent",
+              creationSource: "mcp",
+            }),
+            expectedVisible: false,
+          },
+          {
+            label: "lowercase chat-reply assistant is visible",
+            msg: baseMessage("chat-reply:lower", {
+              threadId: chatThreadId,
+              role: "assistant",
+              createdBy: "agent",
+              creationSource: "mcp",
+            }),
+            expectedVisible: true,
+          },
+          {
+            label: "uppercase MESSAGE:SILENT user is visible (case-sensitive GLOB)",
+            msg: baseMessage("MESSAGE:SILENT:upper", { threadId: chatThreadId, text: "hello" }),
+            expectedVisible: true,
+          },
+          {
+            label: "lowercase silent trigger user is hidden",
+            msg: baseMessage(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}1`, {
+              threadId: chatThreadId,
+              text: "hello",
+            }),
+            expectedVisible: false,
+          },
+          {
+            label: "while-idle prefix with plain text is visible",
+            msg: baseMessage(`${WHILE_IDLE_COMPACTION_ID_PREFIX}text`, {
+              threadId: chatThreadId,
+              text: "not a compact command",
+            }),
+            expectedVisible: true,
+          },
+          {
+            label: "while-idle prefix with /compact and attachment is visible",
+            msg: baseMessage(`${WHILE_IDLE_COMPACTION_ID_PREFIX}att`, {
+              threadId: chatThreadId,
+              text: "/compact",
+              attachments: [attachment],
+            }),
+            expectedVisible: true,
+          },
+          {
+            label: "while-idle prefix with attachment-free /compact is hidden",
+            msg: baseMessage(`${WHILE_IDLE_COMPACTION_ID_PREFIX}real`, {
+              threadId: chatThreadId,
+              text: "  /COMPACT\u00a0",
+            }),
+            expectedVisible: false,
+          },
+          {
+            label: "uppercase IDLE-COMPACT-WHILE-IDLE prefix with /compact is visible",
+            msg: baseMessage("IDLE-COMPACT-WHILE-IDLE:upper", {
+              threadId: chatThreadId,
+              text: "/compact",
+            }),
+            expectedVisible: true,
+          },
+          {
+            label: "scheduled agent server /compact without attachments is hidden",
+            msg: baseMessage("msg:sched-compact", {
+              threadId: chatThreadId,
+              createdBy: "agent",
+              creationSource: "server",
+              scheduledTaskId: ScheduledTaskId.make("task:compact"),
+              text: "/compact",
+            }),
+            expectedVisible: false,
+          },
+          {
+            label: "user message with delegatedCompletion is hidden",
+            msg: baseMessage("msg:delegated", {
+              threadId: chatThreadId,
+              delegatedCompletion: { tasks: [] } as never,
+            }),
+            expectedVisible: false,
+          },
+          {
+            label: "user message with notification is hidden",
+            msg: baseMessage("msg:notify", {
+              threadId: chatThreadId,
+              notification: { kind: "info" } as never,
+            }),
+            expectedVisible: false,
+          },
+        ];
+
+        for (const [index, entry] of messages.entries()) {
+          assert.equal(
+            isChatVisibleMessage(entry.msg),
+            entry.expectedVisible,
+            `TS isChatVisibleMessage mismatch: ${entry.label}`,
+          );
+          const payloadJson = JSON.stringify({
+            ...entry.msg,
+            createdAt: iso,
+            updatedAt: iso,
+          });
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages (
+              message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at, payload_json
+            ) VALUES (
+              ${entry.msg.id}, ${chatThreadId}, ${runId}, ${nodeId}, ${entry.msg.role}, 0, ${iso}, ${iso}, ${payloadJson}
+            )
+          `;
+          if (entry.msg.role === "user") {
+            const itemPayloadJson = JSON.stringify({
+              ...baseItem(`ti:parity:${index}`, index + 1),
+              threadId: chatThreadId,
+              type: "user_message",
+              messageId: entry.msg.id,
+              text: entry.msg.text,
+              attachments: entry.msg.attachments,
+              createdBy: entry.msg.createdBy,
+              creationSource: entry.msg.creationSource,
+              ...(entry.msg.scheduledTaskId === undefined
+                ? {}
+                : { scheduledTaskId: entry.msg.scheduledTaskId }),
+              ...(entry.msg.delegatedCompletion === undefined
+                ? {}
+                : { delegatedCompletion: entry.msg.delegatedCompletion }),
+              ...(entry.msg.notification === undefined
+                ? {}
+                : { notification: entry.msg.notification }),
+              startedAt: iso,
+              completedAt: iso,
+              updatedAt: iso,
+            });
+            yield* sql`
+              INSERT INTO orchestration_v2_projection_turn_items (
+                turn_item_id, thread_id, run_id, node_id, provider_turn_id,
+                ordinal, type, status, updated_at, payload_json
+              ) VALUES (
+                ${`ti:parity:${index}`}, ${chatThreadId}, ${runId}, ${nodeId}, ${providerTurnId},
+                ${index + 1}, 'user_message', 'completed', ${iso}, ${itemPayloadJson}
+              )
+            `;
+          }
+        }
+
+        const msgVisibleRows = yield* sql<{ readonly message_id: string }>`
+          SELECT message.message_id FROM orchestration_v2_projection_messages AS message
+          WHERE message.thread_id = ${chatThreadId} AND ${chatVisibleMessageSql(sql, "message")}
+        `;
+        const guardVisibleRows = yield* sql<{ readonly message_id: string }>`
+          SELECT messages.message_id FROM orchestration_v2_projection_messages AS messages
+          WHERE messages.thread_id = ${chatThreadId} AND ${chatIndexedMessageGuardSql(sql, "messages")}
+        `;
+        const itemVisibleRows = yield* sql<{ readonly message_id: string }>`
+          SELECT json_extract(item.payload_json, '$.messageId') AS message_id
+          FROM orchestration_v2_projection_turn_items AS item
+          WHERE item.thread_id = ${chatThreadId} AND ${chatVisibleUserTurnItemSql(sql, "item")}
+        `;
+        const msgSet = new Set(msgVisibleRows.map((r) => r.message_id));
+        const guardSet = new Set(guardVisibleRows.map((r) => r.message_id));
+        const itemSet = new Set(itemVisibleRows.map((r) => r.message_id));
+
+        for (const entry of messages) {
+          assert.equal(
+            msgSet.has(entry.msg.id),
+            entry.expectedVisible,
+            `chatVisibleMessageSql mismatch: ${entry.label}`,
+          );
+          assert.equal(
+            guardSet.has(entry.msg.id),
+            entry.expectedVisible,
+            `chatIndexedMessageGuardSql mismatch: ${entry.label}`,
+          );
+          if (entry.msg.role === "user") {
+            assert.equal(
+              itemSet.has(entry.msg.id),
+              entry.expectedVisible,
+              `chatVisibleUserTurnItemSql mismatch: ${entry.label}`,
+            );
+          }
+        }
+      }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+  );
 });

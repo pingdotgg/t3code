@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
+import type * as Statement from "effect/sql/Statement";
 import { JAVASCRIPT_TRIM_WHITESPACE } from "./deferredCommandMessage.ts";
 import * as ChatFind from "../fork/chatMode/ChatFind.ts";
 import {
@@ -228,6 +229,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
   const load = Effect.fn("ThreadFind.load")(function* (
     threadId: ThreadId,
     rows: readonly FindRow[],
+    rowFilter?: Statement.Fragment,
   ) {
     if (rows.length === 0) return [];
     const sources = yield* encodeSources(
@@ -251,12 +253,30 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       JOIN json_each(${sources}) AS wanted
         ON item.thread_id = json_extract(wanted.value, '$.threadId')
           AND item.turn_item_id = json_extract(wanted.value, '$.id')
+      ${rowFilter === undefined ? sql`` : sql`WHERE ${rowFilter}`}
     `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
     const byThread = new Map<string, Map<string, (typeof payloads)[number]>>();
     for (const row of payloads) {
       let items = byThread.get(row.thread_id);
       if (!items) byThread.set(row.thread_id, (items = new Map()));
       items.set(row.turn_item_id, row);
+    }
+    if (rowFilter !== undefined) {
+      return rows.flatMap((row) => {
+        const payload = byThread.get(row.sourceThreadId)?.get(row.sourceItemId);
+        return payload === undefined
+          ? []
+          : [
+              {
+                ...row,
+                payload: payload.payload_json,
+                entryId: payload.entry_id,
+                runId: payload.run_id,
+                type: payload.item_type,
+                emptyText: payload.empty_text === 1,
+              },
+            ];
+      });
     }
     return yield* Effect.forEach(rows, (row) => {
       const payload = byThread.get(row.sourceThreadId)?.get(row.sourceItemId);
@@ -317,13 +337,15 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       renderedSnapshot: RenderedSnapshot,
     ) {
       const { threadId, theme } = input;
-      const active = yield* sql<{ cwd: string | null }>`
-      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd
+      const active = yield* sql<{ cwd: string | null; is_chat: number }>`
+      SELECT COALESCE(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS cwd,
+        ${sql.literal(ChatFind.isChatColumnSql("t.payload_json"))} AS is_chat
       FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id = t.project_id
       WHERE t.thread_id = ${threadId} AND t.deleted_at IS NULL AND p.deleted_at IS NULL
     `;
       if (!active[0]) return yield* new ProjectionStoreThreadNotFoundError({ threadId });
       const cwd = active[0].cwd ?? undefined;
+      const isChat = active[0].is_chat === 1;
       const cacheKey = yield* encodeCacheKey({
         threadId,
         cwd,
@@ -359,22 +381,25 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
         };
       }
       const index = yield* readIndex(threadId);
-      const isChat = yield* ChatFind.isChatThread(sql, threadId);
       const sourceThreadIds = [...new Set([threadId, ...index.map((row) => row.sourceThreadId)])];
       const sequence = yield* readRevision(sourceThreadIds);
       const candidates = index
         .map((row, position) => ({ ...row, position }))
         .filter((row) => ChatFind.isCandidate(row, isChat));
-      const loadAll = Effect.fnUntraced(function* (rows: readonly FindRow[]) {
+      const loadAll = Effect.fnUntraced(function* (
+        rows: readonly FindRow[],
+        rowFilter?: Statement.Fragment,
+      ) {
         const loaded: FindPayload[] = [];
         for (let start = 0; start < rows.length; start += 128) {
-          loaded.push(...(yield* load(threadId, rows.slice(start, start + 128))));
+          loaded.push(...(yield* load(threadId, rows.slice(start, start + 128), rowFilter)));
         }
         return loaded;
       });
-      const payloads = isChat
-        ? yield* ChatFind.loadPayloads(sql, threadId, candidates)
-        : yield* loadAll(candidates);
+      const payloads = yield* loadAll(
+        candidates,
+        isChat ? ChatFind.chatFindTurnItemSql(sql, "item") : undefined,
+      );
       // Only runs with an empty reply can hide its fallback, so other tool payloads stay unread.
       const emptyReplyRunIds = new Set(
         payloads.flatMap((row) =>

@@ -45,6 +45,10 @@ import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../../orchestration-v2/TurnItemPositionStore.ts";
+import {
+  buildBoundedThreadProjection,
+  THREAD_HISTORY_DETACH_MIN_ROWS,
+} from "../../orchestration-v2/threadHistoryPaging.ts";
 import * as OrchestrationCommandReceipts from "../../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
@@ -1266,6 +1270,271 @@ describe("ChatHistory regressions", () => {
         if (inverted.kind === "chat") {
           assert.deepEqual(inverted.messages, []);
         }
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect(
+    "#564: EXPLAIN QUERY PLAN uses message_ordinal_idx in locatePublishedMessageCursor and second UNION ALL arm of locateTarget",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const threadId = ThreadId.make("thread:eqp-564");
+        const cursorId = "chat-reply:eqp:1";
+
+        const cursorPlan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          SELECT item.ordinal, item.turn_item_id, item.payload_json AS item_payload_json,
+            msg.payload_json AS message_payload_json
+          FROM orchestration_v2_projection_turn_items AS item
+            INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          LEFT JOIN orchestration_v2_projection_messages AS msg
+            ON msg.thread_id = item.thread_id
+            AND msg.message_id = json_extract(item.payload_json, '$.messageId')
+          WHERE item.thread_id = ${threadId}
+            AND item.type IN ('user_message', 'assistant_message')
+            AND json_valid(item.payload_json)
+            AND json_extract(item.payload_json, '$.messageId') = ${cursorId}
+            AND (${ChatHistory.chatVisibleUserTurnItemSql(sql, "item")} OR ${ChatHistory.chatVisibleAssistantTurnItemSql(sql, "item")})
+            AND (run.status IS NULL OR run.status <> 'rolled_back')
+          ORDER BY item.ordinal ASC, item.turn_item_id ASC
+        `;
+        assert.include(
+          cursorPlan.map((row) => row.detail).join(" | "),
+          "orchestration_v2_projection_turn_items_message_ordinal_idx",
+        );
+
+        const targetPlan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          SELECT item.ordinal, item.turn_item_id, item.payload_json
+          FROM orchestration_v2_projection_turn_items AS item
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          WHERE item.thread_id = ${threadId}
+            AND item.turn_item_id = ${cursorId}
+            AND ${ChatHistory.chatCandidateTurnItemSql(sql, "item")}
+            AND (run.status IS NULL OR run.status <> 'rolled_back')
+          UNION ALL
+          SELECT item.ordinal, item.turn_item_id, item.payload_json
+          FROM orchestration_v2_projection_turn_items AS item
+            INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+          LEFT JOIN orchestration_v2_projection_runs AS run ON run.run_id = item.run_id
+          WHERE item.thread_id = ${threadId}
+            AND item.type IN ('user_message', 'assistant_message')
+            AND json_valid(item.payload_json)
+            AND json_extract(item.payload_json, '$.messageId') = ${cursorId}
+            AND ${ChatHistory.chatCandidateTurnItemSql(sql, "item")}
+            AND (run.status IS NULL OR run.status <> 'rolled_back')
+        `;
+        const targetDetails = targetPlan.map((row) => row.detail).join(" | ");
+        assert.include(targetDetails, "orchestration_v2_projection_turn_items_message_ordinal_idx");
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect(
+    "#565: listChatPublishedMessages deduplicates duplicate messageIds by earliest chronological occurrence across ASC and DESC pages",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const projectId = ProjectId.make("project:dedup-565");
+        const threadId = ThreadId.make("thread:dedup-565");
+        yield* createChatThread(threadId, projectId);
+        const run1 = yield* seedUserAndPublishedReply({ threadId, runIndex: 1 });
+        const run2 = yield* seedUserAndPublishedReply({ threadId, runIndex: 2 });
+        const run3 = yield* seedUserAndPublishedReply({ threadId, runIndex: 3 });
+
+        // Insert a second turn item reusing run1's reply messageId AFTER run2 (ProjectionStore scales ordinals by 1_000_000 per run).
+        const dupIso = DateTime.formatIso(at(500));
+        const dupItem: OrchestrationV2TurnItem = {
+          id: TurnItemId.make("turn-item:chat-reply:dup-later"),
+          threadId,
+          runId: run2.runId,
+          nodeId: NodeId.make(`node:${run2.runId}`),
+          providerThreadId: ProviderThreadId.make(`pthread:${threadId}`),
+          providerTurnId: ProviderTurnId.make(`pturn:${run2.runId}`),
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2_500_000,
+          status: "completed",
+          title: null,
+          startedAt: at(500),
+          completedAt: at(500),
+          updatedAt: at(500),
+          type: "assistant_message",
+          messageId: run1.replyMessageId,
+          text: "Duplicate later occurrence",
+          streaming: false,
+        };
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, run_id, node_id, provider_turn_id,
+            ordinal, type, status, updated_at, payload_json
+          ) VALUES (
+            ${dupItem.id}, ${threadId}, ${run2.runId}, ${dupItem.nodeId}, ${dupItem.providerTurnId},
+            ${dupItem.ordinal}, 'assistant_message', 'completed', ${dupIso}, ${encodeTurnItemJson(dupItem)}
+          )
+        `;
+
+        const expectedOrder = [
+          run1.userMessageId,
+          run1.replyMessageId,
+          run2.userMessageId,
+          run2.replyMessageId,
+          run3.userMessageId,
+          run3.replyMessageId,
+        ];
+
+        // Full DESC read: duplicate at ordinal 2_500_000 must be skipped, earliest occurrence kept.
+        const latestAll = yield* ChatHistory.listChatPublishedMessages(sql, threadId, {
+          limit: 10,
+          getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
+        });
+        assert.equal(latestAll.kind, "chat");
+        if (latestAll.kind === "chat") {
+          assert.deepEqual(
+            latestAll.messages.map((m) => m.id),
+            expectedOrder,
+          );
+        }
+
+        // Cross-page DESC pagination (limit 2): union of pages must equal expectedOrder with zero duplicates.
+        const descPages: Array<MessageId> = [];
+        let before: string | undefined;
+        while (true) {
+          const page = yield* ChatHistory.listChatPublishedMessages(sql, threadId, {
+            limit: 2,
+            ...(before === undefined ? {} : { before }),
+            getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
+          });
+          assert.equal(page.kind, "chat");
+          if (page.kind !== "chat" || page.messages.length === 0) break;
+          descPages.unshift(...page.messages.map((m) => m.id));
+          before = page.messages[0]!.id;
+        }
+        assert.deepEqual(descPages, expectedOrder);
+
+        // Cross-page ASC pagination from run1.userMessageId (limit 2): duplicate after run2 must never reappear.
+        const ascPages: Array<MessageId> = [run1.userMessageId];
+        let after: string = run1.userMessageId;
+        while (true) {
+          const page = yield* ChatHistory.listChatPublishedMessages(sql, threadId, {
+            limit: 2,
+            after,
+            getForkSourceRunIds: (id) => projections.getForkSourceRunIds(id),
+          });
+          assert.equal(page.kind, "chat");
+          if (page.kind !== "chat" || page.messages.length === 0) break;
+          ascPages.push(...page.messages.map((m) => m.id));
+          after = page.messages.at(-1)!.id;
+        }
+        assert.deepEqual(ascPages, expectedOrder);
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect(
+    "1.3 detached jump respects conversationOnly and verified visible row count before detaching",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const projectId = ProjectId.make("project:detach-verify");
+        const threadId = ThreadId.make("thread:detach-verify");
+        yield* createChatThread(threadId, projectId);
+        const first = yield* seedUserAndPublishedReply({ threadId, runIndex: 1 });
+
+        // Seed > THREAD_HISTORY_DETACH_MIN_ROWS completed dynamic_tool rows whose input mentions "htmlRender"
+        // (so coarse SQL matches them) plus valid htmlRender cards (excluded by conversationOnly).
+        const iso = DateTime.formatIso(at(100));
+        const fakeCount = THREAD_HISTORY_DETACH_MIN_ROWS + 20;
+        const runId = first.runId;
+        const nodeId = NodeId.make(`node:${runId}`);
+        const providerThreadId = ProviderThreadId.make(`pthread:${threadId}`);
+        const providerTurnId = ProviderTurnId.make(`pturn:${runId}`);
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            for (let i = 0; i < fakeCount; i += 1) {
+              const id = TurnItemId.make(`ti:coarse-tool:${i}`);
+              const isValidCard = i === 0;
+              const item: OrchestrationV2TurnItem = {
+                id,
+                threadId,
+                runId,
+                nodeId,
+                providerThreadId,
+                providerTurnId,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1_500_000 + i,
+                status: "completed",
+                title: null,
+                startedAt: at(100),
+                completedAt: at(100),
+                updatedAt: at(100),
+                type: "dynamic_tool",
+                toolName: "html_render",
+                input: { note: "htmlRender false positive" },
+                output: isValidCard
+                  ? {
+                      htmlRender: {
+                        attachmentId: "att:card:0",
+                        title: "Card",
+                        height: 200,
+                      },
+                    }
+                  : { plain: "not an htmlRender card" },
+              };
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_turn_items (
+                  turn_item_id, thread_id, run_id, node_id, provider_turn_id,
+                  ordinal, type, status, updated_at, payload_json
+                ) VALUES (
+                  ${id}, ${threadId}, ${runId}, ${nodeId}, ${providerTurnId},
+                  ${item.ordinal}, 'dynamic_tool', 'completed', ${iso}, ${encodeTurnItemJson(item)}
+                )
+              `;
+            }
+          }),
+        );
+        // Seed a recent reply after the fake tools so bounded snapshot has a historyCursor.
+        for (let r = 2; r <= ChatHistory.CHAT_HISTORY_PAGE_SIZE + 5; r += 1) {
+          yield* seedUserAndPublishedReply({ threadId, runIndex: r });
+        }
+
+        const windowed = yield* projections.getThreadSnapshotWindow(threadId, {
+          rowLimit: ChatHistory.CHAT_HISTORY_PAGE_SIZE,
+        });
+        const bounded = buildBoundedThreadProjection({
+          projection: windowed.projection,
+          snapshotSequence: windowed.snapshotSequence,
+          window: ChatHistory.chatWindow(windowed),
+        });
+        assert.isNotNull(bounded.historyCursor);
+
+        // Even though >1000 coarse-SQL rows lie between target and cursor, only ~20 are verified visible -> must NOT detach.
+        const jump = yield* projections.getThreadHistoryPage(
+          threadId,
+          bounded.historyCursor!,
+          first.userMessageId,
+          false,
+          "detached",
+        );
+        assert.isUndefined(jump.detached);
+        assert.isTrue(
+          jump.items.some(
+            (row) => row.item.type === "user_message" && row.item.messageId === first.userMessageId,
+          ),
+        );
+
+        // With conversationOnly=true, targeting a dynamic_tool card must NOT locate it or return it.
+        const convJump = yield* projections.getThreadHistoryPage(
+          threadId,
+          bounded.historyCursor!,
+          "ti:coarse-tool:0",
+          true,
+          "detached",
+        );
+        assert.isUndefined(convJump.detached);
+        assert.isFalse(convJump.items.some((row) => row.item.type === "dynamic_tool"));
       }).pipe(Effect.provide(makeLayer())),
   );
 });

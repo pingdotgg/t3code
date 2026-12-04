@@ -995,7 +995,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
         })
         .pipe(
           Stream.map(threadStreamEventItem),
-          chat.redactLiveStream,
+          chat.redactStream,
           coalesceThreadLiveStream,
           Stream.mapError(
             (cause) =>
@@ -1028,7 +1028,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
             sequence: stored.sequence,
             event: projectDomainEventForWire(stored.event),
           })),
-          chat.redactReplayStream,
+          chat.redactStream,
           Stream.runCollect,
           Effect.map((items) => Array.from(items)),
           Effect.mapError(
@@ -1160,7 +1160,16 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
       }
       const chat = yield* ChatStream.forThreadReplay(threadManagement, input.threadId, {
         hasCreateEvent: stats.hasCreateEvent,
-      });
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new OrchestrationV2GetThreadProjectionError({
+              threadId: input.threadId,
+              message: `Failed to resolve orchestration V2 thread ${input.threadId} replay mode`,
+              cause,
+            }),
+        ),
+      );
       const replayed = yield* loadReplayThrough(input.afterSequence, highWater, chat);
       // Pruning publishes its boundary before deleting, so a pass during the read shows up here.
       if (

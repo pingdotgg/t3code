@@ -1,7 +1,7 @@
 import {
-  CHAT_THREAD_TAG,
   isChatThread,
   type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadStreamItem,
@@ -9,13 +9,14 @@ import {
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 
 import { projectThreadProjectionForWire } from "../../orchestration-v2/WireProjection.ts";
 import {
+  chatThreadTagSql,
   filterChatThreadProjection,
+  isChatVisibleDomainEvent,
   isChatVisibleStoredEvent,
   redactChatThreadStreamItem,
 } from "./ChatFilter.ts";
@@ -60,13 +61,10 @@ export interface ThreadStreamMode {
   readonly streamOptions: {
     readonly predicate?: (stored: OrchestrationV2StoredEvent) => boolean;
   };
-  readonly redactLiveStream: <Item extends OrchestrationV2ThreadStreamItem, E, R>(
-    stream: Stream.Stream<Item, E, R>,
-  ) => Stream.Stream<Item, E, R>;
   readonly filterReplayStream: <E, R>(
     stream: Stream.Stream<OrchestrationV2StoredEvent, E, R>,
   ) => Stream.Stream<OrchestrationV2StoredEvent, E, R>;
-  readonly redactReplayStream: <Item extends OrchestrationV2ThreadStreamItem, E, R>(
+  readonly redactStream: <Item extends OrchestrationV2ThreadStreamItem, E, R>(
     stream: Stream.Stream<Item, E, R>,
   ) => Stream.Stream<Item, E, R>;
 }
@@ -75,20 +73,41 @@ const identityStream = <A, E, R>(stream: Stream.Stream<A, E, R>): Stream.Stream<
 
 const CLASSIC_STREAM_MODE: ThreadStreamMode = {
   streamOptions: {},
-  redactLiveStream: identityStream,
   filterReplayStream: identityStream,
-  redactReplayStream: identityStream,
+  redactStream: identityStream,
 };
 
 const CHAT_STREAM_MODE: ThreadStreamMode = {
   streamOptions: { predicate: isChatVisibleStoredEvent },
-  redactLiveStream: Stream.map(redactChatThreadStreamItem),
   filterReplayStream: Stream.filter(isChatVisibleStoredEvent),
-  redactReplayStream: Stream.map(redactChatThreadStreamItem),
+  redactStream: Stream.map(redactChatThreadStreamItem),
 };
 
 const modeFor = (isChat: boolean): ThreadStreamMode =>
   isChat ? CHAT_STREAM_MODE : CLASSIC_STREAM_MODE;
+
+const pendingCreateStreamMode = (scope: object, threadId: ThreadId): ThreadStreamMode => {
+  let state: "pending" | "chat" | "classic" = "pending";
+  const allowEvent = (event: OrchestrationV2DomainEvent): boolean => {
+    if (state === "pending") {
+      if (event.type !== "thread.created") return false;
+      const isChat = isChatThread(event.payload);
+      state = isChat ? "chat" : "classic";
+      rememberChatThread(scope, threadId, isChat);
+      return true;
+    }
+    return state === "classic" || isChatVisibleDomainEvent(event);
+  };
+  return {
+    streamOptions: {},
+    filterReplayStream: Stream.filter((stored) => allowEvent(stored.event)),
+    redactStream: (stream) =>
+      stream.pipe(
+        Stream.filter((item) => item.kind !== "event" || allowEvent(item.event)),
+        Stream.map((item) => (state === "chat" ? redactChatThreadStreamItem(item) : item)),
+      ),
+  };
+};
 
 const lookupChatThreadInSql = Effect.fn("ChatStream.lookupChatThreadInSql")(function* (
   sql: SqlClient.SqlClient,
@@ -96,12 +115,7 @@ const lookupChatThreadInSql = Effect.fn("ChatStream.lookupChatThreadInSql")(func
 ) {
   const [projectionRow] = yield* sql<{ readonly is_chat: number }>`
     SELECT CASE
-      WHEN json_valid(payload_json)
-        AND json_type(payload_json, '$.tags') = 'array'
-        AND EXISTS (
-          SELECT 1 FROM json_each(payload_json, '$.tags') AS chat_tag
-          WHERE chat_tag.value = ${CHAT_THREAD_TAG}
-        )
+      WHEN ${sql.literal(chatThreadTagSql("payload_json"))}
       THEN 1 ELSE 0
     END AS is_chat
     FROM orchestration_v2_projection_threads
@@ -113,19 +127,14 @@ const lookupChatThreadInSql = Effect.fn("ChatStream.lookupChatThreadInSql")(func
   }
   const [eventRow] = yield* sql<{ readonly is_chat: number }>`
     SELECT CASE
-      WHEN json_valid(payload_json)
-        AND json_type(payload_json, '$.tags') = 'array'
-        AND EXISTS (
-          SELECT 1 FROM json_each(payload_json, '$.tags') AS chat_tag
-          WHERE chat_tag.value = ${CHAT_THREAD_TAG}
-        )
+      WHEN ${sql.literal(chatThreadTagSql("payload_json"))}
       THEN 1 ELSE 0
     END AS is_chat
     FROM orchestration_events
     WHERE application_event_version = 2
       AND aggregate_kind = 'thread'
       AND stream_id = ${threadId}
-      AND event_type IN ('thread.deleted', 'thread.created', 'thread.tags-updated')
+      AND event_type = 'thread.created'
     ORDER BY sequence DESC
     LIMIT 1
   `.pipe(NodeSqliteClient.readOnly);
@@ -147,26 +156,23 @@ export function forSnapshot(
 
 /**
  * Resolves replay and live stream filtering for `afterSequence` reconnects without calling
- * `getThreadShell` or introducing error paths on Classic reconnects. Uses a per-service bounded
- * LRU cache backed by a lightweight 1-column PK SQL lookup on cold start.
+ * `getThreadShell`. Fails closed on SQL read errors and latches on `thread.created` when a
+ * subscriber attaches before thread creation.
  */
 export const forThreadReplay = Effect.fn("ChatStream.forThreadReplay")(function* (
   scope: object,
   threadId: ThreadId,
   options?: { readonly hasCreateEvent?: boolean },
-): Effect.fn.Return<ThreadStreamMode> {
+) {
   if (options?.hasCreateEvent !== true) {
     const cached = readCachedChatThread(scope, threadId);
     if (cached !== undefined) {
       return modeFor(cached);
     }
   }
-  const sqlOption = yield* Effect.serviceOption(SqlClient.SqlClient);
-  if (Option.isNone(sqlOption)) return CLASSIC_STREAM_MODE;
-  const resolved = yield* lookupChatThreadInSql(sqlOption.value, threadId).pipe(
-    Effect.orElseSucceed(() => null),
-  );
-  if (resolved === null) return CLASSIC_STREAM_MODE;
+  const sql = yield* SqlClient.SqlClient;
+  const resolved = yield* lookupChatThreadInSql(sql, threadId);
+  if (resolved === null) return pendingCreateStreamMode(scope, threadId);
   rememberChatThread(scope, threadId, resolved);
   return modeFor(resolved);
 });

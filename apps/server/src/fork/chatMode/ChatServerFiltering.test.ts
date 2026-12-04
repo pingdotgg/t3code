@@ -40,8 +40,10 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as SqlError from "effect/sql/SqlError";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -57,6 +59,9 @@ import { LIVE_STREAM_MAX_ITEMS } from "../../orchestration-v2/LiveStreamBudget.t
 import * as Orchestrator from "../../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
+const isProjectionStoreThreadNotFoundError = Schema.is(
+  ProjectionStore.ProjectionStoreThreadNotFoundError,
+);
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagementService from "../../orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../../orchestration-v2/ThreadSearch.ts";
@@ -79,6 +84,7 @@ import { subscribeOrchestrationV2Thread } from "../../ws.ts";
 import { syncChatMessageSearchTriggers } from "../sqliteStartup.ts";
 import { isChatVisibleStoredEvent } from "./ChatFilter.ts";
 import * as ChatHistory from "./ChatHistory.ts";
+import * as ChatStream from "./ChatStream.ts";
 import { projectLaunchedThreadResultForWire } from "./ChatStream.ts";
 
 const instanceId = ProviderInstanceId.make("codex");
@@ -3521,6 +3527,278 @@ describe("T3-4 Chat server-side filtering", () => {
           chatPage.items[0]?.sourceItemId,
           TurnItemId.make("turn-item:chat-reply:reg509:1"),
         );
+
+        // 1.3: Unified Chat attachment lookup also matches chat-reply:* under view="activity" and explicit itemId.
+        const chatActivityAtt = yield* projections.getTimelinePage(chatId, {
+          view: "activity",
+          attachmentId: chatAttId,
+          limit: 10,
+        });
+        assert.equal(chatActivityAtt.items.length, 1);
+        assert.equal(
+          chatActivityAtt.items[0]?.sourceItemId,
+          TurnItemId.make("turn-item:chat-reply:reg509:1"),
+        );
+        const chatItemAtt = yield* projections.getTimelinePage(chatId, {
+          itemId: TurnItemId.make("turn-item:chat-reply:reg509:1"),
+          attachmentId: chatAttId,
+          limit: 1,
+        });
+        assert.equal(chatItemAtt.items.length, 1);
+
+        // Deleted Chat thread fails with NotFound regardless of view/itemId; deleted Classic preserves upstream behavior.
+        const chatThread = yield* projections.getThread(chatId);
+        const classicThread = yield* projections.getThread(classicId);
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:reg509:del-chat"),
+              threadId: chatId,
+              occurredAt: at(99),
+              type: "thread.deleted",
+              payload: { ...chatThread, deletedAt: at(99), updatedAt: at(99) },
+            },
+            {
+              id: EventId.make("ev:reg509:del-classic"),
+              threadId: classicId,
+              occurredAt: at(99),
+              type: "thread.deleted",
+              payload: { ...classicThread, deletedAt: at(99), updatedAt: at(99) },
+            },
+          ],
+        });
+        for (const opts of [
+          { view: "messages" as const, limit: 10 },
+          { view: "activity" as const, limit: 10 },
+          { itemId: TurnItemId.make("turn-item:chat-reply:reg509:1"), limit: 1 },
+        ]) {
+          const exit = yield* Effect.exit(projections.getTimelinePage(chatId, opts));
+          assert.isTrue(Exit.isFailure(exit));
+          if (Exit.isFailure(exit)) {
+            assert.isTrue(isProjectionStoreThreadNotFoundError(Cause.squash(exit.cause)));
+          }
+        }
+        const deletedClassicPage = yield* projections.getTimelinePage(classicId, {
+          view: "messages",
+          limit: 10,
+        });
+        assert.isAtLeast(deletedClassicPage.totalItems, 1);
       }).pipe(Effect.provide(makeLayer("reg509-timeline-att"))),
+  );
+
+  it.effect(
+    "#575 / I2: ChatStream.forThreadReplay fails closed on SQL error and latches pre-creation streams on thread.created",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const projectId = ProjectId.make("project:stream-575");
+        yield* createProject(projectId);
+
+        // 1) SQL error during forThreadReplay must fail closed (never default to Classic).
+        const failingSql = new Proxy(sql, {
+          apply(target, thisArg, argArray) {
+            const rawText = Array.isArray(argArray[0])
+              ? (argArray[0] as ReadonlyArray<string>).join("?")
+              : "";
+            if (rawText.includes("orchestration_v2_projection_threads")) {
+              return Effect.fail(
+                new SqlError.SqlError({
+                  reason: new SqlError.UnknownError({
+                    cause: "simulated sql outage",
+                    operation: "execute",
+                    message: "simulated sql outage",
+                  }),
+                }),
+              );
+            }
+            return Reflect.apply(target, thisArg, argArray);
+          },
+        });
+        const sqlErrExit = yield* Effect.exit(
+          ChatStream.forThreadReplay({}, ThreadId.make("thread:sql-outage")).pipe(
+            Effect.provideService(SqlClient.SqlClient, failingSql),
+          ),
+        );
+        assert.isTrue(Exit.isFailure(sqlErrExit));
+
+        // 2) Pre-creation subscription (afterSequence: 0 before thread.created) latches on thread.created.
+        const preChatId = ThreadId.make("thread:precreate-chat");
+        const scope = {};
+        const pendingChatMode = yield* ChatStream.forThreadReplay(scope, preChatId);
+        assert.deepEqual(pendingChatMode.streamOptions, {});
+
+        const preRun = RunId.make("run:precreate:1");
+        const preEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
+          // Arriving before thread.created -> must be dropped while pending.
+          {
+            id: EventId.make("ev:pre:before-create"),
+            threadId: preChatId,
+            runId: preRun,
+            nodeId: NodeId.make(`node:${preRun}`),
+            occurredAt: at(1),
+            type: "turn-item.updated",
+            payload: makeTurnItem(preChatId, preRun, 1, {
+              id: TurnItemId.make("ti:pre:leaked-before-create"),
+              status: "completed",
+              type: "command_execution",
+              input: "echo leak",
+              output: "LEAK_BEFORE_CREATE",
+              exitCode: 0,
+            }),
+          },
+          // thread.created latches Chat mode and caches it in scope.
+          {
+            id: EventId.make("ev:pre:create"),
+            threadId: preChatId,
+            occurredAt: at(2),
+            type: "thread.created",
+            payload: {
+              createdBy: "user",
+              creationSource: "web",
+              id: preChatId,
+              projectId,
+              title: "Pre-created Chat",
+              providerInstanceId: instanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              tags: [CHAT_THREAD_TAG],
+              activeProviderThreadId: null,
+              lineage: {
+                parentThreadId: null,
+                relationshipToParent: null,
+                rootThreadId: preChatId,
+              },
+              forkedFrom: null,
+              createdAt: at(2),
+              updatedAt: at(2),
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          },
+          // Hidden event after latch -> dropped.
+          {
+            id: EventId.make("ev:pre:after-hidden"),
+            threadId: preChatId,
+            runId: preRun,
+            nodeId: NodeId.make(`node:${preRun}`),
+            occurredAt: at(3),
+            type: "turn-item.updated",
+            payload: makeTurnItem(preChatId, preRun, 2, {
+              id: TurnItemId.make("ti:pre:hidden-cmd"),
+              status: "completed",
+              type: "command_execution",
+              input: "echo secret",
+              output: "LEAK_AFTER_CREATE",
+              exitCode: 0,
+            }),
+          },
+          // Visible htmlRender card after latch -> redacted.
+          {
+            id: EventId.make("ev:pre:after-html"),
+            threadId: preChatId,
+            runId: preRun,
+            nodeId: NodeId.make(`node:${preRun}`),
+            occurredAt: at(4),
+            type: "turn-item.updated",
+            payload: makeTurnItem(preChatId, preRun, 3, {
+              id: TurnItemId.make("ti:pre:html"),
+              status: "completed",
+              type: "dynamic_tool",
+              toolName: "html_render",
+              input: { secret: "PRE_INPUT_SECRET" },
+              output: {
+                htmlRender: { attachmentId: "att:pre:html", title: "Chart", height: 200 },
+                extra: "PRE_OUTPUT_SECRET",
+              },
+            }),
+          },
+        ];
+
+        const preStreamItems = yield* Stream.fromIterable(
+          preEvents.map((event, i) => ({ kind: "event" as const, sequence: i + 1, event })),
+        ).pipe(
+          pendingChatMode.redactStream,
+          Stream.runCollect,
+          Effect.map((c) => Array.from(c)),
+        );
+        const preJson = JSON.stringify(preStreamItems);
+        assert.notInclude(preJson, "LEAK_BEFORE_CREATE");
+        assert.notInclude(preJson, "LEAK_AFTER_CREATE");
+        assert.notInclude(preJson, "PRE_INPUT_SECRET");
+        assert.notInclude(preJson, "PRE_OUTPUT_SECRET");
+        assert.include(preJson, "thread.created");
+        assert.include(preJson, "att:pre:html");
+
+        // Scope cache must now serve static CHAT_STREAM_MODE without hitting SQL.
+        const cachedMode = yield* ChatStream.forThreadReplay(scope, preChatId).pipe(
+          Effect.provideService(SqlClient.SqlClient, failingSql),
+        );
+        assert.isDefined(cachedMode.streamOptions.predicate);
+
+        // 3) Live subscribeOrchestrationV2Thread with afterSequence: 0 before thread creation latches end-to-end.
+        const liveChatId = ThreadId.make("thread:precreate-live-e2e");
+        const stub = threadManagementStubFromOrchestrator(orchestrator);
+        const liveStream = yield* subscribeOrchestrationV2Thread({
+          threadId: liveChatId,
+          afterSequence: 0,
+        }).pipe(Effect.provideService(ThreadManagementService.ThreadManagementService, stub));
+
+        const collectedFiber = yield* liveStream.pipe(
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.map((c) => Array.from(c)),
+          Effect.forkChild,
+        );
+        yield* createThread(liveChatId, projectId, true, "Live Precreated Chat");
+        const liveRun = RunId.make("run:precreate-live:1");
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("ev:livepre:hidden"),
+              threadId: liveChatId,
+              runId: liveRun,
+              nodeId: NodeId.make(`node:${liveRun}`),
+              occurredAt: at(10),
+              type: "turn-item.updated",
+              payload: makeTurnItem(liveChatId, liveRun, 1, {
+                id: TurnItemId.make("ti:livepre:hidden"),
+                status: "completed",
+                type: "reasoning",
+                text: "LIVE_PRECREATE_HIDDEN_SECRET",
+                streaming: false,
+              }),
+            },
+            {
+              id: EventId.make("ev:livepre:reply"),
+              threadId: liveChatId,
+              runId: liveRun,
+              nodeId: NodeId.make(`node:${liveRun}`),
+              occurredAt: at(11),
+              type: "turn-item.updated",
+              payload: makeTurnItem(liveChatId, liveRun, 2, {
+                id: TurnItemId.make("turn-item:chat-reply:livepre:1"),
+                status: "completed",
+                type: "assistant_message",
+                messageId: MessageId.make("chat-reply:livepre:1"),
+                text: "LIVE_PRECREATE_PUBLISHED",
+                streaming: false,
+              }),
+            },
+          ],
+        });
+        const liveCollected = yield* Fiber.join(collectedFiber);
+        const liveJson = JSON.stringify(liveCollected);
+        assert.notInclude(liveJson, "LIVE_PRECREATE_HIDDEN_SECRET");
+        assert.include(liveJson, "thread.created");
+        assert.include(liveJson, "LIVE_PRECREATE_PUBLISHED");
+      }).pipe(Effect.scoped, Effect.provide(makeLayer("stream-575"))),
   );
 });

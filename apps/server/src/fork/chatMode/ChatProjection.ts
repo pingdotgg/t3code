@@ -4,7 +4,6 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadHistoryPage,
-  type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type RunId,
   type ThreadId,
@@ -23,14 +22,9 @@ import {
   type ProjectionTimelinePageOptions,
 } from "../../orchestration-v2/ProjectionStore.ts";
 import {
-  computeLatestLocalTurnOrdinal,
   encodeThreadHistoryCursor,
   projectedRowBoundedSnapshotEncodedBytes,
-  selectRecentTimelineWindow,
-  THREAD_HISTORY_PAGE_POLICY,
-  type BoundedProjectionResult,
   type SelectTimelinePageResult,
-  type ThreadHistoryPagePolicy,
 } from "../../orchestration-v2/threadHistoryPaging.ts";
 import {
   filterChatThreadProjection,
@@ -354,175 +348,42 @@ export const getThreadHistoryPage = Effect.fn("ChatProjection.getThreadHistoryPa
 });
 
 /**
- * Handles Chat message-view timeline paging inside `getTimelinePage`, returning `null` for Classic
- * or non-message views so the upstream path runs unchanged.
+ * Handles Chat message-view timeline paging inside `getTimelinePage` using an already-loaded
+ * thread record (zero extra SQL read on Classic). Preserves deleted Chat -> NotFound regardless of
+ * `itemId` or `view`.
  */
 export const tryTimelinePage = Effect.fn("ChatProjection.tryTimelinePage")(function* <E>(
   sql: SqlClient.SqlClient,
-  threadId: ThreadId,
+  thread: Pick<OrchestrationV2AppThread, "id" | "tags" | "deletedAt">,
   options: ProjectionTimelinePageOptions,
-  readSnapshotTimelineIndex: (
-    threadId: ThreadId,
-    includeAttempts: boolean,
-  ) => Effect.Effect<{ readonly visible: ReadonlyArray<ChatHistory.ChatTimelineIndexRow> }, E>,
+  readVisible: () => Effect.Effect<ReadonlyArray<ChatHistory.ChatTimelineIndexRow>, E>,
 ): Effect.fn.Return<
   ProjectionTimelinePage | null,
   ProjectionStoreThreadNotFoundError | SqlError.SqlError | Schema.SchemaError | E
 > {
-  if (options.itemId !== undefined || options.view === "activity") return null;
-  const chatKind = yield* ChatHistory.isChatThreadId(sql, threadId);
-  if (chatKind === "not_found") {
-    return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+  if (!isChatThread(thread)) return null;
+  if (thread.deletedAt !== null) {
+    return yield* new ProjectionStoreThreadNotFoundError({ threadId: thread.id });
   }
-  if (chatKind !== "chat") return null;
-  const index = yield* readSnapshotTimelineIndex(threadId, false);
-  return yield* ChatHistory.chatTimelineMessagePage(sql, index.visible, options);
+  if (options.itemId !== undefined || options.view === "activity") return null;
+  return yield* ChatHistory.chatTimelineMessagePage(sql, yield* readVisible(), options);
 });
 
-export interface ChatBoundedProjectionHelpers {
-  readonly bytesOfJson: (value: unknown) => number;
-  readonly pendingRequestIdsOf: (
-    projection: OrchestrationV2ThreadProjection,
-  ) => ReadonlySet<string>;
-  readonly isRetainedDependency: (
-    item: OrchestrationV2TurnItem,
-    pendingRequestIds: ReadonlySet<string>,
-  ) => boolean;
-  readonly renumberPositions: (
-    items: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  ) => OrchestrationV2ProjectedTurnItem[];
-  readonly localTurnItemsForVisibleWindow: (
-    projection: OrchestrationV2ThreadProjection,
-    visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  ) => OrchestrationV2TurnItem[];
-  readonly retainedInterruptRequestTurnItems: (
-    projection: OrchestrationV2ThreadProjection,
-    visibleTurnItems: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
-  ) => OrchestrationV2TurnItem[];
-  readonly messagesForBoundedProjection: (
-    projection: OrchestrationV2ThreadProjection,
-    turnItems: ReadonlyArray<OrchestrationV2TurnItem>,
-  ) => OrchestrationV2ThreadProjection["messages"];
-}
-
 /**
- * Early handoff from `buildBoundedThreadProjection` for Chat threads and pre-bounded Chat windows.
- * Retains local Chat plans while enforcing `windowPolicy.maxEncodedBytes` on the visible timeline
- * rows, returning `null` for Classic projections without a pre-bounded window.
+ * SQL predicate for `getTimelinePage` attachment ownership: Chat allows visible `user_message` or
+ * published `chat-reply:` `assistant_message` regardless of `itemId` or `view`; Classic keeps
+ * upstream `user_message`-only behavior.
  */
-export function tryBuildChatBoundedThreadProjection(
-  input: {
-    readonly projection: OrchestrationV2ThreadProjection;
-    readonly snapshotSequence: number;
-    readonly policy?: ThreadHistoryPagePolicy | undefined;
-    readonly window?: Pick<SelectTimelinePageResult, "nextCursor" | "hasMoreHistory"> | undefined;
-  },
-  helpers: ChatBoundedProjectionHelpers,
-): BoundedProjectionResult | null {
-  if (input.window === undefined && !isChatThread(input.projection.thread)) {
-    return null;
-  }
+export const attachmentOwnerSql = (
+  sql: SqlClient.SqlClient,
+  thread: Pick<OrchestrationV2AppThread, "tags">,
+  alias = "item",
+) =>
+  isChatThread(thread)
+    ? sql`(${ChatHistory.chatVisibleUserTurnItemSql(sql, alias)} OR ${ChatHistory.chatVisibleAssistantTurnItemSql(sql, alias)})`
+    : sql`${sql.literal(alias)}.type = 'user_message'`;
 
-  const policy = input.policy ?? THREAD_HISTORY_PAGE_POLICY;
-  const threadId = input.projection.thread.id;
-  const controlProjection = {
-    ...input.projection,
-    plans: input.projection.plans,
-    contextHandoffs: input.projection.contextHandoffs.filter(
-      (handoff) => handoff.status === "pending" || handoff.status === "ready",
-    ),
-  };
-  const latestLocalTurnOrdinal = computeLatestLocalTurnOrdinal(input.projection.turnItems);
-
-  const dependencyReserve = (() => {
-    let reserve = 0;
-    const pendingRequestIds = helpers.pendingRequestIdsOf(controlProjection);
-    for (const item of controlProjection.turnItems) {
-      if (helpers.isRetainedDependency(item, pendingRequestIds)) {
-        reserve += helpers.bytesOfJson(item);
-      }
-    }
-    return reserve;
-  })();
-  const controlBytes = helpers.bytesOfJson({
-    ...controlProjection,
-    messages: [],
-    turnItems: [],
-    visibleTurnItems: [],
-  });
-  const windowBudget = Math.max(
-    Math.max(policy.maxEncodedBytes / 2 - dependencyReserve, 0),
-    policy.maxEncodedBytes - dependencyReserve - controlBytes - 1_024,
-  );
-  const windowPolicy: ThreadHistoryPagePolicy = { ...policy, maxEncodedBytes: windowBudget };
-
-  const window =
-    input.window === undefined
-      ? selectRecentTimelineWindow({
-          items: controlProjection.visibleTurnItems,
-          snapshotSequence: input.snapshotSequence,
-          policy: windowPolicy,
-          rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
-        })
-      : trimPreBoundedWindowToBudget({
-          rows: controlProjection.visibleTurnItems,
-          window: input.window,
-          threadId,
-          snapshotSequence: input.snapshotSequence,
-          maxEncodedBytes: windowPolicy.maxEncodedBytes,
-        });
-
-  const visibleTurnItems = helpers.renumberPositions(window.items);
-  const windowTurnItems = helpers.localTurnItemsForVisibleWindow(
-    controlProjection,
-    visibleTurnItems,
-  );
-  const dependencyTurnItems = helpers.retainedInterruptRequestTurnItems(
-    controlProjection,
-    visibleTurnItems,
-  );
-  const turnItemById = new Map<string, OrchestrationV2TurnItem>();
-  for (const item of windowTurnItems) {
-    turnItemById.set(String(item.id), item);
-  }
-  for (const item of dependencyTurnItems) {
-    turnItemById.set(String(item.id), item);
-  }
-  const turnItems = [...turnItemById.values()];
-
-  const visibleHandoffIds = new Set(
-    turnItems.flatMap((item) => (item.type === "handoff" ? [String(item.contextHandoffId)] : [])),
-  );
-  const contextHandoffs = input.projection.contextHandoffs
-    .filter(
-      (handoff) =>
-        handoff.status === "pending" ||
-        handoff.status === "ready" ||
-        visibleHandoffIds.has(String(handoff.id)),
-    )
-    .map((handoff) =>
-      handoff.status === "pending" || handoff.status === "ready"
-        ? handoff
-        : { ...handoff, summaryText: "", detailInTurnItem: true as const },
-    );
-
-  const projection = {
-    ...controlProjection,
-    plans: input.projection.plans,
-    contextHandoffs,
-    messages: helpers.messagesForBoundedProjection(controlProjection, turnItems),
-    turnItems,
-    visibleTurnItems,
-  };
-  return {
-    projection,
-    historyCursor: window.nextCursor,
-    hasMoreHistory: window.hasMoreHistory,
-    latestLocalTurnOrdinal,
-  };
-}
-
-function trimPreBoundedWindowToBudget(input: {
+export function trimPreBoundedWindowToBudget(input: {
   readonly rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem>;
   readonly window: Pick<SelectTimelinePageResult, "nextCursor" | "hasMoreHistory">;
   readonly threadId: ThreadId;
