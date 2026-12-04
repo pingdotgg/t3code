@@ -1128,6 +1128,8 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           hasT3Mcp,
           mcpSession?.capabilities?.has("device") === true,
         );
+        // Busy children outlive parent settlement; keep their server open.
+        const busySessionIds = new Set<string>();
         let appliedMcpAuthorization: string | undefined;
         const syncT3Mcp = Effect.fnUntraced(function* (mcp: typeof mcpSession) {
           if (
@@ -1137,7 +1139,19 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
           ) {
             return;
           }
-          yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
+          // Re-adding replaces OpenCode's MCP client and drops calls other sessions have in flight.
+          if (
+            appliedMcpAuthorization !== undefined &&
+            mcp.runId !== undefined &&
+            busySessionIds.size > 0
+          ) {
+            return yield* new ProviderAdapter.ProviderAdapterMcpRotationBlockedError({
+              driver: OPENCODE_PROVIDER,
+              providerSessionId: input.providerSessionId,
+              reason: "background_work",
+            });
+          }
+          const added = yield* OpenCodeRuntime.runOpenCodeSdk("mcp.add", () =>
             client.mcp.add({
               name: "t3-code",
               config: {
@@ -1148,7 +1162,15 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
               },
             }),
           );
-          appliedMcpAuthorization = mcp.authorizationHeader;
+          const status = added.data?.["t3-code"]?.status;
+          // Leave a failed registration unrecorded so the next turn tries again.
+          if (status === undefined || status === "connected") {
+            appliedMcpAuthorization = mcp.authorizationHeader;
+          } else {
+            yield* Effect.logWarning("OpenCode did not connect the T3 Code MCP server.", {
+              status,
+            });
+          }
         });
         yield* syncT3Mcp(mcpSession);
         // A server T3 starts serves this session alone. An external one shares
@@ -1216,8 +1238,6 @@ export const makeOpenCodeAdapterV2 = Effect.fn("makeOpenCodeAdapterV2")(function
         const subagentsByNativeItemId = new Map<string, OpenCodeSubagentContext>();
         const subagentsByChildSessionId = new Map<string, OpenCodeSubagentContext>();
         const relatedSessionOwners = new Map<string, OpenCodeThreadState>();
-        // Busy children outlive parent settlement; keep their server open.
-        const busySessionIds = new Set<string>();
         // A background task returns before its new child session reports busy.
         const unstartedSessionIds = new Set<string>();
         // A child can error before any turn of it is projected; its next idle settles the launch.

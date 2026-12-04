@@ -9582,9 +9582,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const canLoadSession = started.initializeResult.agentCapabilities?.loadSession === true;
         const canResumeSession =
           started.initializeResult.agentCapabilities?.sessionCapabilities?.resume != null;
+        // A replacement runtime may negotiate different MCP transports than the first one did.
         const usesMcpOverAcp = () =>
-          started.initializeResult.agentCapabilities?.mcpCapabilities?.acp === true &&
-          runtimeMcpBridge !== undefined;
+          (Ref.getUnsafe(activeSessionSetup) ?? started).initializeResult.agentCapabilities
+            ?.mcpCapabilities?.acp === true && runtimeMcpBridge !== undefined;
         const supportsImagePrompts = acpSupportsImagePrompts({
           flavorSupportsImagePrompts: flavor.supportsImagePrompts,
           negotiatedImage:
@@ -11188,6 +11189,8 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             const needsSessionActivation =
               currentSessionId !== requestedSessionId || restartAfterInterrupt || mcpReloadRequired;
             if (needsSessionActivation) {
+              // Load replays history; a same-session reload must not append it to the cached copy.
+              if (mcpReloadRequired) yield* Ref.set(snapshot, emptySnapshotState());
               const activated = yield* activateSession(requestedSessionId, turnInput.threadId);
               yield* Ref.set(activeSessionId, activated.sessionId);
               yield* Ref.set(loadingSessionId, null);
@@ -12059,6 +12062,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     mcpReloadRequired
                   ) {
                     yield* Ref.set(snapshot, emptySnapshotState());
+                    const nextSelection = threadInput.modelSelection ?? input.modelSelection;
+                    const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
+                    // load/resume can invoke client methods; install the incoming policy before activation.
+                    latestRuntimePolicy = nextRuntimePolicy;
                     const activated = yield* activateSession(
                       sessionId,
                       threadInput.providerThread.appThreadId,
@@ -12068,8 +12075,6 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                     yield* setActiveSessionSetup(activated, {
                       keepPublishedCatalogKey: mcpReloadRequired,
                     });
-                    const nextSelection = threadInput.modelSelection ?? input.modelSelection;
-                    const nextRuntimePolicy = threadInput.runtimePolicy ?? input.runtimePolicy;
                     yield* configureSession(activated, nextSelection, nextRuntimePolicy);
                     yield* Ref.set(activeSelection, nextSelection);
                     yield* Ref.set(activeInteractionMode, nextRuntimePolicy.interactionMode);

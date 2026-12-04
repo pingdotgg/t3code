@@ -500,6 +500,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const scope = yield* Effect.scope;
       const cwd = input.runtimePolicy.cwd ?? host.paths.cwd;
       let appliedMcpAuthorization: string | undefined;
+      // A restart with no live MCP session keeps the endpoint the process last launched with.
+      let launchedMcpSession = yield* mcpSessions.read(input.threadId);
       const mcpAuthDir = yield* fileSystem
         .makeTempDirectoryScoped({ prefix: "t3-pi-mcp-auth-" })
         .pipe(
@@ -567,7 +569,8 @@ export const makePiAdapterV2 = Effect.fn("makePiAdapterV2")(function* (
       const startConnection = Effect.fnUntraced(function* (sessionPath?: string) {
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
-          const liveMcpSession = yield* mcpSessions.read(input.threadId);
+          const liveMcpSession = (yield* mcpSessions.read(input.threadId)) ?? launchedMcpSession;
+          launchedMcpSession = liveMcpSession;
           if (liveMcpSession !== undefined) {
             yield* writeMcpTokenFile(liveMcpSession.authorizationHeader);
           }

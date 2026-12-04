@@ -822,6 +822,8 @@ export const layerWithOptions = (
           readonly attemptId?: RunAttemptId | undefined;
           readonly rotateOnRunChange?: boolean | undefined;
           readonly preserveLoadedUnboundCredentialId?: string | undefined;
+          /** The caller revokes unbound tokens itself once the runtime holding the new one is up. */
+          readonly deferUnboundRevocation?: boolean | undefined;
         },
       ): Effect.Effect<PreparedMcpCredential> =>
         options.configureMcp === false
@@ -863,6 +865,7 @@ export const layerWithOptions = (
                 const bindToRun =
                   turn?.rotateOnRunChange === true &&
                   (turn.runId !== undefined || turn.attemptId !== undefined);
+                const revokeUnboundNow = bindToRun && turn.deferUnboundRevocation !== true;
                 const existing = yield* mcpSessions.read(threadId);
                 let sameIdentity = false;
                 let capabilitiesMatch = false;
@@ -912,7 +915,7 @@ export const layerWithOptions = (
                       (turn.attemptId === undefined ||
                         resolved?.thread.attemptId === turn.attemptId));
                   if (capabilitiesMatch && runMatches) {
-                    if (bindToRun) {
+                    if (revokeUnboundNow) {
                       yield* mcpSessionRegistry.revokeUnboundThread(threadId, {
                         preserveCredentialId: turn.preserveLoadedUnboundCredentialId,
                       });
@@ -945,7 +948,7 @@ export const layerWithOptions = (
                   capabilities,
                   subagent,
                 });
-                if (bindToRun) {
+                if (revokeUnboundNow) {
                   // Unbound tokens skip caller-run checks; revoke them once a run-bound token is active.
                   yield* mcpSessionRegistry.revokeUnboundThread(threadId, {
                     preserveCredentialId: turn.preserveLoadedUnboundCredentialId,
@@ -2209,11 +2212,11 @@ export const layerWithOptions = (
         readonly linkedEnvironments: boolean | null | undefined;
         readonly mcpCredential?: McpProviderSession.McpProviderSessionConfig | undefined;
       }) =>
-        Ref.update(sessions, (current) => {
+        Ref.modify(sessions, (current) => {
           const key = sessionKey(input.providerSessionId);
           const entry = current.get(key);
           if (entry === undefined) {
-            return current;
+            return [false, current] as const;
           }
           const loadedProviderThreadKeyByThread = new Map(entry.loadedProviderThreadKeyByThread);
           loadedProviderThreadKeyByThread.set(input.threadId, input.providerThreadKey);
@@ -2238,12 +2241,24 @@ export const layerWithOptions = (
             loadedMcpCredentialByThread,
             linkedEnvironmentsByThread,
           });
-          return updated;
+          return [true, updated] as const;
         }).pipe(
-          Effect.andThen(
-            input.mcpCredential?.runId !== undefined || input.mcpCredential?.attemptId !== undefined
-              ? mcpSessionRegistry.revokeUnboundThread(input.threadId)
-              : Effect.void,
+          Effect.flatMap(
+            Effect.fnUntraced(function* (live) {
+              const loaded = input.mcpCredential;
+              if (!live || loaded === undefined) return;
+              if (loaded.runId === undefined && loaded.attemptId === undefined) return;
+              // A late load must not revoke what a replacement session issued since.
+              const current = yield* mcpSessions.read(input.threadId);
+              if (
+                current === undefined ||
+                McpProviderSession.mcpCredentialIdOf(current) !==
+                  McpProviderSession.mcpCredentialIdOf(loaded)
+              ) {
+                return;
+              }
+              yield* mcpSessionRegistry.revokeUnboundThread(input.threadId);
+            }),
           ),
         );
 
@@ -4557,6 +4572,8 @@ export const layerWithOptions = (
                       runId: input.runId,
                       attemptId: input.attemptId,
                       rotateOnRunChange: input.requireRunScopedMcp === true,
+                      // A failed open must not strand a live source runtime still holding the thread.
+                      deferUnboundRevocation: true,
                     }
                   : undefined,
               );
@@ -4630,6 +4647,13 @@ export const layerWithOptions = (
               const eventSubscribers = yield* Ref.make<
                 ReadonlyMap<number, Queue.Queue<ProviderSessionEventSignal, Cause.Done>>
               >(new Map());
+              if (
+                input.runId !== undefined &&
+                input.requireRunScopedMcp === true &&
+                mcpCredentialId !== undefined
+              ) {
+                yield* mcpSessionRegistry.revokeUnboundThread(input.threadId);
+              }
               const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
               const entry: LiveSessionEntry = {
                 attachedThreadIds: new Set([input.threadId]),
