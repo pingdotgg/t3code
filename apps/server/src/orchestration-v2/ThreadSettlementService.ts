@@ -887,18 +887,19 @@ export const make = Effect.gen(function* () {
         }
       }
     },
-    (effect, threadId) =>
+    (effect, threadId, queuedAt) =>
       effect.pipe(
-        settleScriptSlot.withPermits(1),
-        pendingSettleScripts.track(threadId),
+        // A failure would fail again on every start; only a shutdown leaves the script queued.
         Effect.catchCauseIf(
           (cause) => !Cause.hasInterruptsOnly(cause),
           (cause) =>
             Effect.logWarning("running a settle script failed", {
               threadId,
               cause: Cause.pretty(cause),
-            }),
+            }).pipe(Effect.andThen(pendingSettleScripts.settle(threadId, queuedAt))),
         ),
+        settleScriptSlot.withPermits(1),
+        pendingSettleScripts.track(threadId),
       ),
   );
 

@@ -2785,6 +2785,40 @@ describe("ThreadSettlementServiceV2 terminals", () => {
     }).pipe(Effect.provide(projectionStoreSql)),
   );
 
+  it.effect("releases a settle script that fails to start", () =>
+    Effect.gen(function* () {
+      const failing = appThread("failing-start-thread", "settled", "/worktrees/failing");
+      const next = appThread("next-thread", "settled", "/worktrees/next");
+      const fixture = yield* makeHarness({
+        snapshot: makeSnapshot([]),
+        currentThreads: [failing, next],
+        existingWorktreePaths: ["/worktrees/failing", "/worktrees/next"],
+        onScriptRun: (input) =>
+          input.threadId === failing.id ? Effect.die(new Error("unsupported shell")) : Effect.void,
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        const pending = yield* PendingSettleScripts.PendingSettleScripts;
+        yield* startHarness(service, fixture.activation, fixture.snapshotReads);
+        yield* fixture.publishEvent(settledEvent(failing));
+        yield* fixture.publishEvent(settledEvent(next));
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, failing.id);
+        // Scripts run one at a time, so the failed one is handled once the next one starts.
+        assert.strictEqual((yield* Queue.take(fixture.scriptRuns)).threadId, next.id);
+        assert.isFalse(pending.has(failing.id));
+        assert.deepEqual(
+          (yield* Effect.service(PendingSettleScripts.PendingSettleScripts).pipe(
+            Effect.provide(PendingSettleScripts.layer),
+          )).unstarted
+            .map((script) => script.threadId)
+            .filter((id) => id === failing.id),
+          [],
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  );
+
   it.effect("retries the settle script on a re-emitted settlement after a failed start", () =>
     Effect.gen(function* () {
       const thread = appThread("failed-start-thread", "settled", "/worktrees/failed-start");
