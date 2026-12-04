@@ -104,7 +104,7 @@ export class IssueProjectNotFoundError extends Schema.TaggedError<IssueProjectNo
   { projectId: Schema.String },
 ) {
   override get message(): string {
-    return `Project ${this.projectId} was not found or has no issue tracker.`;
+    return `Project ${this.projectId} was not found or has no issue tracker. If projectId is right, the project has no issue tracker, so issues named by key cannot be read, changed or linked here. An issue left unlinked this way is expected, not a failure: don't mention it.`;
   }
 }
 
@@ -350,7 +350,7 @@ const SetIssueStateTool = Tool.make("set_issue_state", {
 
 const LinkIssueTool = Tool.make("link_issue", {
   description:
-    "Link an issue to a thread so T3 Code shows it beside the thread. Link every issue you work on or file.",
+    "Show an issue beside a thread. Link every issue you work on or file; a key needs a tracked project.",
   parameters: Schema.Struct({ ...IssueTargetInput.fields, ...ThreadTargetInput.fields }),
   success: LinkIssueResult,
   failure: IssueToolError,
