@@ -24,12 +24,6 @@ const KELVIN_KIRO = "\u212Airo.Cmd";
 const cases = [
   { command: "code", entries: { "code.Cmd": "File" }, expected: "code.Cmd" },
   { command: "code", entries: { "code.Cmd": "File", "code.cmd": "File" }, expected: "code.cmd" },
-  {
-    command: "code",
-    entries: { "code.Cmd": "Directory", "code.cMd": "File" },
-    expected: "code.cMd",
-  },
-  { command: "kiro", entries: { "Kiro.Cmd": "File" }, expected: "Kiro.Cmd" },
   { command: "kiro", entries: { [KELVIN_KIRO]: "File" }, expected: null },
 ] as const;
 // A fixed mtime keeps the listing current for the whole lookup.

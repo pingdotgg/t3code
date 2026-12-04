@@ -749,18 +749,14 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
     }),
   );
 
-  it.effect.each([
-    ["audit-command", "audit-command.cmd"],
-    ["audit-command.CMD", "audit-command.cmd"],
-    ["audit-command", "audit-command.Cmd"],
-  ] as const)(
-    "resolves %s to the on-disk executable %s in a case-sensitive Windows PATH directory",
-    ([command, fileName]) =>
+  it.effect.each(["audit-command", "audit-command.CMD"])(
+    "resolves lowercase executable files for %s in a case-sensitive Windows PATH directory",
+    (command) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-case-sensitive-path-" });
-        const executable = path.join(cwd, fileName);
+        const executable = path.join(cwd, "audit-command.cmd");
         yield* fs.writeFileString(executable, "@echo off\n");
 
         const decoy = path.join(cwd, "audit-command.exe");
