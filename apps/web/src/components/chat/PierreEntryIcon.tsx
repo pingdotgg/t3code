@@ -1,7 +1,7 @@
 import { FileIcon, FolderIcon } from "lucide-react";
 import { memo } from "react";
 
-import { ensurePierreIconSprite, resolvePierreIconForEntry } from "../../pierre-icons";
+import { ensurePierreIconSymbol, resolvePierreIconForEntry } from "../../pierre-icons";
 import { cn } from "~/lib/utils";
 
 const ICON_COLORS: Record<string, readonly [light: string, dark: string]> = {
@@ -59,9 +59,6 @@ const ICON_COLORS: Record<string, readonly [light: string, dark: string]> = {
   zip: ["#d47628", "#ffa359"],
 };
 
-// Every icon references the one shared sprite, so it is in the document before any renders.
-ensurePierreIconSprite();
-
 export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   pathValue: string;
   kind: "file" | "directory";
@@ -80,16 +77,20 @@ export const PierreEntryIcon = memo(function PierreEntryIcon(props: {
   }
 
   const colors = ICON_COLORS[icon.token ?? "default"] ?? ICON_COLORS.default;
+  const iconName = icon.name;
   return (
     <svg
+      ref={(node) => {
+        if (node) ensurePierreIconSymbol(iconName);
+      }}
       aria-hidden="true"
-      data-pierre-icon={icon.name}
+      data-pierre-icon={iconName}
       data-icon-token={icon.token}
       className={cn("size-4 shrink-0", props.className)}
       style={{ color: colors?.[props.theme === "light" ? 0 : 1] }}
       viewBox="0 0 16 16"
     >
-      <use href={`#${icon.name}`} />
+      <use href={`#${iconName}`} />
     </svg>
   );
 });
