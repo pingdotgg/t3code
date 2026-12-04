@@ -1110,7 +1110,10 @@ function TerminalSessionViewport({
 
       function handleBeforeKey(event: KeyboardEvent): boolean {
         const currentKeybindings = readKeybindings();
-        const options = { context: { terminalFocus: true, terminalOpen: true } };
+        const threadContext = readThreadShortcutContext();
+        const options = {
+          context: { terminalFocus: true, terminalOpen: threadContext.terminalOpen },
+        };
         if (preventTerminalCloseShortcut(event, currentKeybindings)) {
           return false;
         }
@@ -1123,7 +1126,7 @@ function TerminalSessionViewport({
           isDiffToggleShortcut(event, currentKeybindings, options) ||
           // Match Sidebar's context, or a key it will reject skips the shell.
           isThreadNavigationShortcut(event, currentKeybindings, {
-            context: { ...readThreadShortcutContext(), terminalFocus: true },
+            context: { ...threadContext, terminalFocus: true },
           })
         ) {
           return false;
