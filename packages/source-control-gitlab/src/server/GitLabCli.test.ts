@@ -510,3 +510,31 @@ layer("GitLabCli.layer", (it) => {
     }),
   );
 });
+
+// glab reads its keyring through godbus like gh, so with no session bus to find it autolaunches
+// a `dbus-daemon` pair that outlives it.
+it.effect("turns the D-Bus session bus off for glab when godbus would autolaunch one", () =>
+  Effect.gen(function* () {
+    const envs: Array<NodeJS.ProcessEnv | undefined> = [];
+    const run: SourceControlHost.SourceControlHost["Service"]["process"]["run"] = (spawn) =>
+      Effect.sync(() => {
+        envs.push(spawn.env);
+        return processOutput("");
+      });
+    yield* Effect.gen(function* () {
+      const glab = yield* GitLabCli.GitLabCli;
+      yield* glab.execute({ cwd: "/repo", args: ["auth", "status", "--all"] });
+    }).pipe(
+      Effect.provide(
+        GitLabCli.layer.pipe(
+          Layer.provide(TestSourceControlHost.layer({ process: { run } })),
+          Layer.provide(FileSystem.layerNoop({ exists: () => Effect.succeed(false) })),
+        ),
+      ),
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.UserId, 1000),
+      Effect.provideService(HostProcess.Environment, {}),
+    );
+    expect(envs.at(-1)?.DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
+  }),
+);
