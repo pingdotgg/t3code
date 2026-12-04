@@ -2440,7 +2440,7 @@ it("reports a denied clipboard write for a CSV past the 1 MB preview", async () 
   await userEvent.click(page.getByRole("menuitem", { name: "Copy contents" }));
   await expect.element(page.getByText("Could not copy file")).toBeVisible();
   expect(write).toHaveBeenCalledWith(csv);
-  expect(page.getByRole("menuitem", { name: "Copied" }).query()).toBeNull();
+  await expect.element(page.getByRole("menu")).not.toBeInTheDocument();
 });
 
 it.each([

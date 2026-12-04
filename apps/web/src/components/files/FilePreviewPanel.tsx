@@ -1645,6 +1645,7 @@ function FilePreviewPanelContent({
     !renderMermaid &&
     file.data?.truncated === true;
   const copyLargeText = useRef<(() => Promise<string>) | null>(null);
+  const [fileActionsOpen, setFileActionsOpen] = useState(false);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(previewPath ?? ""),
@@ -1946,7 +1947,7 @@ function FilePreviewPanelContent({
               handleSave !== null ||
               (showsLargeText && absolutePath !== null && relativePath !== null) ||
               (foldActions && canAddToChat) ? (
-                <Menu>
+                <Menu open={fileActionsOpen} onOpenChange={setFileActionsOpen}>
                   <Tooltip>
                     <TooltipTrigger
                       render={
@@ -2004,6 +2005,7 @@ function FilePreviewPanelContent({
                         draftCwd={draft ? cwd : null}
                         name={relativePath}
                         copyContents={copyLargeText}
+                        onCopyFailed={() => setFileActionsOpen(false)}
                       />
                     ) : null}
                     {canOpenInBrowser ? (
@@ -2334,18 +2336,22 @@ function LargeFileActions(props: {
   draftCwd: string | null;
   name: string;
   copyContents: RefObject<(() => Promise<string>) | null>;
+  /** The menu stays open after a copy to show "Copied"; a failure's toast would sit under it. */
+  onCopyFailed: () => void;
 }) {
   const gt = useGT();
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const { copyToClipboard, isCopied: hasCopied } = useCopyToClipboard<string>({
     target: namedClipboardTarget(props.name),
     onCopy: setCopiedPath,
-    onError: (error) =>
+    onError: (error) => {
+      props.onCopyFailed();
       toastManager.add({
         type: "error",
         title: gt`Could not copy file`,
         description: error.message,
-      }),
+      });
+    },
   });
   const isCopied = hasCopied && copiedPath === props.absolutePath;
   const [saving, setSaving] = useState(false);
@@ -2354,6 +2360,7 @@ function LargeFileActions(props: {
     largeFileResource(props.threadRef, props.absolutePath, props.draftCwd),
   );
   const showError = (cause: unknown) => {
+    props.onCopyFailed();
     toastManager.add({
       type: "error",
       title: gt`Could not read file`,
