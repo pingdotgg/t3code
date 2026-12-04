@@ -361,11 +361,15 @@ export function readThreadShell(ref: ScopedThreadRef): EnvironmentThreadShell | 
   return appAtomRegistry.get(environmentThreadShells.threadShellAtom(ref));
 }
 
-export function waitForThreadShell(ref: ScopedThreadRef, timeoutMs = 5_000): Promise<boolean> {
+export function waitForThreadShell(
+  ref: ScopedThreadRef,
+  timeoutMs = 5_000,
+  ready: (thread: EnvironmentThreadShell) => boolean = () => true,
+): Promise<boolean> {
   return waitForAtomValue({
     registry: appAtomRegistry,
     atom: environmentThreadShells.threadShellAtom(ref),
-    predicate: (thread) => thread !== null,
+    predicate: (thread) => thread !== null && ready(thread),
     timeoutMs,
   });
 }

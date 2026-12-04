@@ -157,8 +157,14 @@ export function useStartSideChat() {
         createdAt: new Date().toISOString(),
       },
     });
-    // A lost reply may hide a message the server accepted; show the side chat, not a draft.
-    if (turn._tag === "Failure" && !isAtomCommandOutcomeUnknown(turn)) {
+    // A lost reply may hide a message the server accepted; it is sent once the side chat shows it.
+    if (
+      turn._tag === "Failure" &&
+      !(
+        isAtomCommandOutcomeUnknown(turn) &&
+        (await waitForThreadShell(targetRef, sideChatHasStarted))
+      )
+    ) {
       alertFailure(turn, gt`Could not send the side chat message.`);
       discard();
       return false;
