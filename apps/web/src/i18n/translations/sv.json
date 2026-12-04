@@ -19395,7 +19395,10 @@
   "027d70661a6fc7ac": "Genomsök Git- och värdintegrationer igen",
   "847dfcd39ed0f9a5": "Anslut en miljö för att granska dess versionshanteringsverktyg och värdintegrationer.",
   "f3cd1ab45268f350": "läs- och skrivåtkomst till pull requests och innehåll",
+  "227aec079fdefc5f": "behörigheten Code (Read & write) i den organisationen",
+  "c9014c5d02389c14": "varje organisation autentiserar sig med sin egen token i az och vid direkta läsningar",
   "eca00c837b4b287f": ["Token för ", ["host"]],
+  "e42b6d84d3fa8916": ["Känns inte igen. Prova ", ["example"], "."],
   "e35363e1e444e3b5": [
     "Ingen token sparad; servern använder ",
     ["envVar"],
@@ -19445,7 +19448,39 @@
     },
     "."
   ],
+  "9b902248b7e194dd": [
+    "En token som sparas här har företräde framför ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " och inloggningen i ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    ". Det innebär att ",
+    {
+      "i": 5,
+      "v": "v"
+    },
+    ". Ge token ",
+    {
+      "i": 6,
+      "v": "v"
+    },
+    "."
+  ],
   "c3b322e041dd88da": "Skapa en token",
+  "0c66be22365ace69": "Organisation",
   "ded875ce84c22d60": "Token",
   "64f07bc30640ed5c": "Commit-meddelanden och titlar och beskrivningar för pull requests följer varje projekts historik.",
   "ca81a81ea1106af9": "Prefix enligt Conventional Commits, med korta titlar och beskrivningar för pull requests.",

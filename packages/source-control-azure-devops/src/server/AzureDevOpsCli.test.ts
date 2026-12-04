@@ -9,6 +9,7 @@ import { VcsProcessExitError, VcsProcessSpawnError } from "@t3tools/contracts";
 
 import type * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
+import * as AzureDevOpsCredentials from "./AzureDevOpsCredentials.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { AzureCliInstallLocation, type AzureCliInstall } from "./azureCliLauncher.ts";
@@ -24,23 +25,30 @@ const processOutput = (stdout: string): SourceControlHost.SourceControlProcessOu
 });
 
 const mockRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
+const mockGit = vi.fn(() => Effect.succeed(processOutput("")));
 
 // The CLI layer is exercised on a host that spawns `az` itself, so the launcher upgrade stays out of these assertions.
 const layerSupport = Layer.mergeAll(
   TestSourceControlHost.layer({
     // No remotes: these cases leave `--detect true` to az.
     process: {
-      run: (input) =>
-        input.command === "git" ? Effect.succeed(processOutput("")) : mockRun(input),
+      run: (input) => (input.command === "git" ? mockGit() : mockRun(input)),
     },
   }),
   NodeServices.layer,
   Layer.succeed(HostProcess.Platform, "linux"),
 );
-const layer = Layer.mergeAll(AzureDevOpsCli.layer.pipe(Layer.provide(layerSupport)), layerSupport);
+const layer = Layer.mergeAll(
+  AzureDevOpsCli.layer.pipe(
+    Layer.provide(AzureDevOpsCredentials.layer),
+    Layer.provide(layerSupport),
+  ),
+  layerSupport,
+);
 
 afterEach(() => {
   mockRun.mockReset();
+  mockGit.mockReset();
 });
 
 describe("AzureDevOpsCli.layer", () => {
@@ -243,8 +251,15 @@ describe("AzureDevOpsCli.layer", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("looks up a project/repository path as that project's repository", () =>
+  it.effect("looks up a project/repository using CLI defaults outside a Git repository", () =>
     Effect.gen(function* () {
+      mockGit.mockReturnValueOnce(
+        Effect.succeed({
+          ...processOutput(""),
+          exitCode: ChildProcessSpawner.ExitCode(128),
+          stderr: "fatal: not a git repository (or any of the parent directories): .git\n",
+        }),
+      );
       mockRun.mockReturnValueOnce(
         Effect.succeed(
           processOutput(
@@ -291,6 +306,7 @@ describe("AzureDevOpsCli.layer", () => {
       ) =>
         Effect.gen(function* () {
           mockRun.mockReset();
+          mockGit.mockReset();
           for (const stdout of outputs) {
             mockRun.mockReturnValueOnce(Effect.succeed(processOutput(stdout)));
           }
@@ -711,6 +727,16 @@ describe("primaryRemoteUrl", () => {
     [
       `origin\t${azure("origin")[1]} (fetch) [blob:none]\norigin\tpush-url (push)\n`,
       azure("origin")[1],
+    ],
+    [
+      "origin\tssh://git@github.com/acme/repo (fetch)\norigin\tssh://git@github.com/acme/repo (push)\n" +
+        `upstream\t${azure("upstream")[1]} (fetch)\nupstream\t${azure("upstream")[1]} (push)\n`,
+      azure("upstream")[1],
+    ],
+    [
+      "origin\thttps://tfs.example.com/p/_git/r (fetch)\norigin\thttps://tfs.example.com/p/_git/r (push)\n" +
+        `upstream\t${azure("upstream")[1]} (fetch)\nupstream\t${azure("upstream")[1]} (push)\n`,
+      "https://tfs.example.com/p/_git/r",
     ],
     [
       remotes(["origin", "https://dev.azure.com/acme/My Project/_git/My Repo"]),

@@ -18,6 +18,7 @@ import {
   ResponseStreamingMode,
   ServerSettings,
   ServerSettingsError,
+  SettingsSecretUnresolvedError,
   type ServerSettingsPatch,
   type ManagedPolicySummary,
   globalIdleCompaction,
@@ -65,6 +66,7 @@ import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
   sourceControlHostSecretName,
+  type SourceControlHostSecretSlot,
 } from "./sourceControl/sourceControlHostSecrets.ts";
 import {
   forgetMissingMcpServerSecrets,
@@ -342,6 +344,17 @@ export class ServerSettingsService extends Context.Service<
     readonly managedPolicy?: ManagedPolicySummary | undefined;
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    /**
+     * The settings as saved, with each stored secret still a placeholder. It reads no secret, so
+     * it answers whether a credential is saved even when the secret store cannot be read.
+     */
+    readonly getStoredSettings?: Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    /** Read the secret behind a redacted source-control credential. */
+    readonly readSourceControlSecret?: (
+      slot: SourceControlHostSecretSlot,
+    ) => Effect.Effect<string, SettingsSecretUnresolvedError>;
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,
@@ -1028,32 +1041,45 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const loadSettingsFromDisk = Effect.gen(function* () {
-    let settings = managed.defaults;
-    let legacyProviders: Readonly<Record<string, unknown>> | undefined;
-    let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
+  const readSettingsFile = Effect.gen(function* () {
+    const file = (yield* readConfigExists)
+      ? decodeSettingsFile(yield* readRawConfig, managed)
+      : { settings: managed.defaults, legacy: undefined, failure: undefined };
     let parseFailure = Option.none<unknown>();
-
-    if (yield* readConfigExists) {
-      const file = decodeSettingsFile(yield* readRawConfig, managed);
-      if (file.legacy !== undefined) {
-        legacyProviders = file.legacy.providers;
-        legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
-      }
-      settings = file.settings;
-      if (file.failure !== undefined) {
-        parseFailure = Option.some(Cause.squash(file.failure));
-        yield* Effect.logWarning("failed to parse settings.json, using defaults", {
-          path: settingsPath,
-          issues: Cause.pretty(file.failure),
-          cause: file.failure,
-        });
-      }
+    if (file.failure !== undefined) {
+      parseFailure = Option.some(Cause.squash(file.failure));
+      yield* Effect.logWarning("failed to parse settings.json, using defaults", {
+        path: settingsPath,
+        issues: Cause.pretty(file.failure),
+        cause: file.failure,
+      });
     }
-    // Settings saved by a server that kept the mode in `compactIdleThreads` move
-    // it to `idleCompaction`, so that switch goes to clients as a boolean. The
-    // defaults gain the field too, which tells clients this server reads modes.
-    settings = withIdleCompaction(settings, globalIdleCompaction(settings));
+    // Migrate the old setting that kept the mode in the compactIdleThreads switch.
+    const settings = withIdleCompaction(file.settings, globalIdleCompaction(file.settings));
+    return { settings, legacy: file.legacy, parseFailure };
+  });
+
+  const cacheOptions = {
+    capacity: 1,
+    timeToLive: (exit: Exit.Exit<unknown, unknown>) =>
+      Exit.isSuccess(exit) ? Duration.infinity : Duration.zero,
+  };
+  const storedSettingsCache = yield* Cache.makeWith(
+    (_key: typeof cacheKey) => readSettingsFile,
+    cacheOptions,
+  );
+  const getStoredSettingsFile = Cache.get(storedSettingsCache, cacheKey);
+  const cacheWrittenSettings = (settings: ServerSettings) =>
+    Cache.set(storedSettingsCache, cacheKey, {
+      settings,
+      legacy: undefined,
+      parseFailure: Option.none(),
+    });
+
+  const loadSettingsFromDisk = Effect.gen(function* () {
+    const { settings, legacy, parseFailure } = yield* getStoredSettingsFile;
+    const legacyProviders = legacy?.providers;
+    const legacySourceControl = { bitbucket: legacy?.bitbucket, github: legacy?.github };
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);
@@ -1152,6 +1178,7 @@ const make = Effect.gen(function* () {
       hasLegacySourceControl
     ) {
       yield* writeSettingsAtomically(migrated);
+      yield* cacheWrittenSettings(migrated);
       for (const move of sourceControlMigration.secretMoves) {
         yield* secretStore.remove(move.from).pipe(Effect.ignore);
       }
@@ -1159,15 +1186,16 @@ const make = Effect.gen(function* () {
     return { settings: migrated, parseFailure };
   });
 
-  const settingsCache = yield* Cache.makeWith((_key: typeof cacheKey) => loadSettingsFromDisk, {
-    capacity: 1,
-    timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
-  });
+  const settingsCache = yield* Cache.makeWith(
+    (_key: typeof cacheKey) => loadSettingsFromDisk,
+    cacheOptions,
+  );
 
   const getSettingsFromCache = Cache.get(settingsCache, cacheKey).pipe(
     Effect.map((loaded) => loaded.settings),
   );
-  const reloadSettings = Cache.invalidate(settingsCache, cacheKey).pipe(
+  const reloadSettings = Cache.invalidate(storedSettingsCache, cacheKey).pipe(
+    Effect.andThen(Cache.invalidate(settingsCache, cacheKey)),
     Effect.andThen(Cache.get(settingsCache, cacheKey)),
   );
 
@@ -1527,6 +1555,7 @@ const make = Effect.gen(function* () {
               yield* rollbackSecretChanges;
               return yield* Effect.failCause(writeExit.cause);
             }
+            yield* cacheWrittenSettings(next);
             yield* Cache.set(settingsCache, cacheKey, {
               settings: next,
               parseFailure: Option.none(),
@@ -1697,6 +1726,27 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    getStoredSettings: getStoredSettingsFile.pipe(
+      Effect.flatMap(({ settings, parseFailure }) =>
+        Option.isSome(parseFailure)
+          ? Effect.fail(
+              new ServerSettingsError({
+                settingsPath,
+                operation: "read-file",
+                cause: parseFailure.value,
+              }),
+            )
+          : Effect.succeed(toEffective(settings)),
+      ),
+    ),
+    readSourceControlSecret: Effect.fn("serverSettings.readSourceControlSecret")(function* (slot) {
+      const provider = "secret store";
+      const stored = yield* secretStore
+        .get(sourceControlHostSecretName(slot))
+        .pipe(Effect.mapError((cause) => new SettingsSecretUnresolvedError({ provider, cause })));
+      if (Option.isNone(stored)) return yield* new SettingsSecretUnresolvedError({ provider });
+      return textDecoder.decode(stored.value);
+    }),
     updateSettings: (patch) =>
       updateAndPersistSettings(patch, (current) =>
         ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(

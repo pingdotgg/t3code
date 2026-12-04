@@ -19572,7 +19572,10 @@
   "027d70661a6fc7ac": "Git- und Hosting-Integrationen erneut scannen",
   "847dfcd39ed0f9a5": "Verbinde eine Umgebung, um ihre Versionskontroll-Tools und Hosting-Integrationen zu untersuchen.",
   "f3cd1ab45268f350": "Lese- und Schreibzugriff auf Pull Requests und Inhalte",
+  "227aec079fdefc5f": "den Bereich Code (Read & write) in dieser Organisation",
+  "c9014c5d02389c14": "jede Organisation authentifiziert sich mit ihrem eigenen Token in az und bei direkten Lesezugriffen",
   "eca00c837b4b287f": [["host"], "-Token"],
+  "e42b6d84d3fa8916": ["Nicht erkannt. Versuchen Sie ", ["example"], "."],
   "e35363e1e444e3b5": [
     "Kein Token gespeichert; der Server verwendet ",
     ["envVar"],
@@ -19622,7 +19625,39 @@
     },
     "."
   ],
+  "9b902248b7e194dd": [
+    "Ein hier gespeichertes Token hat Vorrang vor ",
+    {
+      "t": "code",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " und der Anmeldung bei ",
+    {
+      "t": "code",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    ". So gilt: ",
+    {
+      "i": 5,
+      "v": "v"
+    },
+    ". Weisen Sie dem Token ",
+    {
+      "i": 6,
+      "v": "v"
+    },
+    " zu."
+  ],
   "c3b322e041dd88da": "Token erstellen",
+  "0c66be22365ace69": "Organisation",
   "ded875ce84c22d60": "Token",
   "64f07bc30640ed5c": "Commit-Nachrichten sowie Titel und Beschreibungen von Pull Requests richten sich nach dem Verlauf des jeweiligen Projekts.",
   "ca81a81ea1106af9": "Conventional-Commit-Präfixe, mit kurzen Titeln und Beschreibungen für Pull Requests.",
