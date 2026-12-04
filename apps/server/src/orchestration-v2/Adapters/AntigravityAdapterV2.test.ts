@@ -5646,7 +5646,7 @@ describe("AntigravityAdapterV2 empty model catalog recovery", () => {
       assert.equal(spawns, 2);
       assert.instanceOf(offlineError, ProviderAdapter.ProviderAdapterTurnStartError);
       const startError = offlineError as ProviderAdapter.ProviderAdapterTurnStartError;
-      assert.notEqual(startError.refusedBeforePrompt, true);
+      assert.isTrue(startError.refusedBeforePrompt);
       assert.equal((startError.cause as { _tag?: string })._tag, "AcpRequestError");
       assert.equal((startError.cause as { code?: number }).code, -32603);
 
