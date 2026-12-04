@@ -32,6 +32,7 @@ const cacheCodec = Schema.fromJsonString(
     version: Schema.Number,
     key: Schema.String,
     environment: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+    fromUserShell: Schema.optionalKey(Schema.Boolean),
   }),
 );
 const encodeCache = Schema.encodeSync(cacheCodec);
@@ -357,6 +358,7 @@ describe("DesktopShellEnvironment", () => {
         const cachePath = `${stateDir}/shell-environment-cache.json`;
         const cached = yield* fs.readFileString(cachePath).pipe(Effect.flatMap(decodeCache));
         assert.equal(cached.environment.PATH, "/old/bin:/usr/bin");
+        assert.isTrue(cached.fromUserShell);
         assert.equal(cached.environment.PNPM_HOME, "/old/pnpm");
         assert.notProperty(cached.environment, "SSH_AUTH_SOCK");
         const started = yield* Deferred.make<void>();
@@ -482,6 +484,7 @@ describe("DesktopShellEnvironment", () => {
             SSH_AUTH_SOCK: "/stale.sock",
             NODE_OPTIONS: "--bad",
           },
+          fromUserShell: true,
         });
         const cachePath = `${stateDir}/shell-environment-cache.json`;
         yield* fs.writeFileString(cachePath, contents);
@@ -500,7 +503,7 @@ describe("DesktopShellEnvironment", () => {
           platform: "darwin",
           handler: (command) =>
             fallbackAnswered && command._tag === "StandardCommand" && command.command === "/bin/zsh"
-              ? envOutput({ PATH: "/fallback/bin", DO_NOT_TRACK: "1" })
+              ? envOutput({ PATH: "/fallback/bin", HOMEBREW_PREFIX: "/fallback/brew" })
               : { output: "", exitCode: 7 },
           use: (service) =>
             Effect.gen(function* () {
@@ -515,12 +518,12 @@ describe("DesktopShellEnvironment", () => {
             }),
         });
         assert.equal(prepared, fallbackAnswered);
-        // A fallback adds its folders and an opt-out the cache lacks, without hiding the cache.
+        // A fallback adds its folders and a value the cache lacks, without hiding the cache.
         assert.equal(
           env.PATH,
           fallbackAnswered ? "/cached/bin:/usr/bin:/fallback/bin" : "/cached/bin:/usr/bin",
         );
-        assert.equal(env.DO_NOT_TRACK, fallbackAnswered ? "1" : undefined);
+        assert.equal(env.HOMEBREW_PREFIX, fallbackAnswered ? "/fallback/brew" : undefined);
         assert.equal(env.__MISE_DIFF, "cached-mise");
         assert.equal(env.JAVA_HOME, "/launcher/java");
         assert.equal(env.PNPM_HOME, "/cached/pnpm");
@@ -533,34 +536,57 @@ describe("DesktopShellEnvironment", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("lets a later fallback answer replace a cache that only a fallback wrote", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const stateDir = yield* fs.makeTempDirectoryScoped();
-      const cachePath = `${stateDir}/shell-environment-cache.json`;
-      const launch = (fallbackPath: string) => {
-        const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
-        return runShellEnvironment({
-          env,
-          stateDir,
-          platform: "linux",
-          handler: (command) =>
-            command._tag === "StandardCommand" && command.command === "/bin/bash"
-              ? envOutput({ PATH: fallbackPath })
-              : { output: "", exitCode: 7 },
-        }).pipe(Effect.as(env), Effect.provide(Logger.layer([])));
-      };
-      const cachedPath = fs.readFileString(cachePath).pipe(
-        Effect.flatMap(decodeCache),
-        Effect.map((cache) => cache.environment.PATH),
-      );
+  it.effect.each([
+    { cacheAge: "current", platform: "linux" },
+    { cacheAge: "pre-upgrade", platform: "linux" },
+    { cacheAge: "pre-upgrade", platform: "darwin" },
+  ] as const)(
+    "lets a later fallback answer replace a $cacheAge $platform cache that only a fallback wrote",
+    ({ cacheAge, platform }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const cachePath = `${stateDir}/shell-environment-cache.json`;
+        const fallbackShell = platform === "darwin" ? "/bin/zsh" : "/bin/bash";
+        const launch = (fallbackPath: string) => {
+          const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
+          return runShellEnvironment({
+            env,
+            stateDir,
+            platform,
+            handler: (command) =>
+              command._tag === "StandardCommand" && command.command === fallbackShell
+                ? envOutput({ PATH: fallbackPath })
+                : { output: "", exitCode: 7 },
+          }).pipe(Effect.as(env), Effect.provide(Logger.layer([])));
+        };
+        const cachedPath = fs.readFileString(cachePath).pipe(
+          Effect.flatMap(decodeCache),
+          Effect.map((cache) => cache.environment.PATH),
+        );
 
-      yield* launch("/bash/bin");
-      assert.equal(yield* cachedPath, "/bash/bin:/usr/bin");
-      const env = yield* launch("/bash2/bin");
-      assert.equal(env.PATH, "/bash2/bin:/usr/bin");
-      assert.equal(yield* cachedPath, "/bash2/bin:/usr/bin");
-    }).pipe(Effect.provide(NodeServices.layer)),
+        if (cacheAge === "pre-upgrade") {
+          // Older releases wrote no provenance marker, even when only the fallback shell answered.
+          yield* fs.writeFileString(
+            cachePath,
+            encodeCache({
+              version: 1,
+              key: `["${platform}","/test-home","/usr/bin/fish",""]`,
+              environment: { PATH: "/fallback/bin:/usr/bin", HOMEBREW_PREFIX: "/fallback/brew" },
+            }),
+          );
+        } else {
+          yield* launch("/fallback/bin");
+        }
+        assert.equal(yield* cachedPath, "/fallback/bin:/usr/bin");
+        const env = yield* launch("/fallback2/bin");
+        assert.equal(env.PATH, "/fallback2/bin:/usr/bin");
+        assert.equal(
+          env.HOMEBREW_PREFIX,
+          cacheAge === "pre-upgrade" ? "/fallback/brew" : undefined,
+        );
+        assert.equal(yield* cachedPath, "/fallback2/bin:/usr/bin");
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("cancels background discovery when the application scope closes", () =>
