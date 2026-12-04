@@ -10621,6 +10621,44 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "keeps a file another process stages while a hook rejects a whole-project commit",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* writeTextFile(cwd, "notes", "baseline\n");
+          yield* writeTextFile(cwd, "selected", "baseline\n");
+          yield* initRepoWithCommit(cwd);
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          yield* writeTextFile(cwd, "selected", "original staged content\n");
+          yield* git(cwd, ["add", "--", "selected"]);
+          yield* writeTextFile(cwd, "selected", "working copy for attempted commit\n");
+          // Git releases the index lock before pre-commit, so a terminal can stage while it runs.
+          yield* writeTextFile(
+            cwd,
+            ".git/hooks/pre-commit",
+            [
+              "#!/bin/sh",
+              "unset GIT_INDEX_FILE",
+              "echo 'separately staged while checks ran' > notes",
+              "git add -- notes || exit 2",
+              "echo 'still editing' > notes",
+              "exit 1",
+              "",
+            ].join("\n"),
+          );
+          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+          const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+          yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+
+          assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+          assert.equal(yield* git(cwd, ["show", ":notes"]), "separately staged while checks ran");
+        }),
+    );
+
     const commitWithHooks = (
       hooks: Record<string, string>,
       options: {
