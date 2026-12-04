@@ -56,7 +56,12 @@ import {
   WorkflowReferencePanel,
 } from "./WorkflowReferences";
 import WorkflowThreadPane from "./WorkflowThreadPane";
-import { RelativeLabel, WorkflowChip, WorkflowRunFeed } from "./WorkflowRunFeed";
+import {
+  RelativeLabel,
+  WorkflowChip,
+  WorkflowRunFeed,
+  type WorkflowThreadTarget,
+} from "./WorkflowRunFeed";
 import { useWorkflowRunPhase, WORKFLOW_TONE_TEXT, WorkflowRunTrack } from "./WorkflowRunProgress";
 import { WorkflowsEmpty } from "./WorkflowsEmpty";
 import {
@@ -191,6 +196,7 @@ export function WorkflowInbox({
   shownTab,
   onOpenReference,
   onCloseLinked,
+  onOpenThread,
   onOpenDefinitions,
 }: {
   readonly environmentId: EnvironmentId;
@@ -212,6 +218,8 @@ export function WorkflowInbox({
     opener: HTMLButtonElement | null,
   ) => void;
   readonly onCloseLinked: () => void;
+  /** Shows an agent step's thread in place of the detail, on the environment it runs in. */
+  readonly onOpenThread: (runId: string, thread: WorkflowThreadTarget) => void;
   readonly onOpenDefinitions: () => void;
 }) {
   const gt = useGT();
@@ -356,8 +364,19 @@ export function WorkflowInbox({
       ? null
       : serverEnvironment.workflowRun({ environmentId, input: { runId: detailRunId } }),
   );
+  // A question asked by a run the row's run invoked: the row's own run lists items too.
+  const rowDetail = useEnvironmentQuery(
+    selected === null || selected.runId === detailRunId
+      ? null
+      : serverEnvironment.workflowRun({ environmentId, input: { runId: selected.runId } }),
+  );
   const links =
-    selected === null ? null : workflowInboxLinks(selected, detail.data?.references ?? []);
+    selected === null
+      ? null
+      : workflowInboxLinks(selected, [
+          ...(detail.data?.references ?? []),
+          ...(rowDetail.data?.references ?? []),
+        ]);
   const shownReference =
     shownTab === null || links === null
       ? null
@@ -870,7 +889,11 @@ export function WorkflowInbox({
         tab={shownTab}
         reference={shownReference}
         // A link can name an item the picked run does not have, as one opened with no run does.
-        missing={shownReference === null && detail.data != null}
+        missing={
+          shownReference === null &&
+          detail.data != null &&
+          (selected?.runId === detailRunId || rowDetail.data != null)
+        }
         boxRef={viewerBox}
         scrollRef={attachViewerScroll}
         backTo={runShown ? "run" : "question"}
@@ -892,19 +915,7 @@ export function WorkflowInbox({
       onSelect={(runId) => {
         if (runId !== null) onOpenRun(runId);
       }}
-      onOpenThread={(thread) =>
-        onOpenReference(
-          node.run.runId,
-          {
-            kind: "thread",
-            key: thread.threadId,
-            address: { threadId: thread.threadId },
-            title: "",
-            url: null,
-          },
-          null,
-        )
-      }
+      onOpenThread={(thread) => onOpenThread(node.run.runId, thread)}
       onOpenReference={(reference, opener) => openLink(reference, opener)}
       {...(decides ? { onDecide: closeRun } : {})}
       context={context}

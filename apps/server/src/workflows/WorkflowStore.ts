@@ -1435,7 +1435,10 @@ export const make = Effect.gen(function* () {
           SELECT run_id, name, kind, status, started_at,
             SUM(status = 'completed') OVER (PARTITION BY run_id) AS done,
             SUM(status = 'failed') OVER (PARTITION BY run_id) AS failed,
-            ROW_NUMBER() OVER (PARTITION BY run_id ORDER BY started_at DESC, rowid DESC) AS latest
+            -- With steps in parallel, one still running is the current one, not the last started.
+            ROW_NUMBER() OVER (
+              PARTITION BY run_id ORDER BY status = 'running' DESC, started_at DESC, rowid DESC
+            ) AS latest
           FROM workflow_steps
           WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
             AND name NOT LIKE 'title/%' AND name NOT LIKE 'subject/%'

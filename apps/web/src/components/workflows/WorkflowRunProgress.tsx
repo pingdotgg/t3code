@@ -79,8 +79,12 @@ export function useWorkflowRunPhase(node: WorkflowRunNode): {
   const ended = run.endedAt !== null;
   const step = run.progress?.step ?? null;
   const onStep = !ended && step !== null && state.tone !== "input" && state.tone !== "failed";
-  const stalled =
-    !ended && state.tone === "working" && nowMs - Date.parse(run.updatedAt) > QUIET_MS;
+  // Quiet since the run last changed or its current step began, whichever is later.
+  const changedMs = Math.max(
+    Date.parse(run.updatedAt),
+    step === null ? 0 : Date.parse(step.startedAt),
+  );
+  const stalled = !ended && state.tone === "working" && nowMs - changedMs > QUIET_MS;
   const text = onStep ? step.name.replaceAll(/[-_]/g, " ") : state.word;
   return {
     text: stalled ? `${text} · ${gt`may be stalled`}` : text,

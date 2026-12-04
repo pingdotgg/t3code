@@ -169,18 +169,20 @@ export function WorkflowsPage() {
         ? { pane: search.pane }
         : { pane: search.pane, tab: search.tab };
   const shownTab = activeWorkflowPaneTab(pane);
-  const openReference = (runId: string, reference: WorkflowRunSubject) => {
-    // A thread opens as an agent's does, as its transcript.
-    const threadId = workflowReferenceThreadId(reference);
+  const togglePane = (runId: string, tab: Parameters<typeof toggleWorkflowPaneTab>[1]) =>
     select({
       ...env,
       ...stay,
       run: runId,
-      ...toggleWorkflowPaneTab(
-        runId === search.run ? pane : {},
-        threadId === null ? { kind: reference.kind, key: reference.key } : { thread: threadId },
-      ),
+      ...toggleWorkflowPaneTab(runId === search.run ? pane : {}, tab),
     });
+  const openReference = (runId: string, reference: WorkflowRunSubject) => {
+    // A thread opens as an agent's does, as its transcript.
+    const threadId = workflowReferenceThreadId(reference);
+    togglePane(
+      runId,
+      threadId === null ? { kind: reference.kind, key: reference.key } : { thread: threadId },
+    );
   };
 
   return (
@@ -374,6 +376,12 @@ export function WorkflowsPage() {
               shownTab={shownTab}
               onOpenReference={openReference}
               onCloseLinked={() => select({ ...env, ...stay, ...run })}
+              onOpenThread={(runId, thread) =>
+                togglePane(runId, {
+                  thread: thread.threadId,
+                  ...(thread.environmentId === null ? {} : { env: thread.environmentId }),
+                })
+              }
               onOpenDefinitions={() => openDefinitions(null)}
             />
           )}

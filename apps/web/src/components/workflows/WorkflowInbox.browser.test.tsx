@@ -201,6 +201,7 @@ describe("WorkflowInbox", () => {
         shownTab={null}
         onOpenReference={vi.fn()}
         onCloseLinked={vi.fn()}
+        onOpenThread={vi.fn()}
         onOpenDefinitions={vi.fn()}
       />,
     );
@@ -285,6 +286,7 @@ function QueueWithPane({
           setRunId(next);
         }}
         onCloseLinked={() => setPane({})}
+        onOpenThread={vi.fn()}
         onOpenDefinitions={vi.fn()}
       />
     </div>
