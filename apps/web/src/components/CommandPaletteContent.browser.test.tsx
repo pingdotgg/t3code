@@ -6,6 +6,9 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../test/render";
 import { CommandPaletteContent } from "./CommandPaletteContent";
+import type { CommandPaletteGroup } from "./CommandPalette.logic";
+import { CommandPaletteResults } from "./CommandPaletteResults";
+import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
 import {
   Combobox,
   ComboboxItem,
@@ -14,8 +17,61 @@ import {
   ComboboxSearchInput,
   ComboboxTrigger,
 } from "./ui/combobox";
-import { CommandDialog, CommandDialogPopup, CommandItem, CommandList } from "./ui/command";
+import { Command, CommandDialog, CommandDialogPopup, CommandItem, CommandList } from "./ui/command";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "./ui/select";
+
+it.each(["message match", "title match"] as const)(
+  "isolates project and environment labels in a %s",
+  async (kind) => {
+    const projectTitle = "Review לתכנון המערכת";
+    const environmentLabel = "MacBook";
+    const group: CommandPaletteGroup = {
+      label: "Threads",
+      value: "threads",
+      items: [
+        {
+          kind: "action",
+          value: "thread",
+          title: "Thread",
+          icon: null,
+          searchTerms: [],
+          threadSearch: { title: "Thread", projectTitle, environmentLabel, activityAt: null },
+          threadContentMatch: { source: "user", query: "Review", snippet: "Review this." },
+          run: async () => {},
+        },
+      ],
+    };
+    await using screen = await render(
+      kind === "message match" ? (
+        <Command items={group.items}>
+          <CommandPaletteResults
+            groups={[group]}
+            isActionsOnly={false}
+            keybindings={[]}
+            onExecuteItem={() => {}}
+          />
+        </Command>
+      ) : (
+        <ThreadCommandSubtitle
+          project={null}
+          projectTitle={projectTitle}
+          environmentLabel={environmentLabel}
+          branch={null}
+          worktreePath={null}
+          isCurrent={false}
+        />
+      ),
+    );
+    const project = screen.getByText(projectTitle, { exact: true });
+    const environment = screen.getByText(environmentLabel, { exact: true });
+    await expect.element(project).toBeVisible();
+    expect(getComputedStyle(project.element()).direction).toBe("rtl");
+    expect(getComputedStyle(environment.element()).direction).toBe("ltr");
+    expect(project.element().getBoundingClientRect().right).toBeLessThan(
+      environment.element().getBoundingClientRect().left,
+    );
+  },
+);
 
 function LongPalette() {
   const items = Array.from({ length: 40 }, (_, index) => `Project ${index}`);
