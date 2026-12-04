@@ -290,7 +290,7 @@ function Drawer(props: {
   );
 }
 
-function setup(originalStatus: "starting" | "exited" = "exited") {
+function setup(originalStatus: "starting" | "running" | "exited" = "exited") {
   fixture.resetSessions();
   const original: ScopedThreadRef = {
     environmentId: EnvironmentId.make(`environment-a-${expect.getState().currentTestName}`),
@@ -402,7 +402,26 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
   await act(async () => {
     vi.runOnlyPendingTimers();
   });
-  expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
+  expect(onCloseTerminal.mock.calls).toEqual([["term-1", original, { sessionClosed: false }]]);
+});
+
+it("closes a terminal that another client closed while its surface was loading", async () => {
+  const { original } = setup("running");
+  const onCloseTerminal = vi.fn();
+  await using _screen = await render(
+    <AppAtomRegistryProvider>
+      <Drawer threadRef={original} onCloseTerminal={onCloseTerminal} />
+    </AppAtomRegistryProvider>,
+  );
+  using _timers = fakeTimers();
+  await act(() => fixture.sessionEvent(original, "closed"));
+  await act(async () => {
+    fixture.pendingSurfaces.shift()?.();
+  });
+  await act(async () => {
+    vi.runOnlyPendingTimers();
+  });
+  expect(onCloseTerminal.mock.calls).toEqual([["term-1", original, { sessionClosed: true }]]);
 });
 
 // Thread navigation defaults have no `!terminalFocus`, so they apply in a focused terminal.
