@@ -38,6 +38,26 @@ const split = (body: string) =>
   });
 
 describe("pull request body segmentation", () => {
+  it("keeps a media URL inside a multiline code span literal", () => {
+    const code = "Use `example\nhttps://example.test/example.mp4\nend`.";
+    const recording = "https://example.test/recording.mp4";
+    expect(splitPullRequestBody(`${code}\n\n${recording}`, () => [])).toEqual([
+      { id: "markdown:0", kind: "markdown", text: code, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: recording, media: "video" },
+    ]);
+  });
+
+  it("does not let an already lifted link open a code span", () => {
+    const example = "Use ``example``";
+    const first = "https://example.test/first.mp4";
+    const second = "https://example.test/second.mp4";
+    const body = "[`first](" + first + ")\n" + example + "\n" + second + "\nend`";
+    expect(split(body).filter((segment) => segment.kind === "attachment")).toEqual([
+      { id: "attachment:0", kind: "attachment", url: first, media: "video", label: "`first" },
+      { id: "attachment:2", kind: "attachment", url: second, media: "video" },
+    ]);
+  });
+
   it("lifts a GitHub upload without guessing its type and keeps the prose around it", () => {
     expect(
       split(

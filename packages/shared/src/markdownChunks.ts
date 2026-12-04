@@ -55,7 +55,7 @@ const MIN_FLOW_PARSE_COST = 512;
 const SETEXT_EQUALS = /^ {0,3}=+[ \t]*\r?$/;
 // A plain line in this position cannot be a table, link definition, or block opener.
 const PLAIN_PROSE = /^ {0,3}[\p{L}\p{N}][^|\r]*\r?$/u;
-type FlowLineKind = "indented-code" | "paragraph";
+type FlowLineKind = "indented-code" | "paragraph" | "inline-code";
 
 /** Classifies candidate lines in ascending, 1-based order, with one parse budget per document. */
 export function markdownFlowLineLookup(source: string) {
@@ -97,6 +97,7 @@ function classifyFlowLines(source: string) {
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i]!;
     const position = node.position;
+    if ("children" in node) nodes.push(...node.children);
     if (node.type === "paragraph" && position) {
       for (let line = position.start.line; line <= position.end.line; line++) {
         kinds.set(line, "paragraph");
@@ -107,7 +108,9 @@ function classifyFlowLines(source: string) {
       for (let line = position.start.line; line <= position.end.line; line++) {
         kinds.set(line, "indented-code");
       }
-    } else if ("children" in node) nodes.push(...node.children);
+    } else if (node.type === "inlineCode" && position)
+      for (let line = position.start.line + 1; line <= position.end.line; line++)
+        kinds.set(line, "inline-code");
   }
   return kinds;
 }

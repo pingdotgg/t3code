@@ -384,10 +384,13 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
+  let inlineCodeLine: typeof flowLine;
+  let inlineBudget = body.includes("`") ? 16 * 1024 : 0;
   let tableScannedThrough = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
+    if (!markdown.at(-1)?.trim()) inlineCodeLine = undefined;
     if (markdown.length === 0) markdownStart = lineStart;
     if (openComment) {
       if (line.includes("-->")) {
@@ -414,7 +417,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
       if (canBeProse || canBeIndentedCode) {
         const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
         if (
-          (canBeProse && kind === "paragraph") ||
+          (canBeProse && (kind === "paragraph" || kind === "inline-code")) ||
           (canBeIndentedCode && kind === "indented-code")
         ) {
           markdown.push(line);
@@ -483,6 +486,19 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
 
     const bareAttachment = attachmentFromLine(line);
+    if (markdown.at(-1)?.trim() && (bareAttachment || STANDALONE_VIDEO_TAG_PATTERN.test(line))) {
+      if (!inlineCodeLine && inlineBudget > 0) {
+        const blank = /(?:\r?\n|\r(?!\n))[ \t]*(?:\r?\n|\r)/gu;
+        blank.lastIndex = lineStart - baseOffset;
+        const source = body.slice(markdownStart - baseOffset, blank.exec(body)?.index);
+        if ((inlineBudget -= Math.max(512, source.length)) >= 0)
+          inlineCodeLine = markdownFlowLineLookup(source);
+      }
+      if (inlineCodeLine?.(markdown.length + 1) === "inline-code") {
+        markdown.push(line);
+        continue;
+      }
+    }
     if (bareAttachment !== null) {
       flushMarkdown();
       segments.push({ id: `attachment:${segments.length}`, kind: "attachment", ...bareAttachment });
