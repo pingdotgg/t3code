@@ -1430,7 +1430,12 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
             Deferred.await(lateEditorsGate).pipe(
               Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
             ),
+          resolveSettledAvailableEditors: () =>
+            Deferred.await(lateEditorsGate).pipe(
+              Effect.as(["cursor", "vscode", "zed", "file-manager"] as const),
+            ),
           resolveFileManagerRevealKind: () => Effect.succeed("file-explorer" as const),
+          resolveSettledFileManagerRevealKind: () => Effect.succeed("file-explorer" as const),
         }),
         Layer.mock(RemoteOpenTargets.RemoteOpenTargets)({
           resolveTargets: () =>
