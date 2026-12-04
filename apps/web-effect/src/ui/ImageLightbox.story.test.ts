@@ -81,6 +81,38 @@ describe("ImageLightbox drawing", () => {
     }),
   );
 
+  it.effect("picking a color swatch recolors the active text label", () =>
+    Effect.gen(function* () {
+      const s = yield* drawing();
+      s.send(Msg.PressedTextAt({ point: { x: 10, y: 10 }, scale: 1, color: "#2563eb" }));
+      settle(s);
+      const mark = {
+        kind: "text" as const,
+        id: 1,
+        x: 10,
+        y: 20,
+        color: "#2563eb",
+        outline: "rgba(255,255,255,0.85)",
+        size: 24,
+        text: "Hi",
+        bounds: { x: 8, y: 2, width: 30, height: 20 },
+      };
+      s.send(Msg.PlacedLabel({ input: "", mark }));
+      s.send(Msg.PickedColor({ color: "#000000" }));
+      s.send(Msg.RecoloredDrawing({ swatch: "#000000", color: "#000000" }));
+      assert.deepInclude(s.model.drawing?.label, {
+        color: "#000000",
+        outline: "rgba(255,255,255,0.85)",
+      });
+      assert.deepInclude(s.model.drawing?.label?.mark, { color: "#000000" });
+      s.send(Msg.RecoloredDrawing({ swatch: "#ef4444", color: "#ef4444" }));
+      assert.deepInclude(s.model.drawing?.label?.mark, {
+        color: "#ef4444",
+        outline: "rgba(0,0,0,0.6)",
+      });
+    }),
+  );
+
   it.effect("undo takes back the last mark", () =>
     Effect.gen(function* () {
       const s = yield* drawing();

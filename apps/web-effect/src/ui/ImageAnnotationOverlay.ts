@@ -59,7 +59,8 @@ export type DrawEvent =
       readonly point: Point;
       readonly scale: number;
       readonly color: string;
-    };
+    }
+  | { readonly _tag: "Recolored"; readonly swatch: string; readonly color: string };
 
 const resolveColor = (color: string, node: Element) =>
   color !== PRIMARY_COLOR
@@ -226,6 +227,13 @@ export const DrawOnImage = Mount.makeStream(
         yield* Stream.runForEach(changes, (next) =>
           Effect.sync(() => {
             tool = next.tool;
+            if (next.color !== color) {
+              emit({
+                _tag: "Recolored",
+                swatch: next.color,
+                color: resolveColor(next.color, node),
+              });
+            }
             color = next.color;
             cursor();
           }),

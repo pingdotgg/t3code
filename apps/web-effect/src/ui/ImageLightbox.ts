@@ -162,6 +162,7 @@ export const ImageLightboxMessage = UiSchema.TaggedEnum({
   SubmittedLabel: {},
   PickedTool: { tool: AnnotationTool },
   PickedColor: { color: Schema.String },
+  RecoloredDrawing: { swatch: Schema.String, color: Schema.String },
   PressedUndo: {},
   PressedDone: {},
   SavedDrawing: {
@@ -361,6 +362,8 @@ const drawEventMessage = (event: DrawEvent) => {
       return Msg.PressedEraser({ point: event.point, arrowId: event.arrowId });
     case "PressedText":
       return Msg.PressedTextAt({ point: event.point, scale: event.scale, color: event.color });
+    case "Recolored":
+      return Msg.RecoloredDrawing({ swatch: event.swatch, color: event.color });
   }
 };
 
@@ -519,6 +522,22 @@ export const ImageLightboxRelay = Html.component({
                 tool: drawing.tool === "erase" ? "draw" : drawing.tool,
               },
             });
+      },
+      RecoloredDrawing: ($, { swatch, color }) => {
+        const drawing = $.model.drawing;
+        const label = drawing?.label ?? null;
+        if (drawing == null || label === null) return $.model;
+        const colors = { color, outline: labelOutline(swatch) };
+        return $.evolve({
+          drawing: {
+            ...drawing,
+            label: {
+              ...label,
+              ...colors,
+              mark: label.mark === null ? null : { ...label.mark, ...colors },
+            },
+          },
+        });
       },
       PressedUndo: ($) => {
         const drawing = $.model.drawing;
