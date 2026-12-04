@@ -12760,7 +12760,6 @@
   "af7899e312a4e8a6": "Ajouter un commentaire…",
   "2460963f1dc69e20": ["Commenter les lignes ", ["rangeLabel"]],
   "e0148ba13fb4142d": "Commenter",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter pour envoyer",
   "b69b7d542a6b90d3": "Réessayer de charger le diff",
   "77b6eadd6d957a32": "Aperçu partiel du diff",
   "d0cb6c38a4897276": "Ce fichier est trop volumineux pour être affiché en entier. Les totaux incluent toutes les modifications.",
@@ -23739,5 +23738,13 @@
   "8a7fde7c3ead39fc": "Guide de revue prêt",
   "6d7f7e9d1c304fbf": "Échec du guide de revue",
   "3c0251c48f1b09b1": "Ouvrir le guide",
-  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue"
+  "f105ebba00bd4f07": "Impossible de démarrer un guide de revue",
+  "be7ff035ead03fdb": [["shortcut"], " pour envoyer"],
+  "64b7380f4187297c": "Le moteur de reconnaissance vocale est occupé.",
+  "0f9626425493a0bf": "Aucun modèle vocal n’est chargé.",
+  "2dcf064bdd98aea1": "L’état du modèle en mémoire est indisponible.",
+  "7a04546cd84a02fd": "Le modèle se rechargera lors de la prochaine transcription.",
+  "dc6f407ba5e69d41": "Modèle en mémoire",
+  "eeb001ea5e6cefc8": "Impossible de décharger le modèle",
+  "adbdddea9a7ee3ec": "Décharger maintenant"
 }

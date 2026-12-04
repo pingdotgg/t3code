@@ -13726,7 +13726,6 @@
   "af7899e312a4e8a6": "Dodaj komentarz…",
   "2460963f1dc69e20": ["Skomentuj wiersze ", ["rangeLabel"]],
   "e0148ba13fb4142d": "Komentarz",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter, aby wysłać",
   "b69b7d542a6b90d3": "Ponów wczytywanie różnic",
   "77b6eadd6d957a32": "Częściowy podgląd różnic",
   "d0cb6c38a4897276": "Ten plik jest zbyt duży, aby wyświetlić go w całości. Liczniki obejmują wszystkie zmiany.",
@@ -25310,5 +25309,13 @@
   "8a7fde7c3ead39fc": "Przewodnik przeglądu gotowy",
   "6d7f7e9d1c304fbf": "Przewodnik przeglądu nie powiódł się",
   "3c0251c48f1b09b1": "Otwórz przewodnik",
-  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu"
+  "f105ebba00bd4f07": "Nie udało się rozpocząć przewodnika przeglądu",
+  "be7ff035ead03fdb": [["shortcut"], ", aby wysłać"],
+  "64b7380f4187297c": "Silnik rozpoznawania mowy jest zajęty.",
+  "0f9626425493a0bf": "Żaden model rozpoznawania mowy nie jest załadowany.",
+  "2dcf064bdd98aea1": "Stan modelu w pamięci jest niedostępny.",
+  "7a04546cd84a02fd": "Model załaduje się ponownie przy następnej transkrypcji.",
+  "dc6f407ba5e69d41": "Model w pamięci",
+  "eeb001ea5e6cefc8": "Nie udało się zwolnić modelu z pamięci",
+  "adbdddea9a7ee3ec": "Zwolnij teraz"
 }

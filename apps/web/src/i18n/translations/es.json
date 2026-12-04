@@ -12676,7 +12676,6 @@
   "af7899e312a4e8a6": "Añade un comentario…",
   "2460963f1dc69e20": ["Comentar las líneas ", ["rangeLabel"]],
   "e0148ba13fb4142d": "Comentar",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter para enviar",
   "b69b7d542a6b90d3": "Reintentar la carga del diff",
   "77b6eadd6d957a32": "Vista previa parcial del diff",
   "d0cb6c38a4897276": "Este archivo es demasiado grande para mostrarlo completo. Los recuentos incluyen todos los cambios.",
@@ -23654,5 +23653,13 @@
   "8a7fde7c3ead39fc": "Guía de revisión lista",
   "6d7f7e9d1c304fbf": "Falló la guía de revisión",
   "3c0251c48f1b09b1": "Abrir guía",
-  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión"
+  "f105ebba00bd4f07": "No se pudo iniciar una guía de revisión",
+  "be7ff035ead03fdb": [["shortcut"], " para enviar"],
+  "64b7380f4187297c": "El motor de reconocimiento de voz está ocupado.",
+  "0f9626425493a0bf": "No hay ningún modelo de voz cargado.",
+  "2dcf064bdd98aea1": "No se puede consultar el estado del modelo en memoria.",
+  "7a04546cd84a02fd": "El modelo se volverá a cargar en la próxima transcripción.",
+  "dc6f407ba5e69d41": "Modelo en memoria",
+  "eeb001ea5e6cefc8": "No se pudo liberar el modelo",
+  "adbdddea9a7ee3ec": "Liberar ahora"
 }

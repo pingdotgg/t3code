@@ -12472,7 +12472,6 @@
   "af7899e312a4e8a6": "Add a comment…",
   "2460963f1dc69e20": ["Comment on lines ", ["rangeLabel"]],
   "e0148ba13fb4142d": "Comment",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter to send",
   "b69b7d542a6b90d3": "Retry loading diff",
   "77b6eadd6d957a32": "Partial diff preview",
   "d0cb6c38a4897276": "This file is too large to show in full. Counts include all changes.",
@@ -23309,5 +23308,13 @@
   "8a7fde7c3ead39fc": "Review guide ready",
   "6d7f7e9d1c304fbf": "Review guide failed",
   "3c0251c48f1b09b1": "Open guide",
-  "f105ebba00bd4f07": "Could not start a review guide"
+  "f105ebba00bd4f07": "Could not start a review guide",
+  "be7ff035ead03fdb": [["shortcut"], " to send"],
+  "64b7380f4187297c": "The speech engine is busy.",
+  "0f9626425493a0bf": "No speech model is loaded.",
+  "2dcf064bdd98aea1": "Model memory status is unavailable.",
+  "7a04546cd84a02fd": "The model reloads the next time you transcribe.",
+  "dc6f407ba5e69d41": "Model memory",
+  "eeb001ea5e6cefc8": "Could not unload the model",
+  "adbdddea9a7ee3ec": "Unload now"
 }

@@ -12706,7 +12706,6 @@
   "af7899e312a4e8a6": "Adicione um comentário…",
   "2460963f1dc69e20": ["Comentar as linhas ", ["rangeLabel"]],
   "e0148ba13fb4142d": "Comentar",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter para enviar",
   "b69b7d542a6b90d3": "Tentar carregar o diff novamente",
   "77b6eadd6d957a32": "Pré-visualização parcial do diff",
   "d0cb6c38a4897276": "Este arquivo é grande demais para ser mostrado por inteiro. As contagens incluem todas as alterações.",
@@ -23620,5 +23619,13 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
+  "be7ff035ead03fdb": [["shortcut"], " para enviar"],
+  "64b7380f4187297c": "O mecanismo de reconhecimento de fala está ocupado.",
+  "0f9626425493a0bf": "Nenhum modelo de fala está carregado.",
+  "2dcf064bdd98aea1": "O estado do modelo na memória está indisponível.",
+  "7a04546cd84a02fd": "O modelo será recarregado na próxima transcrição.",
+  "dc6f407ba5e69d41": "Modelo na memória",
+  "eeb001ea5e6cefc8": "Não foi possível liberar o modelo",
+  "adbdddea9a7ee3ec": "Liberar agora"
 }

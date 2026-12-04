@@ -50,6 +50,7 @@ vi.mock("../components/settings/settingsLayout", () => ({
   ),
 }));
 
+vi.mock("../i18n/runtime", () => ({ getFormattingLocale: () => "en" }));
 vi.mock("../state/environments", () => ({ usePrimaryEnvironment: () => null }));
 vi.mock("../state/session", () => ({
   readEnvironmentScope: () => true,
