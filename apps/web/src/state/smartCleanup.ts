@@ -4,7 +4,7 @@ import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentPresentations, environmentSummaries } from "./presentation";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId, OrchestrationV2ThreadShell } from "@t3tools/contracts";
 
 import { environmentShell } from "./shell";
 import { environmentThreadShells, threadFamilies } from "./threads";
@@ -16,17 +16,20 @@ const threadListStatusAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
+const NO_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
 // The list before the settles, snoozes and unpins this client shows ahead of the server's
-// answer. The index keeps its identity while the snapshot does.
+// answer. The snapshot changes with every event; its thread array only when a thread does.
+const confirmedThreadListAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => get(threadFamilies.snapshotAtom(environmentId))?.threads ?? NO_THREADS),
+);
 const confirmedThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make(
     (get) =>
-      new Map(
-        (get(threadFamilies.snapshotAtom(environmentId))?.threads ?? []).map(
-          (thread) => [thread.id, thread] as const,
-        ),
-      ),
+      new Map(get(confirmedThreadListAtom(environmentId)).map((thread) => [thread.id, thread])),
   ),
+);
+const threadListGenerationAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => get(environmentShell.stateValueAtom(environmentId)).generation),
 );
 
 export const smartCleanup = createSmartCleanupAtoms(connectionAtomRuntime, {
@@ -35,6 +38,7 @@ export const smartCleanup = createSmartCleanupAtoms(connectionAtomRuntime, {
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
   liveThreadsAtom: confirmedThreadsAtom,
   threadListStatusAtom,
+  threadListGenerationAtom,
   hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
   tagFilterActiveAtom: environmentThreadShells.anyEnvironmentHidingAtom,
 });

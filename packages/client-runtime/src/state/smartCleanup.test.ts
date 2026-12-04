@@ -435,6 +435,17 @@ describe("heldThreadKeys with a row from before its thread was settled", () => {
 
     // The list leaves an idle nested thread out, so its row is what is known.
     expect(held([])).toBe(1);
+    // An idle row for such a thread vouches for its parent only from a current report: after
+    // a rescan starts, or after the list reloads, a subagent that failed since is left out too.
+    const idle = new Map(
+      [row("parent", "pull_request_merged"), row("nested", "follows_parent", "parent")].map(
+        (entry) => [entry.threadId, entry] as const,
+      ),
+    );
+    const heldBy = (current: boolean) =>
+      heldKeys([{ environmentId: desk, threads: [], rows: idle, current }]).size;
+    expect(heldBy(true)).toBe(0);
+    expect(heldBy(false)).toBe(1);
     expect(held([nested({ status: "failed" })])).toBe(1);
     expect(held([nested({ settledOverride: "settled", settledAt: assessedAt })])).toBe(0);
   });

@@ -159,7 +159,7 @@ export function heldThreadKeys(
     readonly threads: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
     /** The rows listed for the environment, or null when it has none to list. */
     readonly rows: ReadonlyMap<ThreadId, SmartCleanupRow> | null;
-    /** False while the rows are from before a rescan that runs or failed. */
+    /** False while the rows are from before a rescan, or from before the thread list reloaded. */
     readonly current: boolean;
   }>,
 ): ReadonlySet<string> {
@@ -172,10 +172,14 @@ export function heldThreadKeys(
       if (row.parentThreadId === null) continue;
       const parentKey = threadKey({ environmentId, threadId: row.parentThreadId });
       above.set(threadKey({ environmentId, threadId: row.threadId }), parentKey);
-      // A row with a reason of its own holds its parent, also a row from before a rescan. A
-      // thread the server has since settled asks nothing more.
+      // A row with a reason of its own holds its parent, at any age. An idle row vouches only
+      // from a current report: the list leaves an idle subagent out, also one that failed
+      // since. A thread the server has since settled asks nothing more.
       const thread = threads.get(row.threadId);
-      if (row.reason !== "follows_parent" && (thread === undefined || isActive(thread))) {
+      if (
+        (!current || row.reason !== "follows_parent") &&
+        (thread === undefined || isActive(thread))
+      ) {
         keys.add(parentKey);
       }
     }
@@ -359,6 +363,12 @@ export function createSmartCleanupAtoms<R, E>(
     readonly threadListStatusAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<"live" | "pending" | "failed">;
+    /**
+     * A number that changes each time the environment's thread list is loaded whole again. A
+     * reload can drop a nested thread the list had (lists leave idle subagents out), so a
+     * report from before it is out of date.
+     */
+    readonly threadListGenerationAtom: (environmentId: EnvironmentId) => Atom.Atom<number>;
     /** Keys of the loaded threads the tag filter hides. The report lists none of them. */
     readonly hiddenThreadKeysAtom: Atom.Atom<ReadonlySet<string>>;
     /** Some environment hides tags, so a thread that is not loaded can be a hidden one. */
@@ -508,6 +518,21 @@ export function createSmartCleanupAtoms<R, E>(
     }),
   );
 
+  // True once the thread list reloaded whole after the shown report was first read against it.
+  const reloadedAtom = Atom.family((environmentId: EnvironmentId) => {
+    let assessed: { stamp: number | undefined; generation: number; live: boolean } | null = null;
+    return Atom.make((get) => {
+      get(mergedRowsAtom(environmentId));
+      const stamp = shownStamps.get(environmentId);
+      const generation = get(options.threadListGenerationAtom(environmentId));
+      // The first load of the list is not a reload: the mark is set once the list is live.
+      if (assessed === null || assessed.stamp !== stamp || !assessed.live) {
+        assessed = { stamp, generation, live: get(liveListAtom(environmentId)) };
+      }
+      return assessed.generation !== generation;
+    });
+  });
+
   // The live list changes on every streaming tick; the delta only when a row's standing does.
   const liveDeltaAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous = NO_DELTA;
@@ -519,12 +544,16 @@ export function createSmartCleanupAtoms<R, E>(
       const next =
         rows === null
           ? NO_DELTA
-          : smartCleanupLiveDelta(
-              rows,
-              get(liveListAtom(environmentId)) ? get(options.liveThreadsAtom(environmentId)) : null,
-              nowMs,
-              get(hiddenAtom(environmentId)),
-            );
+          : get(reloadedAtom(environmentId))
+            ? { changed: Array.from(rows.keys()), arrivals: 0 }
+            : smartCleanupLiveDelta(
+                rows,
+                get(liveListAtom(environmentId))
+                  ? get(options.liveThreadsAtom(environmentId))
+                  : null,
+                nowMs,
+                get(hiddenAtom(environmentId)),
+              );
       // Nothing else recomputes this when a snooze ends. A timer cannot wait longer than 24 days.
       const nextSnoozeEnd = Math.min(
         ...Array.from(rows?.values() ?? [], (row) => snoozeEndOf(row) ?? Infinity).filter(
@@ -578,7 +607,8 @@ export function createSmartCleanupAtoms<R, E>(
           rows: scanned.has(environmentId) ? get(mergedRowsAtom(environmentId)) : null,
           current:
             scanned.has(environmentId) &&
-            currentSmartCleanupReport(get(reportAtom(environmentId))) !== null,
+            currentSmartCleanupReport(get(reportAtom(environmentId))) !== null &&
+            !get(reloadedAtom(environmentId)),
         })),
     );
     if (next.size !== previousHeld.size || [...next].some((key) => !previousHeld.has(key))) {

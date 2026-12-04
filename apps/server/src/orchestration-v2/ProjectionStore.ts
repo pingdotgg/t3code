@@ -9556,8 +9556,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       )`;
     };
 
-    const getOpenWorkFacts: ProjectionStoreV2Shape["getOpenWorkFacts"] = (threadIds) =>
-      sql<{
+    const getOpenWorkFacts = Effect.fn("ProjectionStore.getOpenWorkFacts")(function* (
+      threadIds: ReadonlyArray<ThreadId>,
+    ) {
+      return yield* sql<{
         readonly thread_id: string;
         readonly queued_run: number;
         readonly held_run: number;
@@ -9702,6 +9704,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ),
         Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
       );
+    });
 
     const getSettlementCandidates: ProjectionStoreV2Shape["getSettlementCandidates"] = (threadId) =>
       sql
