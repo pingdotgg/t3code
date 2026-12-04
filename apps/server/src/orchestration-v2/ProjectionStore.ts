@@ -114,8 +114,10 @@ import {
 import { readableSearchText } from "./messageSearchIndex.ts";
 import {
   isFoldableWorkItem,
+  isThreadHistoryHumanUserMessage,
   isThreadHistoryUserTurn,
   isConversationHistoryItem,
+  OLDER_THREAD_HISTORY_PAGE_POLICY,
   THREAD_HISTORY_DETACH_MIN_ROWS,
   THREAD_HISTORY_DETACHED_LEAD_ROWS,
   THREAD_HISTORY_DETACHED_LEAD_TURNS,
@@ -382,6 +384,7 @@ export interface ProjectionRuntimeResponseContext {
 
 const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "runIds",
+  "scheduledRunMessageId",
   "runStatuses",
   "latestRunLimit",
   "turnItemRunId",
@@ -408,6 +411,8 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
+  /** Keeps only the earliest run started by this scheduled task message. */
+  readonly scheduledRunMessageId?: MessageId;
   /** Without `includeLatestRun`, reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
   readonly runStatuses?: ReadonlyArray<OrchestrationV2Run["status"]>;
   /** Keeps the thread's highest-ordinal run even when `runStatuses` excludes it. */
@@ -442,13 +447,15 @@ export interface ProjectionRecordFilter {
   readonly omitSettledSubagentRecords?: boolean;
   /**
    * Narrows attempts, nodes, messages, provider turns and prompts to live, queued, latest,
-   * latest-executed, named and `keepMessageId` runs. Failed errors and runs stay whole;
+   * latest-executed, named and `keepMessageId` runs. Failed errors stay whole.
    * `turnItemTypes` does not apply unless another run/item filter is present or `runs` is omitted.
    */
   readonly recentCommandRuns?: {
     readonly keepRunIds: ReadonlyArray<RunId>;
     /** Keeps the run that already holds this message, for a message that is sent again. */
     readonly keepMessageId?: MessageId;
+    /** Same-provider planning can omit completed runs superseded by a visible prompt. */
+    readonly omitOlderCompletedRuns?: true;
   };
 }
 
@@ -3966,6 +3973,88 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       return [...new Set([...recent.map((row) => row.run_id), ...keep.keepRunIds])];
     });
 
+    const readCommandPrompts = (threadId: ThreadId, runIds: ReadonlyArray<string>) =>
+      sql<PayloadRow>`
+        SELECT payload_json
+        FROM orchestration_v2_projection_turn_items
+          INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
+        WHERE thread_id = ${threadId} AND type = 'user_message'
+          AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
+      `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
+
+    const completedCommandRunFloor = Effect.fn("ProjectionStore.completedCommandRunFloor")(
+      function* (threadId: ThreadId) {
+        const [floor] = yield* sql<{
+          readonly run_id: RunId;
+          readonly user_message_id: MessageId;
+          readonly keep_from_ordinal: number;
+          readonly completed_at: string;
+          readonly started_at: string;
+        }>`
+          WITH latest AS (
+            SELECT run_id, ordinal, completed_at, provider_instance_id,
+              json_extract(payload_json, '$.userMessageId') AS user_message_id,
+              json_extract(payload_json, '$.startedAt') AS started_at
+            FROM orchestration_v2_projection_runs
+              INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+            WHERE thread_id = ${threadId} AND status = 'completed'
+            ORDER BY ordinal DESC
+            LIMIT 1
+          )
+          -- A queued run needs every later run to detect whether it was overtaken.
+          SELECT run_id, user_message_id, completed_at, started_at,
+            MIN(ordinal, COALESCE((
+              SELECT MIN(ordinal) FROM orchestration_v2_projection_runs
+              WHERE thread_id = ${threadId} AND status = 'queued'
+            ), ordinal)) AS keep_from_ordinal
+          FROM latest
+          WHERE completed_at IS NOT NULL AND started_at IS NOT NULL
+            AND provider_instance_id = (
+              SELECT json_extract(payload_json, '$.modelSelection.instanceId')
+              FROM orchestration_v2_projection_threads
+              WHERE thread_id = ${threadId}
+            )
+            -- A send can resolve to a steer or restart when there is an active run.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs
+              WHERE thread_id = ${threadId} AND status IN ('preparing', 'starting', 'running', 'waiting')
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS run
+              WHERE run.thread_id = ${threadId}
+                AND run.provider_instance_id IS NOT latest.provider_instance_id
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_provider_threads AS provider_thread
+              WHERE provider_thread.thread_id = ${threadId}
+                AND provider_thread.owner_node_id IS NULL
+                AND provider_thread.provider_instance_id IS NOT latest.provider_instance_id
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runs AS queued
+              LEFT JOIN orchestration_v2_projection_messages AS message
+                ON message.message_id = json_extract(queued.payload_json, '$.userMessageId')
+              WHERE queued.thread_id = ${threadId} AND queued.status = 'queued'
+                AND (
+                  json_extract(queued.payload_json, '$.modelSelection.instanceId') IS NOT latest.provider_instance_id OR
+                  json_extract(message.payload_json, '$.delegatedCompletion') IS NOT NULL OR
+                  json_extract(message.payload_json, '$.notification') IS NOT NULL
+                )
+            )
+        `;
+        if (floor === undefined) return undefined;
+        const prompts = yield* readCommandPrompts(threadId, [floor.run_id]);
+        return prompts.some(
+          (item) =>
+            item.type === "user_message" &&
+            item.messageId === floor.user_message_id &&
+            isShownUserMessageItem(item),
+        )
+          ? floor
+          : undefined;
+      },
+    );
+
     /**
      * What a command reads of prompts and errors: the failed errors of every run, and the prompts
      * of the recent runs, of fresh-context runs, and of the newest runs back to the one
@@ -3982,17 +4071,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_turn_items_failed_error_idx
         WHERE thread_id = ${threadId} AND type = 'error' AND status = 'failed'
       `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
-      const readPrompts = (runIds: ReadonlyArray<string>) =>
-        sql<PayloadRow>`
-          SELECT payload_json
-          FROM orchestration_v2_projection_turn_items
-            INDEXED BY orchestration_v2_projection_turn_items_thread_run_idx
-          WHERE thread_id = ${threadId} AND type = 'user_message'
-            AND run_id IN (SELECT value FROM json_each(${encodeIdList(runIds)}))
-        `.pipe(Effect.flatMap(decodeRows(decodeTurnItemPayload, threadId)));
       const read = new Set<string>(recentRunIds);
       for (const run of runs) if (run.freshContext === true) read.add(run.id);
-      const prompts = yield* readPrompts([...read]);
+      const prompts = yield* readCommandPrompts(threadId, [...read]);
       const shownMessageIds = new Set<string>();
       const showPrompts = (items: ReadonlyArray<OrchestrationV2TurnItem>) => {
         for (const item of items) {
@@ -4011,7 +4092,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         const unread = batch.filter((run) => !read.has(run.id));
         if (unread.length > 0) {
           for (const run of unread) read.add(run.id);
-          const more = yield* readPrompts(unread.map((run) => run.id));
+          const more = yield* readCommandPrompts(
+            threadId,
+            unread.map((run) => run.id),
+          );
           showPrompts(more);
           prompts.push(...more);
         }
@@ -4049,6 +4133,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           (fields === undefined || fields.includes("runs")) &&
           PROMPT_NARROWING_BLOCKING_FILTERS.every((key) => filter?.[key] === undefined);
         const promptRuns = readsWholeHistory ? recentRuns : null;
+        const completedRunFloor =
+          promptRuns !== null && filter?.recentCommandRuns?.omitOlderCompletedRuns === true
+            ? yield* completedCommandRunFloor(threadId)
+            : undefined;
         const inRecentRuns = (column: string) =>
           recentRunIds === null
             ? sql``
@@ -4291,7 +4379,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ? filter?.runIds
                 : [],
             )} = ${threadId}
+              ${
+                completedRunFloor === undefined
+                  ? sql``
+                  : sql`AND (
+                    status <> 'completed' OR ordinal >= ${completedRunFloor.keep_from_ordinal}
+                    OR completed_at IS NULL OR completed_at > ${completedRunFloor.completed_at}
+                    OR json_extract(payload_json, '$.startedAt') > ${completedRunFloor.started_at}
+                    OR json_extract(payload_json, '$.freshContext') IS 1
+                    OR run_id IN (SELECT value FROM json_each(${recentRunIds}))
+                  )`
+              }
               ${filter?.runIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.runIds)}))`}
+              ${
+                filter?.scheduledRunMessageId === undefined
+                  ? sql``
+                  : sql`AND json_valid(payload_json)
+                    AND json_extract(payload_json, '$.userMessageId') GLOB 'scheduled-task-message:*'
+                    AND json_extract(payload_json, '$.userMessageId') = ${filter.scheduledRunMessageId}`
+              }
               ${
                 filter?.latestRunLimit !== undefined
                   ? sql`AND run_id IN (
@@ -4349,6 +4455,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ))
                     ORDER BY ordinal ASC`
               }
+              ${filter?.scheduledRunMessageId === undefined ? sql`` : sql`LIMIT 1`}
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_runs
@@ -7724,8 +7831,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       readonly canonicalPosition: number;
     };
 
-    /** True when a visible user turn starts before the ordinal. Reads the nearest user messages. */
-    const olderUserTurn = (local: LocalTimeline, ordinal: number) =>
+    /** True when a visible human user message (optionally turn-starting only) sits before the ordinal. */
+    const olderUserMessage = (local: LocalTimeline, ordinal: number, turnStartsOnly: boolean) =>
       sql<{
         run_id: string | null;
         node_id: string | null;
@@ -7737,7 +7844,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           INDEXED BY orchestration_v2_projection_turn_items_user_message_idx
         WHERE item.thread_id = ${local.records.thread.id} AND item.type = 'user_message'
           AND item.ordinal < ${ordinal}
-          AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')
+          ${turnStartsOnly ? sql`AND json_extract(item.payload_json, '$.inputIntent') IN ('turn_start', 'queued_turn')` : sql``}
           AND json_extract(item.payload_json, '$.createdBy') = 'user'
         ORDER BY item.ordinal DESC, item.turn_item_id DESC
         LIMIT ${local.hidden.length + 1}`.pipe(
@@ -7752,6 +7859,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         ),
       );
+    const olderUserTurn = (local: LocalTimeline, ordinal: number) =>
+      olderUserMessage(local, ordinal, true);
 
     /**
      * A notification starts a turn only as its run's first input. For each run whose first input
@@ -7870,6 +7979,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           return {
             indexed,
             selection: yield* select(indexed),
+            prefix: undefined as ThreadHistoryPrefix | undefined,
             olderUserTurn: olderUserTurn(local, lower),
             interruptRequests,
           };
@@ -7935,15 +8045,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           const end = indexed.findIndex(isCursorRow);
           if (end < 0) return null;
           const older = lower === null ? Effect.succeed(false) : olderUserTurn(local, lower);
+          const beforeEnd = indexed.slice(0, end);
+          const hasWindowUserTurn = beforeEnd.some((row) => isThreadHistoryUserTurn(row.item));
+          const prefixUserTurn = lower === null || hasWindowUserTurn ? false : yield* older;
+          const hasWindowHumanMessage =
+            hasWindowUserTurn || beforeEnd.some((row) => isThreadHistoryHumanUserMessage(row.item));
+          const prefixHumanMessage =
+            lower === null || prefixUserTurn || hasWindowHumanMessage
+              ? false
+              : yield* olderUserMessage(local, lower, false);
           const prefix: ThreadHistoryPrefix | undefined =
             lower === null
               ? undefined
               : {
-                  hasUserTurn: indexed
-                    .slice(0, end)
-                    .some((row) => isThreadHistoryUserTurn(row.item))
-                    ? false
-                    : yield* older,
+                  hasUserTurn: prefixUserTurn,
+                  hasHumanUserMessage: prefixHumanMessage,
                   startedRuns: yield* runsStartedBefore(local, lower, indexed),
                 };
           const selection = yield* select(indexed, prefix);
@@ -7957,7 +8073,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               oldest !== selection.historyItems[0] &&
               oldest.item.ordinal >= trusted)
           ) {
-            return { indexed, selection, olderUserTurn: older, interruptRequests };
+            return { indexed, selection, prefix, olderUserTurn: older, interruptRequests };
           }
           step *= 2;
           trusted = trusted === null ? null : yield* rowsBelow(trusted, step);
@@ -8077,14 +8193,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               return {
                 indexed,
                 selection,
+                prefix: undefined as ThreadHistoryPrefix | undefined,
                 olderUserTurn: Effect.succeed(false),
                 interruptRequests: Effect.succeed(indexed),
               };
             });
-            const { indexed, selection, olderUserTurn, interruptRequests } =
-              window ?? (yield* whole);
+            const {
+              indexed,
+              selection,
+              prefix: windowPrefix,
+              olderUserTurn,
+              interruptRequests,
+            } = window ?? (yield* whole);
             const { page } = selection;
-            const policy = workMode === "work" ? THREAD_HISTORY_PAGE_POLICY : selection.policy;
+            const policy =
+              workMode === "work" ? OLDER_THREAD_HISTORY_PAGE_POLICY : selection.policy;
             const end = (page.items.at(-1)?.canonicalPosition ?? -1) + 1;
             const hasUserTurns =
               conversationOnly === true &&
@@ -8146,7 +8269,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ? page.items.filter((row) => isConversationHistoryItem(row.item))
               : page.items;
             const projectedBytes = new WeakMap<OrchestrationV2ProjectedTurnItem, number>();
-            const materializeJump = Effect.gen(function* () {
+            const materializeBounded = Effect.gen(function* () {
               if (candidates.length === 0) return [];
               const sources = yield* encodeSources(candidates);
               const sizes = yield* sql<{ thread_id: string; turn_item_id: string; bytes: number }>`
@@ -8187,18 +8310,39 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               return loaded.reverse();
             });
-            const jumping = retainEntryId !== undefined && workMode !== "work";
-            const items = yield* jumping ? materializeJump : materialize(candidates);
+            const items = yield* materializeBounded;
+            const beforeStart = items[0]?.position ?? page.items[0]?.canonicalPosition;
+            const beforePage =
+              beforeStart === undefined
+                ? []
+                : indexed.filter((row) => row.canonicalPosition < beforeStart);
+            const pass2StartedRuns = new Set<string>(windowPrefix?.startedRuns);
+            for (const row of beforePage) {
+              if (
+                row.item.runId != null &&
+                (row.item.type === "user_message" || row.item.type === "notification")
+              ) {
+                pass2StartedRuns.add(row.item.runId);
+              }
+            }
+            const pass2Prefix: ThreadHistoryPrefix | undefined =
+              workMode === "work"
+                ? undefined
+                : {
+                    hasUserTurn:
+                      windowPrefix?.hasUserTurn === true ||
+                      beforePage.some((row) => isThreadHistoryUserTurn(row.item)),
+                    hasHumanUserMessage:
+                      windowPrefix?.hasHumanUserMessage === true ||
+                      beforePage.some((row) => isThreadHistoryHumanUserMessage(row.item)),
+                    startedRuns: pass2StartedRuns,
+                  };
             const bounded = selectRecentTimelineWindow({
               items,
               snapshotSequence,
               policy,
-              ...(jumping
-                ? {
-                    rowEncodedBytes: (row) =>
-                      projectedBytes.get(row) ?? projectedRowEncodedBytes(row),
-                  }
-                : {}),
+              prefix: pass2Prefix,
+              rowEncodedBytes: (row) => projectedBytes.get(row) ?? projectedRowEncodedBytes(row),
             });
             const requests =
               workMode === "work"
@@ -8231,11 +8375,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               AND subagent_id IN (SELECT value FROM json_each(${encodeIdList(subagentIds)}))
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
           `.pipe(Effect.flatMap(decodeRows(decodeSubagentPayload, threadId)));
+            const hasMoreHistory = bounded.hasMoreHistory || page.hasMoreHistory;
+            const hasEarlierUserMessage =
+              workMode === "work" || !hasMoreHistory
+                ? undefined
+                : bounded.hasMoreHistory
+                  ? bounded.hasEarlierUserMessage
+                  : page.hasEarlierUserMessage;
             return {
               snapshotSequence,
               items: rows,
               nextCursor: bounded.hasMoreHistory ? bounded.nextCursor : page.nextCursor,
-              hasMoreHistory: bounded.hasMoreHistory || page.hasMoreHistory,
+              hasMoreHistory,
+              ...(hasEarlierUserMessage === true ? { hasEarlierUserMessage: true as const } : {}),
               ...(subagents.length === 0 ? {} : { subagents }),
             };
           }),
@@ -8348,7 +8500,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               item.id === throughEntryId ||
               ("messageId" in item && item.messageId === throughEntryId),
           );
-          if (reached) return { ...page, detached: true as const };
+          if (reached) {
+            const { hasEarlierUserMessage: _, ...rest } = page;
+            return { ...rest, detached: true as const };
+          }
         }
         return null;
       },
