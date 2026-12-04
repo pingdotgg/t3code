@@ -38,6 +38,7 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as Tracer from "effect/Tracer";
 import * as Exit from "effect/Exit";
 import { TestClock } from "effect/testing";
 
@@ -7008,6 +7009,20 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       Effect.gen(function* () {
         let buffer = 8000;
         const releaseConfig = yield* Deferred.make<void>();
+        const refreshCompleted = yield* Deferred.make<void>();
+        const tracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            if (options.name === "OpenCode2Adapter.readCompaction" && buffer === 0) {
+              const end = span.end.bind(span);
+              span.end = (...args) => {
+                end(...args);
+                Deferred.doneUnsafe(refreshCompleted, Effect.void);
+              };
+            }
+            return span;
+          },
+        });
         const prompt = [
           out("session.prompt", { sessionID: SESSION, text: "<any>" }),
           promptAccepted,
@@ -7057,7 +7072,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
                 : Effect.void,
             configDocuments: () => [{ type: "document", info: { compaction: { buffer } } }],
           },
-        );
+        ).pipe(Effect.withTracer(tracer), Effect.withTracerEnabled(true));
         const thread = yield* runtime.ensureThread({
           threadId,
           modelSelection: bigPickle,
@@ -7085,8 +7100,9 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         assert.equal(yield* completeTurn(), change === "config update" ? 152000 : 160000);
         if (change === "config update") {
           assert.equal(yield* completeTurn("$unlisted"), 152000);
+          yield* Deferred.succeed(releaseConfig, undefined);
+          yield* Deferred.await(refreshCompleted);
         }
-        yield* Deferred.succeed(releaseConfig, undefined);
         assert.equal(yield* completeTurn(), 160000);
       }),
   );
