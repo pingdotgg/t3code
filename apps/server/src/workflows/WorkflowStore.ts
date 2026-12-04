@@ -1428,7 +1428,6 @@ export const make = Effect.gen(function* () {
     }),
     progress: Effect.fn("WorkflowStore.progress")(function* (runIds) {
       if (runIds.length === 0) return new Map<string, WorkflowRunProgress>();
-      // Bookkeeping steps (title, subject, tags, pool places) are not progress.
       const rows = yield* sql<{
         run_id: string;
         name: string;
@@ -1448,8 +1447,7 @@ export const make = Effect.gen(function* () {
             ) AS latest
           FROM workflow_steps
           WHERE run_id IN (SELECT value FROM json_each(${jsonText([...new Set(runIds)])}))
-            AND name NOT LIKE 'title/%' AND name NOT LIKE 'subject/%'
-            AND name NOT LIKE 'tags/%' AND name NOT LIKE '@pool:%'
+            AND kind != 'queue'
         ) WHERE latest = 1
       `.pipe(Effect.orDie);
       return new Map(
