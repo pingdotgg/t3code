@@ -14,14 +14,16 @@ function makeServerBenchmark(overrides?: {
   readonly uncompressedWire?: number;
   readonly decoded?: number;
   readonly remoteCeiling?: number;
+  readonly includeCommandStream?: boolean;
 }): WireTransferBenchmark {
+  const includeCommandStream = overrides?.includeCommandStream ?? false;
   const makeMode = (mode: "remote" | "uncompressed") => {
     const totalWireBytes =
       mode === "remote"
         ? (overrides?.remoteWire ?? 4_000)
         : (overrides?.uncompressedWire ?? 120_000);
     const totalDecodedBytes = overrides?.decoded ?? 120_000;
-    const scenario = {
+    const streamingScenario = {
       bucket: "active-streaming-ws",
       id: "turn-streaming-chunks",
       label: "WS active turn 50 streaming chunks",
@@ -39,13 +41,34 @@ function makeServerBenchmark(overrides?: {
         totalDecodedBytes: 136_000,
       },
     };
+    const commandScenario = {
+      bucket: "active-streaming-ws",
+      id: "command-output-stream",
+      label: "WS subscribeCommandOutput 20 bursts",
+      transport: "ws" as const,
+      rxWireBytes: mode === "remote" ? 430 : 4_500,
+      txWireBytes: mode === "remote" ? 430 : 1_100,
+      totalWireBytes: mode === "remote" ? 860 : 5_600,
+      rxDecodedBytes: 4_400,
+      txDecodedBytes: 1_000,
+      totalDecodedBytes: 5_400,
+      rxMessages: 22,
+      txMessages: 23,
+      ceiling: {
+        totalWireBytes: mode === "remote" ? 1_000 : 6_100,
+        totalDecodedBytes: 5_900,
+      },
+    };
+    const scenarios = includeCommandStream
+      ? [streamingScenario, commandScenario]
+      : [streamingScenario];
     const raw = {
-      rxWireBytes: scenario.rxWireBytes,
-      txWireBytes: scenario.txWireBytes,
-      totalWireBytes: scenario.totalWireBytes,
-      rxDecodedBytes: scenario.rxDecodedBytes,
-      txDecodedBytes: scenario.txDecodedBytes,
-      totalDecodedBytes: scenario.totalDecodedBytes,
+      rxWireBytes: scenarios.reduce((sum, s) => sum + s.rxWireBytes, 0),
+      txWireBytes: scenarios.reduce((sum, s) => sum + s.txWireBytes, 0),
+      totalWireBytes: scenarios.reduce((sum, s) => sum + s.totalWireBytes, 0),
+      rxDecodedBytes: scenarios.reduce((sum, s) => sum + s.rxDecodedBytes, 0),
+      txDecodedBytes: scenarios.reduce((sum, s) => sum + s.txDecodedBytes, 0),
+      totalDecodedBytes: scenarios.reduce((sum, s) => sum + s.totalDecodedBytes, 0),
     };
     const weight = 6;
     const weighted = {
@@ -65,14 +88,14 @@ function makeServerBenchmark(overrides?: {
           weight,
           raw,
           weighted,
-          scenarios: [scenario],
+          scenarios,
         },
       ],
       composite: {
         ...weighted,
         ceiling: {
-          totalWireBytes: mode === "remote" ? 30_000 : 850_000,
-          totalDecodedBytes: 850_000,
+          totalWireBytes: mode === "remote" ? 40_000 : 900_000,
+          totalDecodedBytes: 900_000,
         },
       },
     };
@@ -179,5 +202,39 @@ describe("wire metrics report helpers", () => {
       server: makeServerBenchmark(),
     };
     expect(compareWireSnapshots(base, missingClient).hasRegression).toBe(true);
+  });
+
+  it("flags a removed server scenario in both modes even when totals are recalculated", () => {
+    const before: WireSnapshot = {
+      schemaVersion: 1,
+      server: makeServerBenchmark({ includeCommandStream: true }),
+      client: makeClientBenchmark(),
+    };
+    // Remove command-output-stream from both modes with recalculated bucket/composite sums.
+    const afterMissingScenario: WireSnapshot = {
+      schemaVersion: 1,
+      server: makeServerBenchmark({ includeCommandStream: false }),
+      client: makeClientBenchmark(),
+    };
+    const missingComparison = compareWireSnapshots(before, afterMissingScenario);
+    expect(missingComparison.hasRegression).toBe(true);
+    expect(missingComparison.markdown).toContain("Remote | command-output-stream");
+    expect(missingComparison.markdown).toContain("Uncompressed | command-output-stream");
+    expect(missingComparison.markdown).toContain("MISSING");
+
+    // Complete snapshot with lower measurements still passes cleanly.
+    const improvedComplete: WireSnapshot = {
+      schemaVersion: 1,
+      server: makeServerBenchmark({
+        includeCommandStream: true,
+        remoteWire: 2_000,
+        uncompressedWire: 60_000,
+        decoded: 60_000,
+      }),
+      client: makeClientBenchmark(),
+    };
+    const improvedComparison = compareWireSnapshots(before, improvedComplete);
+    expect(improvedComparison.hasRegression).toBe(false);
+    expect(improvedComparison.hasCeilingViolation).toBe(false);
   });
 });

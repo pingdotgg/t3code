@@ -34,6 +34,45 @@ const WIRE_SCENARIO_KEYS = [
 ];
 const WIRE_BUCKET_KEYS = ["id", "label", "weight", "raw", "weighted", "scenarios"];
 const CLIENT_WIRE_METRIC_KEYS = ["id", "label", "unit", "observed", "ceiling"];
+// Canonical required server scenario and client metric IDs so partial artifacts cannot omit coverage.
+const REQUIRED_WIRE_SCENARIO_IDS = [
+  "config-cold-open",
+  "config-late-discovery",
+  "config-provider-refresh",
+  "settings-single-field-edit",
+  "server-lifecycle-subscribe",
+  "shell-snapshot-cold",
+  "shell-snapshot-conditional",
+  "shell-live-updates",
+  "thread-folded-cold-open",
+  "thread-folded-socket-open",
+  "thread-running-cold-open",
+  "thread-history-page",
+  "thread-work-page",
+  "message-dispatch-tx",
+  "turn-streaming-chunks",
+  "command-output-stream",
+  "ws-control-and-activity-tx",
+  "shell-resume-check",
+  "resume-idle-thread",
+  "resume-short-turn",
+  "terminal-burst-and-reattach",
+  "vcs-status-stream",
+  "review-diff-preview",
+  "projects-list-entries",
+  "pr-diff-http",
+  "sse-event-stream",
+  "telemetry-history-poll",
+];
+const REQUIRED_CLIENT_WIRE_METRIC_IDS = [
+  "lifecycle-subscriptions-on-connect",
+  "diff-patch-refetches-on-unchanged-preview",
+  "command-unbounded-projection-prefetches",
+  "ws-client-acks-per-50-chunks",
+  "ws-client-ack-payload-bytes-per-50-chunks",
+  "thread-visit-dispatches-per-60s-stream",
+  "pr-unrelated-refresh-refetches",
+];
 const OBSERVED_KEYS = [
   "totalWireBytes",
   "threadSnapshotWireBytes",
@@ -92,15 +131,23 @@ function parseCoverageFromBody(body, sha) {
   return null;
 }
 
-function isStrictCoverageSubset(incoming, existing) {
-  const incomingCount = Number(incoming.thread) + Number(incoming.wire) + Number(incoming.client);
-  const existingCount = Number(existing.thread) + Number(existing.wire) + Number(existing.client);
+function countCoverageSuites(coverage) {
+  return Number(coverage.thread) + Number(coverage.wire) + Number(coverage.client);
+}
+
+function dropsCoverageSuite(incoming, existing) {
   return (
-    incomingCount < existingCount &&
-    (!incoming.thread || existing.thread) &&
-    (!incoming.wire || existing.wire) &&
-    (!incoming.client || existing.client)
+    (existing.thread && !incoming.thread) ||
+    (existing.wire && !incoming.wire) ||
+    (existing.client && !incoming.client)
   );
+}
+
+function shouldPreserveExistingSameShaCoverage(incoming, existing, incomingConclusion) {
+  const incomingCount = countCoverageSuites(incoming);
+  const existingCount = countCoverageSuites(existing);
+  if (incomingCount < existingCount) return true;
+  return dropsCoverageSuite(incoming, existing) && incomingConclusion !== "success";
 }
 
 function assertObject(value, label) {
@@ -316,6 +363,12 @@ function validateWireBenchmark(value) {
         throw new Error(`${modeLabel}.composite.${key} does not match weighted bucket sum`);
       }
     }
+    const missingRequired = REQUIRED_WIRE_SCENARIO_IDS.filter((id) => !seenScenarios.has(id));
+    if (missingRequired.length > 0) {
+      throw new Error(
+        `${modeLabel} is missing required scenario(s): ${missingRequired.join(", ")}`,
+      );
+    }
     scenarioIdsByMode.set(mode, seenScenarios);
   }
   const remoteIds = scenarioIdsByMode.get("remote");
@@ -362,6 +415,12 @@ function validateClientWireBenchmark(value) {
     }
     assertMetric(metric.observed, `${label}.observed`);
     assertMetric(metric.ceiling, `${label}.ceiling`);
+  }
+  const missingRequired = REQUIRED_CLIENT_WIRE_METRIC_IDS.filter((id) => !seen.has(id));
+  if (missingRequired.length > 0) {
+    throw new Error(
+      `clientWireBenchmark.metrics is missing required client wire metric(s): ${missingRequired.join(", ")}`,
+    );
   }
   return value;
 }
@@ -570,6 +629,7 @@ function renderWireBenchmark(current, baseline, ceilingChanges) {
       (modeBaseline?.buckets ?? []).flatMap((b) => b.scenarios.map((s) => [s.id, s])),
     );
 
+    const currentScenarioIds = new Set();
     for (const bucket of modeCurrent.buckets) {
       const beforeBucket = baselineBuckets.get(bucket.id);
       bucketRows.push(
@@ -577,6 +637,7 @@ function renderWireBenchmark(current, baseline, ceilingChanges) {
       );
 
       for (const scenario of bucket.scenarios) {
+        currentScenarioIds.add(scenario.id);
         const before = baselineScenarios.get(scenario.id);
         const sWirePass = scenario.totalWireBytes <= scenario.ceiling.totalWireBytes;
         const sDecodedPass = scenario.totalDecodedBytes <= scenario.ceiling.totalDecodedBytes;
@@ -599,6 +660,14 @@ function renderWireBenchmark(current, baseline, ceilingChanges) {
             `- ${modeName} \`${scenario.id}\` decoded: ${formatBytes(before.ceiling.totalDecodedBytes)} → ${formatBytes(scenario.ceiling.totalDecodedBytes)}`,
           );
         }
+      }
+    }
+    for (const before of baselineScenarios.values()) {
+      if (!currentScenarioIds.has(before.id)) {
+        failed = true;
+        const line = `| ${modeName} | \`${before.label}\` | ${formatBytes(before.totalWireBytes)} | MISSING | — | — | ${formatBytes(before.ceiling.totalWireBytes)} | ❌ |`;
+        allScenarios.push(line);
+        notableScenarios.push(line);
       }
     }
   }
@@ -653,7 +722,9 @@ function renderClientWireBenchmark(current, baseline, ceilingChanges) {
   const rows = [];
   let failed = false;
 
+  const currentMetricIds = new Set();
   for (const metric of current.metrics) {
+    currentMetricIds.add(metric.id);
     const before = baselineById.get(metric.id);
     const beforeObserved = before?.unit === metric.unit ? before.observed : undefined;
     const pass = metric.observed <= metric.ceiling;
@@ -664,6 +735,14 @@ function renderClientWireBenchmark(current, baseline, ceilingChanges) {
     if (beforeObserved !== undefined && before.ceiling !== metric.ceiling) {
       ceilingChanges.push(
         `- Client \`${metric.id}\`: ${formatValue(before.ceiling, metric.unit)} → ${formatValue(metric.ceiling, metric.unit)}`,
+      );
+    }
+  }
+  for (const before of baseline?.metrics ?? []) {
+    if (!currentMetricIds.has(before.id)) {
+      failed = true;
+      rows.push(
+        `| \`${before.label}\` | ${formatValue(before.observed, before.unit)} | MISSING | — | ${formatValue(before.ceiling, before.unit)} | ❌ |`,
       );
     }
   }
@@ -720,7 +799,7 @@ function renderComment(input) {
     sameScenario(current.scenario, baseline.scenario);
   const rows = [];
   const ceilingChanges = [];
-  let failed = false;
+  let threadFailed = false;
 
   if (current) {
     for (const provider of PROVIDERS) {
@@ -731,7 +810,7 @@ function renderComment(input) {
           ? baseline.providers[provider].observed[metric.key]
           : undefined;
         const pass = observed <= ceiling;
-        failed ||= !pass;
+        threadFailed ||= !pass;
         rows.push(
           `| ${providerLabel(provider)} | ${metric.label} | ${baselineObserved === undefined ? "—" : formatValue(baselineObserved, metric.kind)} | ${formatValue(observed, metric.kind)} | ${formatImpact(observed, baselineObserved, metric.kind)} | ${formatValue(ceiling, metric.kind)} | ${pass ? "✅" : "❌"} |`,
         );
@@ -756,7 +835,13 @@ function renderComment(input) {
     input.baselineClientWire,
     ceilingChanges,
   );
-  failed ||= scenarios.failed || wire.failed || clientWire.failed;
+  threadFailed ||= scenarios.failed;
+  const failedSuites = [
+    ...(threadFailed ? ["thread transfer"] : []),
+    ...(wire.failed ? ["wire transfer"] : []),
+    ...(clientWire.failed ? ["client wire efficiency"] : []),
+  ];
+  const failed = failedSuites.length > 0;
 
   const coverage = {
     thread: Boolean(current),
@@ -814,11 +899,13 @@ function renderComment(input) {
     );
   }
 
+  const formatSuiteList = (items) =>
+    items.length <= 2
+      ? items.join(" and ")
+      : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
   const heading = current ? "## Thread transfer impact" : "## Wire transfer impact";
   const statusLine = failed
-    ? current
-      ? "❌ One or more thread transfer ceilings were exceeded."
-      : "❌ One or more wire transfer ceilings were exceeded."
+    ? `❌ One or more ${formatSuiteList(failedSuites)} ceilings were exceeded.`
     : partialCiFailure
       ? "⚠️ Measured suites are within their ceilings, but CI failed before every benchmark completed."
       : current
@@ -1069,7 +1156,14 @@ async function upsertComment(github, context, pullNumber, body, options = {}) {
   }
   if (options.incomingCoverage && options.incomingSha && existing?.body) {
     const existingCoverage = parseCoverageFromBody(existing.body, options.incomingSha);
-    if (existingCoverage && isStrictCoverageSubset(options.incomingCoverage, existingCoverage)) {
+    if (
+      existingCoverage &&
+      shouldPreserveExistingSameShaCoverage(
+        options.incomingCoverage,
+        existingCoverage,
+        options.incomingConclusion,
+      )
+    ) {
       return;
     }
   }
@@ -1198,6 +1292,7 @@ async function publish({ github, context, core }) {
     body,
     {
       incomingSha: currentRun.sha,
+      incomingConclusion: currentRun.conclusion,
       incomingCoverage: {
         thread: Boolean(current),
         wire: Boolean(currentWire),

@@ -875,72 +875,75 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
 const measureThreadVisitDispatchesPer60sStream = Effect.fn(
   "WireEfficiency.measureThreadVisitDispatchesPer60sStream",
 )(function* () {
-  return yield* Effect.promise(async () => {
-    vi.useFakeTimers({ now: Date.UTC(2026, 5, 20, 0, 0, 0) });
-    const flushMicrotasks = async () => {
-      for (let step = 0; step < 4; step += 1) {
-        await Promise.resolve();
-      }
-    };
-    try {
-      const threadId = ThreadId.make("thread-wire-efficiency-visits");
-      const ref = { environmentId: ENV_ID, threadId };
-      const atSeconds = (seconds: number) =>
-        seconds < 60
-          ? `2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`
-          : `2026-06-20T00:01:${String(seconds - 60).padStart(2, "0")}.000Z`;
-      const shellAtom = Atom.make<{
-        readonly environmentId: EnvironmentId;
-        readonly id: ThreadId;
-        readonly updatedAt: string;
-        readonly lastVisitedAt: string | null;
-        readonly latestRun: { readonly completedAt: string | null } | null;
-      } | null>({
+  vi.useFakeTimers({ now: Date.UTC(2026, 5, 20, 0, 0, 0) });
+  const threadId = ThreadId.make("thread-wire-efficiency-visits");
+  const ref = { environmentId: ENV_ID, threadId };
+  const atSeconds = (seconds: number) =>
+    seconds < 60
+      ? `2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`
+      : `2026-06-20T00:01:${String(seconds - 60).padStart(2, "0")}.000Z`;
+  const shellAtom = Atom.make<{
+    readonly environmentId: EnvironmentId;
+    readonly id: ThreadId;
+    readonly updatedAt: string;
+    readonly lastVisitedAt: string | null;
+    readonly latestRun: { readonly completedAt: string | null } | null;
+  } | null>({
+    environmentId: ENV_ID,
+    id: threadId,
+    updatedAt: atSeconds(0),
+    lastVisitedAt: null,
+    latestRun: { completedAt: null },
+  });
+  const sessionGenerationAtom = Atom.make(1);
+  const dispatches: Array<VisitThreadInput> = [];
+  const visitQueue = yield* Queue.unbounded<VisitThreadInput>();
+  const tracker = createThreadVisitTracker({
+    threadShellAtom: () => shellAtom,
+    sessionGenerationAtom: () => sessionGenerationAtom,
+    visit: {
+      label: "wire-efficiency-visit",
+      run: (_registry, value) =>
+        Effect.sync(() => {
+          dispatches.push(value.input);
+        }).pipe(Effect.andThen(Queue.offer(visitQueue, value.input))),
+    },
+  });
+  const registry = AtomRegistry.make();
+  const unmount = registry.mount(tracker(ref));
+  return yield* Effect.gen(function* () {
+    // Wait for the initial open-visit milestone and drain runAtomCommand's .then(accept) settlement.
+    const initialVisit = yield* Queue.take(visitQueue);
+    expect(initialVisit.opened).toBe(true);
+    expect(initialVisit.visitedAt).toBe(atSeconds(0));
+    yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+
+    for (let seconds = 5; seconds <= 60; seconds += 5) {
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
+      const latestRecorded = dispatches.at(-1)?.visitedAt ?? null;
+      expect(latestRecorded).not.toBeNull();
+      registry.set(shellAtom, {
         environmentId: ENV_ID,
         id: threadId,
-        updatedAt: atSeconds(0),
-        lastVisitedAt: null,
+        updatedAt: atSeconds(seconds),
+        lastVisitedAt: latestRecorded,
         latestRun: { completedAt: null },
       });
-      const sessionGenerationAtom = Atom.make(1);
-      const dispatches: Array<VisitThreadInput> = [];
-      const tracker = createThreadVisitTracker({
-        threadShellAtom: () => shellAtom,
-        sessionGenerationAtom: () => sessionGenerationAtom,
-        visit: {
-          label: "wire-efficiency-visit",
-          run: (_registry, value) =>
-            Effect.sync(() => {
-              dispatches.push(value.input);
-            }),
-        },
-      });
-      const registry = AtomRegistry.make();
-      const unmount = registry.mount(tracker(ref));
-      try {
-        await flushMicrotasks();
-        expect(dispatches.length).toBe(1);
-        for (let seconds = 5; seconds <= 60; seconds += 5) {
-          vi.advanceTimersByTime(5_000);
-          await flushMicrotasks();
-          registry.set(shellAtom, {
-            environmentId: ENV_ID,
-            id: threadId,
-            updatedAt: atSeconds(seconds),
-            lastVisitedAt: dispatches.at(-1)?.visitedAt ?? null,
-            latestRun: { completedAt: null },
-          });
-          await flushMicrotasks();
-        }
-        return dispatches.length;
-      } finally {
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(0));
+    }
+
+    const remainingVisits = yield* Queue.takeAll(visitQueue);
+    expect(dispatches.length).toBe(1 + remainingVisits.length);
+    return dispatches.length;
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
         unmount();
         registry.dispose();
-      }
-    } finally {
-      vi.useRealTimers();
-    }
-  });
+        vi.useRealTimers();
+      }),
+    ),
+  );
 });
 
 // 7. Unrelated linked PR summaries refetched when a single PR refreshes.

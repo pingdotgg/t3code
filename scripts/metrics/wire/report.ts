@@ -259,11 +259,21 @@ export function compareWireSnapshots(
       const beforeBuckets = new Map(
         (before.server?.modes[mode].buckets ?? []).map((b) => [b.id, b]),
       );
+      const afterBucketIds = new Set<string>();
       for (const bucket of after.server.modes[mode].buckets) {
+        afterBucketIds.add(bucket.id);
         const prev = beforeBuckets.get(bucket.id);
         lines.push(
           `| ${modeLabel(mode)} | ${bucket.label} (${bucket.weight}x) | ${prev ? formatBytes(prev.weighted.totalWireBytes) : "—"} | ${formatBytes(bucket.weighted.totalWireBytes)} | ${formatDelta(bucket.weighted.totalWireBytes, prev?.weighted.totalWireBytes, "bytes")} | ${formatBytes(bucket.weighted.rxWireBytes)} / ${formatBytes(bucket.weighted.txWireBytes)} |`,
         );
+      }
+      for (const prev of before.server?.modes[mode].buckets ?? []) {
+        if (!afterBucketIds.has(prev.id)) {
+          hasRegression = true;
+          lines.push(
+            `| ${modeLabel(mode)} | ${prev.label} (${prev.weight}x) | ${formatBytes(prev.weighted.totalWireBytes)} | MISSING | — | — |`,
+          );
+        }
       }
     }
 
@@ -278,8 +288,10 @@ export function compareWireSnapshots(
           b.scenarios.map((s) => [s.id, s] as const),
         ),
       );
+      const afterScenarioIds = new Set<string>();
       for (const bucket of after.server.modes[mode].buckets) {
         for (const scenario of bucket.scenarios) {
+          afterScenarioIds.add(scenario.id);
           const prev = beforeScenarios.get(scenario.id);
           const pass =
             scenario.totalWireBytes <= scenario.ceiling.totalWireBytes &&
@@ -310,6 +322,15 @@ export function compareWireSnapshots(
               line: `| ${modeLabel(mode)} | ${scenario.id} | ${prev ? formatBytes(prev.totalWireBytes) : "—"} | ${formatBytes(scenario.totalWireBytes)} | ${formatDelta(scenario.totalWireBytes, prev?.totalWireBytes, "bytes")} | ${formatDelta(scenario.totalDecodedBytes, prev?.totalDecodedBytes, "bytes")} | ${pass ? "PASS" : "FAIL"} |`,
             });
           }
+        }
+      }
+      for (const prev of beforeScenarios.values()) {
+        if (!afterScenarioIds.has(prev.id)) {
+          hasRegression = true;
+          scenarioRows.push({
+            sortDelta: Number.MAX_SAFE_INTEGER,
+            line: `| ${modeLabel(mode)} | ${prev.id} | ${formatBytes(prev.totalWireBytes)} | MISSING | — | — | FAIL |`,
+          });
         }
       }
     }

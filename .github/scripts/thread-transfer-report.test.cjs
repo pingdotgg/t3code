@@ -429,68 +429,128 @@ test("preserves a successful result when a same-SHA rerun has no artifact", asyn
   assert.equal(updatedComment, false);
 });
 
+const REQUIRED_WIRE_SCENARIOS = [
+  ["cold-connect-config", "Cold Connect and Config", 1, "config-cold-open"],
+  ["cold-connect-config", "Cold Connect and Config", 1, "config-late-discovery"],
+  ["cold-connect-config", "Cold Connect and Config", 1, "config-provider-refresh"],
+  ["cold-connect-config", "Cold Connect and Config", 1, "settings-single-field-edit"],
+  ["cold-connect-config", "Cold Connect and Config", 1, "server-lifecycle-subscribe"],
+  ["cold-connect-config", "Cold Connect and Config", 1, "shell-snapshot-cold"],
+  ["cold-connect-config", "Cold Connect and Config", 1, "shell-snapshot-conditional"],
+  ["cold-connect-config", "Cold Connect and Config", 1, "shell-live-updates"],
+  ["thread-open-paging", "Thread Open and Paging", 3, "thread-folded-cold-open"],
+  ["thread-open-paging", "Thread Open and Paging", 3, "thread-folded-socket-open"],
+  ["thread-open-paging", "Thread Open and Paging", 3, "thread-running-cold-open"],
+  ["thread-open-paging", "Thread Open and Paging", 3, "thread-history-page"],
+  ["thread-open-paging", "Thread Open and Paging", 3, "thread-work-page"],
+  ["active-streaming-ws", "Active Streaming and WS Framing", 6, "message-dispatch-tx"],
+  ["active-streaming-ws", "Active Streaming and WS Framing", 6, "turn-streaming-chunks"],
+  ["active-streaming-ws", "Active Streaming and WS Framing", 6, "command-output-stream"],
+  ["active-streaming-ws", "Active Streaming and WS Framing", 6, "ws-control-and-activity-tx"],
+  ["reconnect-resume", "Reconnect and Resume", 2, "shell-resume-check"],
+  ["reconnect-resume", "Reconnect and Resume", 2, "resume-idle-thread"],
+  ["reconnect-resume", "Reconnect and Resume", 2, "resume-short-turn"],
+  ["terminal-vcs-diff-sse", "Terminal, VCS, Diff and SSE", 2, "terminal-burst-and-reattach"],
+  ["terminal-vcs-diff-sse", "Terminal, VCS, Diff and SSE", 2, "vcs-status-stream"],
+  ["terminal-vcs-diff-sse", "Terminal, VCS, Diff and SSE", 2, "review-diff-preview"],
+  ["terminal-vcs-diff-sse", "Terminal, VCS, Diff and SSE", 2, "projects-list-entries"],
+  ["terminal-vcs-diff-sse", "Terminal, VCS, Diff and SSE", 2, "pr-diff-http"],
+  ["terminal-vcs-diff-sse", "Terminal, VCS, Diff and SSE", 2, "sse-event-stream"],
+  ["telemetry-diagnostics", "Telemetry and Diagnostics", 2, "telemetry-history-poll"],
+];
+
 function wireBenchmark(overrides = {}) {
+  const omitIds = new Set(overrides.omitIds ?? []);
+  const extraScenarios = overrides.extraScenarios ?? [];
   const makeMode = (mode, remoteScale) => {
-    const rxWireBytes =
-      mode === "remote"
-        ? 3_200 + (overrides.remoteWireDelta ?? 0)
-        : 120_000 + (overrides.uncompressedWireDelta ?? 0);
-    const txWireBytes = mode === "remote" ? 600 : 4_500;
-    const rxDecodedBytes = 120_000 + (overrides.decodedDelta ?? 0);
-    const txDecodedBytes = 4_500;
-    const scenario = {
-      bucket: "active-streaming-ws",
-      id: "turn-streaming-chunks",
-      label: "WS active turn 50 streaming chunks",
-      transport: "ws",
-      rxWireBytes,
-      txWireBytes,
-      totalWireBytes: rxWireBytes + txWireBytes,
-      rxDecodedBytes,
-      txDecodedBytes,
-      totalDecodedBytes: rxDecodedBytes + txDecodedBytes,
-      rxMessages: 52,
-      txMessages: 52,
-      ceiling: {
-        totalWireBytes:
-          mode === "remote"
-            ? (overrides.remoteScenarioWireCeiling ?? 4_600)
-            : (overrides.uncompressedScenarioWireCeiling ?? 136_000),
-        totalDecodedBytes: overrides.scenarioDecodedCeiling ?? 136_000,
-      },
-    };
-    const raw = {
-      rxWireBytes: scenario.rxWireBytes,
-      txWireBytes: scenario.txWireBytes,
-      totalWireBytes: scenario.totalWireBytes,
-      rxDecodedBytes: scenario.rxDecodedBytes,
-      txDecodedBytes: scenario.txDecodedBytes,
-      totalDecodedBytes: scenario.totalDecodedBytes,
-    };
-    const weight = 6;
-    const weighted = Object.fromEntries(
-      Object.entries(raw).map(([key, value]) => [key, value * weight]),
-    );
+    const grouped = new Map();
+    const entries = [...REQUIRED_WIRE_SCENARIOS, ...extraScenarios];
+    for (const [bucketId, bucketLabel, weight, id] of entries) {
+      if (omitIds.has(id)) continue;
+      const isFocus = id === "turn-streaming-chunks";
+      const rxWireBytes = isFocus
+        ? mode === "remote"
+          ? 3_200 + (overrides.remoteWireDelta ?? 0)
+          : 120_000 + (overrides.uncompressedWireDelta ?? 0)
+        : mode === "remote"
+          ? 800
+          : 4_000;
+      const txWireBytes = isFocus ? (mode === "remote" ? 600 : 4_500) : 200;
+      const rxDecodedBytes = isFocus ? 120_000 + (overrides.decodedDelta ?? 0) : 4_000;
+      const txDecodedBytes = isFocus ? 4_500 : 200;
+      const scenario = {
+        bucket: bucketId,
+        id,
+        label: isFocus ? "WS active turn 50 streaming chunks" : `Scenario ${id}`,
+        transport: "ws",
+        rxWireBytes,
+        txWireBytes,
+        totalWireBytes: rxWireBytes + txWireBytes,
+        rxDecodedBytes,
+        txDecodedBytes,
+        totalDecodedBytes: rxDecodedBytes + txDecodedBytes,
+        rxMessages: isFocus ? 52 : 2,
+        txMessages: isFocus ? 52 : 2,
+        ceiling: {
+          totalWireBytes: isFocus
+            ? mode === "remote"
+              ? (overrides.remoteScenarioWireCeiling ?? 4_600)
+              : (overrides.uncompressedScenarioWireCeiling ?? 136_000)
+            : mode === "remote"
+              ? 2_000
+              : 10_000,
+          totalDecodedBytes: isFocus ? (overrides.scenarioDecodedCeiling ?? 136_000) : 10_000,
+        },
+      };
+      let group = grouped.get(bucketId);
+      if (!group) {
+        group = { id: bucketId, label: bucketLabel, weight, scenarios: [] };
+        grouped.set(bucketId, group);
+      }
+      group.scenarios.push(scenario);
+    }
+
+    const totalKeys = [
+      "rxWireBytes",
+      "txWireBytes",
+      "totalWireBytes",
+      "rxDecodedBytes",
+      "txDecodedBytes",
+      "totalDecodedBytes",
+    ];
+    const compositeTotals = Object.fromEntries(totalKeys.map((key) => [key, 0]));
+    const buckets = [];
+    for (const group of grouped.values()) {
+      const raw = Object.fromEntries(
+        totalKeys.map((key) => [
+          key,
+          group.scenarios.reduce((sum, scenario) => sum + scenario[key], 0),
+        ]),
+      );
+      const weighted = Object.fromEntries(totalKeys.map((key) => [key, raw[key] * group.weight]));
+      for (const key of totalKeys) {
+        compositeTotals[key] += weighted[key];
+      }
+      buckets.push({
+        id: group.id,
+        label: group.label,
+        weight: group.weight,
+        raw,
+        weighted,
+        scenarios: group.scenarios,
+      });
+    }
     return {
       mode,
-      buckets: [
-        {
-          id: "active-streaming-ws",
-          label: "Active Streaming and WS Framing",
-          weight,
-          raw,
-          weighted,
-          scenarios: [scenario],
-        },
-      ],
+      buckets,
       composite: {
-        ...weighted,
+        ...compositeTotals,
         ceiling: {
           totalWireBytes:
             mode === "remote"
-              ? (overrides.remoteCompositeCeiling ?? 30_000 * remoteScale)
-              : (overrides.uncompressedCompositeCeiling ?? 850_000),
-          totalDecodedBytes: 850_000,
+              ? (overrides.remoteCompositeCeiling ?? 200_000 * remoteScale)
+              : (overrides.uncompressedCompositeCeiling ?? 1_500_000),
+          totalDecodedBytes: 1_500_000,
         },
       },
     };
@@ -505,24 +565,61 @@ function wireBenchmark(overrides = {}) {
 }
 
 function clientWireBenchmark(overrides = {}) {
+  const omitIds = new Set(overrides.omitIds ?? []);
+  const metrics = [
+    {
+      id: "lifecycle-subscriptions-on-connect",
+      label: "Lifecycle streams opened on connect",
+      unit: "count",
+      observed: overrides.lifecycleObserved ?? 3,
+      ceiling: overrides.lifecycleCeiling ?? 3,
+    },
+    {
+      id: "diff-patch-refetches-on-unchanged-preview",
+      label: "Diff file patches refetched on unchanged preview",
+      unit: "count",
+      observed: 5,
+      ceiling: 5,
+    },
+    {
+      id: "command-unbounded-projection-prefetches",
+      label: "Unbounded thread projection prefetches in commands",
+      unit: "count",
+      observed: 2,
+      ceiling: 2,
+    },
+    {
+      id: "ws-client-acks-per-50-chunks",
+      label: "Client WS Ack frames per 50 stream chunks",
+      unit: "count",
+      observed: 50,
+      ceiling: 50,
+    },
+    {
+      id: "ws-client-ack-payload-bytes-per-50-chunks",
+      label: "Client WS Ack payload bytes per 50 stream chunks",
+      unit: "bytes",
+      observed: overrides.ackBytesObserved ?? 1_400,
+      ceiling: overrides.ackBytesCeiling ?? 1_550,
+    },
+    {
+      id: "thread-visit-dispatches-per-60s-stream",
+      label: "Thread visit dispatches over 60s streaming turn",
+      unit: "count",
+      observed: 7,
+      ceiling: 7,
+    },
+    {
+      id: "pr-unrelated-refresh-refetches",
+      label: "Unrelated PR summaries refetched on single-PR refresh",
+      unit: "count",
+      observed: 3,
+      ceiling: 3,
+    },
+  ].filter((metric) => !omitIds.has(metric.id));
   return {
     schemaVersion: 1,
-    metrics: [
-      {
-        id: "lifecycle-subscriptions-on-connect",
-        label: "Lifecycle streams opened on connect",
-        unit: "count",
-        observed: overrides.lifecycleObserved ?? 3,
-        ceiling: overrides.lifecycleCeiling ?? 3,
-      },
-      {
-        id: "ws-client-ack-payload-bytes-per-50-chunks",
-        label: "Client WS Ack payload bytes per 50 stream chunks",
-        unit: "bytes",
-        observed: overrides.ackBytesObserved ?? 1_400,
-        ceiling: overrides.ackBytesCeiling ?? 1_550,
-      },
-    ],
+    metrics,
   };
 }
 
@@ -555,9 +652,34 @@ test("strictly validates wire and client wire benchmark artifacts", () => {
 
   const mismatchedModes = wireBenchmark();
   mismatchedModes.modes.uncompressed.buckets[0].scenarios[0].id = "other-scenario";
-  assert.throws(() => validateWireBenchmark(mismatchedModes), /identical scenario ids/);
+  assert.throws(
+    () => validateWireBenchmark(mismatchedModes),
+    /missing required scenario|identical scenario ids/,
+  );
+
+  // Removing the same required scenario from BOTH modes with recalculated totals must fail validation.
+  const missingBothModes = wireBenchmark({ omitIds: ["command-output-stream"] });
+  assert.throws(
+    () => validateWireBenchmark(missingBothModes),
+    /missing required scenario.*command-output-stream/,
+  );
+
+  // Adding a new valid scenario in both modes remains allowed for forward compatibility.
+  const withExtraScenario = wireBenchmark({
+    extraScenarios: [
+      ["telemetry-diagnostics", "Telemetry and Diagnostics", 2, "future-extra-scenario"],
+    ],
+  });
+  assert.equal(validateWireBenchmark(withExtraScenario).schemaVersion, 1);
 
   assert.equal(validateClientWireBenchmark(clientWireBenchmark()).schemaVersion, 1);
+  assert.throws(
+    () =>
+      validateClientWireBenchmark(
+        clientWireBenchmark({ omitIds: ["pr-unrelated-refresh-refetches"] }),
+      ),
+    /missing required client wire metric.*pr-unrelated-refresh-refetches/,
+  );
   assert.throws(
     () => validateClientWireBenchmark({ ...clientWireBenchmark(), note: "@everyone" }),
     /unexpected fields/,
@@ -592,10 +714,10 @@ test("renders wire transfer and client wire sections and handles jitter, regress
   });
   assert.match(jitter, /✅ Thread transfer remains within every enforced ceiling/);
   assert.match(jitter, /### Wire transfer benchmark \(RX \+ TX\)/);
-  assert.match(jitter, /All 2 wire scenarios match `main`\./);
+  assert.match(jitter, /All 54 wire scenarios match `main`\./);
   assert.match(jitter, /### Client wire efficiency/);
 
-  // Real regression + ceiling bump surface immediately.
+  // Real regression + ceiling bump surface immediately, naming the failing suites accurately.
   const regressed = renderComment({
     current: result(),
     baseline: result(),
@@ -606,9 +728,26 @@ test("renders wire transfer and client wire sections and handles jitter, regress
     currentRun: run,
     baselineRun: { ...run, matchesBase: true },
   });
-  assert.match(regressed, /❌ One or more thread transfer ceilings were exceeded/);
-  assert.match(regressed, /1 of 2 wire scenarios changed or failed/);
+  assert.doesNotMatch(regressed, /thread transfer ceilings were exceeded/);
+  assert.match(regressed, /❌ One or more client wire efficiency ceilings were exceeded/);
+  assert.match(regressed, /1 of 54 wire scenarios changed or failed/);
   assert.match(regressed, /Remote `turn-streaming-chunks` wire: 4\.5 KiB → 5\.1 KiB/);
+
+  // When both wire and client fail while thread passes, both failing suites are named.
+  const wireAndClientFailed = renderComment({
+    current: result(),
+    baseline: result(),
+    currentWire: wireBenchmark({ remoteWireDelta: 2_000 }),
+    baselineWire: wireBenchmark(),
+    currentClientWire: clientWireBenchmark({ lifecycleObserved: 4 }),
+    baselineClientWire: clientWireBenchmark(),
+    currentRun: run,
+    baselineRun: { ...run, matchesBase: true },
+  });
+  assert.match(
+    wireAndClientFailed,
+    /❌ One or more wire transfer and client wire efficiency ceilings were exceeded/,
+  );
 
   // Different baselines per section render distinct links and section-specific fallback notice.
   const splitBaselines = renderComment({
@@ -716,42 +855,54 @@ test("resolves wire and client wire artifacts without selecting unused server ba
   assert.equal(outputs.baseline_client_wire_matches_base, "true");
 });
 
-test("preserves a fuller same-SHA comment when a partial rerun produces fewer artifacts", async () => {
-  let updated = false;
+test("preserves a fuller same-SHA comment when a partial rerun produces fewer or disjoint fewer artifacts", async () => {
   const sha = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-  await upsertCommentForCurrentHead(
-    {
-      paginate: async () => [
-        {
-          id: 9,
-          user: { login: "github-actions[bot]" },
-          body: `<!-- t3-thread-transfer-report -->\n<!-- t3-thread-transfer-result-sha:${sha} -->\n<!-- t3-thread-transfer-coverage:${sha}:111 -->`,
-        },
-      ],
-      rest: {
-        issues: {
-          listComments: () => {},
-          createComment: () => {
-            updated = true;
+  const runCase = async (existingBits, incomingCoverage, conclusion = "success") => {
+    let updated = false;
+    await upsertCommentForCurrentHead(
+      {
+        paginate: async () => [
+          {
+            id: 9,
+            user: { login: "github-actions[bot]" },
+            body: `<!-- t3-thread-transfer-report -->\n<!-- t3-thread-transfer-result-sha:${sha} -->\n<!-- t3-thread-transfer-coverage:${sha}:${existingBits} -->`,
           },
-          updateComment: () => {
-            updated = true;
+        ],
+        rest: {
+          issues: {
+            listComments: () => {},
+            createComment: () => {
+              updated = true;
+            },
+            updateComment: () => {
+              updated = true;
+            },
           },
-        },
-        pulls: {
-          get: async () => ({ data: { head: { sha } } }),
+          pulls: {
+            get: async () => ({ data: { head: { sha } } }),
+          },
         },
       },
-    },
-    { repo: { owner: "pingdotgg", repo: "t3code" } },
-    { info: () => {} },
-    5350,
-    sha,
-    "partial body",
-    {
-      incomingSha: sha,
-      incomingCoverage: { thread: false, wire: false, client: true },
-    },
-  );
-  assert.equal(updated, false);
+      { repo: { owner: "pingdotgg", repo: "t3code" } },
+      { info: () => {} },
+      5350,
+      sha,
+      "partial body",
+      {
+        incomingSha: sha,
+        incomingCoverage,
+        incomingConclusion: conclusion,
+      },
+    );
+    return updated;
+  };
+
+  // Nested subset (001 vs 111) is preserved.
+  assert.equal(await runCase("111", { thread: false, wire: false, client: true }), false);
+  // Disjoint fewer suites (001 vs 110) is ALSO preserved so client-only reruns never wipe server suites.
+  assert.equal(await runCase("110", { thread: false, wire: false, client: true }), false);
+  // Expanding from 110 to 111 replaces the comment.
+  assert.equal(await runCase("110", { thread: true, wire: true, client: true }), true);
+  // Equal coverage (111 to 111) updates in place.
+  assert.equal(await runCase("111", { thread: true, wire: true, client: true }), true);
 });
