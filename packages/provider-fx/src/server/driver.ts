@@ -174,9 +174,10 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       needsBackgroundRefresh: false,
     });
     const autoUsageRefreshStateRef = yield* Ref.make<{
-      readonly running: boolean;
+      readonly ownerToken: number | null;
+      readonly nextToken: number;
       readonly rerun: boolean;
-    }>({ running: false, rerun: false });
+    }>({ ownerToken: null, nextToken: 1, rerun: false });
     const checkProvider = checkFxProviderStatus(effectiveConfig, processEnv).pipe(
       Effect.flatMap((draft) =>
         Effect.gen(function* () {
@@ -230,11 +231,16 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       const stale = yield* Ref.modify(cachedUsageRef, (previous) => {
         // Ignore stale probes that started before a sign-out, team switch, or backend change.
         if (previous.generation !== startGeneration) return [true, previous] as const;
+        const [previousTeam = "", previousBackends = ""] = (previous.authKey ?? "").split("|");
+        const teamChanged =
+          result.auth?.workspaceId !== undefined &&
+          previousTeam !== "" &&
+          result.auth.workspaceId !== previousTeam;
         const retained =
+          !teamChanged &&
           result.usageLimits?.unavailable?.reason === "probeFailed" &&
           previous.usageLimits !== undefined &&
           previous.usageLimits.unavailable === undefined;
-        const previousBackends = previous.authKey?.split("|")[1] ?? "";
         const nextAuthKey =
           result.auth?.workspaceId !== undefined && previous.authKey !== undefined
             ? `${result.auth.workspaceId}|${previousBackends}`
@@ -286,12 +292,17 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
     );
 
     const scheduleAutoUsageRefresh = Effect.gen(function* () {
-      const acquired = yield* Ref.modify(autoUsageRefreshStateRef, (state) =>
-        state.running
-          ? ([false, { running: true, rerun: true }] as const)
-          : ([true, { running: true, rerun: false }] as const),
-      );
-      if (!acquired) return;
+      const token = yield* Ref.modify(autoUsageRefreshStateRef, (state) => {
+        if (state.ownerToken !== null) {
+          return [null, { ...state, rerun: true }] as const;
+        }
+        const nextToken = state.nextToken;
+        return [
+          nextToken,
+          { ownerToken: nextToken, nextToken: nextToken + 1, rerun: false },
+        ] as const;
+      });
+      if (token === null) return;
       yield* Effect.ensuring(
         Effect.gen(function* () {
           while (true) {
@@ -306,15 +317,18 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
             ) {
               yield* snapshot.refreshUsage ?? Effect.void;
             }
-            const shouldRerun = yield* Ref.modify(autoUsageRefreshStateRef, (state) =>
-              state.rerun
-                ? ([true, { running: true, rerun: false }] as const)
-                : ([false, { running: false, rerun: false }] as const),
-            );
+            const shouldRerun = yield* Ref.modify(autoUsageRefreshStateRef, (state) => {
+              if (state.ownerToken !== token) return [false, state] as const;
+              return state.rerun
+                ? ([true, { ...state, rerun: false }] as const)
+                : ([false, { ...state, ownerToken: null, rerun: false }] as const);
+            });
             if (!shouldRerun) return;
           }
         }),
-        Ref.set(autoUsageRefreshStateRef, { running: false, rerun: false }),
+        Ref.update(autoUsageRefreshStateRef, (state) =>
+          state.ownerToken === token ? { ...state, ownerToken: null, rerun: false } : state,
+        ),
       );
     }).pipe(Effect.ignoreCause({ log: true }));
 

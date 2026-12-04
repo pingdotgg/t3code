@@ -263,6 +263,48 @@ describe("parseFxUsageOutput", () => {
       url: "https://grok.com/settings/billing",
     });
 
+    const combined = parseFxUsageOutput({
+      backend: "grok",
+      code: 0,
+      stdout: JSON.stringify({
+        kind: "usage",
+        source: "grok",
+        status: "ready",
+        grok: {
+          used_percent: 42.5,
+          period: "monthly",
+          resets_at_ms: Date.parse("2026-12-15T00:00:00.000Z"),
+          products: [
+            { name: "Grok Build", used_percent: 100 },
+            { name: "Chat", used_percent: 25 },
+          ],
+        },
+      }),
+    });
+    assert.deepEqual(combined.windows, [
+      {
+        id: "grok_allowance",
+        kind: "monthly",
+        label: "Grok · Monthly",
+        usedPercent: 42.5,
+        resetsAt: "2026-12-15T00:00:00.000Z",
+      },
+      {
+        id: "grok_grok_build",
+        kind: "other",
+        label: "Grok · Grok Build",
+        usedPercent: 100,
+        resetsAt: "2026-12-15T00:00:00.000Z",
+      },
+      {
+        id: "grok_chat",
+        kind: "other",
+        label: "Grok · Chat",
+        usedPercent: 25,
+        resetsAt: "2026-12-15T00:00:00.000Z",
+      },
+    ]);
+
     const productOnly = parseFxUsageOutput({
       backend: "grok",
       code: 0,

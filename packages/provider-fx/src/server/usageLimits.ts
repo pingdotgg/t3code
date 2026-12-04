@@ -294,8 +294,9 @@ export function parseFxUsageOutput(input: {
   if (input.backend === "codex" && decoded.codex?.limits) {
     for (const limit of decoded.codex.limits) {
       const trimmedName = limit.name.trim();
-      const slug = slugifyLimitName(trimmedName);
       const isPrimaryCodex = trimmedName.toLowerCase() === "codex" || trimmedName.length === 0;
+      const rawSlug = slugifyLimitName(trimmedName);
+      const slug = isPrimaryCodex ? "codex" : rawSlug === "codex" ? "additional" : rawSlug;
       for (const [slot, window] of [
         ["primary", limit.primary],
         ["secondary", limit.secondary],
