@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { selectionAt } from "@betteroffice/xlsx/headless";
 
-import { coverMerges, settleMerges, skipHidden } from "./sheet-cells";
+import { coverMerges, lastCell, settleMerges, skipHidden } from "./sheet-cells";
 
 describe("coverMerges", () => {
   it.each([false, true])("expands a long merge chain (reversed: %s)", (reversed) => {
@@ -80,5 +80,29 @@ describe("skipHidden", () => {
         { top: 0, bottom: 0, left: 2, right: 3 },
       ]),
     ).toEqual(selectionAt({ row: 0, col: 1 }));
+  });
+
+  it("lands on the nearest visible cell when a jump reaches hidden edge rows or columns", () => {
+    expect(
+      move(
+        { row: 14, col: 3 },
+        { row: 0, col: 0 },
+        { rows: [{ start: 0, end: 2 }], columns: [span(0), span(1)] },
+        [],
+      ),
+    ).toEqual(selectionAt({ row: 3, col: 2 }));
+    expect(
+      move({ row: 0, col: 2 }, { row: 0, col: 1 }, { columns: [span(0)] }, [
+        { top: 0, bottom: 0, left: 0, right: 3 },
+      ]),
+    ).toEqual(selectionAt({ row: 0, col: 2 }));
+    expect(
+      move(
+        { row: lastCell.row - 5, col: 0 },
+        { row: lastCell.row, col: 0 },
+        { rows: [{ start: lastCell.row - 2, end: lastCell.row - 1 }, span(lastCell.row)] },
+        [],
+      ),
+    ).toEqual(selectionAt({ row: lastCell.row - 3, col: 0 }));
   });
 });
