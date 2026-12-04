@@ -1,4 +1,8 @@
-import { AcpRegistryOperationError, type AcpRegistryListSessionsResult } from "@t3tools/contracts";
+import {
+  ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH,
+  AcpRegistryOperationError,
+  type AcpRegistryListSessionsResult,
+} from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
@@ -7,11 +11,25 @@ import * as Ref from "effect/Ref";
 const MAX_LISTED_SESSIONS = 256;
 const MAX_CONTINUATIONS = 16;
 const CONTINUATION_TTL_MS = 10 * 60_000;
+// Every cursor starting with CONTINUATION_PREFIX is ours, even after eviction, expiry or a
+// driver rebuild drops its page; agent cursors that would collide are escaped with AGENT_PREFIX.
 const CONTINUATION_PREFIX = "t3-sessions-";
-// A token's shape outlives the page store, so a page dropped by eviction, expiry or a
-// driver rebuild is still recognized as ours instead of reaching the agent.
-const CONTINUATION_TOKEN =
-  /^t3-sessions-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const AGENT_PREFIX = "t3-agent-";
+
+const escapeAgentCursor = (listed: AcpRegistryListSessionsResult) => {
+  const cursor = listed.longNextCursor ?? listed.nextCursor;
+  if (
+    cursor === null ||
+    !(cursor.startsWith(CONTINUATION_PREFIX) || cursor.startsWith(AGENT_PREFIX))
+  ) {
+    return listed;
+  }
+  const { longNextCursor: _agentCursor, ...rest } = listed;
+  const escaped = `${AGENT_PREFIX}${cursor}`;
+  return escaped.length > ACP_REGISTRY_LEGACY_SESSION_CURSOR_MAX_LENGTH
+    ? { ...rest, nextCursor: null, longNextCursor: escaped }
+    : { ...rest, nextCursor: escaped };
+};
 
 interface Continuation {
   readonly cwd: string;
@@ -22,7 +40,7 @@ interface Continuation {
 /**
  * Agents may return more sessions in one page than the list result carries. The rest is
  * kept from that same response behind a short-lived cursor, so a list that changes between
- * pages can neither repeat nor hide a session. Agent cursors pass through untouched.
+ * pages can neither repeat nor hide a session. Other agent cursors pass through untouched.
  */
 export const makeAcpRegistrySessionPages = Effect.gen(function* () {
   const random = yield* SecureRandom.SecureRandom;
@@ -33,16 +51,19 @@ export const makeAcpRegistrySessionPages = Effect.gen(function* () {
     fetch: (cursor: string | undefined) => Effect.Effect<AcpRegistryListSessionsResult, E, R>,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const ours = input.cursor !== undefined && CONTINUATION_TOKEN.test(input.cursor);
-    const stored = ours ? (yield* Ref.get(continuations)).get(input.cursor ?? "") : undefined;
+    const cursor = input.cursor;
+    const ours = cursor?.startsWith(CONTINUATION_PREFIX) === true;
+    const stored = ours ? (yield* Ref.get(continuations)).get(cursor ?? "") : undefined;
     if (ours && (stored === undefined || stored.cwd !== input.cwd || stored.expiresAt <= now)) {
       return yield* new AcpRegistryOperationError({
         reason: "probe_failed",
         message: "The ACP session list expired. List sessions again.",
       });
     }
-    const listed = stored?.listed ?? (yield* fetch(input.cursor));
-    if (listed.sessions.length <= MAX_LISTED_SESSIONS) return listed;
+    const listed =
+      stored?.listed ??
+      (yield* fetch(cursor?.startsWith(AGENT_PREFIX) ? cursor.slice(AGENT_PREFIX.length) : cursor));
+    if (listed.sessions.length <= MAX_LISTED_SESSIONS) return escapeAgentCursor(listed);
 
     const token = `${CONTINUATION_PREFIX}${yield* random.uuidV4()}`;
     const continuation: Continuation = {

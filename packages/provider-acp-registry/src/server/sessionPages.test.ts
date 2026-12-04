@@ -58,19 +58,22 @@ const listAll = Effect.fn(function* (
 const longCursor = "c".repeat(2_048);
 const longOlder = "o".repeat(4_096);
 
-it.effect("passes agent pages and their cursors through exactly, even ones shaped like ours", () =>
+it.effect("follows agent cursors shaped like ours", () =>
   Effect.gen(function* () {
     const pages = yield* makeAcpRegistrySessionPages;
+    const shapedLikeOurs = "t3-sessions-12345678-1234-4123-8123-123456789abc";
     const agent = makeAgent({
-      "": agentPage(range(1, 257), "t3-sessions-native-page-2"),
-      "t3-sessions-native-page-2": agentPage(["native-258"], null),
+      "": agentPage(range(1, 257), shapedLikeOurs),
+      [shapedLikeOurs]: agentPage(["native-258"], "t3-agent-page-3"),
+      "t3-agent-page-3": agentPage(["native-259"], null),
     });
     assert.deepStrictEqual(yield* listAll(pages, agent.fetch), [
       range(1, 256),
       ["native-257"],
       ["native-258"],
+      ["native-259"],
     ]);
-    assert.deepStrictEqual(agent.requested, [undefined, "t3-sessions-native-page-2"]);
+    assert.deepStrictEqual(agent.requested, [undefined, shapedLikeOurs, "t3-agent-page-3"]);
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );
 
