@@ -297,6 +297,51 @@ describe("toolCallDiff", () => {
     expect(toolCallDiff({ fileName: add.path, diffStr: added, changes: [add] }).patch).toContain(
       "+Index: /w/new.txt\n",
     );
+    const paths = (patch: string | undefined) => {
+      const rendered = getRenderablePatch(patch);
+      if (rendered?.kind !== "files") throw new Error("Expected a file diff");
+      return rendered.files.map(resolveFileDiffPath);
+    };
+    const multi =
+      file("/w/new.txt", "@@ -1 +1 @@\n--- /w/x\n+++ /w/y\n") +
+      file("/w/second.txt", "@@ -1 +1 @@\n-old\n+new\n") +
+      file("/w/empty.txt");
+    const { patch: relPatch } = toolCallDiff(
+      {
+        fileName: add.path,
+        diffStr: multi,
+        changes: [
+          add,
+          { operation: "update", path: "/w/second.txt" },
+          { operation: "add", path: "/w/empty.txt" },
+        ],
+      },
+      "/w",
+    );
+    expect(paths(relPatch)).toEqual(["new.txt", "second.txt", "empty.txt"]);
+    expect(relPatch).toContain("\n--- /w/x\n+++ /w/y\n");
+  });
+
+  it("keeps a truncated multi-file git patch's complete files when cut inside a later file header", () => {
+    for (const operation of ["add", "delete"] as const) {
+      const firstFile = [
+        'diff --git "a/first.ts" "b/first.ts"',
+        `--- ${operation === "add" ? "/dev/null" : '"a/first.ts"'}`,
+        `+++ ${operation === "add" ? '"b/first.ts"' : "/dev/null"}`,
+        operation === "add" ? "@@ -0,0 +1,1 @@" : "@@ -1,1 +0,0 @@",
+        operation === "add" ? "+first" : "-first",
+        "",
+      ].join("\n");
+      const { patch } = toolCallDiff({
+        fileName: "first.ts",
+        diffStr: `${firstFile}diff --git "a/second.ts" "b/sec\n… output truncated for transport`,
+        changes: [
+          { operation, path: "first.ts" },
+          { operation: "update", path: "second.ts" },
+        ],
+      });
+      expect(patch).toBe(firstFile);
+    }
   });
 
   it("wraps one added file whose content repeats its own hunk-less header", () => {
