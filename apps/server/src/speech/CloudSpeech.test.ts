@@ -205,3 +205,30 @@ it.effect("removing a key while a catalog read is pending prevents the upload", 
     expect(exit._tag).toBe("Failure");
   }),
 );
+
+it.live("retries a 429 after its Retry-After wait instead of failing the dictation", () =>
+  Effect.gen(function* () {
+    const upstream = vi.fn<typeof fetch>(async () => Response.json({ text: "hello" }));
+    upstream.mockResolvedValueOnce(
+      new Response(null, { status: 429, headers: { "Retry-After": "1" } }),
+    );
+    const service = yield* CloudSpeech.CloudSpeech.pipe(
+      Effect.provide(
+        CloudSpeech.layer.pipe(
+          Layer.provide(FetchHttpClient.layer),
+          Layer.provide(ServerSettings.ServerSettingsService.layerTest()),
+          Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        ),
+      ),
+    );
+    yield* service.setKey("openai", Redacted.make("sk-fixture"));
+    const text = yield* service
+      .transcribe("openai", new Uint8Array(new Float32Array([0, 0.5]).buffer), {
+        ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+        speechLanguage: "en",
+      })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(text).toBe("hello");
+    expect(upstream).toHaveBeenCalledTimes(2);
+  }),
+);
