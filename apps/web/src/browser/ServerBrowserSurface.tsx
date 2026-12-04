@@ -113,6 +113,30 @@ interface TouchProbe {
   tapped: boolean;
 }
 
+interface DialogIdentity {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: string;
+  readonly tabId: string;
+  readonly type: string;
+  readonly message: string;
+  readonly defaultValue: string;
+  readonly authChallengeId: string | undefined;
+}
+
+function sameDialogIdentity(left: DialogIdentity | null, right: DialogIdentity | null): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+  return (
+    left.environmentId === right.environmentId &&
+    left.threadId === right.threadId &&
+    left.tabId === right.tabId &&
+    left.type === right.type &&
+    left.authChallengeId === right.authChallengeId &&
+    left.message === right.message &&
+    left.defaultValue === right.defaultValue
+  );
+}
+
 const buttonOf = (button: number): PreviewStreamMouseButton =>
   button === 0 ? "left" : button === 1 ? "middle" : button === 2 ? "right" : "none";
 
@@ -201,6 +225,8 @@ export function ServerBrowserSurface(props: {
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
+  // Persists across visibility-only reconnects so an open dialog keeps its draft.
+  const dialogIdentityRef = useRef<DialogIdentity | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
   const [promptText, setPromptText] = useState("");
   const [password, setPassword] = useState("");
@@ -372,11 +398,17 @@ export function ServerBrowserSurface(props: {
       const height = Math.max(1, Math.round(size.height * ratio));
       setCap((current) => {
         if (current === null) return { width, height };
-        const grew = width > current.width || height > current.height;
-        const shrankEnough =
-          width <= current.width * CAP_SHRINK_HYSTERESIS ||
-          height <= current.height * CAP_SHRINK_HYSTERESIS;
-        return grew || shrankEnough ? { width, height } : current;
+        const nextWidth =
+          width > current.width || width <= current.width * CAP_SHRINK_HYSTERESIS
+            ? width
+            : current.width;
+        const nextHeight =
+          height > current.height || height <= current.height * CAP_SHRINK_HYSTERESIS
+            ? height
+            : current.height;
+        return nextWidth === current.width && nextHeight === current.height
+          ? current
+          : { width: nextWidth, height: nextHeight };
       });
     };
     const measure = () => {
@@ -457,12 +489,19 @@ export function ServerBrowserSurface(props: {
           controlRef.current = next;
           setControl(next);
           controlChanged(next);
-          if (
-            next.dialog?.type !== previous?.dialog?.type ||
-            next.dialog?.authChallengeId !== previous?.dialog?.authChallengeId ||
-            next.dialog?.message !== previous?.dialog?.message ||
-            next.dialog?.defaultValue !== previous?.dialog?.defaultValue
-          ) {
+          const nextDialogIdentity: DialogIdentity | null = next.dialog
+            ? {
+                environmentId,
+                threadId,
+                tabId,
+                type: next.dialog.type,
+                message: next.dialog.message,
+                defaultValue: next.dialog.defaultValue,
+                authChallengeId: next.dialog.authChallengeId,
+              }
+            : null;
+          if (!sameDialogIdentity(dialogIdentityRef.current, nextDialogIdentity)) {
+            dialogIdentityRef.current = nextDialogIdentity;
             setPromptText(next.dialog?.defaultValue ?? "");
             setPassword("");
           }

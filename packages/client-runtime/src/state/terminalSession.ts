@@ -267,7 +267,6 @@ export function applyTerminalAttachStreamEvent(
         status: "exited",
         error: null,
         version: current.version + 1,
-        lastSequence: nextSequence(current.lastSequence, event.sequence),
       };
     case "closed":
       return {
@@ -284,14 +283,10 @@ export function applyTerminalAttachStreamEvent(
         status: "error",
         error: event.message,
         version: current.version + 1,
-        lastSequence: nextSequence(current.lastSequence, event.sequence),
       };
     case "activity": {
       const grid = nextGrid(current.grid, event);
-      const lastSequence = nextSequence(current.lastSequence, event.sequence);
-      return grid === current.grid && lastSequence === current.lastSequence
-        ? current
-        : { ...current, grid, lastSequence };
+      return grid === current.grid ? current : { ...current, grid };
     }
   }
 }
