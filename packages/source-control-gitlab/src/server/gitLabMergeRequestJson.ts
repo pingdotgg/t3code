@@ -967,7 +967,23 @@ export function decodeNotesJson(
     const note = decodeNoteEntry(entry);
     if (Exit.isFailure(note)) continue;
     const value = note.value;
-    if (value.system === true) continue;
+    if (value.system === true) {
+      // GitLab records an approval only as an activity note. Read it as a bodiless approving
+      // review, as GitHub reports one, so readers and pull request watches see it.
+      if (value.body?.trim() === "approved this merge request") {
+        comments.push({
+          id: String(value.id),
+          kind: "review",
+          author: toActor(value.author),
+          body: "",
+          createdAt: value.created_at,
+          url: null,
+          path: null,
+          reviewState: "APPROVED",
+        });
+      }
+      continue;
+    }
     const body = value.body ?? "";
     if (body.trim().length === 0) continue;
     const isDiffNote = value.type?.trim() === "DiffNote";

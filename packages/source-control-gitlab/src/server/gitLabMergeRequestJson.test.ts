@@ -554,6 +554,42 @@ describe("decodeNotesJson", () => {
     expect(notes.rawCount).toBe(3);
   });
 
+  it("reads an approval note as an approving review", () => {
+    const notes = expectSuccess(
+      decodeNotesJson(
+        JSON.stringify([
+          {
+            id: 4,
+            body: "approved this merge request",
+            system: true,
+            author: { username: "julius" },
+            created_at: "2026-07-04T00:00:00Z",
+          },
+          {
+            id: 5,
+            body: "unapproved this merge request",
+            system: true,
+            author: { username: "julius" },
+            created_at: "2026-07-05T00:00:00Z",
+          },
+        ]),
+      ),
+    );
+
+    expect(notes.comments).toEqual([
+      {
+        id: "4",
+        kind: "review",
+        author: expect.objectContaining({ login: "julius" }),
+        body: "",
+        createdAt: "2026-07-04T00:00:00Z",
+        url: null,
+        path: null,
+        reviewState: "APPROVED",
+      },
+    ]);
+  });
+
   it("reads a line note as a review comment on its file", () => {
     const notes = expectSuccess(
       decodeNotesJson(

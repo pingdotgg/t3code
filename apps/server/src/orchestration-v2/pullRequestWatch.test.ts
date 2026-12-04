@@ -1091,6 +1091,26 @@ Review triggered.
     assert.deepEqual(evaluatePullRequestWatch(report.next, detail(), comments).changes, []);
   });
 
+  it("wakes for an approval that has no text, as GitLab reports one", () => {
+    const approval: PullRequestComment = {
+      ...remark("reviewer", "2026-10-02T12:06:00Z", ""),
+      kind: "review",
+      path: null,
+      url: "https://gitlab.com/o/r/-/merge_requests/1#note_4",
+      reviewState: "APPROVED",
+    };
+    const report = evaluatePullRequestWatch(watch(), detail(), [approval]);
+    assert.deepEqual(report.changes, [{ kind: "remarks", remarks: [approval] }]);
+    const { text } = pullRequestWatchMessage({
+      number: 1,
+      url: "https://gitlab.com/o/r/-/merge_requests/1",
+      baseBranch: "main",
+      headSha: null,
+      report,
+    });
+    assert.include(text, `- reviewer: APPROVED ${approval.url}`);
+  });
+
   it("cuts a long remark in the wake message without splitting an emoji", () => {
     const body = `${"x".repeat(196)}🚀 and more`;
     const report = evaluatePullRequestWatch(watch(), detail(), [
