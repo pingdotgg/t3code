@@ -11,17 +11,14 @@ import { useRightPanelStore } from "~/rightPanelStore";
 import { COMPOSER_CONTEXT_KINDS } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
-import { use, type ReactNode } from "react";
-import { FileDiff } from "@pierre/diffs/react";
-import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
+import { lazy, Suspense, use, type ReactNode } from "react";
 import {
   type ChatFileAttachment,
   type ChatImageAttachment,
   isImageAttachment,
   isVideoAttachment,
 } from "../../types";
-import { getRenderablePatch, useDiffThemeName, resolveFileDiffPath } from "../../lib/diffRendering";
-import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
+import { getRenderablePatch, useDiffThemeName } from "../../lib/diffRendering";
 import ChatMarkdown from "../ChatMarkdown";
 import { EnvironmentContextChip } from "../EnvironmentContextChip";
 import { ThreadContextChip } from "../ThreadContextChip";
@@ -583,6 +580,10 @@ export function UserMessageContextReferenceChip(props: {
   });
 }
 
+const ReviewCommentFileDiffs = lazy(() =>
+  import("./ReviewCommentFileDiffs").then((module) => ({ default: module.ReviewCommentFileDiffs })),
+);
+
 function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentContext }) {
   const m = useMessages();
   const renderedAppearance = useRenderedAppearance();
@@ -629,20 +630,9 @@ function UserMessageReviewCommentCard({ comment }: { comment: ReviewCommentConte
         />
       )}
       {renderablePatch?.kind === "files" && (
-        <DiffWorkerPoolProvider>
-          {renderablePatch.files.map((fileDiff) => (
-            <FileDiff
-              key={resolveFileDiffPath(fileDiff)}
-              fileDiff={fileDiff}
-              options={{
-                collapsed: false,
-                diffStyle: "unified",
-                theme: diffThemeName,
-                preferredHighlighter: PREFERRED_HIGHLIGHTER,
-              }}
-            />
-          ))}
-        </DiffWorkerPoolProvider>
+        <Suspense fallback={null}>
+          <ReviewCommentFileDiffs files={renderablePatch.files} theme={diffThemeName} />
+        </Suspense>
       )}
       {renderablePatch?.kind === "raw" && (
         <pre className="overflow-x-auto rounded-md bg-muted/40 p-2 text-xs">

@@ -525,6 +525,19 @@ export default defineConfig(({ command, mode }) => {
             asset.originalFileNames.some((path) => /[/\\]pdfjs-dist[/\\]wasm[/\\]/.test(path))
               ? `assets/pdfjs-${pdfjsPkg.version}/[name][extname]`
               : "assets/[name]-[hash][extname]",
+          // Default splitting gives nearly every startup icon its own request. Grouped by the
+          // entries that use them, so the full icon set stays out of startup; the package imports
+          // only React, so its chunks cannot join a chunk cycle.
+          codeSplitting: {
+            groups: [
+              {
+                name: "icons",
+                test: /[\\/]node_modules[\\/]lucide-react[\\/]/,
+                entriesAware: true,
+                entriesAwareMergeThreshold: 8192,
+              },
+            ],
+          },
         },
       },
     },
