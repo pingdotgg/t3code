@@ -956,6 +956,63 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }),
   );
 
+  it.effect("probes again and rewatches when the Codex home itself is replaced", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const codexHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-home-swap-" });
+      const watches = yield* Queue.unbounded<Queue.Queue<FileSystem.WatchEvent>>();
+      const probes = yield* Queue.unbounded<void>();
+      yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-home-swap"),
+        displayName: "Codex home swap",
+        enabled: true,
+        environment: [],
+        config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          watch: (_path, options) =>
+            Stream.unwrap(
+              Queue.unbounded<FileSystem.WatchEvent>().pipe(
+                Effect.tap((events) => Queue.offer(watches, events)),
+                Effect.tap(() => Effect.sync(() => options?.onReady?.())),
+                Effect.map(Stream.fromQueue),
+              ),
+            ),
+        }),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
+              ? Queue.offer(probes, undefined)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                PlatformError.badArgument({
+                  module: "ChildProcessSpawner",
+                  method: "spawn",
+                  description: "The fixture has no Codex executable",
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      const original = yield* Queue.take(watches);
+      yield* Queue.take(probes);
+
+      // Linux reports a moved or removed watched folder under the folder's own name.
+      yield* Queue.offer(original, { _tag: "Create", path: NodePath.basename(codexHome) });
+      const replacement = yield* Queue.take(watches);
+      yield* TestClock.adjust("250 millis");
+      yield* Queue.take(probes);
+
+      yield* Queue.offer(replacement, { _tag: "Update", path: "auth.json" });
+      yield* TestClock.adjust("250 millis");
+      yield* Queue.take(probes);
+    }),
+  );
+
   it.effect("probes again once a missing Codex home is created and watched", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
