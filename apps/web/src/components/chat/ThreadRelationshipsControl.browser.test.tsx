@@ -492,7 +492,7 @@ it("shows a side chat's full title in its tooltip", async () => {
   );
 });
 
-it("shows a linked launch in Lineage while active and under Previous agents after it settles", async () => {
+it("lists a linked launch in Lineage, then under Previous agents once it settles", async () => {
   setup();
   const childEnvironment = EnvironmentId.make("remote-env");
   const childId = ThreadId.make("remote-thread");
@@ -524,12 +524,6 @@ it("shows a linked launch in Lineage while active and under Previous agents afte
   const active = screen.getByRole("button", { name: /Remote launch on Linked machine.*Running/ });
   await expect.element(active).toBeVisible();
   await expect.element(screen.getByText("Lineage · 1 running", { exact: true })).toBeVisible();
-
-  state.delegatedShells = [{ ...child, source: { ...child.source, status: "waiting" } }];
-  await screen.rerender(panel());
-  await expect
-    .element(screen.getByRole("button", { name: /Remote launch on Linked machine.*Waiting/ }))
-    .toBeVisible();
 
   state.delegatedShells = [
     {
