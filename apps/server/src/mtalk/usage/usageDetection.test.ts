@@ -1,9 +1,11 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- real loopback listener verifies that discovered keys cannot follow redirects
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- real loopback listeners verify credentials and redirects at the network boundary
 import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import {
   clientRpcRequiredScopes,
+  requiredScopesForServerSettingsPatch,
+  UsageLimitSourceId,
   UsageHubAddInput,
   UsageHubDetectInput,
   WS_METHODS,
@@ -13,91 +15,163 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient } from "effect/http";
 import * as ServerSettings from "../../serverSettings.ts";
-import { makeUsageDetection } from "./usageDetection.ts";
+import { makeUsageDetection, UsageHubScanPorts } from "./usageDetection.ts";
 
 const decodeDetect = Schema.decodeUnknownOption(UsageHubDetectInput);
 const decodeAdd = Schema.decodeUnknownOption(UsageHubAddInput);
+const listener = (handler: NodeHttp.RequestListener) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const server = NodeHttp.createServer(handler);
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (!address || typeof address === "string") throw new Error("No fixture listener address");
+      return { server, port: address.port };
+    }),
+    ({ server }) =>
+      Effect.promise(
+        () =>
+          new Promise<void>((resolve, reject) =>
+            server.close((error) => (error ? reject(error) : resolve())),
+          ),
+      ),
+  );
+
+const fixture = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const home = yield* fs.makeTempDirectoryScoped({ prefix: "mtalk-detect-" });
+  const folder = path.join(home, ".config", "cliproxyapi");
+  yield* fs.makeDirectory(folder, { recursive: true });
+  yield* fs.writeFileString(path.join(folder, "claude-management-key"), "first-key");
+  yield* fs.writeFileString(path.join(folder, "management-key"), "second-key");
+  return makeUsageDetection.pipe(
+    Effect.provideService(HostProcess.HomeDirectory, home),
+    Effect.provideService(FileSystem.FileSystem, {
+      ...fs,
+      readFileString: (...args: Parameters<typeof fs.readFileString>) =>
+        args[0].startsWith(home) ? fs.readFileString(...args) : Effect.succeed(""),
+    }),
+  );
+});
+function challenge(response: NodeHttp.ServerResponse) {
+  response.setHeader("X-CPA-Version", "8.0.61");
+  response.setHeader("Content-Type", "application/json");
+  response.statusCode = 401;
+  response.end(JSON.stringify({ error: "missing management key" }));
+}
 
 it.live(
-  "detects a loopback hub with a standard key and adds only on request, without returning the key",
+  "fingerprints hubs before sending keys, never reuses accepted keys across ports, labels and adds only on request",
   () =>
     Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "mtalk-detect-" });
-      const folder = path.join(home, ".config", "cliproxyapi");
-      yield* fs.makeDirectory(folder, { recursive: true });
-      yield* fs.writeFileString(path.join(folder, "management-key"), "fixture-key");
-      let redirect = false;
-      const requests: string[] = [];
-      const listener = yield* Effect.acquireRelease(
-        Effect.promise(async () => {
-          const server = NodeHttp.createServer((request, response) => {
-            requests.push(request.url ?? "");
-            if (redirect) {
-              response.writeHead(302, { Location: "http://192.0.2.1/key-must-not-go-here" });
-              response.end();
-              return;
-            }
-            response.setHeader("Content-Type", "application/json");
-            if (request.headers.authorization !== "Bearer fixture-key") {
-              response.statusCode = 401;
-              response.end("{}");
-              return;
-            }
-            response.end(JSON.stringify({ files: [] }));
-          });
-          await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-          return server;
+      const auth: string[][] = [[], []];
+      const hubs = yield* Effect.forEach(["claude", "codex"], (provider, index) =>
+        listener((request, response) => {
+          if (!request.headers.authorization) {
+            challenge(response);
+            return;
+          }
+          auth[index]!.push(request.headers.authorization);
+          response.setHeader("Content-Type", "application/json");
+          if (
+            request.headers.authorization !== `Bearer ${index === 0 ? "first-key" : "second-key"}`
+          ) {
+            response.statusCode = 401;
+            response.end("{}");
+            return;
+          }
+          response.end(JSON.stringify({ files: [{ provider }] }));
         }),
-        (server) =>
-          Effect.promise(
-            () =>
-              new Promise<void>((resolve, reject) =>
-                server.close((error) => (error ? reject(error) : resolve())),
-              ),
-          ),
       );
-      const address = listener.address();
-      if (!address || typeof address === "string") throw new Error("No test listener address");
-      const api = yield* makeUsageDetection.pipe(
-        Effect.provideService(HostProcess.HomeDirectory, home),
-        Effect.provideService(FileSystem.FileSystem, {
-          ...fs,
-          readFileString: (...args: Parameters<typeof fs.readFileString>) =>
-            args[0].startsWith(home) ? fs.readFileString(...args) : Effect.succeed(""),
-        }),
+      const make = yield* fixture;
+      const api = yield* make.pipe(
+        Effect.provideService(
+          UsageHubScanPorts,
+          hubs.map((hub) => hub.port),
+        ),
       );
       const settings = yield* ServerSettings.ServerSettingsService;
+      const detected = yield* api.detect({});
+      expect(auth).toEqual([["Bearer first-key"], ["Bearer second-key"]]);
+      expect(detected.hubs.map((hub) => hub.label).toSorted()).toEqual(["Claude hub", "Codex hub"]);
+      expect(JSON.stringify(detected)).not.toContain("first-key");
       expect(Object.keys((yield* settings.getSettings).usageLimitSources)).toHaveLength(0);
-      const detected = yield* api.detect({ port: address.port });
-      expect(detected.hubs).toEqual([
-        { port: address.port, url: `http://127.0.0.1:${address.port}`, added: false },
-      ]);
-      expect(JSON.stringify(detected)).not.toContain("fixture-key");
-      expect(Object.keys((yield* settings.getSettings).usageLimitSources)).toHaveLength(0);
-      const added = yield* api.addDetected({ port: address.port });
+      yield* api.addDetected({ port: hubs[0]!.port });
+      const saved = Object.values((yield* settings.getSettings).usageLimitSources);
+      expect(saved).toHaveLength(1);
+      expect(saved[0]?.label).toBe("Claude hub");
+      const savedEntries = (yield* settings.getSettings).usageLimitSources;
+      const firstId = UsageLimitSourceId.make(Object.keys(savedEntries)[0]!);
+      yield* settings.updateSettings({
+        usageLimitSources: {
+          [firstId]: {
+            ...savedEntries[firstId]!,
+            url: `http://localhost:${hubs[0]!.port}/management.html`,
+          },
+        },
+      });
+      const added = yield* api.addDetected({ port: hubs[0]!.port });
       expect(added.hubs[0]?.added).toBe(true);
-      yield* api.addDetected({ port: address.port });
       expect(Object.keys((yield* settings.getSettings).usageLimitSources)).toHaveLength(1);
-      redirect = true;
-      expect((yield* api.detect({ port: address.port })).hubs).toEqual([]);
-      expect(requests.every((url) => url === "/v0/management/auth-files")).toBe(true);
-    }).pipe(
-      Effect.scoped,
-      Effect.provide([NodeServices.layer, FetchHttpClient.layer, ServerSettings.layerTest()]),
-    ),
+    }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
 );
 
-it("accepts only a port, never an address or key-file path, and guards both management scopes", () => {
+it.live("sends no key to a non-hub and preserves the specific add error", () =>
+  Effect.gen(function* () {
+    const headers: (string | undefined)[] = [];
+    const nonHub = yield* listener((request, response) => {
+      headers.push(request.headers.authorization);
+      response.setHeader("Content-Type", "application/json");
+      response.end('{"files":[]}');
+    });
+    const api = yield* yield* fixture;
+    expect((yield* api.detect({ port: nonHub.port })).hubs).toEqual([]);
+    const result = yield* api.addDetected({ port: nonHub.port }).pipe(Effect.result);
+    expect(result._tag).toBe("Failure");
+    if (result._tag === "Failure")
+      expect(result.failure.message).toBe(
+        "No local hub with a standard management key was found on that port.",
+      );
+    expect(headers).toEqual([undefined, undefined]);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
+);
+
+it.live("never follows an authenticated redirect to another local listener", () =>
+  Effect.gen(function* () {
+    const received: string[] = [];
+    const target = yield* listener((request, response) => {
+      received.push(request.url ?? "");
+      response.setHeader("Content-Type", "application/json");
+      response.end('{"files":[]}');
+    });
+    const hub = yield* listener((request, response) => {
+      if (!request.headers.authorization) {
+        challenge(response);
+        return;
+      }
+      response.writeHead(302, { Location: `http://127.0.0.1:${target.port}/stolen` });
+      response.end();
+    });
+    const api = yield* yield* fixture;
+    expect((yield* api.detect({ port: hub.port })).hubs).toEqual([]);
+    expect(received).toEqual([]);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
+);
+
+it("rejects non-port inputs and requires both management scopes for discovery, adding, and the own-agy settings patch", () => {
   for (const port of ["8317", "http://127.0.0.1:8317", "192.0.2.1:8317", -1, 0, 65536, 1.5]) {
     expect(decodeDetect({ port })._tag).toBe("None");
     expect(decodeAdd({ port })._tag).toBe("None");
   }
-  expect(clientRpcRequiredScopes(WS_METHODS.mtalkUsageAddDetected, undefined)).toEqual([
-    "settings:write",
-    "providers:manage",
-  ]);
+  for (const method of [WS_METHODS.mtalkUsageDetect, WS_METHODS.mtalkUsageAddDetected])
+    expect(clientRpcRequiredScopes(method, undefined)).toEqual([
+      "settings:write",
+      "providers:manage",
+    ]);
+  for (const value of [false, true])
+    expect(
+      new Set(requiredScopesForServerSettingsPatch({ mtalkUsageOwnAgySignIn: value })),
+    ).toEqual(new Set(["settings:write", "providers:manage"]));
 });

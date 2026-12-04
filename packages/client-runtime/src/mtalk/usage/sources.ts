@@ -1,3 +1,4 @@
+import { normalizedUsageHubUrl } from "@t3tools/shared/mtalk/usage/sources";
 import { type UnifiedSettings, UsageLimitSourceId } from "@t3tools/contracts";
 
 export function sourceIdFromUrl(
@@ -6,7 +7,11 @@ export function sourceIdFromUrl(
   kind: "http" | "cliproxy" = "cliproxy",
 ): UsageLimitSourceId {
   const saved = Object.entries(sources).find(
-    ([, source]) => source.kind === kind && source.url === url,
+    ([, source]) =>
+      source.kind === kind &&
+      (kind === "cliproxy"
+        ? normalizedUsageHubUrl(source.url) === normalizedUsageHubUrl(url)
+        : source.url === url),
   );
   if (saved) return UsageLimitSourceId.make(saved[0]);
   let host = url;

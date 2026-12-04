@@ -22443,8 +22443,6 @@
     ]
   ],
   "0e36da0aa64af528": [["balance"], " créditos"],
-  "e34b7ad850be1d0b": ["Verificado há ", ["minutes"], " min"],
-  "cdbc2b213394df54": [["requests"], " solicitações · ", ["failures"], " falhas"],
   "d33ab425ff18035f": ["Em espera até ", ["time"]],
   "6fe98493d2697fb2": "Erro completo",
   "376623eb0aa062f3": "Detectado neste Mac",
@@ -22454,6 +22452,9 @@
   "2c85087e081fedbe": "Porta de loopback",
   "4495541457033308": "Usar o login do agy deste Mac",
   "494386ba4a7a1ff4": "O agy não está instalado neste Mac.",
-  "19d4b890532a5103": "Adicionado",
-  "f985e24dcc1875f3": "Procurar"
+  "f985e24dcc1875f3": "Procurar",
+  "4f034ece7efed4f8": ["Verificado ", ["age"]],
+  "a5a194329ff11ad4": [["requests"], " solicitações"],
+  "c3620fb6a54d6321": [["failures"], " falhas"],
+  "7e005a85d7ee31ca": "Limites por modelo"
 }

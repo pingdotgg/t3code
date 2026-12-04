@@ -587,9 +587,10 @@ export const makeCliproxyApi = Effect.gen(function* () {
       ],
       { concurrency: 2 },
     );
+    const stateNow = DateTime.toEpochMillis(yield* DateTime.now);
     return {
       hubAccountStates: accounts.flatMap((account) => {
-        const state = hubAccountState(account);
+        const state = hubAccountState(account, stateNow);
         if (!state) return [];
         const read = readings.find((entry) => entry.reading.id === account.id);
         return [{ ...state, ...(read?.errorText ? { errorText: read.errorText } : {}) }];

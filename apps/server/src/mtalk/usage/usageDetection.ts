@@ -4,17 +4,24 @@ import {
   UsageLimitSourceId,
   type UsageHubDetection,
 } from "@t3tools/contracts";
+import { normalizedUsageHubUrl } from "@t3tools/shared/mtalk/usage/sources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Net from "@t3tools/shared/Net";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
+import * as Context from "effect/Context";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
 import * as Settings from "../../serverSettings.ts";
 
+export const UsageHubScanPorts = Context.Reference<readonly number[]>("mtalk/usage/scanPorts", {
+  defaultValue: () => [8318, 8317],
+});
+
 const isPort = Schema.is(UsageHubPort);
+const isDetectionError = Schema.is(UsageHubDetectionError);
 
 export const makeUsageDetection = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -24,6 +31,8 @@ export const makeUsageDetection = Effect.gen(function* () {
   const settings = yield* Settings.ServerSettingsService;
   const client = yield* HttpClient.HttpClient;
   const net = yield* Net.NetService;
+  const scanPorts = yield* UsageHubScanPorts;
+  // The owner's fleet convention for plaintext keys; CLIProxy defines no such locations and stores only a hash in its config.
   const keyPaths = [
     path.join(home, ".config", "cliproxyapi", "claude-management-key"),
     path.join(home, ".config", "cliproxyapi", "management-key"),
@@ -31,76 +40,107 @@ export const makeUsageDetection = Effect.gen(function* () {
     "/usr/local/etc/cliproxyapi-management-key",
   ];
   const urlFor = (port: number) => `http://127.0.0.1:${port}`;
-  const findKey = Effect.fn("MtalkUsage.findKey")(function* (port: number) {
-    if (!isPort(port)) return undefined;
-    if (!(yield* net.hasListenerOnHost(port, "127.0.0.1"))) return undefined;
+  const request = Effect.fn("MtalkUsage.probeHub")(
+    function* (port: number, key?: string) {
+      const base = HttpClientRequest.get(`${urlFor(port)}/v0/management/auth-files`);
+      const response = yield* client.execute(
+        key ? base.pipe(HttpClientRequest.setHeader("Authorization", `Bearer ${key}`)) : base,
+      );
+      const body = yield* response.json;
+      return { status: response.status, version: response.headers["x-cpa-version"], body };
+    },
+    Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
+    Effect.timeout("2 seconds"),
+    Effect.orElseSucceed(() => undefined),
+  );
+  const findHub = Effect.fn("MtalkUsage.findHub")(function* (
+    port: number,
+    acceptedKeys: Set<string>,
+  ) {
+    if (!isPort(port) || !(yield* net.hasListenerOnHost(port, "127.0.0.1"))) return;
+    const unauthenticated = yield* request(port);
+    const body = unauthenticated?.body;
+    if (
+      unauthenticated?.status !== 401 ||
+      !unauthenticated.version?.trim() ||
+      !body ||
+      typeof body !== "object" ||
+      !("error" in body) ||
+      body.error !== "missing management key"
+    )
+      return;
     for (const location of keyPaths) {
-      const key = yield* fs.readFileString(location).pipe(Effect.orElseSucceed(() => ""));
-      if (!key.trim() || key.length > 8192) continue;
-      const valid = yield* client
-        .execute(
-          HttpClientRequest.get(`${urlFor(port)}/v0/management/auth-files`).pipe(
-            HttpClientRequest.setHeader("Authorization", `Bearer ${key.trim()}`),
-          ),
-        )
-        .pipe(
-          Effect.flatMap((response) =>
-            response.status === 200 ? response.json : Effect.succeed(null),
-          ),
-          Effect.map(
-            (body) =>
-              typeof body === "object" &&
-              body !== null &&
-              "files" in body &&
-              Array.isArray(body.files),
-          ),
-          Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error" }),
-          Effect.timeout("2 seconds"),
-          Effect.orElseSucceed(() => false),
-        );
-      if (valid) return key.trim();
+      const key = (yield* fs.readFileString(location).pipe(Effect.orElseSucceed(() => ""))).trim();
+      if (!key || key.length > 8192 || acceptedKeys.has(key)) continue;
+      const response = yield* request(port, key);
+      const data = response?.body;
+      if (
+        response?.status !== 200 ||
+        !data ||
+        typeof data !== "object" ||
+        !("files" in data) ||
+        !Array.isArray(data.files)
+      )
+        continue;
+      acceptedKeys.add(key);
+      const providers = new Set(
+        data.files.flatMap((file: unknown) =>
+          file &&
+          typeof file === "object" &&
+          "provider" in file &&
+          typeof file.provider === "string"
+            ? [file.provider]
+            : [],
+        ),
+      );
+      const label =
+        providers.size === 1 && providers.has("claude")
+          ? "Claude hub"
+          : providers.size === 1 && providers.has("codex")
+            ? "Codex hub"
+            : urlFor(port);
+      return { key, label };
     }
-    return undefined;
   });
   const detect = Effect.fn("MtalkUsage.detect")(function* (input: { readonly port?: number }) {
     const current = yield* settings.getSettings;
-    const ports = input.port === undefined ? [8317, 8318] : [input.port];
+    const accepted = new Set<string>();
     const hubs = yield* Effect.forEach(
-      ports,
+      input.port === undefined ? scanPorts : [input.port],
       (port) =>
-        findKey(port).pipe(
-          Effect.map((key) =>
-            key
+        findHub(port, accepted).pipe(
+          Effect.map((hub) =>
+            hub
               ? [
                   {
                     port,
                     url: urlFor(port),
+                    label: hub.label,
                     added: Object.values(current.usageLimitSources).some(
                       (source) =>
                         source.kind === "cliproxy" &&
-                        source.url.replace(/\/+$/, "") === urlFor(port),
+                        normalizedUsageHubUrl(source.url) === urlFor(port),
                     ),
                   },
                 ]
               : [],
           ),
         ),
-      { concurrency: 2 },
+      { concurrency: 1 },
     );
     const agy = yield* resolveCommandPath("agy", { env }).pipe(
       Effect.orElseSucceed(() => undefined),
     );
     return {
-      hubs: hubs.flat(),
+      hubs: hubs.flat().toSorted((a, b) => a.port - b.port),
       ownAgyAvailable: agy != null,
-      useOwnAgySignIn: current.mtalkUsageOwnAgySignIn,
     } satisfies UsageHubDetection;
   });
   const addDetected = Effect.fn("MtalkUsage.addDetected")(function* (input: {
     readonly port: number;
   }) {
-    const key = yield* findKey(input.port);
-    if (!key)
+    const hub = yield* findHub(input.port, new Set());
+    if (!hub)
       return yield* new UsageHubDetectionError({
         message: "No local hub with a standard management key was found on that port.",
       });
@@ -108,7 +148,7 @@ export const makeUsageDetection = Effect.gen(function* () {
     const url = urlFor(input.port);
     if (
       !Object.values(current.usageLimitSources).some(
-        (source) => source.kind === "cliproxy" && source.url.replace(/\/+$/, "") === url,
+        (source) => source.kind === "cliproxy" && normalizedUsageHubUrl(source.url) === url,
       )
     ) {
       let id = `cliproxy-127.0.0.1-${input.port}`;
@@ -118,8 +158,9 @@ export const makeUsageDetection = Effect.gen(function* () {
         usageLimitSources: {
           [UsageLimitSourceId.make(id)]: {
             kind: "cliproxy",
+            label: hub.label,
             url,
-            managementKey: key,
+            managementKey: hub.key,
             enabled: true,
           },
         },
@@ -129,11 +170,12 @@ export const makeUsageDetection = Effect.gen(function* () {
   });
   const safe = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.mapError(
-        () =>
-          new UsageHubDetectionError({
-            message: "Could not read or save usage sources on this Mac.",
-          }),
+      Effect.mapError((error) =>
+        isDetectionError(error)
+          ? error
+          : new UsageHubDetectionError({
+              message: "Could not read or save usage sources on this Mac.",
+            }),
       ),
     );
   return {

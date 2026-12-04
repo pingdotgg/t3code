@@ -1,37 +1,56 @@
 import { useNowMinuteMs } from "../../lib/clock";
+import { relativeTime } from "../../lib/time";
 import {
   collectUsageAccountRows,
-  usageRowWindows,
+  usageRowWindowGroups,
+  usageRowStatus,
+  formatUsageNumber,
   type UsageAccountRow,
 } from "@t3tools/client-runtime/mtalk/usage/rows";
-import { T, useGT } from "gt-react-native";
+import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
+import { ControlPill } from "../../components/ui/ControlPill";
 import { WindowRow } from "../../features/usage/UsageLimitsSection";
 
 const PROVIDER_NAMES = { claudeAgent: "Claude", codex: "Codex", antigravity: "Gemini" };
-
 function ReadingAge({ checkedAt }: { readonly checkedAt: string }) {
   const gt = useGT();
+  const m = useMessages();
   const now = useNowMinuteMs();
-  const minutes = Math.max(0, Math.floor((now - Date.parse(checkedAt)) / 60000));
-  return gt`Checked ${{ minutes }} min ago`;
+  const age = relativeTime(checkedAt, now, m);
+  return gt`Checked ${{ age }} ago`;
 }
-
 function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now: number }) {
   const gt = useGT();
+  const locale = useLocale();
   const [revealed, setRevealed] = useState(false);
+  const [modelsOpen, setModelsOpen] = useState(false);
+  const [errorOpen, setErrorOpen] = useState(false);
+  const clockNow = useNowMinuteMs();
+  const rowNow = Math.max(now, clockNow);
   const state = row.state;
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
-  const plan = state?.plan ?? row.account?.plan;
-  const failed = state?.status === "error" || state?.unavailable || !!state?.errorText;
+  const plan = row.account?.plan ?? state?.plan;
+  const { accountWindows, modelWindows } = usageRowWindowGroups(row, rowNow);
+  const status = usageRowStatus(row);
+  const statusLabel =
+    status === "off"
+      ? gt`Off`
+      : status === "error"
+        ? gt`Error`
+        : status === "unavailable"
+          ? gt`Unavailable`
+          : status === "attention"
+            ? gt`Needs attention`
+            : null;
   return (
     <View
       className={
         state?.disabled
-          ? "gap-3 rounded-[24px] bg-grouped-card p-4 opacity-50"
-          : "gap-3 rounded-[24px] bg-grouped-card p-4"
+          ? "gap-2 border-b border-border-subtle px-3 py-2 opacity-50"
+          : "gap-2 border-b border-border-subtle px-3 py-2"
       }
     >
       {email ? (
@@ -40,54 +59,76 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
           accessibilityLabel={revealed ? gt`Hide account email` : gt`Reveal account email`}
           onPress={() => setRevealed(!revealed)}
         >
-          <Text className="text-base font-t3-medium text-foreground">
-            {revealed ? row.name : "••••••@••••••"}
+          <Text className="text-sm font-t3-medium text-foreground">
+            {revealed ? email : "••••••@••••••"}
           </Text>
         </Pressable>
       ) : (
-        <Text className="text-base font-t3-medium text-foreground">{row.name}</Text>
+        <Text className="text-sm font-t3-medium text-foreground">{row.name}</Text>
       )}
-      {plan ? <Text className="text-xs text-foreground-muted">{plan}</Text> : null}
-      {state?.creditBalance ? (
-        <Text className="text-xs text-foreground-muted">{gt`${{ balance: state.creditBalance }} credits`}</Text>
-      ) : null}
+      <View className="flex-row flex-wrap gap-x-2">
+        {plan ? <Text className="text-xs text-foreground-muted">{plan}</Text> : null}
+        {state?.creditBalance ? (
+          <Text className="text-xs text-foreground-muted">{gt`${{ balance: formatUsageNumber(state.creditBalance, locale) }} credits`}</Text>
+        ) : null}
+      </View>
       {state && (state.success !== undefined || state.failed !== undefined) ? (
-        <Text className="text-xs tabular-nums text-foreground-muted">{gt`${{ requests: (state.success ?? 0) + (state.failed ?? 0) }} requests · ${{ failures: state.failed ?? 0 }} failed`}</Text>
+        <Text className="text-xs tabular-nums text-foreground-muted">{gt`${{ requests: formatUsageNumber((state.success ?? 0) + (state.failed ?? 0), locale) }} requests · ${{ failures: formatUsageNumber(state.failed ?? 0, locale) }} failed`}</Text>
       ) : null}
-      <Text className="text-xs text-foreground-muted">
+      {statusLabel ? (
+        <Text
+          selectable
+          className={
+            status === "off" ? "text-xs text-foreground-muted" : "text-xs text-danger-foreground"
+          }
+        >
+          {state?.statusMessage || statusLabel}
+        </Text>
+      ) : null}
+      <View className="flex-row flex-wrap gap-3">
+        {accountWindows.map((window) => (
+          <View key={window.id} className="min-w-32 flex-1">
+            <WindowRow window={window} color={null} now={rowNow} />
+          </View>
+        ))}
+      </View>
+      <Text className="text-3xs text-foreground-muted">
         {row.sourceLabel} ·{" "}
         <ReadingAge
           checkedAt={row.account?.limits.checkedAt ?? state?.observedAt ?? row.checkedAt}
         />
       </Text>
-      {state?.disabled ? (
-        <Text className="text-xs text-foreground-muted">
-          <T>Off</T>
-        </Text>
-      ) : state?.statusMessage || state?.status ? (
-        <Text
-          selectable
-          className={failed ? "text-xs text-danger-foreground" : "text-xs text-foreground-muted"}
-        >
-          {state.statusMessage || state.status}
-        </Text>
-      ) : null}
-      {state?.cooldownUntil && Date.parse(state.cooldownUntil) > now ? (
+      {state?.cooldownUntil && Date.parse(state.cooldownUntil) > rowNow ? (
         <Text className="text-xs text-danger-foreground">{gt`Cooling down until ${{ time: new Date(state.cooldownUntil).toLocaleString() }}`}</Text>
       ) : null}
-      {state?.errorText ? (
-        <View className="gap-2">
-          <Text className="text-xs font-t3-medium text-danger-foreground">
-            <T>Full error</T>
-          </Text>
-          <Text selectable className="font-mono text-xs text-danger-foreground">
-            {state.errorText}
-          </Text>
-        </View>
+      {modelWindows.length ? (
+        <>
+          <ControlPill
+            label={gt`Model limits`}
+            accessibilityLabel={modelsOpen ? gt`Hide model limits` : gt`Show model limits`}
+            onPress={() => setModelsOpen(!modelsOpen)}
+          />
+          {modelsOpen
+            ? modelWindows.map((window) => (
+                <WindowRow key={window.id} window={window} color={null} now={rowNow} />
+              ))
+            : null}
+        </>
       ) : null}
-      {usageRowWindows(row).map((window) => (
-        <WindowRow key={window.id} window={window} color={null} now={now} />
-      ))}
+      {state?.errorText ? (
+        <>
+          <ControlPill
+            label={gt`Full error`}
+            accessibilityLabel={errorOpen ? gt`Hide full error` : gt`Show full error`}
+            onPress={() => setErrorOpen(!errorOpen)}
+          />
+          {errorOpen ? (
+            <Text selectable className="font-mono text-xs text-danger-foreground">
+              {state.errorText}
+            </Text>
+          ) : null}
+        </>
+      ) : null}
     </View>
   );
 }
@@ -102,11 +143,13 @@ export function UsageAccountRows({
   return (["claudeAgent", "codex", "antigravity"] as const).map((driver) => {
     const group = rows.filter((row) => row.driver === driver);
     return group.length ? (
-      <View key={driver} className="gap-3">
+      <View key={driver} className="gap-2">
         <Text className="text-base font-t3-medium text-foreground">{PROVIDER_NAMES[driver]}</Text>
-        {group.map((row) => (
-          <AccountRow key={row.key} row={row} now={now} />
-        ))}
+        <View className="overflow-hidden rounded-xl bg-grouped-card">
+          {group.map((row) => (
+            <AccountRow key={row.key} row={row} now={now} />
+          ))}
+        </View>
       </View>
     ) : null;
   });

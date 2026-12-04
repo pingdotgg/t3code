@@ -1,5 +1,9 @@
 import type { UsageHubAccountState } from "@t3tools/contracts";
-import { collectLimitAccounts, type LimitAccount } from "@t3tools/shared/usageLimits";
+import {
+  collectLimitAccounts,
+  hubAccountReadingKey,
+  type LimitAccount,
+} from "@t3tools/shared/usageLimits";
 
 type Presentations = Parameters<typeof collectLimitAccounts>[0];
 export interface UsageAccountRow {
@@ -21,16 +25,22 @@ export function collectUsageAccountRows(presentations: Presentations): readonly 
   for (const [environmentId, presentation] of presentations) {
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       for (const state of source.hubAccountStates ?? []) {
-        const key = keyFor(state.driver, state.email, `${environmentId}:${source.id}:${state.id}`);
-        const previous = rows.get(key);
-        if (previous && previous.checkedAt > source.checkedAt) continue;
+        const listed = source.accounts.find((account) => account.id === state.id) ?? state;
         const account = readings.find(
           (reading) =>
             reading.driver === state.driver &&
             (state.email
               ? reading.email?.toLowerCase() === state.email.toLowerCase()
-              : reading.key === `${environmentId}:${source.id}:${state.id}`),
+              : reading.key === hubAccountReadingKey(environmentId, source, listed) ||
+                reading.key === hubAccountReadingKey(environmentId, source, listed, true)),
         );
+        const key = keyFor(
+          state.driver,
+          state.email,
+          account?.key ?? hubAccountReadingKey(environmentId, source, listed),
+        );
+        const previous = rows.get(key);
+        if (previous && previous.checkedAt > source.checkedAt) continue;
         rows.set(key, {
           key,
           account,
@@ -80,12 +90,42 @@ export function collectUsageAccountRows(presentations: Presentations): readonly 
   );
 }
 
-export function usageRowWindows(row: UsageAccountRow) {
-  if (row.state?.disabled) return [];
-  const windows = row.account?.limits.windows ?? [];
+export function usageRowWindowGroups(row: UsageAccountRow, now: number) {
+  if (row.state?.disabled) return { accountWindows: [], modelWindows: [] };
+  const current = (window: NonNullable<UsageAccountRow["account"]>["limits"]["windows"][number]) =>
+    !row.state || !window.resetsAt || Date.parse(window.resetsAt) > now;
+  const main = row.account?.limits.windows ?? [];
   const recorded = row.state?.windows ?? [];
-  return [
-    ...windows,
-    ...recorded.filter((window) => (window.id.startsWith("quota:") ? windows.length === 0 : true)),
-  ];
+  const accountWindows = (
+    main.length ? main : recorded.filter((window) => window.id.startsWith("quota:"))
+  ).filter(current);
+  const modelWindows = recorded.filter(
+    (window) =>
+      !window.id.startsWith("quota:") &&
+      current(window) &&
+      !accountWindows.some(
+        (account) =>
+          account.kind === window.kind &&
+          account.usedPercent === window.usedPercent &&
+          account.resetsAt === window.resetsAt,
+      ),
+  );
+  return { accountWindows, modelWindows };
+}
+
+export function formatUsageNumber(value: string | number, locale: string): string {
+  const number = Number(value);
+  return Number.isFinite(number)
+    ? new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(number)
+    : String(value);
+}
+
+export function usageRowStatus(row: UsageAccountRow) {
+  const state = row.state;
+  if (state?.disabled) return "off";
+  if (state?.status === "error" || state?.errorText) return "error";
+  if (state?.unavailable) return "unavailable";
+  return state?.status && !["active", "ready", "ok"].includes(state.status.toLowerCase())
+    ? "attention"
+    : null;
 }

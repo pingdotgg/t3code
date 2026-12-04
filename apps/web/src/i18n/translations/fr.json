@@ -22542,8 +22542,6 @@
     ]
   ],
   "0e36da0aa64af528": [["balance"], " crédits"],
-  "e34b7ad850be1d0b": ["Vérifié il y a ", ["minutes"], " min"],
-  "cdbc2b213394df54": [["requests"], " requêtes · ", ["failures"], " échecs"],
   "d33ab425ff18035f": ["En attente jusqu’à ", ["time"]],
   "6fe98493d2697fb2": "Erreur complète",
   "376623eb0aa062f3": "Détecté sur ce Mac",
@@ -22553,6 +22551,9 @@
   "2c85087e081fedbe": "Port de boucle locale",
   "4495541457033308": "Utiliser la connexion agy propre à ce Mac",
   "494386ba4a7a1ff4": "agy n’est pas installé sur ce Mac.",
-  "19d4b890532a5103": "Ajouté",
-  "f985e24dcc1875f3": "Chercher"
+  "f985e24dcc1875f3": "Chercher",
+  "4f034ece7efed4f8": ["Vérifié ", ["age"]],
+  "a5a194329ff11ad4": [["requests"], " requêtes"],
+  "c3620fb6a54d6321": [["failures"], " échecs"],
+  "7e005a85d7ee31ca": "Limites par modèle"
 }

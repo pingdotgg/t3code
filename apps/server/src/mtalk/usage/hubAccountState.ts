@@ -1,3 +1,4 @@
+import { codexPlanLabel } from "../../provider/CodexProvider.ts";
 import type { UsageHubAccountState } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -10,12 +11,12 @@ const Quota = Schema.Struct({
 const decodeQuota = Schema.decodeUnknownOption(Quota);
 
 export const hubAuthFileFields = {
-  success: Schema.optional(Schema.Number),
-  failed: Schema.optional(Schema.Number),
-  priority: Schema.optional(Schema.Number),
-  status: Schema.optional(Schema.String),
-  status_message: Schema.optional(Schema.String),
-  unavailable: Schema.optional(Schema.Boolean),
+  success: Schema.optional(Schema.Unknown),
+  failed: Schema.optional(Schema.Unknown),
+  priority: Schema.optional(Schema.Unknown),
+  status: Schema.optional(Schema.Unknown),
+  status_message: Schema.optional(Schema.Unknown),
+  unavailable: Schema.optional(Schema.Unknown),
   cooldowns: Schema.optional(Schema.Unknown),
   quota: Schema.optional(Schema.Unknown),
   model_quotas: Schema.optional(Schema.Unknown),
@@ -103,7 +104,10 @@ function cooldownEnd(value: unknown): string | undefined {
   return ends.toSorted().at(-1);
 }
 
-export function hubAccountState(account: typeof StateInput.Type): UsageHubAccountState | undefined {
+export function hubAccountState(
+  account: typeof StateInput.Type,
+  now = 0,
+): UsageHubAccountState | undefined {
   const driver =
     account.provider === "claude"
       ? "claudeAgent"
@@ -122,31 +126,55 @@ export function hubAccountState(account: typeof StateInput.Type): UsageHubAccoun
   const signals = quota?.signals;
   const cooldownUntil = cooldownEnd(account.cooldowns);
   const observedAt = DateTime.make(quota?.observed_at ?? "");
-  const plan =
+  const planType =
     signals?.["X-Codex-Plan-Type"] ??
     account.id_token?.plan_type ??
     account.id_token?.chatgpt_plan_type;
+  const plan = driver === "codex" ? codexPlanLabel(planType) : planType;
+  const numeric = (value: unknown) => {
+    const n =
+      typeof value === "number"
+        ? value
+        : typeof value === "string" && value.trim()
+          ? Number(value)
+          : NaN;
+    return Number.isFinite(n) ? n : undefined;
+  };
+  const text = (value: unknown) =>
+    typeof value === "string" && value.trim() ? value.trim() : undefined;
+  const current = (window: UsageHubAccountState["windows"][number]) =>
+    !window.resetsAt || Date.parse(window.resetsAt) > now;
+  const accountWindows = (quota ? quotaWindows(quota, "quota") : []).filter(current);
+  const models = modelQuotas
+    .flatMap(([model, quota]) => quotaWindows(quota, model, model))
+    .filter(current)
+    .filter(
+      (window) =>
+        !accountWindows.some(
+          (account) =>
+            account.kind === window.kind &&
+            account.usedPercent === window.usedPercent &&
+            account.resetsAt === window.resetsAt,
+        ),
+    );
   return {
     id: account.id,
     driver,
     ...(account.email ? { email: account.email } : {}),
     ...(plan ? { plan } : driver === "claudeAgent" ? { plan: "Claude Subscription" } : {}),
     disabled: account.disabled ?? false,
-    priority: account.priority ?? 0,
-    success: account.success,
-    failed: account.failed,
-    status: account.status,
-    statusMessage: account.status_message,
-    unavailable: account.unavailable ?? false,
+    priority: numeric(account.priority) ?? 0,
+    success: numeric(account.success),
+    failed: numeric(account.failed),
+    status: text(account.status),
+    statusMessage: text(account.status_message),
+    unavailable: account.unavailable === true,
     ...(cooldownUntil ? { cooldownUntil } : {}),
     ...(Option.isSome(observedAt) ? { observedAt: DateTime.formatIso(observedAt.value) } : {}),
     ...(signals?.["X-Codex-Credits-Balance"]
       ? { creditBalance: signals["X-Codex-Credits-Balance"] }
       : {}),
-    windows: [
-      ...(quota ? quotaWindows(quota, "quota") : []),
-      ...modelQuotas.flatMap(([model, quota]) => quotaWindows(quota, model, model)),
-    ],
+    windows: [...accountWindows, ...models],
   };
 }
 

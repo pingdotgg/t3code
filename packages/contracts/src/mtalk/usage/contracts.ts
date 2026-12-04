@@ -38,10 +38,14 @@ export const UsageHubDetectInput = Schema.Struct({ port: Schema.optionalKey(Usag
 export const UsageHubAddInput = Schema.Struct({ port: UsageHubPort });
 export const UsageHubDetection = Schema.Struct({
   hubs: Schema.Array(
-    Schema.Struct({ port: UsageHubPort, url: Schema.String, added: Schema.Boolean }),
+    Schema.Struct({
+      port: UsageHubPort,
+      url: Schema.String,
+      label: Schema.String,
+      added: Schema.Boolean,
+    }),
   ),
   ownAgyAvailable: Schema.Boolean,
-  useOwnAgySignIn: Schema.Boolean,
 });
 export type UsageHubDetection = typeof UsageHubDetection.Type;
 export class UsageHubDetectionError extends Schema.TaggedError<UsageHubDetectionError>()(

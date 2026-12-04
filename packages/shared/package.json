@@ -710,6 +710,10 @@
     "./assistantInsights": {
       "types": "./src/assistantInsights.ts",
       "import": "./src/assistantInsights.ts"
+    },
+    "./mtalk/usage/sources": {
+      "types": "./src/mtalk/usage/sources.ts",
+      "import": "./src/mtalk/usage/sources.ts"
     }
   },
   "scripts": {

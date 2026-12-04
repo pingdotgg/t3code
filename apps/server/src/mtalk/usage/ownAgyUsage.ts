@@ -3,6 +3,8 @@ import { UsageLimitSourceId, type UsageLimitSourceSnapshot } from "@t3tools/cont
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
+import * as DateTime from "effect/DateTime";
+import { makeUnavailableUsageLimits } from "@t3tools/provider-core/server/usageLimits";
 import { makeAntigravityUsageProbe } from "../../provider/antigravityUsageLimits.ts";
 
 export const readOwnAgyUsage = Effect.fn("MtalkUsage.readOwnAgyUsage")(function* () {
@@ -16,7 +18,13 @@ export const readOwnAgyUsage = Effect.fn("MtalkUsage.readOwnAgyUsage")(function*
     useOwnSignIn: Effect.succeed(true),
     executable: Effect.succeed({ executablePath: executablePath ?? "agy", version: null }),
   });
-  const limits = yield* probe.probe;
+  const limits = executablePath
+    ? yield* probe.probe
+    : makeUnavailableUsageLimits({
+        checkedAt: DateTime.formatIso(yield* DateTime.now),
+        reason: "unsupported",
+        message: "Antigravity CLI (agy) was not found on PATH.",
+      });
   return {
     id: UsageLimitSourceId.make("mtalk-own-agy-sign-in"),
     kind: "agy",

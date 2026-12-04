@@ -154,11 +154,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     ) {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    const probeToken = ownSignIn
-      ? path.join(ownHome, ".gemini", "antigravity-cli", "antigravity-oauth-token")
-      : tokenPath;
-    if (!(yield* fs.exists(probeToken))) {
-      if (!ownSignIn) yield* fs.remove(usageTokenPath, { force: true });
+    if (!ownSignIn && !(yield* fs.exists(tokenPath))) {
+      yield* fs.remove(usageTokenPath, { force: true });
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -185,7 +182,14 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     const child = yield* spawner.spawn(
       ChildProcess.make(executable.executablePath, ["usage", "--json"], {
         cwd: probeHome,
-        env: antigravityUsageEnvironment(probeEnvironment, probeHome, caBundlePath),
+        env: ownSignIn
+          ? {
+              ...probeEnvironment,
+              HOME: probeHome,
+              USERPROFILE: probeHome,
+              AGY_CLI_DISABLE_AUTO_UPDATE: "true",
+            }
+          : antigravityUsageEnvironment(probeEnvironment, probeHome, caBundlePath),
         extendEnv: false,
         shell: false,
         stdin: "ignore",

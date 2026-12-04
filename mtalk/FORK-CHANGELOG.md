@@ -173,7 +173,10 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
   credits, per-model readings and complete provider error messages. Reading age advances on the
   shared minute clock; the existing hidden-provider filter also applies to own-agy sources. Web, desktop and mobile can add
   detected loopback hubs without exposing their keys. Mobile adds manual sources and removal.
-  Each Mac can opt into reading the owner's existing agy sign-in for Gemini limits.
+  Each Mac can opt into reading the owner's existing agy sign-in for Gemini limits, including
+  keychain-backed sign-ins. Discovery requires both management scopes and fingerprints a listener
+  before sending a fleet-convention key; accepted keys are not tried on another port in the scan.
+  Account rows are compact, with extra model limits and full errors behind disclosures.
 - **Upstream files touched:**
   - Contracts: `packages/contracts/src/providerUsageLimits.ts` (optional sibling account states),
     `settings.ts` (default-off agy setting and scopes), `server.ts` (detection capability),
@@ -185,7 +188,9 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
     The fork-only source reader polls independently of whether the agent provider is enabled.
   - Shared merge: `packages/shared/src/usageLimits.ts`, `usageLimitsCopy.ts` (one own-agy reading
     per Mac, suppressing its private provider reading while the switch is on).
-  - Client package exports: `packages/client-runtime/package.json`.
+  - Package exports: `packages/client-runtime/package.json`, `packages/shared/package.json`
+    (shared URL normalization and hub reading keys).
+  - Development state: `.gitignore` keeps `.mtalk/` beside the existing `.t3` exclusion.
   - Web: `apps/web/src/components/settings/UsageProviderSettings.tsx`,
     `AddUsageLimitSourceDialog.logic.ts`, `components/usage/UsageLimits.tsx`,
     `UsageLimitsPooled.tsx`, `apps/web/src/i18n/translations/*.json`.

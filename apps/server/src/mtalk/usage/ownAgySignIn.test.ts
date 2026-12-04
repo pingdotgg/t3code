@@ -16,17 +16,12 @@ it.effect(
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "mtalk-agy-home-" });
       const home = path.join(root, "owner");
       const profile = path.join(root, "instance");
-      const ownToken = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
       const privateToken = path.join(profile, "antigravity-acp", "antigravity-oauth-token");
-      for (const [location, token] of [
-        [ownToken, "own-token"],
-        [privateToken, "private-token"],
-      ] as const) {
-        yield* fs.makeDirectory(path.dirname(location), { recursive: true });
-        yield* fs.writeFileString(location, token);
-      }
+      yield* fs.makeDirectory(path.dirname(privateToken), { recursive: true });
+      yield* fs.makeDirectory(home);
+      yield* fs.writeFileString(privateToken, "private-token");
       const executable = path.join(root, "agy");
-      const script = `#!/bin/sh\ntoken=$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")\nif [ "$token" = own-token ]; then fraction=0.25; else fraction=0.75; fi\nprintf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"weekly","window":"weekly","remaining_fraction":%s}]}]}}}' "$fraction"\n`;
+      const script = `#!/bin/sh\nif [ -n "$AGY_ACP_FORCE_FILE_STORAGE" ]; then\n[ "$(cat "$HOME/.gemini/antigravity-cli/antigravity-oauth-token")" = private-token ] || exit 9\nfraction=0.75\nelse\n[ -z "$SSH_CONNECTION" ] || exit 8\n[ ! -e "$HOME/.gemini/antigravity-cli/antigravity-oauth-token" ] || exit 7\nfraction=0.25\nfi\nprintf '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"weekly","window":"weekly","remaining_fraction":%s}]}]}}}' "$fraction"\n`;
       yield* fs.writeFileString(executable, script);
       yield* fs.chmod(executable, 0o755);
       const own = yield* Ref.make(false);
@@ -45,9 +40,16 @@ it.effect(
       expect((yield* usage.probe).windows[0]?.usedPercent).toBe(75);
       yield* Ref.set(own, false);
       expect((yield* usage.probe).windows[0]?.usedPercent).toBe(25);
-      expect(yield* fs.readFileString(ownToken)).toBe("own-token");
       expect(yield* fs.readFileString(privateToken)).toBe("private-token");
       yield* usage.clear;
-      expect(yield* fs.exists(ownToken)).toBe(true);
+      expect(yield* fs.exists(path.join(home, ".gemini"))).toBe(false);
+      yield* Ref.set(own, true);
+      yield* fs.writeFileString(
+        executable,
+        "#!/bin/sh\necho 'Error: Please sign in to view account usage.' >&2\nexit 1\n",
+      );
+      expect((yield* usage.probe).unavailable?.message).toBe(
+        "Sign in with Google to see Antigravity limits.",
+      );
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

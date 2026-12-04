@@ -302,6 +302,18 @@ function hubIdentity(environmentId: EnvironmentId, source: UsageLimitSourceSnaps
   return endpoint && !local ? endpoint : `${environmentId}:${source.id}`;
 }
 
+export function hubAccountReadingKey(
+  environmentId: EnvironmentId,
+  source: UsageLimitSourceSnapshot,
+  account: { readonly id: string; readonly workspaceId?: string | undefined },
+  identityResolved = false,
+): string {
+  const hub = identityResolved
+    ? `${environmentId}:${source.id}`
+    : hubIdentity(environmentId, source);
+  return `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+}
+
 export interface LimitAccount {
   readonly key: string;
   readonly driver: ServerProvider["driver"];
@@ -465,8 +477,7 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
         if (limitsNotice(account.usageLimits) !== null) continue;
         const resolved = resolveKey(account);
         // A resolved account already has an identity; its public key must stay distinct from others'.
-        const hub = resolved ? `${environmentId}:${source.id}` : hubIdentity(environmentId, source);
-        const key = `${hub}:${account.id}${account.workspaceId ? `:${account.workspaceId}` : ""}`;
+        const key = hubAccountReadingKey(environmentId, source, account, resolved !== null);
         merge(hubRowKey(resolveKey, environmentId, source, account), {
           key,
           driver: account.driver,

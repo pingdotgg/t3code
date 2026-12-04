@@ -1,3 +1,4 @@
+import { readOwnAgyUsage } from "./ownAgyUsage.ts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { expect, it } from "@effect/vitest";
@@ -20,12 +21,9 @@ it.effect(
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped({ prefix: "mtalk-own-agy-source-" });
-      const token = path.join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token");
-      yield* fs.makeDirectory(path.dirname(token), { recursive: true });
-      yield* fs.writeFileString(token, "fixture-only");
       yield* fs.writeFileString(
         path.join(home, "agy"),
-        `#!/bin/sh\nprintf '%s' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"weekly","window":"weekly","remaining_fraction":0.25}]}]}}}'\n`,
+        `#!/bin/sh\n[ -z "$AGY_ACP_FORCE_FILE_STORAGE" ] || exit 7\n[ -z "$SSH_CONNECTION" ] || exit 8\nprintf '%s' '{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"id":"weekly","window":"weekly","remaining_fraction":0.25}]}]}}}'\n`,
       );
       yield* fs.chmod(path.join(home, "agy"), 0o755);
       yield* Effect.gen(function* () {
@@ -84,4 +82,16 @@ it.effect(
         }),
       ]),
     ),
+);
+
+it.effect("reports a missing own CLI without claiming another profile needs sign-in", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "mtalk-no-agy-" });
+    const snapshot = yield* readOwnAgyUsage().pipe(
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(HostProcess.Environment, { PATH: home }),
+    );
+    expect(snapshot.error).toBe("Antigravity CLI (agy) was not found on PATH.");
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

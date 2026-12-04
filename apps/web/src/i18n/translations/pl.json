@@ -24048,8 +24048,6 @@
     ]
   ],
   "0e36da0aa64af528": [["balance"], " kredytów"],
-  "e34b7ad850be1d0b": ["Sprawdzono ", ["minutes"], " min temu"],
-  "cdbc2b213394df54": [["requests"], " żądań · ", ["failures"], " nieudanych"],
   "d33ab425ff18035f": ["Przerwa do ", ["time"]],
   "6fe98493d2697fb2": "Pełny błąd",
   "376623eb0aa062f3": "Wykryto na tym Macu",
@@ -24059,6 +24057,9 @@
   "2c85087e081fedbe": "Port pętli zwrotnej",
   "4495541457033308": "Użyj własnego logowania agy tego Maca",
   "494386ba4a7a1ff4": "agy nie jest zainstalowane na tym Macu.",
-  "19d4b890532a5103": "Dodano",
-  "f985e24dcc1875f3": "Szukaj"
+  "f985e24dcc1875f3": "Szukaj",
+  "4f034ece7efed4f8": ["Sprawdzono ", ["age"]],
+  "a5a194329ff11ad4": [["requests"], " żądań"],
+  "c3620fb6a54d6321": [["failures"], " nieudanych"],
+  "7e005a85d7ee31ca": "Limity modeli"
 }

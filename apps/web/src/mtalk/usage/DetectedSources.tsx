@@ -1,3 +1,4 @@
+import { normalizedUsageHubUrl } from "@t3tools/shared/mtalk/usage/sources";
 import {
   readUsageDetection,
   supportsUsageDetection,
@@ -40,6 +41,7 @@ export function DetectedUsageSources({
   const supported = supportsUsageDetection(config);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- query the chosen server's local listeners when its detection capability becomes available
   useEffect(() => {
+    if (readOnly || !canAdd) return;
     const controller = new AbortController();
     void readUsageDetection({ mtalkUsageDetection: supported }, () =>
       detect({ environmentId, input: {} }, { signal: controller.signal }),
@@ -47,8 +49,8 @@ export function DetectedUsageSources({
       if (!controller.signal.aborted && result?._tag === "Success") setFound(result.value);
     });
     return () => controller.abort();
-  }, [environmentId, supported, detect]);
-  if (!supported || !found) return null;
+  }, [environmentId, supported, detect, readOnly, canAdd]);
+  if (!supported || !found || readOnly || !canAdd) return null;
   const parsedPort = Number(port);
   const validPort =
     /^\d+$/.test(port) && Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536;
@@ -71,37 +73,40 @@ export function DetectedUsageSources({
         title={gt`Detected on this Mac`}
         description={found.hubs.length === 0 ? gt`No hubs found on this Mac` : undefined}
       />
-      {found.hubs.map((hub) => {
-        const added = Object.values(sources).some(
-          (source) => source.kind === "cliproxy" && source.url.replace(/\/+$/, "") === hub.url,
-        );
-        return (
-          <SettingsRow
-            key={hub.port}
-            title={hub.url}
-            control={
-              added ? (
-                <span className="text-xs text-muted-foreground">
-                  <T>Added</T>
-                </span>
-              ) : !readOnly && canAdd ? (
-                <Button
-                  size="xs"
-                  variant="outline"
-                  disabled={busy}
-                  onClick={async () => {
-                    setBusy(true);
-                    await add({ environmentId, input: { port: hub.port } });
-                    setBusy(false);
-                  }}
-                >
-                  <T>Add</T>
-                </Button>
-              ) : null
-            }
-          />
-        );
-      })}
+      {found.hubs
+        .filter(
+          (hub) =>
+            !Object.values(sources).some(
+              (source) =>
+                source.kind === "cliproxy" &&
+                normalizedUsageHubUrl(source.url) === normalizedUsageHubUrl(hub.url),
+            ),
+        )
+        .map((hub) => {
+          return (
+            <SettingsRow
+              key={hub.port}
+              title={hub.label}
+              description={hub.label !== hub.url ? hub.url : undefined}
+              control={
+                !readOnly && canAdd ? (
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      await add({ environmentId, input: { port: hub.port } });
+                      setBusy(false);
+                    }}
+                  >
+                    <T>Add</T>
+                  </Button>
+                ) : null
+              }
+            />
+          );
+        })}
       {!readOnly && canAdd ? (
         <SettingsRow
           title={gt`Look on another port`}

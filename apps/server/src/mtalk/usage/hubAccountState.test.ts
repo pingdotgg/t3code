@@ -45,9 +45,11 @@ it.effect(
       );
       expect(error?.errorText).toContain("HTTP 401");
       expect(result.hubAccountStates.some((row) => row.disabled)).toBe(true);
-      expect(result.hubAccountStates.some((row) => row.creditBalance && row.plan === "pro")).toBe(
-        true,
-      );
+      expect(
+        result.hubAccountStates.some(
+          (row) => row.creditBalance && row.plan === "ChatGPT Pro 200 Subscription",
+        ),
+      ).toBe(true);
       expect(
         result.hubAccountStates.some((row) =>
           row.windows.some((window) => window.label.includes("Weekly")),
@@ -97,3 +99,67 @@ it("ignores unfamiliar cooldown shapes and does not expose management or credent
   ).toContain("Rate limited. Please try again later.");
   expect(providerErrorText(JSON.stringify({ files: [{ token: "secret" }] }))).toBeUndefined();
 });
+
+it("drops expired and duplicate model bars from the recorded response at a fixed time", () => {
+  const now = Date.parse("2026-12-04T21:00:00.000Z");
+  for (const account of recorded.files) {
+    const state = hubAccountState(account, now)!;
+    expect(
+      state.windows.every((window) => !window.resetsAt || Date.parse(window.resetsAt) > now),
+    ).toBe(true);
+    for (const window of state.windows.filter((window) => !window.id.startsWith("quota:"))) {
+      expect(
+        state.windows.some(
+          (main) =>
+            main.id.startsWith("quota:") &&
+            main.kind === window.kind &&
+            main.usedPercent === window.usedPercent &&
+            main.resetsAt === window.resetsAt,
+        ),
+      ).toBe(false);
+    }
+  }
+  const raw = recorded.files[0]!;
+  expect(hubAccountState(raw, 0)!.windows.length).toBeGreaterThan(
+    hubAccountState(raw, now)!.windows.length,
+  );
+});
+
+it.effect("malformed optional hub details never fail the existing readings", () =>
+  Effect.gen(function* () {
+    const http = HttpClient.make((request) =>
+      Effect.succeed(
+        HttpClientResponse.fromWeb(
+          request,
+          Response.json(
+            request.url.endsWith("auth-files")
+              ? {
+                  files: [
+                    {
+                      ...recorded.files[0],
+                      priority: "10",
+                      status_message: null,
+                      success: {},
+                      failed: null,
+                      status: false,
+                      unavailable: "yes",
+                    },
+                  ],
+                }
+              : request.url.includes("/models")
+                ? { models: [] }
+                : recordedError,
+          ),
+        ),
+      ),
+    );
+    const api = yield* makeCliproxyApi.pipe(Effect.provideService(HttpClient.HttpClient, http));
+    const result = yield* api.readAccounts({
+      url: "http://127.0.0.1:8318",
+      managementKey: "test-only",
+    });
+    expect(result.accounts).toHaveLength(1);
+    expect(result.hubAccountStates[0]).toMatchObject({ priority: 10, unavailable: false });
+    expect(result.hubAccountStates[0]?.statusMessage).toBeUndefined();
+  }).pipe(Effect.provide(NodeCrypto.layer)),
+);

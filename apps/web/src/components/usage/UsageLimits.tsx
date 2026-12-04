@@ -1,3 +1,4 @@
+import { filterUsageSource } from "../../mtalk/usage/filterLimits";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -403,16 +404,8 @@ export function UsageLimitsSection({
               ...config,
               providers: config.providers.filter((provider) => isVisible(provider.driver)),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
-                if (source.kind === "agy" && !isVisible("antigravity")) return [];
-                const accounts = source.accounts.filter((account) => isVisible(account.driver));
-                const hubAccountStates = source.hubAccountStates?.filter((account) =>
-                  isVisible(account.driver),
-                );
-                return accounts.length === 0 &&
-                  (hubAccountStates?.length ?? 0) === 0 &&
-                  source.accounts.length > 0
-                  ? []
-                  : [{ ...source, accounts, hubAccountStates }];
+                const visible = filterUsageSource(source, hiddenDrivers);
+                return visible ? [visible] : [];
               }),
             },
           },

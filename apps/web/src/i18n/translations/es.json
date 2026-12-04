@@ -22431,8 +22431,6 @@
     ]
   ],
   "0e36da0aa64af528": [["balance"], " créditos"],
-  "e34b7ad850be1d0b": ["Comprobado hace ", ["minutes"], " min"],
-  "cdbc2b213394df54": [["requests"], " solicitudes · ", ["failures"], " fallidas"],
   "d33ab425ff18035f": ["En espera hasta ", ["time"]],
   "6fe98493d2697fb2": "Error completo",
   "376623eb0aa062f3": "Detectado en este Mac",
@@ -22442,6 +22440,9 @@
   "2c85087e081fedbe": "Puerto de loopback",
   "4495541457033308": "Usar el inicio de sesión de agy propio de este Mac",
   "494386ba4a7a1ff4": "agy no está instalado en este Mac.",
-  "19d4b890532a5103": "Añadido",
-  "f985e24dcc1875f3": "Buscar"
+  "f985e24dcc1875f3": "Buscar",
+  "4f034ece7efed4f8": ["Comprobado ", ["age"]],
+  "a5a194329ff11ad4": [["requests"], " solicitudes"],
+  "c3620fb6a54d6321": [["failures"], " fallidas"],
+  "7e005a85d7ee31ca": "Límites por modelo"
 }

@@ -1,3 +1,4 @@
+import { normalizedUsageHubUrl } from "@t3tools/shared/mtalk/usage/sources";
 import {
   readUsageDetection,
   supportsUsageDetection,
@@ -42,7 +43,26 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
     });
     return () => controller.abort();
   }, [environmentId, supported, canManage, detect]);
-  if (!canManage || !settings) return null;
+  if (!settings) return null;
+  if (!canManage)
+    return (
+      <View className="gap-2 border-t border-border-subtle p-4">
+        <Text className="text-base font-t3-medium text-foreground">
+          <T>Usage sources</T>
+        </Text>
+        <Text className="text-sm text-foreground">
+          <T>Limited permissions</T>
+        </Text>
+        <Text className="text-xs text-foreground-muted">
+          <T>Changing usage sources requires permission to manage providers and write settings.</T>
+        </Text>
+        {Object.entries(settings.usageLimitSources).map(([id, source]) => (
+          <Text key={id} className="text-sm text-foreground-muted">
+            {source.label ?? source.url}
+          </Text>
+        ))}
+      </View>
+    );
   const sources = settings.usageLimitSources;
   const parsedPort = Number(port);
   const validPort =
@@ -91,18 +111,19 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
               <T>No hubs found on this Mac</T>
             </Text>
           ) : null}
-          {found.hubs.map((hub) => {
-            const added = Object.values(sources).some(
-              (source) => source.kind === "cliproxy" && source.url.replace(/\/+$/, "") === hub.url,
-            );
-            return (
-              <View key={hub.port} className="flex-row items-center justify-between gap-3">
-                <Text className="shrink text-sm text-foreground">{hub.url}</Text>
-                {added ? (
-                  <Text className="text-xs text-foreground-muted">
-                    <T>Added</T>
-                  </Text>
-                ) : (
+          {found.hubs
+            .filter(
+              (hub) =>
+                !Object.values(sources).some(
+                  (source) =>
+                    source.kind === "cliproxy" &&
+                    normalizedUsageHubUrl(source.url) === normalizedUsageHubUrl(hub.url),
+                ),
+            )
+            .map((hub) => {
+              return (
+                <View key={hub.port} className="flex-row items-center justify-between gap-3">
+                  <Text className="shrink text-sm text-foreground">{hub.label}</Text>
                   <ControlPill
                     label={gt`Add`}
                     disabled={busy}
@@ -112,10 +133,9 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
                       setBusy(false);
                     }}
                   />
-                )}
-              </View>
-            );
-          })}
+                </View>
+              );
+            })}
           <TextInput
             className={fieldClass}
             accessibilityLabel={gt`Loopback port`}

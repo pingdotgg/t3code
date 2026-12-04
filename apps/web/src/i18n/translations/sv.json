@@ -15105,28 +15105,14 @@
     "+ resultat i ",
     ["files"],
     " ",
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": "fil",
-        "other": "filer"
-      }
-    ]
+    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
   ],
   "3a11ba8042e776cd": [
     ["results"],
     " resultat i ",
     ["files"],
     " ",
-    [
-      "fileCount",
-      "plural",
-      {
-        "one": "fil",
-        "other": "filer"
-      }
-    ]
+    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
   ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
@@ -22280,8 +22266,6 @@
     ]
   ],
   "0e36da0aa64af528": [["balance"], " krediter"],
-  "e34b7ad850be1d0b": ["Kontrollerat för ", ["minutes"], " min sedan"],
-  "cdbc2b213394df54": [["requests"], " förfrågningar · ", ["failures"], " misslyckade"],
   "d33ab425ff18035f": ["Väntar till ", ["time"]],
   "6fe98493d2697fb2": "Fullständigt fel",
   "376623eb0aa062f3": "Upptäckt på denna Mac",
@@ -22291,6 +22275,9 @@
   "2c85087e081fedbe": "Loopback-port",
   "4495541457033308": "Använd denna Macs egen agy-inloggning",
   "494386ba4a7a1ff4": "agy är inte installerat på denna Mac.",
-  "19d4b890532a5103": "Tillagd",
-  "f985e24dcc1875f3": "Sök"
+  "f985e24dcc1875f3": "Sök",
+  "4f034ece7efed4f8": ["Kontrollerat ", ["age"]],
+  "a5a194329ff11ad4": [["requests"], " förfrågningar"],
+  "c3620fb6a54d6321": [["failures"], " misslyckade"],
+  "7e005a85d7ee31ca": "Modellgränser"
 }

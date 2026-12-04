@@ -14,7 +14,7 @@ import {
   type LimitPresentations,
 } from "@t3tools/shared/usageLimits";
 import { expect, it } from "vite-plus/test";
-import { collectUsageAccountRows, usageRowWindows } from "./rows.ts";
+import { collectUsageAccountRows, usageRowWindowGroups, formatUsageNumber } from "./rows.ts";
 
 const source: UsageLimitSourceSnapshot = {
   id: UsageLimitSourceId.make("hub"),
@@ -92,7 +92,7 @@ it("leaves existing readings and pools unchanged when full hub state is present,
     "account@example.com",
     "off@example.com",
   ]);
-  expect(usageRowWindows(rows[2]!)).toEqual([]);
+  expect(usageRowWindowGroups(rows[2]!, 0)).toEqual({ accountWindows: [], modelWindows: [] });
   expect(collectUsageAccountRows(before)).toHaveLength(1);
 });
 
@@ -191,3 +191,29 @@ it.each([false, true])(
     ).toEqual([]);
   },
 );
+
+it("uses the shared reading key for remote hub accounts without emails", () => {
+  const remote: UsageLimitSourceSnapshot = {
+    ...source,
+    endpoint: "https://hub.example.test",
+    accounts: [{ ...source.accounts[0]!, email: undefined }],
+    hubAccountStates: [
+      {
+        id: "account.json",
+        driver: "codex",
+        disabled: false,
+        unavailable: false,
+        priority: 1,
+        windows: [],
+      },
+    ],
+  };
+  expect(collectUsageAccountRows(presentations(remote))).toHaveLength(1);
+  expect(collectUsageAccountRows(presentations(remote))[0]?.account?.key).toBe(
+    collectLimitAccounts(presentations(remote))[0]?.key,
+  );
+});
+it("formats balances and counts with locale grouping and at most two decimals", () => {
+  expect(formatUsageNumber("62500.0000000000", "en-US")).toBe("62,500");
+  expect(formatUsageNumber(12345.678, "de-DE")).toBe("12.345,68");
+});

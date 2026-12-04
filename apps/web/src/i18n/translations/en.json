@@ -22135,8 +22135,6 @@
     ]
   ],
   "0e36da0aa64af528": [["balance"], " credits"],
-  "e34b7ad850be1d0b": ["Checked ", ["minutes"], " min ago"],
-  "cdbc2b213394df54": [["requests"], " requests · ", ["failures"], " failed"],
   "d33ab425ff18035f": ["Cooling down until ", ["time"]],
   "6fe98493d2697fb2": "Full error",
   "376623eb0aa062f3": "Detected on this Mac",
@@ -22146,6 +22144,9 @@
   "2c85087e081fedbe": "Loopback port",
   "4495541457033308": "Use this Mac's own agy sign-in",
   "494386ba4a7a1ff4": "agy is not installed on this Mac.",
-  "19d4b890532a5103": "Added",
-  "f985e24dcc1875f3": "Look"
+  "f985e24dcc1875f3": "Look",
+  "4f034ece7efed4f8": ["Checked ", ["age"]],
+  "a5a194329ff11ad4": [["requests"], " requests"],
+  "c3620fb6a54d6321": [["failures"], " failed"],
+  "7e005a85d7ee31ca": "Model limits"
 }
