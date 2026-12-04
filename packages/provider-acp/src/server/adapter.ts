@@ -2956,8 +2956,10 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         let rootForegroundWork: "running" | "idle" | undefined;
         const agentRequests = new Set<object>();
         const nativeChildren = new Map<string, AcpNativeChildSession>();
-        const extractSubagentUpdate = (tool: AcpToolCallState) =>
-          flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState
+        const extractSubagentUpdate = (tool: AcpToolCallState, rootSessionId?: string) =>
+          (flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState) ||
+          (rootSessionId !== undefined &&
+            flavor.isChildSessionToolCall?.(tool.toolCallId, rootSessionId) === true)
             ? undefined
             : flavor.extractSubagentUpdate?.(tool);
         let turnAttached = yield* Deferred.make<boolean>();
@@ -6406,10 +6408,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.isChildSessionToolCall?.(toolCall.toolCallId, context.nativeThreadId) === true;
 
           // Monitor TaskOutput resembles subagent hydration; forwarded child launches belong to that child.
-          const subagentUpdate =
-            hydratedRegisteredMonitor || isChildSessionTool
-              ? undefined
-              : extractSubagentUpdate(toolCall);
+          const subagentUpdate = hydratedRegisteredMonitor
+            ? undefined
+            : extractSubagentUpdate(toolCall, context.nativeThreadId);
           if (subagentUpdate !== undefined) {
             const existingSubagent =
               context.subagents.get(subagentUpdate.nativeTaskId) ??
@@ -7788,7 +7789,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
               for (const event of parseSessionUpdateEvent(notification).events) {
                 if (event._tag !== "ToolCallUpdated") continue;
                 const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
-                const subagentUpdate = extractSubagentUpdate(toolCall);
+                const subagentUpdate = extractSubagentUpdate(toolCall, notification.sessionId);
                 if (subagentUpdate === undefined) continue;
                 if (!acpSubagentStatusIsTerminal(subagentUpdate.status)) {
                   continue;
@@ -8785,7 +8786,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             for (const event of parseSessionUpdateEvent(notification).events) {
               if (event._tag !== "ToolCallUpdated") continue;
               const toolCall = flavor.normalizeToolCall?.(event.toolCall) ?? event.toolCall;
-              const subagentUpdate = extractSubagentUpdate(toolCall);
+              const subagentUpdate = extractSubagentUpdate(toolCall, context.nativeThreadId);
               if (
                 subagentUpdate === undefined ||
                 !acpSubagentStatusIsTerminal(subagentUpdate.status)
@@ -10434,7 +10435,13 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             if (status === "completed" && context.unawaitedToolCallIds.has(tool.toolCallId)) {
               continue;
             }
-            if (!acpCompletedTurnShouldTerminalizeTool(tool, { ...flavor, extractSubagentUpdate }))
+            if (
+              !acpCompletedTurnShouldTerminalizeTool(tool, {
+                ...flavor,
+                extractSubagentUpdate: (candidate) =>
+                  extractSubagentUpdate(candidate, context.nativeThreadId),
+              })
+            )
               continue;
             if (options?.unstartedOnly === true && tool.status !== "pending") continue;
             yield* emitTool(context, tool, status);

@@ -6771,6 +6771,13 @@ describe("AntigravityAdapterV2 child-session tool interleaving", () => {
         );
         const terminal = events.at(-1);
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        const childSubagentItems = events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.nativeItemRef?.nativeId === `${childConversationId}:call_child_subagent`
+            ? [event.turnItem]
+            : [],
+        );
+        assert.equal(childSubagentItems.at(-1)?.status, "completed");
 
         // A completed child tool arriving after finalization must not buffer or offer a continuation.
         yield* send({
