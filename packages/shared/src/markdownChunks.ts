@@ -1181,10 +1181,12 @@ function splitMarkdownBlocks(
 
     if (closes !== null) {
       if (closes(continued)) {
+        // A fence closed inside a list item leaves the item open.
+        const closesContainers = blockIndent === 0;
         closes = null;
         blockIndent = 0;
         closedBlock = true;
-        resetFlow(lineIndex + 1);
+        resetFlow(lineIndex + 1, closesContainers);
       } else if (
         knownLines &&
         !ambiguousHtml &&
