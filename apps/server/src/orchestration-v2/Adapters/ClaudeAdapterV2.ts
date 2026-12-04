@@ -26,6 +26,7 @@ import {
   parseClaudeWorkflowRunHandles,
 } from "./claudeWorkflowProgress.ts";
 
+import { contextUsageMarkdown } from "@t3tools/shared/contextUsage";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/filePreview";
 import { pastedUrl } from "@t3tools/shared/oauthCallback";
@@ -39,6 +40,7 @@ import {
   type ClaudeLedgerUsage,
   type ClaudeModelLedger,
 } from "../../provider/ClaudeTurnTokenUsage.ts";
+import { claudeContextUsageReport } from "../../provider/ClaudeContextUsage.ts";
 import { toMcpElicitationResponse } from "../../provider/CodexMcpElicitation.ts";
 import {
   type CanUseTool,
@@ -13156,8 +13158,17 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
             return;
           }
           if (assistantText !== null && assistantText.text.length > 0) {
+            // A `/context` reply carries a structured twin of its tables; render that instead.
+            const contextUsage =
+              message.type === "assistant"
+                ? claudeContextUsageReport(message.context_usage)
+                : undefined;
             const text =
-              streamedSnapshotReply === null ? assistantText.text : unstreamedSnapshotText.join("");
+              contextUsage !== undefined
+                ? contextUsageMarkdown(contextUsage)
+                : streamedSnapshotReply === null
+                  ? assistantText.text
+                  : unstreamedSnapshotText.join("");
             if (text.length === 0) return;
             const startedAt = yield* emitAssistantTextArtifacts({
               context,

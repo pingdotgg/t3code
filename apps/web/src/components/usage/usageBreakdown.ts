@@ -9,6 +9,7 @@ import { formatDateTimeShort, formatHourShort } from "@t3tools/shared/usageForma
 
 import { msg } from "gt-react";
 
+import { shareBarInk } from "../ui/share-bar.logic";
 import type { ShareSegment } from "./UsageShareBar";
 
 // A 24-hour window across spring-forward opens and closes on the same wall hour; date those two rows.
@@ -55,15 +56,12 @@ export function costPerMillionTokens(model: ModelTotals): number | null {
     : (model.costUsd / pricedTokens) * 1_000_000;
 }
 
-const ink = (percent: number) =>
-  `color-mix(in oklab, var(--foreground) ${percent}%, var(--background))`;
-
 const TYPE_COLORS = {
-  input: ink(60),
-  cacheRead: ink(30),
-  cacheWrite: ink(72),
-  output: ink(100),
-  other: ink(44),
+  input: shareBarInk(60),
+  cacheRead: shareBarInk(30),
+  cacheWrite: shareBarInk(72),
+  output: shareBarInk(100),
+  other: shareBarInk(44),
 };
 
 export function costTypeSegments(cost: CategoryCost): readonly ShareSegment[] {
@@ -101,8 +99,8 @@ export function tokenTypeSegments(
 
 export function speedCostSegments(cost: SpeedCost): readonly ShareSegment[] {
   return [
-    { label: msg("Standard"), value: cost.standard, color: ink(34) },
-    { label: msg("Fast"), value: cost.fast, color: ink(66) },
-    { label: msg("Ultrafast"), value: cost.ultrafast, color: ink(100) },
+    { label: msg("Standard"), value: cost.standard, color: shareBarInk(34) },
+    { label: msg("Fast"), value: cost.fast, color: shareBarInk(66) },
+    { label: msg("Ultrafast"), value: cost.ultrafast, color: shareBarInk(100) },
   ];
 }
