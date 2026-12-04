@@ -16,6 +16,9 @@ export const POPUP_TRANSITION =
 /** The positioner is a manual popover; `index.css` strips the UA popover box off this slot. */
 export const POSITIONER_SLOT = "popup-positioner";
 
+/** A positioner whose trigger scrolled out of view hides, keeping its focus, as apps/web's do. */
+export const ANCHOR_HIDDEN = "data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0";
+
 type ClassToken = string | false | null | undefined;
 
 // Same extension as apps/web's `cn`, so custom sizes aren't read as colors.

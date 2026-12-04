@@ -6,7 +6,7 @@ import {
   type PreviewCardEvents,
 } from "effect/ui/kit";
 
-import { POSITIONER_SLOT, mergeClasses } from "./internal.ts";
+import { ANCHOR_HIDDEN, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
 
 // apps/web's preview-card.tsx look over ui-kit's `PreviewCard`, which opens on hover or focus of
 // its trigger link. Draw the link with `previewCard.trigger({ element: h.a... })`.
@@ -55,7 +55,7 @@ export const Content = <M, C extends View.Children<M>>(
         .positioner(
           h.div
             .attr("data-slot", POSITIONER_SLOT)
-            .class(mergeClasses("z-[140] max-w-(--available-width)")),
+            .class(mergeClasses("z-[140] max-w-(--available-width)", ANCHOR_HIDDEN)),
         )
         .children(
           previewCard

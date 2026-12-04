@@ -1,7 +1,7 @@
 import { UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { TestHost } from "effect/ui/testing";
+import { Locator, TestHost } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -51,5 +51,20 @@ it.effect("a menu trigger inside a tooltip stays the menu's anchor once it opens
     yield* play.click(choose);
     yield* play.expect(HtmlLocator.role("menu")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Choose", expanded: true })).toExist();
+  }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("an open menu's positioner hides while its trigger is scrolled out of view", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(TooltipMenu, {});
+    yield* play.click(HtmlLocator.role("button", { name: "Choose" }));
+    yield* play
+      .expect(
+        Locator.and(
+          Locator.attr("data-slot", "popup-positioner"),
+          Locator.className("data-anchor-hidden:opacity-0"),
+        ),
+      )
+      .toExist();
   }).pipe(Effect.provide(testLayer)),
 );

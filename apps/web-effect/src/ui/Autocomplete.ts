@@ -7,7 +7,13 @@ import { Autocomplete as KitAutocomplete, type AutocompleteEvents } from "effect
 import { Icons } from "../components/Icons.ts";
 import type { InputSize } from "./Input.ts";
 import { CONTROL, groupClass } from "./InputGroup.ts";
-import { POPUP_SURFACE, POPUP_TRANSITION, POSITIONER_SLOT, mergeClasses } from "./internal.ts";
+import {
+  POPUP_SURFACE,
+  POPUP_TRANSITION,
+  ANCHOR_HIDDEN,
+  POSITIONER_SLOT,
+  mergeClasses,
+} from "./internal.ts";
 
 // apps/web's autocomplete.tsx look over ui-kit's `Autocomplete`: free text with suggestions. The
 // text is the value; picking a suggestion fills it. In the kit `view`: `Input`, then `Content`.
@@ -89,7 +95,9 @@ export const Content = <M, C extends View.Children<M>>(
 ) =>
   autocomplete
     .positioner(
-      h.div.attr("data-slot", POSITIONER_SLOT).class(mergeClasses("z-[130] outline-none")),
+      h.div
+        .attr("data-slot", POSITIONER_SLOT)
+        .class(mergeClasses("z-[130] outline-none", ANCHOR_HIDDEN)),
     )
     .children(
       autocomplete

@@ -5,6 +5,7 @@ import { Popover as KitPopover, type PopoverEvents } from "effect/ui/kit";
 import {
   POPUP_SURFACE,
   POPUP_TRANSITION,
+  ANCHOR_HIDDEN,
   POSITIONER_SLOT,
   mergeClasses,
   POPUP_SIDE_OFFSET,
@@ -53,7 +54,9 @@ export const Content = <M, C extends View.Children<M>>(
   popover.portal(h.div)?.children(
     popover
       .positioner(
-        h.div.attr("data-slot", POSITIONER_SLOT).class(mergeClasses("z-[130] outline-none")),
+        h.div
+          .attr("data-slot", POSITIONER_SLOT)
+          .class(mergeClasses("z-[130] outline-none", ANCHOR_HIDDEN)),
       )
       .children(
         popover
