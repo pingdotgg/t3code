@@ -781,8 +781,13 @@ describe("withMarkdownDefinitions", () => {
     ],
     [
       "a list item directly after its closed fence",
-      "- ```\n  x\n  ```\n  [release]: /item",
+      "100. ```\n     x\n     ```\n     [release]: /item",
       'href="/item"',
+    ],
+    [
+      "a quote after a long list fence",
+      `- \`\`\`\n${`  ${"y".repeat(60)}\n`.repeat(1100)}  \`\`\`\n\n> [release]: /quote`,
+      'href="/quote"',
     ],
     [
       "a title with encoded line endings",
