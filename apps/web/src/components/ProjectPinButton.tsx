@@ -22,35 +22,42 @@ export function isProjectPinShortcut(
 }
 
 /**
- * Pin toggle for a project row in a menu or list. A pinned project always shows its pin;
- * an unpinned one shows it only on the highlighted row. Keyboard users get a shortcut
- * from the list that hosts it, so the button stays out of the tab order.
+ * Pin toggle for a project row. Pickers expose it through their keyboard shortcut;
+ * a sidebar folder exposes it as an independently focusable row action.
  */
 export function ProjectPinButton(props: {
   readonly name: string;
   readonly pinned: boolean;
   readonly onToggle: () => void;
   readonly shortcutLabel?: string | null;
+  readonly sidebarRowId?: string;
 }) {
   const gt = useGT();
+  const inSidebarFolder = props.sidebarRowId !== undefined;
   const action = props.pinned ? gt`Unpin ${{ name: props.name }}` : gt`Pin ${{ name: props.name }}`;
   return (
     <span
       className={cn(
         "group/pin ml-auto flex",
-        !props.pinned && "opacity-0 in-data-highlighted:opacity-100 pointer-coarse:opacity-100",
+        !props.pinned && "opacity-0 pointer-coarse:opacity-100",
+        !props.pinned &&
+          (inSidebarFolder
+            ? "group-hover/project-folder:opacity-100 group-focus-within/project-folder:opacity-100"
+            : "in-data-highlighted:opacity-100"),
       )}
     >
       <Button
-        size="icon-xs"
+        size={inSidebarFolder ? "icon-micro" : "icon-xs"}
         variant="ghost-muted"
-        tabIndex={-1}
-        aria-hidden="true"
+        data-sidebar-action-for={props.sidebarRowId}
+        tabIndex={inSidebarFolder ? undefined : -1}
+        aria-hidden={inSidebarFolder ? undefined : true}
+        aria-label={inSidebarFolder ? action : undefined}
         title={
           props.shortcutLabel ? gt`${{ action }} (${{ shortcut: props.shortcutLabel }})` : action
         }
         onPointerDown={(event) => event.stopPropagation()}
-        onMouseDown={(event) => event.preventDefault()}
+        onMouseDown={inSidebarFolder ? undefined : (event) => event.preventDefault()}
         onClick={(event) => {
           event.preventDefault();
           event.stopPropagation();
