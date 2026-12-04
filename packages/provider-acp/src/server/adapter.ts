@@ -12030,32 +12030,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                                 !superseded(),
                               () => runPromptAttempt({ prompt: steerPrompt }),
                             ),
-                            Effect.tapError((error) =>
+                            Effect.tapError(() =>
                               trackedSteer !== undefined
-                                ? Effect.gen(function* () {
-                                    trackedSteer.attemptDispatched = null;
-                                    // If output from an earlier reply prematurely released this
-                                    // steer while its busy RPC was still in flight, revert it to
-                                    // pending before retrying.
-                                    if (
-                                      isAgentBusyPromptError(error) &&
-                                      !superseded() &&
-                                      trackedSteer.released
-                                    ) {
-                                      yield* runRuntimeCallbackAtGeneration(
-                                        generation,
-                                        Effect.gen(function* () {
-                                          if (context.finalized) return;
-                                          trackedSteer.released = false;
-                                          trackedSteer.pendingEmitted = false;
-                                          if (!context.pendingPromptSteers.includes(trackedSteer)) {
-                                            context.pendingPromptSteers.push(trackedSteer);
-                                          }
-                                          yield* emitPendingSteer(context, trackedSteer);
-                                        }),
-                                      );
-                                    }
-                                  })
+                                ? runRuntimeCallbackAtGeneration(
+                                    generation,
+                                    Effect.gen(function* () {
+                                      trackedSteer.attemptDispatched = null;
+                                      // Output from an earlier reply may have released this steer
+                                      // while its rejected RPC was in flight: revert it to pending
+                                      // so a retry or failed settlement still accounts for it.
+                                      if (
+                                        context.finalized ||
+                                        superseded() ||
+                                        !trackedSteer.released
+                                      )
+                                        return;
+                                      trackedSteer.released = false;
+                                      trackedSteer.pendingEmitted = false;
+                                      if (!context.pendingPromptSteers.includes(trackedSteer)) {
+                                        context.pendingPromptSteers.push(trackedSteer);
+                                      }
+                                      yield* emitPendingSteer(context, trackedSteer);
+                                    }),
+                                  )
                                 : Effect.void,
                             ),
                           ),
