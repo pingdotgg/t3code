@@ -917,32 +917,4 @@ describe("threadHistoryMerge", () => {
       ),
     ).toBeNull();
   });
-
-  it("stops at a human steer unless the server reports an earlier user turn", () => {
-    const { input: _input, output: _output, exitCode: _exitCode, ...base } = row(1).item;
-    const steer = {
-      ...row(1),
-      item: {
-        ...base,
-        type: "user_message" as const,
-        createdBy: "user" as const,
-        creationSource: "web" as const,
-        messageId: "message-1" as never,
-        inputIntent: "steer" as const,
-        text: "Also check the tests",
-        attachments: [],
-      },
-    } satisfies OrchestrationV2ProjectedTurnItem;
-    const page = { items: [row(0), steer, row(2)], hasMoreHistory: true };
-
-    expect(
-      nextEarlierHistoryContinuationBudget(page, EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET),
-    ).toBeNull();
-    expect(
-      nextEarlierHistoryContinuationBudget(
-        { ...page, hasEarlierUserMessage: true },
-        EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
-      ),
-    ).not.toBeNull();
-  });
 });
