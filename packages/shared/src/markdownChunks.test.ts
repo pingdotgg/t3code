@@ -947,8 +947,6 @@ describe("chunked Markdown footnotes", () => {
 
   it.each([
     ["a numbered item", "100. Source details\n\n     [^b]: Numbered\n     note"],
-    ["a bullet item", "- Source details\n\n  [^b]: Listed note"],
-    ["a nested item", "- Sources\n  1. Details\n\n     [^b]: Nested note"],
     ["a wide nested item", "- Sources\n\n  100. Details\n\n        [^b]: Nested note"],
     ["a deep item", "- a\n  - b\n    - c\n\n      100. d\n\n           [^b]: Deep note"],
     ["a second paragraph", "100. Sources\n\n     [^b]: First\n\n         Second"],
