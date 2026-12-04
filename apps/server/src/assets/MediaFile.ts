@@ -8,6 +8,8 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import { windowsHandleMatchesPath } from "./WindowsMediaPath.ts";
+
 class MediaFileOpenError extends Schema.TaggedError<MediaFileOpenError>()("MediaFileOpenError", {
   path: Schema.String,
   cause: Schema.Defect(),
@@ -57,25 +59,6 @@ const matchesClaimedIdentity = (
   identity: { readonly device: string; readonly inode: string },
 ) => stat.dev.toString() === identity.device && stat.ino.toString() === identity.inode;
 
-// Windows virtualizing filter drivers (such as FSLogix) can return different (dev, ino)
-// for lstat vs open()/fstat(); verify handle identity within the fstat domain instead.
-async function verifyWindowsFilterDriverHandle(
-  filePath: string,
-  before: NodeFS.BigIntStats,
-  info: NodeFS.BigIntStats,
-  hasClaimedIdentity: boolean,
-): Promise<boolean> {
-  if (before.birthtimeNs !== info.birthtimeNs) return false;
-  if (hasClaimedIdentity) return true;
-  const verify = await NodeFSP.open(filePath, NodeFS.constants.O_RDONLY);
-  try {
-    const verifyInfo = await verify.stat({ bigint: true });
-    return verifyInfo.isFile() && sameFileIdentity(info, verifyInfo);
-  } finally {
-    await verify.close();
-  }
-}
-
 export const openMediaFile = Effect.fn("openMediaFile")(function* (
   filePath: string,
   identity?: { readonly device: string; readonly inode: string },
@@ -107,17 +90,10 @@ export const openMediaFile = Effect.fn("openMediaFile")(function* (
           // Match FileSystem.realPath's JS behavior; native realpath expands Windows 8.3 names too.
           if ((await realpathLikeFileSystem(filePath)) !== filePath) return null;
           if (!sameFileIdentity(info, before)) {
-            if (!isWindows) return null;
-            if (
-              !(await verifyWindowsFilterDriverHandle(
-                filePath,
-                before,
-                info,
-                identity !== undefined,
-              ))
-            ) {
-              return null;
-            }
+            if (!isWindows || before.birthtimeNs !== info.birthtimeNs) return null;
+            // FSLogix can split path and descriptor IDs. Prove the path on the
+            // descriptor we will read, not on another open of the same name.
+            if (!windowsHandleMatchesPath(handle.fd, filePath)) return null;
           }
           const after = await NodeFSP.lstat(filePath, { bigint: true });
           if (!after.isFile() || !sameFileIdentity(before, after)) return null;

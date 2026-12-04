@@ -26,6 +26,7 @@ import { HttpClientRequest, HttpClientResponse, HttpServerResponse } from "effec
 import { vi } from "vite-plus/test";
 
 import * as AssetSigner from "./AssetSigner.ts";
+import * as WindowsMediaPath from "./WindowsMediaPath.ts";
 import * as WorkspacePreviewRevisions from "./WorkspacePreviewRevisions.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -52,6 +53,14 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     lstat: vi.fn(actual.lstat),
     open: vi.fn(actual.open),
     realpath: vi.fn(actual.realpath),
+  };
+});
+
+vi.mock("./WindowsMediaPath.ts", async (importOriginal) => {
+  const actual = await importOriginal<typeof WindowsMediaPath>();
+  return {
+    ...actual,
+    windowsHandleMatchesPath: vi.fn(actual.windowsHandleMatchesPath),
   };
 });
 
@@ -1199,7 +1208,7 @@ describe("AssetAccess", () => {
   );
 
   it.effect(
-    "serves Windows media when a virtualizing filter driver splits lstat and fstat identities",
+    "requires Windows media handle path proof when a virtualizing filter driver splits lstat and fstat identities",
     () =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
@@ -1207,9 +1216,7 @@ describe("AssetAccess", () => {
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-media-filter-driver-" });
         const filePath = path.join(root, "shot.png");
         const replacementPath = path.join(root, "replacement.png");
-        const secretPath = path.join(root, "secret.png");
         yield* fs.writeFile(filePath, screenshotPng);
-        yield* fs.writeFile(secretPath, screenshotPng);
         const canonicalPath = yield* fs.realPath(filePath);
         const native = yield* Effect.promise(() =>
           vi.importActual<typeof NodeFSP>("node:fs/promises"),
@@ -1220,11 +1227,9 @@ describe("AssetAccess", () => {
         const virtualizedDev = 0x8ca13813n;
         const virtualizedInoMask = 0xe5ff00000000n;
         const backingDev = 0x08c130c5n;
-        let openCallIndex = 0;
-        let swapFirstOpenToSecret = false;
-        let forgeSecretBirthtime = false;
+        let openedFd: number | undefined;
+        let proofAvailable = true;
         let mismatchLstatBirthtime = false;
-        const secretLstat = yield* Effect.promise(() => native.lstat(secretPath, { bigint: true }));
 
         const wrapHandleStat = (handle: NodeFSP.FileHandle): NodeFSP.FileHandle => {
           const originalStat = handle.stat.bind(handle);
@@ -1253,11 +1258,10 @@ describe("AssetAccess", () => {
           options?: Parameters<typeof NodeFSP.lstat>[1],
         ) => {
           const info = await native.lstat(targetPath, options);
-          if (targetPath === canonicalPath && typeof info.ino === "bigint") {
+          if (targetPath === canonicalPath && "birthtimeNs" in info) {
             return Object.assign(Object.create(Object.getPrototypeOf(info)), info, {
               dev: backingDev,
               ...(mismatchLstatBirthtime ? { birthtimeNs: info.birthtimeNs + 1n } : {}),
-              ...(forgeSecretBirthtime ? { birthtimeNs: secretLstat.birthtimeNs } : {}),
             });
           }
           return info;
@@ -1268,19 +1272,24 @@ describe("AssetAccess", () => {
           flags?: Parameters<typeof NodeFSP.open>[1],
           mode?: Parameters<typeof NodeFSP.open>[2],
         ) => {
+          const handle = await native.open(targetPath, flags, mode);
           if (targetPath === canonicalPath) {
-            openCallIndex += 1;
-            const actualTarget =
-              swapFirstOpenToSecret && openCallIndex === 1 ? secretPath : targetPath;
-            return wrapHandleStat(await native.open(actualTarget, flags, mode));
+            openedFd = handle.fd;
+            return wrapHandleStat(handle);
           }
-          return native.open(targetPath, flags, mode);
+          return handle;
         }) as typeof NodeFSP.open);
+        const proofSpy = vi
+          .mocked(WindowsMediaPath.windowsHandleMatchesPath)
+          .mockImplementation(
+            (fd, targetPath) => proofAvailable && fd === openedFd && targetPath === canonicalPath,
+          );
 
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             lstatSpy.mockReset().mockImplementation(native.lstat);
             openSpy.mockReset().mockImplementation(native.open);
+            proofSpy.mockReset();
           }),
         );
 
@@ -1299,7 +1308,7 @@ describe("AssetAccess", () => {
         );
         expect(linuxError._tag).toBe("AssetWorkspaceAssetNotFoundError");
 
-        // On Windows, minting and serving both succeed and read dimensions/bytes.
+        // On Windows, handle path proof permits both minting and serving.
         const issued = yield* issueAssetUrl(input).pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
         );
@@ -1309,12 +1318,9 @@ describe("AssetAccess", () => {
         const token = suffix.slice(0, separator);
         const name = suffix.slice(separator + 1);
 
-        // Serving with the signed fstat identity takes only a single open() call.
-        openCallIndex = 0;
         const resolved = yield* resolveAsset(token, name).pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
         );
-        expect(openCallIndex).toBe(1);
         expect(resolved).toMatchObject({
           kind: "file",
           path: canonicalPath,
@@ -1334,6 +1340,22 @@ describe("AssetAccess", () => {
         ).toBeNull();
         mismatchLstatBirthtime = false;
 
+        // Even the unchanged file must be rejected when handle path proof is unavailable.
+        proofAvailable = false;
+        const deniedIssuance = yield* issueAssetUrl(input).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.result,
+        );
+        const deniedResolution = yield* resolveAsset(token, name).pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+        );
+        expect(deniedIssuance._tag).toBe("Failure");
+        if (deniedIssuance._tag === "Failure") {
+          expect(deniedIssuance.failure._tag).toBe("AssetWorkspaceAssetNotFoundError");
+        }
+        expect(deniedResolution).toBeNull();
+        proofAvailable = true;
+
         // Atomic replacement invalidates the signed URL even under the filter driver.
         yield* fs.writeFile(replacementPath, screenshotPng);
         yield* fs.rename(replacementPath, filePath);
@@ -1342,16 +1364,6 @@ describe("AssetAccess", () => {
             Effect.provideService(HostProcess.Platform, "win32"),
           ),
         ).toBeNull();
-
-        // A swap-and-restore race around the first open() is rejected even with matching birthtimeNs.
-        openCallIndex = 0;
-        swapFirstOpenToSecret = true;
-        forgeSecretBirthtime = true;
-        const swapError = yield* issueAssetUrl(input).pipe(
-          Effect.provideService(HostProcess.Platform, "win32"),
-          Effect.flip,
-        );
-        expect(swapError._tag).toBe("AssetWorkspaceAssetNotFoundError");
       }).pipe(Effect.provide(layerTest)),
   );
 
