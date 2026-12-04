@@ -35,6 +35,7 @@ function useColorDrag(
     handlers: {
       onPointerDown(event: PointerEvent<HTMLDivElement>) {
         if (pointerId.current !== null || event.button !== 0) return;
+        event.preventDefault();
         pointerId.current = event.pointerId;
         (focusTarget?.current ?? event.currentTarget).focus({ preventScroll: true });
         event.currentTarget.setPointerCapture(event.pointerId);

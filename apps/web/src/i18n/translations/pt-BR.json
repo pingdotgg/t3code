@@ -3008,8 +3008,8 @@
   "e64a058cde21bcdc": "Atualize o cliente e o servidor para versões compatíveis.",
   "2682ac8c9cb59733": "Falha no envio. Toque para tentar novamente.",
   "e8e07f50232cd188": "0 bytes",
-  "afdd4f7405c2b82b": [["size"], " MB"],
   "355422b3b11276a5": [["size"], " KB"],
+  "afdd4f7405c2b82b": [["size"], " MB"],
   "de748d475a22455f": [["count"], " MB"],
   "6cb5e268412dbce5": [["count"], " KB"],
   "8393d630bdc22274": [
@@ -6690,6 +6690,11 @@
   "08ee131f304c3cfa": "Commit",
   "7a5d1c9379d91c1d": "Último turno",
   "44ef16f15cee8fc2": "Pasta do projeto",
+  "e1672565cc9545a3": "Carregando o diff da chamada de ferramenta...",
+  "fe4b289ff5686116": "Carregando o diff do checkpoint...",
+  "8fa199f02cb1cd36": "Carregando alterações sem commit...",
+  "77db329b7ed9ed27": "Carregando commit...",
+  "3f0383fb3807f7e0": "Carregando alterações...",
   "6a04fa75dce373d6": "O conteúdo dos arquivos do diff não está disponível para esta seleção.",
   "9f481f15058d36fd": ["Escopo do diff: ", ["scope"]],
   "796b2a85a59aadcf": ["Abrir commit ", ["sha"]],
@@ -6728,11 +6733,6 @@
     " deles."
   ],
   "89a9b0978998f956": "Conteúdo vazio.",
-  "e1672565cc9545a3": "Carregando o diff da chamada de ferramenta...",
-  "fe4b289ff5686116": "Carregando o diff do checkpoint...",
-  "8fa199f02cb1cd36": "Carregando alterações sem commit...",
-  "77db329b7ed9ed27": "Carregando commit...",
-  "3f0383fb3807f7e0": "Carregando alterações...",
   "41671a05d4d589c0": "Não foi possível carregar este diff",
   "5e23ec9df03ed48a": "Nenhuma alteração",
   "d5f12bd26781a5e5": "Este turno deixou todos os arquivos como estavam.",
@@ -7778,8 +7778,27 @@
   "c554d6f14968201c": "PRs",
   "4f55be1fe16f685e": "Está em outra máquina, então o agente desta máquina não consegue lê-lo. Remova-o ou volte para enviar.",
   "1f5e04895bb5ed00": ["Thread, ", ["title"]],
+  "91dd9851247de1ac": "este ambiente",
+  "02158996aa76f7f1": "Pesquisando…",
+  "4fb8f22ba6bb3b31": "Falha na pesquisa",
   "06bdcfa05cbfd906": "Escolha uma thread",
   "113f80410a1d881b": "Pesquisar threads ou projetos...",
+  "06a8cac168bb5f7d": [
+    "Nenhuma thread ativa em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads de outros ambientes não podem ser vinculadas aqui."
+  ],
+  "250b26e22ab65d29": [
+    "Nenhuma thread ativa corresponde à busca em ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Threads de outros ambientes não podem ser vinculadas aqui."
+  ],
   "2f664754d005d9a7": "Nenhuma thread ativa encontrada.",
   "6095e59daf8ac2d6": "Vinculada",
   "957f597e50409e51": "Thread concluída",
@@ -8368,6 +8387,8 @@
     ". Revise o canal de atualização em Configurações para concluir a troca."
   ],
   "da7dbb06eb0521bc": "Atualizado",
+  "1d45e88138b4a837": "Atualização pronta para baixar",
+  "f44a122983fb1952": "Atualização pronta para instalar",
   "3ac5c5f3a546423a": [
     "Instalar a atualização ",
     ["version"],
@@ -10111,7 +10132,6 @@
   "02a9a9ff42e37247": "um ambiente vinculado",
   "5ccdfad88d67abce": "Trilha da thread",
   "bff148052d4f9ff3": ["Em ", ["label"], " via ", ["via"]],
-  "91dd9851247de1ac": "este ambiente",
   "6e7b13e85e075f50": ["Conectado a ", ["label"]],
   "1c2c38af6c109fe0": "Este dispositivo está pareado com ele e pode usar suas threads.",
   "e92cc2a7387f69a1": ["Conectando a ", ["label"], "…"],
@@ -10941,8 +10961,6 @@
   "50a3c440d5b8a97c": "Copiar pedido para o administrador",
   "958d7e745401b088": "Tentando novamente...",
   "eb14f029220a1981": "Dispensar erro",
-  "02158996aa76f7f1": "Pesquisando…",
-  "4fb8f22ba6bb3b31": "Falha na pesquisa",
   "de15a761c845d969": "Resultado anterior",
   "0a64b8e3c2f85eed": "Próximo resultado",
   "a5c773ea160bd33a": "Fechar a localização",
@@ -11499,6 +11517,7 @@
   "bec2ae5558e973aa": "de outra máquina",
   "0832a03c4dc5eac4": "Thread criada",
   "670c758e070f7814": "Não foi possível listar os microfones. O padrão do sistema continua funcionando.",
+  "fa38abe377bfcea4": "Microfone salvo",
   "2d305326dda2e5da": "Padrão do sistema",
   "0dc5834118cf4447": "Configurar entrada de voz",
   "578735bb1c0efe74": "A entrada de voz está pronta",
@@ -13046,6 +13065,7 @@
   "15c077af28a80771": "Só valores das células. Gráficos, imagens e formatação não são mostrados. Pré-visualização limitada a 250.000 linhas, 1.024 colunas e texto de célula limitado.",
   "05222a2449fdb67e": "Só valores das células. Gráficos, imagens e formatação não são mostrados.",
   "9fd5e1a67eef8abb": "Texto e imagens. O layout e os objetos incorporados podem ser diferentes do original.",
+  "a50be788ea7f39dd": "Esta planilha tem valores além das colunas mostradas na visualização.",
   "4e847c438e6e8535": "Esta planilha está vazia.",
   "1b663256ff527feb": "Não foi possível renderizar este documento do Office.",
   "5cf1904d8d2547e8": "Não foi possível carregar o visualizador do Office.",
@@ -13118,6 +13138,14 @@
   "46cff07dcff340b3": "Este arquivo compactado não tem entradas legíveis.",
   "2880df3937daae2b": "Esta entrada do arquivo compactado não está disponível.",
   "a94654682a3c939c": "As pré-visualizações de entradas são limitadas a 10 MB.",
+  "ce02217e83bceb77": "Esta imagem de disco está danificada.",
+  "e18015e452847023": "A pré-visualização é compatível com imagens de disco com um volume HFS+.",
+  "9e9790c111ff47b6": "Esta imagem de disco usa APFS, que ainda não pode ser pré-visualizado.",
+  "77d412cf9a4857cc": "Esta imagem de disco está criptografada.",
+  "08ec49219b8af68b": "Listar esta imagem de disco exige mais de 128 MB de dados.",
+  "4759a926847895e6": "Esta imagem de disco contém mais de 100.000 itens.",
+  "329513aa4f6f5551": "Esta imagem de disco usa um formato de compressão que não pode ser pré-visualizado. Imagens zlib e ADC são compatíveis.",
+  "9f09c8b236bb151d": "Este arquivo está armazenado compactado e não pode ser pré-visualizado.",
   "64c08ade8fee2cbe": "Esta tabela não está disponível.",
   "c721b2d1d3a71b6e": "As pré-visualizações de bancos de dados são limitadas a 100 tabelas.",
   "1dee3d6aebe912dd": "As pré-visualizações de texto suportam arquivos de até 256 MB.",
@@ -18627,7 +18655,6 @@
   "ad4c0dc7cb149010": "Reiniciar e desativar",
   "6cf55bab5d92fa90": "Reiniciar e ativar",
   "cf6dd5eb5d624b4b": "Microfones, preferido primeiro",
-  "fa38abe377bfcea4": "Microfone salvo",
   "77ed3a8ee4c895f3": ["Mover ", ["name"], " para cima"],
   "efea9381e4240de0": ["Mover ", ["name"], " para baixo"],
   "83cae9e2273bb008": ["Esquecer ", ["name"]],
@@ -19257,6 +19284,8 @@
   "5316e9d9a5da0eb9": [["value"], "s"],
   "0c53d0b57b217d4b": [["value"], "min"],
   "23fe7d8dce85d3f8": [["value"], "h"],
+  "2c50aed59a4f08c7": [["value"], " min"],
+  "7fd6e543b3d475d1": [["value"], " h"],
   "f0d5a188e60dd51a": "Amostragem sob demanda",
   "b0e5817c14c6f615": ["Amostragem a cada ", ["ms"], " ms"],
   "bc3ae76f5d649085": [
@@ -19867,6 +19896,7 @@
   "75824e151ce4baeb": "Fonte do prompt",
   "116978c1acb7c03c": "Fonte do código",
   "4cd47a014ad813a1": "Fonte do terminal",
+  "00a02d9f361fedee": "Suavização de fonte",
   "0379c50b189c248a": "Viewport do navegador",
   "16e9aabb21d65288": "Zoom do navegador",
   "f8117eec5bb99dd1": "Aparência do navegador",
@@ -19940,6 +19970,7 @@
   "f969738f6417c716": "Adiar até os limites serem redefinidos",
   "d5110e041bd41b25": "Opções de adiamento",
   "ce4c1599719b5fd0": "Quebra de linha",
+  "5b0e2687bc15a535": "Linhas de thread da barra lateral",
   "7ab7e47220db2448": "Estado padrão dos arquivos no diff",
   "705185649eb930eb": "Alterações de espaço em branco no diff",
   "19951ac86bb7bbd7": "Layout do diff",
@@ -21483,7 +21514,6 @@
   "5d3d77350b09e739": "Tamanho da fonte do terminal",
   "c5523964c6410c74": "Usa uma suavização de texto em tons de cinza mais fina em vez da padrão do macOS.",
   "72459557623bb3a4": "Redefinir a suavização de fontes para o padrão",
-  "00a02d9f361fedee": "Suavização de fonte",
   "59fc7da969abeb76": "Quebra linhas longas em blocos de código, diffs e pré-visualizações de arquivos por padrão.",
   "2f235e2cee4e0fa0": "Redefinir a quebra de linha para o padrão",
   "dd67785d7253cec3": "Quebrar linhas no código, nos diffs e nas pré-visualizações de arquivos por padrão",
@@ -21897,7 +21927,6 @@
   "a85e5014889a9732": "largo largura total coluna layout mensagens editor de mensagens monitor",
   "43641551d79f7e37": "largo largura total em linha página renderizar gráfico painel artefato centralizado",
   "817c75fd131771b6": "personalizar mostrar ocultar painel cartão ambiente editor scripts branch pull request git alterações servidores automações linhagem uso limites 5 horas semanal cota tokens janela de contexto",
-  "5b0e2687bc15a535": "Linhas de thread da barra lateral",
   "b5c67211f1634ede": "personalizar layout barra lateral thread linha cartão branch worktree ambiente máquina projeto pull request issues terminais agentes ocultar mover",
   "a9c3ac6e1ee4a822": "esforço de raciocínio pensamento barras gráfico palavra rótulo nível editor de mensagens",
   "afee5bb650bfaf54": "dock barra de tarefas favicon logo nightly blueprint sunrise orbital preto clássico",
@@ -22044,6 +22073,7 @@
   "ff4ab92fa197dba9": "pull request merge squash rebase último selecionado mais recente este dispositivo",
   "8741aa00df2aae1a": "linear jira issues rastreador equipe chave api conectar vincular projeto",
   "c3b53d05717c10dd": "Controle de versão",
+  "6cfcdea92cfd773f": "Controle de versão",
   "21eb8942d936fa12": "Intervalo do git fetch",
   "ae890328c0aa7f00": "automático remoto branch atualização em segundo plano credenciais chaves de segurança segundos desativado",
   "da27e07cec27dd20": "estático semântico prefixo prompt personalizado instruções feat fix refactor chore",
@@ -22483,6 +22513,18 @@
     ]
   ],
   "14eb31f3eb6dda11": "Atualizar",
+  "c8bac68c57d8335f": [
+    "Servidores para",
+    " ",
+    {
+      "t": "span",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    }
+  ],
   "3d9a2f6b9c114039": "Provedores",
   "f4baf8deafbb227d": "Ignorado",
   "f938bb483eb3d189": "reinicia por último",
@@ -23128,6 +23170,7 @@
   "4d5b104acfa26dae": "Abrir como thread completa",
   "e9fa2a9e07bc739a": "Abrir na própria página",
   "8d190462c2dd9550": "Fechar o painel",
+  "cfb5a6c51e948b3f": "Este link não diz de qual execução isto vem.",
   "c39d3d15fe08b066": "Esta execução não o lista mais.",
   "115c69de3202f664": "Abrir",
   "a7cada74ffde72c4": [
@@ -23433,6 +23476,7 @@
   "0e8e6c1fcc13f183": "Não foi possível desenhar este slide.",
   "b8699141a765d996": "Slide oculto",
   "cc8f5047ecbc7757": "Esta pasta de trabalho não tem planilhas visíveis.",
+  "e89641b1ab544173": "Não foi possível abrir esta planilha.",
   "8884cc0b9558c120": [
     [
       "count",
@@ -23443,7 +23487,6 @@
       }
     ]
   ],
-  "e89641b1ab544173": "Não foi possível abrir esta planilha.",
   "b59e148b58063f63": "Não foi possível desenhar estas células. Tente rolar para outra área.",
   "47c6aaf52712cbf0": "Não foi possível desenhar estas células.",
   "949398bd7daa657e": "Redimensionando pré-visualização...",
@@ -23577,37 +23620,5 @@
   "8a7fde7c3ead39fc": "Guia de revisão pronto",
   "6d7f7e9d1c304fbf": "O guia de revisão falhou",
   "3c0251c48f1b09b1": "Abrir guia",
-  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão",
-  "cfb5a6c51e948b3f": "Este link não diz de qual execução isto vem.",
-  "1d45e88138b4a837": "Atualização pronta para baixar",
-  "f44a122983fb1952": "Atualização pronta para instalar",
-  "c8bac68c57d8335f": [
-    "Servidores para",
-    " ",
-    {
-      "t": "span",
-      "i": 1,
-      "c": {
-        "i": 2,
-        "v": "v"
-      }
-    }
-  ],
-  "06a8cac168bb5f7d": [
-    "Nenhuma thread ativa em ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Threads de outros ambientes não podem ser vinculadas aqui."
-  ],
-  "250b26e22ab65d29": [
-    "Nenhuma thread ativa corresponde à busca em ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Threads de outros ambientes não podem ser vinculadas aqui."
-  ],
-  "a50be788ea7f39dd": "Esta planilha tem valores além das colunas mostradas na visualização."
+  "f105ebba00bd4f07": "Não foi possível iniciar um guia de revisão"
 }

@@ -597,6 +597,7 @@ function WorkspaceDocumentPreview(props: {
   readonly name: string;
   readonly workspaceMutationId: string | null;
   readonly refreshRevision: number;
+  readonly actionsTarget: HTMLElement | null | undefined;
 }) {
   const resource =
     props.draft && props.document
@@ -642,6 +643,7 @@ function WorkspaceDocumentPreview(props: {
       sizeBytes={0}
       asset={{ environmentId: props.environmentId, resource }}
       origin={gt({ context: "label for a file opened from the workspace" })`File`}
+      actionsTarget={props.actionsTarget}
     />
   );
 }
@@ -1520,6 +1522,7 @@ function FilePreviewPanelContent({
   // Everything preview-related keys off previewPath; a folder has no preview.
   const previewPath = isFolder ? null : relativePath;
   const [explorerOpen, setExplorerOpen] = useState(initialExplorerOpen);
+  const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
     RENDER_MARKDOWN_STORAGE_KEY,
     false,
@@ -2017,6 +2020,8 @@ function FilePreviewPanelContent({
                   </MenuPopup>
                 </Menu>
               ) : null}
+              {/* Document previews render their actions here instead of a second header row. */}
+              <div ref={setDocumentActionsSlot} className="contents" />
               {canBrowseFiles && !stackExplorer ? (
                 <FileSurfaceAction
                   label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
@@ -2166,6 +2171,7 @@ function FilePreviewPanelContent({
               name={relativePath.split(/[\\/]/).at(-1) || relativePath}
               workspaceMutationId={workspaceMutationId}
               refreshRevision={fileRefreshRevision}
+              actionsTarget={fileHeader ? documentActionsSlot : undefined}
             />
           ) : relativePath && file.error && file.data === null ? (
             <FileSurfaceFailure
