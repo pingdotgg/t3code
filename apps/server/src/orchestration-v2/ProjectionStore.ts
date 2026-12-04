@@ -5387,19 +5387,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 `);
               }
-              for (const olderRunId of latestAssistantRunIds) {
-                if (olderRunId === latestAssistantNewestRunId) continue;
+              // Drive older-run lookups from one json_each branch to stay below SQLite's 500-term compound SELECT limit.
+              const olderAssistantRunIds = [...latestAssistantRunIds].filter(
+                (runId) => runId !== latestAssistantNewestRunId,
+              );
+              if (olderAssistantRunIds.length > 0) {
                 branches.push(sql`
-                  SELECT payload_json, created_at, message_id FROM (
-                    SELECT message.payload_json, message.created_at, message.message_id
-                    FROM orchestration_v2_projection_messages AS message
-                      INDEXED BY orchestration_v2_projection_messages_run_idx
-                    WHERE message.run_id = ${olderRunId}
-                      AND message.thread_id = ${threadId}
-                      AND message.role = 'assistant'
-                    ORDER BY message.created_at DESC, message.message_id DESC
-                    LIMIT 1
-                  )
+                  SELECT message.payload_json, message.created_at, message.message_id
+                  FROM json_each(${encodeIdList(olderAssistantRunIds)}) AS target_run
+                  CROSS JOIN orchestration_v2_projection_messages AS message
+                    ON message.message_id = (
+                      SELECT candidate.message_id
+                      FROM orchestration_v2_projection_messages AS candidate
+                        INDEXED BY orchestration_v2_projection_messages_run_idx
+                      WHERE candidate.run_id = target_run.value
+                        AND candidate.thread_id = ${threadId}
+                        AND candidate.role = 'assistant'
+                      ORDER BY candidate.created_at DESC, candidate.message_id DESC
+                      LIMIT 1
+                    )
+                  WHERE message.thread_id = ${threadId}
                 `);
               }
               const unionBody = branches.reduce((acc, branch) => sql`${acc} UNION ${branch}`);
