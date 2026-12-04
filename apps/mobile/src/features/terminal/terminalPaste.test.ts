@@ -12,26 +12,28 @@ function deferred<T>() {
 }
 
 describe("terminal paste session", () => {
-  it("drops a clipboard read when the pty restarts in place", async () => {
+  it.each(["restart", "Ctrl+C"])("drops a clipboard read after %s", async (action) => {
     const session = createTerminalPasteSession();
     session.reset(true);
     const clipboardRead = deferred<string>();
     const writes: string[] = [];
 
+    const write = async (data: string) => {
+      writes.push(data);
+      return true;
+    };
     const paste = session.paste({
       readText: () => clipboardRead.promise,
-      write: async (data) => {
-        writes.push(data);
-        return true;
-      },
+      write,
       onReadError: () => undefined,
     });
 
-    session.reset(true);
+    if (action === "restart") session.reset(true);
+    else await session.write("\x03", write);
     clipboardRead.resolve("stale");
     await paste;
 
-    expect(writes).toEqual([]);
+    expect(writes).toEqual(action === "restart" ? [] : ["\x03"]);
   });
 
   it("reports a liveness change after capture, including a restart in place", () => {
