@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -95,6 +96,40 @@ it("closes the highlighted row's description tooltip when focus leaves the compo
 
   await userEvent.click(screen.getByText("Outside"));
   await vi.waitFor(() => expect(tooltipText()).toBeNull());
+});
+
+it("closes a hovered row's description tooltip when the pointer leaves the menu", async () => {
+  function HoverMenu() {
+    const [activeItemId, setActiveItemId] = useState<string | null>("command:0");
+    return (
+      <>
+        <div>Outside</div>
+        <input aria-label="Composer" aria-controls="suggestions" />
+        <div className="w-80">
+          <ComposerCommandMenu
+            listId="suggestions"
+            items={items}
+            resolvedTheme="light"
+            isLoading={false}
+            triggerKind="slash-command"
+            activeItemId={activeItemId}
+            onHighlightedItemChange={setActiveItemId}
+            onSelect={() => {}}
+          />
+        </div>
+      </>
+    );
+  }
+  await using screen = await render(<HoverMenu />);
+  await userEvent.click(screen.getByRole("textbox", { name: "Composer" }));
+  await userEvent.hover(screen.getByText("/command-2", { exact: true }));
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 2`));
+
+  await userEvent.hover(screen.getByText("Outside"));
+  await vi.waitFor(() => expect(tooltipText()).toBeNull());
+
+  await userEvent.hover(screen.getByText("/command-2", { exact: true }));
+  await vi.waitFor(() => expect(tooltipText()).toBe(`${LONG} 2`));
 });
 
 it("keeps descriptions closed when slash search results arrive after focus leaves", async () => {

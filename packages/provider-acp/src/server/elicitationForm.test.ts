@@ -80,6 +80,63 @@ describe("parseElicitationForm", () => {
     assert.deepStrictEqual(form.content({ mode: "", tags: [""] }), { mode: "", tags: [""] });
   });
 
+  it("quotes titled choice values when their labels collide", () => {
+    const choices = [
+      { const: "", title: "" },
+      { const: '""', title: '""' },
+      { const: "fast", title: "Fast", description: "Quick run" },
+    ];
+    const form = parseElicitationForm(
+      decodeElicitationSchema({
+        type: "object",
+        required: ["mode", "tags"],
+        properties: {
+          mode: { type: "string", oneOf: choices },
+          tags: { type: "array", items: { anyOf: choices } },
+        },
+      }),
+      "Configure this run",
+    );
+    assert(form !== undefined);
+    const expected = [
+      ['""', '""', ""],
+      ['"\\"\\""', '"\\"\\""', '""'],
+      ["Fast", "Quick run", "fast"],
+    ];
+    assert.deepStrictEqual(
+      form.questions.map((question) =>
+        question.options.map(({ label, description, value }) => [label, description, value]),
+      ),
+      [expected, expected],
+    );
+    assert.deepStrictEqual(form.content({ mode: '""', tags: ["", '""'] }), {
+      mode: '""',
+      tags: ["", '""'],
+    });
+
+    // A quoted value can collide with another title; every value is quoted then.
+    const quoted = parseElicitationForm(
+      {
+        type: "object",
+        properties: {
+          mode: {
+            type: "string",
+            oneOf: [
+              { const: "a", title: "Same" },
+              { const: "b", title: "Same" },
+              { const: "c", title: '"a"' },
+            ],
+          },
+        },
+      },
+      "Choose",
+    );
+    assert.deepStrictEqual(
+      quoted?.questions[0]?.options.map((option) => option.label),
+      ['"a"', '"b"', '"c"'],
+    );
+  });
+
   it("asks each question once when a choice has a free-text companion field", () => {
     // OMP's ask dialog follows each choice `q<n>` with a free-text `q<n>__other` field.
     const ask = (question: string, header: string) => ({
@@ -169,24 +226,27 @@ describe("parseElicitationForm", () => {
           targets: { type: "array", minItems: 1, items },
           extras: { type: "array", items },
           platforms: { type: "array", minItems: 1, items },
+          pair: { type: "array", minItems: 2, items },
         },
-        required: ["targets"],
+        required: ["targets", "pair"],
       },
       "Choose",
     );
     assert(form !== undefined);
     assert.deepStrictEqual(
-      form.questions.map((question) => [question.id, question.required]),
+      form.questions.map((question) => [question.id, question.required, question.minSelections]),
       [
-        ["targets", true],
-        ["extras", undefined],
-        ["platforms", undefined],
+        ["targets", true, undefined],
+        ["extras", undefined, undefined],
+        ["platforms", undefined, undefined],
+        ["pair", true, 2],
       ],
     );
-    assert.deepStrictEqual(form.content({ targets: ["web"], extras: [], platforms: [] }), {
-      targets: ["web"],
-      extras: [],
-    });
+    assert.isUndefined(form.content({ targets: ["web"], pair: ["web"] }));
+    assert.deepStrictEqual(
+      form.content({ targets: ["web"], extras: [], platforms: [], pair: ["web", "mobile"] }),
+      { targets: ["web"], extras: [], pair: ["web", "mobile"] },
+    );
   });
 
   it("marks optional number and integer fields as not required and omits blank answers", () => {
