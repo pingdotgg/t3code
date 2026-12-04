@@ -41,6 +41,7 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { scheduledTimelineTestFixture } from "./scheduledTimeline.test-fixtures";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -3947,4 +3948,90 @@ it("opens adjacent subagent previews without repeating the hover delay", async (
   await userEvent.hover(second);
   await act(() => vi.advanceTimersByTime(1));
   expect(second.element()).toHaveAttribute("data-popup-open");
+});
+
+describe("MessagesTimeline scheduled finals", () => {
+  const { fx, run, latestRun, scheduled, commentary, final, entries } =
+    scheduledTimelineTestFixture();
+  const placeholder = "(empty response)";
+
+  it.each(["latest", "historical"])(
+    "drops a %s completed scheduled empty reply but keeps its work available",
+    async (when) => {
+      const props = baseProps();
+      const timelineEntries = entries(scheduled, commentary, final);
+      const ui = (runs: TimelineProps["runs"], working = false) => (
+        <MessagesTimeline
+          {...props}
+          timelineEntries={timelineEntries}
+          runs={runs}
+          isWorking={working}
+          latestRun={
+            when === "historical"
+              ? { ...latestRun, runId: fx.historyRunId }
+              : working
+                ? { ...latestRun, status: "running", completedAt: null }
+                : latestRun
+          }
+        />
+      );
+      // A finished item cannot vouch for the run. Wait for its own completion record.
+      await using screen = await renderElement(ui([]));
+      await expect.element(screen.getByText(placeholder, { exact: true })).toBeVisible();
+      await screen.rerender(ui([{ ...run, status: "running" }], when === "latest"));
+      await expect.element(screen.getByText(placeholder, { exact: true })).toBeVisible();
+      await screen.rerender(ui([run]));
+      await expect.element(screen.getByText(placeholder, { exact: true })).not.toBeInTheDocument();
+      expect(screen.text()).not.toContain(commentary.text);
+      expect(screen.container.querySelectorAll("h3")).not.toContainEqual(
+        expect.objectContaining({ textContent: "T3 Code" }),
+      );
+      await screen.getByRole("button", { name: /^Worked/ }).click();
+      await expect.element(screen.getByText(commentary.text, { exact: true })).toBeVisible();
+      expect(screen.text()).not.toContain(placeholder);
+    },
+  );
+
+  it("keeps a completed error and earlier work visible in a completed scheduled turn", async () => {
+    const diagnostic = "Fixture transport interrupted.";
+    const timelineEntries = entries(
+      scheduled,
+      commentary,
+      {
+        ...fx.base("error", run.id, 2),
+        type: "error",
+        status: "completed",
+        failure: { class: "transport_error", message: diagnostic, code: null, retryable: true },
+      },
+      final,
+    );
+    await using screen = await renderTimeline(timelineEntries, { latestRun, runs: [run] });
+    await expect.element(screen.getByText(placeholder, { exact: true })).toBeVisible();
+    await expect.element(screen.getByText(commentary.text, { exact: true })).toBeVisible();
+    await expect.element(screen.getByText(diagnostic, { exact: true })).toBeVisible();
+  });
+
+  it("keeps an embedded result visible", async () => {
+    const timelineEntries = entries(
+      scheduled,
+      commentary,
+      {
+        ...fx.base("embed", run.id, 2),
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__html_render",
+        input: {},
+        output: {
+          htmlRender: { attachmentId: "fixture.html", title: "Fixture card", height: 180 },
+        },
+      },
+      final,
+    );
+    await using screen = await renderTimeline(timelineEntries, {
+      latestRun,
+      runs: [run],
+      renderHtmlRender: (row) => <span>{row.htmlRender.title}</span>,
+    });
+    await expect.element(screen.getByText("Fixture card", { exact: true })).toBeVisible();
+    expect(screen.text()).not.toContain(placeholder);
+  });
 });

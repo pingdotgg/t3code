@@ -21,6 +21,7 @@ import {
   type AssistantCitation,
   type EnvironmentId,
   type MessageId,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type RunAttemptId,
   type ServerProviderSkill,
@@ -331,7 +332,7 @@ interface MessagesTimelineProps {
   timestampFormat: TimestampFormat;
   workspaceRoot: string | undefined;
   skills?: ReadonlyArray<ServerProviderSkill>;
-  runs: ReadonlyArray<HandoffTimelineRun>;
+  runs: ReadonlyArray<HandoffTimelineRun & Pick<OrchestrationV2Run, "status" | "userMessageId">>;
   anchorMessageId: MessageId | null;
   onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
@@ -609,6 +610,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const findFoldRunIds = findActive
     ? timelineTurnFoldRunIdsByEntryId({
         timelineEntries,
+        runs: runsProp,
         latestRun,
         runningRunId,
         isWorking,
@@ -654,6 +656,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       findFoldRunIds ??
       timelineTurnFoldRunIdsByEntryId({
         timelineEntries,
+        runs: runsProp,
         latestRun,
         runningRunId,
         isWorking,
@@ -704,6 +707,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   );
   const rawRows = useIncrementalTimelineRows(`${listIdentityKey}\0${workspaceRoot ?? ""}`, {
     timelineEntries,
+    runs: runsProp,
     pendingApprovalRequestIds,
     latestRun,
     usageLimitRunId,
@@ -1274,6 +1278,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   });
 
   useThreadFindPositionReader({
+    runs: runsProp,
     threadKey: listIdentityKey,
     navigate: navigateTimeline,
     timelineViewportElement,
