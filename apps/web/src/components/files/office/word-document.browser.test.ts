@@ -83,3 +83,43 @@ it("joins missing glyphs only across runs styled alike, with clusters into the j
   expect(joined?.glyphs.map((glyph) => glyph.cluster)).toEqual([0, 3]);
   expect(outlined).toMatchObject({ text: "ษ", textOutline: true });
 });
+
+it("keeps right-to-left list items in logical reading order", async () => {
+  const run = (text: string, rtl = true) =>
+    `<w:r><w:rPr><w:rFonts w:ascii="Arial" w:hAnsi="Arial" w:cs="Arial"/>${rtl ? "<w:rtl/>" : ""}</w:rPr><w:t xml:space="preserve">${text}</w:t></w:r>`;
+  const bytes = await new JSZip()
+    .file(
+      "[Content_Types].xml",
+      '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/></Types>',
+    )
+    .file(
+      "_rels/.rels",
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationship("rId1", "officeDocument", "word/document.xml")}</Relationships>`,
+    )
+    .file(
+      "word/_rels/document.xml.rels",
+      `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationship("rId1", "numbering", "numbering.xml")}</Relationships>`,
+    )
+    .file(
+      "word/numbering.xml",
+      `<w:numbering ${ns}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:start w:val="1"/><w:numFmt w:val="decimal"/><w:lvlText w:val="%1."/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/><w:lvlText w:val="•"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
+    )
+    .file(
+      "word/document.xml",
+      `<w:document ${ns}><w:body><w:p><w:pPr><w:bidi/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>${run("مرحبا بالعالم")}</w:p><w:p><w:pPr><w:bidi/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="1"/></w:numPr></w:pPr>${run("שלום עולם")}</w:p><w:p><w:pPr><w:bidi/><w:numPr><w:ilvl w:val="0"/><w:numId w:val="2"/></w:numPr></w:pPr>${run("مرحبا ")}${run("world", false)}${run(" بالعالم")}</w:p><w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440"/></w:sectPr></w:body></w:document>`,
+    )
+    .generateAsync({ type: "uint8array" });
+
+  const opened = await openWordDocument(bytes, document.fonts);
+
+  expect(opened.text(0).map(({ text, after }) => (after ? `${text}<${after}>` : text))).toEqual([
+    "1.<tab>",
+    "مرحبا بالعالم<br>",
+    "2.<tab>",
+    "שלום עולם<br>",
+    "•<tab>",
+    "مرحبا ",
+    "world",
+    " بالعالم<br>",
+  ]);
+});

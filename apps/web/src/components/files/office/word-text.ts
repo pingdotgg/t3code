@@ -207,9 +207,12 @@ function common(primitive: GlyphRunPrimitive | TextRunPrimitive) {
 
 /** A line paints right-to-left runs in visual order; document positions restore the order they are read in. */
 function logical(line: Piece[]) {
-  if (line.some((piece) => piece.start === undefined)) return line;
+  const start = line.findIndex((piece) => !piece.marker);
+  const body = start <= 0 ? line : line.slice(start);
+  if (start === -1 || body.some((piece) => piece.start === undefined)) return line;
 
-  return line.toSorted((left, right) => (left.start ?? 0) - (right.start ?? 0));
+  const ordered = body.toSorted((left, right) => (left.start ?? 0) - (right.start ?? 0));
+  return start === 0 ? ordered : [...line.slice(0, start), ...ordered];
 }
 
 /**
