@@ -11,6 +11,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   type LimitAccount,
+  composerUsageRemaining,
   displayLimitWindows,
   cursorUsageWindowDetails,
   collectProviderUsageLimits,
@@ -56,6 +57,94 @@ function provider(overrides: Partial<ServerProvider>): ServerProvider {
     ...overrides,
   };
 }
+
+describe("composer usage meter", () => {
+  it("shows the selected Antigravity model family's five-hour allowance", () => {
+    const antigravity = provider({
+      driver: ProviderDriverKind.make("antigravity"),
+      usageLimits: {
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        windows: [
+          { ...window, id: "3p-5h", usedPercent: 75 },
+          { ...window, id: "gemini-5h" },
+        ],
+      },
+    });
+    expect(composerUsageRemaining(antigravity, "gemini-4-carbon")).toBe(60);
+    expect(composerUsageRemaining(antigravity, "claude-opus-5-5")).toBe(25);
+  });
+
+  it("shows Go's five-hour allowance only for OpenCode Go models", () => {
+    const go = provider({
+      driver: ProviderDriverKind.make("opencode"),
+      usageLimits: {
+        checkedAt: "2026-09-03T12:00:00.000Z",
+        windows: [{ ...window, id: "go_rolling" }],
+      },
+    });
+    expect(composerUsageRemaining(go, "opencode-go/glm-5")).toBe(60);
+    expect(composerUsageRemaining(go, "anthropic/claude-fable-5-1")).toBeNull();
+    expect(composerUsageRemaining(go, "opencode/gpt-6.1-sol")).toBeNull();
+  });
+
+  it("uses the selected account's five-hour window instead of a weekly allowance", () => {
+    expect(
+      composerUsageRemaining(
+        provider({
+          usageLimits: {
+            checkedAt: "2026-09-03T12:00:00.000Z",
+            windows: [
+              { ...window, id: "weekly", windowDurationMins: 10080, usedPercent: 90 },
+              window,
+            ],
+          },
+        }),
+        "gpt-6.1-sol",
+      ),
+    ).toBe(60);
+    expect(
+      composerUsageRemaining(
+        provider({
+          usageLimits: {
+            checkedAt: "2026-09-03T12:00:00.000Z",
+            windows: [{ ...window, usedPercent: 100 }],
+          },
+        }),
+        "gpt-6.1-sol",
+      ),
+    ).toBe(0);
+  });
+
+  it("hides missing, unavailable and model-specific windows for another model", () => {
+    expect(composerUsageRemaining(undefined, "model")).toBeNull();
+    expect(composerUsageRemaining(provider({}), "model")).toBeNull();
+    for (const windows of [
+      [],
+      [{ ...window, windowDurationMins: 10080 }],
+      [{ ...window, modelIds: ["other"] }],
+      [{ ...window, providerIds: ["other"] }],
+    ]) {
+      expect(
+        composerUsageRemaining(
+          provider({ usageLimits: { checkedAt: "2026-09-03T12:00:00.000Z", windows } }),
+          "model",
+        ),
+      ).toBeNull();
+    }
+    expect(
+      composerUsageRemaining(
+        provider({
+          usageLimits: {
+            checkedAt: "2026-09-03T12:00:00.000Z",
+            windows: [window],
+            unavailable: { reason: "probeFailed" },
+          },
+        }),
+        "model",
+      ),
+    ).toBeNull();
+  });
+});
 
 describe("new thread model fallback", () => {
   const selection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-6.1-sol" };

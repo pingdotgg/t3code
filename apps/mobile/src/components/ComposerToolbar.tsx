@@ -35,8 +35,10 @@ export function ComposerInlineControl(props: {
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly renderIcon?: (size: number) => ReactNode;
   readonly label: string;
+  readonly labelDecoration?: ReactNode;
   readonly labelEllipsizeMode?: ComponentProps<typeof Text>["ellipsizeMode"];
   readonly suffix?: ReactNode;
+  readonly suffixDecoration?: ReactNode;
   readonly suffixWidth?: number;
   /** Show only the icon and chevron; the label still names the control for accessibility. */
   readonly iconOnly?: boolean;
@@ -111,6 +113,7 @@ export function ComposerInlineControl(props: {
             >
               {props.label}
             </Text>
+            {props.labelDecoration}
           </Animated.View>
         )}
         {!props.iconOnly && props.suffix ? (
@@ -119,6 +122,7 @@ export function ComposerInlineControl(props: {
             style={{ width: props.suffixWidth }}
           >
             {props.suffix}
+            {props.suffixDecoration}
           </View>
         ) : null}
         {props.showChevron === false ? null : (

@@ -24,6 +24,43 @@ import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
 
+function usageWindowAppliesToModel(
+  driver: ServerProvider["driver"] | undefined,
+  window: ServerProviderUsageWindow,
+  model: string,
+) {
+  if (
+    (window.modelIds !== undefined && !window.modelIds.includes(model)) ||
+    (window.providerIds !== undefined && !window.providerIds.includes(model.split("/")[0] ?? ""))
+  ) {
+    return false;
+  }
+  if (driver === "antigravity") {
+    // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
+    const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
+    const pool = window.id.match(/^(gemini|3p)-/)?.[1];
+    return (
+      pool === undefined || family === undefined || (pool === "gemini") === (family === "gemini")
+    );
+  }
+  return driver !== "opencode" || !window.id.startsWith("go_") || model.startsWith("opencode-go/");
+}
+
+/** Read only the selected instance's own five-hour allowance, never another login's pool. */
+export function composerUsageRemaining(provider: ServerProvider | undefined, model: string) {
+  const limits = provider?.usageLimits;
+  if (!provider?.enabled || provider.auth.status === "unauthenticated" || limits?.unavailable) {
+    return null;
+  }
+  const window = limits?.windows.find(
+    (window) =>
+      window.windowDurationMins === 300 &&
+      Number.isFinite(window.usedPercent) &&
+      usageWindowAppliesToModel(provider.driver, window, model),
+  );
+  return window ? remainingPercent(window) : null;
+}
+
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
   now: number,
@@ -33,10 +70,7 @@ export function exhaustedUsageWindow(
   const exhausted = windows.filter(
     (window) =>
       (window.usedPercent ?? 0) >= 100 &&
-      (model === undefined || window.modelIds === undefined || window.modelIds.includes(model)) &&
-      (model === undefined ||
-        window.providerIds === undefined ||
-        window.providerIds.includes(model.split("/")[0] ?? "")) &&
+      (model === undefined || usageWindowAppliesToModel(provider?.driver, window, model)) &&
       (!window.resetsAt ||
         !Number.isFinite(Date.parse(window.resetsAt)) ||
         Date.parse(window.resetsAt) > now),
@@ -48,18 +82,6 @@ export function exhaustedUsageWindow(
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
       return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
     }
-    case "antigravity": {
-      // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
-      const family = model.match(/^(gemini|claude|gpt)-/)?.[1];
-      return exhausted.find((window) => {
-        const pool = window.id.match(/^(gemini|3p)-/)?.[1];
-        return (
-          pool === undefined ||
-          family === undefined ||
-          (pool === "gemini") === (family === "gemini")
-        );
-      });
-    }
     case "codex": {
       // Seat-based plans spend credits only past their plan windows, so the credit cap blocks only plans without them.
       const hasPlanWindows = windows.some(
@@ -67,10 +89,6 @@ export function exhaustedUsageWindow(
       );
       return exhausted.find((window) => window.id !== "individual" || !hasPlanWindows);
     }
-    case "opencode":
-      return exhausted.find(
-        (window) => !window.id.startsWith("go_") || model.startsWith("opencode-go/"),
-      );
     default:
       return exhausted[0];
   }
