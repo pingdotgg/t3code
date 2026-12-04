@@ -9,16 +9,20 @@ import {
 import {
   latestExecutedRun,
   latestRootProviderFailure,
+  runRanAfter,
 } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as DateTime from "effect/DateTime";
 
 import { isScheduledFreshRun } from "../../orchestration-v2/contextBoundary.ts";
+import { continuationFailedBeforePrompt } from "../../orchestration-v2/RestartBackgroundNote.ts";
 import { ENDED_RUN_STATUSES } from "../fyi/Fyi.ts";
 
 export const TRANSIENT_RETRY_PREFIX = "transient-retry:";
 const RETRY_BACKOFF_MS = [10_000, 30_000] as const;
 /** Older failures stay failed, so a restart never retries historical threads. */
 export const MAX_FAILURE_AGE_MS = 5 * 60 * 1_000;
+/** Grace past the cutoff for a snooze that ends right before it, so the next tick still retries. */
+export const SNOOZE_EXPIRY_GRACE_MS = 30_000;
 
 type MessageDispatch = Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
 
@@ -60,6 +64,8 @@ export function transientFailureRecoveryDecision(
   if (
     latest === null ||
     latest.status !== "failed" ||
+    // Upstream restart continuation retries only continuations that failed before prompt delivery.
+    continuationFailedBeforePrompt(latest, projection.providerTurns) ||
     // A provider switch since the failure is the user's next step, not a retry's.
     latest.providerInstanceId !== thread.providerInstanceId ||
     latest.providerInstanceId !== thread.modelSelection.instanceId ||
@@ -80,24 +86,37 @@ export function transientFailureRecoveryDecision(
   )
     return SKIP;
   const failedAtMs = DateTime.toEpochMillis(latest.completedAt ?? latest.requestedAt);
+  const snoozedUntilMs =
+    thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
+  const lastSnoozeWakeAtMs =
+    thread.lastSnoozeWakeAt == null ? null : DateTime.toEpochMillis(thread.lastSnoozeWakeAt);
+  const maxAgeDeadlineMs = failedAtMs + MAX_FAILURE_AGE_MS;
+  const snoozeGraceAnchorMs = snoozedUntilMs ?? lastSnoozeWakeAtMs;
+  const deadlineMs =
+    snoozeGraceAnchorMs !== null &&
+    Number.isFinite(snoozeGraceAnchorMs) &&
+    snoozeGraceAnchorMs > failedAtMs &&
+    snoozeGraceAnchorMs <= maxAgeDeadlineMs
+      ? Math.max(maxAgeDeadlineMs, snoozeGraceAnchorMs + SNOOZE_EXPIRY_GRACE_MS)
+      : maxAgeDeadlineMs;
   // A failure stamped in the future counts as just now, so it still waits its backoff.
-  if (!Number.isFinite(failedAtMs) || Math.max(0, nowMs - failedAtMs) > MAX_FAILURE_AGE_MS)
-    return SKIP;
+  if (!Number.isFinite(failedAtMs) || nowMs > deadlineMs) return SKIP;
   let retries = 0;
   for (const run of runs
-    .filter((run) => run.ordinal <= latest.ordinal)
-    .toSorted((left, right) => right.ordinal - left.ordinal)) {
-    if (run.status === "queued" || (run.status === "cancelled" && run.startedAt === null)) continue;
+    .filter(
+      (run) => run.status !== "queued" && !(run.status === "cancelled" && run.startedAt === null),
+    )
+    .toSorted((left, right) =>
+      runRanAfter(right, left) ? 1 : runRanAfter(left, right) ? -1 : 0,
+    )) {
     if (!run.userMessageId.startsWith(TRANSIENT_RETRY_PREFIX)) break;
     retries++;
   }
   const backoffMs = RETRY_BACKOFF_MS[retries];
   if (backoffMs === undefined) return SKIP;
   const dueAtMs = failedAtMs + backoffMs;
-  const snoozedUntilMs =
-    thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
   if (snoozedUntilMs !== null && snoozedUntilMs > nowMs)
-    return snoozedUntilMs > failedAtMs + MAX_FAILURE_AGE_MS
+    return snoozedUntilMs > maxAgeDeadlineMs
       ? SKIP
       : { kind: "wait", dueAtMs: Math.max(snoozedUntilMs, dueAtMs) };
   if (nowMs < dueAtMs) return { kind: "wait", dueAtMs };
@@ -106,7 +125,7 @@ export function transientFailureRecoveryDecision(
     kind: "dispatch",
     command: {
       type: "message.dispatch",
-      commandId: CommandId.make(identity),
+      commandId: CommandId.make(`${identity}:${nowMs}`),
       messageId: MessageId.make(identity),
       threadId: thread.id,
       text: "Continue where you left off.",
@@ -114,6 +133,7 @@ export function transientFailureRecoveryDecision(
       dispatchMode: { type: "start_immediately" },
       createdBy: "agent",
       creationSource: "server",
+      ...(latest.outputSchema === undefined ? {} : { outputSchema: latest.outputSchema }),
     },
   };
 }

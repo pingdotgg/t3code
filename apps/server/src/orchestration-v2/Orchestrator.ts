@@ -8017,22 +8017,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       return;
     }
-    // The command read leaves out stop requests, so one landing since the sweep's read is read here.
-    const retriedRun = isTransientRetry(command) ? latestExecutedRun(projection.runs) : null;
-    if (
-      isStaleTransientRetry(command, projection, DateTime.toEpochMillis(yield* DateTime.now)) ||
-      (retriedRun !== null && (yield* stopReachedRun(command, command.threadId, retriedRun.id)))
-    ) {
-      yield* emit(
-        events,
-        command,
-      )({
-        type: "thread.metadata-updated",
-        threadId: command.threadId,
-        occurredAt: yield* DateTime.now,
-        payload: projection.thread,
-      });
-      return;
+    if (isTransientRetry(command)) {
+      // The command read leaves out stop requests, so one landing since the sweep's read is read here.
+      const now = yield* DateTime.now;
+      const retriedRun = latestExecutedRun(projection.runs);
+      if (
+        isStaleTransientRetry(command, projection, DateTime.toEpochMillis(now)) ||
+        (retriedRun !== null && (yield* stopReachedRun(command, command.threadId, retriedRun.id)))
+      ) {
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.metadata-updated",
+          threadId: command.threadId,
+          occurredAt: now,
+          payload: projection.thread,
+        });
+        return;
+      }
     }
 
     if (projection.thread.lastVisitedAt === null && !isNativeMaintenanceCommand(command)) {
