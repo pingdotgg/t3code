@@ -640,7 +640,7 @@ export const ServerProcessResourceHistoryResult = Schema.Struct({
       message: TrimmedNonEmptyString,
     }),
   ),
-  /** True when `buckets` contains only the incremental tail requested via `sinceTimestamp`. */
+  /** True when `buckets` contains only the recomputed leading boundary and incremental tail for `sinceTimestamp`. */
   incremental: Schema.optional(Schema.Boolean),
 });
 export type ServerProcessResourceHistoryResult = typeof ServerProcessResourceHistoryResult.Type;

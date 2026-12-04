@@ -999,8 +999,18 @@ export const PullRequestRefreshReason = Schema.Literals([
 ]);
 export type PullRequestRefreshReason = typeof PullRequestRefreshReason.Type;
 
+export const PullRequestRefreshRepository = Schema.Struct({
+  host: TrimmedNonEmptyString,
+  repository: TrimmedNonEmptyString,
+});
+export type PullRequestRefreshRepository = typeof PullRequestRefreshRepository.Type;
+
 export const PullRequestRefreshScope = Schema.Struct({
   projectId: Schema.optional(ProjectId),
+  /** Every workspace project sharing the refreshed repository (including `projectId`). Absent when unknown. */
+  projectIds: Schema.optional(Schema.Array(ProjectId)),
+  /** Repositories covered by this refresh, so cross-project references and sibling checkouts match by repo identity. */
+  repositories: Schema.optional(Schema.Array(PullRequestRefreshRepository)),
   reference: Schema.optional(PullRequestRef),
 });
 export type PullRequestRefreshScope = typeof PullRequestRefreshScope.Type;

@@ -3228,13 +3228,76 @@ it("filters scoped pull request refresh events, handles reconnect gaps, and surv
 
   const pr1Mutation = {
     revision: 2,
-    scope: { projectId: p1, reference: pr1 },
+    scope: {
+      projectId: p1,
+      projectIds: [p1],
+      repositories: [{ host: "github.com", repository: "acme/web" }],
+      reference: pr1,
+    },
     reason: "mutation" as const,
   };
   expect(pullRequestRefreshMatchesRef(pr1Mutation, pr1WithoutHost)).toBe(true);
   expect(pullRequestRefreshMatchesRef(pr1Mutation, pr2)).toBe(false);
   expect(pullRequestRefreshMatchesStack(pr1Mutation, pr2)).toBe(true);
   expect(pullRequestRefreshMatchesStack(pr1Mutation, otherProjectPr)).toBe(false);
+  expect(pullRequestRefreshMatchesList(pr1Mutation, { projectId: p1 })).toBe(true);
+  expect(pullRequestRefreshMatchesList(pr1Mutation, { projectId: p2 })).toBe(false);
+
+  // Two checkouts (p1, p2) sharing github.com/acme/web: both lists refresh on mutation and pushed turn,
+  // while an unrelated third project p3 is excluded.
+  const p3 = ProjectId.make("project-3");
+  const sharedCheckoutMutation = {
+    revision: 2,
+    scope: {
+      projectId: p1,
+      projectIds: [p1, p2],
+      repositories: [{ host: "github.com", repository: "acme/web" }],
+      reference: pr1,
+    },
+    reason: "mutation" as const,
+  };
+  expect(pullRequestRefreshMatchesList(sharedCheckoutMutation, { projectId: p2 })).toBe(true);
+  expect(pullRequestRefreshMatchesList(sharedCheckoutMutation, { projectIds: [p2, p3] })).toBe(
+    true,
+  );
+  expect(pullRequestRefreshMatchesList(sharedCheckoutMutation, { projectId: p3 })).toBe(false);
+  expect(
+    pullRequestRefreshMatchesList(sharedCheckoutMutation, { projectId: p2, host: "gitlab.com" }),
+  ).toBe(false);
+
+  // Reference-scoped event without repository membership (no projectIds) conservatively refreshes
+  // another project's list on the same host so a second checkout cannot go stale.
+  const minimalRefMutation = {
+    revision: 2,
+    scope: { projectId: p1, reference: pr1 },
+    reason: "mutation" as const,
+  };
+  expect(pullRequestRefreshMatchesList(minimalRefMutation, { projectId: p2 })).toBe(true);
+  expect(
+    pullRequestRefreshMatchesList(minimalRefMutation, { projectId: p2, host: "gitlab.com" }),
+  ).toBe(false);
+
+  // Cross-project reference (projectId: p1 naming repo served by p2) matches p2's turn refresh both
+  // via scope.repositories and via resolved serving project identity.
+  const crossProjectRef = {
+    projectId: p1,
+    host: "github.com",
+    repository: "acme/api",
+    number: 7,
+  };
+  const p2RepoTurn = {
+    revision: 3,
+    scope: {
+      projectId: p2,
+      projectIds: [p2],
+      repositories: [{ host: "github.com", repository: "acme/api" }],
+    },
+    reason: "turn" as const,
+  };
+  expect(pullRequestRefreshMatchesRef(p2RepoTurn, crossProjectRef)).toBe(true);
+  expect(pullRequestRefreshMatchesRef(p2RepoTurn, pr1)).toBe(false);
+  expect(pullRequestRefreshMatchesRef(p2Turn, crossProjectRef, p2)).toBe(true);
+  expect(pullRequestRefreshMatchesRef(p2Turn, pr1, p1)).toBe(false);
 
   // Mounted query ignores >64 unrelated events; quiet reconnect replays do not bump revision.
   let log = EMPTY_PULL_REQUEST_REFRESH_LOG;
@@ -3481,10 +3544,15 @@ it.effect(
           listStats: 2,
         });
 
-        // Single-PR mutation refreshes PR #1's detail, activity, stats, and project-1's list, not PR #2 or project-2.
+        // Single-PR mutation refreshes PR #1's detail, activity, stats, and project-1's list, not PR #2 or unrelated project-2.
         yield* PubSub.publish(signals, {
           revision: 3,
-          scope: { projectId: p1, reference: ref1 },
+          scope: {
+            projectId: p1,
+            projectIds: [p1],
+            repositories: [{ host: "github.example.com", repository: "acme/web" }],
+            reference: ref1,
+          },
           reason: "mutation",
         });
         yield* waitUntil(
@@ -3522,6 +3590,184 @@ it.effect(
           listP1: 3,
           listP2: 3,
           listStats: 4,
+        });
+      }),
+    ),
+);
+
+it.effect(
+  "refreshes sibling checkout PR lists and cross-project references routed to another serving project",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const signals = yield* PubSub.unbounded<PullRequestRefreshSignal>();
+        const p1 = ProjectId.make("project-1");
+        const p2 = ProjectId.make("project-2");
+        const p3 = ProjectId.make("project-3");
+        const counts = {
+          listP1: 0,
+          listP2: 0,
+          listP3: 0,
+          crossDetail: 0,
+          crossActivity: 0,
+        };
+        const waiters: Array<{
+          readonly check: () => boolean;
+          readonly done: Deferred.Deferred<void>;
+        }> = [];
+        const notify = () => {
+          for (let index = waiters.length - 1; index >= 0; index -= 1) {
+            const waiter = waiters[index]!;
+            if (waiter.check()) {
+              waiters.splice(index, 1);
+              Deferred.doneUnsafe(waiter.done, Exit.void);
+            }
+          }
+        };
+        const waitUntil = (check: () => boolean) =>
+          Effect.suspend(() => {
+            if (check()) return Effect.void;
+            const done = Deferred.makeUnsafe<void>();
+            waiters.push({ check, done });
+            return Deferred.await(done);
+          });
+        // Reference requested through p1 but served by p3 (e.g. cross-repo link or public host fallback).
+        const crossRef = {
+          projectId: p1,
+          host: "github.example.com",
+          repository: "external/oss",
+          number: 9,
+        };
+        const sharedRef = {
+          projectId: p1,
+          host: "github.example.com",
+          repository: "acme/web",
+          number: 1,
+        };
+        const client = actionReplyClient({
+          [WS_METHODS.pullRequestsSubscribeRefreshes]: () => Stream.fromPubSub(signals),
+          [WS_METHODS.pullRequestsList]: (input: { projectId?: ProjectId }) =>
+            Effect.sync(() => {
+              if (input.projectId === p1) counts.listP1 += 1;
+              else if (input.projectId === p2) counts.listP2 += 1;
+              else counts.listP3 += 1;
+              notify();
+              return {
+                entries: [],
+                viewers: {},
+                providers: [],
+                errors: [],
+                truncated: false,
+                nextCursors: {},
+              };
+            }),
+          [WS_METHODS.pullRequestsDetail]: () =>
+            Effect.sync(() => {
+              counts.crossDetail += 1;
+              notify();
+              // Server resolved canonical serving project as p3 even though input.projectId was p1.
+              return {
+                ...actionReference,
+                projectId: p3,
+                repository: crossRef.repository,
+                number: crossRef.number,
+                state: "open",
+                observedAt: 100,
+              };
+            }),
+          [WS_METHODS.pullRequestsActivity]: () =>
+            Effect.sync(() => {
+              counts.crossActivity += 1;
+              notify();
+              return {
+                comments: [],
+                commentCount: 0,
+                commentsTruncated: false,
+                reviewThreads: [],
+                commits: [],
+                reactions: [],
+              };
+            }),
+        });
+        const { atoms, registry } = yield* makeTestRuntime(client);
+        const listP1 = atoms.list({
+          environmentId: TARGET.environmentId,
+          input: { state: "open", projectId: p1 },
+        });
+        const listP2 = atoms.list({
+          environmentId: TARGET.environmentId,
+          input: { state: "open", projectId: p2 },
+        });
+        const listP3 = atoms.list({
+          environmentId: TARGET.environmentId,
+          input: { state: "open", projectId: p3 },
+        });
+        const crossDetail = atoms.detail({
+          environmentId: TARGET.environmentId,
+          input: crossRef,
+        });
+        const crossActivity = atoms.activity({
+          environmentId: TARGET.environmentId,
+          input: crossRef,
+        });
+        const mounted: ReadonlyArray<Atom.Atom<AsyncResult.AsyncResult<object, unknown>>> = [
+          listP1,
+          listP2,
+          listP3,
+          crossDetail,
+          crossActivity,
+        ];
+        for (const atom of mounted) {
+          registry.mount(atom);
+          yield* Effect.promise(() => executeAtomQuery(registry, atom));
+        }
+        expect(counts).toEqual({
+          listP1: 1,
+          listP2: 1,
+          listP3: 1,
+          crossDetail: 1,
+          crossActivity: 1,
+        });
+
+        // Mutation through p1 on shared repo acme/web refreshes BOTH p1 and sibling checkout p2, not p3.
+        yield* PubSub.publish(signals, {
+          revision: 1,
+          scope: {
+            projectId: p1,
+            projectIds: [p1, p2],
+            repositories: [{ host: "github.example.com", repository: "acme/web" }],
+            reference: sharedRef,
+          },
+          reason: "mutation",
+        });
+        yield* waitUntil(() => counts.listP1 === 2 && counts.listP2 === 2);
+        yield* Effect.yieldNow;
+        expect(counts).toEqual({
+          listP1: 2,
+          listP2: 2,
+          listP3: 1,
+          crossDetail: 1,
+          crossActivity: 1,
+        });
+
+        // Turn refresh on serving project p3 refreshes both detail and activity for crossRef (stored under p1).
+        yield* PubSub.publish(signals, {
+          revision: 2,
+          scope: {
+            projectId: p3,
+            projectIds: [p3],
+            repositories: [{ host: "github.example.com", repository: "acme/api" }],
+          },
+          reason: "turn",
+        });
+        yield* waitUntil(() => counts.crossDetail === 2 && counts.crossActivity === 2);
+        yield* Effect.yieldNow;
+        expect(counts).toEqual({
+          listP1: 2,
+          listP2: 2,
+          listP3: 1,
+          crossDetail: 2,
+          crossActivity: 2,
         });
       }),
     ),

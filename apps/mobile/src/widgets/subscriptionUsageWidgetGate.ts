@@ -103,6 +103,8 @@ export function installGatedSubscriptionUsageRefresh<Id>(
   const refresh = createWidgetRefresher(deps.refreshEnvironment);
   let timer: ReturnType<typeof setInterval> | null = null;
   let wasActive = deps.isAppActive();
+  let wasInstalled = deps.widgetPresence.getSnapshot();
+  let pendingPresenceCheck: Promise<boolean> | null = null;
   let disposed = false;
 
   const stopTimer = () => {
@@ -114,6 +116,7 @@ export function installGatedSubscriptionUsageRefresh<Id>(
   const update = () => {
     if (
       disposed ||
+      pendingPresenceCheck !== null ||
       !deps.widgetPresence.getSnapshot() ||
       !deps.isAppActive() ||
       !deps.isCatalogReady()
@@ -125,7 +128,12 @@ export function installGatedSubscriptionUsageRefresh<Id>(
 
   const syncTimerAndUpdate = () => {
     if (disposed) return;
-    const shouldPoll = deps.widgetPresence.getSnapshot() && deps.isAppActive();
+    const installed = deps.widgetPresence.getSnapshot();
+    if (installed && !wasInstalled) {
+      refresh.resetCooldown();
+    }
+    wasInstalled = installed;
+    const shouldPoll = pendingPresenceCheck === null && installed && deps.isAppActive();
     if (shouldPoll) {
       if (timer === null) {
         timer = setInterval(update, intervalMs);
@@ -136,6 +144,18 @@ export function installGatedSubscriptionUsageRefresh<Id>(
     }
   };
 
+  const runPresenceRefresh = () => {
+    stopTimer();
+    const check = deps.widgetPresence.refresh();
+    pendingPresenceCheck = check;
+    const onSettled = () => {
+      if (disposed || pendingPresenceCheck !== check) return;
+      pendingPresenceCheck = null;
+      syncTimerAndUpdate();
+    };
+    void check.then(onSettled, onSettled);
+  };
+
   const onAppStateChange = () => {
     if (disposed) return;
     const active = deps.isAppActive();
@@ -143,26 +163,35 @@ export function installGatedSubscriptionUsageRefresh<Id>(
     wasActive = active;
     if (resumed) {
       // Wait for widget presence before refreshing so removing a widget while backgrounded never fires a stale poll.
-      void deps.widgetPresence.refresh().then(() => {
-        syncTimerAndUpdate();
-      });
+      runPresenceRefresh();
       return;
+    }
+    if (!active) {
+      pendingPresenceCheck = null;
     }
     syncTimerAndUpdate();
   };
 
-  const unsubscribeCatalog = deps.subscribeCatalog(update);
-  const unsubscribeEnvironments = deps.subscribeEnvironments(update);
+  let initializing = true;
+  const unsubscribeCatalog = deps.subscribeCatalog(() => {
+    if (!initializing) update();
+  });
+  const unsubscribeEnvironments = deps.subscribeEnvironments(() => {
+    if (!initializing) update();
+  });
   const unsubscribeAppState = deps.subscribeAppState(onAppStateChange);
   const unsubscribePresence = deps.widgetPresence.subscribe(syncTimerAndUpdate);
+  initializing = false;
 
-  syncTimerAndUpdate();
   if (wasActive) {
-    void deps.widgetPresence.refresh();
+    runPresenceRefresh();
+  } else {
+    syncTimerAndUpdate();
   }
 
   return () => {
     disposed = true;
+    pendingPresenceCheck = null;
     stopTimer();
     unsubscribeCatalog();
     unsubscribeEnvironments();

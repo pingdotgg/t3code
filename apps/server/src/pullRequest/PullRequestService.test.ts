@@ -6055,12 +6055,30 @@ it.effect(
 
       assert.deepStrictEqual(legacy, [1, 2, 3, 4, 5]);
       assert.deepStrictEqual(scoped, [
-        { revision: 1, scope: { projectId: ProjectId.make("p1") }, reason: "turn" },
-        { revision: 2, scope: { projectId: ProjectId.make("p2") }, reason: "turn-pushed" },
+        {
+          revision: 1,
+          scope: {
+            projectId: ProjectId.make("p1"),
+            projectIds: [ProjectId.make("p1")],
+            repositories: [{ host: "github.com", repository: "acme/web" }],
+          },
+          reason: "turn",
+        },
+        {
+          revision: 2,
+          scope: {
+            projectId: ProjectId.make("p2"),
+            projectIds: [ProjectId.make("p2")],
+            repositories: [{ host: "github.com", repository: "acme/api" }],
+          },
+          reason: "turn-pushed",
+        },
         {
           revision: 3,
           scope: {
             projectId: ProjectId.make("p1"),
+            projectIds: [ProjectId.make("p1")],
+            repositories: [{ host: "github.com", repository: "acme/web" }],
             reference: {
               projectId: ProjectId.make("p1"),
               host: "github.com",
@@ -6074,6 +6092,8 @@ it.effect(
           revision: 4,
           scope: {
             projectId: ProjectId.make("p1"),
+            projectIds: [ProjectId.make("p1")],
+            repositories: [{ host: "github.com", repository: "acme/web" }],
             reference: {
               projectId: ProjectId.make("p1"),
               host: "github.com",
@@ -6084,6 +6104,82 @@ it.effect(
           reason: "mutation",
         },
         { revision: 5, reason: "invalidate" },
+      ]);
+    }),
+);
+
+it.effect(
+  "includes sibling checkouts of the same repository in refresh scopes and cache invalidations",
+  () =>
+    Effect.gen(function* () {
+      let title = "Initial";
+      const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+        getChangeRequest: () => Effect.succeed({ ...hostedChangeRequest("Body"), title }),
+        updateChangeRequest: () => Effect.void,
+      });
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web-1", workspaceRoot: "/a", repository: "acme/web" }),
+          project({ id: "p2", title: "web-2", workspaceRoot: "/b", repository: "acme/web" }),
+          project({ id: "p3", title: "api", workspaceRoot: "/c", repository: "acme/api" }),
+        ],
+        providers: [
+          {
+            ...provider,
+            capabilities: {
+              ...provider.capabilities,
+              edit: { changeRequest: true, comment: true },
+            },
+          },
+        ],
+      });
+
+      const scopedFiber = yield* Effect.forkChild(
+        service.subscribeRefreshEvents.pipe(Stream.take(2), Stream.runCollect),
+        { startImmediately: true },
+      );
+      yield* Effect.yieldNow;
+
+      const refP1 = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const refP2 = { projectId: "p2" as ProjectId, repository: "acme/web", number: 1 };
+      assert.strictEqual((yield* service.summary(refP2))?.title, "Initial");
+
+      // Mutation through p1 invalidates p2's cached read and includes both checkouts (not p3).
+      title = "After mutation";
+      yield* service.update({ ...refP1, title });
+      assert.strictEqual((yield* service.summary(refP2))?.title, "After mutation");
+
+      // Pushed turn in p1 also invalidates p2's cached read and includes both checkouts (not p3).
+      title = "After push";
+      yield* service.refreshAfterTurn("p1" as ProjectId, { pushed: true });
+      assert.strictEqual((yield* service.summary(refP2))?.title, "After push");
+
+      const scoped = Array.from(yield* Fiber.join(scopedFiber));
+      assert.deepStrictEqual(scoped, [
+        {
+          revision: 1,
+          scope: {
+            projectId: ProjectId.make("p1"),
+            projectIds: [ProjectId.make("p1"), ProjectId.make("p2")],
+            repositories: [{ host: "github.com", repository: "acme/web" }],
+            reference: {
+              projectId: ProjectId.make("p1"),
+              host: "github.com",
+              repository: "acme/web",
+              number: 1,
+            },
+          },
+          reason: "mutation",
+        },
+        {
+          revision: 2,
+          scope: {
+            projectId: ProjectId.make("p1"),
+            projectIds: [ProjectId.make("p1"), ProjectId.make("p2")],
+            repositories: [{ host: "github.com", repository: "acme/web" }],
+          },
+          reason: "turn-pushed",
+        },
       ]);
     }),
 );

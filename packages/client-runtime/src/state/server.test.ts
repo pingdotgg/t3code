@@ -58,8 +58,10 @@ import {
   applyServerWelcomeEvent,
   createServerEnvironmentAtoms,
   type FetchedMachineCatalog,
+  hydrateUsageSummary,
   makeEnvironmentServerWelcomeState,
   makeEnvironmentServerConfigState,
+  mergeIncrementalDiagnosticsBuckets,
   isLegacyUpdateHandoffLoss,
   recordFetchedWorkspaceSnapshot,
   withFetchedWorkspaceSnapshots,
@@ -2052,7 +2054,7 @@ describe("resource telemetry history", () => {
     ["resourceTelemetryHistory", WS_METHODS.serverGetResourceTelemetryHistory],
     ["processResourceHistory", WS_METHODS.serverGetProcessResourceHistory],
   ] as const)(
-    "%s sends sinceTimestamp on subsequent polls, merges incremental buckets, and prunes expired buckets",
+    "%s merges recomputed leading partial and trailing incremental buckets, and falls back to full reads when leading buckets are missing",
     ([atomKey, method]) =>
       Effect.gen(function* () {
         vi.useFakeTimers();
@@ -2089,43 +2091,65 @@ describe("resource telemetry history", () => {
                     requests.push(input);
                     if (requests.length === 1) {
                       return {
-                        readAt: DateTime.makeUnsafe(baseMs + 30_000),
-                        windowMs: 30_000,
+                        readAt: DateTime.makeUnsafe(baseMs + 63_000),
+                        windowMs: 60_000,
                         bucketMs: 10_000,
                         sampleIntervalMs: 1_000,
-                        retainedSampleCount: 3,
+                        retainedSampleCount: 7,
                         buckets: [
-                          bucket(0, 10_000, 10),
-                          bucket(10_000, 20_000, 20),
-                          bucket(20_000, 30_000, 30),
+                          bucket(3_000, 10_000, 99),
+                          bucket(10_000, 20_000, 10),
+                          bucket(20_000, 30_000, 20),
+                          bucket(30_000, 40_000, 30),
+                          bucket(40_000, 50_000, 40),
+                          bucket(50_000, 60_000, 50),
+                          bucket(60_000, 63_000, 60),
                         ],
                         topProcesses: [],
                       };
                     }
                     if (requests.length === 2) {
+                      // Rolling 63s -> 68s: server recomputes partial leading [8s, 10s) and trailing [60s, 68s].
                       return {
-                        readAt: DateTime.makeUnsafe(baseMs + 42_000),
-                        windowMs: 30_000,
+                        readAt: DateTime.makeUnsafe(baseMs + 68_000),
+                        windowMs: 60_000,
                         bucketMs: 10_000,
                         sampleIntervalMs: 1_000,
-                        retainedSampleCount: 4,
+                        retainedSampleCount: 8,
                         incremental: true,
-                        buckets: [
-                          bucket(20_000, 30_000, 35),
-                          bucket(30_000, 40_000, 40),
-                          bucket(40_000, 42_000, 42),
-                        ],
+                        buckets: [bucket(8_000, 10_000, 12), bucket(60_000, 68_000, 65)],
                         topProcesses: [],
                       };
                     }
-                    // Legacy full response without incremental replaces buckets cleanly.
+                    if (requests.length === 3) {
+                      // Rolling 68s -> 73s without recomputed leading [13s, 20s) must trigger a full-read fallback.
+                      return {
+                        readAt: DateTime.makeUnsafe(baseMs + 73_000),
+                        windowMs: 60_000,
+                        bucketMs: 10_000,
+                        sampleIntervalMs: 1_000,
+                        retainedSampleCount: 8,
+                        incremental: true,
+                        buckets: [bucket(60_000, 70_000, 66), bucket(70_000, 73_000, 70)],
+                        topProcesses: [],
+                      };
+                    }
+                    // Full fallback read (no sinceTimestamp) returns the exact rolling window.
                     return {
-                      readAt: DateTime.makeUnsafe(baseMs + 50_000),
-                      windowMs: 30_000,
+                      readAt: DateTime.makeUnsafe(baseMs + 73_000),
+                      windowMs: 60_000,
                       bucketMs: 10_000,
                       sampleIntervalMs: 1_000,
-                      retainedSampleCount: 1,
-                      buckets: [bucket(40_000, 50_000, 50)],
+                      retainedSampleCount: 8,
+                      buckets: [
+                        bucket(13_000, 20_000, 15),
+                        bucket(20_000, 30_000, 20),
+                        bucket(30_000, 40_000, 30),
+                        bucket(40_000, 50_000, 40),
+                        bucket(50_000, 60_000, 50),
+                        bucket(60_000, 70_000, 66),
+                        bucket(70_000, 73_000, 70),
+                      ],
                       topProcesses: [],
                     };
                   }),
@@ -2176,6 +2200,7 @@ describe("resource telemetry history", () => {
                   {
                     readonly buckets: ReadonlyArray<{
                       readonly startedAt: DateTime.Utc;
+                      readonly endedAt: DateTime.Utc;
                       readonly avgCpuPercent: number;
                     }>;
                     readonly incremental?: boolean | undefined;
@@ -2184,38 +2209,51 @@ describe("resource telemetry history", () => {
                 >
               > = atoms[atomKey]({
                 environmentId: TARGET.environmentId,
-                input: { windowMs: 30_000, bucketMs: 10_000 },
+                input: { windowMs: 60_000, bucketMs: 10_000 },
               });
               const unmount = registry.mount(history);
               const first = yield* AtomRegistry.getResult(registry, history, {
                 suspendOnWaiting: true,
               });
-              expect(requests[0]).toEqual({ windowMs: 30_000, bucketMs: 10_000 });
-              expect(first.buckets.map((entry) => entry.avgCpuPercent)).toEqual([10, 20, 30]);
+              expect(requests[0]).toEqual({ windowMs: 60_000, bucketMs: 10_000 });
+              expect(first.buckets.map((entry) => entry.avgCpuPercent)).toEqual([
+                99, 10, 20, 30, 40, 50, 60,
+              ]);
 
               yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
               const merged = yield* AtomRegistry.getResult(registry, history, {
                 suspendOnWaiting: true,
               });
               expect(requests[1]).toEqual({
-                windowMs: 30_000,
+                windowMs: 60_000,
                 bucketMs: 10_000,
-                sinceTimestamp: baseMs + 20_000,
+                sinceTimestamp: baseMs + 60_000,
               });
               expect(merged.incremental).toBe(false);
-              // Bucket [0, 10_000] expired past readAt(42_000) - windowMs(30_000) = 12_000; [10_000, 20_000] stayed.
-              expect(merged.buckets.map((entry) => entry.avgCpuPercent)).toEqual([20, 35, 40, 42]);
+              // Old [3s, 10s) (avg 99) is replaced by recomputed [8s, 10s) (avg 12); interior [10s..60s) retained.
+              expect(merged.buckets.map((entry) => entry.avgCpuPercent)).toEqual([
+                12, 10, 20, 30, 40, 50, 65,
+              ]);
+              expect(DateTime.toEpochMillis(merged.buckets[0]!.startedAt)).toBe(baseMs + 8_000);
 
+              // Next tick: server omits recomputed leading [13s, 20s) -> client refuses stale [10s, 20s) and falls back to full read.
               yield* Effect.promise(() => vi.advanceTimersByTimeAsync(5_000));
-              const replaced = yield* AtomRegistry.getResult(registry, history, {
+              const fallback = yield* AtomRegistry.getResult(registry, history, {
                 suspendOnWaiting: true,
               });
               expect(requests[2]).toEqual({
-                windowMs: 30_000,
+                windowMs: 60_000,
                 bucketMs: 10_000,
-                sinceTimestamp: baseMs + 40_000,
+                sinceTimestamp: baseMs + 60_000,
               });
-              expect(replaced.buckets.map((entry) => entry.avgCpuPercent)).toEqual([50]);
+              expect(requests[3]).toEqual({
+                windowMs: 60_000,
+                bucketMs: 10_000,
+              });
+              expect(fallback.buckets.map((entry) => entry.avgCpuPercent)).toEqual([
+                15, 20, 30, 40, 50, 66, 70,
+              ]);
+              expect(DateTime.toEpochMillis(fallback.buckets[0]!.startedAt)).toBe(baseMs + 13_000);
               unmount();
             }),
           );
@@ -2224,6 +2262,34 @@ describe("resource telemetry history", () => {
         }
       }),
   );
+
+  it("rejects incremental merge when windowStartMs cuts through a retained bucket without replacement", () => {
+    const baseMs = Date.parse("2026-06-17T12:00:00.000Z");
+    const bucket = (startOffsetMs: number, endOffsetMs: number, avgCpuPercent: number) => ({
+      startedAt: DateTime.makeUnsafe(baseMs + startOffsetMs),
+      endedAt: DateTime.makeUnsafe(baseMs + endOffsetMs),
+      avgCpuPercent,
+    });
+    const merged = mergeIncrementalDiagnosticsBuckets(
+      Option.some({
+        windowMs: 30_000,
+        bucketMs: 10_000,
+        buckets: [bucket(0, 10_000, 10), bucket(10_000, 20_000, 50), bucket(20_000, 30_000, 30)],
+      }),
+      {
+        readAt: DateTime.makeUnsafe(baseMs + 42_000),
+        windowMs: 30_000,
+        bucketMs: 10_000,
+        incremental: true,
+        buckets: [
+          bucket(20_000, 30_000, 30),
+          bucket(30_000, 40_000, 40),
+          bucket(40_000, 42_000, 42),
+        ],
+      },
+    );
+    expect(merged).toBeNull();
+  });
 });
 
 describe("usage summary revision deduplication", () => {
@@ -2390,4 +2456,71 @@ describe("usage summary revision deduplication", () => {
         }),
       ),
   );
+
+  it("hydrateUsageSummary reuses cached buckets only when notModified matches base.revision", () => {
+    const bucket = {
+      day: UsageDay.make("2026-08-01"),
+      provider: "claude" as const,
+      model: "claude-fable-5",
+      totals: {
+        uncachedInputTokens: 10,
+        cachedInputTokens: 0,
+        cacheCreationTokens: 0,
+        outputTokens: 5,
+        reasoningTokens: 0,
+      },
+      costUsd: 0.01,
+      cacheSavingsUsd: 0,
+      costSource: "modelPriced" as const,
+      records: 1,
+      unpricedRecords: 0,
+      sessions: 1,
+    };
+    const base: UsageSummary = {
+      contractVersion: 6,
+      readAt: "2026-08-01T10:00:00.000Z",
+      timeZone: "UTC",
+      sinceDay: UsageDay.make("2026-08-01"),
+      untilDay: UsageDay.make("2026-08-01"),
+      buckets: [bucket],
+      sources: [],
+      pricing: {
+        status: "fresh",
+        source: "litellm",
+        fetchedAt: "2026-08-01T09:00:00.000Z",
+        knownModels: 1,
+      },
+      scanDurationMs: 10,
+      revision: "rev-2",
+    };
+
+    // Matching revision hydrates cached buckets and strips notModified.
+    const matched = hydrateUsageSummary(
+      { ...base, buckets: [], revision: "rev-2", notModified: true },
+      base,
+    );
+    expect(matched.buckets).toEqual([bucket]);
+    expect(matched.notModified).toBeUndefined();
+
+    // Mismatched revision must NOT attach base's buckets from a different revision.
+    const mismatchedReply: UsageSummary = {
+      ...base,
+      buckets: [],
+      revision: "rev-1",
+      notModified: true,
+    };
+    expect(hydrateUsageSummary(mismatchedReply, base)).toBe(mismatchedReply);
+
+    // Null base or missing revision returns the reply unchanged.
+    expect(hydrateUsageSummary(mismatchedReply, null)).toBe(mismatchedReply);
+    const { revision: _ignoredRevision, ...baseWithoutRevision } = base;
+    const missingRevisionReply: UsageSummary = {
+      ...baseWithoutRevision,
+      buckets: [],
+      notModified: true,
+    };
+    expect(hydrateUsageSummary(missingRevisionReply, baseWithoutRevision)).toBe(
+      missingRevisionReply,
+    );
+  });
 });

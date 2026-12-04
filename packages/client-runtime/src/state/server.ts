@@ -113,7 +113,11 @@ function diagnosticsHistorySinceTimestamp(
   return Number.isSafeInteger(ms) && ms >= 0 ? ms : undefined;
 }
 
-function mergeIncrementalDiagnosticsBuckets<
+function alignedDiagnosticsBucketStart(ms: number, bucketMs: number): number {
+  return Math.floor(ms / bucketMs) * bucketMs;
+}
+
+export function mergeIncrementalDiagnosticsBuckets<
   Bucket extends { readonly startedAt: DateTime.Utc; readonly endedAt: DateTime.Utc },
 >(
   previous: Option.Option<{
@@ -135,7 +139,9 @@ function mergeIncrementalDiagnosticsBuckets<
     !Array.isArray(previous.value.buckets) ||
     !Array.isArray(incoming.buckets) ||
     !DateTime.isDateTime(incoming.readAt) ||
-    typeof incoming.windowMs !== "number"
+    typeof incoming.windowMs !== "number" ||
+    typeof incoming.bucketMs !== "number" ||
+    incoming.bucketMs <= 0
   ) {
     return null;
   }
@@ -143,24 +149,71 @@ function mergeIncrementalDiagnosticsBuckets<
   if (prev.windowMs !== incoming.windowMs || prev.bucketMs !== incoming.bucketMs) {
     return null;
   }
-  const windowStartMs = DateTime.toEpochMillis(incoming.readAt) - incoming.windowMs;
-  const incomingFirst = incoming.buckets[0];
-  const cutoffStartMs =
-    incomingFirst !== undefined && DateTime.isDateTime(incomingFirst.startedAt)
-      ? DateTime.toEpochMillis(incomingFirst.startedAt)
-      : Number.POSITIVE_INFINITY;
-  const retained = prev.buckets.filter(
-    (bucket) =>
-      DateTime.isDateTime(bucket.startedAt) &&
-      DateTime.isDateTime(bucket.endedAt) &&
-      DateTime.toEpochMillis(bucket.endedAt) > windowStartMs &&
-      DateTime.toEpochMillis(bucket.startedAt) < cutoffStartMs,
+  const readAtMs = DateTime.toEpochMillis(incoming.readAt);
+  const windowStartMs = readAtMs - incoming.windowMs;
+  const bucketMs = incoming.bucketMs;
+
+  const mergedBySlot = new Map<number, Bucket>();
+  for (const bucket of incoming.buckets) {
+    if (!DateTime.isDateTime(bucket.startedAt) || !DateTime.isDateTime(bucket.endedAt)) {
+      return null;
+    }
+    const startMs = DateTime.toEpochMillis(bucket.startedAt);
+    const endMs = DateTime.toEpochMillis(bucket.endedAt);
+    if (startMs < windowStartMs || endMs <= startMs || endMs > readAtMs) {
+      return null;
+    }
+    mergedBySlot.set(alignedDiagnosticsBucketStart(startMs, bucketMs), bucket);
+  }
+
+  // Only retain prior buckets fully inside [windowStartMs, readAtMs]; any bucket starting before
+  // windowStartMs holds expired samples and must come recomputed from `incoming` (or a full read).
+  for (const bucket of prev.buckets) {
+    if (!DateTime.isDateTime(bucket.startedAt) || !DateTime.isDateTime(bucket.endedAt)) {
+      continue;
+    }
+    const startMs = DateTime.toEpochMillis(bucket.startedAt);
+    const endMs = DateTime.toEpochMillis(bucket.endedAt);
+    if (startMs < windowStartMs || endMs <= startMs || endMs > readAtMs) {
+      continue;
+    }
+    const slot = alignedDiagnosticsBucketStart(startMs, bucketMs);
+    if (!mergedBySlot.has(slot)) {
+      mergedBySlot.set(slot, bucket);
+    }
+  }
+
+  const merged = [...mergedBySlot.values()].sort(
+    (left, right) =>
+      DateTime.toEpochMillis(left.startedAt) - DateTime.toEpochMillis(right.startedAt),
   );
-  return [...retained, ...incoming.buckets];
+  if (merged.length === 0) {
+    return null;
+  }
+  if (
+    DateTime.toEpochMillis(merged[0]!.startedAt) !== windowStartMs ||
+    DateTime.toEpochMillis(merged[merged.length - 1]!.endedAt) !== readAtMs
+  ) {
+    return null;
+  }
+  for (let index = 1; index < merged.length; index += 1) {
+    if (
+      DateTime.toEpochMillis(merged[index - 1]!.endedAt) !==
+      DateTime.toEpochMillis(merged[index]!.startedAt)
+    ) {
+      return null;
+    }
+  }
+  return merged;
 }
 
-function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
-  if (reply.notModified !== true || base === null) {
+export function hydrateUsageSummary(reply: UsageSummary, base: UsageSummary | null): UsageSummary {
+  if (
+    reply.notModified !== true ||
+    base === null ||
+    reply.revision === undefined ||
+    base.revision !== reply.revision
+  ) {
     return reply;
   }
   const hydrated = { ...reply, buckets: base.buckets };
@@ -1826,11 +1879,14 @@ export function createServerEnvironmentAtoms<R, E>(
           WS_METHODS.serverGetProcessResourceHistory,
           sinceTimestamp === undefined ? input : { ...input, sinceTimestamp },
         ).pipe(
-          Effect.map((incoming) => {
+          Effect.flatMap((incoming) => {
+            if (incoming.incremental !== true) {
+              return Effect.succeed(incoming);
+            }
             const merged = mergeIncrementalDiagnosticsBuckets(previous, incoming);
-            return merged === null
-              ? incoming
-              : { ...incoming, buckets: merged, incremental: false };
+            return merged !== null
+              ? Effect.succeed({ ...incoming, buckets: merged, incremental: false })
+              : request(WS_METHODS.serverGetProcessResourceHistory, input);
           }),
         );
       },
@@ -1942,11 +1998,14 @@ export function createServerEnvironmentAtoms<R, E>(
           WS_METHODS.serverGetResourceTelemetryHistory,
           sinceTimestamp === undefined ? input : { ...input, sinceTimestamp },
         ).pipe(
-          Effect.map((incoming) => {
+          Effect.flatMap((incoming) => {
+            if (incoming.incremental !== true) {
+              return Effect.succeed(incoming);
+            }
             const merged = mergeIncrementalDiagnosticsBuckets(previous, incoming);
-            return merged === null
-              ? incoming
-              : { ...incoming, buckets: merged, incremental: false };
+            return merged !== null
+              ? Effect.succeed({ ...incoming, buckets: merged, incremental: false })
+              : request(WS_METHODS.serverGetResourceTelemetryHistory, input);
           }),
         );
       },

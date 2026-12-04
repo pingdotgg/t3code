@@ -22540,5 +22540,17 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
+  ],
+  "34bb5bc6948a02bf": [
+    "Impossible de charger l’activité de la ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "demande de modification",
+        "mr": "merge request",
+        "other": "pull request"
+      }
+    ]
   ]
 }

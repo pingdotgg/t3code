@@ -22496,5 +22496,18 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
+  ],
+  "34bb5bc6948a02bf": [
+    "Aktivität für ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "Änderungsanfrage",
+        "mr": "Merge Request",
+        "other": "Pull Request"
+      }
+    ],
+    " konnte nicht geladen werden"
   ]
 }

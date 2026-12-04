@@ -670,7 +670,7 @@ export const ResourceTelemetryHistory = Schema.Struct({
   buckets: Schema.Array(ResourceTelemetryHistoryBucket),
   topProcesses: Schema.Array(ResourceTelemetryProcessSummary),
   health: ResourceTelemetryHealth,
-  /** True when `buckets` contains only the incremental tail requested via `sinceTimestamp`. */
+  /** True when `buckets` contains only the recomputed leading boundary and incremental tail for `sinceTimestamp`. */
   incremental: Schema.optional(Schema.Boolean),
 });
 export type ResourceTelemetryHistory = typeof ResourceTelemetryHistory.Type;

@@ -20905,5 +20905,18 @@
         "other": ["此筛选之外还有 ", ["count"], " 个在等待。"]
       }
     ]
+  ],
+  "34bb5bc6948a02bf": [
+    "无法加载 ",
+    [
+      "term",
+      "select",
+      {
+        "cr": "change request",
+        "mr": "MR",
+        "other": "PR"
+      }
+    ],
+    " 活动"
   ]
 }

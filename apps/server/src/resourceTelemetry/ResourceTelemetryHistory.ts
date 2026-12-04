@@ -194,6 +194,7 @@ export function buildResourceTelemetryHistory(
   const previous = new Map<string, ProcessState>();
   const counters = emptyTelemetryCounters();
   let previousSnapshotAtMs: number | undefined;
+  let firstProratedSampleAtMs: number | undefined;
 
   for (const snapshot of snapshots) {
     const deltaWindowFraction =
@@ -249,6 +250,9 @@ export function buildResourceTelemetryHistory(
     if (snapshot.sampledAtUnixMs < windowStartMs) {
       continue;
     }
+    if (deltaWindowFraction < 1 && firstProratedSampleAtMs === undefined) {
+      firstProratedSampleAtMs = snapshot.sampledAtUnixMs;
+    }
     const deltas =
       deltaWindowFraction === 1
         ? merged.deltas
@@ -298,13 +302,47 @@ export function buildResourceTelemetryHistory(
     }
   }
 
-  const incremental =
+  const incrementalRequested =
     input.sinceTimestamp !== undefined &&
     input.sinceTimestamp >= windowStartMs &&
     input.sinceTimestamp <= readAtMs;
-  const bucketStartMs = incremental
+  const tailStartMs = incrementalRequested
     ? Math.max(windowStartMs, alignedBucketStart(input.sinceTimestamp!, bucketMs))
     : windowStartMs;
+  const fullBuckets = buildBuckets({
+    samples: aggregateSamples,
+    nowMs: readAtMs,
+    windowMs,
+    bucketMs,
+    startMs: windowStartMs,
+  });
+  const fullLegacyBackendBuckets = buildBuckets({
+    samples: legacyBackendAggregateSamples,
+    nowMs: readAtMs,
+    windowMs,
+    bucketMs,
+    startMs: windowStartMs,
+  });
+  const leadingSlotMs = alignedBucketStart(windowStartMs, bucketMs);
+  const proratedSlotMs =
+    firstProratedSampleAtMs === undefined
+      ? undefined
+      : alignedBucketStart(firstProratedSampleAtMs, bucketMs);
+  const sliceIncremental = (buckets: ReadonlyArray<ResourceTelemetryHistoryBucket>) =>
+    buckets.filter((bucket) => {
+      const startedAtMs = DateTime.toEpochMillis(bucket.startedAt);
+      const slotMs = alignedBucketStart(startedAtMs, bucketMs);
+      return (
+        slotMs === leadingSlotMs ||
+        (proratedSlotMs !== undefined && slotMs === proratedSlotMs) ||
+        startedAtMs >= tailStartMs
+      );
+    });
+  const slicedBuckets = incrementalRequested ? sliceIncremental(fullBuckets) : fullBuckets;
+  const isIncremental = incrementalRequested && slicedBuckets.length < fullBuckets.length;
+  const slicedLegacyBackendBuckets = isIncremental
+    ? sliceIncremental(fullLegacyBackendBuckets)
+    : fullLegacyBackendBuckets;
 
   return {
     readAt: input.readAt,
@@ -312,22 +350,10 @@ export function buildResourceTelemetryHistory(
     bucketMs,
     sampleIntervalMs: input.sampleIntervalMs,
     retainedSampleCount: aggregateSamples.length + processSamples.length,
-    buckets: buildBuckets({
-      samples: aggregateSamples,
-      nowMs: readAtMs,
-      windowMs,
-      bucketMs,
-      startMs: bucketStartMs,
-    }),
-    legacyBackendBuckets: buildBuckets({
-      samples: legacyBackendAggregateSamples,
-      nowMs: readAtMs,
-      windowMs,
-      bucketMs,
-      startMs: bucketStartMs,
-    }),
+    buckets: isIncremental ? slicedBuckets : fullBuckets,
+    legacyBackendBuckets: slicedLegacyBackendBuckets,
     topProcesses: summarizeProcesses(processSamples),
     health: input.health,
-    ...(incremental ? { incremental: true } : {}),
+    ...(isIncremental ? { incremental: true } : {}),
   };
 }

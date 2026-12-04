@@ -73,7 +73,7 @@ import { readLocalApi } from "~/localApi";
 import type { ReviewCommentContext } from "~/reviewCommentContext";
 import { useProjects, useServerConfigs } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
-import { useEnvironmentQuery } from "~/state/query";
+import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { pullRequestEnvironment, usePullRequestTurnRefresh } from "~/state/pullRequests";
@@ -884,6 +884,7 @@ export function PullRequestDetailPanel({
   const revealMissedAt =
     timelineAnchor !== null &&
     detail !== null &&
+    loadActivity &&
     !activityQuery.isPending &&
     !buildPullRequestTimeline(detail, resolve).some((event) =>
       pullRequestTimelineEventMatches(event, timelineAnchor),
@@ -1490,7 +1491,7 @@ export function PullRequestDetailPanel({
 
   const startFixFindings = () => {
     if (!detail || handoff !== null || findingsFetchAbortRef.current !== null) return;
-    const buildTask = (loadedActivity: typeof activity) =>
+    const buildTask = (loadedActivity: NonNullable<typeof activity>) =>
       buildFixFindingsHandoff({
         number: detail.number,
         title: detail.title,
@@ -1499,10 +1500,10 @@ export function PullRequestDetailPanel({
         baseBranch: detail.baseBranch,
         state: detail.state,
         isDraft: detail.isDraft,
-        reviewThreads: loadedActivity?.reviewThreads ?? detail.reviewThreads,
-        comments: loadedActivity?.comments ?? detail.comments,
+        reviewThreads: loadedActivity.reviewThreads,
+        comments: loadedActivity.comments,
         checks: checksStale ? [] : detail.checks,
-        commentsTruncated: loadedActivity?.commentsTruncated ?? detail.commentsTruncated,
+        commentsTruncated: loadedActivity.commentsTruncated,
         inThisThread: attachTarget !== null,
       });
     if (activity !== null) {
@@ -1513,11 +1514,12 @@ export function PullRequestDetailPanel({
     findingsFetchAbortRef.current = controller;
     setHandoff("findings");
     void (async () => {
-      const fetched = await executeAtomQuery(
-        appAtomRegistry,
-        pullRequestEnvironment.activity({ environmentId, input: reference }),
-        { reportFailure: false, signal: controller.signal },
-      );
+      const activityAtom = pullRequestEnvironment.activity({ environmentId, input: reference });
+      const fetched = await executeAtomQuery(appAtomRegistry, activityAtom, {
+        refresh: appAtomRegistry.get(activityAtom)._tag === "Failure",
+        reportFailure: false,
+        signal: controller.signal,
+      });
       if (findingsFetchAbortRef.current === controller) {
         findingsFetchAbortRef.current = null;
       }
@@ -1525,12 +1527,25 @@ export function PullRequestDetailPanel({
         setHandoff((current) => (current === "findings" ? null : current));
         return;
       }
-      await startHandoff(
-        "findings",
-        buildTask(fetched._tag === "Success" ? fetched.value : null),
-        "worktree",
-        { preclaimed: true },
-      );
+      if (fetched._tag !== "Success") {
+        setHandoff((current) => (current === "findings" ? null : current));
+        toastManager.add({
+          type: "error",
+          title: m(
+            msg`Could not load ${select(
+              { term: changeRequestTermKind(terminology) },
+              {
+                mr: "merge request",
+                cr: "change request",
+                other: "pull request",
+              },
+            )} activity`,
+          ),
+          description: formatEnvironmentQueryError(fetched.cause),
+        });
+        return;
+      }
+      await startHandoff("findings", buildTask(fetched.value), "worktree", { preclaimed: true });
     })();
   };
 

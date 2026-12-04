@@ -14,6 +14,7 @@ import {
   PullRequestFilesViewedResult,
   PullRequestLinkedThreadsResult,
   type EnvironmentId,
+  type ProjectId,
   type PullRequestActor,
   type PullRequestActionInput,
   type PullRequestListInput,
@@ -28,6 +29,7 @@ import {
   type PullRequestLabel,
   type PullRequestLabelCandidateList,
   type PullRequestRefreshEvent,
+  type PullRequestRefreshRepository,
   type PullRequestRefreshScope,
   type PullRequestRefreshSignal,
   type PullRequestState,
@@ -804,6 +806,34 @@ function samePullRequestRefreshScope(
   if (left === right) return true;
   if (left === undefined || right === undefined) return false;
   if (left.projectId !== right.projectId) return false;
+  const leftProjectIds = left.projectIds;
+  const rightProjectIds = right.projectIds;
+  if (leftProjectIds !== rightProjectIds) {
+    if (
+      leftProjectIds === undefined ||
+      rightProjectIds === undefined ||
+      leftProjectIds.length !== rightProjectIds.length ||
+      leftProjectIds.some((id, index) => id !== rightProjectIds[index])
+    ) {
+      return false;
+    }
+  }
+  const leftRepos = left.repositories;
+  const rightRepos = right.repositories;
+  if (leftRepos !== rightRepos) {
+    if (
+      leftRepos === undefined ||
+      rightRepos === undefined ||
+      leftRepos.length !== rightRepos.length ||
+      leftRepos.some(
+        (repo, index) =>
+          repo.host !== rightRepos[index]?.host ||
+          repo.repository !== rightRepos[index]?.repository,
+      )
+    ) {
+      return false;
+    }
+  }
   const leftRef = left.reference;
   const rightRef = right.reference;
   if (leftRef === rightRef) return true;
@@ -919,21 +949,57 @@ function pullRequestRefreshReferenceMatches(
   ) {
     return false;
   }
-  if (scopeRef.projectId === target.projectId) return true;
-  return scopeRef.host !== undefined && target.host !== undefined;
+  return true;
+}
+
+function scopeMatchesRepository(
+  repositories: ReadonlyArray<PullRequestRefreshRepository>,
+  target: Pick<PullRequestRef, "host" | "repository">,
+): boolean {
+  const targetRepo = target.repository.toLowerCase();
+  const targetHost = target.host?.toLowerCase();
+  return repositories.some(
+    (entry) =>
+      entry.repository.toLowerCase() === targetRepo &&
+      (targetHost === undefined || entry.host.toLowerCase() === targetHost),
+  );
+}
+
+function scopeMatchesProject(
+  scope: PullRequestRefreshScope,
+  projectId: ProjectId,
+  resolvedProjectId?: ProjectId,
+): boolean {
+  if (scope.projectIds !== undefined) {
+    return (
+      scope.projectIds.includes(projectId) ||
+      (resolvedProjectId !== undefined && scope.projectIds.includes(resolvedProjectId))
+    );
+  }
+  if (scope.projectId !== undefined) {
+    return (
+      scope.projectId === projectId ||
+      (resolvedProjectId !== undefined && scope.projectId === resolvedProjectId)
+    );
+  }
+  return true;
 }
 
 export function pullRequestRefreshMatchesRef(
   event: PullRequestRefreshEvent,
   target: PullRequestRef,
+  resolvedProjectId?: ProjectId,
 ): boolean {
   const scope = event.scope;
   if (scope === undefined) return true;
   if (scope.reference !== undefined) {
     return pullRequestRefreshReferenceMatches(scope.reference, target);
   }
-  if (scope.projectId !== undefined) {
-    return scope.projectId === target.projectId;
+  if (scope.repositories !== undefined && scopeMatchesRepository(scope.repositories, target)) {
+    return true;
+  }
+  if (scope.projectIds !== undefined || scope.projectId !== undefined) {
+    return scopeMatchesProject(scope, target.projectId, resolvedProjectId);
   }
   return true;
 }
@@ -941,20 +1007,35 @@ export function pullRequestRefreshMatchesRef(
 export function pullRequestRefreshMatchesStack(
   event: PullRequestRefreshEvent,
   target: PullRequestRef,
+  resolvedProjectId?: ProjectId,
 ): boolean {
   const scope = event.scope;
   if (scope === undefined) return true;
   if (scope.reference !== undefined) {
-    if (scope.reference.projectId === target.projectId) return true;
-    return (
+    if (
       scope.reference.repository.toLowerCase() === target.repository.toLowerCase() &&
-      scope.reference.host !== undefined &&
-      target.host !== undefined &&
-      scope.reference.host.toLowerCase() === target.host.toLowerCase()
+      (scope.reference.host === undefined ||
+        target.host === undefined ||
+        scope.reference.host.toLowerCase() === target.host.toLowerCase())
+    ) {
+      return true;
+    }
+    if (scope.projectIds !== undefined) {
+      return (
+        scope.projectIds.includes(target.projectId) ||
+        (resolvedProjectId !== undefined && scope.projectIds.includes(resolvedProjectId))
+      );
+    }
+    return (
+      scope.reference.projectId === target.projectId ||
+      (resolvedProjectId !== undefined && scope.reference.projectId === resolvedProjectId)
     );
   }
-  if (scope.projectId !== undefined) {
-    return scope.projectId === target.projectId;
+  if (scope.repositories !== undefined && scopeMatchesRepository(scope.repositories, target)) {
+    return true;
+  }
+  if (scope.projectIds !== undefined || scope.projectId !== undefined) {
+    return scopeMatchesProject(scope, target.projectId, resolvedProjectId);
   }
   return true;
 }
@@ -967,24 +1048,41 @@ export function pullRequestRefreshMatchesList(
   if (event.reason === "turn") return false;
   const scope = event.scope;
   if (scope === undefined) return true;
-  const projectId = scope.projectId ?? scope.reference?.projectId;
-  const host = scope.reference?.host;
-  if (projectId === undefined && host === undefined) return true;
-  if (input.projectId !== undefined && projectId !== undefined && input.projectId !== projectId) {
+  if (input.host !== undefined) {
+    const inputHost = input.host.toLowerCase();
+    if (scope.repositories !== undefined && scope.repositories.length > 0) {
+      if (!scope.repositories.some((repo) => repo.host.toLowerCase() === inputHost)) {
+        return false;
+      }
+    } else if (
+      scope.reference?.host !== undefined &&
+      scope.reference.host.toLowerCase() !== inputHost
+    ) {
+      return false;
+    }
+  }
+  if (scope.projectIds !== undefined) {
+    if (input.projectId !== undefined && !scope.projectIds.includes(input.projectId)) {
+      return false;
+    }
+    if (
+      input.projectIds !== undefined &&
+      !input.projectIds.some((id) => scope.projectIds!.includes(id))
+    ) {
+      return false;
+    }
+    return true;
+  }
+  // Without full repository membership from the server, another checkout may share this reference's repo.
+  if (scope.reference !== undefined) {
+    return true;
+  }
+  const projectId = scope.projectId;
+  if (projectId === undefined) return true;
+  if (input.projectId !== undefined && input.projectId !== projectId) {
     return false;
   }
-  if (
-    input.projectIds !== undefined &&
-    projectId !== undefined &&
-    !input.projectIds.includes(projectId)
-  ) {
-    return false;
-  }
-  if (
-    input.host !== undefined &&
-    host !== undefined &&
-    input.host.toLowerCase() !== host.toLowerCase()
-  ) {
+  if (input.projectIds !== undefined && !input.projectIds.includes(projectId)) {
     return false;
   }
   return true;
@@ -993,10 +1091,13 @@ export function pullRequestRefreshMatchesList(
 export function pullRequestRefreshMatchesListStats(
   event: PullRequestRefreshEvent,
   input: Pick<PullRequestListStatsInput, "refs">,
+  resolveProjectId?: (ref: PullRequestRef) => ProjectId | undefined,
 ): boolean {
   if (input.refs.length === 0) return false;
   if (event.scope === undefined) return true;
-  return input.refs.some((ref) => pullRequestRefreshMatchesRef(event, ref));
+  return input.refs.some((ref) =>
+    pullRequestRefreshMatchesRef(event, ref, resolveProjectId?.(ref)),
+  );
 }
 
 type PullRequestRefreshLogFamily = (target: {
@@ -1010,6 +1111,37 @@ type PullRequestRefreshRevisionFamily = (target: {
 }) => Atom.Atom<AsyncResult.AsyncResult<number, unknown>>;
 
 const refreshLogsByFamily = new WeakMap<object, PullRequestRefreshLogFamily>();
+const servingProjectsByFamily = new WeakMap<object, Map<string, ProjectId>>();
+const SERVING_PROJECT_CACHE_LIMIT = 512;
+
+function servingProjectsFor(refreshes: PullRequestRefreshRevisionFamily): Map<string, ProjectId> {
+  let map = servingProjectsByFamily.get(refreshes);
+  if (map === undefined) {
+    map = new Map<string, ProjectId>();
+    servingProjectsByFamily.set(refreshes, map);
+  }
+  return map;
+}
+
+function recordServingProject(
+  refreshes: PullRequestRefreshRevisionFamily,
+  environmentId: EnvironmentId,
+  input: PullRequestRef,
+  resolvedProjectId: ProjectId,
+): void {
+  const map = servingProjectsFor(refreshes);
+  const key = refRefreshKey(environmentId, input);
+  if (resolvedProjectId === input.projectId) {
+    map.delete(key);
+    return;
+  }
+  map.delete(key);
+  map.set(key, resolvedProjectId);
+  if (map.size > SERVING_PROJECT_CACHE_LIMIT) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+}
 
 function refRefreshKey(environmentId: EnvironmentId, input: PullRequestRef): string {
   return JSON.stringify([
@@ -1055,7 +1187,7 @@ function createScopedRefreshAtom<Input>(
   refreshes: PullRequestRefreshRevisionFamily,
   label: string,
   keyOf: (environmentId: EnvironmentId, input: Input) => string,
-  matches: (input: Input, event: PullRequestRefreshEvent) => boolean,
+  matches: (environmentId: EnvironmentId, input: Input, event: PullRequestRefreshEvent) => boolean,
 ): (target: { readonly environmentId: EnvironmentId; readonly input: Input }) => Atom.Atom<number> {
   const refreshLog = refreshLogsByFamily.get(refreshes);
   if (refreshLog === undefined) {
@@ -1076,7 +1208,7 @@ function createScopedRefreshAtom<Input>(
         return previous ?? { scannedRevision: 0, matchingRevision: 0 };
       }
       return advanceScopedPullRequestRefreshState(previous, result.value, (event) =>
-        matches(input, event),
+        matches(environmentId, input, event),
       );
     }).pipe(Atom.setIdleTTL(5 * 60_000));
   });
@@ -1091,20 +1223,32 @@ function createScopedRefreshAtom<Input>(
 }
 
 function refRefreshTriggerFor(refreshes: PullRequestRefreshRevisionFamily) {
+  const servingProjects = servingProjectsFor(refreshes);
   return createScopedRefreshAtom<PullRequestRef>(
     refreshes,
     "environment-data:pull-requests:refresh:ref",
     refRefreshKey,
-    (target, event) => pullRequestRefreshMatchesRef(event, target),
+    (environmentId, target, event) =>
+      pullRequestRefreshMatchesRef(
+        event,
+        target,
+        servingProjects.get(refRefreshKey(environmentId, target)),
+      ),
   );
 }
 
 function stackRefreshTriggerFor(refreshes: PullRequestRefreshRevisionFamily) {
+  const servingProjects = servingProjectsFor(refreshes);
   return createScopedRefreshAtom<PullRequestRef>(
     refreshes,
     "environment-data:pull-requests:refresh:stack",
     refRefreshKey,
-    (target, event) => pullRequestRefreshMatchesStack(event, target),
+    (environmentId, target, event) =>
+      pullRequestRefreshMatchesStack(
+        event,
+        target,
+        servingProjects.get(refRefreshKey(environmentId, target)),
+      ),
   );
 }
 
@@ -1113,16 +1257,20 @@ function listRefreshTriggerFor(refreshes: PullRequestRefreshRevisionFamily) {
     refreshes,
     "environment-data:pull-requests:refresh:list",
     listRefreshKey,
-    (input, event) => pullRequestRefreshMatchesList(event, input),
+    (_environmentId, input, event) => pullRequestRefreshMatchesList(event, input),
   );
 }
 
 function listStatsRefreshTriggerFor(refreshes: PullRequestRefreshRevisionFamily) {
+  const servingProjects = servingProjectsFor(refreshes);
   return createScopedRefreshAtom<PullRequestListStatsInput>(
     refreshes,
     "environment-data:pull-requests:refresh:list-stats",
     listStatsRefreshKey,
-    (input, event) => pullRequestRefreshMatchesListStats(event, input),
+    (environmentId, input, event) =>
+      pullRequestRefreshMatchesListStats(event, input, (ref) =>
+        servingProjects.get(refRefreshKey(environmentId, ref)),
+      ),
   );
 }
 
@@ -1193,7 +1341,10 @@ export function createLinkedPullRequestSummaryAtomFamily<R, E>(
       idleTtlMs: LINKED_PULL_REQUEST_IDLE_TTL_MS,
       refreshTrigger: refRefreshTrigger,
       isFinal: (summary) => summary.state === "merged",
-      ...(onAnswer === undefined ? {} : { onAnswer }),
+      onAnswer: (target, value, registry) =>
+        Effect.sync(() => {
+          recordServingProject(refreshes, target.environmentId, target.input, value.projectId);
+        }).pipe(Effect.andThen(() => onAnswer?.(target, value, registry) ?? Effect.void)),
     }),
     {
       label,
@@ -1369,6 +1520,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         refreshTrigger: refRefreshTrigger,
         onAnswer: (target, value, registry) =>
           Effect.sync(() => {
+            recordServingProject(refreshes, target.environmentId, target.input, value.projectId);
             // Cache reads bypass onAnswer, and server freshness stays separate from local readbacks.
             registry.update(detailAnswers(target), (previous) => ({
               value,
