@@ -32,6 +32,7 @@ export function readScout(path: string): Import {
         authorId: string(row.author_id),
         handle,
         text: string(row.text) ?? "",
+        language: null,
         createdAt: string(row.created_at) ?? "",
         rootAuthorId: null,
         rootHandle: null,

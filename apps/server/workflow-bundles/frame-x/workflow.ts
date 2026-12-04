@@ -1,6 +1,7 @@
 import type * as Api from "../../src/workflows/api.ts";
 import {
   ACCOUNT_ID,
+  RECENT_RETENTION_MS,
   isoAfter,
   PREFIX,
   draftFor,
@@ -12,6 +13,7 @@ import {
   reviewBody,
   schemas,
   type Lead,
+  type Post,
 } from "./domain.ts";
 import type { Reader } from "./reader.ts";
 
@@ -27,14 +29,35 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
       try: work,
       catch: (cause) => (cause instanceof Error ? cause.message : "Read failed; no post was sent."),
     });
+  const rememberPerson = Effect.fn("FrameX.rememberPerson")(function* (post: Post) {
+    let matched: typeof S.Person.Type | null = null;
+    const keys = personKeys(post.authorId, post.handle);
+    for (const key of keys) {
+      const person = yield* personAt(key).get;
+      if (
+        Option.isSome(person) &&
+        (matched === null ||
+          person.value.leadId === null ||
+          (matched.leadId === post.id && person.value.leadId !== post.id))
+      )
+        matched = person.value;
+    }
+    if (matched !== null)
+      for (const key of keys) {
+        const prior = yield* personAt(key).get;
+        if (Option.isNone(prior) || (prior.value.leadId === post.id && matched.leadId !== post.id))
+          yield* personAt(key).set(matched);
+      }
+    return matched;
+  });
   const review = workflow(
     "frame-x-lead",
     {
       version: 1,
-      payload: Schema.Struct({ id: S.Id }),
+      payload: Schema.Struct({ id: S.Id, recheck: Schema.optional(Schema.Boolean) }),
       asks: { x_reply: "Frame Control drafts (posting disabled)" },
     },
-    Effect.fn(function* ({ id }, run) {
+    Effect.fn(function* ({ id, recheck }, run) {
       yield* tags(["frame-x", "posting-disabled"]);
       const saved = yield* step(
         "load",
@@ -42,12 +65,15 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         Effect.map(leadAt(id).get, (lead) => Option.getOrNull(lead)),
       );
       if (saved === null) return yield* stop("lead missing");
+      if (saved.status === "imported" && recheck !== true)
+        return yield* stop("imported leads require an explicit recheck");
       const update = (change: (lead: Lead) => Lead) =>
         leadAt(id).update((current) => {
           if (Option.isNone(current)) throw new Error("Lead does not exist");
           const lead = current.value;
           return (lead.reviewRunId !== null && lead.reviewRunId !== run.id) ||
-            lead.post.lane !== saved.post.lane
+            lead.post.lane !== saved.post.lane ||
+            (lead.status === "imported" && recheck !== true)
             ? lead
             : change(lead);
         });
@@ -56,11 +82,41 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         return yield* stop("already offered; review is immutable");
       yield* subject(postUrl(saved.post));
       yield* title(`Review @${saved.post.handle} — posting disabled`);
+      const refreshed = yield* step.try(
+        "refresh-post",
+        { returns: S.Post },
+        read(() => reader.post(saved.post.id, saved.post.lane)),
+      );
+      if (refreshed.outcome === "failed") {
+        yield* step(
+          "blocked-post",
+          { returns: Schema.Void },
+          Effect.asVoid(
+            update((lead) => ({ ...lead, status: "blocked", reason: refreshed.reason })),
+          ),
+        );
+        return yield* stop("source post unavailable; recheck after repair");
+      }
+      const post = refreshed.value;
+      const prior = yield* step(
+        "remember-person-identity",
+        { returns: Schema.NullOr(S.Person) },
+        store.transaction(rememberPerson(post)),
+      );
+      if (prior !== null && prior.leadId !== id) {
+        yield* step(
+          "already-contacted",
+          { returns: Schema.Void },
+          Effect.asVoid(
+            update((lead) => ({ ...lead, post, status: "skipped", reason: prior.reason })),
+          ),
+        );
+        return yield* stop(prior.reason);
+      }
       const inputs = yield* step.try(
         "verify-sources-and-history",
         {
           returns: Schema.Struct({
-            post: S.Post,
             sources: S.Sources,
             blockedIds: Schema.Array(S.Id),
             complete: Schema.Boolean,
@@ -71,9 +127,8 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         read(async () => {
           const sources = await reader.sources();
           const blockedIds = await reader.blockedIds();
-          const post = await reader.post(saved.post.id, saved.post.lane);
           const history = await reader.history(post);
-          return { post, sources, blockedIds: [...blockedIds], ...history, now: reader.now() };
+          return { sources, blockedIds: [...blockedIds], ...history, now: reader.now() };
         }),
       );
       if (inputs.outcome === "failed") {
@@ -84,7 +139,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         );
         return yield* stop("history or evidence unavailable; run frame-x-lead again after repair");
       }
-      const { post, sources, blockedIds: resolvedRoots, complete, replied, now } = inputs.value;
+      const { sources, blockedIds: resolvedRoots, complete, replied, now } = inputs.value;
       const blockedIds = yield* step(
         "remember-excluded-roots",
         { returns: Schema.Array(S.Id) },
@@ -113,18 +168,27 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         yield* step(
           "record-disposition",
           { returns: Schema.Void },
-          Effect.asVoid(
-            update((lead) => ({
-              ...lead,
-              post,
-              status:
-                reason === "source expired"
-                  ? "expired"
-                  : replied || reason === "excluded thread root"
-                    ? "skipped"
-                    : "blocked",
-              reason: reason ?? "claim verification failed",
-            })),
+          store.transaction(
+            Effect.gen(function* () {
+              if (replied)
+                for (const key of personKeys(post.authorId, post.handle)) {
+                  yield* personAt(key).set({
+                    leadId: null,
+                    reason: "Alex already replied (archive search)",
+                  });
+                }
+              yield* update((lead) => ({
+                ...lead,
+                post,
+                status:
+                  reason === "source expired"
+                    ? "expired"
+                    : replied || reason === "excluded thread root"
+                      ? "skipped"
+                      : "blocked",
+                reason: reason ?? "claim verification failed",
+              }));
+            }),
           ),
         );
         return yield* stop(reason ?? "claim verification failed");
@@ -138,19 +202,14 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
             if (Option.isNone(current)) return false;
             if (
               (current.value.reviewRunId !== null && current.value.reviewRunId !== run.id) ||
-              current.value.post.lane !== post.lane
+              current.value.post.lane !== post.lane ||
+              (current.value.status === "imported" && recheck !== true)
             )
               return false;
-            for (const key of personKeys(post.authorId, post.handle)) {
-              const person = yield* personAt(key).get;
-              if (Option.isSome(person) && person.value.leadId !== id) {
-                yield* update((lead) => ({
-                  ...lead,
-                  status: "skipped",
-                  reason: person.value.reason,
-                }));
-                return false;
-              }
+            const known = yield* rememberPerson(post);
+            if (known !== null && known.leadId !== id) {
+              yield* update((lead) => ({ ...lead, status: "skipped", reason: known.reason }));
+              return false;
             }
             for (const key of personKeys(post.authorId, post.handle)) {
               yield* personAt(key).set({ leadId: id, reason: "already in an earlier batch" });
@@ -303,24 +362,67 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         { returns: Schema.Array(Schema.String) },
         read(async () => [...(await reader.streams(lane))]),
       );
+      let coverageGaps = 0;
       for (const [stream, query] of queries.entries()) {
         const cursorAt = store.entry(
           `${PREFIX}cursor/${lane}/${encodeURIComponent(query)}`,
           S.Cursor,
         );
-        let cursor = yield* step(
+        const Window = Schema.Struct({ cursor: S.Cursor, reset: Schema.Boolean });
+        const window = yield* step(
           `cursor-${stream}`,
-          { returns: S.Cursor },
-          Effect.gen(function* () {
-            const current = Option.getOrElse(yield* cursorAt.get, emptyCursor);
-            return current.startedAt === null
-              ? {
-                  ...current,
-                  startedAt: isoAfter(reader.now(), -72 * 60 * 60 * 1000),
-                }
-              : current;
-          }),
+          { returns: Window },
+          store.transaction(
+            Effect.gen(function* () {
+              const receiptAt = store.entry(`${PREFIX}commit/${run.id}/window/${stream}`, Window);
+              const receipt = yield* receiptAt.get;
+              if (Option.isSome(receipt)) return receipt.value;
+              const current = Option.getOrElse(yield* cursorAt.get, emptyCursor);
+              const now = reader.now();
+              const reset =
+                lane === "outreach" &&
+                current.startedAt !== null &&
+                Date.parse(now) - Date.parse(current.startedAt) >= RECENT_RETENTION_MS;
+              if (reset) {
+                yield* store
+                  .entry(
+                    `${PREFIX}gap/${run.id}/${stream}`,
+                    Schema.Struct({
+                      previous: S.Cursor,
+                      restartedAt: Schema.String,
+                      reason: Schema.String,
+                    }),
+                  )
+                  .set({
+                    previous: current,
+                    restartedAt: now,
+                    reason:
+                      "Recent-search continuation exceeded retention; unobserved interval requires manual archive backfill",
+                  });
+              }
+              const cursor = reset
+                ? {
+                    ...current,
+                    nextToken: null,
+                    newestId: null,
+                    startedAt: isoAfter(now, -72 * 60 * 60 * 1000),
+                  }
+                : current.startedAt === null
+                  ? { ...current, startedAt: isoAfter(now, -72 * 60 * 60 * 1000) }
+                  : current;
+              const result = { cursor, reset };
+              yield* cursorAt.set(cursor);
+              yield* receiptAt.set(result);
+              return result;
+            }),
+          ),
         );
+        let cursor = window.cursor;
+        if (window.reset) {
+          coverageGaps++;
+          yield* tags(["frame-x", "posting-disabled", "coverage-gap"]);
+          yield* title(`Frame Control ${lane} inbox — coverage gap recorded; posting disabled`);
+        }
         let exhausted = false;
         for (let pageNumber = 0; pageNumber < 20; pageNumber++) {
           const before = cursor;
@@ -349,6 +451,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                   throw new Error("Cursor changed; refusing stale page");
                 let newest = before.newestId ?? before.sinceId;
                 for (const post of page.posts) {
+                  yield* rememberPerson(post);
                   const existing = yield* leadAt(post.id).get;
                   const seen = yield* seenAt(post.id).get;
                   if (Option.isNone(existing) && Option.isNone(seen))
@@ -408,7 +511,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
           return started;
         }),
       );
-      return { pending, postingEnabled: false };
+      return { pending, coverageGaps, postingEnabled: false };
     }),
   );
 
@@ -432,14 +535,19 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
             }
             for (const id of input.seenPostIds) yield* seenAt(id).set(true);
             for (const old of input.leads) {
-              if (Option.isNone(yield* leadAt(old.post.id).get))
+              yield* rememberPerson(old.post);
+              const existing = yield* leadAt(old.post.id).get;
+              if (Option.isNone(existing) || existing.value.reviewRunId === null) {
+                const lead = Option.isSome(existing) ? existing.value : leadOf(old.post);
+                const firstImport = lead.importedStatus === null;
                 yield* leadAt(old.post.id).set({
-                  ...leadOf(old.post),
+                  ...lead,
                   status: "imported",
                   reason: `Unverified import from ${input.source}; approval discarded`,
-                  importedText: old.text,
-                  importedStatus: old.status,
+                  importedText: firstImport ? old.text : lead.importedText,
+                  importedStatus: firstImport ? old.status : lead.importedStatus,
                 });
+              }
               for (const key of personKeys(old.post.authorId, old.post.handle)) {
                 if (Option.isNone(yield* personAt(key).get))
                   yield* personAt(key).set({

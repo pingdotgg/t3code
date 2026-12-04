@@ -1,6 +1,11 @@
 import type * as SchemaModule from "../../src/workflows/api.ts";
 
 export const ACCOUNT_ID = "42151893";
+export const REVIEWED_RELEASE_HASH =
+  "c3de902e84ba3cf6004c08e08b9dc637a1c0e7e16aef4ef8e591b1b6a34315b1";
+export const REVIEWED_SITE_HASH =
+  "b351c21f29772aba11873b616cb2e7d2fa57541552601f7cff5a16f18411c656";
+export const RECENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000 - 60_000;
 export const PREFIX = "frame-x/v1/";
 export const EXCLUDED_HANDLES = ["hardwaresteam", "josethevrtech"];
 
@@ -23,6 +28,7 @@ export function schemas(Schema: typeof SchemaModule.Schema) {
     authorId: Schema.NullOr(Id),
     handle: Handle,
     text: Schema.String,
+    language: Schema.NullOr(Schema.String),
     createdAt: Schema.String,
     rootAuthorId: Schema.NullOr(Id),
     rootHandle: Schema.NullOr(Handle),
@@ -217,8 +223,10 @@ const FEATURES = [
   },
   {
     id: "screenshots",
-    operation: /\b(save|browse|copy|transfer|export|download)\b|保存|一覧|転送|見る/iu,
-    opposite: /\b(take|capture|record)\b|撮影|撮る|撮れ/iu,
+    operation:
+      /\b(browse|view|list)\b|一覧|見る|(?:headset|frame).{0,25}(?:screenshots?|shots).{0,25}\bto\b.{0,15}(?:pc|computer|pictures)|(?:from.{0,10}(?:headset|frame)).{0,25}\bto\b.{0,15}(?:pc|computer)|(?:ヘッドセット|frame)から.{0,25}(?:pc|パソコン)(?:に|へ)/iu,
+    opposite:
+      /\b(take|capture|record)\b|撮影|撮る|撮れ|(?:pc|computer).{0,25}\bto\b.{0,15}(?:headset|frame)|(?:pc|パソコン)から.{0,25}(?:ヘッドセット|frame)/iu,
     cue: /\b(screenshots?|screen shots?)\b|スクリーンショット|スクショ/iu,
     quote:
       "Browse the shots you take in the headset and save them straight to your Pictures folder.",
@@ -235,6 +243,10 @@ const FEATURES = [
 
 export function draftFor(post: Post, sources: Sources): Draft | string {
   if (sources.releaseTag !== "v0.4.62") return "feature catalogue needs review for this release";
+  if (sources.releaseHash !== REVIEWED_RELEASE_HASH)
+    return "release notes changed; catalogue review required";
+  if (sources.siteHash !== REVIEWED_SITE_HASH) return "website changed; catalogue review required";
+  if (post.language !== "en" && post.language !== "ja") return "language needs manual review";
   if (!sources.release.includes("Hardware smoke: unverified"))
     return "release verification limit changed";
   if (
@@ -253,6 +265,13 @@ export function draftFor(post: Post, sources: Sources): Draft | string {
   }
   if (
     post.lane === "outreach" &&
+    /\b(?:don['’]t|do not|doesn['’]t|not|never|no longer|haven['’]t|have not)\b.{0,20}\b(?:own|have|bought|purchased|ordered|got)\b|\b(?:want|plan|hope|intend)\b.{0,12}\b(?:own|buy|order|purchase)\b|持って(?:いない|ない|ません)|買って(?:いない|ない)|未購入|購入していない/iu.test(
+      post.text,
+    )
+  )
+    return "ownership or purchase explicitly negated or prospective";
+  if (
+    post.lane === "outreach" &&
     !/\bmy (?:steam )?frame\b|\b(?:bought|own|got|ordered) (?:a |the |my )?(?:steam )?frame\b|Steam\s*Frame.{0,12}(買|購入|持|届)/iu.test(
       post.text,
     )
@@ -268,9 +287,7 @@ export function draftFor(post: Post, sources: Sources): Draft | string {
     return "requested operation or direction is not verified";
   if (!normal(sources.site).includes(normal(feature.quote)))
     return "feature evidence missing from website";
-  if (/[\u3400-\u9fff]/u.test(post.text) && !/[\u3040-\u30ff]/u.test(post.text))
-    return "language needs manual review";
-  const language = /[\u3040-\u30ff]/u.test(post.text) ? "ja" : "en";
+  const language = post.language;
   const variants = feature[language];
   const index = Number(BigInt(post.id) % BigInt(variants.length));
   const text = variants[index]!;

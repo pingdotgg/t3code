@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 import {
   ACCOUNT_ID,
+  RECENT_RETENTION_MS,
   isoAfter,
   EXCLUDED_HANDLES,
   type Cursor,
@@ -87,7 +88,7 @@ export function createReader(token: string, request: typeof fetch = fetch): Read
     return result;
   };
   const fields = {
-    "tweet.fields": "author_id,created_at,conversation_id,referenced_tweets",
+    "tweet.fields": "author_id,created_at,conversation_id,referenced_tweets,lang",
     expansions: "author_id",
     "user.fields": "username",
   };
@@ -126,6 +127,7 @@ export function createReader(token: string, request: typeof fetch = fetch): Read
       authorId,
       handle: text(author.username),
       text: text(tweet.text),
+      language: tweet.lang === undefined ? null : text(tweet.lang),
       createdAt: text(tweet.created_at),
       rootAuthorId,
       rootHandle,
@@ -161,6 +163,14 @@ export function createReader(token: string, request: typeof fetch = fetch): Read
       return ids;
     },
     page: async (lane, query, cursor) => {
+      if (
+        lane === "outreach" &&
+        cursor.startedAt !== null &&
+        Date.parse(now()) - Date.parse(cursor.startedAt) >= RECENT_RETENTION_MS
+      )
+        throw new Error(
+          "Discovery continuation expired; start a new scan to record the coverage gap and reset it",
+        );
       const quoteId =
         lane === "mentions" && query.startsWith("quotes/") ? id(query.slice(7)) : null;
       const result = await x(

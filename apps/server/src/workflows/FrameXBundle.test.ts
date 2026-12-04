@@ -26,6 +26,8 @@ import M123 from "../persistence/Migrations/123_WorkflowRunTagIndex.ts";
 import { createWorkflows } from "../../workflow-bundles/frame-x/workflow.ts";
 import {
   PREFIX,
+  REVIEWED_RELEASE_HASH,
+  REVIEWED_SITE_HASH,
   draftFor,
   exclusion,
   schemas,
@@ -40,14 +42,15 @@ const source: Sources = {
   release: "Hardware smoke: unverified.",
   releaseTag: "v0.4.62",
   releaseUrl: "https://github.com/saphid/frame-control/releases/tag/v0.4.62",
-  siteHash: "website-digest",
-  releaseHash: "release-digest",
+  siteHash: REVIEWED_SITE_HASH,
+  releaseHash: REVIEWED_RELEASE_HASH,
   fetchedAt: NOW,
 };
 const post = (id = "1001", changes: Partial<Post> = {}): Post => ({
   id,
   authorId: "501",
   handle: "owner",
+  language: "en",
   text: "My Steam Frame: how can I install an APK?",
   createdAt: "2026-12-02T20:00:00.000Z",
   rootAuthorId: "501",
@@ -113,6 +116,7 @@ it.effect(
       const second = post("1002", { handle: "renamed_owner" });
       const excluded = post("1003", {
         authorId: "700",
+        handle: "excluded_owner",
         rootAuthorId: "999",
         rootHandle: "changed_root",
       });
@@ -217,7 +221,7 @@ it.effect("discards imported approval and keeps review durable without a posting
         assert.equal((yield* wf.questions).length, 0);
         const review = yield* wf.start(
           "frame-x-lead",
-          { id: original.id },
+          { id: original.id, recheck: true },
           { idempotencyKey: "recheck-import" },
         );
         yield* wf.waitFor(review.runId, waiting);
@@ -252,7 +256,7 @@ it.effect("blocks incomplete history, missing roots and earlier imported contact
     const posts = [
       post("3001"),
       post("3002", { authorId: "502", handle: "other" }),
-      post("3003", { authorId: "503", rootAuthorId: null }),
+      post("3003", { authorId: "503", handle: "missing_root", rootAuthorId: null }),
     ];
     const reader = readerOf(posts);
     reader.history = async (post) => ({ complete: post.id !== "3002", replied: false });
@@ -305,7 +309,7 @@ it("admits only reviewed evidence and refuses unsupported English and Japanese c
   const english = draftFor(post(), source);
   assert.isNotString(english);
   const japanese = draftFor(
-    post("4010", { text: "Steam Frameを買った。APKを入れる方法は？" }),
+    post("4010", { text: "Steam Frameを買った。APKを入れる方法は？", language: "ja" }),
     source,
   );
   assert.isNotString(japanese);
@@ -473,7 +477,7 @@ it.effect("does not preserve a keep decision when contact history changes during
         yield* wf.waitFor(initial.runId, complete);
         const review = yield* wf.start(
           "frame-x-lead",
-          { id: original.id },
+          { id: original.id, recheck: true },
           { idempotencyKey: "open" },
         );
         yield* wf.waitFor(review.runId, waiting);
@@ -544,12 +548,24 @@ it("withholds opposite operations, reverse clipboard direction and ambiguous req
     "My Steam Frame: how can I send files from the headset to my PC?",
     "My Steam Frame: can I use clipboard?",
   ])
-    assert.isString(draftFor(post("9100", { text }), source), text);
+    assert.isString(
+      draftFor(
+        post("9100", { text, language: /[\u3040-\u30ff]/u.test(text) ? "ja" : "en" }),
+        source,
+      ),
+      text,
+    );
   for (const text of [
     "My Steam Frame: how can I send my PC clipboard to the headset?",
     "Steam Frameを買った。PCのクリップボードをヘッドセットに送る方法は？",
   ])
-    assert.isNotString(draftFor(post("9101", { text }), source), text);
+    assert.isNotString(
+      draftFor(
+        post("9101", { text, language: /[\u3040-\u30ff]/u.test(text) ? "ja" : "en" }),
+        source,
+      ),
+      text,
+    );
 });
 
 it("checks the archive from X's beginning rather than its default recent window", async () => {
@@ -581,7 +597,7 @@ it.effect(
               Effect.tap(() =>
                 Effect.gen(function* () {
                   const receipts = yield* Api.store
-                    .entries(`${PREFIX}commit/`, S.Cursor)
+                    .entries(`${PREFIX}commit/`, Api.Schema.Unknown)
                     .pipe(Effect.orDie);
                   const crash = [...pending].find((suffix) =>
                     receipts.some((receipt) => receipt.key.endsWith(suffix)),
@@ -757,6 +773,7 @@ it.effect("finds a late-indexed lower ID on an overlapping scan", () =>
             conversation_id: item.id,
             text: item.text,
             created_at: item.createdAt,
+            lang: item.language,
           },
         ],
         includes: { users: [{ id: item.authorId, username: item.handle }] },
@@ -833,3 +850,230 @@ it.effect("promotes an unoffered outreach match into an incoming Frame Control q
     );
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.effect("remembers the stable identity learned from a live handle-only exclusion", () =>
+  Effect.gen(function* () {
+    const first = post("9701", { text: "My Steam Frame: how can I uninstall an APK?" });
+    const renamed = post("9702", { handle: "new_owner_name" });
+    let pass = 0;
+    const reader: Reader = {
+      ...readerOf([first, renamed]),
+      page: async () => ({ posts: [pass++ === 0 ? first : renamed], nextToken: null }),
+    };
+    const { boot } = yield* harness(reader);
+    yield* boot(
+      Effect.gen(function* () {
+        const wf = yield* Workflows.Workflows;
+        const imported = yield* wf.start(
+          "frame-x-import",
+          {
+            source: "old contact",
+            contacts: [{ id: null, handle: "owner", reason: "earlier reply", source: "chat" }],
+            leads: [],
+            seenPostIds: [],
+          },
+          { idempotencyKey: "handle-only" },
+        );
+        yield* wf.waitFor(imported.runId, complete);
+        for (const item of [first, renamed]) {
+          const scan = yield* wf.start(
+            "frame-x-scan",
+            { lane: "outreach" },
+            { idempotencyKey: item.id },
+          );
+          yield* wf.waitFor(scan.runId, complete);
+          const review = yield* wf.start(
+            "frame-x-lead",
+            { id: item.id },
+            { idempotencyKey: `42151893/${item.id}/outreach` },
+          );
+          yield* wf.waitFor(review.runId, stopped);
+          assert.equal((yield* lead(wf, item.id)).status, "skipped");
+        }
+        assert.equal((yield* wf.questions).length, 0);
+        assert.equal((yield* wf.stored(`${PREFIX}person/id/501`)).length, 1);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("parks a late legacy import before an in-flight automatic review can reserve it", () =>
+  Effect.gen(function* () {
+    const original = post("9801");
+    const sourceStarted = Promise.withResolvers<void>();
+    const sourceReady = Promise.withResolvers<Sources>();
+    let repaired = false;
+    const reader: Reader = {
+      ...readerOf([original]),
+      sources: () => {
+        sourceStarted.resolve();
+        return sourceReady.promise;
+      },
+      page: async (_lane, _query, cursor) => {
+        if (cursor.nextToken === null) return { posts: [original], nextToken: "second" };
+        if (!repaired) throw new Error("pause after discovery");
+        return { posts: [], nextToken: null };
+      },
+    };
+    const { boot } = yield* harness(reader);
+    yield* boot(
+      Effect.gen(function* () {
+        const wf = yield* Workflows.Workflows;
+        const scan = yield* wf.start(
+          "frame-x-scan",
+          { lane: "outreach" },
+          { idempotencyKey: "park-race" },
+        );
+        yield* wf.waitFor(scan.runId, (run) => run.status === "paused");
+        const automatic = yield* wf.start(
+          "frame-x-lead",
+          { id: original.id },
+          { idempotencyKey: `42151893/${original.id}/outreach` },
+        );
+        yield* Effect.promise(() => sourceStarted.promise);
+        const imported = yield* wf.start(
+          "frame-x-import",
+          {
+            source: "old approved queue",
+            contacts: [],
+            seenPostIds: [],
+            leads: [{ post: original, text: "legacy text", status: "approved" }],
+          },
+          { idempotencyKey: "late-import" },
+        );
+        yield* wf.waitFor(imported.runId, complete);
+        sourceReady.resolve(source);
+        yield* wf.waitFor(automatic.runId, stopped);
+        repaired = true;
+        yield* wf.resume(scan.runId);
+        yield* wf.waitFor(scan.runId, complete);
+        const parked = yield* lead(wf, original.id);
+        assert.equal(parked.status, "imported");
+        assert.equal(parked.importedText, "legacy text");
+        assert.equal(parked.importedStatus, "approved");
+        assert.equal((yield* wf.questions).length, 0);
+        const implicit = yield* wf.start(
+          "frame-x-lead",
+          { id: original.id },
+          { idempotencyKey: "implicit-recheck" },
+        );
+        yield* wf.waitFor(implicit.runId, stopped);
+        assert.equal((yield* wf.questions).length, 0);
+        const explicit = yield* wf.start(
+          "frame-x-lead",
+          { id: original.id, recheck: true },
+          { idempotencyKey: "explicit-recheck" },
+        );
+        yield* wf.waitFor(explicit.runId, waiting);
+        assert.equal((yield* wf.questions).length, 1);
+        assert.notEqual((yield* lead(wf, original.id)).draft?.text, "legacy text");
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("records a retention gap and resets an expired continuation on a new scan key", () =>
+  Effect.gen(function* () {
+    const old = post("9901");
+    const fresh = post("9902", {
+      createdAt: "2026-12-11T20:00:00.000Z",
+      authorId: "502",
+      handle: "fresh_owner",
+    });
+    let now = NOW;
+    const reader: Reader = {
+      ...readerOf([old, fresh]),
+      now: () => now,
+      page: async (_lane, _query, cursor) => {
+        if (cursor.nextToken !== null) throw new Error("lost access before continuation");
+        return now === NOW
+          ? { posts: [old], nextToken: "expired-token" }
+          : { posts: [fresh], nextToken: null };
+      },
+    };
+    const { boot } = yield* harness(reader);
+    yield* boot(
+      Effect.gen(function* () {
+        const wf = yield* Workflows.Workflows;
+        const first = yield* wf.start(
+          "frame-x-scan",
+          { lane: "outreach" },
+          { idempotencyKey: "old-partial" },
+        );
+        yield* wf.waitFor(first.runId, (run) => run.status === "paused");
+        now = "2026-12-12T00:00:00.000Z";
+        const reset = yield* wf.start(
+          "frame-x-scan",
+          { lane: "outreach" },
+          { idempotencyKey: "new-after-retention" },
+        );
+        const completed = yield* wf.waitFor(reset.runId, complete);
+        assert.include(completed.tags ?? [], "coverage-gap");
+        assert.equal((yield* wf.stored(`${PREFIX}gap/`)).length, 1);
+        assert.equal((yield* lead(wf, old.id)).post.id, old.id);
+        assert.equal((yield* lead(wf, fresh.id)).post.id, fresh.id);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it("requires screenshot direction, positive ownership and an explicitly supported language", () => {
+  const evidence = {
+    ...source,
+    site: `${source.site} Browse the shots you take in the headset and save them straight to your Pictures folder.`,
+  };
+  for (const item of [
+    post("10001", {
+      text: "My Steam Frame: how can I copy screenshots from my PC to the headset?",
+    }),
+    post("10002", {
+      text: "Steam Frameを買った。PCからヘッドセットにスクショを転送したい",
+      language: "ja",
+    }),
+    post("10003", { text: "I don’t own a Steam Frame. Can I install an APK?" }),
+    post("10004", { text: "I have not bought a Steam Frame. How can I install an APK?" }),
+    post("10005", {
+      text: "¿Cómo uso Frame Control para hacer un sideload de este APK?",
+      language: "es",
+      lane: "mentions",
+    }),
+    post("10006", { language: null }),
+  ])
+    assert.isString(draftFor(item, evidence), item.text);
+  for (const text of [
+    "My Steam Frame: how can I browse screenshots?",
+    "My Steam Frame: how can I copy headset screenshots to my PC?",
+  ]) {
+    assert.isNotString(draftFor(post("10007", { text }), evidence), text);
+  }
+});
+
+it("blocks same-tag source edits and refuses an expired API request before HTTP", async () => {
+  const release = "Hardware smoke: unverified. APK installation is disabled in this version.";
+  const hash = Buffer.from(
+    await crypto.subtle.digest("SHA-256", new TextEncoder().encode(release)),
+  ).toString("hex");
+  assert.equal(
+    draftFor(post(), { ...source, release, releaseHash: hash }),
+    "release notes changed; catalogue review required",
+  );
+  assert.equal(
+    draftFor(post(), { ...source, siteHash: "changed" }),
+    "website changed; catalogue review required",
+  );
+  let requested = false;
+  const reader = createReader("test-token", async () => {
+    requested = true;
+    return Response.json({});
+  });
+  await expect(
+    reader.page("outreach", "query", {
+      sinceId: null,
+      nextToken: "old-token",
+      newestId: null,
+      startedAt: "2020-01-01T00:00:00Z",
+    }),
+  ).rejects.toThrow("continuation expired");
+  assert.isFalse(requested);
+  assert.equal(draftFor(post("10008", { language: "fr" }), source), "language needs manual review");
+});
