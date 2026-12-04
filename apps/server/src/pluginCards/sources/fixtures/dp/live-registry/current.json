@@ -1,0 +1,45 @@
+{
+  "slug": "demo",
+  "repos": [
+    {
+      "root": "/work/demo",
+      "worktrees": [
+        "/work/demo-api"
+      ]
+    }
+  ],
+  "orchestratorSession": "demo-session",
+  "orchestratorCwd": "/work/demo",
+  "orchestratorPid": 4242,
+  "closed": false,
+  "parts": {
+    "api": {
+      "wave": 2,
+      "running": 1,
+      "settled": 3,
+      "costUsd": 1.75,
+      "costState": "estimated",
+      "costByChild": {
+        "phase-executor:1|1|1000": 1.25,
+        "phase-executor:2|1|1000": 0.5
+      }
+    },
+    "docs": {
+      "wave": 1,
+      "running": 0,
+      "settled": 2,
+      "costUsd": 0.25,
+      "costState": "final"
+    }
+  },
+  "totalWave": 2,
+  "totalRunning": 1,
+  "totalSettled": 5,
+  "totalCostUsd": 2,
+  "totalCostState": "estimated",
+  "reportedCostUsd": 3,
+  "orchestratorCostUsd": 0.75,
+  "started": "2026-11-21T10:00:00Z",
+  "touched": "2026-11-21T10:01:00Z",
+  "liveUntil": "2026-11-21T10:02:30Z"
+}

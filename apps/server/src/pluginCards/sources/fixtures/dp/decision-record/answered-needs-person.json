@@ -1,0 +1,37 @@
+{
+  "schema": "decision/1",
+  "id": "guard-failure-api-w1-np-6e356134eaee",
+  "kind": "guard-failure",
+  "part": "api",
+  "wave": 1,
+  "phase": "",
+  "question": "Has the demo guard been reset?",
+  "options": [
+    {
+      "key": "resolved",
+      "label": "The demo guard is reset",
+      "command": ""
+    },
+    {
+      "key": "stop",
+      "label": "Park the initiative",
+      "command": ""
+    }
+  ],
+  "default": "",
+  "defaultReason": "",
+  "raisedAt": "2026-11-21T10:00:00Z",
+  "applyAfter": "0001-01-01T00:00:00Z",
+  "state": "answered",
+  "choice": "resolved",
+  "chosenBy": "person",
+  "protection": "",
+  "grant": "",
+  "needsPerson": true,
+  "recommended": "resolved",
+  "initiative": "demo",
+  "obligation": "wave-settle-api-w1",
+  "grantSession": "demo-session",
+  "grantGeneration": 1,
+  "resolvedAt": "2026-11-21T10:01:00Z"
+}

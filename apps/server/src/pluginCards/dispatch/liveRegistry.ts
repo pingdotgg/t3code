@@ -5,7 +5,8 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-// Registry files written by older dp builds lack the orchestrator fields and totalCostState.
+// Older dp builds lack the orchestrator fields and totalCostState. Every build omits zero or
+// empty reportedCostUsd, part costState and repo worktrees, so these decode to Go's zero values.
 export const DispatchLiveInitiative = Schema.Struct({
   slug: Schema.String,
   orchestratorSession: Schema.optionalKey(Schema.String),
@@ -17,13 +18,20 @@ export const DispatchLiveInitiative = Schema.Struct({
   totalSettled: Schema.Number,
   totalCostUsd: Schema.Number,
   totalCostState: Schema.optionalKey(Schema.String),
-  reportedCostUsd: Schema.Number,
+  reportedCostUsd: Schema.Number.pipe(Schema.withDecodingDefaultKey(Effect.succeed(0))),
   orchestratorCostUsd: Schema.optionalKey(Schema.Number),
   started: Schema.String,
   touched: Schema.String,
   liveUntil: Schema.String,
   repos: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ root: Schema.String, worktrees: Schema.Array(Schema.String) })),
+    Schema.Array(
+      Schema.Struct({
+        root: Schema.String,
+        worktrees: Schema.Array(Schema.String).pipe(
+          Schema.withDecodingDefaultKey(Effect.succeed([])),
+        ),
+      }),
+    ),
   ),
   parts: Schema.optionalKey(
     Schema.Record(
@@ -33,7 +41,7 @@ export const DispatchLiveInitiative = Schema.Struct({
         running: Schema.Number,
         settled: Schema.Number,
         costUsd: Schema.Number,
-        costState: Schema.String,
+        costState: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed(""))),
         costByChild: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number)),
       }),
     ),
