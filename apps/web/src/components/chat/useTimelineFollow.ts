@@ -312,12 +312,11 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     setTimelineAnchor(releaseChatTimelineAnchor);
     // The anchored end space must be gone before the scroll measures, or the
     // list lands short of the real end.
-    // The list is reused across threads, so a frame that outlived its visit
-    // would scroll the next thread.
-    const isStale = () => readCurrentVisit() !== visit;
     requestAnimationFrame(() => {
       const list = legendListRef.current;
-      if (!list || isStale()) return;
+      // The list is reused across threads; a frame that outlived its visit
+      // would scroll the next thread.
+      if (!list || readCurrentVisit() !== visit) return;
       void Promise.resolve(
         list.scrollToEnd?.({
           animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
@@ -326,8 +325,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
         settleListScroll(
           list,
           measuredEndOffset,
-          () =>
-            isStale() || readCurrentFollow().mode !== "following" || legendListRef.current !== list,
+          () => readCurrentFollow().mode !== "following" || legendListRef.current !== list,
         ),
       );
     });
