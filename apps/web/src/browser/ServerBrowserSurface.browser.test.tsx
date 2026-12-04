@@ -266,6 +266,175 @@ describe("ServerBrowserSurface frames", () => {
     expect(onNoFrames).toHaveBeenCalledOnce();
   });
 
+  it("releases held mouse buttons and keys before pausing when document becomes hidden", async () => {
+    setup();
+    let hidden = false;
+    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    const { screen, input, canvas } = await renderSurface("you");
+    await using _screen = screen;
+    canvas.width = 400;
+    canvas.height = 300;
+    // Synthetic pointers have no active pointer id to capture.
+    canvas.setPointerCapture = () => undefined;
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() => {
+      mocks.painted?.();
+      handlers.onViewport({ width: 400, height: 300 });
+    });
+
+    const rect = canvas.getBoundingClientRect();
+    const startX = rect.left + rect.width / 2;
+    const startY = rect.top + rect.height / 2;
+    const dragX = startX + 20;
+    const dragY = startY + 10;
+
+    let sentAtPause: PreviewStreamInput[] = [];
+    mocks.setPaused.mockImplementation((paused) => {
+      if (paused) sentAtPause = [...mocks.sent];
+    });
+
+    canvas.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        button: 0,
+        buttons: 1,
+        clientX: startX,
+        clientY: startY,
+        pointerType: "mouse",
+        bubbles: true,
+      }),
+    );
+    canvas.dispatchEvent(
+      new PointerEvent("pointermove", {
+        buttons: 1,
+        clientX: dragX,
+        clientY: dragY,
+        pointerType: "mouse",
+        bubbles: true,
+      }),
+    );
+    input.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Shift",
+        code: "ShiftLeft",
+        keyCode: 16,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    const downEvent = mocks.sent.find(
+      (entry): entry is Extract<PreviewStreamInput, { type: "mouse" }> =>
+        entry.type === "mouse" && entry.action === "down",
+    );
+    expect(downEvent).toMatchObject({ type: "mouse", action: "down", button: "left", buttons: 1 });
+
+    hidden = true;
+    await act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    expect(mocks.setPaused).toHaveBeenLastCalledWith(true);
+    expect(mocks.sent).toEqual(sentAtPause);
+    const moveIndex = sentAtPause.findIndex(
+      (entry) => entry.type === "mouse" && entry.action === "move",
+    );
+    const moveBeforePause = sentAtPause[moveIndex] as
+      | Extract<PreviewStreamInput, { type: "mouse" }>
+      | undefined;
+    expect(moveBeforePause).toBeDefined();
+    expect(moveBeforePause?.x).not.toBe(downEvent?.x);
+    const mouseUpIndex = sentAtPause.findIndex(
+      (entry) =>
+        entry.type === "mouse" &&
+        entry.action === "up" &&
+        entry.x === moveBeforePause?.x &&
+        entry.y === moveBeforePause?.y &&
+        entry.button === "left" &&
+        entry.buttons === 0 &&
+        entry.clickCount === 1 &&
+        entry.modifiers === 0,
+    );
+    expect(mouseUpIndex).toBeGreaterThan(moveIndex);
+    expect(sentAtPause.filter((entry) => entry.type === "key" && entry.action === "up")).toEqual([
+      {
+        type: "key",
+        action: "up",
+        key: "Shift",
+        code: "ShiftLeft",
+        keyCode: 16,
+        modifiers: 0,
+      },
+    ]);
+
+    // Returning and releasing the physical button after hiding must not emit a duplicate mouse-up.
+    mocks.sent.length = 0;
+    hidden = false;
+    await act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    canvas.dispatchEvent(
+      new PointerEvent("pointerup", {
+        button: 0,
+        buttons: 0,
+        clientX: dragX,
+        clientY: dragY,
+        pointerType: "mouse",
+        bubbles: true,
+      }),
+    );
+    expect(mocks.sent).toEqual([]);
+
+    // Chorded presses release every held button before pausing.
+    sentAtPause = [];
+    canvas.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        button: 0,
+        buttons: 1,
+        clientX: startX,
+        clientY: startY,
+        pointerType: "mouse",
+        bubbles: true,
+      }),
+    );
+    canvas.dispatchEvent(
+      new PointerEvent("pointermove", {
+        buttons: 3,
+        clientX: dragX,
+        clientY: dragY,
+        pointerType: "mouse",
+        bubbles: true,
+      }),
+    );
+    hidden = true;
+    await act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    expect(mocks.sent).toEqual(sentAtPause);
+    expect(sentAtPause.filter((entry) => entry.type === "mouse" && entry.action === "up")).toEqual([
+      {
+        type: "mouse",
+        action: "up",
+        x: moveBeforePause!.x,
+        y: moveBeforePause!.y,
+        button: "left",
+        buttons: 2,
+        clickCount: 1,
+        modifiers: 0,
+      },
+      {
+        type: "mouse",
+        action: "up",
+        x: moveBeforePause!.x,
+        y: moveBeforePause!.y,
+        button: "right",
+        buttons: 0,
+        clickCount: 1,
+        modifiers: 0,
+      },
+    ]);
+  });
+
   it("applies shrink hysteresis independently per axis so alternating aspect jitter does not thrash", async () => {
     setup();
     const container = document.createElement("div");
