@@ -101,6 +101,10 @@ export function createPreviewEnvironmentAtoms<R, E>(
       label: "environment-data:preview:stop-local-server",
       tag: WS_METHODS.previewStopLocalServer,
     }),
+    localServerReach: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:local-server-reach",
+      tag: WS_METHODS.previewLocalServerReach,
+    }),
     reportStatus: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:report-status",
       tag: WS_METHODS.previewReportStatus,

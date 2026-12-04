@@ -1,5 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the stop test drives real server processes.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 
 import { it as effectIt } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1315,4 +1317,59 @@ effectIt.live.skipIf(HostProcess.Platform.defaultValue() === "win32")(
         ),
       ),
     ),
+);
+
+const listenOn = (host: string) =>
+  Effect.acquireRelease(
+    Effect.promise(
+      () =>
+        new Promise<NodeNet.Server>((resolve) => {
+          const server = NodeNet.createServer((socket) => socket.destroy());
+          server.listen(0, host, () => resolve(server));
+        }),
+    ),
+    (server) => Effect.promise(() => new Promise((resolve) => server.close(resolve))),
+  ).pipe(Effect.map((server) => (server.address() as NodeNet.AddressInfo).port));
+
+const layerReach = layerProbeFailure(processProbeFailure);
+const hasAddressBeyondLoopback = Object.values(NodeOS.networkInterfaces()).some((entries) =>
+  entries?.some((entry) => !entry.internal && entry.family === "IPv4"),
+);
+
+effectIt.effect("tells a listening port from one that refuses", () =>
+  Effect.gen(function* () {
+    const closed = yield* listenOn("127.0.0.1").pipe(Effect.scoped);
+    const open = yield* listenOn("127.0.0.1");
+    expect(yield* PortScanner.dialOwnAddress("127.0.0.1", open)).toBe("accepted");
+    expect(yield* PortScanner.dialOwnAddress("127.0.0.1", closed)).toBe("refused");
+  }).pipe(Effect.scoped),
+);
+
+effectIt("calls a port loopback-only on proof alone", () => {
+  expect(PortScanner.provesLoopbackOnly(["accepted", "refused"], ["refused", "refused"])).toBe(
+    true,
+  );
+  // Reachable somewhere else, undecided, nothing to test against, or not listening at all.
+  expect(PortScanner.provesLoopbackOnly(["accepted"], ["refused", "accepted"])).toBe(false);
+  expect(PortScanner.provesLoopbackOnly(["accepted"], ["refused", "unknown"])).toBe(false);
+  expect(PortScanner.provesLoopbackOnly(["accepted"], [])).toBe(false);
+  expect(PortScanner.provesLoopbackOnly(["refused", "unknown"], ["refused"])).toBe(false);
+});
+
+effectIt.effect("does not call a server on every interface, or a closed port, loopback-only", () =>
+  Effect.gen(function* () {
+    const scanner = yield* PortScanner.PortDiscovery;
+    const closed = yield* listenOn("127.0.0.1").pipe(Effect.scoped);
+    expect(yield* scanner.loopbackOnly(yield* listenOn("0.0.0.0"))).toBe(false);
+    expect(yield* scanner.loopbackOnly(closed)).toBe(false);
+  }).pipe(Effect.scoped, Effect.provide(layerReach)),
+);
+
+effectIt.effect.skipIf(!hasAddressBeyondLoopback)(
+  "calls a server bound to 127.0.0.1 loopback-only",
+  () =>
+    Effect.gen(function* () {
+      const scanner = yield* PortScanner.PortDiscovery;
+      expect(yield* scanner.loopbackOnly(yield* listenOn("127.0.0.1"))).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(layerReach)),
 );

@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { isPrivateNetworkHost, isPublicFaviconHost } from "@t3tools/shared/hostClassification";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const readPreparedConnection = vi.fn();
 const env = vi.hoisted(() => ({ isElectron: false }));
@@ -20,20 +20,56 @@ describe("browser target resolver", () => {
   });
 
   it("refuses a system-browser localhost URL the client has no route to", async () => {
-    const { resolveReachableExternalServerUrl } = await import("./browserTargetResolver");
+    const { resolveWebSystemBrowserUrl } = await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-1");
+    const provesLoopbackOnly = vi.fn(() => Promise.resolve(false));
+    const resolve = () =>
+      resolveWebSystemBrowserUrl(
+        environmentId,
+        "http://localhost:3000/docs?x=1#top",
+        provesLoopbackOnly,
+      );
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com" });
-    expect(() =>
-      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
-    ).toThrow();
+    await expect(resolve()).rejects.toThrow();
     readPreparedConnection.mockReturnValue(undefined);
-    expect(() =>
-      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
-    ).toThrow();
+    await expect(resolve()).rejects.toThrow();
+    expect(provesLoopbackOnly).not.toHaveBeenCalled();
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
-    expect(
-      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs?x=1#top"),
-    ).toBe("http://192.168.1.25:3000/docs?x=1#top");
+    await expect(resolve()).resolves.toEqual({
+      url: "http://192.168.1.25:3000/docs?x=1#top",
+      refused: false,
+    });
+  });
+
+  it("refuses the private address of a server its environment proves is loopback-only", async () => {
+    const { resolveWebSystemBrowserUrl } = await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    const link = "http://127.0.0.1:42563/config.json";
+    // The https cases are the ones the page itself cannot test: mixed content blocks the request.
+    for (const httpBaseUrl of ["https://box.tailnet.ts.net", "http://100.64.0.7:3773"]) {
+      readPreparedConnection.mockReturnValue({ httpBaseUrl });
+      const host = new URL(httpBaseUrl).hostname;
+      await expect(
+        resolveWebSystemBrowserUrl(environmentId, link, () => Promise.resolve(true)),
+      ).resolves.toEqual({ url: `http://${host}:42563/config.json`, refused: true });
+      await expect(
+        resolveWebSystemBrowserUrl(environmentId, link, () => Promise.resolve(false)),
+      ).resolves.toEqual({ url: `http://${host}:42563/config.json`, refused: false });
+    }
+  });
+
+  it("opens a loopback-only server when the environment is on the browser's machine", async () => {
+    const { resolveWebSystemBrowserUrl } = await import("./browserTargetResolver");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://127.0.0.1:3773" });
+    const provesLoopbackOnly = vi.fn(() => Promise.resolve(true));
+    await expect(
+      resolveWebSystemBrowserUrl(
+        EnvironmentId.make("environment-1"),
+        "http://127.0.0.1:42563/config.json",
+        provesLoopbackOnly,
+      ),
+    ).resolves.toEqual({ url: "http://localhost:42563/config.json", refused: false });
+    expect(provesLoopbackOnly).not.toHaveBeenCalled();
   });
 
   it("normalizes schemeless localhost server-picker values", async () => {
@@ -213,62 +249,5 @@ describe("browser target resolver", () => {
     ];
     expect(nonPublic.filter(isPublicFaviconHost)).toEqual([]);
     expect(publicHosts.filter((host) => !isPublicFaviconHost(host))).toEqual([]);
-  });
-});
-
-describe("refusesConnection", () => {
-  afterEach(() => vi.unstubAllGlobals());
-
-  const probe = async (pageUrl: string, target: string, fetch: () => Promise<unknown>) => {
-    const fetchMock = vi.fn((_url: string, _init: RequestInit) => fetch());
-    vi.stubGlobal("window", { location: new URL(pageUrl) });
-    vi.stubGlobal("fetch", fetchMock);
-    const { refusesConnection } = await import("./browserTargetResolver");
-    return { refuses: await refusesConnection(target), fetchMock };
-  };
-  const refused = () => Promise.reject(new TypeError("Failed to fetch"));
-
-  it("reports the page's own host refusing a port, probing only the origin", async () => {
-    const { refuses, fetchMock } = await probe(
-      "http://100.64.0.7:3773/",
-      "http://100.64.0.7:42563/config.json?once=1",
-      refused,
-    );
-    expect(refuses).toBe(true);
-    // A no-cors request may not set a redirect mode: Chromium rejects it before connecting.
-    expect(fetchMock).toHaveBeenCalledWith("http://100.64.0.7:42563", {
-      method: "HEAD",
-      mode: "no-cors",
-      cache: "no-store",
-      credentials: "omit",
-      signal: expect.any(AbortSignal),
-    });
-  });
-
-  it("does not report an answering port, whatever it answers", async () => {
-    const { refuses } = await probe("http://100.64.0.7:3773/", "http://100.64.0.7:5173/", () =>
-      Promise.resolve({ type: "opaque", status: 0 }),
-    );
-    expect(refuses).toBe(false);
-  });
-
-  it("does not report a probe that ran out of time", async () => {
-    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(AbortSignal.abort());
-    const { refuses } = await probe("http://100.64.0.7:3773/", "http://100.64.0.7:5173/", refused);
-    expect(refuses).toBe(false);
-  });
-
-  it("leaves addresses the page cannot probe reliably to the new tab", async () => {
-    for (const [pageUrl, target] of [
-      ["https://box.tailnet.ts.net/", "http://box.tailnet.ts.net:5173/"],
-      ["https://app.example.com/", "http://192.168.1.25:5173/"],
-      ["http://192.168.1.10:3773/", "http://192.168.1.25:5173/"],
-      ["https://box.tailnet.ts.net/", "https://box.tailnet.ts.net:5173/"],
-      ["http://localhost:3773/", "http://localhost:5173/"],
-    ] as const) {
-      const { refuses, fetchMock } = await probe(pageUrl, target, refused);
-      expect(refuses, `${pageUrl} -> ${target}`).toBe(false);
-      expect(fetchMock).not.toHaveBeenCalled();
-    }
   });
 });

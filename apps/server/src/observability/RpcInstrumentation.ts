@@ -266,6 +266,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeHtmlPreviewTheme]: "preview",
   [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
   [WS_METHODS.previewStopLocalServer]: "preview",
+  [WS_METHODS.previewLocalServerReach]: "preview",
   [WS_METHODS.deviceConfigure]: "device",
   [WS_METHODS.deviceTestHost]: "device",
   [WS_METHODS.deviceEasAccount]: "device",

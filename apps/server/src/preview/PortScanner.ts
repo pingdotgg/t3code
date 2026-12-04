@@ -10,6 +10,8 @@ import { signalProcessGroup } from "@t3tools/provider-core/server/processGroup";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
 import { isLoopbackHost, LSOF_LOCAL_HOST_TOKENS } from "@t3tools/shared/preview";
+import * as NodeNet from "node:net";
+import * as NodeOS from "node:os";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -66,6 +68,11 @@ export class PortDiscovery extends Context.Service<
     readonly watchAgentCommandStops: (
       watcher: AgentCommandStopWatcher,
     ) => Effect.Effect<void, never, Scope.Scope>;
+    /**
+     * True only on proof that a port serves this machine alone: it accepts on loopback and
+     * refuses on every other interface. No other machine reaches such a port at any address.
+     */
+    readonly loopbackOnly: (port: number) => Effect.Effect<boolean>;
     /** Stops a listed server's process group, never this server, an agent CLI, or a shell. */
     readonly stopServer: (
       input: PreviewStopLocalServerInput,
@@ -106,6 +113,42 @@ const PS_TIMEOUT_MS = 5_000;
 const PS_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const STOP_GRACE_MS = 3_000;
 const STOP_POLL_INTERVAL = Duration.millis(250);
+const REACH_DIAL_TIMEOUT_MS = 500;
+const REACH_LOOPBACK_ADDRESSES = ["127.0.0.1", "::1"];
+
+type DialOutcome = "accepted" | "refused" | "unknown";
+
+/** Only a refusal proves no listener; a timeout or an unroutable address proves nothing. */
+export const dialOwnAddress = (host: string, port: number) =>
+  Effect.callback<DialOutcome>((resume) => {
+    const socket = NodeNet.connect({ host, port });
+    const settle = (outcome: DialOutcome) => {
+      socket.destroy();
+      resume(Effect.succeed(outcome));
+    };
+    socket.setTimeout(REACH_DIAL_TIMEOUT_MS, () => settle("unknown"));
+    socket.once("connect", () => settle("accepted"));
+    socket.once("error", (error: NodeJS.ErrnoException) =>
+      settle(error.code === "ECONNREFUSED" ? "refused" : "unknown"),
+    );
+    return Effect.sync(() => socket.destroy());
+  });
+
+export const provesLoopbackOnly = (
+  loopback: ReadonlyArray<DialOutcome>,
+  beyond: ReadonlyArray<DialOutcome>,
+): boolean =>
+  loopback.includes("accepted") &&
+  beyond.length > 0 &&
+  beyond.every((outcome) => outcome === "refused");
+
+/** This machine's addresses other machines can dial; a link-local one needs a zone to dial. */
+const addressesBeyondLoopback = (): ReadonlyArray<string> =>
+  Object.values(NodeOS.networkInterfaces()).flatMap((entries) =>
+    (entries ?? [])
+      .filter((entry) => !entry.internal && !(entry.family === "IPv6" && entry.scopeid !== 0))
+      .map((entry) => entry.address),
+  );
 
 type Listener = (servers: ReadonlyArray<DiscoveredLocalServer>) => Effect.Effect<void>;
 
@@ -1322,6 +1365,18 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     // Subscribers see the server leave now rather than on the next poll.
     signalUntilStopped(input).pipe(Effect.andThen(pollIfRetained));
 
+  const loopbackOnly: PortDiscovery["Service"]["loopbackOnly"] = Effect.fn(
+    "PortDiscovery.loopbackOnly",
+  )(function* (port) {
+    const dialAll = (hosts: ReadonlyArray<string>) =>
+      Effect.forEach(hosts, (host) => dialOwnAddress(host, port), { concurrency: "unbounded" });
+    const [loopback, beyond] = yield* Effect.all(
+      [dialAll(REACH_LOOPBACK_ADDRESSES), dialAll(addressesBeyondLoopback())],
+      { concurrency: "unbounded" },
+    );
+    return provesLoopbackOnly(loopback, beyond);
+  });
+
   return PortDiscovery.of({
     scan: scanOnce,
     subscribe,
@@ -1331,6 +1386,7 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     trackAgent,
     watchAgentCommandStops,
     stopServer,
+    loopbackOnly,
   });
 }).pipe(Effect.withSpan("PortDiscovery.make"));
 

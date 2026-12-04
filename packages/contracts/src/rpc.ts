@@ -352,6 +352,8 @@ import {
   PreviewClearProfileError,
   PreviewClearProfileInput,
   PreviewReportProfilesInput,
+  PreviewLocalServerReach,
+  PreviewLocalServerReachInput,
   PreviewStopLocalServerError,
   PreviewStopLocalServerInput,
   PreviewOpenInput,
@@ -591,6 +593,7 @@ export const WS_METHODS = {
   previewReportProfiles: "preview.reportProfiles",
   previewReportStatus: "preview.reportStatus",
   previewStopLocalServer: "preview.stopLocalServer",
+  previewLocalServerReach: "preview.localServerReach",
 
   deviceConfigure: "device.configure",
   deviceList: "device.list",
@@ -2161,6 +2164,12 @@ const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, 
   error: Schema.Union([PreviewStopLocalServerError, EnvironmentAuthorizationError]),
 });
 
+const WsPreviewLocalServerReachRpc = Rpc.make(WS_METHODS.previewLocalServerReach, {
+  payload: PreviewLocalServerReachInput,
+  success: PreviewLocalServerReach,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscoveredLocalServers, {
   payload: Schema.Struct({
     configuredUrls: Schema.optional(ConfiguredLocalServerUrls),
@@ -2834,6 +2843,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribePreviewEventsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,
+  WsPreviewLocalServerReachRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

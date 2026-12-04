@@ -111,41 +111,18 @@ export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl:
 export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, false);
 
-/** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
-export const resolveReachableExternalServerUrl = (
+/**
+ * Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's
+ * loopback. `refused` is the environment's proof that the port serves only its own machine, so
+ * its private address does not serve it; the page cannot test that address itself from https.
+ */
+export const resolveWebSystemBrowserUrl = async (
   environmentId: EnvironmentId,
   rawUrl: string,
-): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
-
-const REFUSAL_PROBE_TIMEOUT_MS = 750;
-
-/**
- * True only on proof that nothing answers at an address the swap above produced. Only this page's
- * own plain-http host is probed: a failed fetch to any other address can be the browser's
- * mixed-content, certificate or local-network policy, none of which stops a new tab.
- */
-export const refusesConnection = async (url: string): Promise<boolean> => {
-  const target = new URL(url);
-  if (
-    target.protocol !== "http:" ||
-    window.location.protocol !== "http:" ||
-    target.hostname !== window.location.hostname ||
-    isLoopbackHost(target.hostname)
-  ) {
-    return false;
-  }
-  const timeout = AbortSignal.timeout(REFUSAL_PROBE_TIMEOUT_MS);
-  try {
-    // The origin alone, so a link that acts when requested is fetched only by the tab.
-    await fetch(target.origin, {
-      method: "HEAD",
-      mode: "no-cors",
-      cache: "no-store",
-      credentials: "omit",
-      signal: timeout,
-    });
-    return false;
-  } catch {
-    return !timeout.aborted;
-  }
+  provesLoopbackOnly: () => Promise<boolean>,
+): Promise<{ readonly url: string; readonly refused: boolean }> => {
+  const url = resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
+  // A loopback address is the browser's own machine, where a loopback-only server answers.
+  const refused = !isLoopbackHost(new URL(url).hostname) && (await provesLoopbackOnly());
+  return { url, refused };
 };

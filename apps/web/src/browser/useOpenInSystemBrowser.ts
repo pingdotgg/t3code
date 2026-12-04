@@ -12,13 +12,14 @@ import {
   forwardPort,
   useForwardLocality,
 } from "~/state/portForwards";
+import { previewEnvironment } from "~/state/preview";
 import { useEnvironmentScope } from "~/state/session";
+import { useAtomCommand } from "~/state/use-atom-command";
 
-import {
-  refusesConnection,
-  resolveReachableExternalServerUrl,
-  tunnelsEnvironmentLoopback,
-} from "./browserTargetResolver";
+import { resolveWebSystemBrowserUrl, tunnelsEnvironmentLoopback } from "./browserTargetResolver";
+
+// Short enough that the new tab still opens on the click's user activation.
+const LOCAL_SERVER_REACH_TIMEOUT_MS = 1_000;
 
 /** The port of an http(s) URL on localhost, 127.0.0.1 or ::1; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {
@@ -46,6 +47,10 @@ export function useOpenInSystemBrowser(
     environment?.connection.phase === "connected" &&
     canForwardPorts(environment);
   const locality = useForwardLocality(forwardable ? environmentId : null);
+  const localServerReach = useAtomCommand(previewEnvironment.localServerReach, {
+    reportFailure: false,
+    reportDefect: false,
+  });
   return async (url) => {
     const api = readLocalApi();
     if (!api) throw new Error(m(msg("Link opening is unavailable.")));
@@ -62,22 +67,25 @@ export function useOpenInSystemBrowser(
       );
     if (!isElectron) {
       // No forward on the web: use the environment's own private address, or refuse.
-      let reachable: string;
-      try {
-        reachable = resolveReachableExternalServerUrl(environmentId, url);
-      } catch {
+      const target = await resolveWebSystemBrowserUrl(environmentId, url, async () => {
+        // An environment that cannot answer in time, or predates the question, proves nothing.
+        const reach = await localServerReach(
+          { environmentId, input: { port } },
+          { signal: AbortSignal.timeout(LOCAL_SERVER_REACH_TIMEOUT_MS) },
+        );
+        return reach._tag === "Success" && reach.value.loopbackOnly;
+      }).catch(() => {
         throw unreachable();
-      }
-      // That address serves only what listens beyond loopback; a 127.0.0.1-only server refuses it.
-      if (await refusesConnection(reachable)) {
-        const host = new URL(reachable).host;
+      });
+      if (target.refused) {
+        const host = new URL(target.url).host;
         throw new Error(
           m(
             msg`Nothing answers at ${{ host }}. The server on localhost:${{ port }} may only accept connections from its own machine.`,
           ),
         );
       }
-      await api.shell.openExternal(reachable);
+      await api.shell.openExternal(target.url);
       return;
     }
     if (locality === "local" || !tunnelsEnvironmentLoopback(environment?.entry.target)) {
