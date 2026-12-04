@@ -36,6 +36,11 @@ import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
 import { idleWakeCommand } from "../fork/idleWake/idleWakeCommand.ts";
+import {
+  threadSendDeliveryText,
+  threadSendForkArgs,
+  threadSendForkFlags,
+} from "../fork/threadSend/threadSendCli.ts";
 import { unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 
@@ -1087,6 +1092,7 @@ const threadSendCommand = Command.make("send", {
   outputSchema: outputSchemaFlag,
   wait: waitFlag,
   json: jsonFlag,
+  ...threadSendForkFlags,
 }).pipe(
   Command.withDescription(
     "Send a message to a thread. A busy thread gets it as its next turn; nothing is interrupted.",
@@ -1103,7 +1109,7 @@ const threadSendCommand = Command.make("send", {
           const followWakes = flags.wait ? yield* threadIsIdle(tools, threadId) : false;
           const sent = yield* tools.call(
             "t3_thread_send",
-            { threadId, message, mode: "queue", ...output },
+            { threadId, message, mode: "queue", ...output, ...threadSendForkArgs(flags) },
             OrchestratorMcpThreadSendResult,
           );
           if (flags.wait && "runId" in sent) {
@@ -1114,9 +1120,7 @@ const threadSendCommand = Command.make("send", {
               followWakes,
             });
           }
-          yield* flags.json
-            ? printJson(sent)
-            : Console.log(sent.delivery === "queued" ? "Queued." : "Sent.");
+          yield* flags.json ? printJson(sent) : Console.log(threadSendDeliveryText(sent.delivery));
         }),
       );
     }).pipe(reportThreadErrors),

@@ -604,7 +604,7 @@ const make = Effect.gen(function* () {
     const untilExpiry = Effect.sleep(
       Math.max(0, Date.parse(share.expiresAt) - DateTime.toEpochMillis(yield* DateTime.now)),
     );
-    const openingSnapshot = buildBoundedThreadStreamSnapshot({
+    let openingSnapshot = buildBoundedThreadStreamSnapshot({
       snapshotSequence: snapshot.snapshotSequence,
       window: ChatGuestShare.chatWindow(snapshot),
       projection: {
@@ -613,6 +613,7 @@ const make = Effect.gen(function* () {
         visibleTurnItems: snapshot.projection.visibleTurnItems.map(rowWithoutFileText),
       },
     });
+    openingSnapshot = ChatGuestShare.filterOpeningSnapshot(openingSnapshot);
     const opening: ReadonlyArray<GuestStreamEvent> = [
       { type: "view", view: initialView },
       { type: "thread", item: openingSnapshot },
@@ -710,11 +711,12 @@ const make = Effect.gen(function* () {
     const page = yield* orchestrator
       .getThreadHistoryPage(thread.id, cursor)
       .pipe(Effect.mapError(() => unavailable));
+    const items = ChatGuestShare.filterHistoryItems(page.items);
     rememberSent(
       share.id,
-      page.items.map((row) => row.item),
+      items.map((row) => row.item),
     );
-    return { ...page, items: page.items.map(rowWithoutFileText) };
+    return { ...page, items: items.map(rowWithoutFileText) };
   });
 
   const commandOutput = Effect.fn("GuestShareService.commandOutput")(function* (

@@ -6,6 +6,7 @@ import {
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
   type IdleCompactionLevel,
+  isSilentTriggerMessageId,
   type OrchestrationV2UserMessageInputIntent,
   ScheduledTaskId,
 } from "@t3tools/contracts";
@@ -112,8 +113,9 @@ export function resolveUserMessagePresentation(message: {
   return {
     // The agent needs words to start a turn; people sent only the attachments.
     text: isAttachmentOnlyBootstrapPrompt(message.text) ? "" : message.text,
-    attribution:
-      message.createdBy !== "agent"
+    attribution: isSilentTriggerMessageId(message.id)
+      ? "t3code"
+      : message.createdBy !== "agent"
         ? null
         : message.creationSource === "server"
           ? "t3code"

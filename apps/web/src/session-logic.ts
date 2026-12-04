@@ -3,6 +3,7 @@ import { msg, plural, part } from "gt-react";
 import { resolveThreadWorkingStartedAt } from "@t3tools/client-runtime/state/models";
 import {
   type AssetResource,
+  isSilentTriggerMessageId,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ExecutionNode,
@@ -636,6 +637,12 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
     if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&
+      isSilentTriggerMessageId(item.messageId) &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+    )
+      continue;
+    if (
+      item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
       item.status === "pending"
     )
@@ -811,6 +818,7 @@ export function deriveTimelineEntriesFromVisibleTurnItems(
   ]);
   for (const message of input.anchoredMessages ?? []) {
     if (retainedMessageIds.has(message.id)) continue;
+    if (message.role === "user" && isSilentTriggerMessageId(message.id)) continue;
     retainedMessageIds.add(message.id);
     const entry: TimelineEntry = {
       id: message.id,

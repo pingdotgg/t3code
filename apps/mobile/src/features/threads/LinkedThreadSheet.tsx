@@ -15,7 +15,7 @@ import {
   turnItemDetailRevision,
   turnItemOutputText,
 } from "@t3tools/client-runtime/work-log/item-detail";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, isSilentTriggerMessageId, ThreadId } from "@t3tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type * as React from "react";
@@ -167,6 +167,7 @@ function LinkedThreadEntry(props: {
     return <SelectableMarkdownText markdown={entry.text} textStyle={styles.nativeTextStyle} />;
   }
   if (entry.type !== "message" || entry.message.text.trim() === "") return null;
+  if (entry.message.role === "user" && isSilentTriggerMessageId(entry.message.id)) return null;
   return entry.message.role === "user" ? (
     <View className="max-w-[88%] self-end rounded-2xl bg-user-bubble px-3.5 py-2.5">
       <Text selectable className="text-sm text-user-bubble-foreground">

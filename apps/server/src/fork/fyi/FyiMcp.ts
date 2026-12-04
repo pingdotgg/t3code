@@ -2,6 +2,7 @@ import {
   FYI_TEXT_MAX_CHARS,
   fyiShownState,
   OrchestratorMcpFailure,
+  silentTriggerMessageId,
   type CommandId,
   type MessageId,
   type OrchestrationV2AppThread,
@@ -46,7 +47,9 @@ export const sendFyi = Effect.fn("FyiMcp.sendFyi")(function* (input: {
       message: `An FYI holds at most ${FYI_TEXT_MAX_CHARS.toLocaleString("en-US")} characters. Send a shorter note, or use mode "queue".`,
     });
   }
-  const { messageId, commandId } = yield* input.ids;
+  const { messageId: baseMessageId, commandId } = yield* input.ids;
+  const silent = send.silent === true;
+  const messageId = silent ? silentTriggerMessageId(baseMessageId) : baseMessageId;
   yield* input.threadManagement
     .postFyi({
       projectId: input.thread.projectId,

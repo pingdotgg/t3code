@@ -1,0 +1,44 @@
+import * as Schema from "effect/Schema";
+
+import { MessageId, ThreadId } from "../baseSchemas.ts";
+
+/** Prefix on `messageId` for silent system triggers hidden from Chat and Classic timelines. */
+export const SILENT_TRIGGER_MESSAGE_ID_PREFIX = "message:silent:" as const;
+
+export function isSilentTriggerMessageId(messageId: string | null | undefined): boolean {
+  return typeof messageId === "string" && messageId.startsWith(SILENT_TRIGGER_MESSAGE_ID_PREFIX);
+}
+
+export function silentTriggerMessageId(base: MessageId): MessageId {
+  return isSilentTriggerMessageId(base)
+    ? base
+    : MessageId.make(`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}${base}`);
+}
+
+export const ThreadSendOptionFields = {
+  idleOnly: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Start only when idle; skip otherwise without queueing.",
+    }),
+  ),
+  silent: Schema.optional(
+    Schema.Boolean.annotate({
+      description: "Hide trigger from Chat and Classic timelines.",
+    }),
+  ),
+} as const;
+
+export const ThreadSendCommandFields = {
+  /** Start only when the thread is idle under lock; skip without creating a message or run. */
+  idleOnly: Schema.optional(Schema.Literal(true)),
+} as const;
+
+/** An idle-only send skipped because the thread was busy or ineligible. */
+export const OrchestratorMcpThreadSendSkippedResult = Schema.Struct({
+  threadId: ThreadId,
+  link: Schema.optional(Schema.String),
+  delivery: Schema.Literal("skipped"),
+  reason: Schema.String,
+});
+export type OrchestratorMcpThreadSendSkippedResult =
+  typeof OrchestratorMcpThreadSendSkippedResult.Type;

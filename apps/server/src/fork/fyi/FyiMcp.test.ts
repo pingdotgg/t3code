@@ -256,7 +256,9 @@ it.effect(
         assert.strictEqual(held.delivery, "held");
         assert.notProperty(held, "runId");
         assert.notProperty(held, "taskId");
-        assert.strictEqual(held.messageId, posted[0]?.messageId);
+        if (held.delivery === "held") {
+          assert.strictEqual(held.messageId, posted[0]?.messageId);
+        }
         assert.strictEqual(posted[0]?.text, "main moved");
         assert.strictEqual(yield* Ref.get(sent), 0, "an FYI sends no turn");
       }).pipe(

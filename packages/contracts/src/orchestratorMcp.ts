@@ -46,6 +46,10 @@ import {
 import { ProviderOptionSelection, ProviderOptionSelectionValue } from "./model.ts";
 import { ModelSelection } from "./modelSelection.ts";
 import { ProviderDriverKind, ProviderInstanceId } from "./providerInstance.ts";
+import {
+  OrchestratorMcpThreadSendSkippedResult,
+  ThreadSendOptionFields,
+} from "./fork/threadSendOptions.ts";
 
 const OrchestratorMcpPrompt = TrimmedNonEmptyString.check(Schema.isMaxLength(120_000));
 const OrchestratorMcpTitle = TrimmedNonEmptyString.check(Schema.isMaxLength(512));
@@ -574,6 +578,7 @@ export const OrchestratorMcpThreadSendInput = Schema.Struct({
     }),
   ),
   clientRequestId: Schema.optional(OrchestratorMcpClientRequestId),
+  ...ThreadSendOptionFields,
 });
 export type OrchestratorMcpThreadSendInput = typeof OrchestratorMcpThreadSendInput.Type;
 
@@ -598,6 +603,7 @@ const OrchestratorMcpThreadSendHeldResult = Schema.Struct({
 export const OrchestratorMcpThreadSendResult = Schema.Union([
   OrchestratorMcpThreadSendRunResult,
   OrchestratorMcpThreadSendHeldResult,
+  OrchestratorMcpThreadSendSkippedResult,
 ]);
 export type OrchestratorMcpThreadSendResult = typeof OrchestratorMcpThreadSendResult.Type;
 

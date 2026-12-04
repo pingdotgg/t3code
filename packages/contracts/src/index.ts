@@ -43,6 +43,7 @@ export * from "./fork/anytaskDashboard.ts";
 export * from "./fork/hostMonitor.ts";
 export * from "./fork/idleWake.ts";
 export * from "./fork/chatMode.ts";
+export * from "./fork/threadSendOptions.ts";
 export * from "./managedPolicy.ts";
 export * from "./agentTools.ts";
 export * from "./git.ts";

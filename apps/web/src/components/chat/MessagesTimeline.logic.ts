@@ -59,6 +59,7 @@ import {
   idleCompactionOf,
   isCompactionCommandMessage,
   isOrchestrationV2WorkActive,
+  isSilentTriggerMessageId,
   type MessageId,
   type IdleCompactionLevel,
   type WorktreeSetupSnapshot,
@@ -2346,6 +2347,13 @@ export function deriveMessagesTimelineRows(
         createdAt: timelineEntry.createdAt,
         projectedItem: timelineEntry.projectedItem,
       });
+      continue;
+    }
+
+    if (
+      timelineEntry.message.role === "user" &&
+      isSilentTriggerMessageId(timelineEntry.message.id)
+    ) {
       continue;
     }
 

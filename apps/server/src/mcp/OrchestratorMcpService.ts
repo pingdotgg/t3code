@@ -142,6 +142,11 @@ import {
 } from "./delegatedTaskModes.ts";
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
 import { fyiRunsByThread, fyiTimelineFields, sendFyi } from "../fork/fyi/FyiMcp.ts";
+import {
+  catchIdleOnlySkipped,
+  resolveThreadSendDispatchOptions,
+  validateThreadSendOptions,
+} from "../fork/threadSend/threadSend.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -3877,6 +3882,10 @@ const make = Effect.gen(function* () {
       yield* assertTargetWithinLimits(limits, target.thread);
 
       const mode = input.mode ?? "auto";
+      const optionError = validateThreadSendOptions(input);
+      if (optionError !== undefined) {
+        return yield* failure("invalid_request", optionError);
+      }
       if (mode === "fyi") {
         return yield* sendFyi({
           scope,
@@ -3896,11 +3905,14 @@ const make = Effect.gen(function* () {
         });
       }
       const key = yield* requestKey(input.clientRequestId);
-      const messageId = stableOperationMessageId({
-        scope,
-        requestKey: key,
-        operation: "thread-send",
-      });
+      const sendOptions = resolveThreadSendDispatchOptions(
+        input,
+        stableOperationMessageId({
+          scope,
+          requestKey: key,
+          operation: "thread-send",
+        }),
+      );
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -3915,16 +3927,21 @@ const make = Effect.gen(function* () {
           ...(parent === undefined && scope.client?.senderThread !== undefined
             ? { linkedSender: scope.client.senderThread }
             : {}),
-          messageId,
+          messageId: sendOptions.messageId,
           text: input.message,
           attachments: [],
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
-          createdBy: "agent",
+          ...(sendOptions.idleOnly === true ? { idleOnly: true as const } : {}),
+          createdBy: sendOptions.createdBy,
           creationSource: "mcp",
         })
         .pipe(
+          catchIdleOnlySkipped(
+            input.threadId,
+            threadLinkFor(scope, input.threadId, target.thread.title),
+          ),
           Effect.mapError((error) =>
             isThreadManagementError(error)
               ? threadManagementFailure(error)
@@ -3934,10 +3951,11 @@ const make = Effect.gen(function* () {
                 ),
           ),
         );
+      if (result.delivery === "skipped") return result;
       return {
         threadId: input.threadId,
         link: threadLinkFor(scope, input.threadId, target.thread.title),
-        messageId,
+        messageId: sendOptions.messageId,
         runId: result.run.id,
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),
         status: result.run.status,

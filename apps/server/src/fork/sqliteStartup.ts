@@ -1,4 +1,4 @@
-import { CHAT_THREAD_TAG } from "@t3tools/contracts";
+import { CHAT_THREAD_TAG, SILENT_TRIGGER_MESSAGE_ID_PREFIX } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -33,7 +33,9 @@ export const syncChatMessageSearchTriggers = Effect.fn(
     typeof updateSql !== "string" ||
     typeof deleteSql !== "string" ||
     !insertSql.includes(CHAT_THREAD_TAG) ||
-    !updateSql.includes(CHAT_THREAD_TAG);
+    !updateSql.includes(CHAT_THREAD_TAG) ||
+    !insertSql.includes(SILENT_TRIGGER_MESSAGE_ID_PREFIX) ||
+    !updateSql.includes(SILENT_TRIGGER_MESSAGE_ID_PREFIX);
   if (!needsSync) return;
 
   yield* sql.withTransaction(

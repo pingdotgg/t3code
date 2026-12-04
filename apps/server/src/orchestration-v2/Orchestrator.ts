@@ -33,6 +33,7 @@ import {
   isDeliveredProviderTurn,
   isOrchestrationV2WorkActive,
   isProviderNativeSubagentThread,
+  isSilentTriggerMessageId,
   MessageId,
   type NodeId,
   type ModelSelection,
@@ -212,6 +213,11 @@ import {
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import { fyiAlreadyPosted, fyiPostRefusal, fyiWakeGate, waitingFyi } from "../fork/fyi/Fyi.ts";
 import { idleWakeDispatchRefusal } from "../fork/idleWake/idleWakeGate.ts";
+import {
+  assertIdleOnlyCommandUnderLock,
+  IDLE_ONLY_PROJECTION_FILTER,
+  OrchestratorIdleOnlySkippedError,
+} from "../fork/threadSend/threadSend.ts";
 import {
   isStaleTransientRetry,
   isTransientRetry,
@@ -456,6 +462,7 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorFyiWakeNotDueError,
   OrchestratorIdleWakeNotIdleError,
+  OrchestratorIdleOnlySkippedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
 
@@ -3835,9 +3842,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // Stop drops a steer it reached; say so, as the adapter does for steers it still held.
       if (yield* projectionStore.hasRunInterruptRequest(threadId, run.id)) {
         const now = yield* DateTime.now;
-        yield* writeSystemEvents([
+        const stopEvents = [
           {
-            type: "turn-item.updated",
+            type: "turn-item.updated" as const,
             threadId,
             runId: run.id,
             ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
@@ -3846,7 +3853,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: { ...item, status: "cancelled" as const, completedAt: now, updatedAt: now },
           },
           {
-            type: "turn-item.updated",
+            type: "turn-item.updated" as const,
             threadId,
             runId: run.id,
             ...(item.nodeId === null ? {} : { nodeId: item.nodeId }),
@@ -3874,7 +3881,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               updatedAt: now,
             },
           },
-        ]);
+        ];
+        yield* writeSystemEvents(
+          isSilentTriggerMessageId(message.id) ? stopEvents.slice(0, 1) : stopEvents,
+        );
         continue;
       }
       // The message's first steer effect recorded which runs were queued before it was sent; a
@@ -17609,12 +17619,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
     }
 
+    if (command.type === "message.dispatch" && command.idleOnly === true) {
+      yield* assertIdleOnlyCommandUnderLock({
+        command,
+        findThread,
+        getRecords: (threadId) =>
+          projectionStore
+            .getThreadRecords(
+              threadId,
+              ["runs", "turnItems", "runtimeRequests"],
+              IDLE_ONLY_PROJECTION_FILTER,
+            )
+            .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause }))),
+        isProviderEnabled: (projectId, instanceId) =>
+          serverSettings.getSettings.pipe(
+            Effect.orDie,
+            Effect.map((settings) =>
+              resolveProjectProviderInstanceEnabled(settings, projectId, instanceId),
+            ),
+          ),
+        isWorktreeHeld: worktreeSetupTracker.workspaceIsHeld,
+      });
+    }
+
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.
     // A restart continuation resumes the ended run, so it must not be overtaken by the queue.
     // A steer follow-up takes its place first and starts the queue after it commits. A send that
     // beats the run-end reaction places the ended run's unread steers before it starts anything.
     if (
       command.type === "message.dispatch" &&
+      command.idleOnly !== true &&
       command.restartContinuationOfRunId === undefined &&
       command.steerFollowUpOfRunId === undefined &&
       (command.dispatchMode.type === "start_immediately" ||
@@ -17664,6 +17698,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
             cause._tag === "OrchestratorIdleWakeNotIdleError" ||
+            cause._tag === "OrchestratorIdleOnlySkippedError" ||
             (command.type === "message.dispatch" && command.fyiWake === true)
           ) {
             return yield* cause;
@@ -17902,6 +17937,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     if (
       command.type === "message.dispatch" &&
+      command.idleOnly !== true &&
       (command.dispatchMode.type === "start_immediately" ||
         command.dispatchMode.type === "queue_after_active")
     ) {

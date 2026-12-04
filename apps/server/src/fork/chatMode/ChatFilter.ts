@@ -1,11 +1,13 @@
 import {
   CHAT_REPLY_MESSAGE_ID_PREFIX,
   CHAT_THREAD_TAG,
+  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
   idleCompactionOf,
   isChatReplyMessageId,
   isChatReplyTurnItemId,
   isChatThread,
+  isSilentTriggerMessageId,
   type ChatAttachment,
   type OrchestrationV2Actor,
   type OrchestrationV2ConversationMessage,
@@ -37,6 +39,7 @@ interface ChatUserRecordFields {
 }
 
 function isHiddenInternalUserRecord(record: ChatUserRecordFields): boolean {
+  if (isSilentTriggerMessageId(record.id)) return true;
   if (record.idleCompaction != null) return true;
   if (
     idleCompactionOf({
@@ -200,7 +203,8 @@ export function redactChatThreadStreamItem<Item extends OrchestrationV2ThreadStr
  */
 export const chatIndexedMessageGuardSql = (sql: SqlClient.SqlClient, row = "messages") =>
   sql.literal(`
-  NOT (
+  ${row}.message_id NOT LIKE '${SILENT_TRIGGER_MESSAGE_ID_PREFIX}%'
+  AND NOT (
     EXISTS (
       SELECT 1 FROM orchestration_v2_projection_threads AS chat_threads
       WHERE chat_threads.thread_id = ${row}.thread_id

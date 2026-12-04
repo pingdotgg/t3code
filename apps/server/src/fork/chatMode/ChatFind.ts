@@ -1,5 +1,6 @@
 import {
   isChatReplyTurnItemId,
+  isSilentTriggerMessageId,
   type OrchestrationV2TurnItem,
   ThreadId,
   TurnItemId,
@@ -49,6 +50,7 @@ export function isCandidate(
 }
 
 export function shouldEmitSegments(item: OrchestrationV2TurnItem, isChat: boolean): boolean {
+  if (item.type === "user_message" && isSilentTriggerMessageId(item.messageId)) return false;
   return !isChat || isChatVisibleTurnItem(item, { forLive: false });
 }
 

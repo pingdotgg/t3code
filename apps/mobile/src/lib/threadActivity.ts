@@ -64,7 +64,13 @@ import type {
   ScheduledTaskId,
   TurnItemId,
 } from "@t3tools/contracts";
-import { idleCompactionOf, isCompactionCommandMessage, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  idleCompactionOf,
+  isCompactionCommandMessage,
+  isSilentTriggerMessageId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   classifyToolActivity,
   collectToolFilePaths,
@@ -1977,6 +1983,9 @@ export function deriveThreadFeedPresentation(
     }
     if (
       (entry.type === "message" &&
+        entry.message.role === "user" &&
+        isSilentTriggerMessageId(entry.message.id)) ||
+      (entry.type === "message" &&
         entry.message.runId !== null &&
         compactionItemRunIds.has(entry.message.runId) &&
         isCompactionCommandMessage(entry.message)) ||
@@ -2666,6 +2675,12 @@ export function buildThreadFeed(
     if (turnItemIsWithdrawnReply(item)) continue;
     if (
       item.type === "user_message" &&
+      isSilentTriggerMessageId(item.messageId) &&
+      (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+    )
+      continue;
+    if (
+      item.type === "user_message" &&
       item.inputIntent === "queued_turn" &&
       item.status === "pending"
     )
@@ -2825,6 +2840,7 @@ export function buildThreadFeed(
   };
   for (const message of anchoredMessages) {
     if (retainedMessageIds.has(message.id)) continue;
+    if (message.role === "user" && isSilentTriggerMessageId(message.id)) continue;
     retainedMessageIds.add(message.id);
     const entry = appendLocalMessage(message);
     const insertionIndex = entries.findIndex(

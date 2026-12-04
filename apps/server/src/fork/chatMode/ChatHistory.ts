@@ -2,6 +2,7 @@ import {
   CHAT_REPLY_MESSAGE_ID_PREFIX,
   CHAT_REPLY_TURN_ITEM_ID_PREFIX,
   CHAT_THREAD_TAG,
+  SILENT_TRIGGER_MESSAGE_ID_PREFIX,
   WHILE_IDLE_COMPACTION_ID_PREFIX,
   type ChatAttachment,
   isChatReplyMessageId,
@@ -182,6 +183,7 @@ export const chatVisibleUserTurnItemSql = (sql: SqlClient.SqlClient, alias = "it
       )
     )
     AND COALESCE(json_extract(${a}.payload_json, '$.messageId'), '') NOT LIKE ${`${WHILE_IDLE_COMPACTION_ID_PREFIX}%`}
+    AND COALESCE(json_extract(${a}.payload_json, '$.messageId'), '') NOT LIKE ${`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}%`}
   )`;
 };
 
@@ -214,6 +216,7 @@ export const chatVisibleMessageSql = (sql: SqlClient.SqlClient, alias = "message
         )
       )
       AND ${a}.message_id NOT LIKE ${`${WHILE_IDLE_COMPACTION_ID_PREFIX}%`}
+      AND ${a}.message_id NOT LIKE ${`${SILENT_TRIGGER_MESSAGE_ID_PREFIX}%`}
     )
   )`;
 };

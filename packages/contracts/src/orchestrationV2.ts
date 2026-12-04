@@ -59,6 +59,7 @@ import {
   ChatReplyPublishCommand,
   ChatThreadCreateFields,
 } from "./fork/chatMode.ts";
+import { ThreadSendCommandFields } from "./fork/threadSendOptions.ts";
 import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
@@ -3806,6 +3807,7 @@ export const OrchestrationV2Command = Schema.Union([
     ),
     /** Wakes a thread idle 6 hours with FYI messages waiting; dropped unless still due. */
     fyiWake: Schema.optional(Schema.Literal(true)),
+    ...ThreadSendCommandFields,
     dispatchMode: Schema.Union([
       Schema.Struct({
         type: Schema.Literal("defer_start"),
