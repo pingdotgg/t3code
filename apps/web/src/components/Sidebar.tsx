@@ -3886,7 +3886,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       snoozedThreads.length ===
                       0 &&
                     (settledCount === 0 || scopedProjectGroups.length > 0) ? (
-                      <li className="flex list-none flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60">
+                      <li
+                        data-sidebar-shift-guard-ignore="true"
+                        className="flex list-none flex-col items-center gap-2 px-2 py-6 text-center text-xs text-muted-foreground/60"
+                      >
                         {projects.length === 0 ? (
                           <>
                             <span>

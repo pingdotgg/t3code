@@ -16,6 +16,7 @@ function SortableSidebarMarker(props: {
   style?: CSSProperties;
   children?: ReactNode;
   revealOverflow?: boolean;
+  shiftGuardIgnore?: boolean;
   "data-testid"?: string;
 }) {
   const { node, setNodeRef, transform, transition } = useSortable({
@@ -33,6 +34,7 @@ function SortableSidebarMarker(props: {
     <li
       ref={setNodeRef}
       data-thread-selection-safe
+      data-sidebar-shift-guard-ignore={props.shiftGuardIgnore ? "true" : undefined}
       data-testid={props["data-testid"]}
       className={cn("list-none", props.className)}
       style={{
@@ -117,6 +119,7 @@ export function SidebarSearchHeader(props: { hasPinnedAbove: boolean; children: 
     <SortableSidebarMarker
       marker="search-header"
       data-testid="sidebar-search-header"
+      shiftGuardIgnore
       className={cn(
         "relative z-[1] pb-2",
         props.hasPinnedAbove && "sidebar-section-cap mt-1.5 pt-2",
