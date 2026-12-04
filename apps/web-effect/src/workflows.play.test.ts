@@ -171,6 +171,71 @@ it.effect("opening a run keeps the question picked, not the run's first one", ()
   ),
 );
 
+it.effect("a number arms a choice from a focused button and hands Enter to the list", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const questions = HtmlLocator.role("listbox", { name: "Questions" });
+
+    yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
+    // As after closing a run opened with a click: focus is back on Open run.
+    yield* play.focus(HtmlLocator.role("button", { name: /Open run/ }));
+    yield* play
+      .expect(Locator.text("Pick with a number, then confirm with Enter, or click a choice."))
+      .toExist();
+    yield* play.press("1");
+    yield* play.expect(Locator.text("Answer Ship? Press")).toExist();
+    yield* play.expect(questions).toBeFocused();
+    yield* play.expect(Locator.text("2 waiting")).toExist();
+
+    yield* play.press("Enter");
+    yield* play.expect(pickedOption(/Release 2\.0\.2/)).toExist();
+    yield* play.expect(Locator.text("1 waiting · 1 answered")).toExist();
+  }).pipe(
+    Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, twoReleases)),
+  ),
+);
+
+it.effect("a long list mounts only the rows near the picked one, which says where it is", () =>
+  Effect.gen(function* () {
+    if (releaseRun === undefined || releaseQuestion === undefined) {
+      throw new Error("the default workflows fixture lost its release run");
+    }
+    const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+    const ids = Array.from({ length: 300 }, (_, index) => index);
+    const many = WorkflowsApiFixtures.makeMemory({
+      ...state,
+      snapshot: {
+        ...state.snapshot,
+        runs: ids.map((index) => ({ ...releaseRun, runId: `r${index}`, title: `Run ${index}` })),
+        questions: ids.map((index) => ({
+          ...releaseQuestion,
+          runId: `r${index}`,
+          request: { title: `r${index}: ship it?`, choices: ["Ship", "Hold"] },
+          askedAt: new Date(Date.parse(releaseQuestion.askedAt) + index * 1000).toISOString(),
+        })),
+      },
+    });
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const questions = HtmlLocator.role("listbox", { name: "Questions" });
+      const rowId = (index: number) =>
+        `workflow-inbox-${encodeURIComponent(JSON.stringify([`r${index}`, "ship"]))}`;
+      const row = (index: number) => Locator.inside(questions, Locator.attr("id", rowId(index)));
+      yield* play.expect(row(0)).toHaveAttribute("aria-setsize", "300");
+      yield* play.expect(row(0)).toHaveAttribute("aria-selected", "true");
+      yield* play.expect(row(299)).toBeAbsent();
+
+      yield* play.focus(questions);
+      for (let step = 0; step < 120; step++) yield* play.press("j");
+      yield* play.expect(Locator.text("r120: ship it?")).toExist();
+      yield* play.expect(row(120)).toHaveAttribute("aria-posinset", "121");
+      yield* play.expect(questions).toHaveAttribute("aria-activedescendant", rowId(120));
+      yield* play.expect(row(0)).toBeAbsent();
+      yield* play.expect(row(299)).toBeAbsent();
+    }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?view=queue" }, many)));
+  }),
+);
+
 it.effect("questions whose names differ only by punctuation are distinct focus targets", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

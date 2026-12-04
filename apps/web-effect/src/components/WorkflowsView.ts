@@ -96,6 +96,7 @@ import {
   PlainButton,
   Spinner,
   Textarea,
+  VirtualList,
 } from "../ui/index.ts";
 import { SegmentedControl } from "../ui/ToggleGroup.ts";
 
@@ -104,7 +105,7 @@ const EVERY_WORKFLOW = "";
 const EVERY_KIND = "*";
 const SKELETON_ROWS = Array.from({ length: 14 }, (_, index) => index);
 
-const ListRef = Html.ref("WorkflowInboxList", "ul");
+const ListRef = Html.ref("WorkflowInboxList", "div");
 const FilterRef = Html.ref("WorkflowInboxFilter", "input");
 const ReasonRef = Html.ref("WorkflowInboxReason", "textarea");
 // The run and the linked item each take focus to be read; what opened them takes it back.
@@ -200,6 +201,11 @@ const FocusArea = Schema.Literals([
   "outside",
 ]);
 type FocusArea = typeof FocusArea.Type;
+/**
+ * Where the numbers arm a choice. Not in a field or letter-taking widget, nor on a control of the
+ * run or linked item: those are another view's, whose own Enter must stay theirs.
+ */
+const KEY_AREAS: ReadonlySet<FocusArea> = new Set<FocusArea>(["list", "viewer", "control", "page"]);
 type FocusTarget = typeof FocusTarget.Type;
 
 export const WorkflowsModel = Schema.Struct({
@@ -225,6 +231,11 @@ export const WorkflowsModel = Schema.Struct({
   reasons: Schema.Record(Schema.String, Schema.String),
   /** A number only arms a choice; Enter sends it, so a stray key never answers. */
   armed: Schema.NullOr(Schema.Struct({ key: Schema.String, choice: Schema.String })),
+  /**
+   * A number armed the choice from a button, which could not hand focus to a hidden list: its
+   * Enter confirms instead of pressing the button, until focus moves.
+   */
+  armedOffList: Schema.Boolean,
   /** Picks made by the person, so an answer that lands later knows whether they moved on. */
   picks: Schema.Number,
   /** The list took focus when it first showed. */
@@ -865,6 +876,40 @@ const move = (r: Resolved, step: 1 | -1) =>
     ? stay(r)
     : pick(r, workflowInboxStep(r.inbox.queue, r.inbox.current?.key ?? null, step, r.inbox.stops));
 
+/**
+ * A number arms its choice and Enter sends it, so a stray key never answers. A focused button's
+ * own Enter must not answer too, so arming from one (`toList`) hands focus to the list, where the
+ * Enter that follows confirms. Null when the key arms nothing.
+ */
+const arm = (r: Resolved, key: string, toList: boolean): Plan | null => {
+  const ask = r.inbox?.ask ?? null;
+  if (r.inbox === null || !r.inbox.askOpen(ask) || !/^[1-9]$/.test(key)) return null;
+  const choice = ask.view.choices[Number(key) - 1];
+  if (choice === undefined || r.model.pending[ask.key] !== undefined) return null;
+  const armed = stay(r, { armed: { key: ask.key, choice: choice.value }, armedOffList: toList });
+  if (choice.requireReason && (r.model.reasons[ask.key] ?? "").trim() === "") {
+    return withCommands(armed, focusReason);
+  }
+  return toList ? withCommands(armed, focusList) : armed;
+};
+
+const armedChoice = (r: Resolved) => {
+  const armed = r.model.armed;
+  return armed !== null && armed.key === r.inbox?.ask?.key ? armed.choice : null;
+};
+
+/** Enter sends the armed choice where focus is on no button of its own. */
+const enterConfirms = (r: Resolved) =>
+  armedChoice(r) !== null &&
+  (r.model.focusArea === "viewer" ||
+    r.model.focusArea === "list" ||
+    (r.model.armedOffList && (r.model.focusArea === "control" || r.model.focusArea === "page")));
+
+const confirm = (r: Resolved): Plan => {
+  const choice = armedChoice(r);
+  return choice === null ? stay(r) : submit(r, choice);
+};
+
 const submit = (r: Resolved, value: string): Plan => {
   const inbox = r.inbox;
   const selected = inbox?.selected ?? null;
@@ -997,6 +1042,7 @@ const WorkflowsViewBase = Html.component({
       errors: {},
       reasons: {},
       armed: null,
+      armedOffList: false,
       picks: 0,
       listClaimed: false,
       selectedRunId: run,
@@ -1072,20 +1118,13 @@ const WorkflowsViewBase = Html.component({
       const plan = ((): Plan => {
         if (key === "ArrowDown") return move(r, 1);
         if (key === "ArrowUp") return move(r, -1);
-        if (key === "Enter") {
-          const armed = r.model.armed;
-          return armed === null || ask === null || armed.key !== ask.key
-            ? stay(r)
-            : submit(r, armed.choice);
+        if (key === "Enter") return confirm(r);
+        if (key === "r") {
+          return r.inbox !== null && r.inbox.askOpen(ask)
+            ? withCommands(stay(r), focusReason)
+            : stay(r);
         }
-        if (r.inbox === null || !r.inbox.askOpen(ask)) return stay(r);
-        if (key === "r") return withCommands(stay(r), focusReason);
-        const choice = ask.view.choices[Number(key) - 1];
-        if (choice === undefined || r.model.pending[ask.key] !== undefined) return stay(r);
-        const armed = stay(r, { armed: { key: ask.key, choice: choice.value } });
-        return choice.requireReason && (r.model.reasons[ask.key] ?? "").trim() === ""
-          ? withCommands(armed, focusReason)
-          : armed;
+        return arm(r, key, false) ?? stay(r);
       })();
       return $.evolve(plan.patch)
         .emit(...plan.events)
@@ -1134,6 +1173,11 @@ const WorkflowsViewBase = Html.component({
               : r.inbox?.runLayer === true
                 ? closeRun(r, false)
                 : stay(r);
+        }
+        if (key === "Enter") return enterConfirms(r) ? confirm(r) : stay(r);
+        if (/^[1-9]$/.test(key)) {
+          if (!KEY_AREAS.has(area)) return stay(r);
+          return arm(r, key, area === "control" || area === "page") ?? stay(r);
         }
         if (area !== "list") return stay(r);
         if (key === "o") return toggleRun(r, false);
@@ -1337,7 +1381,8 @@ const WorkflowsViewBase = Html.component({
         .emit(...plan.events)
         .run(...plan.commands);
     },
-    FocusedArea: ($, { area, layer }) => $.evolve({ focusArea: area, focusLayer: layer }),
+    FocusedArea: ($, { area, layer }) =>
+      $.evolve({ focusArea: area, focusLayer: layer, armedOffList: false }),
     // The feed took focus back for its control, or found it gone: then the run takes it.
     FocusedFeedOpener: ($, { found }) => {
       const step = $.evolve({ focusPending: null });
@@ -1365,8 +1410,8 @@ const WorkflowsViewBase = Html.component({
         Subscription.make("workflows-focus", JSON.stringify(model.focusPending), () =>
           Stream.make(WorkflowsMessage.ReadiedFocus()),
         ),
-      // J, K and L move through the list from anywhere they mean nothing else; numbers and Enter,
-      // which decide, stay on the list.
+      // J, K and L move through the list from anywhere they mean nothing else; the numbers arm a
+      // choice from KEY_AREAS, and Enter confirms where no button would take it.
       listShows &&
         HtmlSubscription.onDocument(
           "keydown",
@@ -1378,7 +1423,11 @@ const WorkflowsViewBase = Html.component({
             press.meta ||
             press.ctrl ||
             press.alt ||
-            !["j", "k", "l", "o", "/", "Escape"].includes(press.key)
+            !(
+              ["j", "k", "l", "o", "/", "Escape"].includes(press.key) ||
+              (press.key === "Enter" && enterConfirms(r)) ||
+              (KEY_AREAS.has(model.focusArea) && arm(r, press.key, false) !== null)
+            )
               ? undefined
               : WorkflowsMessage.PressedShortcut({ key: press.key }),
           { preventDefault: true },
@@ -1911,7 +1960,11 @@ const WorkflowsViewBase = Html.component({
      * One row, the same in either scope: what it is, its title, its run's progress, where it
      * stands and since when. A row with a question open says the question's kind.
      */
-    const RowItem = (row: WorkflowInboxRow) => {
+    const RowItem = (
+      row: WorkflowInboxRow,
+      index: number,
+      virtualList: VirtualList.VirtualListParts,
+    ) => {
       const node = inbox?.nodeById.get(row.runId) ?? null;
       const askKey = row.ask?.key ?? "";
       const current = row.key === inbox?.current?.key;
@@ -1922,8 +1975,7 @@ const WorkflowsViewBase = Html.component({
       const pending = model.pending[askKey]?.choice ?? null;
       const failed = model.errors[askKey] !== undefined;
       const phase = node === null ? null : workflowRunPhase(node, nowMs, m);
-      return h.li
-        .key(row.key)
+      return VirtualList.Item(h, virtualList, { index, key: row.key })
         .attr("id", rowId(row.key))
         .attr("role", "option")
         .attr("aria-selected", current ? "true" : "false")
@@ -1976,12 +2028,14 @@ const WorkflowsViewBase = Html.component({
         );
     };
 
+    const currentIndex =
+      inbox?.current == null ? -1 : inbox.queue.findIndex((row) => row.key === inbox.current?.key);
     const listBody =
       inbox === null
         ? h.div
             .attr("role", "status")
             .attr("aria-label", m(msg("Loading workflow runs")))
-            .class("py-1")
+            .class("flex-1 py-1")
             .children(
               SKELETON_ROWS.map((index) =>
                 h.div
@@ -1997,7 +2051,7 @@ const WorkflowsViewBase = Html.component({
             )
         : inbox.queue.length === 0
           ? h.p
-              .class("px-3 py-8 text-center text-xs text-muted-foreground")
+              .class("flex-1 px-3 py-8 text-center text-xs text-muted-foreground")
               .children(
                 allRuns
                   ? inbox.section?.neverRan
@@ -2007,30 +2061,70 @@ const WorkflowsViewBase = Html.component({
                     ? m(msg("Nothing waits on you."))
                     : m(msg("No question matches the filter.")),
               )
-          : h.ul
-              .ref(ListRef)
-              .on("focusin", () => focusedIn("list"))
-              .attr("role", "listbox")
-              .attr("tabindex", "0")
-              .attr("aria-label", allRuns ? m(msg("Runs")) : m(msg("Questions")))
-              .attr(
-                "aria-activedescendant",
-                inbox.current === null ? undefined : rowId(inbox.current.key),
-              )
-              .class("group/list py-1 outline-none")
-              .on(
-                "keydown",
-                ({ key, editable, meta, ctrl, alt }) =>
-                  editable || meta || ctrl || alt
-                    ? undefined
-                    : key === "ArrowDown" || key === "ArrowUp" || key === "Enter" || key === "r"
-                      ? WorkflowsMessage.PressedListKey({ key })
-                      : /^[1-9]$/.test(key)
-                        ? WorkflowsMessage.PressedListKey({ key })
-                        : undefined,
-                { preventDefault: true },
-              )
-              .children(inbox.queue.map(RowItem));
+          : VirtualList.Root(h, {
+              key: "rows",
+              props: {
+                keys: inbox.queue.map((row) => row.key),
+                // Measured, not fixed: the row is 2rem, which the interface font size scales.
+                itemSize: 32,
+                initialCount: 24,
+                overscan: 8,
+                scrollContainer: "nearest",
+                // Kept mounted while scrolled past, so `aria-activedescendant` names a row.
+                ...(currentIndex >= 0 ? { sticky: [currentIndex] } : {}),
+                // Only as the pick changes: an update that reorders the list must not pull it back
+                // while it is browsed.
+                ...(inbox.current === null
+                  ? {}
+                  : {
+                      scrollTo: {
+                        target: VirtualList.ScrollTarget.Key({ key: inbox.current.key }),
+                        align: "nearest" as const,
+                        id: inbox.current.key,
+                      },
+                    }),
+              },
+              view: (virtualList) =>
+                h.div
+                  .ref(ListRef)
+                  .on("focusin", () => focusedIn("list"))
+                  .attr("role", "listbox")
+                  .attr("tabindex", "0")
+                  .attr("aria-label", allRuns ? m(msg("Runs")) : m(msg("Questions")))
+                  .attr(
+                    "aria-activedescendant",
+                    inbox.current === null || !virtualList.items.includes(currentIndex)
+                      ? undefined
+                      : rowId(inbox.current.key),
+                  )
+                  .class(
+                    "group/list min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-y-contain py-1 outline-none",
+                  )
+                  .on(
+                    "keydown",
+                    ({ key, editable, meta, ctrl, alt }) =>
+                      editable || meta || ctrl || alt
+                        ? undefined
+                        : key === "ArrowDown" ||
+                            key === "ArrowUp" ||
+                            key === "Enter" ||
+                            key === "r" ||
+                            /^[1-9]$/.test(key)
+                          ? WorkflowsMessage.PressedListKey({ key })
+                          : undefined,
+                    { preventDefault: true },
+                  )
+                  .children(
+                    VirtualList.List(h, virtualList)
+                      .attr("role", "none")
+                      .children(
+                        virtualList.items.flatMap((index) => {
+                          const row = inbox.queue[index];
+                          return row === undefined ? [] : [RowItem(row, index, virtualList)];
+                        }),
+                      ),
+                  ),
+            });
 
     const answeredCount = Object.keys(model.answered).length;
     const list = h.section
@@ -2041,7 +2135,7 @@ const WorkflowsViewBase = Html.component({
       )
       .children(
         filterBar,
-        h.div.class("min-h-0 flex-1 overflow-y-auto").children(listBody),
+        h.div.class("flex min-h-0 flex-1 flex-col").children(listBody),
         h.footer
           .class(
             "flex shrink-0 items-center gap-3 border-t px-3 py-1.5 text-xs text-muted-foreground",
@@ -2447,7 +2541,7 @@ const WorkflowsViewBase = Html.component({
                             : h.span
                                 .class("text-muted-foreground")
                                 .children(
-                                  model.focusArea === "list"
+                                  KEY_AREAS.has(model.focusArea)
                                     ? m(
                                         msg(
                                           "Pick with a number, then confirm with Enter, or click a choice.",
