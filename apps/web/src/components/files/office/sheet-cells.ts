@@ -193,6 +193,16 @@ export function skipHidden(
   return { anchor: selection.anchor, focus };
 }
 
+/** Selects a cell, or the first cell of the merged cell holding it unless that first cell is hidden. */
+export function selectCell(
+  cell: CellAddr,
+  merges: readonly CellRange[],
+  hidden: HiddenSpans,
+): Selection {
+  const merge = merges.find((candidate) => contains(candidate, cell));
+  return selectionAt(mergeFocus(cell, merge, hidden));
+}
+
 /** Runs an engine call that throws on input it cannot take, such as a viewport with too many cells to draw. */
 export function attempt<T>(run: () => T): T | undefined {
   try {
