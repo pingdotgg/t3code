@@ -62,7 +62,7 @@ export function runnableShellCommand(
   const shell = runMarker ? SCRIPT_SHELL_BY_LANGUAGE[language] : undefined;
   const script = code.replace(/\r\n/g, "\n");
   // Newlines and tabs are the only control characters a marked script may hold.
-  if (!shell || /[^\P{Cc}\t\n]|\p{Cf}/u.test(script.slice(0, -1))) return null;
+  if (!shell || /[^\P{Cc}\t\n]|\p{Cf}/u.test(script)) return null;
   const scriptCommand = shellScriptCommand(shell, script);
   // One terminal write carries the line and its Enter.
   return scriptCommand.length < TERMINAL_WRITE_MAX_LENGTH ? scriptCommand : null;
