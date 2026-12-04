@@ -21,7 +21,7 @@ import { buildTriageLaunchPrompt } from "../triage/triagePrompt.ts";
 import { describeServerProcess, writeTriageSession } from "../triage/triageSession.ts";
 import { baseDirFlag } from "./config.ts";
 import { interactiveStdin } from "./consoleStdin.ts";
-import { resolveCliCommand } from "./invocation.ts";
+import { resolveCliCommand, resolveHostCliHint } from "./invocation.ts";
 
 interface TriageAgent {
   readonly id: "claude" | "codex" | "antigravity";
@@ -207,14 +207,13 @@ export const triageCommand = Command.make("triage", {
       const baseDir = yield* resolveBaseDir(explicitBaseDir ?? Option.getOrUndefined(envHome));
       const paths = yield* ServerConfig.deriveServerPaths(baseDir, undefined, {});
 
-      const launchedAs = yield* resolveCliCommand("triage");
       const session = yield* writeTriageSession({
         baseDir,
         paths,
         entry: {
           kind: "cli",
           cliVersion: packageJson.version,
-          launchedAs,
+          launchedAs: yield* resolveCliCommand("triage"),
         },
         server: yield* describeServerProcess(paths.serverRuntimeStatePath),
       });
@@ -240,13 +239,16 @@ export const triageCommand = Command.make("triage", {
       } else if (installed.length > 1) {
         // The picker needs terminal output too, or its invisible prompt hangs.
         if (!process.stdin.isTTY || !process.stdout.isTTY) {
+          const rerunCommands = yield* Effect.forEach(installed, (agent) =>
+            resolveHostCliHint("triage", flags.baseDir, ["--agent", agent.id]),
+          );
           process.exitCode = 1;
           yield* Console.error(
             [
               "Multiple supported agent CLIs are installed and this shell is not an interactive terminal.",
               "",
               "Re-run with one of:",
-              ...installed.map((agent) => `  ${launchedAs} --agent ${agent.id}`),
+              ...rerunCommands.map((command) => `  ${command}`),
               "",
               ...describeTriageFiles(session),
               "",
