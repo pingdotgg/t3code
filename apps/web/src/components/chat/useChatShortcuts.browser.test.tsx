@@ -7,14 +7,17 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import { dismissContextMenu, showContextMenuFallback } from "~/contextMenuFallback";
 import { isPreviewFocused } from "~/lib/previewFocus";
+import { registerCommands } from "~/shortcuts/dispatcher";
 import { surfaceShortcutKey } from "~/lib/surfaceShortcutKey";
 import { render } from "../../../test/render";
+import type { BranchToolbarHandle } from "../BranchToolbar";
 import { RightPanelSheet } from "../RightPanelSheet";
 import { Dialog, DialogPopup } from "../ui/dialog";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Popover, PopoverPopup } from "../ui/popover";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { composerFloatingLayerProps } from "./composerEventScope";
+import { ThreadFindBar } from "./ThreadFindBar";
 import { useChatShortcuts } from "./useChatShortcuts";
 
 const shortcutContext = {
@@ -751,4 +754,71 @@ it("closes an open menu when modelPicker.toggle opens and toggles the picker off
 
   await userEvent.keyboard("{Control>}{Shift>}M{/Shift}{/Control}");
   await expect.element(searchInput).not.toBeInTheDocument();
+});
+
+function ChatWithFind(props: { branchOpens: string[]; steps: number[] }) {
+  useChatShortcuts({
+    enabled: true,
+    keybindings: compileResolvedKeybindingsConfig([
+      { key: "mod+shift+g", command: "composer.branch", when: "!terminalFocus" },
+    ]),
+    scriptKeybindings: [],
+    getShortcutContext: () => shortcutContext,
+    threadFindActive: true,
+    composerRef: { current: null },
+    branchToolbarRef: {
+      current: {
+        openBranchPicker: () => void props.branchOpens.push("open"),
+      } as Partial<BranchToolbarHandle> as BranchToolbarHandle,
+    },
+    closeThreadFind: () => {},
+    commands: {},
+    fallback: () => undefined,
+  });
+  return (
+    <>
+      <textarea aria-label="Composer" />
+      <div role="search">
+        <input aria-label="Search threads" />
+      </div>
+      <ThreadFindBar
+        open
+        query="needle"
+        matchCount={3}
+        status={null}
+        onRetry={() => {}}
+        activeIndex={0}
+        navigationId={1}
+        settled
+        focusRequestId={1}
+        onQueryChange={() => {}}
+        onNext={() => void props.steps.push(1)}
+        onPrevious={() => void props.steps.push(-1)}
+        onClose={() => {}}
+      />
+    </>
+  );
+}
+
+it("steps an open find on Mod+G and Mod+Shift+G ahead of the branch picker chord", async () => {
+  // appInit installs the command dispatcher before any chat mounts.
+  using _dispatcher = { [Symbol.dispose]: registerCommands({}) };
+  const branchOpens: string[] = [];
+  const steps: number[] = [];
+  await using _screen = await render(
+    <ChatWithFind branchOpens={branchOpens} steps={steps} />,
+    options,
+  );
+  await expect.element(page.getByRole("searchbox", { name: "Find in thread" })).toHaveFocus();
+
+  await userEvent.keyboard("{Control>}g{/Control}");
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  await userEvent.click(page.getByRole("textbox", { name: "Composer" }));
+  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  expect(steps).toEqual([1, -1, -1]);
+  expect(branchOpens).toEqual([]);
+
+  await userEvent.click(page.getByRole("textbox", { name: "Search threads" }));
+  await userEvent.keyboard("{Control>}g{/Control}");
+  expect(steps).toEqual([1, -1, -1]);
 });
