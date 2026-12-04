@@ -9,8 +9,8 @@ importers:
   .:
     dependencies:
       '@gils/analytics':
-        specifier: ^0.5.7
-        version: 0.5.7
+        specifier: ^0.5.8
+        version: 0.5.8
     devDependencies:
       '@cloudflare/workers-types':
         specifier: ^5.20261125.1
@@ -247,8 +247,8 @@ packages:
     cpu: [x64]
     os: [win32]
 
-  '@gils/analytics@0.5.7':
-    resolution: {integrity: sha512-u/4YFww0D33xgHRamV9ixizm5PRKFNOE+IIXLiiDgFs5cRNrIf0bhid4QZ4qhqD3e60h52DYov3tn8t+zLGhaw==}
+  '@gils/analytics@0.5.8':
+    resolution: {integrity: sha512-k+gFYrDeERr6E3o8JbmjXzaZ36gdMn4GCcVuYmbRo5XMVUoSflWxcKBs7YN4xTn76Osnxke8ofszHvgGSKEiIw==}
     hasBin: true
 
   '@img/colour@1.1.0':
@@ -1306,7 +1306,7 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@gils/analytics@0.5.7':
+  '@gils/analytics@0.5.8':
     dependencies:
       web-vitals: 6.2.3
 

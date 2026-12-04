@@ -689,7 +689,7 @@
     "test": "vp test run"
   },
   "dependencies": {
-    "@gils/analytics": "^0.5.7",
+    "@gils/analytics": "^0.5.8",
     "@pierre/diffs": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",
