@@ -3794,6 +3794,65 @@ it.layer(
     }),
   );
 
+  it.effect("closes a setup shell when the worktree launch is cancelled during spawn", () =>
+    Effect.gen(function* () {
+      const ptyAdapter = new GatedPtyAdapter();
+      const { manager, baseDir } = yield* createManager(5, { ptyAdapter });
+      const runner = yield* ProjectSetupScriptRunner.make.pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(TerminalManager.TerminalManager, manager),
+            Layer.mock(ProjectService.ProjectService)({}),
+            Layer.mock(ProjectionStore.ProjectionStoreV2)({
+              getThreadShell: () => Effect.succeed(null),
+            }),
+            ServerSettings.layerTest(),
+          ),
+        ),
+      );
+      const gate = {
+        spawning: yield* Deferred.make<void>(),
+        release: yield* Deferred.make<void>(),
+      };
+      ptyAdapter.gate = gate;
+      const launch = yield* runner
+        .runForThread({
+          threadId: "thread-1",
+          worktreePath: baseDir,
+          project: {
+            id: ProjectId.make("project-setup"),
+            workspaceRoot: baseDir,
+            scripts: [
+              {
+                id: "setup",
+                name: "Setup",
+                command: "echo setup-ready",
+                icon: "play",
+                runOnWorktreeCreate: true,
+                async: false,
+              },
+            ],
+          },
+          observeCompletion: {},
+        })
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(gate.spawning);
+      const cancelled = yield* Fiber.interrupt(launch).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(gate.release, undefined);
+      yield* Fiber.join(cancelled);
+
+      expect(
+        (yield* manager.listMetadata).map(({ terminalId, status }) => ({
+          terminalId,
+          status,
+        })),
+      ).toEqual([]);
+      expect(ptyAdapter.processes.map(({ killed }) => killed)).toEqual([true]);
+    }),
+  );
+
   it.effect("resyncs bounded history and follows close/reopen across a stalled stream", () =>
     Effect.gen(function* () {
       const ptyAdapter = new GatedPtyAdapter();
