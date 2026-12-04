@@ -168,7 +168,10 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     tag: string;
     nested: boolean;
   } | null> = [];
-  const unclosed: Array<NonNullable<(typeof anchors)[number]>> = [];
+  // Bare anchors closed by a later attributed one: each opening tag stays as text.
+  const unclosed = new Map<Element, { tag: string; parent: Root | Element }>();
+  // The attributed anchor opened last, which the next attributed `<a>` closes.
+  let link: Element | undefined;
   const text = (end: number) => {
     if (end <= last) return;
     const parent = stack.at(-1)!;
@@ -233,13 +236,10 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const outer = !inSvg && attributed && tagName === "a" ? anchors.lastIndexOf(null) : -1;
     if (outer >= 0) {
       // Bare anchors opened inside the attributed one close with it and stay text.
-      const bare = anchors.splice(outer).filter((anchor) => anchor !== null);
-      unclosed.push(...bare);
-      const inner = bare[0] ? stack.indexOf(bare[0].element) : -1;
-      const at = stack.findLastIndex(
-        (node, index) =>
-          (inner < 0 || index < inner) && node.type === "element" && node.tagName === "a",
-      );
+      for (const anchor of anchors.splice(outer)) {
+        if (anchor) unclosed.set(anchor.element, anchor);
+      }
+      const at = link ? stack.indexOf(link) : -1;
       if (at > 0) stack.length = at;
     }
     const element: Element = {
@@ -261,6 +261,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const parent = stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
     if (tagName === "a") {
+      if (attributed) link = element;
       anchors.push(
         attributed ? null : { element, parent, tag: match[0], nested: anchors.at(-1) === null },
       );
@@ -272,7 +273,29 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
   }
   text(html.length);
-  for (const anchor of [...anchors, ...unclosed.reverse()]) {
+  // One pass per outermost placeholder, so a long chain of them moves each child once.
+  for (const [element, { tag, parent }] of unclosed) {
+    if (parent.type === "element" && unclosed.has(parent)) continue;
+    const flat: ElementContent[] = [{ type: "text", value: tag }];
+    const pending = element.children.toReversed();
+    element.children = [];
+    for (let node = pending.pop(); node; node = pending.pop()) {
+      const nested = node.type === "element" ? unclosed.get(node) : undefined;
+      if (node.type !== "element" || !nested) {
+        flat.push(node);
+        continue;
+      }
+      flat.push({ type: "text", value: nested.tag });
+      for (let index = node.children.length - 1; index >= 0; index--) {
+        pending.push(node.children[index]!);
+      }
+      node.children = [];
+    }
+    const siblings = parent.children as ElementContent[];
+    const at = siblings.indexOf(element);
+    if (at >= 0) siblings.splice(at, 1, ...flat);
+  }
+  for (const anchor of anchors) {
     if (!anchor) continue;
     const siblings = anchor.parent.children as ElementContent[];
     const at = siblings.indexOf(anchor.element);
