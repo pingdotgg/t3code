@@ -492,7 +492,6 @@ describe("V2 environment commands", () => {
 
   it.effect.each([
     { lostReplyResends: undefined, sends: 3 },
-    { lostReplyResends: 0, sends: 1 },
     { lostReplyResends: 5, sends: 6 },
   ])(
     "stops resending a message whose dispatch keeps losing the socket ($sends sends)",

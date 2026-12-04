@@ -92,7 +92,6 @@ describe("useStartSideChat", () => {
 
     expect(device.forkCommands.size).toBe(1);
     expect(device.turnTargets).toEqual([...device.forkCommands.values()]);
-    // The message waits out reconnects until the server confirms it by its command id.
     expect(device.turnResends).toEqual([SIDE_CHAT_LOST_REPLY_RESENDS]);
   });
 });
