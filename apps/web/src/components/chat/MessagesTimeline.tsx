@@ -1585,6 +1585,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
         return;
       }
       if (previous.rowId === lastUserRowId || !lastUserRowId) return;
+      // A hidden window fires no scroll events and runs no frames, so the list would not hear
+      // the move; the window's return reveals it before its first frame.
+      if (document.visibilityState !== "visible") return;
       const state = list.getState();
       if (state.data !== rows) return;
       const index = state.indexByKey(lastUserRowId);
@@ -1668,11 +1671,15 @@ const ConversationTimeline = memo(function ConversationTimeline({
     const stopListeningToContentSize = list
       ?.getState()
       .listen("totalSize", () => scheduleContentSizeChanged());
+    const stopRevealingOnReturn = list
+      ? subscribeDocumentReturn(() => revealNewUserMessage(previousUserMessage, list))
+      : undefined;
     scheduleContentSizeChanged();
     return () => {
       rememberPositionOnUnmount();
       stopKeepingEndOnResize?.();
       stopListeningToContentSize?.();
+      stopRevealingOnReturn?.();
       stopPreservingReadingPosition?.();
       stopRememberingRelease?.();
       if (contentSizeFrame !== null) cancelAnimationFrame(contentSizeFrame);

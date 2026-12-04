@@ -2192,6 +2192,46 @@ describe("MessagesTimeline messages", () => {
     expect(shortfalls).toEqual(shortfalls.map(() => 0));
   });
 
+  it("has a prompt that arrived while the window was hidden at the top before the first frame back", async () => {
+    setup();
+    const props = baseProps();
+    // Like a thread a scheduled task wakes: its first prompt arrives below earlier replies.
+    const replies = Array.from({ length: 8 }, (_, index) =>
+      message(`Reply ${index}.\n\n`.repeat(20), { role: "assistant" }, `reply-${index}`),
+    );
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={replies} />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() =>
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2),
+    );
+    // A hidden window runs no frames and fires no scroll events, so the list would miss a move.
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" });
+    using _shown = {
+      [Symbol.dispose]: () => Reflect.deleteProperty(document, "visibilityState"),
+    };
+
+    await screen.rerender(
+      <MessagesTimeline
+        {...props}
+        anchorMessageId={MessageId.make("prompt-new")}
+        timelineEntries={[...replies, message("Scheduled check", {}, "prompt-new")]}
+      />,
+    );
+    await vi.waitFor(() => expect(screen.text()).toContain("Scheduled check"));
+    const prompt = screen.container.querySelector('[data-message-id="prompt-new"]')!;
+    const promptOffset = () =>
+      prompt.getBoundingClientRect().top - viewport.getBoundingClientRect().top;
+    await vi.waitFor(() => expect(prompt.getBoundingClientRect().height).toBeGreaterThan(0));
+
+    Reflect.deleteProperty(document, "visibilityState");
+    document.dispatchEvent(new Event("visibilitychange"));
+    // Before the first frame after the return.
+    expect(promptOffset()).toBeGreaterThanOrEqual(0);
+    expect(promptOffset()).toBeLessThan(120);
+  });
+
   it("puts rows back in item order soon after a continuous scroll stops", async () => {
     setup();
     const props = baseProps();
