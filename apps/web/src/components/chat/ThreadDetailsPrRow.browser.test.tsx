@@ -13,10 +13,12 @@ import {
 import { DraftId } from "~/composerDraftStore";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   issuesSupported: false,
   isDraft: false,
+  headSha: "shown-head",
   status: "success" as PullRequestCheck["status"],
   extraStatus: null as PullRequestCheck["status"] | null,
   mergeMethods: ["merge"] as Array<"merge" | "squash" | "rebase">,
@@ -59,6 +61,7 @@ const queryData = () => ({
   title: "Test PR",
   state: "open",
   isDraft: state.isDraft,
+  headSha: state.headSha,
   mergeability: "mergeable",
   headBranch: "feature",
   baseBranch: "main",
@@ -131,6 +134,7 @@ import { useComposerDraftStore } from "~/composerDraftStore";
 import { useUiStateStore } from "~/uiStateStore";
 import { ThreadDetailsPrRow } from "./ThreadDetailsPrRow";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -178,19 +182,21 @@ it("merges with the last selected merge method", async () => {
   const { container } = screen;
   state.mergeMethods = ["merge", "squash"];
   useUiStateStore.getState().setPullRequestMergeMethod("squash");
-  await act(async () => {
-    await screen.rerender(
-      <ThreadDetailsPrRow
-        environmentId={EnvironmentId.make("environment")}
-        pr={null}
-        number={1}
-        status={null}
-        project={repositoryProject}
-        label="Test PR"
-        onOpen={vi.fn()}
-      />,
-    );
-  });
+  const rerender = () =>
+    act(async () => {
+      await screen.rerender(
+        <ThreadDetailsPrRow
+          environmentId={EnvironmentId.make("environment")}
+          pr={null}
+          number={1}
+          status={null}
+          project={repositoryProject}
+          label="Test PR"
+          onOpen={vi.fn()}
+        />,
+      );
+    });
+  await rerender();
   const clickMerge = async (scope: ParentNode) =>
     await act(async () => {
       [...scope.querySelectorAll("button")]
@@ -200,10 +206,17 @@ it("merges with the last selected merge method", async () => {
   await clickMerge(container);
   const dialog = document.querySelector('[role="alertdialog"]')!;
   expect(dialog.textContent).toContain("using squash");
+  // A push that a background refresh picks up while the confirmation is open.
+  state.headSha = "pushed-head";
+  await rerender();
   await clickMerge(dialog);
   expect(state.perform).toHaveBeenCalledWith(
     expect.objectContaining({
-      input: expect.objectContaining({ action: "merge", mergeMethod: "squash" }),
+      input: expect.objectContaining({
+        action: "merge",
+        mergeMethod: "squash",
+        expectedHeadSha: "shown-head",
+      }),
     }),
   );
 });
@@ -260,6 +273,7 @@ async function setup() {
   state.updateToast.mockReset();
 
   state.issuesSupported = false;
+  state.headSha = "shown-head";
   state.isDraft = false;
   state.status = "success";
   state.extraStatus = null;
@@ -443,6 +457,8 @@ it("names the first linked issue and reveals more issues on demand", async () =>
   await expect.element(extra).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Show 1 more" }).click();
   await expect.element(extra).toBeVisible();
+  // The details card leaves this list out of its density measurement.
+  expect(extra.element().closest("[data-thread-details-issue-list]")).not.toBeNull();
   await screen.getByRole("button", { name: "Show less" }).click();
   await expect.element(extra).not.toBeInTheDocument();
 });
@@ -488,4 +504,34 @@ it("keeps Ready pending when refreshed detail becomes mergeable before the actio
     await result;
   });
   await expect.element(screen.getByRole("button", { name: "Merge", exact: true })).toBeEnabled();
+});
+
+it("replaces the focused pull request card with the hovered action tooltip", async () => {
+  await using screen = await setup();
+  await screen.rerender(
+    <div style={{ width: 320, paddingTop: 320 }}>
+      <SharedTooltipProvider>
+        <ThreadDetailsPrRow
+          environmentId={EnvironmentId.make("environment")}
+          pr={null}
+          number={1}
+          status={null}
+          project={repositoryProject}
+          label="Test PR"
+          onOpen={vi.fn()}
+        />
+      </SharedTooltipProvider>
+    </div>,
+  );
+  const popups = () => document.querySelectorAll('[data-slot="tooltip-popup"]');
+
+  await userEvent.keyboard("{Tab}");
+  await expect.element(screen.getByRole("button", { name: /Test PR/ })).toHaveFocus();
+  await expect.element(page.getByText("main ← feature")).toBeVisible();
+  expect(popups()).toHaveLength(1);
+
+  await userEvent.hover(screen.getByRole("button", { name: "Merge", exact: true }));
+  await expect.element(page.getByText(/Merge this pull request/)).toBeVisible();
+  await expect.element(page.getByText("main ← feature")).not.toBeInTheDocument();
+  expect(popups()).toHaveLength(1);
 });

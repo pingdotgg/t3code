@@ -27,7 +27,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 
-it.effect("rejects a stale form save after deletion while preserving explicit-id creates", () =>
+it.effect("rejects a stale form save after deletion while preserving creation source", () =>
   Effect.gen(function* () {
     const layerDependencies = Layer.mergeAll(
       NodeCrypto.layer,
@@ -54,10 +54,22 @@ it.effect("rejects a stale form save after deletion while preserving explicit-id
         modelSelection: { instanceId: "codex", model: "gpt-5.4" },
         runtimeMode: "full-access",
         interactionMode: "default",
+        createdBy: "agent",
+        creationSource: "mcp",
       });
       const created = yield* service.upsert(input);
-      const edit = yield* decodeUpsertInput({ ...input, requireExisting: true, title: "Edited" });
-      expect((yield* service.upsert(edit)).task.title).toBe("Edited");
+      const edit = yield* decodeUpsertInput({
+        ...input,
+        requireExisting: true,
+        title: "Edited",
+        createdBy: undefined,
+        creationSource: "web",
+      });
+      const edited = yield* service.upsert(edit);
+      expect(edited.task.title).toBe("Edited");
+      expect(edited.task.createdBy).toBe("agent");
+      expect(edited.task.creationSource).toBe("mcp");
+      expect((yield* service.list()).tasks[0]?.creationSource).toBe("mcp");
       yield* service.delete({ id: created.task.id });
 
       const failure = yield* service.upsert(edit).pipe(Effect.flip);
@@ -508,6 +520,75 @@ it.effect("a fixed-time slot missed while the server was off shows on the task",
       status: "succeeded",
       error: null,
     });
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it.effect("a fixed-time slot fires once when the wall clock steps back during its run", () =>
+  Effect.gen(function* () {
+    const slot = DateTime.makeZonedUnsafe(
+      { year: 2026, month: 7, day: 1, hour: 9, minute: 0, second: 0, millisecond: 0 },
+      { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
+    );
+    const slotMs = DateTime.toEpochMillis(slot);
+    yield* TestClock.setTime(slotMs - 60_000);
+    const launches = yield* Ref.make(0);
+    const runDueWork = yield* Ref.make<Effect.Effect<void>>(Effect.void);
+    const layerDependencies = Layer.mergeAll(
+      NodeCrypto.layer,
+      ManagedPolicy.layerTest(),
+      // Capture the poll pass so the test drives each tick directly.
+      Layer.mock(Scheduler.Scheduler)({
+        register: (name, work) =>
+          name !== "scheduled-tasks"
+            ? Effect.void
+            : Effect.context<Effect.Services<typeof work>>().pipe(
+                Effect.flatMap((context) =>
+                  Ref.set(runDueWork, work.pipe(Effect.provideContext(context), Effect.ignore)),
+                ),
+              ),
+      }),
+      Layer.mock(ThreadLaunchService.ThreadLaunchService)({
+        // The host clock drops 30 seconds while the launch is out, to before the slot.
+        launch: () =>
+          Ref.update(launches, (count) => count + 1).pipe(
+            Effect.andThen(TestClock.setTime(slotMs - 29_858)),
+            Effect.as({ threadId: "thread-clock-step", resumed: false } as never),
+          ),
+      }),
+      Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
+        namedProjectsRoot: "/projects",
+        isScratchProject: () => Effect.succeed(false),
+      }),
+      Layer.mock(ThreadManagementService.ThreadManagementService)({}),
+      Layer.mock(SecretRequests.SecretRequests)({}),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* ScheduledTaskService.ScheduledTaskService;
+      yield* service.upsert(
+        yield* decodeUpsertInput({
+          title: "Morning bookkeeping",
+          prompt: "Update yesterday's notes.",
+          enabled: true,
+          schedule: { type: "fixed_time", timeOfDay: "09:00" },
+          projectId: "project-clock-step",
+          workspaceStrategy: { type: "root" },
+          modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+          runtimeMode: "full-access",
+          interactionMode: "default",
+        }),
+      );
+
+      yield* TestClock.setTime(slotMs + 142);
+      yield* Effect.flatten(Ref.get(runDueWork));
+      // The clock reaches the slot a second time.
+      yield* TestClock.setTime(slotMs + 3_000);
+      yield* Effect.flatten(Ref.get(runDueWork));
+
+      expect(yield* Ref.get(launches)).toBe(1);
+      expect((yield* service.list()).tasks[0]?.nextRunAt).toBe(
+        DateTime.formatIso(DateTime.toUtc(DateTime.add(slot, { days: 1 }))),
+      );
+    }).pipe(Effect.provide(ScheduledTaskService.layer.pipe(Layer.provide(layerDependencies))));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 

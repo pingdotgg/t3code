@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
-import { filePreviewDelimiter, parseDelimitedPreview } from "./delimitedPreview.ts";
+import {
+  createCsvPreviewDetector,
+  filePreviewDelimiter,
+  parseDelimitedPreview,
+} from "./delimitedPreview.ts";
 
 describe("delimited file previews", () => {
   it("falls back to the file name under generic MIME types", () => {
@@ -22,6 +26,10 @@ describe("delimited file previews", () => {
     ]);
   });
   it("detects semicolon-separated CSV from its first records outside quotes", () => {
+    expect(parseDelimitedPreview("Mass, kg;Count\n5;2", ",").rows).toEqual([
+      ["Mass, kg", "Count"],
+      ["5", "2"],
+    ]);
     expect(parseDelimitedPreview("a;b\r\n1;2,5", ",").rows).toEqual([
       ["a", "b"],
       ["1", "2,5"],
@@ -53,6 +61,71 @@ describe("delimited file previews", () => {
       ['24"', "a;b;c"],
     ]);
     expect(parseDelimitedPreview("a;b\tvalue", "\t").rows).toEqual([["a;b", "value"]]);
+    expect(parseDelimitedPreview("\ufeff\r\n\r\nItem;Price\r\nBolt;3,5\r\n", ",").rows).toEqual([
+      ["Item", "Price"],
+      ["Bolt", "3,5"],
+    ]);
+    expect(parseDelimitedPreview("\n\nA\tB\n\n1\t2\n", "\t").rows).toEqual([
+      ["A", "B"],
+      [""],
+      ["1", "2"],
+    ]);
+  });
+  it.each([
+    ["inside the header", "Name;Role", ["Name;Role"]],
+    [
+      "inside the second record with a semicolon header",
+      "Name;Role;Team\nDoe",
+      ["Name", "Role", "Team"],
+    ],
+    ["inside the second record with a mixed header", "a;b;c,name\n1", ["a;b;c", "name"]],
+    ["after the second record exceeds the header", "Name;Role;Team\nDoe;a;b;c", ["Name;Role;Team"]],
+  ])("detects the delimiter when a CSV prefix ends %s", (_label, text, header) => {
+    expect(parseDelimitedPreview(text, ",", { inputComplete: false }).rows[0]).toEqual(header);
+  });
+  it("keeps reading CSV records until one tells commas and semicolons apart", () => {
+    expect(
+      parseDelimitedPreview(
+        "Name, full;Role\nDoe, Jane;Engineer\nRoe, Rick;Designer\nPrince;Artist\n",
+        ",",
+      ).rows,
+    ).toEqual([
+      ["Name, full", "Role"],
+      ["Doe, Jane", "Engineer"],
+      ["Roe, Rick", "Designer"],
+      ["Prince", "Artist"],
+    ]);
+    expect(parseDelimitedPreview("a,b;c\n1,2;3\n4,5;6\n7,8", ",").rows.at(-1)).toEqual(["7", "8"]);
+    expect(
+      parseDelimitedPreview("Name, full;Role\nDoe, Jane;Engineer\nPrince;Artist", ",", {
+        inputComplete: false,
+      }).rows[0],
+    ).toEqual(["Name", " full;Role"]);
+  });
+  it("detects the delimiter immediately after a record-start closing quote", () => {
+    const sample = 'head;other,notes\r\n"first;value\r\nwith ""quotes""";last,more\r\n';
+    expect(parseDelimitedPreview(sample, ",")).toEqual({
+      rows: [
+        ["head", "other,notes"],
+        ['first;value\r\nwith "quotes"', "last,more"],
+      ],
+      truncated: false,
+    });
+
+    const splitAt = sample.indexOf(";last");
+    const detector = createCsvPreviewDetector();
+    expect(detector.push(sample.slice(0, splitAt))).toBeUndefined();
+    expect(detector.push(sample.slice(splitAt))).toBe(";");
+
+    const doubledQuoteSplit = createCsvPreviewDetector();
+    const quoteSplitAt = sample.indexOf('""quotes') + 1;
+    expect(doubledQuoteSplit.push(sample.slice(0, quoteSplitAt))).toBeUndefined();
+    expect(doubledQuoteSplit.push(sample.slice(quoteSplitAt))).toBe(";");
+
+    expect(parseDelimitedPreview('head,other;notes\nfoo;"bar";baz,qux\n', ",").rows).toEqual([
+      ["head", "other;notes"],
+      ['foo;"bar";baz', "qux"],
+    ]);
   });
   describe.each([",", "\t"] as const)("with delimiter %j", (delimiter) => {
     it("preserves a final quoted empty record without requiring a line ending", () => {

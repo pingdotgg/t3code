@@ -189,6 +189,104 @@ describe("buildPendingUserInputAnswers", () => {
       compat: "Keep the current envelope for one release window",
     });
   });
+
+  it("answers a multi-select question with no options checked as an empty list", () => {
+    const extrasQuestion = {
+      id: "extras",
+      header: "Extras",
+      question: "Which extras do you want?",
+      options: [{ label: "Lint" }, { label: "Tests" }, { label: "CI" }],
+      multiSelect: true,
+    } as const;
+    const uncheckedAgain = togglePendingUserInputOptionSelection(
+      extrasQuestion,
+      togglePendingUserInputOptionSelection(extrasQuestion, undefined, "Lint"),
+      "Lint",
+    );
+    const scope = { selectedOptionValues: ["Node.js"] };
+
+    expect(buildPendingUserInputAnswers([singleSelectQuestion, extrasQuestion], { scope })).toEqual(
+      { scope: "Node.js", extras: [] },
+    );
+    expect(
+      buildPendingUserInputAnswers([singleSelectQuestion, extrasQuestion], {
+        scope,
+        extras: uncheckedAgain,
+      }),
+    ).toEqual({ scope: "Node.js", extras: [] });
+    expect(
+      buildPendingUserInputAnswers([singleSelectQuestion, extrasQuestion], { extras: {} }),
+    ).toBeNull();
+    expect(
+      buildPendingUserInputAnswers([singleSelectQuestion, { ...extrasQuestion, required: true }], {
+        scope,
+      }),
+    ).toBeNull();
+  });
+
+  it("waits for the provider's minimum number of checked options", () => {
+    const targets = {
+      id: "targets",
+      header: "Targets",
+      question: "Where should the tests run?",
+      options: [{ label: "Web" }, { label: "Desktop" }, { label: "Mobile" }],
+      multiSelect: true,
+      minSelections: 2,
+    } as const;
+    const answers = (selectedOptionValues: ReadonlyArray<string>) =>
+      buildPendingUserInputAnswers([targets], { targets: { selectedOptionValues } });
+
+    expect(answers([])).toEqual({ targets: [] });
+    expect(answers(["Web"])).toBeNull();
+    expect(answers(["Web", "Mobile"])).toEqual({ targets: ["Web", "Mobile"] });
+
+    const required = { ...targets, required: true };
+    for (const draft of [
+      { customAnswer: "CI" },
+      { attachmentCount: 1 },
+      { selectedOptionValues: ["Web"], attachmentCount: 1 },
+    ]) {
+      expect(buildPendingUserInputAnswers([required], { targets: draft })).toBeNull();
+    }
+    expect(
+      buildPendingUserInputAnswers([required], {
+        targets: { selectedOptionValues: ["Web", "Desktop"], attachmentCount: 1 },
+      }),
+    ).toEqual({ targets: ["Web", "Desktop"] });
+  });
+
+  it("omits an unselected optional single choice and keeps explicit false and empty choices", () => {
+    const extras = {
+      id: "extras",
+      options: [
+        { label: "true", value: "true" },
+        { label: "false", value: "false" },
+      ],
+      allowCustomAnswer: false,
+      required: false,
+    };
+    const mode = {
+      id: "mode",
+      options: [
+        { label: '""', value: "" },
+        { label: "fast", value: "fast" },
+      ],
+      allowCustomAnswer: false,
+      required: false,
+    };
+
+    expect(buildPendingUserInputAnswers([extras, mode], {})).toEqual({});
+    expect(
+      buildPendingUserInputAnswers([extras, mode], {
+        extras: { selectedOptionValues: ["false"] },
+        mode: { selectedOptionValues: [""] },
+      }),
+    ).toEqual({ extras: "false", mode: "" });
+    expect(
+      buildPendingUserInputAnswers([extras, mode], { extras: { attachmentsBlocked: true } }),
+    ).toBeNull();
+    expect(buildPendingUserInputAnswers([{ ...extras, required: undefined }, mode], {})).toBeNull();
+  });
 });
 
 it.each([
