@@ -2008,7 +2008,17 @@ const make = Effect.gen(function* () {
       (tab) => {
         if (opener.control.agentId === null) controller?.push({ _tag: "popup", tabId: tab.tabId });
       },
-      async () => {
+      async (cause: unknown) => {
+        // window.open already returned a window to the page, so the opener's
+        // console is the only place an agent can learn the popup never became a tab.
+        pushBounded(opener.consoleEntries, {
+          level: "warning",
+          text: `A popup${/^https?:/i.test(url) ? ` to ${url}` : ""} was closed instead of opening as a tab: ${ServerBrowserPage.toOperationError(cause).message}`.slice(
+            0,
+            2_000,
+          ),
+          timestamp: new Date().toISOString(),
+        });
         await popup.close().catch(constVoid);
       },
     );

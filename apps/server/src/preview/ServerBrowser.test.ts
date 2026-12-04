@@ -4719,6 +4719,18 @@ it.effect.each([
       expect(sessions).toHaveLength(limit);
       expect(popup.page.isClosed()).toBe(false);
       expect(rejectedPopup.page.isClosed()).toBe(true);
+      const openerSnapshot = yield* broker.invoke<PreviewAutomationSnapshot>({
+        scope,
+        tabId,
+        operation: "snapshot",
+        input: {},
+      });
+      expect(openerSnapshot.consoleEntries).toContainEqual(
+        expect.objectContaining({
+          level: "warning",
+          text: expect.stringMatching(/^A popup was closed instead of opening as a tab: Too many/),
+        }),
+      );
       const status = yield* broker.invoke<PreviewAutomationStatus>({
         scope,
         tabId,
