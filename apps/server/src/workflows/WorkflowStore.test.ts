@@ -1477,6 +1477,18 @@ it.effect(
         yield* expectAdvanced("runTitle", store.runTitle("r1", "Renamed"));
         yield* expectAdvanced("runTags", store.runTags("r1", ["bug"]));
         yield* expectAdvanced("runSubject", store.runSubject("r1", issue));
+        yield* TestClock.adjust("1 second");
+        yield* store.stepThread("r1", "work", "thread-1", null, "turn-1");
+        yield* store.stepDetail("r1", "check", "boom");
+        yield* store.stepResult("r1", "work", { ok: true }, "Done.");
+        yield* store.runTitle("r1", "Renamed");
+        yield* store.runTags("r1", ["bug"]);
+        yield* store.runSubject("r1", issue);
+        assert.equal(
+          yield* updatedAt,
+          previous,
+          "rewriting the same values leaves updated_at alone",
+        );
 
         // While paused, sibling step writes must not move updated_at: resumesAt and sweep unpause depend on it.
         yield* expectAdvanced("stepStarted beside", store.stepStarted("r1", "beside", "agent"));

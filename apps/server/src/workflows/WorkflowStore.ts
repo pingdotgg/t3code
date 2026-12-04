@@ -1038,19 +1038,20 @@ export const make = Effect.gen(function* () {
         sql`
           UPDATE workflow_runs
           SET title = ${kept},
-              updated_at = CASE WHEN status = 'paused' THEN updated_at ELSE ${at} END
+              updated_at = CASE WHEN status = 'paused' OR title IS ${kept} THEN updated_at ELSE ${at} END
           WHERE run_id = ${runId}
         `,
       );
     }),
     runTags: Effect.fn("WorkflowStore.runTags")(function* (runId, tags) {
       const at = yield* now;
+      const tagsJson = jsonText([...tags]);
       yield* write(
         runId,
         sql`
           UPDATE workflow_runs
-          SET tags_json = ${jsonText([...tags])},
-              updated_at = CASE WHEN status = 'paused' THEN updated_at ELSE ${at} END
+          SET tags_json = ${tagsJson},
+              updated_at = CASE WHEN status = 'paused' OR tags_json IS ${tagsJson} THEN updated_at ELSE ${at} END
           WHERE run_id = ${runId}
         `,
       );
@@ -1069,13 +1070,14 @@ export const make = Effect.gen(function* () {
         title: subjectTitle(subject.title === "" ? (known?.title ?? "") : subject.title),
         url: subject.url ?? known?.url ?? null,
       } satisfies WorkflowRunSubject;
+      const subjectJson = jsonText(kept);
       yield* write(
         runId,
         sql`
           UPDATE workflow_runs
           SET subject_kind = ${kept.kind}, subject_key = ${kept.key}, subject_url = ${kept.url},
-            subject_json = ${jsonText(kept)},
-            updated_at = CASE WHEN status = 'paused' THEN updated_at ELSE ${at} END
+            subject_json = ${subjectJson},
+            updated_at = CASE WHEN status = 'paused' OR subject_json IS ${subjectJson} THEN updated_at ELSE ${at} END
           WHERE run_id = ${runId}
         `,
       );
@@ -1481,6 +1483,8 @@ export const make = Effect.gen(function* () {
             UPDATE workflow_steps
             SET thread_id = ${threadId}, environment_id = ${environment}, turn_id = ${turnId}
             WHERE run_id = ${runId} AND name = ${name}
+              AND (thread_id IS NOT ${threadId} OR environment_id IS NOT ${environment}
+                OR turn_id IS NOT ${turnId})
             RETURNING name
           `,
         );
@@ -1624,6 +1628,7 @@ export const make = Effect.gen(function* () {
         sql`
           UPDATE workflow_steps SET result_json = ${kept}, said = ${keptSaid}
           WHERE run_id = ${runId} AND name = ${name}
+            AND (result_json IS NOT ${kept} OR said IS NOT ${keptSaid})
           RETURNING name
         `,
       );
@@ -1633,7 +1638,7 @@ export const make = Effect.gen(function* () {
         runId,
         sql`
           UPDATE workflow_steps SET detail = ${detail}
-          WHERE run_id = ${runId} AND name = ${name}
+          WHERE run_id = ${runId} AND name = ${name} AND detail IS NOT ${detail}
           RETURNING name
         `,
       );
