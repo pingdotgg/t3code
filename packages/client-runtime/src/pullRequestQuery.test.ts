@@ -127,6 +127,20 @@ describe("reading qualifiers out of a typed query", () => {
     });
   });
 
+  it("drops negated author, review and checks qualifiers, keeping unknown values as text", () => {
+    expect(
+      parsePullRequestQuery(
+        "author:octocat -author:app/dependabot -review:approved -checks:passing -status:failure fix",
+      ),
+    ).toEqual({ text: "fix", filters: { author: "octocat" } });
+    expect(
+      parsePullRequestQuery("-review:constructor -checks:__proto__ -status:maybe -author: fix"),
+    ).toEqual({
+      text: "-review:constructor -checks:__proto__ -status:maybe -author: fix",
+      filters: {},
+    });
+  });
+
   it("sets no author when the query names more than one", () => {
     expect(parsePullRequestQuery("author:alice author:bob").filters).toEqual({});
     expect(parsePullRequestQuery("author:me author:@me").filters).toEqual({ author: "me" });
