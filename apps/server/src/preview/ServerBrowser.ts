@@ -3795,30 +3795,42 @@ const make = Effect.gen(function* () {
     }
     broadcastControl(tab);
     pushFileChooser(tab);
-    const pushStill = async () => {
-      const data = await withCaptureLock(tab, async () => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          return await Promise.race([
-            ServerBrowserPage.captureViewport(session, {
-              format: "jpeg",
-              quality,
-              ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
-            }),
-            new Promise<null>((resolve) => {
-              timer = setTimeout(() => resolve(null), VIEWER_STILL_TIMEOUT_MS);
-            }),
-          ]);
-        } finally {
-          clearTimeout(timer);
-        }
-      }).catch(() => null);
-      if (data) pushFrame(Buffer.from(data, "base64"), Effect.void);
-    };
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let viewerClosed = false;
+    let liveFrameGeneration = 0;
+    const pushStill = async (crispRecovery: boolean) => {
+      const requestedGeneration = liveFrameGeneration;
+      let captureGeneration = requestedGeneration;
+      const data = await withCaptureLock(tab, () => {
+        if (viewerClosed || (!crispRecovery && liveFrameGeneration !== requestedGeneration)) {
+          return Promise.resolve(null);
+        }
+        captureGeneration = liveFrameGeneration;
+        return ServerBrowserPage.captureViewport(session, {
+          format: "jpeg",
+          quality,
+          timeoutMs: VIEWER_STILL_TIMEOUT_MS,
+          ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
+        });
+      }).catch(() => null);
+      if (viewerClosed || !data) return;
+      if (liveFrameGeneration !== captureGeneration) {
+        if (crispRecovery) {
+          if (settleTimer !== null) {
+            mayHaveDropped = true;
+          } else {
+            void pushStill(true);
+          }
+        }
+        return;
+      }
+      pushFrame(Buffer.from(data, "base64"), Effect.void);
+    };
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
+        viewerClosed = true;
         if (settleTimer !== null) clearTimeout(settleTimer);
+        settleTimer = null;
       }),
     );
     let screencastStarted = false;
@@ -3839,6 +3851,7 @@ const make = Effect.gen(function* () {
         runFork(ack);
         return;
       }
+      liveFrameGeneration += 1;
       if (hadInFlight) mayHaveDropped = true;
       const arrivedAt = Date.now();
       recentFrames.push(arrivedAt);
@@ -3867,7 +3880,7 @@ const make = Effect.gen(function* () {
           recentFrames.length = 0;
           void startScreencast(1);
         }
-        void pushStill();
+        void pushStill(true);
       }, SCREENCAST_SETTLE_MS);
       pushFrame(data, ack);
     });
@@ -3875,7 +3888,7 @@ const make = Effect.gen(function* () {
     yield* Effect.promise(() => startScreencast(1));
     // An idle page does not repaint for a new screencast, so the viewer
     // starts from a still unless a live frame beat it.
-    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(pushStill));
+    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(() => pushStill(false)));
     return {
       output,
       input: (raw: unknown) =>

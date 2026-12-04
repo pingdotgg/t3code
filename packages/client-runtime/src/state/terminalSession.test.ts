@@ -480,4 +480,68 @@ describe("terminal session reducers", () => {
     expect(cleared.sessionGeneration).toBeNull();
     expect(cleared.lastSequence).toBeNull();
   });
+
+  it("does not advance lastSequence on activity, exited, or error events", () => {
+    const initial = applyTerminalAttachStreamEvent(nextTerminalAttachSeedState(), {
+      type: "snapshot",
+      snapshot: { ...BASE_SNAPSHOT, sessionGeneration: "gen-1", sequence: 2, cols: 80, rows: 24 },
+    });
+    expect(initial.lastSequence).toBe(2);
+
+    // Activity without grid change keeps reference identity and never advances lastSequence.
+    const sameGridActivity = applyTerminalAttachStreamEvent(initial, {
+      type: "activity",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      hasRunningSubprocess: true,
+      label: "node",
+      sequence: 5,
+    });
+    expect(sameGridActivity).toBe(initial);
+    expect(sameGridActivity.lastSequence).toBe(2);
+
+    // Activity with grid change updates grid only, leaving lastSequence at the last delivered output/snapshot.
+    const resizedActivity = applyTerminalAttachStreamEvent(initial, {
+      type: "activity",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      hasRunningSubprocess: true,
+      label: "node",
+      cols: 120,
+      rows: 30,
+      sequence: 6,
+    });
+    expect(resizedActivity.grid).toEqual({ cols: 120, rows: 30 });
+    expect(resizedActivity.lastSequence).toBe(2);
+
+    // Delivered output advances lastSequence even when its sequence precedes an earlier activity event.
+    const afterOutput = applyTerminalAttachStreamEvent(resizedActivity, {
+      type: "output",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      data: " world",
+      sequence: 4,
+    });
+    expect(afterOutput.lastSequence).toBe(4);
+
+    // Exited and error events do not advance lastSequence either.
+    const afterExited = applyTerminalAttachStreamEvent(afterOutput, {
+      type: "exited",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      exitCode: 0,
+      exitSignal: null,
+      sequence: 7,
+    });
+    expect(afterExited.lastSequence).toBe(4);
+
+    const afterError = applyTerminalAttachStreamEvent(afterOutput, {
+      type: "error",
+      threadId: TARGET.threadId,
+      terminalId: TARGET.terminalId,
+      message: "boom",
+      sequence: 8,
+    });
+    expect(afterError.lastSequence).toBe(4);
+  });
 });

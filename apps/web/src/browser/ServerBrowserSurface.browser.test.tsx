@@ -234,4 +234,159 @@ describe("ServerBrowserSurface frames", () => {
     });
     expect(mocks.createClient).toHaveBeenCalledTimes(2);
   });
+
+  it("applies shrink hysteresis independently per axis so alternating aspect jitter does not thrash", async () => {
+    setup();
+    const container = document.createElement("div");
+    container.style.cssText = "width: 400px; height: 300px; display: flex;";
+    await using _screen = await render(
+      <ServerBrowserSurface
+        environmentId={EnvironmentId.make("environment-axis-hysteresis")}
+        threadId="thread-axis-hysteresis"
+        tabId="tab-axis-hysteresis"
+        visible
+        followSize
+        className="flex-1"
+      />,
+      { container },
+    );
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(1));
+    const canvasParent = container.querySelector("canvas")!.parentElement!;
+    const ratio = window.devicePixelRatio || 1;
+
+    canvasParent.style.width = "600px";
+    canvasParent.style.height = "400px";
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(2));
+
+    const waitForObservedSize = (expectedWidth: number, expectedHeight: number) =>
+      new Promise<void>((resolve) => {
+        const observer = new ResizeObserver((entries) => {
+          const rect = entries.at(-1)?.contentRect;
+          if (
+            rect &&
+            Math.round(rect.width) === expectedWidth &&
+            Math.round(rect.height) === expectedHeight
+          ) {
+            observer.disconnect();
+            resolve();
+          }
+        });
+        observer.observe(canvasParent);
+      });
+
+    using _timers = fakeTimers();
+
+    // Growing width by 1px while height shrinks by 1px grows width and preserves height inside its band.
+    const to601x399 = waitForObservedSize(601, 399);
+    canvasParent.style.width = "601px";
+    canvasParent.style.height = "399px";
+    await to601x399;
+    await act(() => vi.advanceTimersByTime(150));
+    await act(() => vi.advanceTimersByTime(300));
+    expect(mocks.createClient).toHaveBeenCalledTimes(3);
+    expect(mocks.createClient.mock.calls[2]?.[0]).toMatchObject({
+      maxWidth: Math.round(601 * ratio),
+      maxHeight: Math.round(400 * ratio),
+    });
+
+    // Alternating back to 600x400 and 601x399 stays stabilized at 601x400 with zero reconnects.
+    for (const [width, height] of [
+      [600, 400],
+      [601, 399],
+      [600, 400],
+    ] as const) {
+      const observed = waitForObservedSize(width, height);
+      canvasParent.style.width = `${width}px`;
+      canvasParent.style.height = `${height}px`;
+      await observed;
+      await act(() => vi.advanceTimersByTime(150));
+      await act(() => vi.advanceTimersByTime(300));
+      expect(mocks.createClient).toHaveBeenCalledTimes(3);
+    }
+
+    // Shrinking only height past the 85% threshold shrinks height independently while keeping width.
+    const to600x200 = waitForObservedSize(600, 200);
+    canvasParent.style.width = "600px";
+    canvasParent.style.height = "200px";
+    await to600x200;
+    await act(() => vi.advanceTimersByTime(150));
+    await act(() => vi.advanceTimersByTime(300));
+    expect(mocks.createClient).toHaveBeenCalledTimes(4);
+    expect(mocks.createClient.mock.calls[3]?.[0]).toMatchObject({
+      maxWidth: Math.round(601 * ratio),
+      maxHeight: Math.round(200 * ratio),
+    });
+  });
+
+  it("preserves unfinished HTTP-auth and JS prompt drafts across document-hidden reconnects", async () => {
+    setup();
+    let hidden = false;
+    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
+    const { screen } = await renderSurface("you");
+    await using _screen = screen;
+
+    const authDialog = {
+      type: "auth",
+      message: "Sign in to preview",
+      defaultValue: "",
+      authChallengeId: "auth-1",
+    };
+    const emitControl = async (dialog: PreviewStreamControl["dialog"]) => {
+      const handlers = mocks.createClient.mock.calls.at(-1)![1];
+      await act(() =>
+        handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog }),
+      );
+    };
+    const hideAndReturn = async () => {
+      hidden = true;
+      await act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      hidden = false;
+      await act(() => {
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+    };
+
+    await emitControl(authDialog);
+    await userEvent.fill(screen.getByRole("textbox", { name: "Username" }), "alice");
+    await userEvent.fill(screen.getByLabelText("Password"), "s3cr3t");
+
+    // Switching away and returning while the same auth challenge is still open keeps the draft.
+    await hideAndReturn();
+    await emitControl(authDialog);
+    await expect.element(screen.getByRole("textbox", { name: "Username" })).toHaveValue("alice");
+    await expect.element(screen.getByLabelText("Password")).toHaveValue("s3cr3t");
+
+    // A different auth challenge resets both username and password.
+    await emitControl({ ...authDialog, authChallengeId: "auth-2" });
+    await expect.element(screen.getByRole("textbox", { name: "Username" })).toHaveValue("");
+    await expect.element(screen.getByLabelText("Password")).toHaveValue("");
+
+    // JS prompt drafts also survive document-hidden reconnects for the same prompt.
+    const promptDialog = {
+      type: "prompt",
+      message: "Enter token",
+      defaultValue: "initial",
+    };
+    await emitControl(promptDialog);
+    await expect
+      .element(screen.getByRole("textbox", { name: "Dialog response" }))
+      .toHaveValue("initial");
+    await userEvent.fill(screen.getByRole("textbox", { name: "Dialog response" }), "draft-token");
+
+    await hideAndReturn();
+    await emitControl(promptDialog);
+    await expect
+      .element(screen.getByRole("textbox", { name: "Dialog response" }))
+      .toHaveValue("draft-token");
+
+    // Once the dialog actually closes, opening a later prompt with the same message starts fresh.
+    await hideAndReturn();
+    await emitControl(null);
+    await emitControl(promptDialog);
+    await expect
+      .element(screen.getByRole("textbox", { name: "Dialog response" }))
+      .toHaveValue("initial");
+  });
 });

@@ -606,8 +606,11 @@ export const captureViewport = async (
     readonly quality?: number;
     readonly maxWidth?: number;
     readonly maxHeight?: number;
+    readonly timeoutMs?: number;
   },
 ) => {
+  const timeoutMs = options.timeoutMs ?? SCREENSHOT_TIMEOUT_MS;
+  const deadline = Date.now() + timeoutMs;
   const capture = cdp.send("Page.captureScreenshot", {
     format: options.format,
     ...(options.quality === undefined ? {} : { quality: options.quality }),
@@ -623,7 +626,7 @@ export const captureViewport = async (
               "The browser is not producing screenshot frames. For a desktop tab, show or restore the T3 Code window and try again.",
           }),
         ),
-      SCREENSHOT_TIMEOUT_MS,
+      timeoutMs,
     );
   });
   // Hidden native guests can leave CDP captures pending forever. This deadline also
@@ -646,6 +649,10 @@ export const captureViewport = async (
   if (size.width <= maxWidth && size.height <= maxHeight) {
     return data;
   }
+  const shrinkBudgetMs = Math.min(SHRINK_STILL_TIMEOUT_MS, deadline - Date.now());
+  if (shrinkBudgetMs <= 0) {
+    return data;
+  }
   const scale = Math.min(maxWidth / size.width, maxHeight / size.height);
   const width = Math.max(1, Math.round(size.width * scale));
   const height = Math.max(1, Math.round(size.height * scale));
@@ -665,7 +672,7 @@ export const captureViewport = async (
     return await Promise.race([
       shrunk,
       new Promise<string>((resolve) => {
-        shrinkTimer = setTimeout(() => resolve(data), SHRINK_STILL_TIMEOUT_MS);
+        shrinkTimer = setTimeout(() => resolve(data), shrinkBudgetMs);
       }),
     ]);
   } catch {

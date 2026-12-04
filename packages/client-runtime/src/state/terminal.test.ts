@@ -672,3 +672,116 @@ effectIt.effect(
       expect(second.output.generation).toBe(first.output.generation);
     }),
 );
+
+effectIt.effect(
+  "does not lose output when an activity event with a higher sequence arrives before detach and reattach",
+  () =>
+    Effect.gen(function* () {
+      const harness = yield* makeTerminalAtomsHarness();
+      const input = {
+        threadId,
+        terminalId: "term-activity-race",
+        cwd: "/repo",
+        restartIfNotRunning: true,
+      };
+      const atom = harness.atoms.attach({ environmentId, input });
+
+      const firstRegistry = AtomRegistry.make();
+      const snapshotReady = yield* Deferred.make<TerminalBufferState>();
+      const resizedReady = yield* Deferred.make<TerminalBufferState>();
+      const unmountFirst = firstRegistry.subscribe(
+        atom,
+        (result) => {
+          if (!AsyncResult.isSuccess(result)) return;
+          if (result.value.version >= 1) {
+            Deferred.doneUnsafe(snapshotReady, Exit.succeed(result.value));
+          }
+          if (result.value.grid?.cols === 100 && result.value.grid.rows === 40) {
+            Deferred.doneUnsafe(resizedReady, Exit.succeed(result.value));
+          }
+        },
+        { immediate: true },
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unmountFirst();
+          firstRegistry.dispose();
+        }),
+      );
+
+      yield* Queue.take(harness.attachInputs);
+      yield* Queue.offer(harness.events, {
+        type: "snapshot",
+        snapshot: makeSnapshot({
+          terminalId: "term-activity-race",
+          history: "first\r\n",
+          sessionGeneration: "gen-race",
+          sequence: 2,
+          cols: 80,
+          rows: 24,
+        }),
+      });
+      const initial = yield* Deferred.await(snapshotReady);
+      expect(initial.lastSequence).toBe(2);
+
+      // Simulate server emitting activity(sequence=4) while output(sequence=3) is still awaiting queuePersist.
+      yield* Queue.offer(harness.events, {
+        type: "activity",
+        threadId,
+        terminalId: "term-activity-race",
+        hasRunningSubprocess: true,
+        label: "node",
+        cols: 100,
+        rows: 40,
+        sequence: 4,
+      });
+      const afterActivity = yield* Deferred.await(resizedReady);
+      expect(afterActivity.lastSequence).toBe(2);
+
+      // Detach before output(sequence=3) reaches the client, then reattach.
+      unmountFirst();
+      firstRegistry.dispose();
+
+      const secondRegistry = AtomRegistry.make();
+      const reattachedReady = yield* Deferred.make<TerminalBufferState>();
+      const unmountSecond = secondRegistry.subscribe(
+        atom,
+        (result) => {
+          if (AsyncResult.isSuccess(result) && result.value.version >= 2) {
+            Deferred.doneUnsafe(reattachedReady, Exit.succeed(result.value));
+          }
+        },
+        { immediate: true },
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          unmountSecond();
+          secondRegistry.dispose();
+        }),
+      );
+
+      // Reattach must request afterSequence: 2 (not 4), so output(sequence=3) is replayed.
+      expect(yield* Queue.take(harness.attachInputs)).toEqual({
+        ...input,
+        resume: true,
+        sessionGeneration: "gen-race",
+        afterSequence: 2,
+        maxHistoryBytes: DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
+        supportsSnapshotSequenceState: true,
+      });
+
+      yield* Queue.offer(harness.events, {
+        type: "snapshot",
+        snapshot: makeSnapshot({
+          terminalId: "term-activity-race",
+          history: "never-lost\r\n",
+          incremental: true,
+          sessionGeneration: "gen-race",
+          sequence: 4,
+        }),
+      });
+      const reattached = yield* Deferred.await(reattachedReady);
+      expect(terminalOutputText(reattached.output)).toBe("first\r\nnever-lost\r\n");
+      expect(reattached.lastSequence).toBe(4);
+    }),
+);

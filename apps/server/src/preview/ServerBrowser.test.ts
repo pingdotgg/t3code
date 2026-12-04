@@ -1482,6 +1482,257 @@ it.effect("skips isolated-world still shrinking while a JavaScript dialog is ope
   ).pipe(Effect.provide(layer)),
 );
 it.effect(
+  "bounds still shrink wait to the remaining viewer deadline so a slow capture is not dropped",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, tabId } = yield* ready;
+        const oversized = makeJpeg(2560, 1600);
+        const captureEntered = Promise.withResolvers<void>();
+        const finishCapture = Promise.withResolvers<void>();
+        yield* Effect.addFinalizer(() => Effect.sync(() => finishCapture.resolve()));
+        const context = contexts[0]!;
+        const originalNewCdp = context.newCDPSession.bind(context);
+        context.newCDPSession = async (target) => {
+          const cdp = await originalNewCdp(target);
+          const baseSend = cdp.send.getMockImplementation()!;
+          cdp.send.mockImplementation(async (method, input) => {
+            if (
+              method === "Page.captureScreenshot" &&
+              (input as { format?: string })?.format === "jpeg"
+            ) {
+              captureEntered.resolve();
+              await finishCapture.promise;
+              return { data: oversized };
+            }
+            if (method === "Runtime.callFunctionOn") {
+              return await new Promise<never>(() => {});
+            }
+            return baseSend(method, input);
+          });
+          return cdp;
+        };
+
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+        const viewer = yield* browser.attachViewer({
+          ...viewerInput(tabId, false),
+          maxWidth: 1280,
+          maxHeight: 800,
+          quality: 70,
+        });
+        const frameFiber = yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((item) => item._tag === "frame"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        yield* Effect.promise(() => captureEntered.promise);
+        // Capture completes at 1700ms; only 300ms remain before the 2000ms viewer deadline.
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_700));
+        finishCapture.resolve();
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(299));
+        expect(frameFiber.pollUnsafe()).toBeUndefined();
+        // At 2000ms the shrink fallback resolves with the original JPEG instead of dropping the frame.
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1));
+        const frame = yield* Fiber.join(frameFiber);
+        expect(Option.isSome(frame)).toBe(true);
+        if (Option.isSome(frame)) {
+          expect(Buffer.from(frame.value.data).equals(Buffer.from(oversized, "base64"))).toBe(true);
+        }
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect("discards a stale initial still that finishes after a newer live screencast frame", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const oversized = makeJpeg(2560, 1600);
+      const staleStill = makeJpeg(1280, 800);
+      const liveFrame = Buffer.from("newer-live-frame").toString("base64");
+      const shrinkEntered = Promise.withResolvers<void>();
+      const finishShrink = Promise.withResolvers<{ result: { value: string } }>();
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => finishShrink.resolve({ result: { value: staleStill } })),
+      );
+      const context = contexts[0]!;
+      const originalNewCdp = context.newCDPSession.bind(context);
+      let viewerCdp: ReturnType<typeof makeSession> | undefined;
+      context.newCDPSession = async (target) => {
+        const cdp = await originalNewCdp(target);
+        viewerCdp = cdp;
+        const baseSend = cdp.send.getMockImplementation()!;
+        cdp.send.mockImplementation(async (method, input) => {
+          if (
+            method === "Page.captureScreenshot" &&
+            (input as { format?: string })?.format === "jpeg"
+          ) {
+            return { data: oversized };
+          }
+          if (method === "Runtime.callFunctionOn") {
+            shrinkEntered.resolve();
+            return await finishShrink.promise;
+          }
+          return baseSend(method, input);
+        });
+        return cdp;
+      };
+
+      const viewer = yield* browser.attachViewer({
+        ...viewerInput(tabId, false),
+        maxWidth: 1280,
+        maxHeight: 800,
+        quality: 70,
+      });
+      yield* Effect.promise(() => shrinkEntered.promise);
+
+      viewerCdp!.emit("Page.screencastFrame", { data: liveFrame, sessionId: 1, metadata: {} });
+      const firstFrame = yield* Stream.fromQueue(viewer.output).pipe(
+        Stream.filter((item) => item._tag === "frame"),
+        Stream.runHead,
+      );
+      expect(Option.isSome(firstFrame)).toBe(true);
+      if (Option.isSome(firstFrame)) {
+        expect(firstFrame.value.data.toString()).toBe("newer-live-frame");
+      }
+
+      // Now let the older still finish shrinking; it must be discarded.
+      finishShrink.resolve({ result: { value: staleStill } });
+      yield* Effect.promise(() => Promise.resolve());
+      yield* Effect.yieldNow;
+      const extraFrames = (yield* Queue.clear(viewer.output)).filter(
+        (item) => item._tag === "frame",
+      );
+      expect(extraFrames).toEqual([]);
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each(["before-settle", "after-settle"] as const)(
+  "discards a stale settle still after a newer live frame and requests a fresh crisp still (%s)",
+  (completionTiming) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, tabId } = yield* ready;
+        const oversized1 = makeJpeg(2560, 1600);
+        const oversized2 = makeJpeg(2560, 1602);
+        const staleCrisp = makeJpeg(1280, 800);
+        const freshCrisp = makeJpeg(1280, 801);
+        const firstShrinkEntered = Promise.withResolvers<void>();
+        const finishFirstShrink = Promise.withResolvers<{ result: { value: string } }>();
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => finishFirstShrink.resolve({ result: { value: staleCrisp } })),
+        );
+        let settleCaptures = 0;
+        let interceptSettle = false;
+        const context = contexts[0]!;
+        const originalNewCdp = context.newCDPSession.bind(context);
+        let viewerCdp: ReturnType<typeof makeSession> | undefined;
+        context.newCDPSession = async (target) => {
+          const cdp = await originalNewCdp(target);
+          viewerCdp = cdp;
+          const baseSend = cdp.send.getMockImplementation()!;
+          cdp.send.mockImplementation(async (method, input) => {
+            if (
+              interceptSettle &&
+              method === "Page.captureScreenshot" &&
+              (input as { format?: string })?.format === "jpeg"
+            ) {
+              settleCaptures += 1;
+              return { data: settleCaptures === 1 ? oversized1 : oversized2 };
+            }
+            if (interceptSettle && method === "Runtime.callFunctionOn") {
+              if (settleCaptures === 1) {
+                firstShrinkEntered.resolve();
+                return await finishFirstShrink.promise;
+              }
+              return { result: { value: freshCrisp } };
+            }
+            return baseSend(method, input);
+          });
+          return cdp;
+        };
+
+        const viewer = yield* browser.attachViewer({
+          ...viewerInput(tabId, false),
+          maxWidth: 1280,
+          maxHeight: 800,
+          quality: 70,
+        });
+        yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((item) => item._tag === "frame"),
+          Stream.runHead,
+        );
+        yield* Queue.clear(viewer.output);
+        interceptSettle = true;
+
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+        const emitAndAck = Effect.fnUntraced(function* (id: number, label: string) {
+          viewerCdp!.emit("Page.screencastFrame", {
+            data: Buffer.from(label).toString("base64"),
+            sessionId: id,
+            metadata: {},
+          });
+          const item = yield* Stream.fromQueue(viewer.output).pipe(
+            Stream.filter((entry) => entry._tag === "frame"),
+            Stream.runHead,
+          );
+          if (Option.isSome(item)) yield* Effect.forkScoped(item.value.ack);
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(40));
+          return item;
+        });
+
+        // 4 rapid frames enter motion mode so settle will capture a crisp still.
+        for (let id = 1; id <= 4; id += 1) {
+          yield* emitAndAck(id, `motion-${id}`);
+        }
+        // Settle timer fires and begins the first crisp-recovery capture (blocked in shrink).
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        yield* Effect.promise(() => firstShrinkEntered.promise);
+        expect(settleCaptures).toBe(1);
+
+        // A newer live frame arrives while the settle still is still shrinking.
+        const newerLive = yield* emitAndAck(5, "newer-live-after-settle");
+        expect(Option.isSome(newerLive)).toBe(true);
+
+        if (completionTiming === "after-settle") {
+          // Settle timer after newerLive fires early while the stale capture is still running.
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+          expect(settleCaptures).toBe(1);
+        }
+
+        // The older settle still completes now and must be discarded (not overwrite newerLive).
+        finishFirstShrink.resolve({ result: { value: staleCrisp } });
+
+        if (completionTiming === "before-settle") {
+          yield* Effect.promise(() => Promise.resolve());
+          yield* Effect.yieldNow;
+          const afterStale = (yield* Queue.clear(viewer.output)).filter(
+            (item) => item._tag === "frame",
+          );
+          expect(afterStale).toEqual([]);
+          // Once the settle window after newerLive elapses, a fresh crisp still is captured and pushed.
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        }
+
+        const recovered = yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((item) => item._tag === "frame"),
+          Stream.runHead,
+        );
+        expect(settleCaptures).toBe(2);
+        expect(Option.isSome(recovered)).toBe(true);
+        if (Option.isSome(recovered)) {
+          expect(Buffer.from(recovered.value.data).equals(Buffer.from(freshCrisp, "base64"))).toBe(
+            true,
+          );
+        }
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+it.effect(
   "streams to a read-only viewer without allowing takeover, input, or viewport changes",
   () =>
     Effect.scoped(

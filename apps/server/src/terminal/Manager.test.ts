@@ -2899,4 +2899,118 @@ it.layer(
         });
       }),
   );
+
+  it.effect(
+    "falls back to a full snapshot when an incremental suffix ends in an unpaired high surrogate",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        const input = openInput();
+        const opened = yield* manager.open(input);
+        const gen = opened.sessionGeneration!;
+        const process = ptyAdapter.processes[0]!;
+        const emitAndWait = Effect.fnUntraced(function* (data: string) {
+          const seen = yield* Deferred.make<number>();
+          const stop = yield* manager.subscribe((event) =>
+            event.type === "output" && event.data === data
+              ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
+              : Effect.void,
+          );
+          process.emitData(data);
+          return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+        });
+        const attachOnce = Effect.fnUntraced(function* (afterSequence: number) {
+          const events: TerminalAttachStreamEvent[] = [];
+          const stop = yield* manager.attachStream(
+            { ...input, afterSequence, sessionGeneration: gen },
+            (event) => Effect.sync(() => events.push(event)),
+          );
+          stop();
+          const first = events[0];
+          if (first?.type !== "snapshot") throw new Error("Expected snapshot");
+          return first.snapshot;
+        });
+
+        const seqBefore = yield* emitAndWait("before:");
+        const seqHigh = yield* emitAndWait("emoji-\ud83d");
+
+        // The tail ends with an unpaired high surrogate, so incremental attach must fall back.
+        const atUnpairedTail = yield* attachOnce(seqBefore);
+        expect(atUnpairedTail.incremental).toBeUndefined();
+        expect(atUnpairedTail.history).toBe("before:emoji-\ud83d");
+
+        // A stripped CSI query with empty visibleText does not heal the trailing high surrogate.
+        yield* emitAndWait("\u001b[6n");
+        const afterInvisible = yield* attachOnce(seqBefore);
+        expect(afterInvisible.incremental).toBeUndefined();
+        expect(afterInvisible.history).toBe("before:emoji-\ud83d");
+
+        // Once the matching low surrogate arrives, a clean cursor receives the full pair incrementally.
+        const seqCompleted = yield* emitAndWait("\ude00-done\n");
+        const completed = yield* attachOnce(seqBefore);
+        expect(completed.incremental).toBe(true);
+        expect(completed.history).toBe("emoji-\ud83d\ude00-done\n");
+        expect(completed.sequence).toBe(seqCompleted);
+
+        // A cursor that landed between the high and low surrogate still falls back to a full snapshot.
+        const splitCursor = yield* attachOnce(seqHigh);
+        expect(splitCursor.incremental).toBeUndefined();
+        expect(splitCursor.history).toBe("before:emoji-\ud83d\ude00-done\n");
+      }),
+  );
+
+  it.effect(
+    "replays missed output when activity bumps eventSequence and returns empty incremental delta once caught up on output",
+    () =>
+      Effect.gen(function* () {
+        const { manager, ptyAdapter } = yield* createManager();
+        const input = openInput();
+        const opened = yield* manager.open(input);
+        const gen = opened.sessionGeneration!;
+        const process = ptyAdapter.processes[0]!;
+        const emitAndWait = Effect.fnUntraced(function* (data: string) {
+          const seen = yield* Deferred.make<number>();
+          const stop = yield* manager.subscribe((event) =>
+            event.type === "output" && event.data === data
+              ? Deferred.succeed(seen, event.sequence ?? 0).pipe(Effect.asVoid)
+              : Effect.void,
+          );
+          process.emitData(data);
+          return yield* Deferred.await(seen).pipe(Effect.ensuring(Effect.sync(stop)));
+        });
+        const attachOnce = Effect.fnUntraced(function* (afterSequence: number) {
+          const events: TerminalAttachStreamEvent[] = [];
+          const stop = yield* manager.attachStream(
+            { ...input, afterSequence, sessionGeneration: gen },
+            (event) => Effect.sync(() => events.push(event)),
+          );
+          stop();
+          const first = events[0];
+          if (first?.type !== "snapshot") throw new Error("Expected snapshot");
+          return first.snapshot;
+        });
+
+        const seqBefore = yield* emitAndWait("before\n");
+        const seqOutput = yield* emitAndWait("during-race\n");
+        // Resize emits an activity event that advances session.eventSequence past seqOutput.
+        yield* manager.resize({
+          threadId: input.threadId,
+          terminalId: input.terminalId,
+          cols: 120,
+          rows: 40,
+        });
+
+        // A client that kept afterSequence at seqBefore (ignoring activity) receives the missed output.
+        const missed = yield* attachOnce(seqBefore);
+        expect(missed.incremental).toBe(true);
+        expect(missed.history).toBe("during-race\n");
+        expect(missed.sequence).toBeGreaterThan(seqOutput);
+
+        // A client that already received seqOutput (without advancing on activity) replays 0 bytes.
+        const caughtUp = yield* attachOnce(seqOutput);
+        expect(caughtUp.incremental).toBe(true);
+        expect(caughtUp.history).toBe("");
+        expect(caughtUp.sequence).toBe(missed.sequence);
+      }),
+  );
 });
