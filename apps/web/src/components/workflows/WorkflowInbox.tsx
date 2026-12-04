@@ -1399,8 +1399,13 @@ function InboxList({
       renderItem={({ item, index }) => renderRow(item, index, nowMs)}
       extraData={{ renderRow, nowMs }}
       {...(pinnedIndex >= 0 ? { alwaysRender: { indices: [pinnedIndex] } } : {})}
-      // The listbox around it is the Tab stop; Chromium would make this scroller one too.
+      // The listbox around it is the Tab stop; Chromium would make this scroller one too. A click
+      // on a row still focuses the scroller, so focus moves on to the listbox, where the keys work.
       tabIndex={-1}
+      onFocus={(event) => {
+        if (event.target !== event.currentTarget) return;
+        event.currentTarget.closest<HTMLElement>("[role=listbox]")?.focus({ preventScroll: true });
+      }}
       // Measured, not fixed: the row is 2rem, which the interface font size setting scales.
       estimatedItemSize={32}
       {...(initialIndex > 0 ? { initialScrollIndex: initialIndex } : {})}

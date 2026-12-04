@@ -921,6 +921,22 @@ describe("WorkflowInbox all runs", () => {
 });
 
 describe("WorkflowInbox long lists", () => {
+  it("keeps the list's keys after a row is clicked", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash"), run("b", "#2 Slow"), run("c", "#3 Flaky")],
+      questions: [question("a", 1), question("b", 2), question("c", 3)],
+    };
+    await using screen = await render(<QueueWithPane />);
+    const questions = screen.getByRole("listbox", { name: "Questions" });
+    await questions.getByRole("option").nth(1).click();
+    await expect.element(questions).toHaveFocus();
+    await userEvent.keyboard("{ArrowDown}");
+    expect(selectedRow()).toContain("#3 Flaky");
+  });
+
   it("mounts only the rows in view and keeps the one J moves to in view", async () => {
     setup();
     await using _ = await desktop();
