@@ -29,6 +29,7 @@ import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contra
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
+import { shouldRecedeThreadListRow } from "@t3tools/client-runtime/state/thread-status";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { MenuAction } from "@react-native-menu/menu";
 import { StackActions, useNavigation } from "@react-navigation/native";
@@ -96,7 +97,7 @@ import {
   type ThreadListV2Status,
 } from "./threadListV2";
 import { QueuedMessageIcon } from "./queued-message-icon";
-import { shouldFadeThreadRow, shouldRecedeThreadRow } from "./thread-row-emphasis";
+import { shouldFadeThreadRow } from "./thread-row-emphasis";
 import { ThreadSearchMatchExcerpt } from "./thread-search-match";
 import {
   ThreadHostPressureIcon,
@@ -155,6 +156,12 @@ const STATUS_LABEL_BY_STATUS: Partial<Record<ThreadListV2Status, StatusLabel>> =
     icon: "person.crop.circle",
     className: "text-adaptive-fuchsia-600-300",
     iconTintClassName: "accent-adaptive-fuchsia-600-300",
+  },
+  preparing: {
+    label: msg({ context: "thread status, its workspace is being set up" })`Setting up`,
+    icon: "circle.dashed",
+    className: "text-adaptive-sky-600-400",
+    iconTintClassName: "accent-adaptive-sky-600-400",
   },
   working: {
     label: msg({ context: "thread status" })`Working`,
@@ -1003,7 +1010,13 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     ...statusEntry,
     label: statusEntry.label === null ? null : m(statusEntry.label),
   };
-  const recede = shouldRecedeThreadRow({ status, selected, isUnread, isWoke: showsWoke });
+  const recede = shouldRecedeThreadListRow({
+    status,
+    isUnread,
+    isWoke: showsWoke,
+    isActive: false,
+    isSelected: selected,
+  });
   const fadeCard = shouldFadeThreadRow({ status, selected });
   const livePendingSync = useAtomValue(
     threadEnvironment.pendingSyncAtom(thread.environmentId),
@@ -1693,7 +1706,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               kind: "run",
               label: statusEntry,
               timerStartedAt:
-                status === "working"
+                status === "preparing" || status === "working"
                   ? resolveThreadWorkingStartedAt(thread)
                   : status === "waiting"
                     ? (thread.latestRun?.completedAt ?? null)

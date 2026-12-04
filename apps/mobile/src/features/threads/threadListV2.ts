@@ -29,9 +29,7 @@ import {
   hasUnseenCompletion,
   resolveThreadListRowStatus,
   resolveThreadListStatus,
-  type ThreadListRowStatusInput,
   type ThreadListStatus,
-  type ThreadListStatusInput,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   sortActiveThreadsByOrderKey,
@@ -71,7 +69,7 @@ export function resolveThreadListV2ProviderStack(
   return stack.at(-1)?.instanceId === currentInstanceId ? stack : [];
 }
 
-export type ThreadListV2Status = Exclude<ThreadListStatus, "preparing">;
+export type ThreadListV2Status = ThreadListStatus;
 export type ThreadListV2SwipeAction = "archive" | "settle" | "unsettle" | "snooze" | "unsnooze";
 
 /**
@@ -277,14 +275,7 @@ export function resolveThreadListV2WokeAt(
     : null;
 }
 
-// Mobile row components do not render a separate "preparing" badge yet; fold it into "working".
-function toMobileRowStatus(status: ThreadListStatus): ThreadListV2Status {
-  return status === "preparing" ? "working" : status;
-}
-
-export function resolveThreadListV2Status(thread: ThreadListStatusInput): ThreadListV2Status {
-  return toMobileRowStatus(resolveThreadListStatus(thread));
-}
+export const resolveThreadListV2Status = resolveThreadListStatus;
 
 export function threadListV2ShowMoreAccessibilityLabel(
   hiddenCount: number,
@@ -333,10 +324,7 @@ export function threadListV2RowAccessibilityLabel(
     .join(", ");
 }
 
-/** Row status: a failure the user has already opened settles to ready, like Done. */
-export function resolveThreadListV2RowStatus(thread: ThreadListRowStatusInput): ThreadListV2Status {
-  return toMobileRowStatus(resolveThreadListRowStatus(thread));
-}
+export const resolveThreadListV2RowStatus = resolveThreadListRowStatus;
 
 export function getThreadListV2OrderedSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];

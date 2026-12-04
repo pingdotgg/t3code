@@ -9,6 +9,7 @@ import { AsyncResult } from "effect/reactivity";
 import {
   hasUnseenCompletion,
   resolveThreadListStatus,
+  shouldRecedeThreadListRow,
 } from "@t3tools/client-runtime/state/thread-status";
 import {
   ADD_PROJECT_SCOPE_ITEM_VALUE,
@@ -23,7 +24,6 @@ import {
   resolveThreadStatusPill,
   resolveWindowTitleThreadStatus,
   resolveWorkingStartedAt,
-  shouldRecedeSidebarThread,
   sortInboxThreadsByReturn,
   resolveSidebarDropTarget,
   planSidebarThreadDrop,
@@ -220,7 +220,7 @@ describe("orderItemsByPreferredIds", () => {
   });
 });
 
-describe("resolveWindowTitleThreadStatus & shouldRecedeSidebarThread", () => {
+describe("resolveWindowTitleThreadStatus & shouldRecedeThreadListRow", () => {
   const runtime = {
     status: "running" as const,
     activeRunId: null,
@@ -234,7 +234,7 @@ describe("resolveWindowTitleThreadStatus & shouldRecedeSidebarThread", () => {
 
   it("does not recede usage-limit stops", () => {
     expect(
-      shouldRecedeSidebarThread({
+      shouldRecedeThreadListRow({
         status: "limited",
         isUnread: false,
         isWoke: false,
@@ -976,7 +976,7 @@ describe("unseen completion with background work", () => {
     expect(isUnread).toBe(true);
     expect(status).toBe(expected.status);
     expect(
-      shouldRecedeSidebarThread({
+      shouldRecedeThreadListRow({
         status,
         isUnread,
         isWoke: false,
