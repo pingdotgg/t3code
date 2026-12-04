@@ -679,6 +679,28 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(green.next, botDone, noRemarks).changes, []);
   });
 
+  it("waits for a successful check before announcing that CI passed", () => {
+    const skipped = check("deploy", "skipped");
+    const first = evaluatePullRequestWatch(watch(), detail({ checks: [skipped] }), noRemarks);
+    assert.deepEqual(first.changes, []);
+    assert.equal(first.next.passed, false);
+
+    const next = detail({ checks: [skipped, check("test", "success")] });
+    const result = evaluatePullRequestWatch(first.next, next, noRemarks);
+    assert.deepEqual(result.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+
+    const inert = detail({ checks: [skipped, check("docs", "neutral")] });
+    const held = evaluate(watch(), inert, noRemarks, 0);
+    assert.isTrue(held.next.checksPending);
+    const later = evaluate(held.next, inert, noRemarks, 15 * 60_000);
+    assert.deepEqual(later.changes, [{ kind: "checks-passed", count: 2, required: false }]);
+    assert.isFalse(later.next.checksPending);
+    const reread = evaluate(later.next, inert, noRemarks, 16 * 60_000);
+    assert.deepEqual(reread.changes, []);
+    assert.isFalse(reread.next.checksPending);
+    assert.deepEqual(evaluate(reread.next, inert, noRemarks, 31 * 60_000).changes, []);
+  });
+
   it("reports an owed non-required failure once after the required notice", () => {
     const required = { ...check("test", "success"), required: true };
     const early = detail({ checks: [required, check("e2e", "pending")] });
