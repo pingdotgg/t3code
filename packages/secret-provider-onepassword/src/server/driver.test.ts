@@ -53,14 +53,16 @@ function fakeOp(answer: (args: ReadonlyArray<string>) => OpResult) {
               }),
             );
           }
+          const exitCode = result.hang
+            ? Effect.never
+            : Effect.sleep(result.delay ?? 0).pipe(
+                Effect.as(ChildProcessSpawner.ExitCode(result.code ?? 0)),
+              );
           return Effect.succeed(
             ChildProcessSpawner.makeHandle({
               pid: ChildProcessSpawner.ProcessId(1),
-              exitCode: result.hang
-                ? Effect.never
-                : Effect.sleep(result.delay ?? 0).pipe(
-                    Effect.as(ChildProcessSpawner.ExitCode(result.code ?? 0)),
-                  ),
+              exitCode,
+              exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited", code })),
               isRunning: Effect.succeed(false),
               kill: () => Effect.void,
               unref: Effect.succeed(Effect.void),

@@ -30,7 +30,7 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import * as Persistence from "../platform/persistence.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type { RpcSession } from "../rpc/session.ts";
-import type { AtomCommandResult } from "./runtime.ts";
+import { runAtomCommand, type AtomCommandResult } from "./runtime.ts";
 import {
   applyVcsActionProgressEvent,
   beginVcsActionState,
@@ -90,6 +90,7 @@ function session(client: WsRpcProtocolClient): RpcSession {
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
 }
@@ -282,18 +283,32 @@ describe("vcsActionState", () => {
         },
       ];
 
-      const actual = yield* consumeVcsActionProgress(Stream.fromIterable(events), {
-        target,
-        transportActionId,
-        actionId,
-        action,
-        onProgress: (event) =>
-          Effect.sync(() => {
-            observed.push(event);
-          }),
-      });
+      let drainedAfterTerminal = false;
+      const actual = yield* consumeVcsActionProgress(
+        Stream.fromIterable(events).pipe(
+          Stream.concat(
+            Stream.fromEffect(
+              Effect.sync(() => {
+                drainedAfterTerminal = true;
+              }),
+            ).pipe(Stream.drain),
+          ),
+          Stream.concat(Stream.fail("connection lost")),
+        ),
+        {
+          target,
+          transportActionId,
+          actionId,
+          action,
+          onProgress: (event) =>
+            Effect.sync(() => {
+              observed.push(event);
+            }),
+        },
+      );
 
       expect(actual).toEqual(result);
+      expect(drainedAfterTerminal).toBe(true);
       expect(observed.map((event) => event.actionId)).toEqual([actionId, actionId]);
       expect(observed.map((event) => event.kind)).toEqual(["phase_started", "action_finished"]);
     }),
@@ -337,6 +352,37 @@ describe("vcsActionState", () => {
       expect(error).not.toHaveProperty("detail");
       expect(error.message).toBe("Source control action 'commit_push' failed during push.");
       expect(error.message).not.toContain(remoteMessage);
+    }),
+  );
+
+  it.effect("keeps the server's error when it follows a failed action", () =>
+    Effect.gen(function* () {
+      const target = { environmentId, cwd };
+      const transportActionId = createVcsActionTransportId(target, actionId);
+      const error = yield* consumeVcsActionProgress(
+        Stream.concat(
+          Stream.fromIterable<GitActionProgressEvent>([
+            {
+              actionId: transportActionId,
+              action,
+              cwd,
+              kind: "action_failed",
+              phase: "push",
+              message: "main is no longer checked out",
+            },
+          ]),
+          Stream.fail("main is no longer checked out"),
+        ),
+        {
+          target,
+          transportActionId,
+          actionId,
+          action,
+          onProgress: () => Effect.void,
+        },
+      ).pipe(Effect.flip);
+
+      expect(error).toBe("main is no longer checked out");
     }),
   );
 
@@ -521,12 +567,17 @@ describe("vcsActionState", () => {
       const threadId = ThreadId.make("thread-stacked-action");
       const projectId = ProjectId.make("project-stacked-action");
       const successfulResult = yield* Effect.promise(() =>
-        manager.runStackedAction(targetKey).run(registry, {
-          actionId: successfulActionId,
-          action,
-          threadId,
-          projectId,
-        }),
+        runAtomCommand(
+          registry,
+          manager.runStackedAction(targetKey),
+          {
+            actionId: successfulActionId,
+            action,
+            threadId,
+            projectId,
+          },
+          { reportFailure: false, reportDefect: false },
+        ),
       );
 
       expect(AsyncResult.isSuccess(successfulResult)).toBe(true);
@@ -538,10 +589,15 @@ describe("vcsActionState", () => {
       ]);
 
       const failedResult = yield* Effect.promise(() =>
-        manager.runStackedAction(targetKey).run(registry, {
-          actionId: failedActionId,
-          action,
-        }),
+        runAtomCommand(
+          registry,
+          manager.runStackedAction(targetKey),
+          {
+            actionId: failedActionId,
+            action,
+          },
+          { reportFailure: false, reportDefect: false },
+        ),
       );
 
       expect(AsyncResult.isFailure(failedResult)).toBe(true);
@@ -555,10 +611,15 @@ describe("vcsActionState", () => {
       expect(removed).toEqual([`${environmentId}:*`, `${environmentId}:*`]);
 
       const interruptedResult = yield* Effect.promise(() =>
-        manager.runStackedAction(targetKey).run(registry, {
-          actionId: interruptedActionId,
-          action,
-        }),
+        runAtomCommand(
+          registry,
+          manager.runStackedAction(targetKey),
+          {
+            actionId: interruptedActionId,
+            action,
+          },
+          { reportFailure: false, reportDefect: false },
+        ),
       );
 
       expect(AsyncResult.isFailure(interruptedResult)).toBe(true);

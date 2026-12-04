@@ -10,10 +10,11 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import {
   type CodexSettings,
   DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
-  type ServerProviderModel,
+  type ServerProvider,
   TextGenerationError,
 } from "@t3tools/contracts";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
+import { compareSemverVersions, parseSemver } from "@t3tools/shared/semver";
 
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
@@ -23,6 +24,7 @@ import {
   codexMcpListLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
+import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -39,7 +41,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
+// Codex also reads the legacy connectors key for apps.
 const CODEX_NO_PLUGIN_ARGS = [
+  "--config",
+  "features.connectors=false",
   "--config",
   "features.plugins=false",
   "--config",
@@ -61,10 +66,36 @@ const codexMcpServerOffFlags = (names: ReadonlyArray<string>) =>
     .filter((name) => !name.includes(".") && !name.includes("="))
     .flatMap((name) => ["--config", `mcp_servers.${name}.enabled=false`]);
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+type CodexTextGenerationSnapshot = Pick<ServerProvider, "models" | "version" | "installedVersion">;
+// Codex's own snake_case feature names; Codex special-cases an ephemeral "thread_title".
+const CODEX_THREAD_SOURCE = {
+  generateThreadTitle: "thread_title",
+  generateCommitMessage: "commit_message",
+  generatePrContent: "pr_content",
+  generateBranchName: "branch_name",
+  generateReviewGuide: "review_guide",
+  generateTranscriptionPostProcessing: "transcription_post_processing",
+} as const satisfies Record<TextGenerationOperations.Operation, string>;
+// Without it `codex exec` tags these threads "user", like a user's own chat. Codex 0.150 added it.
+const codexThreadSourceArgs = (
+  snapshot: CodexTextGenerationSnapshot,
+  operation: TextGenerationOperations.Operation,
+) => {
+  const version =
+    snapshot.installedVersion !== undefined ? snapshot.installedVersion : snapshot.version;
+  return version != null &&
+    parseSemver(version) !== null &&
+    compareSemverVersions(version, "0.150.0") >= 0
+    ? ["--thread-source", CODEX_THREAD_SOURCE[operation]]
+    : [];
+};
 export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(function* (
   codexConfig: CodexSettings,
   environment?: NodeJS.ProcessEnv,
-  getModels: Effect.Effect<ReadonlyArray<ServerProviderModel>> = Effect.succeed([]),
+  getSnapshot: Effect.Effect<CodexTextGenerationSnapshot> = Effect.succeed({
+    models: [],
+    version: null,
+  }),
   resolveRuntime?: Effect.Effect<
     import("../provider/CodexManagedRuntime.ts").CodexEffectiveRuntime,
     import("@t3tools/contracts").ProviderSetupError,
@@ -256,7 +287,8 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         : undefined;
       const effectiveConfig = resolved?.config ?? codexConfig;
       const effectiveEnvironment = resolved?.environment ?? resolvedEnvironment;
-      const models = yield* getModels;
+      const snapshot = yield* getSnapshot;
+      const models = snapshot.models;
       const requestedModel = modelSelection.model;
       const listed = models.filter((candidate) => !candidate.isCustom);
       // An unlisted slug is one this account can't run, e.g. gpt-6-luna on a ChatGPT login.
@@ -286,7 +318,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";
       const env = {
-        ...effectiveEnvironment,
+        ...codexAppServerEnvironment(effectiveEnvironment),
         ...(effectiveConfig.homePath
           ? {
               CODEX_HOME: expandHomePath(
@@ -319,6 +351,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           // After launch args, so a launch arg's enabled=true cannot turn a server back on.
           ...codexMcpServerOffFlags(enabledMcpServers),
           "--ephemeral",
+          ...codexThreadSourceArgs(snapshot, operation),
           "--skip-git-repo-check",
           "-s",
           "read-only",

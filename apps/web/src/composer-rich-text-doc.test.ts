@@ -7,6 +7,7 @@ import { splitBlockKeepMarks } from "@tiptap/pm/commands";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 
+import { markdownTree } from "./markdown/wordsHast";
 import {
   collapseExpandedComposerCursor,
   expandCollapsedComposerCursor,
@@ -30,6 +31,7 @@ import {
   markdownToFlat,
   pmToFlat,
   serializeEditorDoc,
+  serializedMarkdownOffset,
   serializeSelection,
   skillChipReplacements,
   stepCaretAcrossStyledEdge,
@@ -314,7 +316,7 @@ describe("composer rich text document model", () => {
     "- [ ] parent\n  - [ ] child\n  - [ ] sibling\n- [ ] uncle",
     "- [ ] empty task follows\n- [ ]",
     "- [ ] **bold** task with @README.md",
-    "para\n- [ ] task\npara",
+    "para\n- [ ] task\n\npara",
     "- [ ]No space stays literal",
     "-[ ] also literal",
     "@README.md explain this",
@@ -498,7 +500,7 @@ describe("composer rich text document model", () => {
     "- **bold** item with @README.md",
     "- [ ] task\n- bullet after",
     "- bullet\n- [x] task after",
-    "para\n- item\npara",
+    "para\n- item\n\npara",
     "\t- tab indented\n\t- again",
     "  - leading indent only",
     "- item\n\n- after a blank",
@@ -607,6 +609,82 @@ describe("composer rich text document model", () => {
     });
   });
 
+  describe("a paragraph after a list", () => {
+    const skillLabelFor = (name: string) => ({ label: name, description: null });
+    it.each([
+      ["a numbered list", "1. a\n2. b\n3. c", 0],
+      ["a bullet list", "- a\n- b", 0],
+      ["a task list", "- [ ] a", 0],
+      ["a bullet list and an empty line", "- a", 1],
+    ])(
+      "is written after a blank line after %s, or Markdown folds it into the last item",
+      (_kind, list, emptyLines) => {
+        const listJson = buildDocJson(list, skillLabelFor);
+        const doc = ProseMirrorNode.fromJSON(schema, {
+          type: "doc",
+          content: [
+            ...listJson.content,
+            ...Array.from({ length: emptyLines }, () => ({ type: "paragraph" })),
+            { type: "paragraph", content: [{ type: "text", text: "d" }] },
+          ],
+        });
+        doc.check();
+        expect(doc.childCount).toBe(2 + emptyLines);
+        const { value } = serializeEditorDoc(doc);
+        expect(value).toBe(`${list}\n\n${"\n".repeat(emptyLines)}d`);
+        const reopened = ProseMirrorNode.fromJSON(schema, buildDocJson(value, skillLabelFor));
+        expect(reopened.toJSON()).toEqual(doc.toJSON());
+      },
+    );
+  });
+
+  describe("a dash rule after a paragraph", () => {
+    const paragraph = (text: string) => ({ type: "paragraph", content: [{ type: "text", text }] });
+    const rule = (source: string) => ({ type: "horizontalRule", attrs: { source } });
+    const serialize = (...content: object[]) => {
+      const doc = ProseMirrorNode.fromJSON(schema, { type: "doc", content });
+      doc.check();
+      return { doc, map: serializeEditorDoc(doc) };
+    };
+
+    it("is written after a blank line, or Markdown reads the paragraph as a heading", () => {
+      const settled = "text\n\n---\nmore";
+      expect(roundTrip("text\n---\nmore").value).toBe(settled);
+      expect(roundTrip(settled).value).toBe(settled);
+    });
+
+    it("keeps every offset mapped through the blank line", () => {
+      const { doc, map } = serialize(paragraph("text"), rule("---"), paragraph("more"));
+      expect(map.value).toBe("text\n\n---\nmore");
+      for (let flat = 0; flat <= map.docLength; flat += 1) {
+        expect(markdownToFlat(map, flatToMarkdown(map, flat))).toBe(flat);
+      }
+      // The blank line is not a place to type: it clamps to the rule.
+      expect(flatToMarkdown(map, "text".length)).toBe("text".length);
+      expect(markdownToFlat(map, "text\n".length)).toBe("text".length + 1);
+      expect(flatToMarkdown(map, "text".length + 1)).toBe("text\n\n---".length);
+      expect(flatToPm(map, "text".length + 1)).toBe(doc.child(0).nodeSize + doc.child(1).nodeSize);
+    });
+  });
+
+  it.each([
+    ["text\n---\nmore", "text\n---\nm".length, "text\n\n---\nm".length],
+    ["before\n> quoted\nafter", "before\n> quoted\na".length, "before\n> quoted\n\na".length],
+    ["__x__\n---\nmore", "__x__\n---\nm".length, "__x__\n\n---\nm".length],
+    [
+      "~~a~~~~b~~\n> q\nx\n> q\nabcde",
+      "~~a~~~~b~~\n> q\nx\n> q\na".length,
+      "~~a~~~~b~~\n> q\nx\n> q\na".length,
+    ],
+    ["a\n---\n", "a".length, "a".length],
+  ])("restores a caret in the glued draft %j on the same character", (value, caret, settled) => {
+    const map = roundTrip(value);
+    const restore = (offset: number) =>
+      markdownToFlat(map, serializedMarkdownOffset(value, map.value, offset));
+    expect(restore(value.length)).toBe(map.docLength);
+    expect(restore(caret)).toBe(markdownToFlat(map, settled));
+  });
+
   it.each([
     "---",
     "***",
@@ -615,7 +693,8 @@ describe("composer rich text document model", () => {
     "* * *",
     "-----",
     "---   ",
-    "text\n---\nmore",
+    "text\n***\nmore",
+    "text\n- - -\nmore",
     "- item\n---\n- item two",
     "```\n---\n```",
     "--",
@@ -661,7 +740,7 @@ describe("composer rich text document model", () => {
 
   it.each([
     ["---", "---"],
-    ["a\n---", "a\n---"],
+    ["a\n---", "a\n\n---"],
     ["---\n", "---"],
   ])("gives the caret a line after the final rule of %j, written %j", (value, expected) => {
     const map = roundTrip(value);
@@ -752,6 +831,25 @@ describe("composer rich text document model", () => {
     expect(stored).toBe("````\ninitial\n```\nsecret\n````");
     expect(buildDocJson(stored, () => ({ label: "", description: null })).content).toHaveLength(1);
     expect(roundTrip(stored).value).toBe(stored);
+  });
+
+  it.each([
+    { fence: "```", body: "initial\n  ```\nsecret", outer: "````" },
+    { fence: "~~~", body: "initial\n   ~~~\nsecret", outer: "~~~~" },
+  ])("writes code holding an indented $fence closing fence inside a longer fence", (input) => {
+    const doc = ProseMirrorNode.fromJSON(schema, {
+      type: "doc",
+      content: [
+        {
+          type: "codeBlock",
+          attrs: { fence: input.fence, close: `\n${input.fence}` },
+          content: [{ type: "text", text: input.body }],
+        },
+      ],
+    });
+    const stored = serializeEditorDoc(doc).value;
+    expect(stored).toBe(`${input.outer}\n${input.body}\n${input.outer}`);
+    expect(markdownTree(stored).children.filter((node) => node.type === "element")).toHaveLength(1);
   });
 
   it("closes an unclosed fence that has a block after it", () => {
@@ -1368,6 +1466,16 @@ describe("inline code entry", () => {
     expect(serializeEditorDoc(editor.state.doc).value).toBe(`${open}foo${open}`);
     expect(marked(editor, mark)).toEqual(["foo"]);
   });
+
+  it.each(["use __dirname and __filename", "open __init__.py now"])(
+    "keeps typed double underscores literal in %j",
+    (input) => {
+      const editor = editorFor();
+      type(editor, input);
+      expect(serializeEditorDoc(editor.state.doc).value).toBe(input);
+      expect(marked(editor, "bold")).toEqual([]);
+    },
+  );
 });
 
 describe("surroundSelectionWithMark", () => {
@@ -1393,7 +1501,7 @@ describe("surroundSelectionWithMark", () => {
     const formatted = state.apply(tr!);
     const typed = ProseMirrorNode.fromJSON(
       schema,
-      buildDocJson(`say ${marker}${selected}${marker} now`, (name) => ({
+      buildDocJson(expected, (name) => ({
         label: name,
         description: null,
       })),

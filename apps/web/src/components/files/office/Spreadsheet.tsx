@@ -1,6 +1,8 @@
 import * as Schema from "effect/Schema";
 import { observeResize } from "~/lib/observeResize";
+import { msg, useGT, plural, part } from "gt-react";
 import { useEffect, useRef, useState } from "react";
+import { m } from "~/i18n/messages";
 import {
   cellAtPoint,
   normalizeRange,
@@ -52,9 +54,17 @@ export default function Spreadsheet(props: {
   onError: (cause: unknown) => void;
 }) {
   const { onError, bytes: source, onDetails, view } = props;
-  const [opened, setOpened] = useState<Opened>();
-  const [error, setError] = useState("");
+  const gt = useGT();
+  const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
   const picking = useRef<AbortController | null>(null);
+  // A sheet switch that stopped the worker reopens the workbook in a new one, on the sheet to show.
+  const [restart, setRestart] = useState<{
+    source: ArrayBuffer;
+    sheet: number;
+    target?: CellAddr | undefined;
+    error?: string | undefined;
+  }>();
+  const resume = restart?.source === source ? restart : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open the workbook worker and cancel workbook and sheet requests when the source changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
@@ -70,10 +80,40 @@ export default function Spreadsheet(props: {
     const bytes = source.slice(0);
     void engine
       .call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal })
-      .then((value) => {
-        if (!value) throw new Error("This workbook has no visible sheets.");
-        setOpened({ ...value, engine });
-        onDetails(`${value.tabs.length} sheet${value.tabs.length === 1 ? "" : "s"}`);
+      .then(async (value) => {
+        if (!value) throw new Error(m(msg("This workbook has no visible sheets.")));
+        let opened: Opened = { ...value, engine };
+        let error = resume?.error;
+        if (resume?.sheet === value.layout.info.activeSheet)
+          opened = { ...opened, target: resume.target };
+        else if (resume) {
+          const layout = await engine
+            .call("show", { sheet: resume.sheet }, { signal: controller.signal })
+            .catch(() => undefined);
+          if (controller.signal.aborted) return;
+          if (layout) opened = { ...opened, layout, target: resume.target };
+          else {
+            error = m(msg("This sheet could not be opened."));
+            // The new worker stopped too: reopen once more on its default sheet, which needs no switch.
+            if (engine.failed()) {
+              setRestart({ source, sheet: value.layout.info.activeSheet, error });
+              return;
+            }
+          }
+        }
+        if (controller.signal.aborted) return;
+        setPreview({ opened, error });
+        onDetails(
+          m(
+            msg`${plural(
+              { count: value.tabs.length },
+              {
+                one: part`${{ count: value.tabs.length }} sheet`,
+                other: part`${{ count: value.tabs.length }} sheets`,
+              },
+            )}`,
+          ),
+        );
       })
       .catch(fail);
     return () => {
@@ -81,24 +121,36 @@ export default function Spreadsheet(props: {
       picking.current?.abort();
       engine.close();
     };
-  }, [source, view, onDetails, onError]);
+  }, [source, view, onDetails, onError, resume]);
   const show = (sheet: number, target?: CellAddr) => {
-    if (!opened) return;
+    if (!preview) return;
+    const { opened } = preview;
     picking.current?.abort();
+    // The previous reply may have queued a state update that React has yet to commit.
+    setPreview(preview);
+    // A stopped worker is being replaced: the latest selection, the shown sheet too, is where it reopens.
+    if (opened.engine.failed()) {
+      setRestart({ source, sheet, target });
+      return;
+    }
     if (sheet === opened.layout.info.activeSheet) return;
     const controller = new AbortController();
     picking.current = controller;
     void opened.engine
       .call("show", { sheet }, { signal: controller.signal })
       .then((layout) => {
-        setError("");
-        setOpened({ ...opened, layout, target });
+        if (!controller.signal.aborted) setPreview({ opened: { ...opened, layout, target } });
       })
       .catch(() => {
-        if (!controller.signal.aborted) setError("This sheet could not be opened.");
+        if (controller.signal.aborted) return;
+        const error = m(msg("This sheet could not be opened."));
+        setPreview({ opened, error });
+        if (opened.engine.failed())
+          setRestart({ source, sheet: opened.layout.info.activeSheet, error });
       });
   };
-  if (!opened) return <FileSurfaceLoading />;
+  if (!preview) return <FileSurfaceLoading />;
+  const { opened, error } = preview;
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
@@ -114,12 +166,12 @@ export default function Spreadsheet(props: {
       />
       <div
         role="tablist"
-        aria-label="Sheets"
+        aria-label={gt`Sheets`}
         className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-border px-2"
         onKeyDown={(event) => {
-          const current = opened.tabs.findIndex(
-            (tab) => tab.index === opened.layout.info.activeSheet,
-          );
+          // Focus moves before the worker confirms the selected sheet.
+          const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+          const current = Array.from(buttons).findIndex((button) => button === event.target);
           const next =
             event.key === "ArrowRight"
               ? (current + 1) % opened.tabs.length
@@ -134,7 +186,7 @@ export default function Spreadsheet(props: {
           event.preventDefault();
           const tab = opened.tabs[next];
           if (tab) show(tab.index);
-          event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+          buttons[next]?.focus();
         }}
       >
         {opened.tabs.map((tab) => (
@@ -220,6 +272,7 @@ function SpreadsheetGrid(props: {
     let reachX = 0;
     let reachY = 0;
     let readController: AbortController | undefined;
+    let revealController: AbortController | undefined;
     const range = () => coverMerges(normalizeRange(selection), layout.merges);
     const at = (cell: { row: number; col: number }) => {
       const merge = layout.merges.find((item) => contains(item, cell));
@@ -290,7 +343,7 @@ function SpreadsheetGrid(props: {
             received = order;
             if (!reply) {
               if (requested === key) requested = "";
-              setNotice("These cells could not be drawn. Try scrolling to another area.");
+              setNotice(m(msg("These cells could not be drawn. Try scrolling to another area.")));
               return;
             }
             if (
@@ -315,7 +368,7 @@ function SpreadsheetGrid(props: {
           .catch((cause: unknown) => {
             if (!isSupersededError(cause) && !controller.signal.aborted) {
               if (requested === key) requested = "";
-              setNotice("These cells could not be drawn.");
+              setNotice(m(msg("These cells could not be drawn.")));
             }
           });
       }
@@ -399,16 +452,20 @@ function SpreadsheetGrid(props: {
         .catch(() => undefined);
     };
     const select = (next: Selection) => {
+      // A newer selection replaces any jump still waiting for its cell position.
+      revealController?.abort();
       selection = next;
       read();
       schedule();
     };
     const reveal = () => {
       const cell = selection.focus;
+      const revealing = new AbortController();
+      revealController = revealing;
       void engine
-        .call("position", { sheet, cell }, { key: "position", signal: controller.signal })
+        .call("position", { sheet, cell }, { key: "position", signal: revealing.signal })
         .then((position) => {
-          if (!position || controller.signal.aborted) return;
+          if (!position || revealing.signal.aborted) return;
           const panes = painted?.frame.frozen ?? { width: 0, height: 0 };
           const place = (start: number, next: number, current: number, visible: number) =>
             start < current ? start : next > current + visible ? next - visible : current;
@@ -501,7 +558,7 @@ function SpreadsheetGrid(props: {
       root.setPointerCapture(event.pointerId);
       drag = true;
       header = found.x < 0 ? (found.y < 0 ? "all" : "row") : found.y < 0 ? "column" : undefined;
-      pressed = header ? undefined : found.cell;
+      pressed = header || event.shiftKey ? undefined : found.cell;
       if (found.x < 0 && found.y < 0)
         select({ anchor: { row: lastCell.row, col: lastCell.col }, focus: { row: 0, col: 0 } });
       else if (found.x < 0)
@@ -546,7 +603,7 @@ function SpreadsheetGrid(props: {
         schedule();
         if (track.delta === 0) return;
         resizingPending = true;
-        setNotice("Resizing preview...");
+        setNotice(m(msg("Resizing preview...")));
         void engine
           .call(
             "resize",
@@ -568,7 +625,8 @@ function SpreadsheetGrid(props: {
             schedule();
           })
           .catch(() => {
-            if (!controller.signal.aborted) setNotice("This row or column could not be resized.");
+            if (!controller.signal.aborted)
+              setNotice(m(msg("This row or column could not be resized.")));
           })
           .finally(() => {
             resizingPending = false;
@@ -613,7 +671,7 @@ function SpreadsheetGrid(props: {
         right: Math.min(selected.right, Math.max(selected.left, used?.right ?? 0)),
       };
       if ((clipped.bottom - clipped.top + 1) * (clipped.right - clipped.left + 1) > 200_000) {
-        setNotice("Select fewer than 200,000 cells to copy.");
+        setNotice(m(msg("Select fewer than 200,000 cells to copy.")));
         return;
       }
       void engine
@@ -623,12 +681,16 @@ function SpreadsheetGrid(props: {
           return navigator.clipboard.writeText(text);
         })
         .catch(() => {
-          if (!controller.signal.aborted) setNotice("The selected cells could not be copied.");
+          if (!controller.signal.aborted)
+            setNotice(m(msg("The selected cells could not be copied.")));
         });
     };
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && resizing) {
+      if (event.key === "Escape" && (resizing || event.repeat)) {
         event.preventDefault();
+        event.stopPropagation();
+        if (!resizing) return;
+        root.releasePointerCapture(resizing.pointerId);
         resizing = undefined;
         root.style.cursor = "";
         schedule();
@@ -653,6 +715,7 @@ function SpreadsheetGrid(props: {
           selection.focus,
           settleMerges(selection, action.selection, layout.merges),
           layout.hidden,
+          layout.merges,
         ),
       );
       reveal();
@@ -689,6 +752,7 @@ function SpreadsheetGrid(props: {
     return () => {
       controller.abort();
       readController?.abort();
+      revealController?.abort();
       cancelAnimationFrame(raf);
       unobserve();
       window.removeEventListener("resize", schedule);
@@ -716,7 +780,8 @@ function SpreadsheetGrid(props: {
         aria-rowcount={lastCell.row + 1}
         aria-colcount={lastCell.col + 1}
         aria-activedescendant={`office-cell-${active.row}-${active.col}`}
-        className="relative min-h-0 min-w-0 flex-1 select-none overflow-auto bg-white outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        // The sheet is white in every theme, so its scrollbars keep the light theme's thumb.
+        className="relative min-h-0 min-w-0 flex-1 select-none overflow-auto bg-white scheme-light outline-none [--app-scrollbar-thumb-hover:rgb(191_191_191)] [--app-scrollbar-thumb:rgb(217_217_217)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <div
           ref={spacer}
