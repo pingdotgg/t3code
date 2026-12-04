@@ -56,6 +56,7 @@ import { configureClientTracing } from "../observability/clientTracing";
 import { startLagRecorder } from "../observability/lagRecorder";
 import { resolveInitialServerAuthGateState } from "../environments/primary";
 import { GUEST_PAGE_PATH } from "../guestPage";
+import { isLanGroupBrowserPath } from "../lanGroup/browserPage";
 import { hasHostedPairingRequest, isHostedStaticApp } from "../hostedPairing";
 import { useHostedPromptLinkLanding } from "../components/promptLinks/HostedPromptLinkLanding";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
@@ -71,7 +72,7 @@ export const Route = createRootRoute({
   beforeLoad: async ({ location }) => {
     // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
     // not trigger pairing or an environment connection.
-    if (location.pathname === GUEST_PAGE_PATH) {
+    if (location.pathname === GUEST_PAGE_PATH || isLanGroupBrowserPath(location.pathname)) {
       return {
         authGateState: {
           status: "guest",
@@ -171,7 +172,7 @@ function RootRouteBranch() {
     authGateState.status === "hosted-static",
   );
 
-  if (pathname === GUEST_PAGE_PATH) return <Outlet />;
+  if (pathname === GUEST_PAGE_PATH || isLanGroupBrowserPath(pathname)) return <Outlet />;
 
   if (
     pathname === "/pair" ||

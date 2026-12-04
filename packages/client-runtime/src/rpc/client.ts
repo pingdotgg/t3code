@@ -74,6 +74,9 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.threadFoldersSubscribe
   | typeof WS_METHODS.threadSideTasksSubscribe
   | typeof WS_METHODS.boardSubscribe
+  | typeof WS_METHODS.lanGroupList
+  | typeof WS_METHODS.lanGroupSubscribe
+  | typeof WS_METHODS.lanGroupPersonalAiSubscribe
   | typeof WS_METHODS.workflowsSubscribe
   | typeof WS_METHODS.workflowsCounts
   | typeof WS_METHODS.serverGetStorageCleanupReport

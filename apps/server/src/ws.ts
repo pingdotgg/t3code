@@ -141,6 +141,8 @@ import * as ThreadFolders from "./threadFolders/ThreadFolderService.ts";
 import * as ThreadSideTasks from "./threadSideTasks/ThreadSideTaskService.ts";
 import * as BoardBrief from "./board/BoardBrief.ts";
 import * as Board from "./board/BoardService.ts";
+import { LanGroupPersonalAi } from "./lanGroup/ports/LanGroupAi.ts";
+import { LanGroupClient } from "./lanGroup/ports/LanGroupClient.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -1521,6 +1523,8 @@ export const layerWsRpc = (
       const threadSideTasks = yield* ThreadSideTasks.ThreadSideTaskService;
       const board = yield* Board.BoardService;
       const boardBrief = yield* BoardBrief.BoardBriefService;
+      const lanGroups = yield* LanGroupClient;
+      const lanGroupPersonalAi = yield* LanGroupPersonalAi;
       const workflows = yield* Workflows.Workflows;
       const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
       // The service's messages are built from its own attributes, so they are safe to send.
@@ -2468,6 +2472,15 @@ export const layerWsRpc = (
         [WS_METHODS.boardDecisions]: (_input) => board.decisions(),
         [WS_METHODS.boardBrief]: (input) =>
           board.list().pipe(Effect.flatMap(({ cards }) => boardBrief.brief(input, cards))),
+        [WS_METHODS.lanGroupList]: (_input) => lanGroups.list(),
+        [WS_METHODS.lanGroupCreate]: (input) => lanGroups.create(input),
+        [WS_METHODS.lanGroupJoin]: (input) => lanGroups.join(input),
+        [WS_METHODS.lanGroupLeave]: (input) => lanGroups.leave(input),
+        [WS_METHODS.lanGroupSubscribe]: (input) => lanGroups.subscribe(input),
+        [WS_METHODS.lanGroupCommand]: (input) => lanGroups.command(input),
+        [WS_METHODS.lanGroupPersonalAiSubscribe]: (_input) => lanGroupPersonalAi.subscribe(),
+        [WS_METHODS.lanGroupPersonalAiUpdate]: (input) => lanGroupPersonalAi.update(input),
+        [WS_METHODS.lanGroupPersonalAiDecide]: (input) => lanGroupPersonalAi.decide(input),
         [ORCHESTRATION_V2_WS_METHODS.subscribePromptSuggestion]: (input) =>
           providerSessionManager.subscribePromptSuggestion(input.threadId),
         [WS_METHODS.workflowsSubscribe]: (input) =>

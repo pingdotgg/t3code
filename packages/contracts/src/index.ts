@@ -70,6 +70,7 @@ export * from "./scheduledTask.ts";
 export * from "./threadFolder.ts";
 export * from "./threadSideTask.ts";
 export * from "./board.ts";
+export * from "./lanGroup.ts";
 export * from "./milestones.ts";
 export * from "./workflow.ts";
 export * from "./worktreeMcp.ts";

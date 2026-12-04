@@ -141,6 +141,8 @@ import * as ThreadFolders from "./threadFolders/ThreadFolderService.ts";
 import * as ThreadSideTasks from "./threadSideTasks/ThreadSideTaskService.ts";
 import * as Board from "./board/BoardService.ts";
 import * as BoardBrief from "./board/BoardBrief.ts";
+import { LanGroupPersonalAi } from "./lanGroup/ports/LanGroupAi.ts";
+import { LanGroupClient } from "./lanGroup/ports/LanGroupClient.ts";
 import * as Workflows from "./workflows/Workflows.ts";
 import * as WorkflowRuntime from "./workflows/WorkflowRuntime.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
@@ -902,6 +904,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(ThreadSideTasks.ThreadSideTaskService)({}),
   Layer.mock(Board.BoardService)({}),
   Layer.mock(BoardBrief.BoardBriefService)({}),
+  Layer.mock(LanGroupClient)({}),
+  Layer.mock(LanGroupPersonalAi)({}),
   Workflows.layerDisabled,
   Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),

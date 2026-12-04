@@ -522,6 +522,21 @@ import {
   BoardMutation,
   BoardMutationResult,
 } from "./board.ts";
+import {
+  LanGroupClientCommandInput,
+  LanGroupCommandResult,
+  LanGroupCreateInput,
+  LanGroupEmptyResult,
+  LanGroupError,
+  LanGroupJoinInput,
+  LanGroupListInput,
+  LanGroupListResult,
+  LanGroupPersonalAiDecideInput,
+  LanGroupPersonalAiSettings,
+  LanGroupPersonalAiState,
+  LanGroupRef,
+  LanGroupStreamItem,
+} from "./lanGroup.ts";
 
 export const WS_METHODS = {
   projectsListEntries: "projects.listEntries",
@@ -690,6 +705,16 @@ export const WS_METHODS = {
   boardCardSummaries: "board.cardSummaries",
   boardDecisions: "board.decisions",
   boardBrief: "board.brief",
+
+  lanGroupList: "lanGroup.list",
+  lanGroupCreate: "lanGroup.create",
+  lanGroupJoin: "lanGroup.join",
+  lanGroupLeave: "lanGroup.leave",
+  lanGroupSubscribe: "lanGroup.subscribe",
+  lanGroupCommand: "lanGroup.command",
+  lanGroupPersonalAiSubscribe: "lanGroup.personalAi.subscribe",
+  lanGroupPersonalAiUpdate: "lanGroup.personalAi.update",
+  lanGroupPersonalAiDecide: "lanGroup.personalAi.decide",
 
   workflowsSubscribe: "workflows.subscribe",
   workflowsCounts: "workflows.counts",
@@ -2436,6 +2461,65 @@ const WsThreadSideTasksMutateRpc = Rpc.make(WS_METHODS.threadSideTasksMutate, {
   error: Schema.Union([ThreadSideTaskError, EnvironmentAuthorizationError]),
 });
 
+const LanGroupRpcError = Schema.Union([LanGroupError, EnvironmentAuthorizationError]);
+
+const WsLanGroupListRpc = Rpc.make(WS_METHODS.lanGroupList, {
+  payload: LanGroupListInput,
+  success: LanGroupListResult,
+  error: LanGroupRpcError,
+  stream: true,
+});
+
+const WsLanGroupCreateRpc = Rpc.make(WS_METHODS.lanGroupCreate, {
+  payload: LanGroupCreateInput,
+  success: LanGroupRef,
+  error: LanGroupRpcError,
+});
+
+const WsLanGroupJoinRpc = Rpc.make(WS_METHODS.lanGroupJoin, {
+  payload: LanGroupJoinInput,
+  success: LanGroupRef,
+  error: LanGroupRpcError,
+});
+
+const WsLanGroupLeaveRpc = Rpc.make(WS_METHODS.lanGroupLeave, {
+  payload: LanGroupRef,
+  success: LanGroupEmptyResult,
+  error: LanGroupRpcError,
+});
+
+const WsLanGroupSubscribeRpc = Rpc.make(WS_METHODS.lanGroupSubscribe, {
+  payload: LanGroupRef,
+  success: LanGroupStreamItem,
+  error: LanGroupRpcError,
+  stream: true,
+});
+
+const WsLanGroupCommandRpc = Rpc.make(WS_METHODS.lanGroupCommand, {
+  payload: LanGroupClientCommandInput,
+  success: LanGroupCommandResult,
+  error: LanGroupRpcError,
+});
+
+const WsLanGroupPersonalAiSubscribeRpc = Rpc.make(WS_METHODS.lanGroupPersonalAiSubscribe, {
+  payload: LanGroupListInput,
+  success: LanGroupPersonalAiState,
+  error: LanGroupRpcError,
+  stream: true,
+});
+
+const WsLanGroupPersonalAiUpdateRpc = Rpc.make(WS_METHODS.lanGroupPersonalAiUpdate, {
+  payload: LanGroupPersonalAiSettings,
+  success: LanGroupPersonalAiState,
+  error: LanGroupRpcError,
+});
+
+const WsLanGroupPersonalAiDecideRpc = Rpc.make(WS_METHODS.lanGroupPersonalAiDecide, {
+  payload: LanGroupPersonalAiDecideInput,
+  success: LanGroupEmptyResult,
+  error: LanGroupRpcError,
+});
+
 const WsBoardSubscribeRpc = Rpc.make(WS_METHODS.boardSubscribe, {
   payload: BoardListInput,
   success: BoardListResult,
@@ -2711,6 +2795,15 @@ export const WsRpcGroup = RpcGroup.make(
   WsBoardCardSummariesRpc,
   WsBoardDecisionsRpc,
   WsBoardBriefRpc,
+  WsLanGroupListRpc,
+  WsLanGroupCreateRpc,
+  WsLanGroupJoinRpc,
+  WsLanGroupLeaveRpc,
+  WsLanGroupSubscribeRpc,
+  WsLanGroupCommandRpc,
+  WsLanGroupPersonalAiSubscribeRpc,
+  WsLanGroupPersonalAiUpdateRpc,
+  WsLanGroupPersonalAiDecideRpc,
   WsWorkflowsSubscribeRpc,
   WsWorkflowsCountsRpc,
   WsWorkflowsGetRpc,

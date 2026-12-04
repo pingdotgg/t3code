@@ -1,4 +1,5 @@
 import { useNavigate, useRouter, type AnyRouter } from "@tanstack/react-router";
+import { LAN_GROUP_BROWSER_APP_PATH, LAN_GROUP_BROWSER_JOIN_PATH } from "@t3tools/contracts";
 
 import { GUEST_PAGE_PATH } from "../../guestPage";
 import { withoutAssistantCitationHash } from "../../lib/assistantCitationNavigation";
@@ -15,14 +16,24 @@ export function isSidebarUtilityPage(pathname: string) {
     pathname === "/pull-requests" ||
     pathname === "/issues" ||
     pathname === "/workflows" ||
-    pathname === "/board"
+    pathname === "/board" ||
+    (pathname.startsWith("/lan-group/") &&
+      pathname !== LAN_GROUP_BROWSER_JOIN_PATH &&
+      pathname !== LAN_GROUP_BROWSER_APP_PATH)
   );
 }
 
 // Pages the root route always renders without the app shell, so they are never
 // a page to return to. Other paths seen before auth or on a prompt-link landing
 // are still recorded; they are real app URLs, so returning to one is harmless.
-const SHELL_LESS_PATHS = new Set(["/pair", "/connect", "/connect-agent", GUEST_PAGE_PATH]);
+const SHELL_LESS_PATHS = new Set([
+  "/pair",
+  "/connect",
+  "/connect-agent",
+  GUEST_PAGE_PATH,
+  LAN_GROUP_BROWSER_JOIN_PATH,
+  LAN_GROUP_BROWSER_APP_PATH,
+]);
 
 let mainAppHref: string | null = null;
 let appModalReturnHref: string | null = null;
