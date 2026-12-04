@@ -5138,33 +5138,23 @@ it.effect.each<{
   readonly name: string;
   // Streamed snapshots of one reply, then what ends the turn.
   readonly streamed: ReadonlyArray<string>;
-  readonly final: string | null;
-  readonly terminal: "completed" | "interrupted";
+  readonly final: string;
   readonly lateDelta?: string;
-  readonly toolCalls?: number;
-  readonly written: ReadonlyArray<string>;
-  readonly maxSharedCommits: number;
 }>([
   {
     name: "many tiny deltas",
     streamed: Array.from({ length: 400 }, (_, index) => "word ".repeat(index + 1)),
     final: `${"word ".repeat(400)}done.`,
-    terminal: "completed",
-    written: ["message:final", "turn_item:final"],
-    maxSharedCommits: 4,
   },
   {
     name: "a delta that arrives as the turn ends",
     streamed: ["Almost", "Almost done"],
     final: "Almost done.",
-    terminal: "completed",
     lateDelta: "Almost done. And",
-    written: ["message:final", "turn_item:final"],
-    maxSharedCommits: 4,
   },
 ])(
   "keeps held text out of the shared commit and stores the same events for $name",
-  ({ name, streamed, final, terminal, lateDelta, toolCalls, written, maxSharedCommits }) =>
+  ({ name, streamed, final, lateDelta }) =>
     Effect.gen(function* () {
       const key = `held-text-${name.replaceAll(" ", "-")}`;
       const ids = backgroundScenarioIds(key);
@@ -5206,30 +5196,12 @@ it.effect.each<{
             },
           },
         ] as ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>;
-      const toolCall = (index: number, status: "running" | "completed") =>
-        ({
-          type: "turn_item.updated",
-          driver,
-          turnItem: {
-            ...makeLinkedChildTurnItemFixture({ ids, driver, type: "command_execution" }),
-            id: TurnItemId.make(`${ids.itemId}:tool:${index}`),
-            threadId: ids.threadId,
-            runId: ids.runId,
-            nodeId: ids.rootNodeId,
-            providerTurnId: ids.rootProviderTurnId,
-            status,
-          },
-        }) as ProviderAdapter.ProviderAdapterV2Event;
       const observed = yield* runBackgroundItemScenario(
         key,
         () => [
           ...streamed.flatMap((text) => reply(text, true)),
-          ...Array.from({ length: toolCalls ?? 0 }, (_, index) => [
-            toolCall(index, "running"),
-            toolCall(index, "completed"),
-          ]).flat(),
-          ...(final === null ? [] : reply(final, false)),
-          rootTerminalEvent(ids, terminal),
+          ...reply(final, false),
+          rootTerminalEvent(ids, "completed"),
           ...(lateDelta === undefined ? [] : reply(lateDelta, true)),
         ],
         {
@@ -5243,31 +5215,20 @@ it.effect.each<{
                   : event.type === "turn_item.updated" &&
                       event.turnItem.type === "assistant_message"
                     ? `turn_item:${event.turnItem.streaming ? "streaming" : "final"}`
-                    : event.type === "turn_item.updated"
-                      ? `tool:${event.turnItem.id.split(":").at(-1)}:${event.turnItem.status}`
-                      : undefined;
+                    : undefined;
               if (label === undefined) return;
               // Everything stored for a live turn still commits through the shared transaction.
               const where = write.inSharedCommit ? "" : " outside the shared commit";
               const text =
-                final !== null && event.type === "message.updated" && event.message.text !== final
+                event.type === "message.updated" && event.message.text !== final
                   ? " with stale text"
                   : "";
               yield* Ref.update(stored, (current) => [...current, `${label}${where}${text}`]);
             }),
         },
       );
-      const log = yield* Ref.get(stored);
-      // A running snapshot may be stored only right before its own tool's completion.
-      assert.deepEqual(
-        log.filter(
-          (label, index) =>
-            !label.endsWith(":running") ||
-            log[index + 1] !== label.replace(":running", ":completed"),
-        ),
-        written,
-      );
-      assert.isAtMost(yield* Ref.get(sharedCommits), maxSharedCommits);
+      assert.deepEqual(yield* Ref.get(stored), ["message:final", "turn_item:final"]);
+      assert.isAtMost(yield* Ref.get(sharedCommits), 4);
       assert.include(observed, "root-finalized");
     }),
 );
