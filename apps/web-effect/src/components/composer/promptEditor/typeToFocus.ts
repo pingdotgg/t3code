@@ -70,9 +70,17 @@ const LAYER_BLOCKED_COMMANDS: ReadonlySet<string> = new Set([
   "terminal.toggle",
 ]);
 
-/** apps/web's useChatShortcuts: these keys pass through while a menu or dialog is open. */
+/** An open confirmation on screen: apps/web's `blockConfirmationShortcut` holds keys for it. */
+export const openConfirmation = (document?: Document) =>
+  queryOnScreen('[role="alertdialog"]:is([data-open],[data-ending-style])', document);
+
+/**
+ * apps/web's useChatShortcuts: these keys pass through while a menu or dialog is open, and
+ * Reopen Closed Tab waits while a confirmation is open.
+ */
 export const isShortcutBlockedByOpenLayer = (command: string) =>
-  LAYER_BLOCKED_COMMANDS.has(command) && openFloatingLayer() !== null;
+  (LAYER_BLOCKED_COMMANDS.has(command) && openFloatingLayer() !== null) ||
+  (command === "view.reopenClosed" && openConfirmation() !== null);
 
 /** The part of a key press type-to-focus reads: the document listener's payload. */
 export interface TypedKey {

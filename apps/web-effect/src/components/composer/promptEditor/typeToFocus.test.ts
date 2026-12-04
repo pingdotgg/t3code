@@ -1,6 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 
-import { openEscapeLayer, openFloatingLayer, queryOnScreen } from "./typeToFocus.ts";
+import {
+  openConfirmation,
+  openEscapeLayer,
+  openFloatingLayer,
+  queryOnScreen,
+} from "./typeToFocus.ts";
 
 // Recent threads stay mounted, hidden, so the page can hold a menu a hidden thread left open.
 const element = (name: string, hidden: boolean) =>
@@ -30,5 +35,17 @@ describe("openEscapeLayer", () => {
     } as unknown as Document;
     assert.strictEqual(openEscapeLayer(page), sheet);
     assert.isNull(openFloatingLayer(page));
+  });
+});
+
+describe("openConfirmation", () => {
+  it("finds an open confirmation, so Reopen Closed Tab waits for its answer", () => {
+    const confirmation = element("delete confirmation", false);
+    const page = {
+      querySelectorAll: (selector: string) =>
+        selector.startsWith('[role="alertdialog"]') ? [confirmation] : [],
+    } as unknown as Document;
+    assert.strictEqual(openConfirmation(page), confirmation);
+    assert.isNull(openConfirmation(documentWith([])));
   });
 });
