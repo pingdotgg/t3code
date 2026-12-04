@@ -1736,10 +1736,18 @@ describe("rightPanelStore", () => {
       reloadForChunkLoadError(vi.fn());
       expect(sessionStore.size).toBe(0);
 
-      // Invalid PR numbers and lone-surrogate repositories are ignored per entry without dropping valid sibling entries.
+      // Invalid keys (e.g. "constructor"), unsafe/invalid PR numbers, and lone-surrogate repositories are ignored per entry without dropping valid sibling entries.
       sessionStore.set(
         "t3code:pending-pr-reveals",
         JSON.stringify({
+          constructor: {
+            id: "pull-request:proj-1:pingdotgg%2Ft3code:9",
+            kind: "pull-request",
+            projectId: "proj-1",
+            repository: "pingdotgg/t3code",
+            number: 9,
+            revealUrl,
+          },
           [scopedThreadKey(refA)]: {
             id: "pull-request:proj-1:bad:1",
             kind: "pull-request",
@@ -1754,6 +1762,14 @@ describe("rightPanelStore", () => {
             projectId: "proj-1",
             repository: "pingdotgg/t3code",
             number: -1.5,
+            revealUrl,
+          },
+          "env-1:thread-unsafe-num": {
+            id: "pull-request:proj-1:pingdotgg%2Ft3code:unsafe",
+            kind: "pull-request",
+            projectId: "proj-1",
+            repository: "pingdotgg/t3code",
+            number: Number.MAX_SAFE_INTEGER + 1,
             revealUrl,
           },
           [scopedThreadKey(refB)]: {

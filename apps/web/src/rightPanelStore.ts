@@ -506,7 +506,7 @@ function parseStashedPullRequestSurface(value: unknown): StashedPullRequestSurfa
     typeof candidate.repository !== "string" ||
     candidate.repository.length === 0 ||
     typeof candidate.number !== "number" ||
-    !Number.isInteger(candidate.number) ||
+    !Number.isSafeInteger(candidate.number) ||
     candidate.number <= 0 ||
     typeof candidate.revealUrl !== "string" ||
     candidate.revealUrl.length === 0
@@ -538,7 +538,7 @@ function parseStashedPullRequestSurface(value: unknown): StashedPullRequestSurfa
   }
 }
 
-function readPendingPullRequestReveals(): Record<string, StashedPullRequestSurface> | null {
+function readPendingPullRequestReveals(): Map<string, StashedPullRequestSurface> | null {
   try {
     const storage = getSessionStorage();
     if (!storage) return null;
@@ -547,13 +547,13 @@ function readPendingPullRequestReveals(): Record<string, StashedPullRequestSurfa
     storage.removeItem(PENDING_PULL_REQUEST_REVEALS_KEY);
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
-    const result: Record<string, StashedPullRequestSurface> = {};
+    const result = new Map<string, StashedPullRequestSurface>();
     for (const [threadKey, rawSurface] of Object.entries(parsed as Record<string, unknown>)) {
-      if (isPullRequestsPanelKey(threadKey)) continue;
+      if (isPullRequestsPanelKey(threadKey) || parseScopedThreadKey(threadKey) === null) continue;
       const surface = parseStashedPullRequestSurface(rawSurface);
-      if (surface !== null) result[threadKey] = surface;
+      if (surface !== null) result.set(threadKey, surface);
     }
-    return Object.keys(result).length > 0 ? result : null;
+    return result.size > 0 ? result : null;
   } catch {
     return null;
   }
@@ -587,8 +587,10 @@ function restorePendingPullRequestReveals(state: RightPanelStoreState): RightPan
   const pending = readPendingPullRequestReveals();
   if (!pending) return state;
   const byThreadKey: Record<string, ThreadRightPanelState> = { ...state.byThreadKey };
-  for (const [threadKey, surface] of Object.entries(pending)) {
-    const threadState = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
+  for (const [threadKey, surface] of pending) {
+    const threadState = Object.hasOwn(byThreadKey, threadKey)
+      ? byThreadKey[threadKey]!
+      : EMPTY_THREAD_STATE;
     const existing = threadState.surfaces.find((entry) => entry.id === surface.id);
     if (existing?.kind === "pull-request") {
       byThreadKey[threadKey] = {
