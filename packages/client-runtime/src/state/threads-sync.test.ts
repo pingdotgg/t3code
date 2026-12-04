@@ -1912,6 +1912,11 @@ describe("EnvironmentThreads", () => {
             (row) => row.sourceItemId === message.id,
           ),
         ).toBe(true);
+        expect(
+          Option.getOrThrow(state.data).messages.some(
+            (entry) => entry.id === message.messageId && entry.text === "Older response",
+          ),
+        ).toBe(true);
         expect(views).toEqual([null]);
       }),
     );
