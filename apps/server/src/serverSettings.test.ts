@@ -2165,6 +2165,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         secrets(yield* service.updateSettings(patch({ ...saved, secret: "typed-fixture" }))),
         kept("typed-fixture"),
       );
+      // A literal secret made of bullets is not the six-bullet marker.
+      const bullets = "\u2022".repeat(7);
+      assert.deepEqual(
+        secrets(yield* service.updateSettings(patch({ ...saved, secret: bullets }))),
+        kept(bullets),
+      );
 
       yield* service.updateSettings(patch({ ...saved, secret: reference }));
       assert.deepEqual(

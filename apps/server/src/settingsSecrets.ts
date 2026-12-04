@@ -32,10 +32,10 @@ import {
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
 // A settings file written by a tool that re-encoded the marker as Latin-1 or Windows-1252, once or
-// twice, holds its mojibake instead ("â€¢", "Ã¢â‚¬Â¢"). Each still means "hidden", and none can be
-// sent in an HTTP header, so treating one as a credential stores a key no client can use.
+// twice, holds its mojibake instead ("â€¢", "Ã¢â‚¬Â¢"). Each still means "hidden". Only the whole
+// six-bullet marker counts: a literal secret of more or fewer bullets is still a secret.
 const REDACTION_MARKER =
-  /^(?:\u2022|\u00e2[\u20ac\u0080]\u00a2|\u00c3\u00a2(?:\u00e2[\u201a\u0082]\u00ac|\u00c2[\u0080\u20ac])\u00c2\u00a2)+$/u;
+  /^(?:\u2022{6}|(?:\u00e2[\u20ac\u0080]\u00a2){6}|(?:\u00c3\u00a2(?:\u00e2[\u201a\u0082]\u00ac|\u00c2[\u0080\u20ac])\u00c2\u00a2){6})$/u;
 
 /** Whether a settings value is the redaction marker, in any encoding, rather than a credential. */
 export const isSecretRedaction = (value: unknown): boolean => {
