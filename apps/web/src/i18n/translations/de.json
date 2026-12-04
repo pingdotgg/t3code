@@ -22342,5 +22342,7 @@
   "08ec49219b8af68b": "Zum Auflisten dieses Disk-Images werden mehr als 128 MB Daten benötigt.",
   "4759a926847895e6": "Dieses Disk-Image enthält mehr als 100.000 Einträge.",
   "329513aa4f6f5551": "Dieses Disk-Image verwendet ein Komprimierungsformat, das nicht in der Vorschau angezeigt werden kann. Unterstützt werden zlib- und ADC-Images.",
-  "9f09c8b236bb151d": "Diese Datei ist komprimiert gespeichert und kann nicht in der Vorschau angezeigt werden."
+  "9f09c8b236bb151d": "Diese Datei ist komprimiert gespeichert und kann nicht in der Vorschau angezeigt werden.",
+  "9018dd2840338fc7": [["percent"], " Prozent"],
+  "a67f2e958f692006": [["milliseconds"], " Millisekunden"]
 }
