@@ -416,14 +416,17 @@ function AgentMcpServerRows({
     );
   }
   const names = new Set(Object.keys(configs));
-  // Added only when T3 has it under the agent's name at the same address; another server that
-  // happens to share the name is offered under a free one.
+  // Added when T3 has it at the same address under the agent's name, or the suffixed name an
+  // import picks when that one is taken; another server sharing the name is offered.
   const inT3 = (server: AgentMcpServer) => {
-    const config = configOf(configs, suggestMcpServerName(server.name, new Set()));
-    return (
-      config !== undefined &&
-      server.transport !== undefined &&
-      mcpServerTransportSummary(config.transport) === mcpServerTransportSummary(server.transport)
+    if (server.transport === undefined) return false;
+    const base = suggestMcpServerName(server.name, new Set());
+    const summary = mcpServerTransportSummary(server.transport);
+    return Object.entries(configs).some(
+      ([name, config]) =>
+        (name === base ||
+          (name.startsWith(`${base}-`) && /^\d+$/.test(name.slice(base.length + 1)))) &&
+        mcpServerTransportSummary(config.transport) === summary,
     );
   };
   const servers = [...query.data.servers].sort(
