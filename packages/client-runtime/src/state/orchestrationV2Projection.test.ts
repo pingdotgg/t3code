@@ -917,3 +917,61 @@ describe("provider-thread.updated", () => {
     ]);
   });
 });
+
+describe("compacted reasoning live settle", () => {
+  it("retains already-streamed reasoning text while preserving textOmitted on live completion", () => {
+    const streamedText = "Full live reasoning trace streamed to an open row. ".repeat(10);
+    const reasoningId = TurnItemId.make("reasoning-live-settle");
+    const streamingReasoning: OrchestrationV2TurnItem = {
+      id: reasoningId,
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 10,
+      status: "running",
+      title: null,
+      startedAt: now,
+      completedAt: null,
+      updatedAt: now,
+      type: "reasoning",
+      text: streamedText,
+      streaming: true,
+    };
+    const settledCompacted: OrchestrationV2TurnItem = {
+      ...streamingReasoning,
+      status: "completed",
+      completedAt: now,
+      text: "Full live reasoning trace…",
+      textOmitted: true,
+      streaming: false,
+    };
+
+    const duringStream = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: "event-reasoning-stream",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: streamingReasoning,
+    } as OrchestrationV2DomainEvent);
+    const afterSettle = applyOrchestrationV2ProjectionEvent(duringStream, {
+      id: "event-reasoning-settled",
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: settledCompacted,
+    } as OrchestrationV2DomainEvent);
+
+    const settledItem = afterSettle?.turnItems.find((item) => item.id === reasoningId);
+    expect(settledItem).toMatchObject({
+      type: "reasoning",
+      status: "completed",
+      text: streamedText,
+      textOmitted: true,
+      streaming: false,
+    });
+  });
+});

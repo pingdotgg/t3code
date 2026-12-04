@@ -1231,6 +1231,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
             : {}),
           acceptDedupedBodies: true as const,
+          acceptCompactItemBodies: true as const,
         };
         attempt = input;
         return input;
