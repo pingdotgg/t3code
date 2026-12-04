@@ -1418,6 +1418,38 @@ it.effect("a signal sent before its wait opens is delivered when it does", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect.each([
+  ["Infinity", "2 checks, merge: true"],
+  ["-Infinity", "2 checks, merge: false"],
+] as const)(
+  "a signal kept with a ttl of %s is buffered, and kept only while it lives",
+  ([ttl, result]) =>
+    Effect.gen(function* () {
+      const { boot } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const address = { workflow: "review", channel: "c1" };
+          assert.equal(
+            yield* workflows.signal(address, { merge: true }, { id: "s1", ttl }),
+            "buffered",
+          );
+          // Kept after s1, so the wait takes it only when s1 has already expired.
+          if (ttl === "-Infinity") {
+            yield* workflows.signal(address, { merge: false }, { id: "s2" });
+          }
+          const { runId } = yield* workflows.start(
+            "review",
+            { change: "c1" },
+            { idempotencyKey: "c1" },
+          );
+          const done = yield* workflows.waitFor(runId, status("completed"));
+          assert.equal(done.result, result);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
   "a signal buffered as its wait opens %s",
   (how) =>
@@ -2656,7 +2688,7 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a step or sleep with an option it cannot read says which and what it takes", () =>
+it.effect("a step or sleep with an option it cannot use says which and what it takes", () =>
   Effect.gen(function* () {
     assert.throws(
       () =>
@@ -2671,6 +2703,11 @@ it.effect("a step or sleep with an option it cannot read says which and what it 
     assert.include(
       String(Exit.isFailure(slept) ? Cause.squash(slept.cause) : ""),
       'sleep("z") cannot read "soon" as a duration. Write one such as "5 minutes".',
+    );
+    const forever = yield* Effect.exit(sleep("z", "Infinity") as unknown as Effect.Effect<void>);
+    assert.include(
+      String(Exit.isFailure(forever) ? Cause.squash(forever.cause) : ""),
+      'sleep("z") needs a finite duration. Use wait(...) to wait without a timeout.',
     );
   }),
 );

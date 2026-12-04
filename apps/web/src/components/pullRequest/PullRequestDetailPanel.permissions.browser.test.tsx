@@ -14,6 +14,7 @@ import appCss from "~/index.css?inline";
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
 import { ToastProvider } from "~/components/ui/toast";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
+import { readPendingWorkspaceDefault } from "~/lib/draftWorkspaceDefaults";
 import { isMacPlatform } from "~/lib/utils";
 import { act, fakeTimers, render } from "../../../test/render";
 
@@ -456,10 +457,14 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
   await vi.waitFor(() => {
     expect(prepareThread).toHaveBeenCalledTimes(1);
   });
+  const waitingSend = readPendingWorkspaceDefault(checkoutDraftId);
+  expect(waitingSend).not.toBeNull();
   await userEvent.click(toast.getByText("Preparing the pull request checkout..."));
   await expect.element(toast).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(toast).not.toBeInTheDocument();
+  await expect(waitingSend).resolves.toBe(false);
+  expect(readPendingWorkspaceDefault(checkoutDraftId)).toBeNull();
 
   await act(async () => {
     prepared.resolve({
