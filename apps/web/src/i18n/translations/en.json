@@ -22137,5 +22137,11 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "8dba4f2c227077a1": "Start new browser tabs muted. Unmute a tab from its tab menu.",
+  "01ba7ecad346a693": "Reset mute preview tabs by default",
+  "6c76e1c00fdf6298": "Mute new browser tabs",
+  "dd1bac92ffe083e5": "Mute preview tabs",
+  "89c9f1605ab758dc": "Mute preview tabs by default",
+  "ab6ddf546fcae071": "browser audio sound silence speaker volume new tabs"
 }

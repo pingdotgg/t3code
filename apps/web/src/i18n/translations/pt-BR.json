@@ -22445,5 +22445,11 @@
         "other": [["count"], " outras aguardam fora deste filtro."]
       }
     ]
-  ]
+  ],
+  "8dba4f2c227077a1": "Abre novas abas do navegador sem som. Ative o som de uma aba pelo menu dela.",
+  "01ba7ecad346a693": "Redefinir \"Silenciar abas de pré-visualização por padrão\"",
+  "6c76e1c00fdf6298": "Silenciar novas abas do navegador",
+  "dd1bac92ffe083e5": "Silenciar abas de pré-visualização",
+  "89c9f1605ab758dc": "Silenciar abas de pré-visualização por padrão",
+  "ab6ddf546fcae071": "navegador áudio som silêncio alto-falante volume novas abas"
 }

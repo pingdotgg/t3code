@@ -22429,5 +22429,11 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "8dba4f2c227077a1": "Abre las pestañas nuevas del navegador silenciadas. Activa el sonido de una pestaña desde su menú.",
+  "01ba7ecad346a693": "Restablecer silenciar pestañas de vista previa por defecto",
+  "6c76e1c00fdf6298": "Silenciar pestañas nuevas del navegador",
+  "dd1bac92ffe083e5": "Silenciar pestañas de vista previa",
+  "89c9f1605ab758dc": "Silenciar pestañas de vista previa por defecto",
+  "ab6ddf546fcae071": "navegador audio sonido silencio altavoz volumen pestañas nuevas"
 }

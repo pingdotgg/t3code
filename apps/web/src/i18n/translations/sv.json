@@ -22268,5 +22268,11 @@
         "other": [["count"], " till väntar utanför det här filtret."]
       }
     ]
-  ]
+  ],
+  "8dba4f2c227077a1": "Öppna nya webbläsarflikar med ljudet avstängt. Slå på ljudet för en flik i dess flikmeny.",
+  "01ba7ecad346a693": "Återställ ljudlösa förhandsvisningsflikar som standard",
+  "6c76e1c00fdf6298": "Stäng av ljudet för nya webbläsarflikar",
+  "dd1bac92ffe083e5": "Ljudlösa förhandsvisningsflikar",
+  "89c9f1605ab758dc": "Ljudlösa förhandsvisningsflikar som standard",
+  "ab6ddf546fcae071": "webbläsare ljud tyst högtalare volym nya flikar"
 }
