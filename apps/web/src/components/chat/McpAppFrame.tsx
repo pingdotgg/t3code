@@ -100,6 +100,7 @@ export function McpAppFrame(props: {
   const boxRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
   const [height, setHeight] = useState(MCP_APP_DEFAULT_HEIGHT);
+  const [empty, setEmpty] = useState(false);
   const [navigatedAway, setNavigatedAway] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
   const [displayMode, setDisplayMode] = useState<McpAppDisplayMode>("inline");
@@ -400,7 +401,9 @@ export function McpAppFrame(props: {
       onSizeChanged: (size) => {
         // Ignore fullscreen height when restoring inline sizing.
         if (readLive().displayMode === "fullscreen") return;
-        if (size.height !== undefined) setHeight(clampMcpAppHeight(size.height));
+        if (size.height === undefined) return;
+        setEmpty(size.height <= 0);
+        setHeight(clampMcpAppHeight(size.height));
       },
     });
     hostRef.current = host;
@@ -438,6 +441,7 @@ export function McpAppFrame(props: {
           variant="ghost"
           onClick={() => {
             setSrc(null);
+            setEmpty(false);
             setDocumentGeneration((value) => value + 1);
             setClosed(false);
           }}
@@ -461,9 +465,10 @@ export function McpAppFrame(props: {
   }
 
   const fullscreen = displayMode === "fullscreen";
+  const collapsed = empty && !navigatedAway;
   return (
     // Preserve inline row height during fullscreen to prevent timeline jumps.
-    <div style={{ height }}>
+    <div style={{ height: collapsed ? 0 : height }}>
       <div
         ref={attachBox}
         // Preserve the frame's parent to avoid reloads; the top layer escapes timeline containment.
@@ -473,7 +478,10 @@ export function McpAppFrame(props: {
         data-mcp-app-fullscreen={fullscreen ? "" : undefined}
         className={cn(
           "relative size-full overflow-hidden",
-          app.prefersBorder === true && !fullscreen && "rounded-lg border border-border",
+          app.prefersBorder === true &&
+            !fullscreen &&
+            !collapsed &&
+            "rounded-lg border border-border",
           fullscreen
             ? "fixed inset-0 m-0 flex h-dvh max-h-none w-dvw max-w-none flex-col border-0 bg-background p-0"
             : "block! static! m-0 border-0 bg-transparent p-0 text-inherit",

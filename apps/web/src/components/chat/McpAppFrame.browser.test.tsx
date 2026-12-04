@@ -117,6 +117,46 @@ describe("McpAppFrame", () => {
     await expect.element(screen.getByTitle("Demo app")).toBeInTheDocument();
   });
 
+  it("collapses an app that reports no content until it reports some", async () => {
+    setup(
+      injectMcpAppDocumentBootstrap(`<script>
+addEventListener("message", (event) => {
+  if (typeof event.data !== "number") return;
+  parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/size-changed", params: { height: event.data } }, "*");
+});
+parent.postMessage({ jsonrpc: "2.0", method: "ui/notifications/initialized" }, "*");
+</script>`),
+    );
+    const initialized = nextInitializedFrom();
+    await using screen = await render(
+      <McpAppFrame
+        environmentId={EnvironmentId.make("environment")}
+        threadId={ThreadId.make("thread")}
+        conversationThreadId={ThreadId.make("thread")}
+        itemId={TurnItemId.make("item")}
+        revision="1"
+        app={{
+          attachmentId: "attachment",
+          server: "Demo",
+          tool: "show",
+          resourceUri: "ui://demo/app",
+          prefersBorder: true,
+        }}
+        onSendMessage={undefined}
+      />,
+    );
+    const app = (await initialized) as Window;
+    const box = screen.getByTitle("Demo app").element().parentElement!;
+    const row = box.parentElement!;
+
+    app.postMessage(0, "*");
+    await expect.element(row).toHaveStyle({ height: "0px" });
+    expect(box.getBoundingClientRect().height).toBe(0);
+
+    app.postMessage(12, "*");
+    await expect.element(row).toHaveStyle({ height: "80px" });
+  });
+
   it("ignores a page the app's frame navigated to", async () => {
     setup(NAVIGATING_APP_HTML);
     const element = () => (
