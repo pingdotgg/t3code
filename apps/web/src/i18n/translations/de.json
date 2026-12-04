@@ -22643,5 +22643,7 @@
   "cbf4df74b7458146": "Die Verschiebung auf einen anderen Rechner läuft.",
   "24d193246e156196": "Warte, bis die Verschiebung abgeschlossen ist.",
   "7ea5fbdb418e8a38": "Dieser Thread gehört zu anderer Arbeit und wird deshalb nicht als bereit aufgeführt.",
-  "2a8c4399600a60fd": "Prüfe die Arbeit, zu der er gehört."
+  "2a8c4399600a60fd": "Prüfe die Arbeit, zu der er gehört.",
+  "fe6b8824d6dd2715": "Eine Aufgabe, die dieser Thread an einen anderen Rechner gegeben hat, ist nicht abgeschlossen.",
+  "f0cd661734ea3380": "Prüfe diese Aufgabe."
 }

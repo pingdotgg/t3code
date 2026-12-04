@@ -22284,5 +22284,7 @@
   "cbf4df74b7458146": "A move to another machine is in progress.",
   "24d193246e156196": "Wait for the move to end.",
   "7ea5fbdb418e8a38": "This thread is part of other work, so it is not listed as ready.",
-  "2a8c4399600a60fd": "Check the work it belongs to."
+  "2a8c4399600a60fd": "Check the work it belongs to.",
+  "fe6b8824d6dd2715": "A task this thread gave to another machine is not done.",
+  "f0cd661734ea3380": "Check that task."
 }

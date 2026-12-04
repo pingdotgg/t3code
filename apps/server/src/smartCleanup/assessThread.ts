@@ -4,6 +4,7 @@ import {
   smartCleanupRevision,
   type OrchestrationV2ThreadShell,
   type PullRequestSummary,
+  type SmartCleanupPullRequestFacts as PullRequestFacts,
   type SmartCleanupProtection,
   type SmartCleanupPullRequest,
   type SmartCleanupReason,
@@ -26,19 +27,6 @@ import {
   threadPullRequestKeyOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
-
-/** What one read of a pull request says about it, from the synced snapshot or a fresh read. */
-type PullRequestFacts = Pick<
-  PullRequestSummary,
-  | "state"
-  | "mergedAt"
-  | "closedAt"
-  | "checksState"
-  | "reviewDecision"
-  | "mergeability"
-  | "rebaseRequired"
-  | "isDraft"
->;
 
 export interface AssessThreadInput {
   readonly thread: OrchestrationV2ThreadShell;
@@ -101,12 +89,20 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
   const requestAt = input.openWork?.request?.at ?? thread.latestUserMessageAt ?? null;
   const protections = protectionsOf(thread);
 
+  // The host answers this row uses, by `threadPullRequestKeyOf`.
+  const hostAnswers = new Map<string, PullRequestSummary>();
   const links = visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) => {
-    // A recorded merge is final: a host answer from before it does not replace it.
+    const key = threadPullRequestKeyOf(link);
+    const read = input.freshPullRequests?.get(key);
+    const syncedMs = parseMs(link.snapshot?.syncedAt);
+    // A recorded merge is final, and a sync that ran after the host read is the newer
+    // observation. Neither is replaced by the host answer.
     const fresh =
-      link.snapshot?.state === "merged"
+      link.snapshot?.state === "merged" ||
+      (read?.observedAt !== undefined && syncedMs !== null && syncedMs > read.observedAt)
         ? undefined
-        : input.freshPullRequests?.get(threadPullRequestKeyOf(link));
+        : read;
+    if (fresh != null) hostAnswers.set(key, fresh);
     const facts: PullRequestFacts | null = fresh === undefined ? link.snapshot : fresh;
     // A link added after its pull request merged records finished work, as in auto-settlement.
     // Only a merge is final: one added after a close can reopen, so it keeps counting.
@@ -316,5 +312,18 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     resultAt: thread.latestRunCompletedAt ?? null,
     pullRequests: links.map((entry) => entry.view),
     ...(link === undefined ? {} : { reasonPullRequestUrl: link.view.url }),
+    ...(hostAnswers.size === 0
+      ? {}
+      : {
+          hostRead: {
+            at: DateTime.makeUnsafe(
+              Math.min(...Array.from(hostAnswers.values(), (read) => read.observedAt ?? nowMs)),
+            ),
+            revision: smartCleanupRevision(
+              thread,
+              (entry) => hostAnswers.get(threadPullRequestKeyOf(entry)) ?? entry.snapshot,
+            ),
+          },
+        }),
   };
 }

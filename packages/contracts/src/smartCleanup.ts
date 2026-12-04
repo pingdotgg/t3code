@@ -9,7 +9,8 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import type { OrchestrationV2ThreadShell } from "./orchestrationV2.ts";
-import { PullRequestState } from "./pullRequest.ts";
+import { PullRequestState, type PullRequestSummary } from "./pullRequest.ts";
+import type { ThreadPullRequestLink } from "./threadPullRequest.ts";
 
 export const SmartCleanupOutcome = Schema.Literals(["ready", "needs_you", "waiting", "gap"]);
 export type SmartCleanupOutcome = typeof SmartCleanupOutcome.Type;
@@ -41,6 +42,8 @@ export const SMART_CLEANUP_REASON_OUTCOMES = {
   usage_limit_reset: "waiting",
   snoozed: "waiting",
   follows_parent: "waiting",
+  // Set by clients: only one connected to both machines sees the task.
+  delegated_work: "waiting",
   pull_request_open: "waiting",
   moving: "waiting",
   moved: "waiting",
@@ -101,6 +104,12 @@ export const SmartCleanupRow = Schema.Struct({
   pullRequests: Schema.Array(SmartCleanupPullRequest),
   /** The linked pull request the reason is about, when it is about one. */
   reasonPullRequestUrl: Schema.optionalKey(TrimmedNonEmptyString),
+  /**
+   * Set when pull requests were read from their host for this row: the time of the earliest
+   * read, and `smartCleanupRevision` with those answers in place of the synced ones. A sync
+   * after that time is the newer observation, so the row then holds only if the two agree.
+   */
+  hostRead: Schema.optionalKey(Schema.Struct({ at: Schema.DateTimeUtc, revision: Schema.String })),
 });
 export type SmartCleanupRow = typeof SmartCleanupRow.Type;
 
@@ -130,6 +139,19 @@ export const SmartCleanupInspectResult = Schema.Struct({
 });
 export type SmartCleanupInspectResult = typeof SmartCleanupInspectResult.Type;
 
+/** What one read of a pull request says about it, from the synced snapshot or its host. */
+export type SmartCleanupPullRequestFacts = Pick<
+  PullRequestSummary,
+  | "state"
+  | "mergedAt"
+  | "closedAt"
+  | "checksState"
+  | "reviewDecision"
+  | "mergeability"
+  | "rebaseRequired"
+  | "isDraft"
+>;
+
 const epochMs = (value: DateTime.Utc | null | undefined) =>
   value == null ? null : DateTime.toEpochMillis(value);
 
@@ -139,7 +161,12 @@ const epochMs = (value: DateTime.Utc | null | undefined) =>
  * versions that digest different facts never agree, so every row reads as changed (never a stale
  * Ready) until both update.
  */
-export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string {
+export function smartCleanupRevision(
+  thread: OrchestrationV2ThreadShell,
+  /** The facts to digest for a link, in place of its synced snapshot. */
+  factsOf: (link: ThreadPullRequestLink) => SmartCleanupPullRequestFacts | null = (link) =>
+    link.snapshot,
+): string {
   const facts = JSON.stringify([
     thread.projectId,
     thread.title,
@@ -174,20 +201,23 @@ export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string
     epochMs(thread.settledAt),
     epochMs(thread.archivedAt),
     thread.handoff?.state ?? null,
-    (thread.pullRequests ?? []).map((link) => [
-      link.url,
-      link.source,
-      link.linkedAt,
-      link.snapshot?.isDraft ?? null,
-      link.snapshot?.state ?? null,
-      link.snapshot?.mergedAt ?? null,
-      link.snapshot?.closedAt ?? null,
-      link.snapshot?.checksState ?? null,
-      link.snapshot?.reviewDecision ?? null,
-      link.snapshot?.mergeability ?? null,
-      link.snapshot?.rebaseRequired ?? null,
-      link.watch !== undefined,
-    ]),
+    (thread.pullRequests ?? []).map((link) => {
+      const read = factsOf(link);
+      return [
+        link.url,
+        link.source,
+        link.linkedAt,
+        read?.isDraft ?? null,
+        read?.state ?? null,
+        read?.mergedAt ?? null,
+        read?.closedAt ?? null,
+        read?.checksState ?? null,
+        read?.reviewDecision ?? null,
+        read?.mergeability ?? null,
+        read?.rebaseRequired ?? null,
+        link.watch !== undefined,
+      ];
+    }),
   ]);
   // cyrb53: the facts run to hundreds of bytes a row, and only equality matters.
   let high = 0xdeadbeef;

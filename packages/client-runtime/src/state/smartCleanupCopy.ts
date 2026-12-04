@@ -87,6 +87,10 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
     why: msg("This thread is part of other work, so it is not listed as ready."),
     next: msg("Check the work it belongs to."),
   },
+  delegated_work: {
+    why: msg("A task this thread gave to another machine is not done."),
+    next: msg("Check that task."),
+  },
   pull_request_open: {
     why: msg("The linked pull request is open."),
     next: msg("Wait for review and checks, then merge it."),

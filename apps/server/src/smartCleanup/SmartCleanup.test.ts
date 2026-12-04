@@ -474,6 +474,13 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       const reopened = new Map<string, PullRequestSummary | null>([
         [threadPullRequestKeyOf(link("merged")), { state: "open" } as PullRequestSummary],
       ]);
+      // Read from the host two hours ago, before the sync of one hour ago.
+      const readBeforeSync = new Map<string, PullRequestSummary | null>([
+        [
+          threadPullRequestKeyOf(link("merged")),
+          { state: "open", observedAt: DateTime.toEpochMillis(hoursAgo(2)) } as PullRequestSummary,
+        ],
+      ]);
       const cases: ReadonlyArray<
         readonly [
           name: string,
@@ -914,6 +921,12 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           { fresh: reopened },
         ],
         [
+          "a sync that ran after the host read is the newer fact",
+          { pullRequests: [link("closed", { closedAt: DateTime.formatIso(hoursAgo(12)) })] },
+          "pull_request_closed",
+          { fresh: readBeforeSync },
+        ],
+        [
           "a failed fresh read does not reuse the synced snapshot",
           { pullRequests: [link("open")] },
           "pull_request_unverified",
@@ -961,6 +974,28 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         openWork: undefined,
       });
       assert.equal(twoOpen.reasonPullRequestUrl, "https://github.com/acme/app/pull/8");
+      // A row that stands on a host answer says when it read it, and what the digest is with
+      // that answer in place, so a client can tell when a later sync disagrees.
+      const closed = {
+        pullRequests: [link("closed", { closedAt: DateTime.formatIso(hoursAgo(12)) })],
+      };
+      const read = assessThread({
+        thread: { ...base, ...closed },
+        nowMs,
+        openWork: undefined,
+        freshPullRequests: reopened,
+      });
+      assert.equal(read.revision, smartCleanupRevision({ ...base, ...closed }));
+      assert.deepEqual(read.hostRead, {
+        at: now,
+        revision: smartCleanupRevision(
+          { ...base, ...closed },
+          () => reopened.get(threadPullRequestKeyOf(link("merged"))) ?? null,
+        ),
+      });
+      assert.isUndefined(
+        assessThread({ thread: { ...base, ...closed }, nowMs, openWork: undefined }).hostRead,
+      );
       // A watch names the watched pull request, not another one the thread links.
       const watch: NonNullable<ThreadPullRequestLink["watch"]> = {
         startedAt: DateTime.formatIso(hoursAgo(1)),

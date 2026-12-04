@@ -22687,5 +22687,7 @@
   "cbf4df74b7458146": "Le déplacement vers une autre machine est en cours.",
   "24d193246e156196": "Attendez la fin du déplacement.",
   "7ea5fbdb418e8a38": "Ce fil fait partie d'un autre travail, il n'est donc pas listé comme prêt.",
-  "2a8c4399600a60fd": "Vérifiez le travail auquel il appartient."
+  "2a8c4399600a60fd": "Vérifiez le travail auquel il appartient.",
+  "fe6b8824d6dd2715": "Une tâche que ce fil a confiée à une autre machine n'est pas terminée.",
+  "f0cd661734ea3380": "Vérifiez cette tâche."
 }

@@ -17,11 +17,13 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
-import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  monitorHoldsWakeCompletion,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { arrayElementsEqual, threadKey } from "./entities.ts";
-import { delegatedChildIsWorking } from "./models.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
 /** What one inspect returned, and the report it was started against. */
@@ -102,6 +104,22 @@ const liveRevision = (thread: OrchestrationV2ThreadShell) => {
   return revision;
 };
 
+/**
+ * The digest a row's live thread must still have. A row that read pull requests from their host
+ * stands on those answers until a sync runs after the read. That sync is the newer observation,
+ * so from then on the row holds only if the synced facts agree with what it read.
+ */
+const assessedRevision = (row: SmartCleanupRow, live: OrchestrationV2ThreadShell) => {
+  const read = row.hostRead;
+  if (read === undefined) return row.revision;
+  const readMs = DateTime.toEpochMillis(read.at);
+  return (live.pullRequests ?? []).some(
+    (link) => Date.parse(link.snapshot?.syncedAt ?? "") > readMs,
+  )
+    ? read.revision
+    : row.revision;
+};
+
 /** A report's rows, with each later inspect replacing or removing its row. */
 export function mergeSmartCleanupRows(
   report: SmartCleanupReport,
@@ -140,26 +158,45 @@ export function visibleSmartCleanupRows(
   return new Map([...rows].filter(([, row]) => shown(row, 0)));
 }
 
+const LIVE_STATUSES: ReadonlySet<OrchestrationV2ThreadShell["status"]> = new Set([
+  "queued",
+  "preparing",
+  "starting",
+  "running",
+  "waiting",
+]);
+
 /**
- * Keys of the threads with a task on another environment that is not done: at work, or idle with
- * background work that holds its completion (the sidebar's own remote-work set leaves those out).
+ * Keys of the threads with a task on another environment that is not done: its thread has a live
+ * run (also one that waits on another thread, which the sidebar leaves out) or background work
+ * that holds it, or its row in that environment's report has a reason of its own. The report
+ * sees work the thread list does not, such as a held message.
  */
 export function remoteWorkParentKeys(
   environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly threads: Iterable<OrchestrationV2ThreadShell>;
+    readonly rows: ReadonlyMap<ThreadId, SmartCleanupRow> | null;
   }>,
 ): ReadonlySet<string> {
   const keys = new Set<string>();
-  for (const { environmentId, threads } of environments) {
+  for (const { environmentId, threads, rows } of environments) {
     for (const thread of threads) {
       const parent = thread.delegatedFrom;
       if (
-        parent !== undefined &&
-        parent.environmentId !== environmentId &&
-        thread.archivedAt === null &&
-        (delegatedChildIsWorking(thread) ||
-          backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []))
+        parent === undefined ||
+        parent.environmentId === environmentId ||
+        thread.archivedAt !== null
+      ) {
+        continue;
+      }
+      const reason = rows?.get(thread.id)?.reason;
+      if (
+        LIVE_STATUSES.has(thread.status) ||
+        thread.activityRunStatus != null ||
+        backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []) ||
+        monitorHoldsWakeCompletion(thread) ||
+        (reason !== undefined && reason !== "follows_parent")
       ) {
         keys.add(threadKey(parent));
       }
@@ -182,7 +219,7 @@ export function withholdReadyForRemoteWork(
     next ??= new Map(rows);
     // The merged pull request the row named is not what it waits for now.
     const { reasonPullRequestUrl: _, ...rest } = row;
-    next.set(row.threadId, { ...rest, reason: "background_work", reasonAt: null });
+    next.set(row.threadId, { ...rest, reason: "delegated_work", reasonAt: null });
   }
   return next ?? rows;
 }
@@ -205,7 +242,7 @@ export function smartCleanupLiveDelta(
     const row = rows.get(threadId);
     if (row === undefined) {
       if (isActive(live) && !isHidden(threadId)) arrivals += 1;
-    } else if (liveRevision(live) !== row.revision) {
+    } else if (liveRevision(live) !== assessedRevision(row, live)) {
       changed.push(threadId);
     }
   }
@@ -371,26 +408,6 @@ export function createSmartCleanupAtoms<R, E>(
     Atom.make((get) => get(options.threadListStatusAtom(environmentId)) === "live"),
   );
 
-  // The lists change on every streaming tick; this set only when a remote task starts or ends.
-  let previousRemoteWork: ReadonlySet<string> = new Set();
-  const remoteWorkAtom = Atom.make((get) => {
-    const next = remoteWorkParentKeys(
-      get(options.connectedEnvironmentIdsAtom)
-        .filter((environmentId) => get(liveListAtom(environmentId)))
-        .map((environmentId) => ({
-          environmentId,
-          threads: get(options.liveThreadsAtom(environmentId)).values(),
-        })),
-    );
-    if (
-      next.size !== previousRemoteWork.size ||
-      [...next].some((key) => !previousRemoteWork.has(key))
-    ) {
-      previousRemoteWork = next;
-    }
-    return previousRemoteWork;
-  });
-
   /** Null until the environment's report arrives. */
   const mergedRowsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -496,6 +513,29 @@ export function createSmartCleanupAtoms<R, E>(
     const previous = Option.getOrNull(get.self<ReadonlyArray<EnvironmentId>>());
     return previous !== null && arrayElementsEqual(previous, next) ? previous : next;
   }).pipe(Atom.withLabel("smart-cleanup:scanned-environments"));
+
+  // The lists change on every streaming tick; this set only when a remote task starts or ends.
+  let previousRemoteWork: ReadonlySet<string> = new Set();
+  const remoteWorkAtom = Atom.make((get) => {
+    const scanned = new Set(get(scannedEnvironmentIdsAtom));
+    const next = remoteWorkParentKeys(
+      get(options.connectedEnvironmentIdsAtom)
+        .filter((environmentId) => get(liveListAtom(environmentId)))
+        .map((environmentId) => ({
+          environmentId,
+          threads: get(options.liveThreadsAtom(environmentId)).values(),
+          // Only a machine with Smart cleanup on has a report to read.
+          rows: scanned.has(environmentId) ? get(mergedRowsAtom(environmentId)) : null,
+        })),
+    );
+    if (
+      next.size !== previousRemoteWork.size ||
+      [...next].some((key) => !previousRemoteWork.has(key))
+    ) {
+      previousRemoteWork = next;
+    }
+    return previousRemoteWork;
+  });
 
   const viewAtom = Atom.make((get): SmartCleanupView => {
     const connected = new Set(get(options.connectedEnvironmentIdsAtom));

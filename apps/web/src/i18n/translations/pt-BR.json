@@ -22592,5 +22592,7 @@
   "cbf4df74b7458146": "A mudança para outra máquina está em andamento.",
   "24d193246e156196": "Aguarde o fim da mudança.",
   "7ea5fbdb418e8a38": "Esta thread faz parte de outro trabalho, por isso não aparece como pronta.",
-  "2a8c4399600a60fd": "Verifique o trabalho ao qual ela pertence."
+  "2a8c4399600a60fd": "Verifique o trabalho ao qual ela pertence.",
+  "fe6b8824d6dd2715": "Uma tarefa que esta thread passou para outra máquina não foi concluída.",
+  "f0cd661734ea3380": "Verifique essa tarefa."
 }

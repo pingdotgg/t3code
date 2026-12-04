@@ -207,23 +207,38 @@ describe("withholdReadyForRemoteWork", () => {
     const delegatedFrom = (id: string) => ({
       delegatedFrom: { environmentId: desk, threadId: ThreadId.make(id), title: id },
     });
+    // The task's own thread, on the laptop, with the parent it reports to on the desk.
+    const task = (parent: string, overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
+      thread({ id: ThreadId.make(`task:${parent}`), ...delegatedFrom(parent), ...overrides });
     const working = remoteWorkParentKeys([
       {
         environmentId: laptop,
         threads: [
-          thread({ ...delegatedFrom("ready"), status: "running", latestRunId: RunId.make("run") }),
+          task("ready", { status: "running", latestRunId: RunId.make("run") }),
           // Its run ended, but the command it waits on did not: the sidebar calls this idle.
-          thread({
-            ...delegatedFrom("asks"),
+          task("asks", {
             pendingBackgroundTasks: [{ taskId: "build", kind: "command", awaited: true }],
           }),
-          thread(delegatedFrom("idle")),
+          // A run that waits on another thread is still a run.
+          task("waits", { status: "running", blockedOnThreadWait: true }),
+          task("monitors", {
+            latestRunBackgroundWake: true,
+            pendingBackgroundTasks: [{ taskId: "tail", kind: "monitor" }],
+          }),
+          // Only the laptop's report knows that a message is held in this one.
+          task("held"),
+          task("idle"),
         ],
+        rows: new Map(
+          [row("task:held", "queue_held"), row("task:idle", "follows_parent")].map(
+            (entry) => [entry.threadId, entry] as const,
+          ),
+        ),
       },
     ]);
     expect(working).toEqual(
       new Set(
-        ["ready", "asks"].map((id) =>
+        ["ready", "asks", "waits", "monitors", "held"].map((id) =>
           threadKey({ environmentId: desk, threadId: ThreadId.make(id) }),
         ),
       ),
@@ -244,13 +259,61 @@ describe("withholdReadyForRemoteWork", () => {
     );
 
     expect([...next.values()].map((entry) => entry.reason)).toEqual([
-      "background_work",
+      "delegated_work",
       // A row that needs the user keeps its own reason.
       "question",
       "pull_request_merged",
     ]);
     // The merged pull request is not what the row waits for now.
     expect(next.get(ThreadId.make("ready"))).not.toHaveProperty("reasonPullRequestUrl");
+  });
+});
+
+describe("smartCleanupLiveDelta", () => {
+  it("holds a row to the host answers it read once a later sync disagrees", () => {
+    const link = (checksState: "failing" | "passing", syncedAt: string) => ({
+      pullRequests: [
+        {
+          host: "github.com",
+          repository: "acme/app",
+          number: 7,
+          url: "https://github.com/acme/app/pull/7",
+          source: "created" as const,
+          linkedAt: "2026-09-04T09:00:00.000Z",
+          stack: null,
+          snapshot: {
+            state: "open" as const,
+            title: "Fix uploads",
+            headBranch: "fix",
+            baseBranch: "main",
+            isDraft: false,
+            updatedAt: null,
+            checksState,
+            syncedAt,
+          },
+        },
+      ],
+    });
+    // The sync said failing, then "Why?" read passing checks from the host at 12:00.
+    const synced = thread(link("failing", "2026-09-04T11:00:00.000Z"));
+    const inspected = {
+      ...row("a", "approved"),
+      revision: smartCleanupRevision(synced),
+      hostRead: {
+        at: assessedAt,
+        revision: smartCleanupRevision(thread(link("passing", "2026-09-04T11:00:00.000Z"))),
+      },
+    };
+    const rows = new Map([[inspected.threadId, inspected]]);
+    const changedWith = (live: OrchestrationV2ThreadShell) =>
+      smartCleanupLiveDelta(rows, new Map([[inspected.threadId, live]])).changed.length;
+
+    // The sync from before the read does not count against the row.
+    expect(changedWith(synced)).toBe(0);
+    // A later sync that agrees with the read keeps the row.
+    expect(changedWith(thread(link("passing", "2026-09-04T12:05:00.000Z")))).toBe(0);
+    // A later sync that says failing again is newer than the read, with the facts as before it.
+    expect(changedWith(thread(link("failing", "2026-09-04T12:05:00.000Z")))).toBe(1);
   });
 });
 

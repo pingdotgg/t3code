@@ -22576,5 +22576,7 @@
   "cbf4df74b7458146": "El traslado a otra máquina está en curso.",
   "24d193246e156196": "Espera a que termine el traslado.",
   "7ea5fbdb418e8a38": "Este hilo forma parte de otro trabajo, por eso no aparece como listo.",
-  "2a8c4399600a60fd": "Revisa el trabajo al que pertenece."
+  "2a8c4399600a60fd": "Revisa el trabajo al que pertenece.",
+  "fe6b8824d6dd2715": "Una tarea que este hilo dio a otra máquina no ha terminado.",
+  "f0cd661734ea3380": "Revisa esa tarea."
 }
