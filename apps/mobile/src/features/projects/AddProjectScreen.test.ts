@@ -9,6 +9,7 @@ import type { NavigationState } from "@react-navigation/native";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -30,7 +31,7 @@ const state = vi.hoisted(() => ({
   }[],
   cloneDestinations: [] as string[],
   createResult: null as Promise<unknown> | null,
-  createNewResult: null as Promise<unknown> | null,
+  createNew: vi.fn(),
   startCloneResult: null as Promise<unknown> | null,
   lookupRepository: vi.fn(),
   connectionStates: {} as Record<string, EnvironmentConnectionPhase>,
@@ -176,7 +177,7 @@ vi.mock("../../state/sourceControl", () => ({
 }));
 vi.mock("../../state/projects", () => ({
   projectEnvironment: {
-    createNew: () => state.createNewResult,
+    createNew: state.createNew,
     create: ({ input }: { input: { workspaceRoot: string } }) => {
       if (!state.scopes.has(AuthOrchestrationOperateScope)) {
         return Promise.resolve(
@@ -249,6 +250,62 @@ function renderScreen(render: () => ReactNode) {
   act(() => root.render(createElement(Observer)));
   return screen;
 }
+
+function enterProjectName(node: ReactNode): boolean {
+  if (Array.isArray(node)) return node.some(enterProjectName);
+  if (
+    !isValidElement<{
+      placeholder?: string;
+      onChangeText?: (text: string) => void;
+      children?: ReactNode;
+    }>(node)
+  )
+    return false;
+  if (node.props.placeholder === "Project name") {
+    node.props.onChangeText!("new-project");
+    return true;
+  }
+  return enterProjectName(node.props.children);
+}
+
+describe("new project permissions", () => {
+  beforeEach(() => {
+    state.scopes = new Set([AuthOrchestrationReadScope]);
+    state.newProjectsRoot = "/projects";
+    state.connectionStates = {};
+  });
+
+  afterEach(() => {
+    state.newProjectsRoot = null;
+    state.createNew.mockReset();
+  });
+
+  it("disables the New project row on a read-only connection", () => {
+    const screen = renderScreen(() => AddProjectSourceScreen({ environmentId: "environment" }));
+
+    expect(findAction(screen, "New project", true)).not.toBeNull();
+    expect(findAction(screen, "New project")).toBeNull();
+  });
+
+  it("blocks named project creation from a read-only connection", async () => {
+    state.createNew.mockResolvedValue(
+      AsyncResult.failure(Cause.fail(new Error("Project creation denied"))),
+    );
+    let screen: ReactNode;
+    renderScreen(() => (screen = AddProjectNewScreen({ environmentId: "environment" })));
+    act(() => {
+      expect(enterProjectName(screen)).toBe(true);
+    });
+    const submit = findAction(screen, "Create project", true);
+    if (!submit) throw new Error("Create project action missing");
+
+    expect(findAction(screen, "Create project")).toBeNull();
+    await act(async () => {
+      submit();
+    });
+    expect(state.createNew).not.toHaveBeenCalled();
+  });
+});
 
 it.each([
   { name: "Back after two submissions in one render", repeatSubmit: true, unmount: true },
@@ -752,7 +809,7 @@ describe("local project navigation", () => {
     state.newProjectsRoot = "/projects";
     const created = Promise.withResolvers<unknown>();
     const waitingForProject = Promise.withResolvers<void>();
-    state.createNewResult = created.promise;
+    state.createNew.mockReturnValue(created.promise);
     state.waitForProject.mockImplementation(() => {
       waitingForProject.resolve();
       return projected.promise;
@@ -765,26 +822,10 @@ describe("local project navigation", () => {
       screen = AddProjectNewScreen({ environmentId: "environment" });
       return null;
     }
-    function enterName(node: ReactNode): boolean {
-      if (Array.isArray(node)) return node.some(enterName);
-      if (
-        !isValidElement<{
-          placeholder?: string;
-          onChangeText?: (text: string) => void;
-          children?: ReactNode;
-        }>(node)
-      )
-        return false;
-      if (node.props.placeholder === "Project name") {
-        node.props.onChangeText!("new-project");
-        return true;
-      }
-      return enterName(node.props.children);
-    }
     try {
       await act(() => root.render(createElement(NewProjectObserver)));
       await act(() => {
-        expect(enterName(screen)).toBe(true);
+        expect(enterProjectName(screen)).toBe(true);
       });
       const submit = findAction(screen, "Create project");
       if (!submit) throw new Error("Create project action missing");
@@ -811,7 +852,7 @@ describe("local project navigation", () => {
     } finally {
       await act(() => root.unmount());
       state.newProjectsRoot = null;
-      state.createNewResult = null;
+      state.createNew.mockReset();
     }
   });
 

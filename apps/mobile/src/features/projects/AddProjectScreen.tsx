@@ -675,8 +675,12 @@ export function AddProjectSourceScreen(props: { readonly environmentId?: string 
             {selectedEnvironment.newProjectsRoot !== null ? (
               <ListRow
                 title={gt`New project`}
-                subtitle={gt`Start a new Git repository from a name`}
-                disabled={!isConnected}
+                subtitle={
+                  canCreateProject
+                    ? gt`Start a new Git repository from a name`
+                    : gt`This connection cannot add projects.`
+                }
+                disabled={!isConnected || !canCreateProject}
                 icon={
                   <SymbolView
                     name="plus"
@@ -1218,6 +1222,10 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
     () => stringParam(props.environmentId) as EnvironmentId | null,
   );
   const environment = resolveAddProjectEnvironment(environmentOptions, selectedEnvironmentId);
+  const canCreateProject = useEnvironmentScope(
+    environment?.environmentId ?? null,
+    AuthOrchestrationOperateScope,
+  );
   const createNew = useAtomCommand(projectEnvironment.createNew, { reportFailure: false });
   const checkPublishedAppAccess = useAtomCommand(sourceControlEnvironment.checkAppAccess, {
     reportFailure: false,
@@ -1291,7 +1299,13 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
   // State lags a render behind, so a double tap could start a second create.
   const submittingRef = useRef(false);
   const submit = async () => {
-    if (!environment || trimmedName.length === 0 || submittingRef.current) return;
+    if (
+      !environment ||
+      !readEnvironmentScope(environment.environmentId, AuthOrchestrationOperateScope) ||
+      trimmedName.length === 0 ||
+      submittingRef.current
+    )
+      return;
     const originRoute = getActiveRoute(navigation);
     submittingRef.current = true;
     setError(null);
@@ -1368,6 +1382,9 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
       {error ? <ErrorBanner message={error} /> : null}
       {environment ? (
         <>
+          {!canCreateProject ? (
+            <ErrorBanner message={gt`This connection cannot add projects.`} />
+          ) : null}
           <TextInput
             className="h-12 min-h-12 rounded-[24px] px-4 py-0 text-base leading-snug"
             value={name}
@@ -1451,7 +1468,7 @@ export function AddProjectNewScreen(props: { readonly environmentId?: string | s
           ) : null}
           <PrimaryActionButton
             label={gt`Create project`}
-            disabled={isSubmitting || trimmedName.length === 0}
+            disabled={!canCreateProject || isSubmitting || trimmedName.length === 0}
             onPress={() => void submit()}
             loading={isSubmitting}
           />
