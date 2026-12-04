@@ -55,6 +55,7 @@ import {
 import * as RpcSession from "../rpc/session.ts";
 import { v2MessageRow, v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 import { onThreadRequestsResolved, type ThreadRequestsResolved } from "./threadRequests.ts";
+import { LIVE_THREAD_ITEMS_PAST_SNAPSHOT } from "./threadRetention.ts";
 import {
   EMPTY_THREAD_HISTORY_META,
   MAX_AUTO_CONTINUE_HISTORY_BYTES,
@@ -2310,6 +2311,122 @@ describe("EnvironmentThreads", () => {
         Option.getOrThrow(expanded.data).turnItems.some((item) => item.id === olderItem.id),
       ).toBe(true);
       expect(expanded.history.hasMoreHistory).toBe(false);
+    }),
+  );
+
+  it.effect("swaps a long-followed thread's streamed items for the server's bounded window", () =>
+    Effect.gen(function* () {
+      const streamed = (ordinal: number) => ({
+        id: `item:streamed-${ordinal}`,
+        threadId: THREAD_ID,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        startedAt: "2026-06-20T00:00:00.000Z",
+        completedAt: "2026-06-20T00:00:00.000Z",
+        updatedAt: "2026-06-20T00:00:00.000Z",
+        type: "command_execution",
+        input: "pwd",
+        output: `output ${ordinal}`,
+        exitCode: 0,
+      });
+      const decoded = (ordinal: number) => {
+        const item = streamed(ordinal);
+        return decodeProjectedTurnItem({
+          position: 0,
+          visibility: "local",
+          sourceThreadId: THREAD_ID,
+          sourceItemId: item.id,
+          item,
+        }).pipe(
+          Effect.orDie,
+          Effect.map((row) => row.item),
+        );
+      };
+      const total = LIVE_THREAD_ITEMS_PAST_SNAPSHOT + 1;
+      const older = streamed(1);
+      const harness = yield* makeHarness({
+        socketSnapshots: true,
+        historyHttpClient: HttpClient.make((request, url) => {
+          expect(url.searchParams.get("cursor")).toBe("fresh-window");
+          return Effect.succeed(
+            HttpClientResponse.fromWeb(
+              request,
+              Response.json({
+                snapshotSequence: 14 + total,
+                items: [
+                  {
+                    position: 0,
+                    visibility: "local",
+                    sourceThreadId: THREAD_ID,
+                    sourceItemId: older.id,
+                    item: older,
+                  },
+                ],
+                nextCursor: null,
+                hasMoreHistory: false,
+              }),
+            ),
+          );
+        }),
+      });
+      yield* Queue.offer(harness.inputs, {
+        kind: "snapshot",
+        snapshotSequence: 14,
+        projection: BASE_PROJECTION,
+        historyCursor: "first-window",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: 0,
+      });
+      yield* awaitThreadState(harness.observed, (value) => value.status === "live");
+
+      for (let ordinal = 1; ordinal <= total; ordinal++) {
+        yield* Queue.offer(harness.inputs, {
+          kind: "event",
+          sequence: 14 + ordinal,
+          event: {
+            id: EventId.make(`streamed-${ordinal}`),
+            type: "turn-item.updated",
+            threadId: THREAD_ID,
+            occurredAt: v2Now,
+            payload: yield* decoded(ordinal),
+          },
+        });
+      }
+      yield* SubscriptionRef.changes(harness.subscriptionCount).pipe(
+        Stream.filter((count) => count === 2),
+        Stream.runHead,
+      );
+      expect(yield* Ref.get(harness.lastSubscribeAfterSequence)).toBeUndefined();
+
+      const window = [yield* decoded(total - 1), yield* decoded(total)];
+      yield* Queue.offer(harness.inputs, {
+        kind: "snapshot",
+        snapshotSequence: 14 + total,
+        projection: { ...BASE_PROJECTION, turnItems: window },
+        historyCursor: "fresh-window",
+        hasMoreHistory: true,
+        latestLocalTurnOrdinal: total,
+      });
+      const bounded = yield* awaitThreadState(
+        harness.observed,
+        (value) => value.history.historyCursor === "fresh-window",
+      );
+      expect(Option.getOrThrow(bounded.data).turnItems.map((item) => item.id)).toEqual(
+        window.map((item) => item.id),
+      );
+
+      expect(yield* harness.loadEarlier(older.id)).toEqual({ _tag: "loaded" });
+      const expanded = yield* SubscriptionRef.get(harness.threadState);
+      expect(Option.getOrThrow(expanded.data).turnItems.some((item) => item.id === older.id)).toBe(
+        true,
+      );
     }),
   );
 

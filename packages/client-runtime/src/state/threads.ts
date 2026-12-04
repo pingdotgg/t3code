@@ -49,7 +49,7 @@ import {
   applyOrchestrationV2ProjectionEvent,
   restoreCachedProjectionVisibility,
 } from "./orchestrationV2Projection.ts";
-import { THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
+import { LIVE_THREAD_ITEMS_PAST_SNAPSHOT, THREAD_SNAPSHOT_IDLE_TTL_MS } from "./threadRetention.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as ThreadHistoryController from "./threadHistoryController.ts";
 import { fetchEnvironmentThreadHistoryPage } from "./threadHistoryHttp.ts";
@@ -461,6 +461,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ),
     );
 
+  let installedItems = Option.match(initialState.data, {
+    onNone: () => 0,
+    onSome: (thread) => thread.turnItems.length,
+  });
+  let serverPagesSnapshots = false;
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
     options?: {
@@ -468,6 +473,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       readonly history?: ThreadHistoryMeta;
     },
   ) {
+    installedItems = thread.turnItems.length;
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
     // Atomic with concurrent history meta updates: never get-then-set the whole
@@ -669,6 +675,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       httpMisses = 0;
       yield* setDeleted();
       return;
+    }
+    // A thread followed for hours would hold every streamed item. Past the budget, swap in the
+    // server's bounded window: its cursor pages the older rows back, as on a cold open.
+    if (
+      result._tag === "applied" &&
+      serverPagesSnapshots &&
+      !waiting &&
+      !result.history.expanded &&
+      (result.history.gaps?.length ?? 0) === 0 &&
+      result.projection.turnItems.length > installedItems + LIVE_THREAD_ITEMS_PAST_SNAPSHOT &&
+      !(yield* Ref.getAndSet(forceSnapshot, true))
+    ) {
+      yield* Queue.offer(resubscribes, undefined);
     }
     if (result._tag === "applied" && shouldPersistThread(result.projection, result.history)) {
       const snapshotSequence = yield* SubscriptionRef.get(lastSequence);
@@ -1141,6 +1160,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const recheckDeletion = current.status === "deleted" && httpMisses === 0;
 
         const config = yield* Effect.option(session.initialConfig);
+        serverPagesSnapshots =
+          canLoadHistory &&
+          Option.exists(config, (value) => value.threadSnapshotPagination === true);
         yield* Ref.set(awaitingCompletion, true);
         yield* markSynchronizing;
         yield* Ref.set(resumingLive, false);
