@@ -2,11 +2,14 @@ import * as Electron from "electron";
 import { sourceDimensions } from "../preview/FaviconCapture.ts";
 
 const MAX_IMAGE_BYTES = 32 * 1024 * 1024;
+// The clipboard is shared, so only the most recent Copy Image may write to it.
+let latestCopy = 0;
 
 export async function copyContextMenuImage(
   contents: Electron.WebContents,
   params: Electron.ContextMenuParams,
 ): Promise<void> {
+  const copy = ++latestCopy;
   const frame = params.frame;
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
   if (frame === contents.mainFrame) {
@@ -95,7 +98,7 @@ export async function copyContextMenuImage(
     png = image.toPNG();
   }
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
-  if (contents.isDestroyed() || frame.isDestroyed()) return;
+  if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
   await Electron.clipboard.write([
     new Electron.ClipboardItem({
       "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
