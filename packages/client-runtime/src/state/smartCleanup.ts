@@ -138,6 +138,23 @@ export function visibleSmartCleanupRows(
 }
 
 /**
+ * A task a thread delegated to another machine can get new work there, which only a client
+ * connected to both machines sees. While one is at work, a Ready row waits, as in the sidebar.
+ */
+export function withholdReadyForRemoteWork(
+  rows: ReadonlyMap<ThreadId, SmartCleanupRow>,
+  hasRemoteWork: (threadId: ThreadId) => boolean,
+): ReadonlyMap<ThreadId, SmartCleanupRow> {
+  let next: Map<ThreadId, SmartCleanupRow> | null = null;
+  for (const row of rows.values()) {
+    if (smartCleanupOutcome(row.reason) !== "ready" || !hasRemoteWork(row.threadId)) continue;
+    next ??= new Map(rows);
+    next.set(row.threadId, { ...row, reason: "background_work", reasonAt: null });
+  }
+  return next ?? rows;
+}
+
+/**
  * A row is `changed` when its live thread's facts differ from the row's, or when a listed thread
  * left the list. An absent nested row proves nothing (the list omits idle subagents), and none is
  * ever Ready. `liveThreads` is null until the list has loaded. A thread the tag filter hides has
@@ -239,6 +256,8 @@ export function createSmartCleanupAtoms<R, E>(
     readonly hiddenThreadKeysAtom: Atom.Atom<ReadonlySet<string>>;
     /** Some environment hides tags, so a thread that is not loaded can be a hidden one. */
     readonly tagFilterActiveAtom: Atom.Atom<boolean>;
+    /** Keys of the threads with a delegated task at work on another connected environment. */
+    readonly remoteWorkKeysAtom: Atom.Atom<ReadonlySet<string>>;
   },
 ) {
   // Never cached or persisted: closing the report drops it, and opening it reads again.
@@ -361,14 +380,21 @@ export function createSmartCleanupAtoms<R, E>(
 
   const rowsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
-      const rows = get(mergedRowsAtom(environmentId));
+      const merged = get(mergedRowsAtom(environmentId));
+      if (merged === null) return null;
       const visible = get(visibleIdsAtom(environmentId));
-      if (rows === null || visible === null) return rows;
-      return new Map(
-        visible.flatMap((threadId) => {
-          const row = rows.get(threadId);
-          return row === undefined ? [] : [[threadId, row] as const];
-        }),
+      const rows =
+        visible === null
+          ? merged
+          : new Map(
+              visible.flatMap((threadId) => {
+                const row = merged.get(threadId);
+                return row === undefined ? [] : [[threadId, row] as const];
+              }),
+            );
+      const remoteWork = get(options.remoteWorkKeysAtom);
+      return withholdReadyForRemoteWork(rows, (threadId) =>
+        remoteWork.has(threadKey({ environmentId, threadId })),
       );
     }),
   );
@@ -427,7 +453,10 @@ export function createSmartCleanupAtoms<R, E>(
           };
         }
         const result = get(reportAtom(environmentId));
-        if (result._tag !== "Success") {
+        // With a tag filter on, no row can be listed before the thread list says which are shown.
+        const awaitsThreadList =
+          get(options.tagFilterActiveAtom) && !get(options.liveThreadsLoadedAtom(environmentId));
+        if (result._tag !== "Success" || awaitsThreadList) {
           return {
             environmentId,
             status: result._tag === "Failure" && !result.waiting ? "failed" : "scanning",

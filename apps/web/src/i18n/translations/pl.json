@@ -24191,13 +24191,13 @@
   "3fde09f51a1de2dc": "Skopiuj następny krok",
   "289a26d3d03e0125": "Uśpiony, dopóki go nie obudzisz",
   "7eece0312bea73cd": "Dokończenie zamyka bezczynne terminale, zatrzymuje działania ustawione do zatrzymania, kończy obserwowanie pull requestów i może uruchomić działanie projektu przy dokończeniu. Cofnięcie dokończenia tego nie odwraca.",
-  "5dd310956bd89862": "Ten wątek jest częścią innej pracy i zostanie dokończony razem z nią.",
-  "ab1bea46a1e69c41": "Poczekaj, aż ta praca się zakończy.",
   "19b58960375d4ed7": "Ostatnie żądanie",
   "42d204719b0a35e7": "To sprawdzenie nie powiodło się. Wiersz może być nieaktualny.",
   "a6251eed49b752ea": "W tym wątku czeka wiadomość w kolejce, która się nie rozpoczęła.",
   "720f6f27d4eb3ad9": "Otwórz wątek i wyślij lub usuń wiadomość w kolejce.",
   "a7d0e2506567aead": "Powiązany pull request ma konflikty lub wymaga rebase.",
   "cbf4df74b7458146": "Trwa przenoszenie na inny komputer.",
-  "24d193246e156196": "Poczekaj na zakończenie przenoszenia."
+  "24d193246e156196": "Poczekaj na zakończenie przenoszenia.",
+  "7ea5fbdb418e8a38": "Ten wątek jest częścią innej pracy, więc nie jest wymieniony jako gotowy.",
+  "2a8c4399600a60fd": "Sprawdź pracę, do której należy."
 }

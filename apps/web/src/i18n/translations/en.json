@@ -22276,13 +22276,13 @@
   "3fde09f51a1de2dc": "Copy next step",
   "289a26d3d03e0125": "Snoozed until you wake it",
   "7eece0312bea73cd": "Settling closes idle terminals, stops actions set to stop, ends pull request watches, and can run the project's settle action. Un-settle does not undo these.",
-  "5dd310956bd89862": "This thread is part of other work and settles with it.",
-  "ab1bea46a1e69c41": "Wait for that work to end.",
   "19b58960375d4ed7": "Last request",
   "42d204719b0a35e7": "This check failed. The row can be out of date.",
   "a6251eed49b752ea": "A queued message waits in this thread and did not start.",
   "720f6f27d4eb3ad9": "Open the thread and send or remove the queued message.",
   "a7d0e2506567aead": "The linked pull request has conflicts or needs a rebase.",
   "cbf4df74b7458146": "A move to another machine is in progress.",
-  "24d193246e156196": "Wait for the move to end."
+  "24d193246e156196": "Wait for the move to end.",
+  "7ea5fbdb418e8a38": "This thread is part of other work, so it is not listed as ready.",
+  "2a8c4399600a60fd": "Check the work it belongs to."
 }

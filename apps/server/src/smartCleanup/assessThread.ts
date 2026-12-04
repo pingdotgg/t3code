@@ -145,10 +145,13 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     // The snooze rule reads the shell, which can show a cancelled follow-up in front of the
     // failed run. Given the failure itself, one that came after the snooze still wakes the thread.
     const failedRunAt = input.openWork?.failedRunAt ?? null;
-    // The shell still lists a link card whose run the user rewound. It asks nothing now.
+    // The shell still lists a link card whose run the user rewound. It asks nothing now, unless
+    // it stands in front of a runtime request that is still pending.
     const linkCard = input.openWork?.linkRequest ?? null;
     const request =
-      linkCard?.rewound === true && thread.pendingRuntimeRequest?.id === linkCard.id
+      linkCard?.rewound === true &&
+      thread.pendingRuntimeRequest?.id === linkCard.id &&
+      input.openWork?.runtimeRequest !== true
         ? null
         : thread.pendingRuntimeRequest;
     const snoozed = isSnoozed(
@@ -217,16 +220,15 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       recovery.runId === thread.latestRunId &&
       recovery.resetAt === thread.usageLimitResetAt
     ) {
-      // The recovery worker waits for a snooze that outlasts the reset.
+      // The recovery worker waits for a stored snooze time that is later than the reset, also
+      // when the failure woke the thread.
       const resetMs = parseMs(recovery.resetAt);
-      const snoozedPastReset =
-        snoozed &&
-        thread.snoozedUntil != null &&
-        resetMs !== null &&
-        DateTime.toEpochMillis(thread.snoozedUntil) > resetMs;
-      if (!snoozedPastReset) {
-        return { reason: "usage_limit_reset", at: parseUtc(recovery.resetAt) };
+      const untilMs =
+        thread.snoozedUntil == null ? null : DateTime.toEpochMillis(thread.snoozedUntil);
+      if (untilMs !== null && resetMs !== null && untilMs > nowMs && untilMs > resetMs) {
+        return { reason: "snoozed", at: thread.snoozedUntil };
       }
+      return { reason: "usage_limit_reset", at: parseUtc(recovery.resetAt) };
     }
     // Before a failure: a snooze set after it holds, and one set before it does not.
     if (snoozed) return { reason: "snoozed", at: thread.snoozedUntil };
@@ -238,8 +240,8 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     if (failedRunAt !== null) return { reason: "failed", at: failedRunAt };
     // A held message starts only when the user sends it.
     if (input.openWork?.heldRun === true) return { reason: "queue_held" };
-    // A subagent (local, or delegated from a linked machine), side chat or workflow step settles
-    // with the work it belongs to, never on its own, so it is never Ready.
+    // A subagent (local, or delegated from a linked machine), side chat or workflow step is part
+    // of other work. Its own merge does not prove that work done, so it is never Ready.
     if (!isListedThreadLineage(thread.lineage) || isDelegatedAppThread(thread)) {
       return { reason: "follows_parent" };
     }

@@ -589,6 +589,26 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           { openWork: { linkRequest: { id: RuntimeRequestId.make("link-card"), rewound: true } } },
         ],
         [
+          "a rewound link card does not hide the question that is pending under it",
+          {
+            ...merged,
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("link-card"),
+              kind: "user_input",
+              createdAt: now,
+              blocking: true,
+              userOnly: true,
+            },
+          },
+          "question",
+          {
+            openWork: {
+              runtimeRequest: true,
+              linkRequest: { id: RuntimeRequestId.make("link-card"), rewound: true },
+            },
+          },
+        ],
+        [
           "after a rewind the shell reports no background work, so a merge proves nothing",
           { ...merged, status: "rolled_back" },
           "no_recorded_outcome",
@@ -601,6 +621,18 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             usageLimitResetAt: resetAt,
             limitRecovery: { runId: base.latestRunId!, resetAt, autoResume: true },
             snoozedAt: now,
+            snoozedUntil: DateTime.add(now, { days: 1 }),
+          },
+          "snoozed",
+        ],
+        [
+          "so is a stored snooze time, when the limit failure itself woke the thread",
+          {
+            status: "failed",
+            lastErrorClass: "usage_limit",
+            usageLimitResetAt: resetAt,
+            limitRecovery: { runId: base.latestRunId!, resetAt, autoResume: true },
+            snoozedAt: hoursAgo(6),
             snoozedUntil: DateTime.add(now, { days: 1 }),
           },
           "snoozed",
@@ -837,6 +869,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             failedRunAt: null,
             backgroundWakeRun: false,
             waitingCard: false,
+            runtimeRequest: false,
             linkRequest: null,
             // The base thread's own request, five hours ago.
             request: { messageId: MessageId.make("request"), at: hoursAgo(5) },

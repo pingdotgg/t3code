@@ -22421,13 +22421,13 @@
   "3fde09f51a1de2dc": "Kopiera nästa steg",
   "289a26d3d03e0125": "Snoozad tills du väcker den",
   "7eece0312bea73cd": "När en tråd markeras som klar stängs inaktiva terminaler, åtgärder som är inställda på att stoppas stoppas, bevakningar av pull requests avslutas och projektets åtgärd för klarmarkering kan köras. Markera som ej klar ångrar inte detta.",
-  "5dd310956bd89862": "Den här tråden hör till ett annat arbete och markeras som klar tillsammans med det.",
-  "ab1bea46a1e69c41": "Vänta tills det arbetet är klart.",
   "19b58960375d4ed7": "Senaste förfrågan",
   "42d204719b0a35e7": "Den här kontrollen misslyckades. Raden kan vara inaktuell.",
   "a6251eed49b752ea": "Ett köat meddelande väntar i den här tråden och har inte startat.",
   "720f6f27d4eb3ad9": "Öppna tråden och skicka eller ta bort det köade meddelandet.",
   "a7d0e2506567aead": "Den länkade pull requesten har konflikter eller behöver en rebase.",
   "cbf4df74b7458146": "En flytt till en annan dator pågår.",
-  "24d193246e156196": "Vänta tills flytten är klar."
+  "24d193246e156196": "Vänta tills flytten är klar.",
+  "7ea5fbdb418e8a38": "Den här tråden är en del av annat arbete och listas därför inte som redo.",
+  "2a8c4399600a60fd": "Kontrollera arbetet som den hör till."
 }

@@ -16,6 +16,7 @@ import {
   smartCleanupLiveDelta,
   type SmartCleanupEnvironmentInput,
   visibleSmartCleanupRows,
+  withholdReadyForRemoteWork,
 } from "./smartCleanup.ts";
 
 const assessedAt = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
@@ -193,6 +194,26 @@ describe("visibleSmartCleanupRows", () => {
         (threadId) => threadId === "hidden",
       ),
     ).toEqual({ changed: [], arrivals: 0 });
+  });
+});
+
+describe("withholdReadyForRemoteWork", () => {
+  it("makes a Ready row wait while a task it delegated to another machine is at work", () => {
+    const rows = new Map(
+      [
+        row("ready", "pull_request_merged"),
+        row("asks", "question"),
+        row("idle", "pull_request_merged"),
+      ].map((entry) => [entry.threadId, entry] as const),
+    );
+    const next = withholdReadyForRemoteWork(rows, (threadId) => threadId !== "idle");
+
+    expect([...next.values()].map((entry) => entry.reason)).toEqual([
+      "background_work",
+      // A row that needs the user keeps its own reason.
+      "question",
+      "pull_request_merged",
+    ]);
   });
 });
 

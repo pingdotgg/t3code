@@ -244,6 +244,8 @@ export interface ProjectionOpenWorkFacts {
   readonly backgroundWakeRun: boolean;
   /** A move or feedback card waits for the user's answer. No run holds these. */
   readonly waitingCard: boolean;
+  /** A runtime request is pending. The shell shows a newer card in its place. */
+  readonly runtimeRequest: boolean;
   /**
    * The newest waiting link card, by the id the shell gives it as a pending request. The shell
    * decides if it still asks. This tells that request apart from one a run waits on, and says
@@ -7397,7 +7399,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             INDEXED BY orchestration_v2_projection_messages_thread_created_idx
           WHERE message.thread_id = ${threadId}
             AND message.role = 'assistant'
-            AND trim(json_extract(message.payload_json, '$.text'), char(9, 10, 13, 32)) <> ''
+            AND trim(json_extract(message.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}) <> ''
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs AS rewound
               WHERE rewound.run_id = message.run_id AND rewound.status = 'rolled_back'
@@ -9546,6 +9548,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly failed_run_at: string | null;
         readonly background_wake_run: number;
         readonly waiting_card: number;
+        readonly runtime_request: number;
         readonly link_card_id: string | null;
         readonly link_card_rewound: number;
         readonly request_message_id: string | null;
@@ -9581,6 +9584,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE rewound.run_id = card.run_id AND rewound.status = 'rolled_back'
                 )
             ) AS waiting_card,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests asked
+              WHERE asked.thread_id = t.value AND asked.status = 'pending'
+            ) AS runtime_request,
             link.turn_item_id AS link_card_id,
             EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs rewound
@@ -9616,6 +9623,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1
           )
         ) WHERE queued_run OR held_run OR live_run OR waiting_card OR background_wake_run
+          OR runtime_request
           OR failed_run_at IS NOT NULL OR link_card_id IS NOT NULL
           OR request_message_id IS NOT NULL
       `.pipe(
@@ -9632,6 +9640,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.failed_run_at === null ? null : DateTime.makeUnsafe(row.failed_run_at),
                   backgroundWakeRun: row.background_wake_run === 1,
                   waitingCard: row.waiting_card === 1,
+                  runtimeRequest: row.runtime_request === 1,
                   linkRequest:
                     row.link_card_id === null
                       ? null
