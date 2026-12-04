@@ -1,12 +1,16 @@
 import { assert, it } from "@effect/vitest";
 
+import { ProviderInstanceId } from "@t3tools/contracts";
+
 import {
   activeTrigger,
+  buildMenuItems,
   menuEmptyState,
   triggerKey,
   triggerStateAfterCaretMove,
   triggerStateAfterEdit,
 } from "./composerLogic.ts";
+import { DEFAULT_COMPOSER_SETTINGS } from "./composerSchemas.ts";
 
 const open = (
   text: string,
@@ -42,5 +46,40 @@ it("says why the # list is empty when the project has no readable pull requests,
   assert.strictEqual(
     menuEmptyState(trigger, undefined, "failed"),
     "Pull requests could not be read for this project.",
+  );
+});
+
+it("matches slash command descriptions whose accents are decomposed, as apps/web", () => {
+  const text = "/Re\u0301sume\u0301";
+  const menu = buildMenuItems(activeTrigger(text, text.length, null), {
+    fileResults: [],
+    threadResults: [],
+    projectResults: [],
+    pullRequestResults: [],
+    modelOptions: [],
+    currentThreadId: undefined,
+    sideChatAvailable: false,
+    sideChatDisabledReason: null,
+    provider: {
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: "codex",
+      displayName: "Codex",
+      supportedRuntimeModes: [],
+      showInteractionModeToggle: false,
+      models: [],
+      skills: [],
+      slashCommands: [{ name: "recap", description: "R\u00e9sum\u00e9 de la session" }],
+      enabled: true,
+      pickerReady: true,
+      offersSetup: false,
+      statusMessage: "",
+    },
+    settings: DEFAULT_COMPOSER_SETTINGS,
+    freshContextAvailable: false,
+    compactAvailable: false,
+  });
+  assert.deepStrictEqual(
+    menu.map((item) => item.id),
+    ["provider-command:recap"],
   );
 });

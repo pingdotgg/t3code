@@ -235,11 +235,12 @@ function scoreSlashItem(item: ComposerMenuItem, query: string): number | null {
     if (score !== null) return score;
     return "skill".startsWith(query) ? Number.MAX_SAFE_INTEGER : null;
   }
-  const primary = item.label.replace(/^\//, "").toLowerCase();
+  const primary = item.label.replace(/^\//, "").normalize("NFC").toLowerCase();
+  const commandQuery = query.normalize("NFC");
   const scores = [
     scoreQueryMatch({
       value: primary,
-      query,
+      query: commandQuery,
       exactBase: 0,
       prefixBase: 2,
       boundaryBase: 4,
@@ -248,8 +249,8 @@ function scoreSlashItem(item: ComposerMenuItem, query: string): number | null {
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
-      value: item.description.toLowerCase(),
-      query,
+      value: item.description.normalize("NFC").toLowerCase(),
+      query: commandQuery,
       exactBase: 20,
       prefixBase: 22,
       boundaryBase: 24,
