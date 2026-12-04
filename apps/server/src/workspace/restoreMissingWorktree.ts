@@ -257,8 +257,8 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
           ),
       },
     }).pipe(
-      // A failed post-checkout hook can leave the worktree before Git reaches the claim callback.
-      Effect.tapError(() =>
+      // A failed or stopped post-checkout hook can leave the worktree before the claim callback.
+      Effect.onError(() =>
         recordPendingSubmodules(input.worktreePath).pipe(
           Effect.ignore({ log: true }),
           Effect.uninterruptible,
