@@ -28,12 +28,7 @@ Evaluate every change against these eight dimensions in addition to functional c
 
 ## Blocking criteria
 
-Block merge when any of the following holds:
-
-- The proposed change introduces or expands a violation of `H1`–`H6` or fail-closed trust boundaries in [Product configuration](./product-configuration.md), or breaks an invariant affected by the change.
-- Undecided requirements, specifications, or design decisions invented during implementation without prior agreement (`H5`).
-- Local simplification that increases total system complexity or introduces a second source of truth.
-- Missing proof for changed behavior, failure paths, or cross-component invariants per [Testing](./testing.md).
+Use [the merge review decision criteria](../../AGENTS.md#decide-what-belongs-in-this-pr) to turn these dimensions into a verdict. For a product or release boundary, use [Product configuration](./product-configuration.md) to establish which operation must fail closed. For a cross-component invariant, use [Testing](./testing.md) to identify the boundary the proof must exercise.
 
 ## Technical debt baseline policy
 
