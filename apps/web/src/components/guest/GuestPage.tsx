@@ -275,10 +275,14 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   const historyError = currentLoad?.error ?? null;
   const loadEarlier = async () => {
     if (historyCursor === null || loadingHistory) return;
-    setHistoryLoad({ cursor: historyCursor, error: null });
+    const request = { cursor: historyCursor, error: null };
+    setHistoryLoad(request);
     const result = await fetchGuestHistoryPage(shareId, historyCursor);
-    if (typeof result === "string") setHistoryLoad({ cursor: historyCursor, error: result });
-    else dispatch({ type: "history-page", cursor: historyCursor, page: result });
+    if (typeof result === "string") {
+      setHistoryLoad((current) => (current === request ? { ...request, error: result } : current));
+    } else {
+      dispatch({ type: "history-page", cursor: historyCursor, page: result });
+    }
   };
   const historyControls: MessagesTimelineHistoryControls | undefined =
     historyCursor === null
