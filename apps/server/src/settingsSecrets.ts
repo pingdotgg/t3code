@@ -321,7 +321,7 @@ export function withoutRedirectedSecrets(
   next: ServerSettings,
 ): ServerSettings {
   const kept = (secret: unknown, saved: unknown) =>
-    secret === SECRET_REDACTED ||
+    isSecretRedaction(secret) ||
     (isSecretReference(secret) &&
       isSecretReference(saved) &&
       secret.provider === saved.provider &&
