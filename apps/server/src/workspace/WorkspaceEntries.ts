@@ -545,19 +545,12 @@ export const make = Effect.gen(function* () {
         let gitPrefix = "";
         // stdin avoids argument limits; ignore classification is optional without git/repositories.
         // ./ avoids leading : pathspec magic; check-ignore rejects --literal-pathspecs.
-        const checkIgnore = (paths: ReadonlyArray<string>, noIndex = false) =>
+        const checkIgnore = (paths: ReadonlyArray<string>) =>
           vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
-              args: [
-                "-c",
-                "core.fsmonitor=false",
-                "check-ignore",
-                ...(noIndex ? ["--no-index"] : []),
-                "-z",
-                "--stdin",
-              ],
+              args: ["-c", "core.fsmonitor=false", "check-ignore", "-z", "--stdin"],
               cwd: path.join(normalizedCwd, gitRoot),
               stdin: `${paths.map((entryPath) => `./${entryPath.slice(gitPrefix.length)}`).join("\0")}\0`,
               allowNonZeroExit: true,
@@ -586,55 +579,49 @@ export const make = Effect.gen(function* () {
             truncated: false,
           };
         }
-        const ignored = new Set<string>();
-        const collectIgnored = Effect.fn("WorkspaceEntries.collectIgnored")(function* (
-          paths: ReadonlyArray<string>,
-          noIndex = false,
-        ) {
-          const found: Array<string> = [];
-          for (let offset = 0; offset < paths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
-            const result = yield* checkIgnore(
-              paths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
-              noIndex,
-            );
-            if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
-            for (const ignoredPath of result.stdout.split("\0")) {
-              if (ignoredPath) found.push(gitPrefix + ignoredPath.replace(/^\.\//, ""));
-            }
-          }
-          return found;
-        });
-        // check-ignore reads each path as a glob pathspec for its tracked check, so `[id]/page.tsx`
-        // counts as tracked when `i/page.tsx` is. Such paths skip the index and are matched literally.
+        // check-ignore reads each path as a glob pathspec when it looks for tracked files, so
+        // `[id]/page.tsx` counts as tracked when `i/page.tsx` is. status takes literal pathspecs.
         const isGlobPath = (entryPath: string) => /[*?[\\]/.test(entryPath);
-        const paths = entries.map((entry) => entry.path);
-        for (const ignoredPath of yield* collectIgnored(paths.filter((p) => !isGlobPath(p)))) {
-          ignored.add(ignoredPath);
+        const ignored = new Set<string>();
+        const plainPaths = entries.map((entry) => entry.path).filter((p) => !isGlobPath(p));
+        for (let offset = 0; offset < plainPaths.length; offset += IGNORE_CHECK_CHUNK_SIZE) {
+          const result = yield* checkIgnore(
+            plainPaths.slice(offset, offset + IGNORE_CHECK_CHUNK_SIZE),
+          );
+          if (!result || (result.exitCode !== 0 && result.exitCode !== 1)) break;
+          for (const ignoredPath of result.stdout.split("\0")) {
+            ignored.add(gitPrefix + ignoredPath.replace(/^\.\//, ""));
+          }
         }
-        const ignoredGlobPaths = yield* collectIgnored(paths.filter(isGlobPath), true);
         // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
-        const batches: Array<Array<string>> = [];
+        const globBatches: Array<Array<string>> = [];
         let batchLength = Infinity;
-        for (const ignoredPath of ignoredGlobPaths) {
-          const gitPath = ignoredPath.slice(gitPrefix.length);
+        for (const entry of entries) {
+          if (!isGlobPath(entry.path)) continue;
+          const gitPath = entry.path.slice(gitPrefix.length);
           if (batchLength + gitPath.length > 16_000) {
-            batches.push([]);
+            globBatches.push([]);
             batchLength = 0;
           }
-          batches.at(-1)?.push(gitPath);
+          globBatches.at(-1)?.push(gitPath);
           batchLength += gitPath.length + 1;
         }
-        for (const batch of batches) {
-          const tracked = yield* vcsProcess
+        for (const batch of globBatches) {
+          // `matching` reports a folder as `name/` only when a rule matches the folder itself.
+          const result = yield* vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
               args: [
+                "--no-optional-locks",
                 "--literal-pathspecs",
                 "-c",
                 "core.fsmonitor=false",
-                "ls-files",
+                "status",
+                "--porcelain=v1",
                 "-z",
+                "--no-renames",
+                "--ignored=matching",
                 "--",
                 ...batch,
               ],
@@ -644,10 +631,20 @@ export const make = Effect.gen(function* () {
               maxOutputBytes: 16 * 1024 * 1024,
             })
             .pipe(Effect.orElseSucceed(() => undefined));
-          if (tracked?.exitCode !== 0) break;
-          const trackedPaths = tracked.stdout.split("\0");
+          // A cut-off answer cannot say which paths are missing from it, so leave them unlabelled.
+          if (!result || result.exitCode !== 0 || result.stdoutTruncated) continue;
+          const ignoredPaths = new Set(
+            result.stdout
+              .split("\0")
+              .filter((record) => record.startsWith("!! "))
+              .map((record) => record.slice(3)),
+          );
+          const ignoredFolders = [...ignoredPaths].filter((p) => p.endsWith("/"));
           for (const gitPath of batch) {
-            if (!trackedPaths.some((p) => p === gitPath || p.startsWith(`${gitPath}/`))) {
+            if (
+              ignoredPaths.has(gitPath) ||
+              ignoredFolders.some((folder) => `${gitPath}/`.startsWith(folder))
+            ) {
               ignored.add(gitPrefix + gitPath);
             }
           }
