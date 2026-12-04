@@ -12,6 +12,7 @@ import {
   remainingPercent,
   type ResetCreditChoice,
   limitAtRisk,
+  limitOutlook,
 } from "@t3tools/shared/usageLimits";
 import { T, Var, useGT, useMessages, plural, part } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
@@ -368,16 +369,24 @@ function SegmentTriggers(props: SegmentTriggerProps) {
   );
 }
 
-function useSegmentLabel(account: LimitAccount, window: LimitPoolMember["window"], now: number) {
+// A shared segment shows a pace tick, so it reads the window share; a lone bar reads its outlook sentence.
+function useSegmentLabel(
+  account: LimitAccount,
+  window: LimitPoolMember["window"],
+  now: number,
+  paced: boolean,
+) {
   const m = useMessages();
   const gt = useGT();
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
   const credits = account.limits.resetCredits?.availableCount ?? 0;
+  let timing = formatLimitOutlook(limitOutlook(window, now), m);
+  if (paced) timing = timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`;
   return [
     gt`${{ name: account.displayName ?? (account.email ? accountInitials(account.email) : account.driver) }}: ${{ remaining }}% left`,
     formatResetsIn(window, now, m),
-    timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
+    timing,
     credits
       ? gt`${plural(
           { count: credits },
@@ -403,7 +412,7 @@ function LoneSegmentTrigger({
 }: SegmentTriggerProps) {
   const popover = use(SegmentPopoverContext) ?? undefined;
   const payload: SegmentPayload = { account, window, reset, redeem };
-  const segmentLabel = useSegmentLabel(account, window, now);
+  const segmentLabel = useSegmentLabel(account, window, now, false);
   return (
     <PopoverTrigger
       handle={popover}
@@ -449,7 +458,7 @@ function SharedSegmentTriggers({
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
-  const segmentLabel = useSegmentLabel(account, window, now);
+  const segmentLabel = useSegmentLabel(account, window, now, true);
   return (
     <>
       <PopoverTrigger
