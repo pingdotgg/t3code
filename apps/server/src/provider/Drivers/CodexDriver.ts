@@ -39,6 +39,10 @@ import {
   withCodexAppServerClient,
 } from "../CodexProvider.ts";
 import { resolveCodexLaunchArgs } from "../codexLaunchArgs.ts";
+import {
+  watchDirectoryEntry,
+  watchDirectoryReplacements,
+} from "../../watchDirectoryReplacements.ts";
 import { makeManagedServerProvider } from "@t3tools/provider-core/server/managedProvider";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
 import { applyCodexModelCatalog } from "../codexModelCatalog.ts";
@@ -424,37 +428,18 @@ export const CodexDriver: ProviderDriver<
     // `codex login` and `codex logout` rewrite auth.json outside T3.
     // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
     // is ready: a login written before then produces no event.
-    const homeName = pathService.basename(accountKey);
     const authChanges = (
       recheckWhenReady: boolean,
     ): Stream.Stream<unknown, PlatformError.PlatformError> =>
       Stream.unwrap(
         Effect.gen(function* () {
           const ready = yield* Deferred.make<void>();
-          // A watch follows the folder, and Windows reports nothing when it moves, so the parent
-          // reports the home entry changing and the path is then watched again.
-          const homeMoves = fileSystem.watch(pathService.dirname(accountKey)).pipe(
-            Stream.filter((event) => pathService.basename(event.path) === homeName),
-            Stream.ignore({ log: true }),
-          );
-          const changes = Stream.merge(
-            fileSystem
-              .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
-              .pipe(
-                Stream.filter(
-                  (event) =>
-                    event.path === homeName || pathService.basename(event.path) === "auth.json",
-                ),
-              ),
-            homeMoves,
-            { haltStrategy: "left" },
-          ).pipe(Stream.takeUntil((event) => pathService.basename(event.path) === homeName));
-          return Stream.concat(
-            recheckWhenReady
-              ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
-              : changes,
-            Stream.suspend(() => authChanges(true)),
-          );
+          const changes = fileSystem
+            .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
+            .pipe(Stream.filter((event) => pathService.basename(event.path) === "auth.json"));
+          return recheckWhenReady
+            ? Stream.merge(changes, Stream.fromEffect(Deferred.await(ready)))
+            : changes;
         }),
       ).pipe(
         Stream.catchReason("PlatformError", "NotFound", () =>
@@ -465,8 +450,18 @@ export const CodexDriver: ProviderDriver<
           ).pipe(Stream.drain, Stream.concat(Stream.suspend(() => authChanges(true)))),
         ),
       );
+    // A watch follows the folder it opened, so when the home is replaced, watch the new one.
+    let homeWatched = false;
+    const homeChanges = watchDirectoryReplacements(
+      (ready) => watchDirectoryEntry(pathService.resolve(accountKey), ready),
+      Stream.suspend(() => {
+        const replaced = homeWatched;
+        homeWatched = true;
+        return authChanges(replaced).pipe(Stream.as(undefined), Stream.ignoreCause({ log: true }));
+      }),
+    );
     if (effectiveConfig.enabled) {
-      yield* authChanges(false).pipe(
+      yield* homeChanges.pipe(
         Stream.debounce(Duration.millis(250)),
         Stream.runForEach(() =>
           codexHelper.invalidateAll.pipe(
