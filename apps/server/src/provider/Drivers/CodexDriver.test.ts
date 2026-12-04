@@ -956,13 +956,16 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }),
   );
 
-  it.effect("probes again once a missing Codex home is created", () =>
+  it.effect("probes again once a missing Codex home is created and watched", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-missing-home-" });
       const codexHome = NodePath.join(parent, "fresh");
+      const homeChecks = yield* Queue.unbounded<boolean>();
       const watchedPath = yield* Deferred.make<string>();
-      const probes = yield* Queue.unbounded<void>();
+      const watchRegistered = yield* Deferred.make<void>();
+      let registered = false;
+      const probes = yield* Queue.unbounded<boolean>();
       yield* CodexDriver.create({
         instanceId: ProviderInstanceId.make("codex-missing-home"),
         displayName: "Codex missing home",
@@ -972,23 +975,35 @@ it.layer(layerTest)("CodexDriver", (it) => {
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, {
           ...fs,
-          // `codex login` creates the home right after the first watch finds it missing.
-          watch: (path) =>
+          exists: (path) =>
+            path === codexHome
+              ? fs.exists(path).pipe(Effect.tap((exists) => Queue.offer(homeChecks, exists)))
+              : fs.exists(path),
+          // The test controls when the watch is ready; a login written before then has no event.
+          watch: (path, options) =>
             Stream.unwrap(
               fs.exists(path).pipe(
                 Effect.flatMap((exists) =>
                   exists
-                    ? Deferred.succeed(watchedPath, path).pipe(Effect.as(Stream.never))
-                    : fs.makeDirectory(path).pipe(
-                        Effect.as(
-                          Stream.fail(
-                            PlatformError.systemError({
-                              _tag: "NotFound",
-                              module: "FileSystem",
-                              method: "watch",
-                              pathOrDescriptor: path,
-                            }),
-                          ),
+                    ? Deferred.await(watchRegistered).pipe(
+                        Effect.andThen(
+                          Effect.sync(() => {
+                            registered = true;
+                            options?.onReady?.();
+                          }),
+                        ),
+                        Effect.forkDetach,
+                        Effect.andThen(Deferred.succeed(watchedPath, path)),
+                        Effect.as(Stream.never),
+                      )
+                    : Effect.succeed(
+                        Stream.fail(
+                          PlatformError.systemError({
+                            _tag: "NotFound",
+                            module: "FileSystem",
+                            method: "watch",
+                            pathOrDescriptor: path,
+                          }),
                         ),
                       ),
                 ),
@@ -999,7 +1014,7 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ChildProcessSpawner.ChildProcessSpawner,
           ChildProcessSpawner.make((command) =>
             (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
-              ? Queue.offer(probes, undefined)
+              ? Queue.offer(probes, registered)
               : Effect.void
             ).pipe(
               Effect.andThen(
@@ -1013,12 +1028,18 @@ it.layer(layerTest)("CodexDriver", (it) => {
           ),
         ),
       );
-      yield* Queue.take(probes);
+      expect(yield* Queue.take(probes)).toBe(false);
+      expect(yield* Queue.take(homeChecks)).toBe(false);
 
+      yield* fs.makeDirectory(codexHome);
+      yield* TestClock.adjust("1 second");
+      expect(yield* Queue.take(homeChecks)).toBe(true);
       expect(yield* Deferred.await(watchedPath)).toBe(codexHome);
       yield* TestClock.adjust("250 millis");
 
-      yield* Queue.take(probes);
+      yield* Deferred.succeed(watchRegistered, undefined);
+      yield* TestClock.adjust("250 millis");
+      expect(yield* Queue.take(probes)).toBe(true);
     }),
   );
 });
