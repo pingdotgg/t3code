@@ -2310,6 +2310,124 @@ describe("AcpRegistryAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  // regression: #48526 a Copilot background subagent keeps working after the parent turn settles
+  it.effect("shows a Copilot background subagent's tools and reply after the parent settles", () =>
+    Effect.gen(function* () {
+      const sessionId = "copilot-session";
+      const sessionEvent = (
+        type: string,
+        data: Record<string, unknown> = {},
+        agentId?: string,
+      ) => ({
+        type: "emit_inbound",
+        frame: {
+          kind: "notification",
+          method: "github.com/copilot/sessionEvent",
+          params: { sessionId, type, data, ...(agentId === undefined ? {} : { agentId }) },
+        },
+      });
+      const update = (sessionUpdate: Record<string, unknown>) =>
+        claudeFrames.update(sessionId, sessionUpdate);
+      const reply = "The explore agent found three files.";
+      const session = yield* openClaudeReplaySession(
+        [
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "initialize", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "initialize",
+              result: {
+                protocolVersion: 1,
+                agentInfo: { name: "Copilot", version: "1.0.120" },
+                agentCapabilities: { loadSession: true },
+                authMethods: [],
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/new", params: "<any>" },
+          },
+          {
+            type: "emit_inbound",
+            frame: { kind: "response", method: "session/new", result: { sessionId } },
+          },
+          {
+            type: "expect_outbound",
+            frame: { kind: "request", method: "session/prompt", params: "<any>" },
+          },
+          sessionEvent("assistant.turn_start"),
+          update({
+            sessionUpdate: "tool_call",
+            toolCallId: "task-1",
+            title: "Explore the server",
+            kind: "other",
+            status: "completed",
+            rawInput: {
+              agent_type: "explore",
+              prompt: "List the server files.",
+              description: "Explore the server",
+              mode: "background",
+            },
+          }),
+          sessionEvent("subagent.started", { toolCallId: "task-1" }, "agent-1"),
+          update({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "Started one background agent." },
+          }),
+          sessionEvent("assistant.idle"),
+          {
+            type: "emit_inbound",
+            frame: {
+              kind: "response",
+              method: "session/prompt",
+              result: { stopReason: "end_turn" },
+            },
+          },
+          update({ sessionUpdate: "session_info_update", title: "after parent settles" }),
+          update({
+            sessionUpdate: "tool_call",
+            toolCallId: "child-view",
+            title: "View server",
+            kind: "read",
+            status: "completed",
+            rawInput: { path: "/workspace/server" },
+            _meta: { "github.com/copilot": { agentId: "agent-1" } },
+          }),
+          sessionEvent("assistant.message_delta", { deltaContent: reply }, "agent-1"),
+          update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: reply } }),
+          sessionEvent("subagent.completed", { toolCallId: "task-1" }, "agent-1"),
+          update({ sessionUpdate: "session_info_update", title: "after subagent" }),
+        ],
+        undefined,
+        true,
+        "github-copilot-cli",
+      );
+      yield* session.runtime.startTurn(session.turnInput(1));
+      const parent = yield* session.throughMarker("after parent settles");
+      assert.isDefined(parent.find((event) => event.type === "turn.terminal"));
+      const later = yield* session.throughMarker("after subagent");
+      const childItems = [...parent, ...later].flatMap((event) =>
+        event.type === "turn_item.updated" && event.turnItem.threadId.startsWith("thread:subagent:")
+          ? [event.turnItem]
+          : [],
+      );
+      assert.isTrue(
+        childItems.some((item) => item.type === "user_message"),
+        "the subagent thread shows its prompt",
+      );
+      assert.isTrue(
+        childItems.some((item) => item.nativeItemRef?.nativeId === "child-view"),
+        "the subagent thread shows its tool call",
+      );
+      assert.include(JSON.stringify(childItems), reply, "the subagent thread shows its reply");
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   // regression: #38599 Hermes replies on its own when a background process it started exits
   it.effect.each([
     { launch: "hermes acp", commandPath: "hermes", commandArgs: ["acp"] },
