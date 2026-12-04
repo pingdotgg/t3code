@@ -329,6 +329,27 @@ it("distinguishes text edits from caret moves in change notifications", async ()
   expect(onChange.mock.lastCall?.[5]).toBe(false);
 });
 
+it.each([
+  { value: "`see #4 more`", suppressed: true },
+  { value: "see #4 more", suppressed: false },
+  { value: "`see` #4 more", suppressed: false },
+])("suppresses triggers typed inside inline code in $value", async ({ value, suppressed }) => {
+  const onChange = vi.fn<ComposerPromptEditorProps["onChange"]>();
+  await using screen = await mountEditor(value, true, [], onChange);
+  const { editor } = screen;
+  await act(async () => {
+    let caret = -1;
+    editor.state.doc.descendants((node, pos) => {
+      const index = node.isText ? (node.text ?? "").indexOf("#4") : -1;
+      if (index >= 0) caret = pos + index + 2;
+    });
+    editor.commands.setTextSelection(caret);
+    typeText(editor, caret, caret, "2");
+  });
+  expect(onChange.mock.lastCall?.[0]).toBe(value.replace("#4", "#42"));
+  expect(onChange.mock.lastCall?.[3]).toBe(suppressed);
+});
+
 // The mocked server keybindings bind Command-Up and Command-Down to thread navigation.
 it("leaves Command-arrow thread navigation bindings to the app on macOS", async () => {
   using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
@@ -437,15 +458,19 @@ it.each([
   },
 );
 
-it("lets composition replace selected text without surrounding it", async () => {
-  await using screen = await mountEditor("word");
+it.each([
+  { richText: true, composing: true, text: '"', expected: '"' },
+  { richText: true, composing: false, text: "*", expected: "*word*" },
+  { richText: false, composing: false, text: "*", expected: "*" },
+])("replaces or surrounds selected text: %j", async ({ richText, composing, text, expected }) => {
+  await using screen = await mountEditor("word", richText);
   const { editor } = screen;
   await act(async () => {
     editor.commands.setTextSelection({ from: 1, to: 5 });
-    editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
-    typeText(editor, 1, 5, '"');
+    if (composing) editor.view.dom.dispatchEvent(new CompositionEvent("compositionstart"));
+    typeText(editor, 1, 5, text);
   });
-  expect(serializeEditorDoc(editor.state.doc).value).toBe('"');
+  await vi.waitFor(() => expect(serializeEditorDoc(editor.state.doc).value).toBe(expected));
 });
 
 it("keeps replacement behavior at a prose mention boundary", async () => {
@@ -558,6 +583,43 @@ it.each([
   expect(textWithMark(editor, "bold")).toEqual(row.bold);
 });
 
+it.each(["Check why __init__ is called twice", "a _note_ here"])(
+  "restores the typed underscores of the draft %j",
+  async (value) => {
+    await using screen = await mountEditor(value);
+    expect(screen.editor.state.doc.textContent).toBe(value);
+  },
+);
+
+it("italicizes a selection beside a restored double-underscore identifier", async () => {
+  await using screen = await mountEditor("why __init__");
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.setTextSelection({ from: 1, to: 4 });
+    typeText(editor, 1, 4, "*");
+  });
+  await act(async () => {
+    editor.commands.focus("end");
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe("*why* __init__");
+  expect(textWithMark(editor, "italic")).toEqual(["why"]);
+});
+
+it("shows and parses back the markers of a restored styled identifier", async () => {
+  const value = "*__init__* after";
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.focus(3);
+  });
+  expect(textWithMark(editor, "markdownSource")).toEqual([value.slice(0, 10)]);
+  await act(async () => {
+    editor.commands.focus("end");
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
+  expect(textWithMark(editor, "italic")).toEqual(["__init__"]);
+});
+
 it("keeps unknown dollar names editable when restoring and pasting a draft", async () => {
   const value = "echo $HOME $PATH $anything $notaskill $20 $20k $babysit ";
   await using screen = await mountEditor(value, true, [babysit]);
@@ -593,6 +655,31 @@ it.each([
     editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
   });
   expect(serializeEditorDoc(editor.state.doc).value).toBe(pasted);
+});
+
+// Pasted lines land as if typed: the first continues the caret's line, the last runs into the text after it.
+it.each([
+  {
+    value: "Fix this error: ",
+    caret: "Fix this error: ".length,
+    expected: "Fix this error: foo\nbar",
+  },
+  { value: "before after", caret: "before ".length, expected: "before foo\nbarafter" },
+])("pastes two lines into $value at $caret", async ({ value, caret, expected }) => {
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.setTextSelection(caret + 1);
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "foo\nbar");
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected);
+  await act(async () => {
+    const { from, to } = editor.state.selection;
+    typeText(editor, from, to, "!");
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(expected.replace("bar", "bar!"));
 });
 
 // regression: #31079 paste rules restyled dropped text, and dropped Markdown skipped the composer's parser
@@ -658,6 +745,37 @@ it("keeps the destination of a link dropped from a web page", async () => {
   expect(serializeEditorDoc(editor.state.doc).value).toBe(
     "[Setup guide](https://example.com/setup)",
   );
+});
+
+it.each([
+  {
+    label: "inside inline code as plain text",
+    value: "`sumBy` after",
+    caret: "su".length,
+    pasted: "`suGuidemBy` after",
+  },
+  {
+    label: "as a link in italic text that also holds inline code",
+    value: "*`a` bold* after",
+    caret: "a bo".length,
+    pasted: "*`a` bo[Guide](https://example.com/guide)ld* after",
+  },
+])("pastes a linked word $label", async ({ value, caret, pasted }) => {
+  await using screen = await mountEditor(value);
+  const { editor } = screen;
+  await act(async () => {
+    editor.commands.setTextSelection(caret + 1);
+  });
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "Guide");
+    clipboardData.setData("text/html", '<a href="https://example.com/guide">Guide</a>');
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
+  await act(async () => {
+    editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+  });
+  expect(serializeEditorDoc(editor.state.doc).value).toBe(pasted);
 });
 
 it("keeps a pasted web link beside an imported thread chip", async () => {
@@ -1221,6 +1339,42 @@ describe("Markdown markers around styled text", () => {
     expect(textWithMark(editor, "bold")).toEqual(["bold"]);
   });
 
+  it("keeps text a mouse drag selects still, and shows markers for a click on release", async () => {
+    await using screen = await mountEditor("start **bold words** end");
+    const { editor } = screen;
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const point = (pos: number) => {
+      const { left, top, bottom } = editor.view.coordsAtPos(pos);
+      return { x: frame.left + left, y: frame.top + (top + bottom) / 2 };
+    };
+    const mouse = (
+      type: "mousePressed" | "mouseMoved" | "mouseReleased",
+      { x, y }: { x: number; y: number },
+    ) => cdp().send("Input.dispatchMouseEvent", { type, x, y, button: "left", clickCount: 1 });
+    const end = editor.state.doc.content.size - 1;
+    const hidden = editor.state.doc.textContent;
+    // A press that focuses the editor starts ProseMirror's 20ms focus timer, which can
+    // take the first drag move's selection as already read and never dispatch it.
+    await focusAt(editor, "end");
+    await mouse("mousePressed", point(end));
+    for (const pos of [end - 2, "start bold wo".length + 1, "start bo".length + 1]) {
+      await mouse("mouseMoved", point(pos));
+      await vi.waitFor(() => expect(editor.state.selection.head).toBe(pos));
+      expect(editor.state.doc.textContent).toBe(hidden);
+    }
+    const released = point("start bo".length + 1);
+    await mouse("mouseReleased", released);
+    await vi.waitFor(() => expect(editor.state.selection.head).toBe("start bo".length + 1));
+    const { from, to } = editor.state.selection;
+    expect(editor.state.doc.textBetween(from, to)).toBe("ld words end");
+    expect(editor.state.doc.textContent).toBe(hidden);
+
+    await mouse("mousePressed", released);
+    await mouse("mouseReleased", released);
+    await vi.waitFor(() => expect(editor.state.doc.textContent).toBe("start **bold words** end"));
+    expect(editor.state.selection.empty).toBe(true);
+  });
+
   it("keeps bold around a skill pasted inside it", async () => {
     await using screen = await mountEditor("**helloworld** after", true, [babysit]);
     const { editor } = screen;
@@ -1389,6 +1543,93 @@ describe("composer context undo lifetime", () => {
       expect(composer.draft()).toEqual({ value: "", files: [] });
     },
   );
+
+  function QuestionComposer({
+    answering,
+    skills = [],
+    initialDraft = "",
+  }: {
+    answering: boolean;
+    skills?: ReadonlyArray<ServerProviderSkill>;
+    initialDraft?: string;
+  }) {
+    const [draft, setDraft] = useState(initialDraft);
+    const [answer, setAnswer] = useState("");
+    return createElement(ComposerPromptEditor, {
+      draftKey: "a",
+      answeringQuestion: answering,
+      editorRef: createRef<ComposerPromptEditorHandle>(),
+      richTextEnabled: true,
+      value: answering ? answer : draft,
+      cursor: answering ? answer.length : draft.length,
+      contextRecords: new Map(),
+      skills,
+      disabled: false,
+      placeholder: "",
+      onChange: (value) => (answering ? setAnswer(value) : setDraft(value)),
+      onPaste: () => {},
+    });
+  }
+
+  it("keeps the draft's undo history while a question answer takes over the composer", async () => {
+    const undo = isMacPlatform(navigator.platform) ? "{Meta>}z{/Meta}" : "{Control>}z{/Control}";
+    await using screen = await render(createElement(QuestionComposer, { answering: false }));
+    const editor = () => editorIn(screen.container);
+    const value = () => serializeEditorDoc(editor().state.doc).value;
+    const focusEnd = async () => {
+      // ProseMirror rewrites the DOM caret 20ms after focus; run that before typing.
+      using _timers = fakeTimers();
+      await act(async () => {
+        editor().commands.focus("end");
+      });
+      await vi.waitFor(() => expect(document.activeElement).toBe(editor().view.dom));
+      vi.runOnlyPendingTimers();
+    };
+    await focusEnd();
+    await userEvent.keyboard("Keep this");
+    await act(async () => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData("text/plain", " draft");
+      editor().view.dom.dispatchEvent(
+        new ClipboardEvent("paste", { clipboardData, cancelable: true }),
+      );
+    });
+    expect(value()).toBe("Keep this draft");
+
+    await screen.rerender(createElement(QuestionComposer, { answering: true }));
+    expect(value()).toBe("");
+    // Undo in the answer does not reach back into the draft.
+    await focusEnd();
+    await userEvent.keyboard(undo);
+    expect(value()).toBe("");
+    await userEvent.keyboard("x{Backspace}");
+    expect(value()).toBe("");
+
+    await screen.rerender(createElement(QuestionComposer, { answering: false }));
+    expect(value()).toBe("Keep this draft");
+    await focusEnd();
+    // The answer's last deletion does not join this one with the paste before it.
+    await userEvent.keyboard("{Backspace}");
+    await userEvent.keyboard(undo);
+    expect(value()).toBe("Keep this draft");
+    await userEvent.keyboard(undo);
+    expect(value()).toBe("Keep this");
+  });
+
+  it("restores the draft with skill chips for the current skills", async () => {
+    const draft = "$babysit go";
+    await using screen = await render(
+      createElement(QuestionComposer, { answering: false, skills: [babysit], initialDraft: draft }),
+    );
+    const editor = () => editorIn(screen.container);
+    expect(editor().state.doc.textContent).toBe(" go");
+
+    await screen.rerender(createElement(QuestionComposer, { answering: true, skills: [babysit] }));
+    await screen.rerender(createElement(QuestionComposer, { answering: true }));
+    await screen.rerender(createElement(QuestionComposer, { answering: false }));
+    expect(editor().state.doc.textContent).toBe(draft);
+    expect(serializeEditorDoc(editor().state.doc).value).toBe(draft);
+  });
 });
 
 describe("an Arabic line", () => {
