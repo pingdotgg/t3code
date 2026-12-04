@@ -4153,9 +4153,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         const overlong = exceedsCanonicalLine(input.data);
         const raw =
           firstInputs.get(process) ??
-          (overlong || !watchedInputs.has(process)
-            ? yield* watchRawInput(session, process)
-            : true);
+          (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
         if (overlong && raw !== true) {
           const ready = yield* Deferred.await(raw);
           if (session.process !== process || session.status !== "running") {
