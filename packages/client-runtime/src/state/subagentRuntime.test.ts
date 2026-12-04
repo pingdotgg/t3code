@@ -123,6 +123,17 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
     expect(resolveSubagentMetadata({ model: workflow!.model }).modelLabel).toBe("Not reported");
   });
 
+  it("names the executor instead of Auto for a completed Pi delegate", () => {
+    const model = "claude-code/claude-sonnet-5-5";
+    expect(
+      resolveSubagentMetadata({
+        model: "router/auto",
+        executedModel: model,
+        driver: ProviderDriverKind.make("pi"),
+      }),
+    ).toMatchObject({ modelSlug: model, modelLabel: "Claude Sonnet 5.5" });
+  });
+
   it.each(["completed", "cancelled", "failed"] as const)(
     "settles unfinished members when the coordinator is %s",
     (status) => {
