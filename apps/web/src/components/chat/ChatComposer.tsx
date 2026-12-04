@@ -1,4 +1,5 @@
 import { copySnapshot } from "./copySnapshot";
+import type { ProviderModelPickerActions } from "./ProviderModelPicker";
 import { VoiceInputSetup } from "./VoiceInputSetup";
 import { useComposerTypingGuard } from "./useComposerTypingGuard";
 import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
@@ -565,6 +566,17 @@ export interface ChatComposerProps {
 
 const NO_PROVIDER_SKILLS: ServerProvider["skills"] = [];
 const NO_PROVIDER_SLASH_COMMANDS: ServerProvider["slashCommands"] = [];
+
+function isAnyModelPickerOpen(pickers: ReadonlySet<ProviderModelPickerActions>) {
+  return [...pickers].some((picker) => picker.isOpen());
+}
+
+function setModelPickersOpen(pickers: ReadonlySet<ProviderModelPickerActions>, open: boolean) {
+  for (const picker of pickers) {
+    if (open) picker.open();
+    else picker.close();
+  }
+}
 
 export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps) {
   const gt = useGT();
@@ -1168,7 +1180,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const [isDragOverComposer, setIsDragOverComposer] = useState(false);
   const [isComposerFooterCompact, setIsComposerFooterCompact] = useState(false);
   const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
-  const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
+  const modelPickerActionsRef = useRef(new Set<ProviderModelPickerActions>());
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
@@ -2131,7 +2143,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     speech: speechInput,
     disabled: dictationDisabled,
     terminalOpen,
-    modelPickerOpen: isComposerModelPickerOpen,
+    modelPickerOpen: () => isAnyModelPickerOpen(modelPickerActionsRef.current),
     ...(backgroundThread ? { targetRef: composerFormRef } : {}),
   });
 
@@ -2181,7 +2193,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         if (applied) {
           setComposerHighlightedItemId(null);
-          setIsComposerModelPickerOpen(true);
+          setModelPickersOpen(modelPickerActionsRef.current, true);
         }
         return;
       }
@@ -2788,9 +2800,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerControlsHidden = showInlineRestingControls && !restingControlsVisible;
   // Popovers and menus stack above app modals, so one left open would cover Settings or Usage.
   const composerMenusClosed = composerControlsHidden || hiddenThread;
-  if (composerMenusClosed && isComposerModelPickerOpen) {
-    setIsComposerModelPickerOpen(false);
-  }
   const collapsedComposerImagePreviews =
     standaloneComposerImages.length > 0 ? (
       <ComposerRestingImagePreviews
@@ -2866,8 +2875,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         keybindings={keybindings}
         modelOptionsByInstance={modelOptionsByInstance}
         terminalOpen={terminalOpen}
-        modelPickerOpen={isComposerModelPickerOpen}
-        onModelPickerOpenChange={setIsComposerModelPickerOpen}
+        modelPickerActionsRef={modelPickerActionsRef}
         modelPickerIconClassName={composerProviderState.modelPickerIconClassName}
         getModelDisabledReason={getModelDisabledReason}
       />
@@ -3516,9 +3524,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         window.cancelAnimationFrame(composerBlurFrameRef.current);
         composerBlurFrameRef.current = null;
       }
-      setIsComposerFocused(true);
+      flushSync(() => setIsComposerFocused(true));
     }
-    setIsComposerModelPickerOpen(true);
+    setModelPickersOpen(modelPickerActionsRef.current, true);
   };
   const openModelPickerStable = useStableCallback(openModelPicker);
 
@@ -3630,8 +3638,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         }
       },
       toggleModelPicker: () => {
-        if (isComposerModelPickerOpen) {
-          setIsComposerModelPickerOpen(false);
+        if (isAnyModelPickerOpen(modelPickerActionsRef.current)) {
+          setModelPickersOpen(modelPickerActionsRef.current, false);
         } else {
           openModelPickerStable();
         }
@@ -3659,7 +3667,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         trigger.click();
       },
       compactContext: compactThreadContextStable,
-      isModelPickerOpen: () => isComposerModelPickerOpen,
+      isModelPickerOpen: () => isAnyModelPickerOpen(modelPickerActionsRef.current),
       isCaretAtStart: () => {
         const range = composerEditorRef.current?.readSelectionRange();
         return range !== undefined && range.start === 0 && range.end === 0;
@@ -3814,7 +3822,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       projectSelectionRequired,
       speechInput.freezesEditor,
       applyPromptReplacementStable,
-      isComposerModelPickerOpen,
       openModelPickerStable,
       readComposerSnapshotStable,
       resetComposerTrigger,

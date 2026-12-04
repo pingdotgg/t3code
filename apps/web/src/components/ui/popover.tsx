@@ -1,4 +1,5 @@
 import { Popover as PopoverPrimitive } from "@base-ui/react/popover";
+import { createContext, use } from "react";
 
 import { cn } from "~/lib/utils";
 
@@ -6,13 +7,16 @@ import { renderClosingPositioner } from "./closing-positioner";
 import { OpenPopupRegistration, PopupActionsProvider, usePopupActionsRef } from "./open-popups";
 
 const PopoverCreateHandle = PopoverPrimitive.createHandle;
+const PopoverHasHandleContext = createContext(false);
 
 function Popover<Payload = unknown>(props: PopoverPrimitive.Root.Props<Payload>) {
   const actionsRef = usePopupActionsRef(props.actionsRef);
   return (
-    <PopupActionsProvider value={actionsRef}>
-      <PopoverPrimitive.Root {...props} actionsRef={actionsRef} />
-    </PopupActionsProvider>
+    <PopoverHasHandleContext value={props.handle !== undefined}>
+      <PopupActionsProvider value={actionsRef}>
+        <PopoverPrimitive.Root {...props} actionsRef={actionsRef} />
+      </PopupActionsProvider>
+    </PopoverHasHandleContext>
   );
 }
 
@@ -67,9 +71,10 @@ function PopoverPopup({
   width?: keyof typeof popoverPopupWidthClassName;
   touchBackdrop?: boolean;
 }) {
-  // Viewport rekeys on close; persistent single-trigger forms need stable containers for drafts and submit
-  // guards.
-  const Viewport = keepMounted ? "div" : PopoverPrimitive.Viewport;
+  // PopoverPrimitive.Viewport only animates between detached handle triggers; single-trigger
+  // popovers and kept-mounted forms use a plain div to avoid measuring --popup-width/--popup-height.
+  const hasHandle = use(PopoverHasHandleContext);
+  const Viewport = keepMounted || !hasHandle ? "div" : PopoverPrimitive.Viewport;
   return (
     <PopoverPrimitive.Portal keepMounted={keepMounted}>
       {/* A kept-mounted portal stays mounted while closed, so it cannot tell when it is open. */}
