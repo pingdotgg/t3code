@@ -19,6 +19,7 @@ import {
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
   IssueTrackerError,
+  type IssueScopeTarget,
   type IssueTrackerApi,
 } from "@t3tools/source-control-core/server/IssueTracker";
 
@@ -179,30 +180,38 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
         detail: "Forgejo could not find the requested issue.",
       });
 
-    type Target = { readonly cwd: string; readonly host: string; readonly scope: string };
+    type Target = IssueScopeTarget;
 
     const request = (
       target: Target,
       operation: string,
-      input: Omit<ForgejoCli.ForgejoApiInput, "cwd" | "repository" | "host">,
+      input: Omit<ForgejoCli.ForgejoApiInput, "cwd" | "repository" | "host" | "webBaseUrl">,
     ) =>
-      cli.api({ cwd: target.cwd, repository: target.scope, host: target.host, ...input }).pipe(
-        Effect.mapError(
-          (error) =>
-            new IssueTrackerError({
-              tracker: KIND,
-              operation,
-              reason: reasonFor(error),
-              detail: error.detail,
-              cause: error,
-            }),
-        ),
-      );
+      cli
+        .api({
+          cwd: target.cwd,
+          repository: target.scope,
+          host: target.host,
+          ...(target.webBaseUrl === undefined ? {} : { webBaseUrl: target.webBaseUrl }),
+          ...input,
+        })
+        .pipe(
+          Effect.mapError(
+            (error) =>
+              new IssueTrackerError({
+                tracker: KIND,
+                operation,
+                reason: reasonFor(error),
+                detail: error.detail,
+                cause: error,
+              }),
+          ),
+        );
 
     const read = <A>(
       target: Target,
       operation: string,
-      input: Omit<ForgejoCli.ForgejoApiInput, "cwd" | "repository" | "host">,
+      input: Omit<ForgejoCli.ForgejoApiInput, "cwd" | "repository" | "host" | "webBaseUrl">,
       schema: Schema.Codec<A, unknown, never, never>,
     ): Effect.Effect<A, IssueTrackerError> =>
       request(target, operation, input).pipe(
@@ -281,7 +290,7 @@ export const make: Effect.Effect<IssueTrackerApi, never, ForgejoCli.ForgejoCli> 
     const write = (
       target: Target,
       operation: string,
-      input: Omit<ForgejoCli.ForgejoApiInput, "cwd" | "repository" | "host">,
+      input: Omit<ForgejoCli.ForgejoApiInput, "cwd" | "repository" | "host" | "webBaseUrl">,
     ) => request(target, operation, input).pipe(Effect.asVoid);
 
     const getViewer = (target: Target, operation: string) =>

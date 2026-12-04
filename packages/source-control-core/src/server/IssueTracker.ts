@@ -64,6 +64,8 @@ export class IssueTrackerError extends Schema.TaggedError<IssueTrackerError>()(
 export interface IssueScopeTarget {
   readonly cwd: string;
   readonly host: string;
+  /** A configured web base URL, including any mount path. */
+  readonly webBaseUrl?: string;
   readonly scope: string;
 }
 
@@ -112,10 +114,9 @@ export interface IssueTrackerApi {
   readonly capabilities: IssueCapabilities;
 
   /** The signed-in account, which is what involvement filtering compares against. */
-  readonly getViewer: (input: {
-    readonly cwd: string;
-    readonly host: string;
-  }) => Effect.Effect<string, IssueTrackerError>;
+  readonly getViewer: (
+    input: Omit<IssueScopeTarget, "scope">,
+  ) => Effect.Effect<string, IssueTrackerError>;
 
   readonly listIssues: (
     input: IssueScopeTarget &

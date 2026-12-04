@@ -170,12 +170,16 @@ function forgejoKeysPaths(input: {
   ];
 }
 
+// Within a resolved SSH context, retain which CLI vouched for a plaintext origin.
+export const gtHttpOrigin = Symbol("ForgejoCli.gtHttpOrigin");
+
 export interface ForgejoRepositoryInput {
   readonly cwd: string;
   readonly context?: SourceControlProviderContext;
   readonly repository?: string;
   readonly reference?: string;
   readonly host?: string;
+  readonly webBaseUrl?: string;
 }
 
 export interface ForgejoRepository {
@@ -306,11 +310,10 @@ export function matchForgejoLogin(
     const deepest = Math.max(...matches.map(depth));
     matches = matches.filter((login) => depth(login) === deepest);
   }
-  return matches.length === 1
-    ? matches[0]
-    : new Set(matches.map((login) => login.url)).size === 1
-      ? matches.find((login) => login.default === "true")
-      : undefined;
+  if (matches.length === 1) return matches[0];
+  if (new Set(matches.map((login) => login.url)).size !== 1) return undefined;
+  const active = matches.filter((login) => login.default === "true");
+  return active.length === 1 ? active[0] : undefined;
 }
 
 const ForgejoKeysConfig = Config.all({
@@ -718,6 +721,13 @@ export const make = Effect.gen(function* () {
             : origins.length === 1
               ? origins[0]
               : undefined;
+        if (!remoteUrl && matchingUrls.length === 0) {
+          const origin = result.stdout
+            .split("\n")
+            .map((line) => /^origin\s+(\S+)\s+\(fetch\)(?:\s+\[[^\]]+\])?$/.exec(line.trim())?.[1])
+            .find((url) => url !== undefined && parseForgejoRemote(url)?.ssh);
+          if (origin) remoteUrl = origin;
+        }
       } else {
         remoteUrl = result.stdout.trim();
       }
@@ -738,34 +748,130 @@ export const make = Effect.gen(function* () {
     // A reference or repository URL names the host; the project's own remote decides the scheme.
     const callerNamedRemote =
       referenceRemote ?? (input.repository ? parseForgejoRemote(input.repository) : null);
+    const requestedUrl =
+      callerNamedRemote && !callerNamedRemote.ssh ? URL.parse(remoteUrl ?? "") : null;
     const schemeSource = callerNamedRemote ? input.context?.remoteUrl : remoteUrl;
+    const provider = input.context?.provider;
+    const cachedGtBase = provider && gtHttpOrigin in provider ? URL.parse(provider.baseUrl) : null;
+    const requestedRepositoryPath =
+      referenceRemote?.path.replace(/^(.*)\/pulls\/\d+.*$/, "$1") ?? callerNamedRemote?.path;
+    const requestedMount = requestedRepositoryPath?.split("/").slice(0, -2).join("/");
+    const needsGt =
+      cachedGtBase?.protocol === "http:" &&
+      (!requestedUrl ||
+        (requestedUrl.origin === cachedGtBase.origin &&
+          requestedMount === cachedGtBase.pathname.replace(/^\/+|\/+$/g, ""))) &&
+      (!input.host || input.host.toLowerCase() === cachedGtBase.host);
     const schemeRemoteUrl =
       schemeSource && parseForgejoRemote(schemeSource)?.ssh
-        ? input.context?.provider.baseUrl
+        ? provider?.kind === "unknown" ||
+          (cachedGtBase && !needsGt) ||
+          (requestedUrl && !needsGt && URL.parse(provider?.baseUrl ?? "")?.protocol === "http:")
+          ? undefined
+          : provider?.baseUrl
         : schemeSource;
-    const fjLogins = yield* listLogins({
-      cwd: input.cwd,
-      command: "fj",
-      ...(schemeRemoteUrl ? { remoteUrl: schemeRemoteUrl } : {}),
-    });
-    const requestedHost = input.host ?? input.context?.requestedHost;
+    const webHint = URL.parse(schemeRemoteUrl ?? "");
+    // An issue binding retains its origin across rehydration. Only a matching HTTP fetch URL
+    // can opt fj into plaintext outside an in-process provider context.
+    const boundBase = URL.parse(input.webBaseUrl ?? "");
+    const matchesBoundBase = (url: URL | null) =>
+      input.webBaseUrl === undefined ||
+      (boundBase !== null && url?.href.replace(/\/+$/, "") === boundBase.href.replace(/\/+$/, ""));
+    // schemeSource comes from the checkout. remoteUrl can instead be a caller's reference.
+    const boundHttpNeedsGt =
+      boundBase?.protocol === "http:" && URL.parse(schemeSource ?? "")?.origin !== boundBase.origin;
+    const fjListing = yield* (
+      needsGt || boundHttpNeedsGt
+        ? Effect.succeed([])
+        : listLogins({
+            cwd: input.cwd,
+            command: "fj",
+            ...(schemeRemoteUrl ? { remoteUrl: schemeRemoteUrl } : {}),
+          })
+    ).pipe(Effect.result);
+    const fjStorageError = Result.isFailure(fjListing) ? fjListing.failure : undefined;
+    if (fjStorageError && fjStorageError.reason !== "authentication") return yield* fjStorageError;
+    // Older issue bindings can pass the origin's SSH name as their host.
+    const fromSshBinding =
+      remote?.ssh &&
+      !input.context &&
+      !callerNamedRemote &&
+      (!input.repository || input.repository.toLowerCase() === remote.path.toLowerCase()) &&
+      (input.host?.toLowerCase() === remote.host || input.host?.toLowerCase() === remote.hostname);
+    const requestedHost = fromSshBinding ? undefined : (input.host ?? input.context?.requestedHost);
     const matchHostOnly = hostOnly || (!!input.host && !remote?.path);
-    const selectLogin = (logins: ReturnType<typeof parseForgejoLogins>) =>
-      remote
-        ? matchForgejoLogin(logins, remote, remote.ssh ? requestedHost : undefined, matchHostOnly)
-        : new Set(logins.map((item) => item.url)).size === 1
-          ? (logins.find((item) => item.default === "true") ?? logins[0])
-          : undefined;
-    let login = selectLogin(fjLogins);
-    let command: "fj" | "gt" = "fj";
-    if (
-      !login &&
-      fjLogins.some(
-        (item) =>
-          !remote ||
-          matchForgejoLogin([item], remote, remote.ssh ? requestedHost : undefined, matchHostOnly),
+    const matchesRemote = (logins: ReturnType<typeof parseForgejoLogins>) => {
+      if (!remote) return undefined;
+      const matched = matchForgejoLogin(logins, remote, requestedHost, matchHostOnly);
+      if (
+        matched ||
+        !remote.ssh ||
+        !requestedHost ||
+        logins.some((entry) => matchForgejoLogin([entry], remote, requestedHost, matchHostOnly))
       )
-    ) {
+        return matched;
+      // A canonical link can name another authenticated server from an SSH checkout.
+      return matchForgejoLogin(
+        logins,
+        {
+          host: requestedHost.toLowerCase(),
+          hostname: requestedHost.toLowerCase(),
+          ssh: false,
+          path: input.repository ?? "",
+        },
+        undefined,
+        hostOnly,
+      );
+    };
+    type Login = ReturnType<typeof parseForgejoLogins>[number];
+    const eligibleLogins = (logins: ReadonlyArray<Login>, cli: "fj" | "gt") =>
+      logins.filter((item) => {
+        const url = URL.parse(item.url);
+        if (!url || !matchesBoundBase(url)) return false;
+        if (
+          requestedUrl &&
+          requestedMount !== undefined &&
+          url.pathname.replace(/^\/+|\/+$/g, "") !== requestedMount
+        )
+          return false;
+        if (needsGt) return item.url.replace(/\/+$/, "") === schemeRemoteUrl?.replace(/\/+$/, "");
+        if (
+          requestedUrl &&
+          (cli === "gt" ||
+            requestedUrl.protocol === "https:" ||
+            requestedUrl.origin === cachedGtBase?.origin)
+        )
+          return url.origin === requestedUrl.origin;
+        return !webHint || url.host !== webHint.host || url.protocol === webHint.protocol;
+      });
+    const selectLogin = (candidates: ReadonlyArray<Login>) => {
+      if (remote) return matchesRemote(candidates);
+      if (boundBase)
+        return matchForgejoLogin(
+          candidates,
+          {
+            host: boundBase.host.toLowerCase(),
+            hostname: boundBase.hostname.toLowerCase(),
+            ssh: false,
+            path: boundBase.pathname.replace(/^\/+|\/+$/g, ""),
+          },
+          undefined,
+          true,
+        );
+      return new Set(candidates.map((item) => item.url)).size === 1
+        ? (candidates.find((item) => item.default === "true") ?? candidates[0])
+        : undefined;
+    };
+    const fjCandidates = eligibleLogins(Result.isSuccess(fjListing) ? fjListing.success : [], "fj");
+    let login = selectLogin(fjCandidates);
+    let command: "fj" | "gt" = "fj";
+    const readGtLogins = listLogins({
+      cwd: input.cwd,
+      command: "gt",
+      ...(remote?.ssh && remoteUrl ? { remoteUrl } : {}),
+    });
+    let gtLogins: ReturnType<typeof parseForgejoLogins> | undefined;
+    if (!login && fjCandidates.some((item) => selectLogin([item]))) {
       const available = yield* execute({ command: "fj", cwd: input.cwd, args: ["version"] }).pipe(
         Effect.result,
       );
@@ -778,7 +884,46 @@ export const make = Effect.gen(function* () {
         });
       if (available.failure.reason !== "missing-cli") return yield* available.failure;
     }
-    if (login) {
+    if (
+      login &&
+      remote?.ssh &&
+      (!schemeRemoteUrl ||
+        webHint?.protocol === "http:" ||
+        parseForgejoRemote(schemeRemoteUrl)?.host !== parseForgejoRemote(login.url)?.host)
+    ) {
+      const result = yield* readGtLogins.pipe(Effect.result);
+      if (Result.isSuccess(result)) {
+        gtLogins = result.success;
+        const loginHost = new URL(login.url).host;
+        const origin =
+          boundBase?.origin ??
+          (webHint?.protocol === "http:" && webHint.host === loginHost
+            ? webHint.origin
+            : undefined);
+        const candidates = eligibleLogins(gtLogins, "gt").filter((account) => {
+          const url = URL.parse(account.url);
+          return (!origin || url?.origin === origin) && matchesRemote([account]);
+        });
+        if (candidates.some((account) => URL.parse(account.url)?.protocol === "http:")) {
+          const explicit = selectLogin(candidates);
+          if (
+            !explicit ||
+            parseForgejoRemote(explicit.url)?.host !== parseForgejoRemote(login.url)?.host
+          )
+            return yield* new ForgejoCliError({
+              command: "gt",
+              cwd: input.cwd,
+              reason: "authentication",
+              detail:
+                "Conflicting Forgejo logins match this SSH remote. Specify its full server URL.",
+            });
+          // gt knows the scheme. Use its account without moving an fj token to another origin.
+          login = explicit;
+          command = "gt";
+        }
+      }
+    }
+    if (login && command === "fj") {
       const auth = yield* authenticateFj(input.cwd, login).pipe(Effect.result);
       if (Result.isFailure(auth)) {
         if (auth.failure.reason === "missing-cli") login = undefined;
@@ -787,15 +932,11 @@ export const make = Effect.gen(function* () {
     }
     if (!login) {
       command = "gt";
-      const gtLogins = yield* listLogins({
-        cwd: input.cwd,
-        command: "gt",
-        ...(remote?.ssh && remoteUrl ? { remoteUrl } : {}),
-      });
-      login = selectLogin(gtLogins);
+      gtLogins ??= yield* readGtLogins.pipe(Effect.mapError((error) => fjStorageError ?? error));
+      login = selectLogin(eligibleLogins(gtLogins, "gt"));
       // Publishing a new repository names no server. One server answers for itself above;
       // with several, gt's default instance decides.
-      if (!login && !remote && gtLogins.length > 0) {
+      if (!login && !remote && input.webBaseUrl === undefined && gtLogins.length > 0) {
         const answer = yield* execute({
           cwd: input.cwd,
           args: ["config", "get", "default_host"],
@@ -811,6 +952,7 @@ export const make = Effect.gen(function* () {
           });
       }
     }
+    if (!login && fjStorageError) return yield* fjStorageError;
     if (!login)
       return yield* new ForgejoCliError({
         command: "gt",

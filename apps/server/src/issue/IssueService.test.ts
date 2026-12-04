@@ -24,6 +24,7 @@ import * as IssueTrackerBindings from "../persistence/IssueTrackerBindings.ts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 
 import * as ProjectService from "../project/ProjectService.ts";
+import * as SourceControlProviderRegistry from "../sourceControl/SourceControlProviderRegistry.ts";
 import * as RepositoryIdentityResolver from "../project/RepositoryIdentityResolver.ts";
 import * as IssueService from "./IssueService.ts";
 import * as IssueTrackerRegistry from "./IssueTrackerRegistry.ts";
@@ -158,6 +159,9 @@ function fakeTracker(overrides: Partial<IssueTrackerApi> = {}): IssueTrackerApi 
 function makeService(input: {
   readonly projects: ReadonlyArray<OrchestrationProjectShell>;
   readonly trackers: ReadonlyArray<IssueTrackerApi>;
+  readonly resolvedIdentity?: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>;
+  readonly refreshedIdentity?: NonNullable<OrchestrationProjectShell["repositoryIdentity"]>;
+  readonly discovered?: Array<string>;
   readonly bindings?: Record<string, IssueTrackerProjectBinding>;
   readonly readBindings?: ReturnType<
     IssueTrackerBindings.IssueTrackerBindingsRepository["Service"]["list"]
@@ -191,8 +195,20 @@ function makeService(input: {
                   Option.fromNullishOr(input.projects.find((p) => p.id === projectId)),
                 ),
             }),
+            Layer.mock(SourceControlProviderRegistry.SourceControlProviderRegistry)({
+              resolveLink: () => undefined,
+              discover: Effect.sync(() => {
+                input.discovered?.push("discover");
+                return [];
+              }),
+            }),
             Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
-              resolve: () => Effect.succeed(null),
+              resolve: (_, options) =>
+                Effect.succeed(
+                  (options?.refresh ? input.refreshedIdentity : undefined) ??
+                    input.resolvedIdentity ??
+                    null,
+                ),
             }),
           ),
         ),
@@ -202,6 +218,92 @@ function makeService(input: {
 }
 
 describe("IssueService", () => {
+  it.effect.each(["forgejo", "unknown"])(
+    "uses refreshed Forgejo web identity for an existing %s SSH project",
+    (cachedProvider) =>
+      Effect.gen(function* () {
+        const shell = project({
+          id: "forge",
+          repository: "acme/web",
+          provider: "forgejo",
+          host: "forge-ssh",
+        });
+        const identity = {
+          ...shell.repositoryIdentity!,
+          provider: SourceControlProviderKind.make(cachedProvider),
+          locator: {
+            ...shell.repositoryIdentity!.locator,
+            remoteUrl: "ssh://git@forge-ssh:2222/acme/web.git",
+          },
+        };
+        const webBaseUrl = "http://192.0.2.10:3000/forgejo";
+        const webUrl = `${webBaseUrl}/acme/web`;
+        const url = `${webUrl}/issues/39`;
+        const service = yield* makeService({
+          projects: [{ ...shell, repositoryIdentity: identity }],
+          resolvedIdentity: {
+            ...identity,
+            provider: SourceControlProviderKind.make("forgejo"),
+            webUrl,
+          },
+          trackers: [
+            fakeTracker({
+              kind: IssueTrackerKind.make("forgejo"),
+              getIssue: (target) => {
+                expect(target).toMatchObject({ host: "192.0.2.10:3000", webBaseUrl });
+                return Effect.succeed({ ...issue(target.key), url });
+              },
+            }),
+          ],
+        });
+        expect(yield* service.resolveUrl(url)).toMatchObject({
+          projectId: "forge",
+          host: "192.0.2.10:3000",
+          key: "39",
+        });
+        const wrongScheme = yield* service
+          .resolveUrl(url.replace("http:", "https:"))
+          .pipe(Effect.flip);
+        expect(wrongScheme).toMatchObject({ operation: "resolveUrl" });
+        const scope = yield* service.projectScope(shell.id, { key: "39" });
+        expect(yield* service.linkMetadata({ ...scope, key: "39" })).toMatchObject({ url });
+      }),
+  );
+
+  it.effect("re-reads an SSH project's identity cached before its Forgejo login", () =>
+    Effect.gen(function* () {
+      const shell = project({
+        id: "forge",
+        repository: "acme/web",
+        provider: "forgejo",
+        host: "forge-ssh",
+      });
+      const stale = {
+        ...shell.repositoryIdentity!,
+        provider: SourceControlProviderKind.make("unknown"),
+        locator: {
+          ...shell.repositoryIdentity!.locator,
+          remoteUrl: "ssh://git@forge-ssh:2222/acme/web.git",
+        },
+      };
+      const discovered: string[] = [];
+      const service = yield* makeService({
+        projects: [{ ...shell, repositoryIdentity: stale }],
+        discovered,
+        resolvedIdentity: stale,
+        refreshedIdentity: {
+          ...stale,
+          provider: SourceControlProviderKind.make("forgejo"),
+          webUrl: "http://192.0.2.10:3000/acme/web",
+        },
+        trackers: [fakeTracker({ kind: IssueTrackerKind.make("forgejo") })],
+      });
+      const listed = yield* service.list({ state: "open" });
+      expect(listed.trackers).toEqual([expect.objectContaining({ host: "192.0.2.10:3000" })]);
+      expect(discovered).toEqual(["discover"]);
+    }),
+  );
+
   it.effect("places a project where its host keeps its issues", () =>
     Effect.gen(function* () {
       const azure = IssueTrackerKind.make("azure-devops");
@@ -654,6 +756,57 @@ describe("IssueService with a standalone tracker", () => {
       const missing = yield* service.list({ state: "open", projectId: "missing" as ProjectId });
       expect(missing.scopes).toEqual([]);
       expect(reads).toBe(2);
+    }),
+  );
+
+  it.effect("shares issue viewers only within the same Forgejo web base", () =>
+    Effect.gen(function* () {
+      const authority = "forge.test:3000";
+      const repository = (id: string, mount: string) => {
+        const shell = project({
+          id,
+          provider: "forgejo",
+          host: authority,
+          repository: `acme/${id}`,
+        });
+        return {
+          ...shell,
+          repositoryIdentity: {
+            ...shell.repositoryIdentity!,
+            webUrl: `http://${authority}/${mount}/acme/${id}`,
+          },
+        };
+      };
+      const viewers: string[] = [];
+      const filters: string[] = [];
+      const service = yield* makeService({
+        projects: [
+          repository("first", "one"),
+          repository("second", "two"),
+          repository("third", "one"),
+        ],
+        trackers: [
+          fakeTracker({
+            kind: IssueTrackerKind.make("forgejo"),
+            getViewer: ({ webBaseUrl }) =>
+              Effect.sync(() => {
+                const user = webBaseUrl?.endsWith("/one") ? "alice" : "bob";
+                viewers.push(user);
+                return user;
+              }),
+            listIssues: (input) =>
+              Effect.sync(() => {
+                filters.push(
+                  `${input.scope}:${input.involvement === "all" ? "all" : input.viewer}`,
+                );
+                return { items: [], nextCursor: null };
+              }),
+          }),
+        ],
+      });
+      yield* service.list({ state: "open", involvement: "assigned" });
+      expect(filters.sort()).toEqual(["acme/first:alice", "acme/second:bob", "acme/third:alice"]);
+      expect(viewers.sort()).toEqual(["alice", "bob"]);
     }),
   );
 
