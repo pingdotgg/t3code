@@ -280,7 +280,7 @@ it("keeps edits to a retry selection when branch status arrives after the failur
     .not.toBeChecked();
 });
 
-it("shows the full-file subscription error with retry instead of an empty tree when slim status omits files", async () => {
+it("shows full-file subscription errors with retry for initial and refresh failures without exposing stale files", async () => {
   setup();
   const refresh = vi.fn();
   const slimStatus: VcsStatusResult = {
@@ -300,6 +300,14 @@ it("shows the full-file subscription error with retry instead of an empty tree w
     aheadCount: 0,
     behindCount: 0,
     pr: null,
+  };
+  const retainedFullStatus: VcsStatusResult = {
+    ...slimStatus,
+    workingTree: {
+      files: [{ path: "stale.txt", insertions: 2, deletions: 0 }],
+      insertions: 2,
+      deletions: 0,
+    },
   };
   commit.status = slimStatus;
   commit.fullStatusQuery = {
@@ -329,6 +337,66 @@ it("shows the full-file subscription error with retry instead of an empty tree w
   await page.getByRole("button", { name: "Retry", exact: true }).click();
   expect(refresh).toHaveBeenCalledOnce();
 
+  // Initial retry succeeds and loads full files.
+  commit.fullStatusQuery = {
+    data: retainedFullStatus,
+    error: null,
+    isPending: false,
+    refresh,
+  };
+  await screen.rerender(ui());
+
+  expect(page.getByRole("alert").query()).toBeNull();
+  await expect
+    .element(page.getByRole("button", { name: "Open stale.txt in editor" }))
+    .toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Commit", exact: true })).toBeEnabled();
+  await expect
+    .element(page.getByRole("button", { name: "Commit on new branch", exact: true }))
+    .toBeEnabled();
+
+  // Subsequent refresh failure with retained full-file data still shows the error and hides/disables stale files.
+  commit.fullStatusQuery = {
+    data: retainedFullStatus,
+    error: "Failed to refresh working tree files.",
+    isPending: false,
+    refresh,
+  };
+  await screen.rerender(ui());
+
+  await expect
+    .element(
+      page.getByRole("alert").getByText("Failed to refresh working tree files.", { exact: true }),
+    )
+    .toBeVisible();
+  expect(page.getByRole("button", { name: "Open stale.txt in editor" }).query()).toBeNull();
+  expect(page.getByRole("button", { name: "Edit", exact: true }).query()).toBeNull();
+  await expect.element(page.getByRole("button", { name: "Commit", exact: true })).toBeDisabled();
+  await expect
+    .element(page.getByRole("button", { name: "Commit on new branch", exact: true }))
+    .toBeDisabled();
+
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  expect(refresh).toHaveBeenCalledTimes(2);
+
+  // While the retry is in flight, stale retained files stay hidden and uncommittable.
+  commit.fullStatusQuery = {
+    data: retainedFullStatus,
+    error: "Failed to refresh working tree files.",
+    isPending: true,
+    refresh,
+  };
+  await screen.rerender(ui());
+
+  expect(page.getByRole("alert").query()).toBeNull();
+  expect(page.getByRole("button", { name: "Open stale.txt in editor" }).query()).toBeNull();
+  await expect.element(page.getByRole("button", { name: "Commit", exact: true })).toBeDisabled();
+  await expect
+    .element(page.getByRole("button", { name: "Commit on new branch", exact: true }))
+    .toBeDisabled();
+
+  // Settling cleanly restores the current working tree view.
   commit.fullStatusQuery = {
     data: {
       ...slimStatus,

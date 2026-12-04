@@ -1131,13 +1131,16 @@ function CheckoutGitActionsControl({
   const commitFilesStatus = commitFilesStatusQuery.data ?? gitStatusForActions;
   const hasFullCommitFiles =
     commitFilesStatus !== null && commitFilesStatus.workingTree.filesOmitted !== true;
+  const rawCommitFilesError = isCommitDialogOpen
+    ? (commitFilesStatusQuery.error ?? (!hasFullCommitFiles ? gitStatusError : null) ?? null)
+    : null;
   const isCommitFilesLoading =
-    isCommitDialogOpen && !hasFullCommitFiles && Boolean(commitFilesStatusQuery.isPending);
-  const commitFilesError =
-    isCommitDialogOpen && !hasFullCommitFiles && !isCommitFilesLoading
-      ? (commitFilesStatusQuery.error ?? gitStatusError ?? null)
-      : null;
-  const allFiles = hasFullCommitFiles ? commitFilesStatus.workingTree.files : [];
+    isCommitDialogOpen &&
+    Boolean(commitFilesStatusQuery.isPending) &&
+    (!hasFullCommitFiles || rawCommitFilesError !== null);
+  const commitFilesError = isCommitFilesLoading ? null : rawCommitFilesError;
+  const hasCurrentCommitFiles = hasFullCommitFiles && rawCommitFilesError === null;
+  const allFiles = hasCurrentCommitFiles ? commitFilesStatus.workingTree.files : [];
   // Changed-file paths are repository-relative, so they must resolve against
   // the worktree root from the same status snapshot, not the project cwd.
   const workingTreeRoot = commitFilesStatus?.workingTree.rootPath ?? null;
@@ -1905,7 +1908,7 @@ function CheckoutGitActionsControl({
                       <T>Retry</T>
                     </Button>
                   </div>
-                ) : !hasFullCommitFiles || allFiles.length === 0 ? (
+                ) : !hasCurrentCommitFiles || allFiles.length === 0 ? (
                   <p className="font-medium">
                     <T context="no files">none</T>
                   </p>

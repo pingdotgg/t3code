@@ -10,6 +10,7 @@ type PressProps = {
   label?: string;
   accessibilityLabel?: string;
   accessibilityState?: { checked?: boolean };
+  disabled?: boolean;
   onPress: () => void;
 };
 type InputProps = {
@@ -374,7 +375,7 @@ it("treats remaining files as all selected when an excluded file disappears", as
   }
 });
 
-it("shows the full-file subscription error with retry instead of an empty tree when slim status omits files", () => {
+it("shows full-file subscription errors with retry for initial and refresh failures without exposing stale files", () => {
   const retry = vi.fn();
   state.cwd = "/repo/full-file-error";
   state.slimStatus = {
@@ -389,6 +390,13 @@ it("shows the full-file subscription error with retry instead of an empty tree w
     },
     error: null,
     isPending: false,
+  };
+  const retainedFullStatus = {
+    refName: "feature/test",
+    isDefaultRef: false,
+    workingTree: {
+      files: [{ path: "stale.ts", insertions: 2, deletions: 0 }],
+    },
   };
   state.fullStatus = {
     data: null,
@@ -408,6 +416,54 @@ it("shows the full-file subscription error with retry instead of an empty tree w
     act(() => retryButton!.onPress());
     expect(retry).toHaveBeenCalledOnce();
 
+    // Initial retry succeeds and loads full files.
+    state.fullStatus = {
+      data: retainedFullStatus,
+      error: null,
+      isPending: false,
+      refresh: retry,
+    };
+    sheet.refresh();
+    expect(state.texts.find((t) => t.accessibilityRole === "alert")).toBeUndefined();
+    expect(state.pressables.some((p) => p.accessibilityLabel === "stale.ts")).toBe(true);
+    expect(state.buttons.find((b) => b.label === "Commit changes")?.disabled).toBe(false);
+    expect(state.buttons.find((b) => b.label === "Commit on a new branch")?.disabled).toBe(false);
+
+    // Subsequent refresh failure with retained full-file data surfaces the error and disables stale commits.
+    state.fullStatus = {
+      data: retainedFullStatus,
+      error: "Failed to refresh working tree files.",
+      isPending: false,
+      refresh: retry,
+    };
+    sheet.refresh();
+    expect(state.texts.find((t) => t.accessibilityRole === "alert")?.children).toBe(
+      "Failed to refresh working tree files.",
+    );
+    expect(state.pressables.some((p) => p.accessibilityLabel === "stale.ts")).toBe(false);
+    expect(state.buttons.find((b) => b.label === "Deselect all")).toBeUndefined();
+    expect(sheet.textContent()).not.toContain("selected");
+    expect(state.buttons.find((b) => b.label === "Commit changes")?.disabled).toBe(true);
+    expect(state.buttons.find((b) => b.label === "Commit on a new branch")?.disabled).toBe(true);
+    const refreshRetryButton = state.buttons.find((b) => b.label === "Try again");
+    expect(refreshRetryButton).toBeDefined();
+    act(() => refreshRetryButton!.onPress());
+    expect(retry).toHaveBeenCalledTimes(2);
+
+    // While the retry is in flight, stale retained files stay hidden and uncommittable.
+    state.fullStatus = {
+      data: retainedFullStatus,
+      error: "Failed to refresh working tree files.",
+      isPending: true,
+      refresh: retry,
+    };
+    sheet.refresh();
+    expect(state.texts.find((t) => t.accessibilityRole === "alert")).toBeUndefined();
+    expect(state.pressables.some((p) => p.accessibilityLabel === "stale.ts")).toBe(false);
+    expect(state.buttons.find((b) => b.label === "Commit changes")?.disabled).toBe(true);
+    expect(state.buttons.find((b) => b.label === "Commit on a new branch")?.disabled).toBe(true);
+
+    // Settling cleanly restores the current working tree view.
     state.fullStatus = {
       data: {
         refName: "feature/test",

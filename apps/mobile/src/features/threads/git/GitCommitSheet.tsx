@@ -73,11 +73,12 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
 
   const commitStatus = gitStatus.data ?? slimGitStatus.data;
   const hasFullFiles = commitStatus !== null && commitStatus.workingTree.filesOmitted !== true;
-  const isFilesLoading = !hasFullFiles && Boolean(gitStatus.isPending);
-  const filesError =
-    !hasFullFiles && !isFilesLoading ? (gitStatus.error ?? slimGitStatus.error ?? null) : null;
+  const rawFilesError = gitStatus.error ?? (!hasFullFiles ? slimGitStatus.error : null) ?? null;
+  const isFilesLoading = Boolean(gitStatus.isPending) && (!hasFullFiles || rawFilesError !== null);
+  const filesError = isFilesLoading ? null : rawFilesError;
+  const hasCurrentFiles = hasFullFiles && rawFilesError === null;
   const isDefaultRef = commitStatus?.isDefaultRef ?? false;
-  const allFiles = hasFullFiles ? commitStatus.workingTree.files : [];
+  const allFiles = hasCurrentFiles ? commitStatus.workingTree.files : [];
 
   const selectionKey =
     selectedThread !== null && selectedThreadCwd !== null
@@ -214,7 +215,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             <Text className="text-base font-t3-bold text-foreground">
               <T>Changed files</T>
             </Text>
-            {hasFullFiles ? (
+            {hasCurrentFiles ? (
               <Text className="text-xs text-foreground-muted">
                 <T>
                   <Var>{selectedFiles.length}</Var> of <Var>{allFiles.length}</Var> selected · +
@@ -261,7 +262,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
               }}
             />
           </View>
-        ) : !hasFullFiles || allFiles.length === 0 ? (
+        ) : !hasCurrentFiles || allFiles.length === 0 ? (
           <Text className="py-4 text-sm text-foreground-muted">
             <T>No changed files to commit.</T>
           </Text>
