@@ -456,11 +456,7 @@ export function pullRequestSurface(target: {
 
 const PENDING_PULL_REQUEST_REVEALS_KEY = "t3code:pending-pr-reveals";
 
-interface StashedThreadPullRequestReveals {
-  readonly isOpen: boolean;
-  readonly activeSurfaceId: string | null;
-  readonly surfaces: ReadonlyArray<PullRequestSurface & { readonly revealUrl: string }>;
-}
+type StashedPullRequestSurface = PullRequestSurface & { readonly revealUrl: string };
 
 const VALID_PULL_REQUEST_DETAIL_TABS = new Set<PullRequestDetailTab>([
   "summary",
@@ -500,19 +496,20 @@ function clearPendingPullRequestReveals(): void {
   }
 }
 
-function parseStashedPullRequestSurface(
-  value: unknown,
-): (PullRequestSurface & { readonly revealUrl: string }) | null {
+function parseStashedPullRequestSurface(value: unknown): StashedPullRequestSurface | null {
   if (!value || typeof value !== "object") return null;
   const candidate = value as Record<string, unknown>;
   if (
     candidate.kind !== "pull-request" ||
     typeof candidate.projectId !== "string" ||
+    candidate.projectId.length === 0 ||
     typeof candidate.repository !== "string" ||
+    candidate.repository.length === 0 ||
     typeof candidate.number !== "number" ||
     !Number.isInteger(candidate.number) ||
     candidate.number <= 0 ||
-    typeof candidate.revealUrl !== "string"
+    typeof candidate.revealUrl !== "string" ||
+    candidate.revealUrl.length === 0
   ) {
     return null;
   }
@@ -521,23 +518,27 @@ function parseStashedPullRequestSurface(
     VALID_PULL_REQUEST_DETAIL_TABS.has(candidate.detailTab as PullRequestDetailTab)
       ? (candidate.detailTab as PullRequestDetailTab)
       : undefined;
-  return {
-    ...pullRequestSurface({
-      ...(typeof candidate.environmentId === "string"
-        ? { environmentId: candidate.environmentId }
-        : {}),
-      projectId: candidate.projectId,
-      ...(typeof candidate.host === "string" ? { host: candidate.host } : {}),
-      repository: candidate.repository,
-      number: candidate.number,
-      ...(typeof candidate.url === "string" ? { url: candidate.url } : {}),
-      ...(detailTab === undefined ? {} : { detailTab }),
-    }),
-    revealUrl: candidate.revealUrl,
-  };
+  try {
+    return {
+      ...pullRequestSurface({
+        ...(typeof candidate.environmentId === "string"
+          ? { environmentId: candidate.environmentId }
+          : {}),
+        projectId: candidate.projectId,
+        ...(typeof candidate.host === "string" ? { host: candidate.host } : {}),
+        repository: candidate.repository,
+        number: candidate.number,
+        ...(typeof candidate.url === "string" ? { url: candidate.url } : {}),
+        ...(detailTab === undefined ? {} : { detailTab }),
+      }),
+      revealUrl: candidate.revealUrl,
+    };
+  } catch {
+    return null;
+  }
 }
 
-function readPendingPullRequestReveals(): Record<string, StashedThreadPullRequestReveals> | null {
+function readPendingPullRequestReveals(): Record<string, StashedPullRequestSurface> | null {
   try {
     const storage = getSessionStorage();
     if (!storage) return null;
@@ -546,20 +547,11 @@ function readPendingPullRequestReveals(): Record<string, StashedThreadPullReques
     storage.removeItem(PENDING_PULL_REQUEST_REVEALS_KEY);
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object") return null;
-    const result: Record<string, StashedThreadPullRequestReveals> = {};
-    for (const [threadKey, rawEntry] of Object.entries(parsed as Record<string, unknown>)) {
-      if (isPullRequestsPanelKey(threadKey) || !rawEntry || typeof rawEntry !== "object") continue;
-      const entry = rawEntry as Record<string, unknown>;
-      if (typeof entry.isOpen !== "boolean" || !Array.isArray(entry.surfaces)) continue;
-      const surfaces = entry.surfaces
-        .map(parseStashedPullRequestSurface)
-        .filter(
-          (item): item is PullRequestSurface & { readonly revealUrl: string } => item !== null,
-        );
-      if (surfaces.length === 0) continue;
-      const activeSurfaceId =
-        typeof entry.activeSurfaceId === "string" ? entry.activeSurfaceId : null;
-      result[threadKey] = { isOpen: entry.isOpen, activeSurfaceId, surfaces };
+    const result: Record<string, StashedPullRequestSurface> = {};
+    for (const [threadKey, rawSurface] of Object.entries(parsed as Record<string, unknown>)) {
+      if (isPullRequestsPanelKey(threadKey)) continue;
+      const surface = parseStashedPullRequestSurface(rawSurface);
+      if (surface !== null) result[threadKey] = surface;
     }
     return Object.keys(result).length > 0 ? result : null;
   } catch {
@@ -568,21 +560,14 @@ function readPendingPullRequestReveals(): Record<string, StashedThreadPullReques
 }
 
 function stashPendingPullRequestReveals(byThreadKey: Record<string, ThreadRightPanelState>): void {
-  const pending: Record<string, StashedThreadPullRequestReveals> = {};
+  const pending: Record<string, StashedPullRequestSurface> = {};
   for (const [threadKey, threadState] of Object.entries(byThreadKey)) {
-    if (isPullRequestsPanelKey(threadKey)) continue;
-    const surfaces: Array<PullRequestSurface & { readonly revealUrl: string }> = [];
-    for (const surface of threadState.surfaces) {
-      if (surface.kind === "pull-request" && surface.revealUrl !== undefined) {
-        surfaces.push({ ...surface, revealUrl: surface.revealUrl });
-      }
-    }
-    if (surfaces.length > 0) {
-      pending[threadKey] = {
-        isOpen: threadState.isOpen,
-        activeSurfaceId: threadState.activeSurfaceId,
-        surfaces,
-      };
+    if (isPullRequestsPanelKey(threadKey) || !threadState.isOpen) continue;
+    const active = threadState.surfaces.find(
+      (surface) => surface.id === threadState.activeSurfaceId,
+    );
+    if (active?.kind === "pull-request" && active.revealUrl !== undefined) {
+      pending[threadKey] = { ...active, revealUrl: active.revealUrl };
     }
   }
   try {
@@ -601,49 +586,26 @@ function stashPendingPullRequestReveals(byThreadKey: Record<string, ThreadRightP
 function restorePendingPullRequestReveals(state: RightPanelStoreState): RightPanelStoreState {
   const pending = readPendingPullRequestReveals();
   if (!pending) return state;
-  let changed = false;
   const byThreadKey: Record<string, ThreadRightPanelState> = { ...state.byThreadKey };
-  for (const [threadKey, stashed] of Object.entries(pending)) {
+  for (const [threadKey, surface] of Object.entries(pending)) {
     const threadState = byThreadKey[threadKey] ?? EMPTY_THREAD_STATE;
-    const surfaces = [...threadState.surfaces];
-    let threadChanged = false;
-    for (const surface of stashed.surfaces) {
-      const existingIndex = surfaces.findIndex((entry) => entry.id === surface.id);
-      const existing = existingIndex >= 0 ? surfaces[existingIndex] : undefined;
-      if (existing?.kind === "pull-request") {
-        if (existing.revealUrl !== surface.revealUrl) {
-          surfaces[existingIndex] = { ...existing, revealUrl: surface.revealUrl };
-          threadChanged = true;
-        }
-      } else if (existing === undefined) {
-        surfaces.push(surface);
-        threadChanged = true;
-      }
-    }
-    const nextIsOpen = stashed.isOpen;
-    const nextActiveSurfaceId =
-      stashed.activeSurfaceId !== null &&
-      surfaces.some((entry) => entry.id === stashed.activeSurfaceId)
-        ? stashed.activeSurfaceId
-        : threadState.activeSurfaceId !== null &&
-            surfaces.some((entry) => entry.id === threadState.activeSurfaceId)
-          ? threadState.activeSurfaceId
-          : (surfaces[0]?.id ?? null);
-    if (
-      threadChanged ||
-      threadState.isOpen !== nextIsOpen ||
-      threadState.activeSurfaceId !== nextActiveSurfaceId
-    ) {
-      changed = true;
+    const existing = threadState.surfaces.find((entry) => entry.id === surface.id);
+    if (existing?.kind === "pull-request") {
       byThreadKey[threadKey] = {
         ...threadState,
-        isOpen: nextIsOpen,
-        activeSurfaceId: nextActiveSurfaceId,
-        surfaces,
+        isOpen: true,
+        activeSurfaceId: surface.id,
+        surfaces: threadState.surfaces.map((entry) =>
+          entry.id === surface.id && entry.kind === "pull-request"
+            ? { ...entry, revealUrl: surface.revealUrl }
+            : entry,
+        ),
       };
+    } else {
+      byThreadKey[threadKey] = upsertSurface(threadState, surface, true);
     }
   }
-  return changed ? { ...state, byThreadKey } : state;
+  return { ...state, byThreadKey };
 }
 
 /** A pending link belongs to the click that made it, not to a reload or a reopen. */
