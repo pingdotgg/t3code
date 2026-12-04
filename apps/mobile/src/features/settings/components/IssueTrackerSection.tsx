@@ -69,8 +69,8 @@ export function IssueTrackerSection(props: { readonly environments: readonly Set
             environment={environment}
             title={
               props.environments.length > 1
-                ? gt("Issue trackers · {environment}", { environment: environment.label })
-                : gt("Issue trackers")
+                ? gt`Issue trackers · ${{ environment: environment.label }}`
+                : gt`Issue trackers`
             }
           />
         ) : null,
@@ -99,7 +99,7 @@ function EnvironmentTrackers(props: {
     return query.error ? (
       <SettingsSection title={props.title} footer={query.error}>
         <View className="p-4">
-          <Button label={gt("Try again")} tone="secondary" onPress={query.refresh} />
+          <Button label={gt`Try again`} tone="secondary" onPress={query.refresh} />
         </View>
       </SettingsSection>
     ) : null;
@@ -192,7 +192,7 @@ export function IssueTrackerCredentialForm(props: {
       return;
     }
     const error = squashAtomCommandFailure(result);
-    setFailure(issueTrackerConnectFailure(error) ?? gt("The request failed."));
+    setFailure(issueTrackerConnectFailure(error) ?? gt`The request failed.`);
   };
   const helpUrl = tracker.credential.helpUrl;
   const locked = props.disabled || busy;
@@ -214,7 +214,7 @@ export function IssueTrackerCredentialForm(props: {
       <SecretTextInput
         accessibilityLabel={tracker.credential.label}
         placeholder={
-          replacing ? gt("Saved. Enter a new value to replace it") : tracker.credential.label
+          replacing ? gt`Saved. Enter a new value to replace it` : tracker.credential.label
         }
         value={draft}
         onChangeText={setDraft}
@@ -231,7 +231,7 @@ export function IssueTrackerCredentialForm(props: {
       <View className="flex-row flex-wrap justify-end gap-2">
         {helpUrl ? (
           <Button
-            label={gt("Create one")}
+            label={gt`Create one`}
             tone="text"
             size="compact"
             onPress={() => void tryOpenExternalUrl(helpUrl)}
@@ -239,7 +239,7 @@ export function IssueTrackerCredentialForm(props: {
         ) : null}
         {replacing ? (
           <Button
-            label={gt("Disconnect")}
+            label={gt`Disconnect`}
             tone="secondary"
             size="compact"
             disabled={locked}
@@ -249,8 +249,8 @@ export function IssueTrackerCredentialForm(props: {
         <Button
           label={
             replacing
-              ? gt("Replace", { $context: "verb, replaces a saved credential" })
-              : gt("Connect", { $context: "verb, connects an issue tracker" })
+              ? gt({ context: "verb, replaces a saved credential" })`Replace`
+              : gt({ context: "verb, connects an issue tracker" })`Connect`
           }
           tone="primary"
           size="compact"
@@ -315,15 +315,11 @@ export function IssueTrackerProjectRows(props: {
     return (
       <Menu
         key={project.id}
-        title={gt("{tracker} {scope} for {project}", {
-          tracker: tracker.displayName,
-          scope: tracker.scopeNoun,
-          project: project.title,
-        })}
+        title={gt`${{ tracker: tracker.displayName }} ${{ scope: tracker.scopeNoun }} for ${{ project: project.title }}`}
         actions={[
           {
             id: UNBOUND,
-            title: gt("Not bound"),
+            title: gt`Not bound`,
             state: value.length === 0 ? "on" : "off",
             attributes: { disabled: locked },
           },
@@ -342,7 +338,7 @@ export function IssueTrackerProjectRows(props: {
           valuePosition="trailing"
           value={
             value.length === 0
-              ? gt("Not bound")
+              ? gt`Not bound`
               : value
                   .map((key) => tracker.scopes.find((scope) => scope.key === key)?.name ?? key)
                   .join(", ")

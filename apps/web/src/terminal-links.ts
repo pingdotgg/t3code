@@ -1,3 +1,4 @@
+import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { isMacPlatform } from "./lib/utils";
 
@@ -40,9 +41,9 @@ const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*
 // Bare paths start only at a segment boundary: hover detection runs this on
 // every frame, so separator-free output must not be rescanned at every suffix.
 // Parenthesized path segments need a following slash to distinguish compiler locations.
-// A bare `name.ext` needs `:line:col` or a TS location after it, so prose and `host:port` stay text.
+// A bare `name.ext` needs `:line:col`, a TS location, or a line-start Bash `: line N:` after it.
 const FILE_PATH_PATTERN =
-  /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) TS\d+:))?/gu;
+  /(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)[^\s"'`<>]+|(?<![\p{L}\p{M}\p{N}._$+@-])[\p{L}\p{M}\p{N}._$+@-]+(?:(?:[\\/](?:[\p{L}\p{M}\p{N}._$+@-]|\[{1,2}[\p{L}\p{M}\p{N}._-]+\]{1,2}|\([\p{L}\p{M}\p{N}._-]+\)(?=[\\/]))+)+|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|\(\d+,\d+\):\s+(?:error|warning) TS\d+:))(?:(?::\d+){1,2}|\(\d+,\d+\)(?=:\s+(?:error|warning) (?:TS|CS)\d+:))?|^[\p{L}\p{M}\p{N}._$+@-]+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+:)/gu;
 const QUOTED_FILE_PATH_PATTERN =
   /(["'`])(?<path>(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\|[\p{L}\p{M}\p{N}._ -]+[\\/])[^\r\n]*?|[\p{L}\p{M}\p{N}._ -]+\.[\p{L}\p{M}\p{N}_-]+(?::\d+){0,2})\1(?<position>(?::\d+){0,2})/gu;
 // The `:line` or `:line:col` that grep, ripgrep and Ruby backtraces follow with a colon and text.
@@ -56,6 +57,11 @@ const BRACKETED_POSITION_PATTERN = /(?<![\\/]):\[(\d+)(?:,(\d+))?\]$/u;
 // number is read from the text after it.
 const LINE_WORD_PATTERN = /(?<![\\/]):line$/u;
 const NUMBER_AFTER_LINE_WORD_PATTERN = /^ (\d+)\b/u;
+// The `, line 12` that a Python traceback puts after the quoted file name, and the ` line: 12`
+// that Gradle puts after `Build file '...'`.
+const LINE_AFTER_QUOTE_PATTERN = /^(?:", line |' line: )(\d+)\b/u;
+// The `: line 3` of bash, the ` on line 3` of PHP and the ` line 3` of Perl after a bare path.
+const LINE_AFTER_PATH_PATTERN = /^(?::| on)? line (\d+)\b/u;
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
 // the candidate stops at the `>`.
 const POSITION_BEFORE_FUNCTION_PATTERN = /^.+[^\\/]\(\d+\)(?=[\p{L}\p{M}\p{N}_]+\(\)-?$)/u;
@@ -72,27 +78,59 @@ const SCHEME_URL_PATTERN = /(?<![A-Za-z\d+.-])[+-]?[A-Za-z][A-Za-z\d+.-]+:\/\/[^
 // path wholly inside the tail is dropped, so `src/contact@support.vue:12:3` keeps its link.
 const SCP_REMOTE_PATTERN = /(?<![\w.@-])[\w.-]+@[\w.-]+:[^\s"'`<>]+/gu;
 
-function trimClosingDelimiters(value: string, kind: TerminalLinkKind): string {
-  const output = value.replace(
-    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN,
-    "",
-  );
+function trimClosingDelimiters(rawValue: string, kind: TerminalLinkKind, emphasis: string): string {
+  // A URL or path that is ASCII up to a full-width mark ends there, as the chat renderer ends it.
+  const stop = scriptPunctuationAfterAscii(rawValue);
+  const value = stop > 0 ? rawValue.slice(0, stop) : rawValue;
+  const trailingPunctuation =
+    kind === "path" ? TRAILING_PATH_PUNCTUATION_PATTERN : TRAILING_PUNCTUATION_PATTERN;
+  const unpunctuated = value.replace(trailingPunctuation, "");
+  // Only the marks that close `**https://example.com**` go; `https://example.com/?q=*` keeps its own.
+  const closesEmphasis = emphasis.length > 0 && unpunctuated.endsWith(emphasis);
+  const output = closesEmphasis
+    ? unpunctuated.slice(0, -emphasis.length).replace(trailingPunctuation, "")
+    : unpunctuated;
   if (output.length === 0) return output;
+  const excess = new Map<string, number>(
+    (
+      [
+        ["(", ")"],
+        ["[", "]"],
+        ["{", "}"],
+      ] as const
+    ).map(([open, close]) => [close, output.split(close).length - output.split(open).length]),
+  );
   let end = output.length;
+  // Walk the suffix in order so mixed wrappers such as `[(url)]` peel from the outside in.
+  for (let close = output.charAt(end - 1); (excess.get(close) ?? 0) > 0;) {
+    excess.set(close, (excess.get(close) ?? 0) - 1);
+    end -= 1;
+    close = output.charAt(end - 1);
+  }
+  // Peeling a closer can expose sentence punctuation, as in `(see https://example.com/docs.)`.
+  const peeled = output.slice(0, end).replace(trailingPunctuation, "");
+  // It can also expose the closing marks, as in `(**https://example.com**)`, if none went yet.
+  return !closesEmphasis && end < output.length && emphasis.length > 0 && peeled.endsWith(emphasis)
+    ? trimClosingDelimiters(peeled.slice(0, -emphasis.length), kind, "")
+    : peeled;
+}
 
-  const trimUnbalanced = (open: string, close: string) => {
-    if (output[end - 1] !== close) return;
-    let excess = output.split(close).length - output.split(open).length;
-    while (excess > 0 && output[end - 1] === close) {
-      end -= 1;
-      excess -= 1;
-    }
-  };
-
-  trimUnbalanced("(", ")");
-  trimUnbalanced("[", "]");
-  trimUnbalanced("{", "}");
-  return output.slice(0, end);
+// The marks that open `**see (https://example.com)**` and are still open at the URL. A run opens
+// only after a space or opening bracket, as in Markdown, so `src/*.ts` and `2*3` do not; a run
+// after text closes the open run of the same length. Code spans hold no emphasis.
+function openingEmphasisBefore(line: string, start: number): string {
+  const text = line.slice(0, start).replace(/`[^`]*`/gu, (span) => " ".repeat(span.length));
+  // A backtick left open before the link and closed after it puts the link in a code span.
+  if (text.includes("`") && line.indexOf("`", start) !== -1) return "";
+  const open: string[] = [];
+  for (const run of text.matchAll(/\*+/gu)) {
+    const before = text.charAt(run.index - 1);
+    const after = text.charAt(run.index + run[0].length);
+    if (/^[\s([{]?$/u.test(before)) {
+      if (after !== "" && !/\s/u.test(after)) open.push(run[0]);
+    } else if (open.at(-1) === run[0]) open.pop();
+  }
+  return open.at(-1) ?? "";
 }
 
 function toPosition(_: string, row: string, column?: string): string {
@@ -119,7 +157,17 @@ function collectMatches(
     const start = rawMatch.index + (quotedPath === undefined ? 0 : 1);
     if (start < 0 || raw.length === 0) continue;
 
-    const trimmed = quotedPath === undefined ? trimClosingDelimiters(raw, kind) : raw;
+    let emphasisStart = start;
+    while (line.charAt(emphasisStart - 1) === "*") emphasisStart -= 1;
+    const emphasis = line.slice(emphasisStart, start);
+    const trimmed =
+      quotedPath === undefined
+        ? trimClosingDelimiters(
+            raw,
+            kind,
+            emphasis || (raw.includes("*") ? openingEmphasisBefore(line, start) : ""),
+          )
+        : raw;
     if (trimmed.length === 0) continue;
     if (kind === "path" && isTerminalUrl(trimmed)) continue;
 
@@ -150,9 +198,15 @@ function collectMatches(
       kind === "path" && quotedPath === undefined
         ? POSITION_BEFORE_FUNCTION_PATTERN.exec(text)?.[0]
         : undefined;
+    const lineAfterPath =
+      kind === "path" && !/:\d+(?:-\d+)?$/u.test(trimmed)
+        ? (quotedPath !== undefined ? LINE_AFTER_QUOTE_PATTERN : LINE_AFTER_PATH_PATTERN).exec(
+            line.slice(start + trimmed.length),
+          )?.[1]
+        : undefined;
     const candidate: TerminalLinkMatch = {
       kind,
-      text,
+      text: lineAfterPath === undefined ? text : `${text}:${lineAfterPath}`,
       start,
       // A position outside quotes spans the closing quote in the terminal buffer.
       end: start + trimmed.length + (rawMatch.groups?.position ? 1 : 0),

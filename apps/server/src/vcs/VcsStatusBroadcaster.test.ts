@@ -1,6 +1,7 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
 import { assert, it, describe } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as ByteSize from "effect/ByteSize";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -11,6 +12,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Scope from "effect/Scope";
 import * as Scheduler from "effect/Scheduler";
@@ -83,6 +85,7 @@ function layerTestFor(state: {
   refSnapshot?: string | null;
   worktreeStamp?: string | null;
   recheckPollStamp?: Effect.Effect<string | null>;
+  refsGeneration?: number;
   digestReads?: Array<string | undefined>;
   remoteStatusError?: GitManagerError;
   backgroundWorkEnabled?: boolean;
@@ -96,6 +99,7 @@ function layerTestFor(state: {
   pullCurrentBranch?: GitWorkflowService.GitWorkflowService["Service"]["pullCurrentBranch"];
   headPath?: string;
   headPathCalls?: number;
+  beforeHeadPath?: Effect.Effect<void>;
   failLocalStatus?: boolean;
   onLocalStatusFailure?: Effect.Effect<void>;
 }) {
@@ -155,6 +159,7 @@ function layerTestFor(state: {
                   inputStamp: state.refSnapshot ?? "refs",
                   inputStampAfterLookup:
                     state.recheckPollStamp ?? Effect.succeed(state.refSnapshot ?? "refs"),
+                  refsGeneration: state.refsGeneration ?? 1,
                   details: {
                     isRepo: state.currentLocalStatus.isRepo,
                     branch,
@@ -233,10 +238,14 @@ function layerTestFor(state: {
           }),
         ...(state.pullCurrentBranch ? { pullCurrentBranch: state.pullCurrentBranch } : {}),
         headPath: () =>
-          Effect.sync(() => {
-            state.headPathCalls = (state.headPathCalls ?? 0) + 1;
-            return state.headPath ?? null;
-          }),
+          (state.beforeHeadPath ?? Effect.void).pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                state.headPathCalls = (state.headPathCalls ?? 0) + 1;
+                return state.headPath ?? null;
+              }),
+            ),
+          ),
       }),
     ),
   );
@@ -304,15 +313,16 @@ describe("VcsStatusBroadcaster", () => {
           assert.equal(state.remoteStatusCalls, remoteCalls);
         }
 
+        // These sources cache totals without branch changes, which a status read replaces.
+        const reread = source === "passive subscriptions" || source === "local refreshes" ? 1 : 0;
         const localCalls = state.localStatusCalls;
-        yield* Stream.runHead(
-          broadcaster.streamStatus({ cwd: "/visited-repo-999", includeRemote: false }),
-        );
-        assert.equal(state.localStatusCalls, localCalls);
-        yield* Stream.runHead(
-          broadcaster.streamStatus({ cwd: "/visited-repo-0", includeRemote: false }),
-        );
-        assert.equal(state.localStatusCalls, localCalls + 1);
+        const invalidations = state.localInvalidationCalls;
+        yield* broadcaster.getStatus({ cwd: "/visited-repo-999" });
+        assert.equal(state.localStatusCalls, localCalls + reread);
+        assert.equal(state.localInvalidationCalls, invalidations + reread);
+        yield* broadcaster.getStatus({ cwd: "/visited-repo-0" });
+        assert.equal(state.localStatusCalls, localCalls + reread + 1);
+        assert.equal(state.localInvalidationCalls, invalidations + reread);
       }).pipe(Effect.provide(layerTestFor(state)));
     },
   );
@@ -348,17 +358,17 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(Option.getOrThrow(snapshot), {
         _tag: "snapshot",
         local: baseLocalStatus,
-        remote: remoteStatusWithPr,
+        remote: { ...remoteStatusWithPr, refsRevision: 1 },
       });
       assert.equal(state.localStatusCalls, localCalls);
       assert.equal(state.remoteStatusCalls, remoteCalls);
       // Turn completion skips a cwd it has no snapshot for.
       const turnEndRemote = { ...remoteStatusWithPr, aheadCount: 1 };
       state.currentRemoteStatus = turnEndRemote;
-      assert.deepStrictEqual(
-        yield* broadcaster.refreshPullRequestStatus("/active-repo"),
-        turnEndRemote,
-      );
+      assert.deepStrictEqual(yield* broadcaster.refreshPullRequestStatus("/active-repo"), {
+        ...turnEndRemote,
+        refsRevision: 1,
+      });
 
       yield* Scope.close(subscription, Exit.void);
       for (let index = 1_000; index < 2_000; index += 1) {
@@ -367,6 +377,37 @@ describe("VcsStatusBroadcaster", () => {
       const releasedCalls = state.localStatusCalls;
       yield* broadcaster.getStatus({ cwd: "/active-repo" });
       assert.equal(state.localStatusCalls, releasedCalls + 1);
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
+
+  it.effect("a reopened subscription reads totals changed while none was open", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      backgroundWorkEnabled: false,
+    };
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      const open = Stream.runHead(broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }));
+      yield* open;
+      // An unwatched read refills both caches before the change below.
+      yield* broadcaster.refreshLocalStatus("/repo");
+      const invalidations = state.localInvalidationCalls;
+      state.currentLocalStatus = {
+        ...baseLocalStatus,
+        hasWorkingTreeChanges: true,
+        workingTree: { files: [], insertions: 2, deletions: 0 },
+      };
+      assert.deepStrictEqual(Option.getOrThrow(yield* open), {
+        _tag: "snapshot",
+        local: state.currentLocalStatus,
+        remote: null,
+      });
+      assert.equal(state.localInvalidationCalls, invalidations + 1);
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 
@@ -718,10 +759,11 @@ describe("VcsStatusBroadcaster", () => {
 
       state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
       state.currentRemoteStatus = baseRemoteStatus;
+      const invalidations = state.localInvalidationCalls;
       const refreshed = yield* broadcaster.refreshStatus("/repo", { localOnly: true });
       assert.equal(refreshed.refName, "main");
       assert.isNull(refreshed.pr);
-      assert.equal(state.localInvalidationCalls, 1);
+      assert.equal(state.localInvalidationCalls, invalidations + 1);
       assert.equal(state.remoteStatusCalls, 1);
       assert.equal(state.remoteInvalidationCalls, 1);
       assert.deepStrictEqual((yield* Fiber.join(events)).slice(1), [
@@ -1414,6 +1456,45 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(layerTestFor(state)));
   });
 
+  it.effect("a remote poll publishes a new ref revision when only refs moved", () => {
+    const state: Parameters<typeof layerTestFor>[0] = {
+      currentLocalStatus: baseLocalStatus,
+      currentRemoteStatus: baseRemoteStatus,
+      localStatusCalls: 0,
+      remoteStatusCalls: 0,
+      localInvalidationCalls: 0,
+      remoteInvalidationCalls: 0,
+      refsGeneration: 1,
+    };
+
+    return Effect.gen(function* () {
+      const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+      yield* broadcaster.getStatus({ cwd: "/repo" });
+      const remoteUpdates = yield* Queue.unbounded<VcsStatusRemoteResult | null>();
+      const subscribed = yield* Deferred.make<void>();
+      yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
+          if (event._tag === "remoteUpdated") return Queue.offer(remoteUpdates, event.remote);
+          return Effect.void;
+        }),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(subscribed);
+      yield* TestClock.adjust("30 seconds");
+      assert.deepStrictEqual(yield* Queue.take(remoteUpdates), {
+        ...baseRemoteStatus,
+        refsRevision: 1,
+      });
+      state.refsGeneration = 2;
+      yield* TestClock.adjust("30 seconds");
+      assert.deepStrictEqual(yield* Queue.take(remoteUpdates), {
+        ...baseRemoteStatus,
+        refsRevision: 2,
+      });
+    }).pipe(Effect.provide(layerTestFor(state)));
+  });
+
   it.effect("a remote poll that moves no ref does not re-read local status", () => {
     const state: Parameters<typeof layerTestFor>[0] = {
       currentLocalStatus: baseLocalStatus,
@@ -1587,7 +1668,8 @@ describe("VcsStatusBroadcaster", () => {
       }
 
       assert.deepStrictEqual((yield* Fiber.join(turnEnd)).branchChanges, branchChanges);
-      assert.deepStrictEqual(state.localStatusBranchChanges?.slice(-2), [false, true]);
+      // The header then reads its own snapshot, since its subscription starts after the refresh.
+      assert.deepStrictEqual(state.localStatusBranchChanges?.slice(-3), [false, true, true]);
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 
@@ -1663,13 +1745,15 @@ describe("VcsStatusBroadcaster", () => {
     return Effect.gen(function* () {
       const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       const subscribed = yield* Deferred.make<void>();
-      const events = yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
-        Stream.tap((event) =>
-          event._tag === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void,
-        ),
-        Stream.filter((event) => event._tag !== "snapshot"),
-        Stream.take(4),
-        Stream.runCollect,
+      const updates: Array<VcsStatusStreamEvent["_tag"]> = [];
+      const receivedUpdates = yield* Deferred.make<void>();
+      // The subscription stays open so every refresh below runs while totals are watched.
+      yield* broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }).pipe(
+        Stream.runForEach((event) => {
+          if (event._tag === "snapshot") return Deferred.succeed(subscribed, undefined);
+          updates.push(event._tag);
+          return updates.length === 4 ? Deferred.succeed(receivedUpdates, undefined) : Effect.void;
+        }),
         Effect.forkScoped,
       );
       yield* Deferred.await(subscribed);
@@ -1708,8 +1792,9 @@ describe("VcsStatusBroadcaster", () => {
       assert.deepStrictEqual(moved.branchChanges, totals(0).branchChanges);
       assert.isString(moved.refsDigest);
       assert.notEqual(moved.refsDigest, unmoved.refsDigest);
+      yield* Deferred.await(receivedUpdates);
       assert.deepStrictEqual(
-        [...(yield* Fiber.join(events))].map((event) => event._tag),
+        updates,
         // The first refresh adds the totals this palette-style subscription skipped.
         ["localUpdated", "remoteUpdated", "remoteUpdated", "localUpdated"],
       );
@@ -2059,7 +2144,52 @@ describe("VcsStatusBroadcaster", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.live("a terminal commit clears a local-only subscriber's Changes totals", () =>
+  it.live("a terminal git init and checkout update a plain folder's subscribers", () =>
+    Effect.gen(function* () {
+      const cwd = "/project";
+      const gitDir = `${cwd}/.git`;
+      const projectEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const gitDirEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      let headPathReads = 0;
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, isRepo: false, refName: null },
+        currentRemoteStatus: null,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        // The watch start, the probe once the project watch is ready, and the probe for the
+        // `.git` event find no repository: Git has not finished writing it.
+        beforeHeadPath: Effect.sync(() => {
+          if (++headPathReads > 3) state.headPath = `${gitDir}/HEAD`;
+        }),
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          watch: (target, options) =>
+            Stream.fromQueue(target === cwd ? projectEvents : gitDirEvents).pipe(
+              Stream.onStart(Effect.sync(() => options?.onReady?.())),
+            ),
+        }),
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const branches = yield* Stream.toPull(broadcaster.streamBranchStatus({ cwd }));
+        assert.deepEqual(yield* branches, [{ refName: null, isRepo: false }]);
+
+        // Git wrote HEAD before its directory was watched, so no HEAD event arrives.
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "main" };
+        yield* Queue.offer(projectEvents, { _tag: "Create", path: gitDir });
+        assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
+
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "topic" };
+        yield* Queue.offer(gitDirEvents, { _tag: "Update", path: `${gitDir}/HEAD` });
+        assert.deepEqual(yield* branches, [{ refName: "topic", isRepo: true }]);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
+  it.live("a terminal commit or soft reset refreshes local-only Changes totals", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -2090,8 +2220,10 @@ describe("VcsStatusBroadcaster", () => {
       yield* Effect.gen(function* () {
         const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
         const clean = yield* Deferred.make<void>();
+        const restored = yield* Deferred.make<void>();
         const subscribed = yield* Deferred.make<void>();
         let latest: VcsStatusResult | null = null;
+        let cleared = false;
         // The collapsed repository row in Thread Details subscribes like this.
         yield* Stream.runForEach(
           broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
@@ -2099,7 +2231,16 @@ describe("VcsStatusBroadcaster", () => {
             Effect.gen(function* () {
               latest = applyGitStatusStreamEvent(latest, event);
               yield* Deferred.succeed(subscribed, undefined);
-              if (latest.workingTree.files.length === 0) yield* Deferred.succeed(clean, undefined);
+              if (latest.workingTree.files.length === 0) {
+                cleared = true;
+                yield* Deferred.succeed(clean, undefined);
+              } else if (
+                cleared &&
+                latest.workingTree.insertions === 40 &&
+                latest.workingTree.files.length === 1
+              ) {
+                yield* Deferred.succeed(restored, undefined);
+              }
             }),
         ).pipe(Effect.forkScoped);
         yield* Deferred.await(subscribed);
@@ -2115,8 +2256,107 @@ describe("VcsStatusBroadcaster", () => {
 
         const result = yield* Deferred.await(clean).pipe(Effect.timeoutOption("3 seconds"));
         assert.isTrue(Option.isSome(result), "the row kept the committed change counts");
+
+        // What `git reset --soft` does: HEAD and index stay put; HEAD.lock unlinks after the ref moves.
+        state.currentLocalStatus = dirty;
+        const origHeadLock = path.join(gitDir, "ORIG_HEAD.lock");
+        yield* fs.writeFileString(origHeadLock, "88a38bfa\n");
+        yield* fs.rename(origHeadLock, path.join(gitDir, "ORIG_HEAD"));
+        const headLock = path.join(gitDir, "HEAD.lock");
+        yield* fs.writeFileString(headLock, "");
+        yield* fs.writeFileString(refLock, "4b825dc6\n");
+        yield* fs.rename(refLock, path.join(gitDir, "refs", "heads", "main"));
+        yield* fs.remove(headLock);
+
+        yield* Deferred.await(restored);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
+    "a terminal checkout or soft reset in a reftable repository refreshes local status",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const commonDir = yield* fs.makeTempDirectoryScoped({ prefix: "vcs-reftable-watch-" });
+        const gitDir = path.join(commonDir, "worktrees", "feature");
+        const headPath = path.join(gitDir, "HEAD");
+        const headReftableDir = path.join(gitDir, "reftable");
+        const commonReftableDir = path.join(commonDir, "reftable");
+        const headTablesList = path.join(headReftableDir, "tables.list");
+        const commonTablesList = path.join(commonReftableDir, "tables.list");
+        yield* fs.makeDirectory(headReftableDir, { recursive: true });
+        yield* fs.makeDirectory(commonReftableDir, { recursive: true });
+        yield* fs.writeFileString(headPath, "ref: refs/heads/.invalid\n");
+        yield* fs.writeFileString(path.join(gitDir, "commondir"), "../..\n");
+        yield* fs.writeFileString(headTablesList, "0x000000000001-0x000000000001-00000001.ref\n");
+        yield* fs.writeFileString(commonTablesList, "0x000000000001-0x000000000001-00000001.ref\n");
+        const dirty: VcsStatusLocalResult = {
+          ...baseLocalStatus,
+          isDefaultRef: false,
+          refName: "topic",
+          hasWorkingTreeChanges: true,
+          workingTree: {
+            files: [{ path: "lib.txt", insertions: 40, deletions: 0 }],
+            insertions: 40,
+            deletions: 0,
+          },
+        };
+        const state: Parameters<typeof layerTestFor>[0] = {
+          currentLocalStatus: { ...baseLocalStatus, refName: "main" },
+          currentRemoteStatus: null,
+          localStatusCalls: 0,
+          remoteStatusCalls: 0,
+          localInvalidationCalls: 0,
+          remoteInvalidationCalls: 0,
+          headPath,
+        };
+
+        yield* Effect.gen(function* () {
+          const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+          const subscribed = yield* Deferred.make<void>();
+          const switched = yield* Deferred.make<void>();
+          const restored = yield* Deferred.make<void>();
+          let latest: VcsStatusResult | null = null;
+          yield* Stream.runForEach(
+            broadcaster.streamStatus({ cwd: "/repo", includeRemote: false }),
+            (event) =>
+              Effect.gen(function* () {
+                latest = applyGitStatusStreamEvent(latest, event);
+                yield* Deferred.succeed(subscribed, undefined);
+                if (latest.refName === "topic" && latest.workingTree.files.length === 0) {
+                  yield* Deferred.succeed(switched, undefined);
+                } else if (
+                  latest.refName === "topic" &&
+                  latest.workingTree.insertions === 40 &&
+                  latest.workingTree.files.length === 1
+                ) {
+                  yield* Deferred.succeed(restored, undefined);
+                }
+              }),
+          ).pipe(Effect.forkScoped);
+          yield* Deferred.await(subscribed);
+
+          // Per-worktree HEAD moves atomically replace <headDir>/reftable/tables.list.
+          state.currentLocalStatus = { ...baseLocalStatus, isDefaultRef: false, refName: "topic" };
+          const headTablesLock = path.join(headReftableDir, "tables.list.lock");
+          yield* fs.writeFileString(headTablesLock, "0x000000000001-0x000000000002-00000002.ref\n");
+          yield* fs.rename(headTablesLock, headTablesList);
+          yield* Deferred.await(switched);
+
+          // Linked-worktree soft resets without a HEAD reflog (core.logAllRefUpdates=false before
+          // worktree creation) only rewrite commondir/reftable/tables.list.
+          state.currentLocalStatus = dirty;
+          const commonTablesLock = path.join(commonReftableDir, "tables.list.lock");
+          yield* fs.writeFileString(
+            commonTablesLock,
+            "0x000000000001-0x000000000003-00000003.ref\n",
+          );
+          yield* fs.rename(commonTablesLock, commonTablesList);
+          yield* Deferred.await(restored);
+        }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("a terminal checkout updates the branch before pending detailed status completes", () =>
@@ -2421,10 +2661,13 @@ describe("VcsStatusBroadcaster", () => {
 
         yield* Fiber.interrupt(first);
         yield* Fiber.interrupt(second);
+        const localCalls = state.localStatusCalls;
         yield* subscribe;
         yield* subscribe;
         assert.strictEqual(state.headPathCalls, 2);
-        assert.strictEqual(branchReads, 1);
+        // Nothing watched the index in between, so the first subscriber reads status again.
+        assert.strictEqual(state.localStatusCalls, localCalls + 1);
+        assert.strictEqual(branchReads, 0);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer)),
   );
@@ -2537,6 +2780,212 @@ describe("VcsStatusBroadcaster", () => {
         gitDirExists = false;
         yield* Queue.offer(events, { _tag: "Remove", path: gitDir });
         yield* Deferred.await(closed);
+      }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+    }),
+  );
+
+  const fakeDirectoryInfo: FileSystem.File.Info = {
+    type: "Directory",
+    mtime: Option.none(),
+    atime: Option.none(),
+    birthtime: Option.none(),
+    dev: 0n,
+    ino: Option.none(),
+    mode: 0o755,
+    nlink: Option.none(),
+    uid: Option.none(),
+    gid: Option.none(),
+    rdev: Option.none(),
+    size: ByteSize.bytes(0),
+    blksize: Option.none(),
+    blocks: Option.none(),
+  };
+
+  it.effect(
+    "a reftable HEAD watch filters non-update events, survives reftable removal, and closes all watches when gitDir is removed",
+    () =>
+      Effect.gen(function* () {
+        const commonDir = "/repo/.git";
+        const gitDir = `${commonDir}/worktrees/feature`;
+        const headReftableDir = `${gitDir}/reftable`;
+        const commonReftableDir = `${commonDir}/reftable`;
+        const headEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        const headReftableEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        const headReftablePulls = yield* Queue.unbounded<void>();
+        const commonReftableEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+        const headClosed = yield* Deferred.make<void>();
+        const headReftableClosed = yield* Deferred.make<void>();
+        const commonReftableClosed = yield* Deferred.make<void>();
+        let gitDirExists = true;
+        let headReftableExists = true;
+        let branchReads = 0;
+        const state: Parameters<typeof layerTestFor>[0] = {
+          currentLocalStatus: { ...baseLocalStatus, refName: "main" },
+          currentRemoteStatus: null,
+          localStatusCalls: 0,
+          remoteStatusCalls: 0,
+          localInvalidationCalls: 0,
+          remoteInvalidationCalls: 0,
+          headPath: `${gitDir}/HEAD`,
+          branchRead: () =>
+            Effect.sync(() => {
+              branchReads += 1;
+              return state.currentLocalStatus.refName;
+            }),
+          fileSystem: FileSystem.makeNoop({
+            realPath: (target) => Effect.succeed(target),
+            exists: (target) =>
+              Effect.succeed(
+                target === gitDir
+                  ? gitDirExists
+                  : target === headReftableDir
+                    ? headReftableExists
+                    : true,
+              ),
+            readFileString: (target) =>
+              target === `${gitDir}/commondir`
+                ? Effect.succeed("../..\n")
+                : Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "FileSystem",
+                      method: "readFileString",
+                    }),
+                  ),
+            stat: (target) =>
+              target === headReftableDir || target === commonReftableDir
+                ? Effect.succeed(fakeDirectoryInfo)
+                : Effect.fail(
+                    PlatformError.systemError({
+                      _tag: "NotFound",
+                      module: "FileSystem",
+                      method: "stat",
+                    }),
+                  ),
+            watch: (target, options) => {
+              if (target === headReftableDir) {
+                return Stream.fromEffectRepeat(
+                  Queue.offer(headReftablePulls, undefined).pipe(
+                    Effect.andThen(Queue.take(headReftableEvents)),
+                  ),
+                ).pipe(
+                  Stream.onStart(Effect.sync(() => options?.onReady?.())),
+                  Stream.ensuring(Deferred.succeed(headReftableClosed, undefined)),
+                );
+              }
+              const queue = target === commonReftableDir ? commonReftableEvents : headEvents;
+              const closed = target === commonReftableDir ? commonReftableClosed : headClosed;
+              return Stream.fromQueue(queue).pipe(
+                Stream.onStart(Effect.sync(() => options?.onReady?.())),
+                Stream.ensuring(Deferred.succeed(closed, undefined)),
+              );
+            },
+          }),
+        };
+
+        yield* Effect.gen(function* () {
+          const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+          const branches = yield* Stream.toPull(broadcaster.streamBranchStatus({ cwd: "/repo" }));
+          assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
+          assert.strictEqual(branchReads, 1);
+
+          // Drain ignored events before mutating the branch so a broken filter cannot hide behind coalescing.
+          yield* Queue.take(headReftablePulls);
+          yield* Queue.offer(headReftableEvents, { _tag: "Update", path: "tables.list.lock" });
+          yield* Queue.take(headReftablePulls);
+          yield* Queue.offer(headReftableEvents, { _tag: "Remove", path: "tables.list" });
+          yield* Queue.take(headReftablePulls);
+          assert.strictEqual(branchReads, 1);
+
+          state.currentLocalStatus = { ...baseLocalStatus, refName: "topic" };
+          yield* Queue.offer(headReftableEvents, { _tag: "Update", path: "tables.list" });
+          assert.deepEqual(yield* branches, [{ refName: "topic", isRepo: true }]);
+          assert.strictEqual(branchReads, 2);
+
+          // Removing reftable/ alone (e.g. migration to files) keeps the HEAD/index watch alive.
+          headReftableExists = false;
+          yield* Queue.offer(headReftableEvents, { _tag: "Remove", path: headReftableDir });
+          yield* Deferred.await(headReftableClosed);
+          state.currentLocalStatus = { ...baseLocalStatus, refName: "migrated" };
+          yield* Queue.offer(headEvents, { _tag: "Update", path: "HEAD" });
+          assert.deepEqual(yield* branches, [{ refName: "migrated", isRepo: true }]);
+
+          // Removing the worktree gitDir closes both head and shared commondir/reftable watches.
+          gitDirExists = false;
+          yield* Queue.offer(headEvents, { _tag: "Remove", path: gitDir });
+          yield* Deferred.await(headClosed);
+          yield* Deferred.await(commonReftableClosed);
+        }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
+      }),
+  );
+
+  it.effect("a reftable watch failure between stat and watch keeps HEAD tracking alive", () =>
+    Effect.gen(function* () {
+      const commonDir = "/repo/.git";
+      const gitDir = `${commonDir}/worktrees/feature`;
+      const headReftableDir = `${gitDir}/reftable`;
+      const commonReftableDir = `${commonDir}/reftable`;
+      const headEvents = yield* Queue.unbounded<FileSystem.WatchEvent>();
+      const state: Parameters<typeof layerTestFor>[0] = {
+        currentLocalStatus: { ...baseLocalStatus, refName: "main" },
+        currentRemoteStatus: null,
+        localStatusCalls: 0,
+        remoteStatusCalls: 0,
+        localInvalidationCalls: 0,
+        remoteInvalidationCalls: 0,
+        headPath: `${gitDir}/HEAD`,
+        fileSystem: FileSystem.makeNoop({
+          realPath: (target) => Effect.succeed(target),
+          exists: () => Effect.succeed(true),
+          readFileString: (target) =>
+            target === `${gitDir}/commondir`
+              ? Effect.succeed("../..\n")
+              : Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "readFileString",
+                  }),
+                ),
+          stat: (target) =>
+            target === headReftableDir || target === commonReftableDir
+              ? Effect.succeed(fakeDirectoryInfo)
+              : Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "FileSystem",
+                    method: "stat",
+                  }),
+                ),
+          watch: (target, options) => {
+            if (target === headReftableDir) {
+              return Stream.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "FileSystem",
+                  method: "watch",
+                }),
+              );
+            }
+            if (target === commonReftableDir) {
+              return Stream.die(new Error("ENOENT: reftable removed before fs.watch"));
+            }
+            return Stream.fromQueue(headEvents).pipe(
+              Stream.onStart(Effect.sync(() => options?.onReady?.())),
+            );
+          },
+        }),
+      };
+
+      yield* Effect.gen(function* () {
+        const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
+        const branches = yield* Stream.toPull(broadcaster.streamBranchStatus({ cwd: "/repo" }));
+        assert.deepEqual(yield* branches, [{ refName: "main", isRepo: true }]);
+
+        // Both optional reftable watches failed at startup; HEAD tracking still works.
+        state.currentLocalStatus = { ...baseLocalStatus, refName: "after-failure" };
+        yield* Queue.offer(headEvents, { _tag: "Update", path: "HEAD" });
+        assert.deepEqual(yield* branches, [{ refName: "after-failure", isRepo: true }]);
       }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
     }),
   );
@@ -2792,7 +3241,8 @@ it.effect("serializes branch reads with detailed refresh publication", () => {
       .streamStatus({ cwd: "/repo", includeRemote: false })
       .pipe(Stream.runHead, Effect.flatMap(Effect.fromOption));
     assert.equal(result._tag === "snapshot" && result.local.refName, "new");
-    assert.equal(state.localStatusCalls, 1);
+    // The refresh and the first subscriber's own read.
+    assert.equal(state.localStatusCalls, 2);
   }).pipe(Effect.provide(layerTestFor(state)));
 });
 
