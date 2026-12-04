@@ -133,6 +133,8 @@ function codeSpanEnd(text: string, start: number): number {
  * `VIDEO_TAG_MAX_LINES`, so a run of media lines never rescans the whole paragraph each.
  */
 const CODE_SPAN_MAX_LINES = 16;
+/** How far back a paragraph's first backtick is followed before the parse settles the line. */
+const CODE_SPAN_MAX_PARAGRAPH_LINES = 256;
 // Only spaces and tabs make a Markdown blank line; a no-break space is paragraph text.
 const BLANK_LINE_PATTERN = /^[ \t]*\r?$/u;
 // An HTML tag, comment or autolink with a backtick before its `>`.
@@ -140,15 +142,24 @@ const TAG_WITH_BACKTICK_PATTERN = /<[A-Za-z/!?][^<>`]*`[^<>]*>/u;
 
 /**
  * Whether a backtick run on an earlier line of `lines[index]`'s paragraph closes after that line
- * starts. `first` is the earliest line still pending as Markdown. Runs pair as Markdown pairs
- * them, so a paragraph whose code spans all closed costs no parse and keeps its media.
+ * starts. `first` is the earliest line still pending as Markdown, and `firstBacktick` the first
+ * pending line of this paragraph with a backtick, or -1. Runs pair as Markdown pairs them, so a
+ * paragraph whose code spans all closed costs no parse and keeps its media.
  */
-function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: number): boolean {
+function mayStartInCodeSpan(
+  lines: ReadonlyArray<string>,
+  first: number,
+  index: number,
+  firstBacktick: number,
+): boolean {
   let start = index;
   const earliest = Math.max(first, index - CODE_SPAN_MAX_LINES);
   while (start > earliest && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) start -= 1;
-  // The paragraph runs back past the window, so a span may have opened before it.
-  if (start > first && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) return true;
+  // Lines before the paragraph's first backtick cannot open a span, so pairing starts there.
+  if (firstBacktick >= 0 && firstBacktick < start) {
+    if (index - firstBacktick > CODE_SPAN_MAX_PARAGRAPH_LINES) return true;
+    start = firstBacktick;
+  }
   const before = lines.slice(start, index).join("\n");
   if (!before.includes("`")) return false;
   // Raw HTML, autolinks and link destinations or titles consume their backticks, which the
@@ -455,10 +466,15 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   const lines = body.replace(/\r(?!\n)/gu, "\n").split("\n");
   let flowLine: ReturnType<typeof markdownFlowLineLookup> | undefined;
   let tableScannedThrough = -1;
+  let paragraphBacktick = -1;
   let lineStart = baseOffset;
   for (let index = 0; index < lines.length; lineStart += lines[index]!.length + 1, index += 1) {
     const line = lines[index]!;
     if (markdown.length === 0) markdownStart = lineStart;
+    // Pending lines are the ones just before this one; a blank or lifted line ends the paragraph.
+    const previous = markdown.at(-1);
+    if (previous === undefined || BLANK_LINE_PATTERN.test(previous)) paragraphBacktick = -1;
+    else if (paragraphBacktick < 0 && previous.includes("`")) paragraphBacktick = index - 1;
     if (openPre) {
       openPre = !HTML_PRE_END_PATTERN.test(line);
       markdown.push(line);
@@ -565,14 +581,16 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     const bareAttachment = attachmentFromLine(line);
     const isVideoTag = STANDALONE_VIDEO_TAG_PATTERN.test(line);
     // Media inside a code span that opened on an earlier line is part of the example. The parse
-    // settles it; past its budget the line is lifted as before.
+    // settles it; past its budget the line stays Markdown, since a span could not be ruled out.
     if (
       (bareAttachment !== null || isVideoTag) &&
-      mayStartInCodeSpan(lines, index - markdown.length, index) &&
-      (flowLine ??= markdownFlowLineLookup(body))(index + 1) === "inline-code"
+      mayStartInCodeSpan(lines, index - markdown.length, index, paragraphBacktick)
     ) {
-      markdown.push(line);
-      continue;
+      const kind = (flowLine ??= markdownFlowLineLookup(body))(index + 1);
+      if (kind === null || kind === "inline-code") {
+        markdown.push(line);
+        continue;
+      }
     }
     if (bareAttachment !== null) {
       flushMarkdown();

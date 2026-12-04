@@ -82,7 +82,8 @@ export function markdownFlowLineLookup(source: string) {
     if (!chunk) return undefined;
     if (kinds === undefined) {
       const cost = Math.max(chunk.text.length, MIN_FLOW_PARSE_COST);
-      if (cost > remaining) return undefined;
+      // Null, unlike a line the parse did not classify, says the parse never ran.
+      if (cost > remaining) return null;
       remaining -= cost;
       kinds = classifyFlowLines(chunk.text);
     }

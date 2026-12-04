@@ -428,6 +428,15 @@ describe("pull request body segmentation", () => {
     const filler = Array.from({ length: 17 }, (_, step) => `Line ${step}`).join("\n");
     expect(attachments(`Use \`example\n${filler}\nhttps://example.test/a.mp4\nend\`.`)).toEqual([]);
     expect(attachments(`Use \`example\nhttps://example.test/a.mp4\n${filler}\nend\`.`)).toEqual([]);
+    const farFiller = Array.from({ length: 300 }, (_, step) => `Line ${step}`).join("\n");
+    expect(attachments(`Use \`example\n${farFiller}\nhttps://example.test/a.mp4\nend\`.`)).toEqual(
+      [],
+    );
+    // A span too large for the parse cannot be ruled out, so its media stays in it.
+    const manifest = Array.from({ length: 20 }, (_, step) => `${step} ${"entry ".repeat(150)}`);
+    expect(
+      attachments(`\`Manifest:\n${manifest.join("\n")}\nhttps://example.test/a.mp4\nend\``),
+    ).toEqual([]);
     // Paragraphs that need no parse leave its budget for the span after them.
     const compared = Array.from(
       { length: 40 },
@@ -436,6 +445,13 @@ describe("pull request body segmentation", () => {
     );
     expect(attachments(`${compared.join("\n\n")}\n\n${code}`)).toHaveLength(40);
     expect(attachments(`${"Release notes.\n\n".repeat(1100)}${code}`)).toEqual([]);
+    // Long paragraphs without a backtick need no parse either.
+    const prose = Array.from(
+      { length: 5 },
+      (_, step) =>
+        `${Array.from({ length: 17 }, () => "Prose. ".repeat(34)).join("\n")}\nhttps://example.test/${step}.mp4`,
+    );
+    expect(attachments(`${prose.join("\n\n")}\n\n${code}`)).toHaveLength(5);
   });
 
   it("still lifts media next to code spans that do not reach it", () => {
@@ -456,6 +472,7 @@ describe("pull request body segmentation", () => {
     // The link is lifted with its label, so its backtick opens nothing in what follows.
     const lifted = "[`first](https://example.test/first.mp4)\nUse ``example``";
     expect(videos(`${lifted}\nhttps://example.test/second.mp4\nend\``)).toBe(2);
+    expect(videos(`${lifted}\n${filler}\nhttps://example.test/second.mp4\nend\``)).toBe(2);
   });
 
   it("leaves an indented code line alone even when it is only a video link", () => {
