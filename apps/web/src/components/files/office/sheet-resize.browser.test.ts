@@ -6,7 +6,7 @@ import "~/index.css";
 import { RightPanelSheet } from "~/components/RightPanelSheet";
 import { act, render } from "../../../../test/render";
 import Spreadsheet from "./Spreadsheet";
-import { paintSelection, shiftGrid } from "./sheet-paint";
+import { paintHeaders, paintSelection, shiftGrid } from "./sheet-paint";
 import { createWorkerClient } from "./worker-rpc";
 import type { SheetMethods } from "./sheet-protocol";
 
@@ -670,4 +670,36 @@ it("does not paint a selection border when a selected cell scrolls behind a froz
     { top: 0, bottom: 0, left: 1, right: 1 },
   );
   expect(pixel(behindFrozenCol, headers.width + 64, headers.height + 10)).toEqual([0, 0, 0, 0]);
+});
+
+it("clips scrolled header dividers out of the select-all corner", () => {
+  const baseGrid = {
+    startRow: 0,
+    startCol: 0,
+    rowOffsets: [0, 20, 40, 60, 80, 100],
+    colOffsets: [0, 64, 128, 192],
+  };
+  const headers = { width: 44, height: 20 };
+  const ratio = 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = 240 * ratio;
+  canvas.height = 140 * ratio;
+  const context = canvas.getContext("2d")!;
+  paintHeaders(context, {
+    grid: shiftGrid(baseGrid, { rows: 0, cols: 0 }, { width: 0, height: 0 }, { x: -80, y: -25 }),
+    ratio,
+    headers,
+    width: 240,
+    height: 140,
+    selected: undefined,
+  });
+  const pixel = (x: number, y: number) =>
+    Array.from(context.getImageData(x * ratio, y * ratio, 1, 1).data);
+
+  expect(pixel(28, 5)).toEqual([245, 245, 245, 255]);
+  expect(pixel(5, 15)).toEqual([245, 245, 245, 255]);
+  expect(pixel(92, 5)).toEqual([212, 212, 212, 255]);
+  expect(pixel(5, 35)).toEqual([212, 212, 212, 255]);
+  expect(pixel(headers.width, 5)).toEqual([189, 189, 189, 255]);
+  expect(pixel(5, headers.height)).toEqual([189, 189, 189, 255]);
 });
