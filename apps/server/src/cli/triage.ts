@@ -208,8 +208,12 @@ export const triageCommand = Command.make("triage", {
       } else if (installed.length > 1) {
         // The picker needs terminal output too, or its invisible prompt hangs.
         if (!process.stdin.isTTY || !process.stdout.isTTY) {
+          const modelArgs = Option.match(flags.model, {
+            onNone: () => [],
+            onSome: (model) => ["--model", model],
+          });
           const rerunCommands = yield* Effect.forEach(installed, (agent) =>
-            resolveHostCliHint("triage", flags.baseDir, ["--agent", agent.id]),
+            resolveHostCliHint("triage", flags.baseDir, ["--agent", agent.id, ...modelArgs]),
           );
           process.exitCode = 1;
           yield* Console.error(
