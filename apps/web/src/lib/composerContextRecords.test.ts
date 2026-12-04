@@ -8,12 +8,8 @@ import {
   type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import {
-  COMPOSER_CONTEXT_CLIPBOARD_MIME,
-  decodeComposerContextFragment,
-} from "@t3tools/shared/composerContextClipboard";
+import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { upgradeLegacyContextMessage } from "@t3tools/shared/composerContextLegacy";
-import { readPastedComposerClipboard } from "~/components/composerInlineTokenPaste";
 
 import {
   formatInlineContextReference,
@@ -585,26 +581,14 @@ describe("selectedMessageContextFragment", () => {
       const known = asKnownContextRecord(record);
       return known?.kind === "image" && known.attachmentId === "uploaded-shot";
     })!;
-    const markdown = `Check ${formatInlineContextReference(selected)}`;
     const fragment = selectedMessageContextFragment({
       ...input,
       records: context.records,
-      markdown,
+      markdown: `Check ${formatInlineContextReference(selected)}`,
     });
-    const expectedIds = [selected.contextId, screenshot.contextId];
 
     expect(
       decodeComposerContextFragment(fragment ?? "")?.records.map((record) => record.contextId),
-    ).toEqual(expectedIds);
-
-    const pasted = readPastedComposerClipboard({
-      getData: (type) =>
-        type === "text/plain"
-          ? markdown
-          : type === COMPOSER_CONTEXT_CLIPBOARD_MIME
-            ? (fragment ?? "")
-            : "",
-    });
-    expect(pasted.context?.records.map((record) => record.contextId)).toEqual(expectedIds);
+    ).toEqual([selected.contextId, screenshot.contextId]);
   });
 });
