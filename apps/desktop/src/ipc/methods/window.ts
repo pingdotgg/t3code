@@ -273,12 +273,13 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
       targetId.startsWith(DesktopWslBackend.WSL_INSTANCE_ID_PREFIX);
     // Match the orchestrator's persisted distro fallback for wsl:default.
     const wslDistro = useWsl ? (wslDistroFromTarget ?? settings.wslDistro) : null;
+    const distros = useWsl ? yield* wslEnvironment.listDistros : [];
     const defaultPath = useWsl
       ? Option.fromNullishOr(
           resolveWslPickFolderDefaultPath(
             options,
             { distro: wslDistro },
-            yield* wslEnvironment.listDistros,
+            distros,
             Option.getOrNull(yield* wslEnvironment.getUserHome(wslDistro)),
           ),
         )
@@ -291,6 +292,16 @@ export const pickFolder = DesktopIpc.makeIpcMethod({
       return null;
     }
     if (!useWsl) {
+      return selectedPath.value;
+    }
+    // A folder in another distro keeps its UNC path so the renderer routes it to that distro's backend.
+    const targetDistro = wslDistro ?? distros.find((distro) => distro.isDefault)?.name ?? null;
+    const uncDistro = extractDistroFromUncPath(selectedPath.value);
+    if (
+      uncDistro !== null &&
+      targetDistro !== null &&
+      uncDistro.toLowerCase() !== targetDistro.toLowerCase()
+    ) {
       return selectedPath.value;
     }
     const converted = yield* windowsPathToWsl(wslDistro, selectedPath.value);
