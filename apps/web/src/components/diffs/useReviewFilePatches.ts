@@ -8,16 +8,26 @@ import type {
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { getRenderablePatch, resolveFileDiffPath, type RenderablePatch } from "~/lib/diffRendering";
 import { reviewEnvironment } from "~/state/review";
+import { pickPrefetchPaths, prefetchOrder } from "./reviewPatchPrefetch";
 
 const filePathCollator = new Intl.Collator(undefined, {
   numeric: true,
   sensitivity: "base",
 });
 const INITIAL_FILE_COUNT = 4;
+
+export interface ReviewPatchPrefetch {
+  /** The file in view; background reads spread out from it. */
+  readonly anchor: string | null;
+  /** A file the user is about to open, such as the hovered one; read next, whatever its size. */
+  readonly urgent: string | null;
+  /** Files the panel shows; the rest wait until they are shown or asked for. */
+  readonly includes: (path: string) => boolean;
+}
 
 export function useReviewFilePatches({
   environmentId,
@@ -28,6 +38,7 @@ export function useReviewFilePatches({
   theme,
   previewInput,
   preview,
+  prefetch,
 }: {
   environmentId: EnvironmentId | undefined;
   cwd: string | undefined;
@@ -38,6 +49,8 @@ export function useReviewFilePatches({
   /** The preview the file list came from; a newer revision of it refreshes loaded patches. */
   previewInput: ReviewDiffPreviewInput | undefined;
   preview: RenderablePatch | null;
+  /** Background reads; null pauses them, such as while the panel is hidden. */
+  prefetch: ReviewPatchPrefetch | null;
 }) {
   const registry = useContext(RegistryContext);
   const scope = JSON.stringify([
@@ -51,11 +64,19 @@ export function useReviewFilePatches({
   ]);
   const files = sortedReviewFiles(source);
   const automaticPaths = files.slice(0, INITIAL_FILE_COUNT).map((file) => file.path);
-  const [requested, setRequested] = useState(() => ({ scope, paths: automaticPaths }));
+  const [requested, setRequested] = useState(() => ({
+    scope,
+    paths: automaticPaths,
+    prefetched: [] as string[],
+  }));
   const previousPaths = requested.scope === scope ? requested.paths : [];
   const paths = [...new Set([...previousPaths, ...automaticPaths])];
   if (requested.scope !== scope || paths.length !== previousPaths.length) {
-    setRequested({ scope, paths });
+    setRequested({
+      scope,
+      paths,
+      prefetched: requested.scope === scope ? requested.prefetched : [],
+    });
   }
   const queries = reviewFileQueries({
     environmentId,
@@ -76,33 +97,64 @@ export function useReviewFilePatches({
     const query = queries.find(({ index }) => files[index]?.path === path)?.query;
     if (query) registry.refresh(query);
   });
-  const pendingIndex = files.findIndex((_, index) => {
+  const isUnsettled = (index: number) => {
     const patch = patches.get(index);
     return !patch || patch._tag === "Initial";
-  });
-  const settledFileCount = source
-    ? pendingIndex < 0
-      ? files.length
-      : pendingIndex
-    : preview?.kind === "files"
-      ? preview.files.length
-      : 0;
-  const requestFiles = (indices: number[]) =>
+  };
+  const requestFiles = (indices: number[], background = false) =>
     setRequested((current) => {
       const previous = current.scope === scope ? current.paths : [];
       const added = indices.flatMap((index) => {
         const path = files[index]?.path;
         return path !== undefined && !previous.includes(path) ? [path] : [];
       });
-      return added.length === 0 ? current : { scope, paths: [...previous, ...added] };
+      if (added.length === 0) return current;
+      const prefetched = current.scope === scope ? current.prefetched : [];
+      return {
+        scope,
+        paths: [...previous, ...added],
+        prefetched: background ? [...prefetched, ...added] : prefetched,
+      };
     });
-  // The first unsettled file already requested means a batch is in flight; wait for it.
-  const loadNextFiles = () => {
-    if (queries.some(({ index }) => index === settledFileCount)) return;
-    requestFiles(Array.from({ length: 4 }, (_, index) => settledFileCount + index));
-  };
   const requestFile = (path: string) =>
     requestFiles([files.findIndex((file) => file.path === path)]);
+
+  const indexByPath = new Map(files.map((file, index) => [file.path, index]));
+  const lineCountByPath = new Map(
+    files.map((file) => [file.path, file.additions + file.deletions]),
+  );
+  const requestedPaths = new Set(previousPaths);
+  const inFlight = queries.filter(({ index }) => isUnsettled(index)).length;
+  const prefetchPicks =
+    source && prefetch
+      ? pickPrefetchPaths({
+          order: prefetchOrder(
+            files.map((file) => file.path),
+            prefetch.anchor,
+          ).filter(prefetch.includes),
+          urgent: prefetch.urgent,
+          requested: requestedPaths,
+          inFlight,
+          lineCount: (path) => lineCountByPath.get(path) ?? 0,
+        })
+      : [];
+  const requestPrefetch = useStableCallback((paths: ReadonlyArray<string>) =>
+    requestFiles(
+      paths.flatMap((path) => {
+        const index = indexByPath.get(path);
+        return index === undefined ? [] : [index];
+      }),
+      true,
+    ),
+  );
+  const prefetchKey = prefetchPicks.join("\n");
+  // A read answered from cache settles in the render that requests it, so requesting during
+  // render could chain past React's re-render limit; each commit asks for the next picks instead.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the next background patches once the patch atoms report free read slots
+  useEffect(() => {
+    if (prefetchKey.length > 0) requestPrefetch(prefetchKey.split("\n"));
+  }, [prefetchKey, requestPrefetch]);
+
   const renderableFiles = source
     ? files.flatMap((file, index): FileDiffMetadata[] => {
         const result = patches.get(index);
@@ -151,14 +203,19 @@ export function useReviewFilePatches({
       ] as const;
     }),
   );
+  // Background reads are not a refresh the user asked for, so they leave the refresh state alone.
+  const backgroundPaths = new Set(requested.scope === scope ? requested.prefetched : []);
   return {
     fileStates,
-    isPending: [...patches.values()].some((patch) => patch._tag === "Initial" || patch.waiting),
+    isPending: queries.some(
+      ({ index }) =>
+        patches.get(index)?.waiting === true ||
+        (isUnsettled(index) && !backgroundPaths.has(files[index]?.path ?? "")),
+    ),
+    isLoadingInBackground: inFlight > 0 || prefetchPicks.length > 0,
     retry,
     requestFile,
     renderableFiles,
-    remainingFileCount: source ? files.length - settledFileCount : 0,
-    loadNextFiles,
   };
 }
 

@@ -26,14 +26,9 @@ function viewer(scrollHeight: number, height = 500) {
   };
 }
 
-function mount(
-  scopeKey: string,
-  view: ReturnType<typeof viewer>,
-  settled = true,
-  loadMore: (() => void) | null = null,
-) {
+function mount(scopeKey: string, view: ReturnType<typeof viewer>, settled = true) {
   const restore = createCodeViewScrollRestore();
-  restore.update(scopeKey, settled, loadMore);
+  restore.update(scopeKey, settled);
   restore.attach(view);
   return restore;
 }
@@ -54,19 +49,15 @@ describe("createCodeViewScrollRestore", () => {
     },
   );
 
-  it("loads more files until the position is reachable, then gives up once none remain", () => {
+  it("waits while files load until the position is reachable, then clamps once none remain", () => {
     const first = viewer(10_000);
     mount("thread-c", first).onScroll(4000, first.instance);
 
     const loading = viewer(700);
-    let batches = 0;
-    const restore = mount("thread-c", loading, false, () => {
-      batches += 1;
-    });
+    const restore = mount("thread-c", loading, false);
     restore.onScroll(0, loading.instance);
     restore.flush();
     expect(loading.scrolls).toEqual([]);
-    expect(batches).toBe(2);
     loading.instance.scrollHeight = 10_000;
     restore.flush();
     restore.flush();
@@ -76,27 +67,23 @@ describe("createCodeViewScrollRestore", () => {
     const settling = mount("thread-c", shrunk, false);
     settling.flush();
     expect(shrunk.scrolls).toEqual([]);
-    settling.update("thread-c", true, null);
+    settling.update("thread-c", true);
     settling.flush();
     expect(shrunk.scrolls).toEqual([1500]);
   });
 
-  it("keeps loading but stays where the user scrolls while the saved position is pending", () => {
+  it("stays where the user scrolls while the saved position is pending", () => {
     const first = viewer(10_000);
     mount("thread-e", first).onScroll(4000, first.instance);
 
     const loading = viewer(700);
-    let batches = 0;
-    const restore = mount("thread-e", loading, false, () => {
-      batches += 1;
-    });
+    const restore = mount("thread-e", loading, false);
     restore.onScroll(0, loading.instance);
     restore.onScroll(150, loading.instance);
     restore.onScroll(0, loading.instance);
     restore.flush();
-    expect(batches).toBe(2);
     loading.instance.scrollHeight = 10_000;
-    restore.update("thread-e", true, null);
+    restore.update("thread-e", true);
     restore.flush();
     expect(loading.scrolls).toEqual([]);
 

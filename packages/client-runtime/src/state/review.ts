@@ -131,6 +131,8 @@ export function createReviewEnvironmentAtoms<R, E>(
         preview?: ReviewDiffPreviewInput;
       }) =>
         request(WS_METHODS.reviewGetDiffPreview, input.request).pipe(
+          // A stuck read fails into the file's Retry instead of holding a read slot forever.
+          Effect.timeout("20 seconds"),
           patchReads.withPermit,
           Effect.flatMap((result) => {
             const source = result.sources.find(
