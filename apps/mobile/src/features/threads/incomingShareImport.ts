@@ -52,6 +52,10 @@ export function transitionShareImport(
   return TRANSITIONS[phase][event] ?? phase;
 }
 
+function sameDestination(a: IncomingShareDestination, b: IncomingShareDestination): boolean {
+  return a.environmentId === b.environmentId && a.projectId === b.projectId;
+}
+
 function isShareImportInFlight(phase: ShareImportPhase): boolean {
   return phase === "reserving" || phase === "attaching" || phase === "consuming";
 }
@@ -193,6 +197,19 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
     if (entry.detached && entries.get(key) === entry) entries.delete(key);
   }
 
+  function heldByLiveImport(shareId: string, held: IncomingShareDestination): boolean {
+    for (const other of entries.values()) {
+      if (
+        other.target.shareId === shareId &&
+        other.reservedFor !== null &&
+        sameDestination(other.reservedFor, held)
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   async function runImport(key: string, entry: Entry): Promise<void> {
     const { signal } = entry.controller;
     const { shareId, destination, draftKey } = entry.target;
@@ -205,6 +222,12 @@ export function makeIncomingShareImports(deps: ShareImportDeps) {
       return true;
     };
     try {
+      const held = deps.getShare(shareId)?.destination;
+      if (held && !sameDestination(held, destination) && !heldByLiveImport(shareId, held)) {
+        // No import of this run owns it (an earlier app run, an abandoned import): kept, it would
+        // block the share in every draft, so this draft takes it over.
+        await deps.release(shareId, held);
+      }
       await deps.reserve(shareId, destination);
       entry.reservedFor = destination;
       // The durable reservation makes an interrupted transfer resume only in
