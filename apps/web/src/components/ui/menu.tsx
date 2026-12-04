@@ -57,7 +57,7 @@ function MenuPopup({
         alignOffset={alignOffset}
         anchor={anchor}
         collisionAvoidance={collisionAvoidance}
-        className="z-[130]"
+        className="z-[130] data-anchor-hidden:invisible"
         data-slot="menu-positioner"
         render={renderClosingPositioner}
         side={side}
