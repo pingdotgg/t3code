@@ -189,10 +189,13 @@ export function currentClientMetadata() {
 
 function sshPreparationError(cause: unknown) {
   const message = cause instanceof Error ? cause.message : String(cause);
-  if (message.toLowerCase().includes("cancel")) {
+  const normalized = message.toLowerCase();
+  // A prompt the user cancelled or left unanswered; retrying on its own would prompt again.
+  if (normalized.includes("cancel") || normalized.includes("ssh authentication timed out")) {
     return new ConnectionBlockedError({
       reason: "authentication",
       detail: message,
+      awaitsUser: true,
     });
   }
   return new ConnectionTransientError({

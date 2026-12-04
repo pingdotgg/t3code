@@ -1562,6 +1562,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ),
   );
 
+  // Wakeups and network changes do not count: only the user's own request does.
+  const waitForUserRequest = dropReplacement.pipe(
+    Effect.andThen(Queue.take(signals)),
+    Effect.repeat({
+      while: (next) =>
+        next._tag !== "RetryRequested" &&
+        next._tag !== "ConnectRequested" &&
+        next._tag !== "DisconnectRequested",
+    }),
+  );
+
   const run = Effect.fnUntraced(function* () {
     let failureCount = 0;
     // Approval waits count as attempts but not toward backoff, so a later outage starts low.
@@ -1670,6 +1681,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
+        if (error.awaitsUser === true) {
+          yield* waitForUserRequest;
+          continue;
+        }
         const applicationActivated = yield* waitForSignal;
         if (applicationActivated) {
           resetRetryLadder();

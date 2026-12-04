@@ -133,6 +133,8 @@ export class ConnectionBlockedError extends Schema.TaggedError<ConnectionBlocked
     ...ConnectionFailureFields,
 
     serverUpdateRequired: Schema.optionalKey(Schema.Boolean),
+    /** The user dismissed a prompt the attempt needed, so only their retry tries again. */
+    awaitsUser: Schema.optionalKey(Schema.Boolean),
   },
 ) {
   override get message(): string {
