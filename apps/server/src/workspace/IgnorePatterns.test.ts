@@ -63,10 +63,10 @@ describe("parseIgnoreFile", () => {
     expect(decide(pattern, `${"a".repeat(200)}b`)).toBe("ignored");
   });
 
-  it("parses unclosed classes in linear time", () => {
+  it("skips unclosed classes in linear time", () => {
     // Rescanning the rest of the line for each `[` stalls for over a minute here; linear takes ms.
-    expect(decide("[".repeat(30_000), "[".repeat(30_000))).toBe("ignored");
+    expect(decide("[".repeat(30_000), "[".repeat(30_000))).toBeUndefined();
     expect(decide(`${"[".repeat(30_000)}]`, "x")).toBeUndefined();
-    expect(decide("[a][", "a[")).toBe("ignored");
+    expect(decide("[a][", "a[")).toBeUndefined();
   });
 });
