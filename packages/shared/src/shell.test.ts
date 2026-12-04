@@ -711,7 +711,43 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       );
 
       expect(result).toBeNull();
-      expect(probed).toEqual(["sub\\tool.EXE", "sub\\tool.exe"]);
+      expect(probed).toEqual(["sub\\tool.EXE", "sub\\tool.exe", "sub"]);
+    }),
+  );
+
+  it.effect("finds the listed spelling at an explicit path in a case-sensitive directory", () =>
+    Effect.gen(function* () {
+      const directory = "C:\\tools";
+      const entries: Record<string, "File" | "Directory"> = { "My Tool.Cmd": "File" };
+      const missing = FileSystem.makeNoop({});
+      const resolved = yield* resolveCommandPath(`${directory}\\My Tool`, {
+        env: { PATHEXT: ".EXE;.CMD" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.makeNoop({
+            stat: (filePath) => {
+              const type =
+                filePath === directory
+                  ? "Directory"
+                  : entries[filePath.slice(directory.length + 1)];
+              return type === undefined
+                ? missing.stat(filePath)
+                : Effect.succeed({
+                    type,
+                    // @effect-diagnostics-next-line globalDate:off
+                    mtime: Option.some(new Date(0)),
+                  } as FileSystem.File.Info);
+            },
+            readDirectory: () => Effect.succeed(Object.keys(entries)),
+          }),
+        ),
+      );
+
+      expect(resolved).toBe(`${directory}\\My Tool.Cmd`);
     }),
   );
 
