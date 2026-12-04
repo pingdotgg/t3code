@@ -772,26 +772,38 @@ const tryRevealLinuxItem = Effect.fn("externalLauncher.tryRevealLinuxItem")(
   }),
 );
 
-// Stock Windows answers "none"; any other verb may be a replacement file manager, which only
-// the PowerShell reveal honors. Reading stdout is about 600 ms faster than spawner.string here.
+const hasStockWindowsShellVerb = Effect.fn("externalLauncher.hasStockWindowsShellVerb")(function* (
+  systemRoot: string,
+  folderClass: string,
+) {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const handle = yield* spawner.spawn(
+    ChildProcess.make(
+      `${systemRoot}\\System32\\reg.exe`,
+      ["query", `HKCR\\${folderClass}\\shell`, "/ve"],
+      { stdin: "ignore", stderr: "ignore" },
+    ),
+  );
+  const [stdout, exitCode] = yield* Effect.all(
+    [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
+    { concurrency: "unbounded" },
+  );
+  return exitCode === 0 && /REG_SZ\s+none\s*$/im.test(stdout);
+}, Effect.scoped);
+
+// Stock Windows answers "none" for every folder class the PowerShell reveal checks; any other
+// verb may be a replacement file manager, which only that reveal honors. Reading stdout is
+// about 600 ms faster than spawner.string here.
 const hasStockWindowsFolderVerb = Effect.fn("externalLauncher.hasStockWindowsFolderVerb")(
   function* () {
-    const env = yield* readBrowserLaunchEnv;
-    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    const handle = yield* spawner.spawn(
-      ChildProcess.make(
-        `${resolveWindowsRoot(env)}\\System32\\reg.exe`,
-        ["query", "HKCR\\Directory\\shell", "/ve"],
-        { stdin: "ignore", stderr: "ignore" },
-      ),
-    );
-    const [stdout, exitCode] = yield* Effect.all(
-      [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
+    const systemRoot = resolveWindowsRoot(yield* readBrowserLaunchEnv);
+    const results = yield* Effect.forEach(
+      ["Directory", "Drive", "Folder"],
+      (folderClass) => hasStockWindowsShellVerb(systemRoot, folderClass),
       { concurrency: "unbounded" },
     );
-    return exitCode === 0 && /REG_SZ\s+none\s*$/im.test(stdout);
+    return results.every(Boolean);
   },
-  Effect.scoped,
   Effect.timeout("2 seconds"),
   Effect.orElseSucceed(() => false),
 );
