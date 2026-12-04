@@ -779,9 +779,17 @@ describe("withMarkdownDefinitions", () => {
       '> [release]: /quoted "a&#10;&#10;[release]: /wrong"',
       'href="/quoted" title="a\n\n[release]: /wrong"',
     ],
-    ["a quote ending in a long line", `> [release]: /quoted\n> ${"y".repeat(66_000)}`, 'href="/quoted"'],
+    [
+      "a quote ending in a long line",
+      `> [release]: /quoted\n> ${"y".repeat(66_000)}`,
+      'href="/quoted"',
+    ],
     ["a quoted paragraph", "> Text\n> [release]: /quoted", 'href="/later"'],
-    ["a quoted fence in a list item", "- item\n\n    > ```\n  > [release]: /no\n  > ```", 'href="/later"'],
+    [
+      "a quoted fence in a list item",
+      "- item\n\n    > ```\n  > [release]: /no\n  > ```",
+      'href="/later"',
+    ],
     ["a quoted fence", "> ```\n> [release]: /fenced\n> ```", 'href="/later"'],
   ])("resolves references from definitions in %s", (_, sources, expected) => {
     const text = `[Release notes][release]\n\n${"x".repeat(4100)}\n\n## Sources\n\n${sources}\n\n[release]: /later`;

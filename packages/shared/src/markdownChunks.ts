@@ -428,14 +428,14 @@ const containedContent = (line: string) => line.slice(CONTAINED_PREFIX.exec(line
 // What could end or decode differently in an angle-bracket destination or a quoted title.
 const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
 const escapeDefinitionLiteral = (value: string) =>
-  value
-    .replace(DEFINITION_LITERAL_ESCAPES, "\\$&")
-    .replace(/\n/g, "&#10;")
-    .replace(/\r/g, "&#13;");
+  value.replace(DEFINITION_LITERAL_ESCAPES, "\\$&").replace(/\n/g, "&#10;").replace(/\r/g, "&#13;");
 
 /** Link definitions nested in quotes, lists or footnotes, rebuilt without their container markers. */
 function readContainedLinks(lines: readonly string[], start: number) {
-  const found = new Map<number, { text: string; identifier: string; end: number; title: boolean }>();
+  const found = new Map<
+    number,
+    { text: string; identifier: string; end: number; title: boolean }
+  >();
   let tree;
   try {
     tree = parseMarkdownWithMath(lines.join("\n"));
