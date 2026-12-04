@@ -361,7 +361,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // --no-renames lists a rename as its old and new path, as CI does.
   const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
   const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
-  const files = [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
+  const listChangedFiles = Effect.gen(function* () {
+    return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
+  });
+  let files = yield* listChangedFiles;
 
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
@@ -438,6 +441,56 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     for (const line of cached.value.summary) yield* Console.log(line);
     yield* Console.log("  cache: hit");
     return true;
+  }
+
+  // Output is piped, so keep the colors a terminal would get.
+  const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
+  const vp = (args: ReadonlyArray<string>, cwd = root) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const [command, commandArgs] = vitePlusCommand(args, platform);
+        const handle = yield* spawner.spawn(
+          ChildProcess.make(command, commandArgs, {
+            cwd,
+            env,
+            extendEnv: true,
+            forceKillAfter: "5 seconds",
+          }),
+        );
+        const [output, exitCode] = yield* Effect.all(
+          [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
+          { concurrency: 2 },
+        );
+        return { ok: exitCode === 0, output };
+      }),
+    ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
+  const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
+
+  // Format changed files before taking the cache baseline and building the check plan so any
+  // concurrent edit during formatting is still checked by every step before caching.
+  let preResults: Array<{
+    readonly name: string;
+    readonly outcome: Outcome;
+    readonly time: string;
+  }> = [];
+  if (input.format) {
+    const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
+    if (initialPresent.length > 0) {
+      const formatted = yield* runSteps(
+        [command("format", ["fmt", "--no-error-on-unmatched-pattern", ...initialPresent])],
+        { concurrency: 1, timeoutSeconds, compact: true },
+      );
+      if (formatted.every((result) => result.outcome === "pass")) {
+        snapshot = yield* inputSnapshot;
+        files = yield* listChangedFiles;
+        if (files.length === 0) {
+          yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
+          return true;
+        }
+      } else {
+        preResults = [...formatted];
+      }
+    }
   }
 
   const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
@@ -518,28 +571,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       path.basename(file) === "package.json",
   );
 
-  // Output is piped, so keep the colors a terminal would get.
-  const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
-  const vp = (args: ReadonlyArray<string>, cwd = root) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const [command, commandArgs] = vitePlusCommand(args, platform);
-        const handle = yield* spawner.spawn(
-          ChildProcess.make(command, commandArgs, {
-            cwd,
-            env,
-            extendEnv: true,
-            forceKillAfter: "5 seconds",
-          }),
-        );
-        const [output, exitCode] = yield* Effect.all(
-          [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
-          { concurrency: 2 },
-        );
-        return { ok: exitCode === 0, output };
-      }),
-    ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
-
   // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
   // Copy mobile modules too: they are file: dependencies, not workspace packages.
   // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
@@ -590,25 +621,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   );
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
-  const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
-
-  // Format changed files before the parallel steps so lint/typecheck/tests see the formatted
-  // disk state and the post-format snapshot becomes the cache baseline.
-  const preResults =
-    input.format && present.length > 0
-      ? yield* runSteps(
-          [command("format", ["fmt", "--no-error-on-unmatched-pattern", ...present])],
-          { concurrency: 1, timeoutSeconds, compact: input.compact },
-        )
-      : [];
-  if (preResults.length > 0 && preResults.every((result) => result.outcome === "pass")) {
-    snapshot = yield* inputSnapshot;
-  }
 
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
-    ...(!input.format && present.length > 0
+    ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),
     ...(code.length > 0

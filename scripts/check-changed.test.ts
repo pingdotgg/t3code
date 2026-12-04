@@ -170,6 +170,11 @@ function launcherFixture() {
     import path from 'node:path';
     const args = process.argv.slice(2);
     fs.writeFileSync(path.join(process.env.RECORDS, process.pid + '.json'), JSON.stringify({ args, cwd: process.cwd() }));
+    if (process.env.FORMAT_ADD_FILE && args[0] === 'fmt' && !args.includes('--check')) {
+      const dest = path.join(process.cwd(), process.env.FORMAT_ADD_FILE);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, 'export const concurrent = 1;\\n');
+    }
     if (process.env.FORMAT_REWRITE && args[0] === 'fmt' && !args.includes('--check')) {
       const target = args.at(-1);
       fs.writeFileSync(path.join(process.cwd(), target), fs.readFileSync(path.join(process.cwd(), target), 'utf8') + '// formatted\\n');
@@ -376,8 +381,17 @@ it("--format formats changed files before running checks and caches the post-for
   const formatted = project.run("", ["--format"], { FORMAT_REWRITE: "1" });
   expect(formatted.status, formatted.stdout + formatted.stderr).toBe(0);
   const fmtCalls = project.calls().filter(({ args }) => args[0] === "fmt");
-  expect(fmtCalls).toHaveLength(1);
-  expect(fmtCalls[0]!.args).toEqual(["fmt", "--no-error-on-unmatched-pattern", project.source]);
+  expect(fmtCalls.map(({ args }) => args)).toContainEqual([
+    "fmt",
+    "--no-error-on-unmatched-pattern",
+    project.source,
+  ]);
+  expect(fmtCalls.map(({ args }) => args)).toContainEqual([
+    "fmt",
+    "--check",
+    "--no-error-on-unmatched-pattern",
+    project.source,
+  ]);
   expect(formatted.stdout).toContain("pass  format");
   expect(formatted.stdout).toContain("  cache: updated");
   expect(formatted.stdout).not.toContain("pass not cached");
@@ -389,6 +403,21 @@ it("--format formats changed files before running checks and caches the post-for
   const second = project.run("", ["--format"]);
   expect(second.status, second.stdout + second.stderr).toBe(0);
   expect(second.stdout).toContain("  cache: hit");
+});
+
+it("--format rebuilds the check plan after formatting so concurrent edits are checked before caching", () => {
+  using project = launcherFixture();
+  project.write(project.source, "export const value = 2;\n");
+  const added = "packages/example/added-during-format.ts";
+
+  const result = project.run("", ["--format", "--compact"], { FORMAT_ADD_FILE: added });
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  const lintCall = project.calls().find(({ args }) => args[0] === "lint");
+  expect(lintCall?.args).toContain(added);
+  const checkFmtCall = project
+    .calls()
+    .find(({ args }) => args[0] === "fmt" && args.includes("--check"));
+  expect(checkFmtCall?.args).toContain(added);
 });
 
 it("reports which input category changed when files mutate during a passing run", () => {
