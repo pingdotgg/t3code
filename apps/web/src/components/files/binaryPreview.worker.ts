@@ -13,11 +13,14 @@ import {
   type BinaryWorkerResult,
 } from "./binaryPreviewProtocol";
 import { isPreviewError, PreviewError } from "./previewFailure";
+import { bytesSource, httpByteSource, listDiskImage, type DiskImageListing } from "./diskImage";
 
 let database: Database | null = null;
 let tables: string[] = [];
 // Entries over the preview limit keep only their size, so their payload is never copied.
 let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
+let diskImage: DiskImageListing | null = null;
+let diskImageEntries: Promise<unknown> = Promise.resolve();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
@@ -86,6 +89,26 @@ async function gunzip(bytes: ArrayBuffer) {
   return new Uint8Array(await new Blob(members).arrayBuffer());
 }
 
+// Historic SunOS/BSD tar summed header bytes as signed chars, so accept either sum. A blank
+// field reads as 0, which high-bit bytes can bring the signed sum to, so 0 never matches it.
+function tarChecksumMatches(bytes: Uint8Array<ArrayBuffer>, offset: number, stored: number) {
+  let checksum = 0;
+  let signedChecksum = 0;
+  for (let index = 0; index < 512; index++) {
+    const byte = index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
+    checksum += byte;
+    signedChecksum += byte < 128 ? byte : byte - 256;
+  }
+  return stored === checksum || (stored !== 0 && stored === signedChecksum);
+}
+
+// A TAR gzipped under a plain .gz name is recognized by a first header whose checksum holds.
+function startsWithTarHeader(bytes: Uint8Array<ArrayBuffer>) {
+  if (bytes.length < 512) return false;
+  const field = new TextDecoder().decode(bytes.subarray(148, 156)).split("\0", 1)[0]!.trim();
+  return /^[0-7]+$/.test(field) && tarChecksumMatches(bytes, 0, Number.parseInt(field, 8));
+}
+
 function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   const entries: ArchiveEntry[] = [];
   // EF BB BF at the start of a TAR field is part of the name, not a stream BOM.
@@ -114,17 +137,7 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
     if (bytes.subarray(offset, offset + 512).every((byte) => byte === 0)) break;
     if (entries.length >= ARCHIVE_MAX_ENTRIES)
       throw new PreviewError({ code: "archive-too-many-entries" });
-    // Historic SunOS/BSD tar summed header bytes as signed chars, so accept either sum. A blank
-    // field reads as 0, which high-bit bytes can bring the signed sum to, so 0 never matches it.
-    let checksum = 0;
-    let signedChecksum = 0;
-    for (let index = 0; index < 512; index++) {
-      const byte = index >= 148 && index < 156 ? 32 : bytes[offset + index]!;
-      checksum += byte;
-      signedChecksum += byte < 128 ? byte : byte - 256;
-    }
-    const storedChecksum = number(offset + 148, 8);
-    if (storedChecksum !== checksum && (storedChecksum === 0 || storedChecksum !== signedChecksum))
+    if (!tarChecksumMatches(bytes, offset, number(offset + 148, 8)))
       throw new PreviewError({ code: "tar-header-damaged" });
     const type = text(offset + 156, 1);
     const metadata = type === "L" || type === "K" || type === "x" || type === "g";
@@ -226,6 +239,15 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
 }
 
 async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
+  if (input.type === "entry" && diskImage) {
+    // Reads finish out of order, but the viewer matches replies to requests by arrival order.
+    const image = diskImage;
+    const read = diskImageEntries.then(() => image.readFile(input.path, ARCHIVE_ENTRY_MAX_BYTES));
+    diskImageEntries = read.catch(() => undefined);
+    const bytes = await read;
+    reply({ type: "entry", path: input.path, bytes });
+    return;
+  }
   if (input.type === "entry") {
     const bytes = files.get(input.path);
     if (bytes === undefined) throw new PreviewError({ code: "archive-entry-unavailable" });
@@ -263,6 +285,17 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       rows:
         result?.values.map((row) => row.map((cell) => (cell === null ? "NULL" : String(cell)))) ??
         [],
+    });
+    return;
+  }
+  if ("src" in input) {
+    const source = await httpByteSource(input.src, BINARY_PREVIEW_MAX_BYTES);
+    diskImage = await listDiskImage(source);
+    reply({
+      type: "archive",
+      entries: diskImage.entries,
+      volume: diskImage.volume,
+      sizeBytes: source.size,
     });
     return;
   }
@@ -324,12 +357,20 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
       if (/\.(tar\.gz|tgz)$/i.test(input.name)) entries = tarEntries(bytes);
       else {
         const path = input.name.replace(/\.gz$/i, "") || "contents";
-        if (/\.tar$/i.test(path)) entries = tarEntries(bytes);
+        if (/\.tar$/i.test(path) || startsWithTarHeader(bytes)) entries = tarEntries(bytes);
         else {
           files.set(path, bytes);
           entries = [{ path, size: bytes.length, directory: false, modified: null }];
         }
       }
+    } else if (
+      input.bytes.byteLength >= 512 &&
+      new DataView(input.bytes, input.bytes.byteLength - 512).getUint32(0) === 0x6b6f6c79
+    ) {
+      // A disk image whose name did not say so ends in a UDIF "koly" trailer.
+      diskImage = await listDiskImage(bytesSource(new Uint8Array(input.bytes)));
+      reply({ type: "archive", entries: diskImage.entries, volume: diskImage.volume });
+      return;
     } else entries = tarEntries(new Uint8Array(input.bytes));
     reply({ type: "archive", entries });
   }

@@ -55,8 +55,16 @@ export default function Spreadsheet(props: {
 }) {
   const { onError, bytes: source, onDetails, view } = props;
   const gt = useGT();
-  const [preview, setPreview] = useState<{ opened: Opened; error?: string }>();
+  const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
   const picking = useRef<AbortController | null>(null);
+  // A sheet switch that stopped the worker reopens the workbook in a new one, on the sheet to show.
+  const [restart, setRestart] = useState<{
+    source: ArrayBuffer;
+    sheet: number;
+    target?: CellAddr | undefined;
+    error?: string | undefined;
+  }>();
+  const resume = restart?.source === source ? restart : undefined;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Open the workbook worker and cancel workbook and sheet requests when the source changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
@@ -72,9 +80,29 @@ export default function Spreadsheet(props: {
     const bytes = source.slice(0);
     void engine
       .call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal })
-      .then((value) => {
+      .then(async (value) => {
         if (!value) throw new Error(m(msg("This workbook has no visible sheets.")));
-        setPreview({ opened: { ...value, engine } });
+        let opened: Opened = { ...value, engine };
+        let error = resume?.error;
+        if (resume?.sheet === value.layout.info.activeSheet)
+          opened = { ...opened, target: resume.target };
+        else if (resume) {
+          const layout = await engine
+            .call("show", { sheet: resume.sheet }, { signal: controller.signal })
+            .catch(() => undefined);
+          if (controller.signal.aborted) return;
+          if (layout) opened = { ...opened, layout, target: resume.target };
+          else {
+            error = m(msg("This sheet could not be opened."));
+            // The new worker stopped too: reopen once more on its default sheet, which needs no switch.
+            if (engine.failed()) {
+              setRestart({ source, sheet: value.layout.info.activeSheet, error });
+              return;
+            }
+          }
+        }
+        if (controller.signal.aborted) return;
+        setPreview({ opened, error });
         onDetails(
           m(
             msg`${plural(
@@ -93,13 +121,18 @@ export default function Spreadsheet(props: {
       picking.current?.abort();
       engine.close();
     };
-  }, [source, view, onDetails, onError]);
+  }, [source, view, onDetails, onError, resume]);
   const show = (sheet: number, target?: CellAddr) => {
     if (!preview) return;
     const { opened } = preview;
     picking.current?.abort();
     // The previous reply may have queued a state update that React has yet to commit.
     setPreview(preview);
+    // A stopped worker is being replaced: the latest selection, the shown sheet too, is where it reopens.
+    if (opened.engine.failed()) {
+      setRestart({ source, sheet, target });
+      return;
+    }
     if (sheet === opened.layout.info.activeSheet) return;
     const controller = new AbortController();
     picking.current = controller;
@@ -109,8 +142,11 @@ export default function Spreadsheet(props: {
         if (!controller.signal.aborted) setPreview({ opened: { ...opened, layout, target } });
       })
       .catch(() => {
-        if (!controller.signal.aborted)
-          setPreview({ opened, error: m(msg("This sheet could not be opened.")) });
+        if (controller.signal.aborted) return;
+        const error = m(msg("This sheet could not be opened."));
+        setPreview({ opened, error });
+        if (opened.engine.failed())
+          setRestart({ source, sheet: opened.layout.info.activeSheet, error });
       });
   };
   if (!preview) return <FileSurfaceLoading />;

@@ -314,10 +314,23 @@ function normalizeRawTables(node: Root | Element) {
   if (node.type !== "element" || node.tagName !== "table") return;
   const first = node.children.findIndex((child) => isElement(child, "tr"));
   if (first < 0) return;
-  node.children = [
-    ...node.children.slice(0, first),
-    { type: "element", tagName: "tbody", properties: {}, children: node.children.slice(first) },
-  ];
+  const children = node.children.slice(0, first);
+  let rows: ElementContent[] | undefined;
+  for (const child of node.children.slice(first)) {
+    if (isElement(child, "tr")) {
+      if (!rows) {
+        rows = [];
+        children.push({ type: "element", tagName: "tbody", properties: {}, children: rows });
+      }
+      rows.push(child);
+    } else if (rows && child.type === "text" && /^[\t\n\f\r ]*$/.test(child.value)) {
+      rows.push(child);
+    } else {
+      rows = undefined;
+      children.push(child);
+    }
+  }
+  node.children = children;
 }
 
 // Words leaves these raw in Markdown destinations, where micromark percent-encodes them.
@@ -516,7 +529,7 @@ function recoverIndentedCode(
   if (!isElement(code, "pre") || start === undefined || itemStart === undefined) return false;
   let value = textOf(code);
   if (!/^[\t ]/.test(value)) return false;
-  if (walk.source.slice(itemStart, start).includes("\n") || /[`~]/.test(walk.source[start]!)) {
+  if (/[\r\n]/.test(walk.source.slice(itemStart, start)) || /[`~]/.test(walk.source[start]!)) {
     return false;
   }
   value = expandIndentedCodeTabs(value, walk.source, itemStart);
@@ -569,7 +582,7 @@ function isLooseList(list: Root | Element, source: string): boolean {
     (item, index) =>
       item.children.some((child) => isElement(child, "p")) ||
       (index > 0 &&
-        /\n[ \t>]*\n/.test(
+        /(?:\r\n|\r(?!\n)|\n)[ \t>]*[\r\n]/.test(
           source.slice(
             items[index - 1]!.position?.end.offset ?? 0,
             item.position?.start.offset ?? 0,
@@ -1393,13 +1406,14 @@ function directiveLabel(markdown: string, directive: Element): string {
  */
 export function markdownTree(
   markdown: string,
-  options: { skipHtml?: boolean; singleTilde?: boolean; math?: boolean } = {},
+  options: { skipHtml?: boolean; escapeHtml?: boolean; singleTilde?: boolean; math?: boolean } = {},
 ): Root {
   return parse(markdown, {
     windowsPaths: true,
     autolinkBoundaries: true,
     cjk: true,
     skipHtml: options.skipHtml === true,
+    escapeHtml: options.escapeHtml === true,
     singleTilde: options.singleTilde !== false,
     math: options.math === true,
     texDelimiters: options.math === true,
