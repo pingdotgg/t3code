@@ -6,7 +6,7 @@ import {
 } from "@t3tools/contracts";
 import {
   deduplicateWorklogEntries,
-  getDayBoundsForTimestamp,
+  getDayBoundsForLocalDate,
   getLocalDateTimeParts,
   groupWorklogEntries,
   summarizeWorklogByDay,
@@ -46,8 +46,10 @@ export interface WorklogDayHeaderDescriptor {
   readonly dateLabel: string;
 }
 
+export type WorklogViewMode = "day" | "week" | "month";
+
 export interface WorklogWindowRange {
-  readonly viewMode: "week" | "day";
+  readonly viewMode: WorklogViewMode;
   readonly sinceIso: string;
   readonly untilIso: string;
   readonly days: ReadonlyArray<WorklogDayHeaderDescriptor>;
@@ -294,41 +296,39 @@ export function mergeEnvironmentWorklogs(input: {
 
 export function buildWorklogWindowRange(input: {
   readonly anchorMs: number;
-  readonly viewMode: "week" | "day";
+  readonly viewMode: WorklogViewMode;
   readonly timeZone: string;
   readonly weekStartsOn?: 0 | 1 | undefined;
 }): WorklogWindowRange {
   const anchorParts = getLocalDateTimeParts(input.anchorMs, input.timeZone);
-  const anchorNoonUtc = DateTime.makeUnsafe({
+  const anchorDate = DateTime.makeUnsafe({
     year: anchorParts.year,
     month: anchorParts.month,
     day: anchorParts.day,
-    hours: 12,
   });
-  const anchorWeekday = DateTime.getPartUtc(anchorNoonUtc, "weekDay");
   const weekStartsOn = input.weekStartsOn ?? 1;
 
-  let startOffsetDays = 0;
+  let firstDate = anchorDate;
   let dayCount = 1;
   if (input.viewMode === "week") {
-    const diff = (anchorWeekday - weekStartsOn + 7) % 7;
-    startOffsetDays = -diff;
+    const weekDay = DateTime.getPartUtc(anchorDate, "weekDay");
+    firstDate = DateTime.subtract(anchorDate, { days: (weekDay - weekStartsOn + 7) % 7 });
     dayCount = 7;
+  } else if (input.viewMode === "month") {
+    firstDate = DateTime.startOf(anchorDate, "month");
+    dayCount = DateTime.getPartUtc(DateTime.endOf(anchorDate, "month"), "day");
   }
 
   const days: Array<WorklogDayHeaderDescriptor> = [];
   for (let i = 0; i < dayCount; i++) {
-    const targetUtc = DateTime.add(anchorNoonUtc, { days: startOffsetDays + i });
-    const bounds = getDayBoundsForTimestamp(DateTime.toEpochMillis(targetUtc), input.timeZone);
-    const parts = getLocalDateTimeParts(bounds.dayStartMs + 3_600_000, input.timeZone);
+    const parts = DateTime.toPartsUtc(DateTime.add(firstDate, { days: i }));
+    const bounds = getDayBoundsForLocalDate(parts, input.timeZone);
     days.push({
-      dayKey: bounds.dayKey,
+      ...bounds,
       year: parts.year,
       month: parts.month,
       day: parts.day,
-      weekdayIndex: DateTime.getPartUtc(targetUtc, "weekDay"),
-      dayStartMs: bounds.dayStartMs,
-      dayEndMs: bounds.dayEndMs,
+      weekdayIndex: parts.weekDay,
       dateLabel: `${parts.month}/${parts.day}`,
     });
   }
@@ -347,8 +347,16 @@ export function buildWorklogWindowRange(input: {
 export function shiftWorklogAnchorMs(
   anchorMs: number,
   direction: -1 | 1,
-  viewMode: "week" | "day",
+  viewMode: WorklogViewMode,
+  timeZone = "UTC",
 ): number {
+  if (viewMode === "month") {
+    const { year, month } = getLocalDateTimeParts(anchorMs, timeZone);
+    const firstDate = DateTime.makeUnsafe({ year, month, day: 1 });
+    const nextDate = DateTime.toPartsUtc(DateTime.add(firstDate, { months: direction }));
+    const { dayStartMs, dayEndMs } = getDayBoundsForLocalDate(nextDate, timeZone);
+    return (dayStartMs + dayEndMs) / 2;
+  }
   const deltaDays = viewMode === "week" ? 7 : 1;
   return anchorMs + direction * deltaDays * 86_400_000;
 }

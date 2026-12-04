@@ -55,7 +55,7 @@ function pad2(value: number): string {
   return value < 10 ? `0${value}` : `${value}`;
 }
 
-function formatDayKey(year: number, month: number, day: number): string {
+export function formatDayKey(year: number, month: number, day: number): string {
   return `${year.toString().padStart(4, "0")}-${pad2(month)}-${pad2(day)}`;
 }
 

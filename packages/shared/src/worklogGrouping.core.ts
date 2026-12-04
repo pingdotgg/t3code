@@ -1,6 +1,11 @@
 import * as DateTime from "effect/DateTime";
 
-import { getLocalDateTimeParts, parseFixedOffsetMs } from "./localDateTime.ts";
+import {
+  formatDayKey,
+  getLocalDateTimeParts,
+  parseFixedOffsetMs,
+  type LocalDateTimeParts,
+} from "./localDateTime.ts";
 
 export { getLocalDateTimeParts, type LocalDateTimeParts } from "./localDateTime.ts";
 
@@ -156,22 +161,23 @@ function getLocalMidnightUtcMs(year: number, month: number, day: number, timeZon
   return targetLocalAsUtc - getInstantOffsetMs(firstGuess, timeZone);
 }
 
-export function getDayBoundsForTimestamp(
-  utcMs: number,
+export function getDayBoundsForTimestamp(utcMs: number, timeZone: string) {
+  return getDayBoundsForLocalDate(getLocalDateTimeParts(utcMs, timeZone), timeZone);
+}
+
+export function getDayBoundsForLocalDate(
+  { year, month, day }: Pick<LocalDateTimeParts, "year" | "month" | "day">,
   timeZone: string,
 ): {
   readonly dayKey: string;
   readonly dayStartMs: number;
   readonly dayEndMs: number;
 } {
-  const parts = getLocalDateTimeParts(utcMs, timeZone);
-  const dayStartMs = getLocalMidnightUtcMs(parts.year, parts.month, parts.day, timeZone);
-  const nextDate = DateTime.toPartsUtc(
-    DateTime.makeUnsafe(Date.UTC(parts.year, parts.month - 1, parts.day + 1, 0, 0, 0, 0)),
-  );
+  const dayStartMs = getLocalMidnightUtcMs(year, month, day, timeZone);
+  const nextDate = DateTime.toPartsUtc(DateTime.makeUnsafe(Date.UTC(year, month - 1, day + 1)));
   const dayEndMs = getLocalMidnightUtcMs(nextDate.year, nextDate.month, nextDate.day, timeZone);
   return {
-    dayKey: parts.dayKey,
+    dayKey: formatDayKey(year, month, day),
     dayStartMs,
     dayEndMs,
   };

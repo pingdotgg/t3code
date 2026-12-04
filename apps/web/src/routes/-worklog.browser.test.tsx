@@ -149,3 +149,39 @@ it("opens the next local day after JST midnight and returns to it with Latest", 
   await screen.getByRole("button", { name: "Latest" }).click();
   await expect.element(heading).toHaveTextContent("Dec 4, 2026");
 });
+
+it("shows monthly work by day and opens the selected day with the keyboard", async () => {
+  await using _clock = await setTokyoClock("2026-12-31T13:42:00.000Z");
+  setup();
+  const WorklogPage = Route.options.component!;
+  await using screen = await render(<WorklogPage />);
+  const heading = screen.getByRole("heading", { level: 1 });
+  const month = screen.getByRole("button", { name: "Month", exact: true });
+  const day = screen.getByRole("button", { name: "Day", exact: true });
+  const recordDate = screen.getByRole("button", { name: "Thursday, December 3, 2026" });
+
+  await month.click();
+  await expect.element(heading).toHaveTextContent("December 2026");
+  await expect.element(recordDate).toHaveAccessibleDescription("1 block");
+  await expect
+    .element(screen.getByRole("button", { name: "Thursday, December 31, 2026" }))
+    .toHaveAttribute("aria-current", "date");
+
+  await screen.getByRole("button", { name: "Next range" }).click();
+  await expect.element(heading).toHaveTextContent("January 2027");
+  await expect.element(recordDate).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Previous range" }).click();
+  await expect.element(heading).toHaveTextContent("December 2026");
+
+  await act(() => (recordDate.element() as HTMLButtonElement).focus());
+  await userEvent.keyboard("{Enter}");
+  await expect.element(day).toHaveFocus();
+  await expect.element(day).toHaveAttribute("aria-pressed", "true");
+  await expect.element(heading).toHaveTextContent("Dec 3, 2026");
+  const record = screen.getByRole("button", { name: "[cx] 22:00 Selected work" });
+  await expect.element(record).toBeVisible();
+
+  await screen.getByRole("button", { name: "Week", exact: true }).click();
+  await expect.element(heading).toHaveTextContent("Nov 30, 2026 - Dec 6, 2026");
+  await expect.element(record).toBeVisible();
+});
