@@ -222,6 +222,7 @@ function appendBoundedOutputChunk(
       offset += 1;
       orphanBytes[output.streamName] -= 1;
     }
+    if (offset === output.offset) continue;
     byteLength -= offset - output.offset;
     retained[index] = { ...output, offset };
   }
