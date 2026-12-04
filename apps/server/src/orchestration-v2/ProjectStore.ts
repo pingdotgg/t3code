@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { isWindowsAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -244,9 +245,23 @@ export const make = Effect.gen(function* () {
   const findActiveByWorkspaceRoot: ProjectStoreV2["Service"]["findActiveByWorkspaceRoot"] = (
     workspaceRoot,
   ) =>
-    selectRows({ workspaceRoot, includeDeleted: false }).pipe(
+    (isWindowsAbsolutePath(workspaceRoot)
+      ? // Windows paths are case-insensitive: another spelling of the folder is the same project.
+        selectRows({ includeDeleted: false }).pipe(
+          Effect.map(
+            (rows) =>
+              rows.find((row) => row.workspaceRoot === workspaceRoot) ??
+              rows.find(
+                (row) =>
+                  normalizeProjectPathForComparison(row.workspaceRoot) ===
+                  normalizeProjectPathForComparison(workspaceRoot),
+              ),
+          ),
+        )
+      : selectRows({ workspaceRoot, includeDeleted: false }).pipe(Effect.map((rows) => rows[0]))
+    ).pipe(
       NodeSqliteClient.readOnly,
-      Effect.map((rows) => Option.fromUndefinedOr(rows[0])),
+      Effect.map(Option.fromUndefinedOr),
       mapError("findActiveByWorkspaceRoot"),
     );
 
