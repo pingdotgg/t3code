@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { isChunkLoadError, reloadOnceForChunkLoadError } from "./chunkReloadGuard";
+import {
+  isChunkLoadError,
+  onBeforeChunkReload,
+  reloadForChunkLoadError,
+  reloadOnceForChunkLoadError,
+} from "./chunkReloadGuard";
 
 function createStorageStub(): Storage {
   const store = new Map<string, string>();
@@ -50,6 +55,38 @@ describe("reloadOnceForChunkLoadError", () => {
 
     expect(reloadOnceForChunkLoadError(blocked, reload)).toBe(false);
     expect(reload).not.toHaveBeenCalled();
+  });
+  it("notifies before-reload listeners even when a listener throws", () => {
+    const storage = createStorageStub();
+    const order: Array<string> = [];
+    const unsubscribeBroken = onBeforeChunkReload(() => {
+      order.push("broken");
+      throw new Error("storage blocked");
+    });
+    const unsubscribeOk = onBeforeChunkReload(() => {
+      order.push("stashed");
+    });
+    try {
+      expect(
+        reloadOnceForChunkLoadError(
+          () => storage,
+          () => {
+            order.push("reload");
+          },
+          "1.0.0",
+        ),
+      ).toBe(true);
+      expect(order).toEqual(["broken", "stashed", "reload"]);
+
+      order.length = 0;
+      reloadForChunkLoadError(() => {
+        order.push("manual-retry-reload");
+      });
+      expect(order).toEqual(["broken", "stashed", "manual-retry-reload"]);
+    } finally {
+      unsubscribeBroken();
+      unsubscribeOk();
+    }
   });
 });
 

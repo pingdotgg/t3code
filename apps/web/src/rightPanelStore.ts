@@ -10,6 +10,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { m } from "./i18n/messages";
+import { onBeforeChunkReload } from "./lib/chunkReloadGuard";
 import { resolveStorage } from "./lib/storage";
 import type { LinkedThreadTarget } from "@t3tools/client-runtime/linked-thread";
 import {
@@ -451,6 +452,71 @@ export function pullRequestSurface(target: {
     ...(typeof target.url === "string" ? { url: target.url } : {}),
     ...(target.detailTab === undefined ? {} : { detailTab: target.detailTab }),
   };
+}
+
+const PENDING_PULL_REQUEST_REVEALS_KEY = "t3code:pending-pr-reveals";
+
+function readPendingPullRequestReveals(): Record<string, Record<string, string>> | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const storage = window.sessionStorage;
+    if (typeof storage?.getItem !== "function") return null;
+    const raw = storage.getItem(PENDING_PULL_REQUEST_REVEALS_KEY);
+    if (raw === null) return null;
+    storage.removeItem(PENDING_PULL_REQUEST_REVEALS_KEY);
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") return null;
+    return parsed as Record<string, Record<string, string>>;
+  } catch {
+    return null;
+  }
+}
+
+function stashPendingPullRequestReveals(byThreadKey: Record<string, ThreadRightPanelState>): void {
+  if (typeof window === "undefined") return;
+  const pending: Record<string, Record<string, string>> = {};
+  for (const [threadKey, threadState] of Object.entries(byThreadKey)) {
+    for (const surface of threadState.surfaces) {
+      if (surface.kind === "pull-request" && surface.revealUrl !== undefined) {
+        (pending[threadKey] ??= {})[surface.id] = surface.revealUrl;
+      }
+    }
+  }
+  try {
+    const storage = window.sessionStorage;
+    if (typeof storage?.setItem !== "function") return;
+    if (Object.keys(pending).length === 0) {
+      storage.removeItem(PENDING_PULL_REQUEST_REVEALS_KEY);
+    } else {
+      storage.setItem(PENDING_PULL_REQUEST_REVEALS_KEY, JSON.stringify(pending));
+    }
+  } catch {
+    // Blocked storage cannot preserve the one-shot reveal across reload.
+  }
+}
+
+function restorePendingPullRequestReveals(state: RightPanelStoreState): RightPanelStoreState {
+  const pending = readPendingPullRequestReveals();
+  if (!pending) return state;
+  let changed = false;
+  const byThreadKey = Object.fromEntries(
+    Object.entries(state.byThreadKey).map(([threadKey, threadState]) => {
+      const reveals = pending[threadKey];
+      if (!reveals || typeof reveals !== "object") return [threadKey, threadState];
+      let threadChanged = false;
+      const surfaces = threadState.surfaces.map((surface) => {
+        if (surface.kind !== "pull-request") return surface;
+        const revealUrl = reveals[surface.id];
+        if (typeof revealUrl !== "string" || surface.revealUrl === revealUrl) return surface;
+        threadChanged = true;
+        return { ...surface, revealUrl };
+      });
+      if (!threadChanged) return [threadKey, threadState];
+      changed = true;
+      return [threadKey, { ...threadState, surfaces }];
+    }),
+  );
+  return changed ? { ...state, byThreadKey } : state;
 }
 
 /** A pending link belongs to the click that made it, not to a reload or a reopen. */
@@ -1557,6 +1623,11 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
+      merge: (persistedState, currentState) =>
+        restorePendingPullRequestReveals({
+          ...currentState,
+          ...(persistedState as Partial<RightPanelStoreState> | undefined),
+        }),
       onRehydrateStorage: () => (state) => {
         for (const thread of Object.values(state?.byThreadKey ?? {})) {
           for (const surface of thread.surfaces) {
@@ -1569,6 +1640,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     },
   ),
 );
+
+onBeforeChunkReload(() => {
+  stashPendingPullRequestReveals(useRightPanelStore.getState().byThreadKey);
+});
 
 useRightPanelStore.subscribe((next, previous) => {
   if (next.closeRevisionByThreadKey === previous.closeRevisionByThreadKey) return;

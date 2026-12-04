@@ -2,6 +2,26 @@
 // Keyed by build and kept across boots: a chunk loaded after boot can fail on every visit.
 const CHUNK_RELOAD_GUARD_KEY = "t3code:chunk-load-reloaded";
 
+const beforeChunkReloadListeners = new Set<() => void>();
+
+export function onBeforeChunkReload(listener: () => void): () => void {
+  beforeChunkReloadListeners.add(listener);
+  return () => {
+    beforeChunkReloadListeners.delete(listener);
+  };
+}
+
+export function reloadForChunkLoadError(reload: () => void = () => window.location.reload()): void {
+  for (const listener of beforeChunkReloadListeners) {
+    try {
+      listener();
+    } catch {
+      // Never block recovery reload.
+    }
+  }
+  reload();
+}
+
 export function reloadOnceForChunkLoadError(
   getStorage: () => Storage = () => window.sessionStorage,
   reload: () => void = () => window.location.reload(),
@@ -17,7 +37,7 @@ export function reloadOnceForChunkLoadError(
     return false;
   }
   if (alreadyReloaded) return false;
-  reload();
+  reloadForChunkLoadError(reload);
   return true;
 }
 

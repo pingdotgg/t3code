@@ -1,6 +1,7 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { reloadForChunkLoadError } from "./lib/chunkReloadGuard";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { linkedThreadTitle } from "./linkedThreadSurface";
@@ -1518,5 +1519,64 @@ describe("rightPanelStore", () => {
     store.moveSurfaces(refA, ["terminal:term-1", "diff"], "browser:tab-a");
     expect(surfaceIds()).toEqual(["terminal:term-1", "diff", "browser:tab-a", "browser:tab-b"]);
     expect(store.getUserActionRevision(refA)).toBe(revision);
+  });
+
+  it("preserves a pending pull-request revealUrl across a chunk-load reload once, but drops it on a normal reload", async () => {
+    const store = useRightPanelStore.getState();
+    const sessionStore = new Map<string, string>();
+    const sessionStorageStub = {
+      getItem: (key: string) => sessionStore.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        sessionStore.set(key, value);
+      },
+      removeItem: (key: string) => {
+        sessionStore.delete(key);
+      },
+    };
+    vi.stubGlobal("window", { sessionStorage: sessionStorageStub });
+    try {
+      const revealUrl = "https://github.com/pingdotgg/t3code/pull/1#issuecomment-42";
+      store.openPullRequest(refA, {
+        projectId: "proj-1",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        revealUrl,
+      });
+
+      // Normal reload drops revealUrl.
+      await reloadRightPanelStore();
+      const afterNormalReload = selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        refA,
+      );
+      expect(afterNormalReload?.kind).toBe("pull-request");
+      expect(afterNormalReload).not.toHaveProperty("revealUrl");
+
+      // Chunk-load reload preserves revealUrl once, then clears the one-shot stash.
+      useRightPanelStore.getState().openPullRequest(refA, {
+        projectId: "proj-1",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        revealUrl,
+      });
+      const reload = vi.fn();
+      reloadForChunkLoadError(reload);
+      expect(reload).toHaveBeenCalledTimes(1);
+      await reloadRightPanelStore();
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA),
+      ).toEqual(expect.objectContaining({ kind: "pull-request", revealUrl }));
+
+      // A second normal reload does not replay the consumed revealUrl.
+      await reloadRightPanelStore();
+      const afterSecondReload = selectActiveRightPanelSurface(
+        useRightPanelStore.getState().byThreadKey,
+        refA,
+      );
+      expect(afterSecondReload?.kind).toBe("pull-request");
+      expect(afterSecondReload).not.toHaveProperty("revealUrl");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
