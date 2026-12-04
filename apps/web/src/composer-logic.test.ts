@@ -117,7 +117,9 @@ describe("composerSubmissionIntentForKey", () => {
   it.each([
     ["enter", "one line", false, "foreground"],
     ["enter", "two\nlines", false, "foreground"],
+    ["enter", "one line", true, "next"],
     ["mod-enter-multiline", "one line", false, "foreground"],
+    ["mod-enter-multiline", "one line", true, "next"],
     ["mod-enter-multiline", "two\nlines", false, null],
     ["mod-enter-multiline", "two\nlines", true, "foreground"],
     ["mod-enter", "one line", false, null],
@@ -132,6 +134,25 @@ describe("composerSubmissionIntentForKey", () => {
       }),
     ).toBe(expected);
   });
+
+  it.each([
+    ["mod-enter", "one line"],
+    ["mod-enter-multiline", "two\nlines"],
+  ] as const)(
+    "moves send-and-next to Mod+Shift+Enter when sending needs Mod+Enter with %s",
+    (sendShortcut, prompt) => {
+      const idle = { ...input, sendShortcut, prompt };
+      expect(composerSubmissionIntentForKey({ ...idle, event: { ...enter, ctrlKey: true } })).toBe(
+        "foreground",
+      );
+      expect(
+        composerSubmissionIntentForKey({
+          ...idle,
+          event: { ...enter, ctrlKey: true, shiftKey: true },
+        }),
+      ).toBe("next");
+    },
+  );
 
   it.each([
     ["mod-enter", "one line"],
@@ -242,9 +263,14 @@ describe("composerSubmissionIntentForKey", () => {
         ctrlKey: platform !== "MacIntel",
       };
       const keyboardOpen = { ...input, platform, isSoftwareKeyboardOpen: true };
-      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe(
-        "foreground",
-      );
+      expect(composerSubmissionIntentForKey({ ...keyboardOpen, event: modEnter })).toBe("next");
+      expect(
+        composerSubmissionIntentForKey({
+          ...keyboardOpen,
+          sendShortcut: "mod-enter",
+          event: modEnter,
+        }),
+      ).toBe("foreground");
       expect(
         composerSubmissionIntentForKey({ ...keyboardOpen, isRunning: true, event: modEnter }),
       ).toBe("alternate");
