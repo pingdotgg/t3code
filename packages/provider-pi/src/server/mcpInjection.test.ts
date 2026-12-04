@@ -148,6 +148,55 @@ describe("pi T3 MCP injection", () => {
     assert.deepInclude(resolvePiLaunchArgs("--plan @instructions.md"), { ok: false });
   });
 
+  it("keeps flag-shaped option values when filtering background launches", () => {
+    for (const prompt of ["--extension", "--tools"]) {
+      const resolvedArgs = resolvePiLaunchArgs(`--append-system-prompt=${prompt} --verbose`);
+      assert.isTrue(resolvedArgs.ok);
+      if (!resolvedArgs.ok) return;
+      const launch = buildPiRpcLaunch({
+        launchArgs: resolvedArgs.args,
+        environment: {},
+        mcpSession: undefined,
+        extensionPath: undefined,
+        ephemeral: true,
+        shortLived: true,
+        disableExtensions: true,
+        disableTools: true,
+      });
+      assert.deepEqual(launch.args, [
+        "--mode",
+        "rpc",
+        "--no-session",
+        "--append-system-prompt",
+        prompt,
+        "--verbose",
+        "--offline",
+        "--no-extensions",
+        "--no-tools",
+      ]);
+    }
+    // Pi does not read a flag-shaped --tui-mode value, so the --extension after it is still stripped.
+    const tuiMode = resolvePiLaunchArgs("--tui-mode --extension --tools regular");
+    assert.isTrue(tuiMode.ok);
+    if (!tuiMode.ok) return;
+    const tuiLaunch = buildPiRpcLaunch({
+      launchArgs: tuiMode.args,
+      environment: {},
+      mcpSession: undefined,
+      extensionPath: undefined,
+      ephemeral: true,
+      disableExtensions: true,
+    });
+    assert.deepEqual(tuiLaunch.args, [
+      "--mode",
+      "rpc",
+      "--no-session",
+      "--tui-mode",
+      "regular",
+      "--no-extensions",
+    ]);
+  });
+
   it("rejects --provider without --model, which Pi 1.0 refuses at startup", () => {
     const rejection = {
       ok: false,
