@@ -17,8 +17,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { arrayElementsEqual, threadKey } from "./entities.ts";
+import { delegatedChildIsWorking } from "./models.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";
 
 /** What one inspect returned, and the report it was started against. */
@@ -138,8 +141,36 @@ export function visibleSmartCleanupRows(
 }
 
 /**
+ * Keys of the threads with a task on another environment that is not done: at work, or idle with
+ * background work that holds its completion (the sidebar's own remote-work set leaves those out).
+ */
+export function remoteWorkParentKeys(
+  environments: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly threads: Iterable<OrchestrationV2ThreadShell>;
+  }>,
+): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const { environmentId, threads } of environments) {
+    for (const thread of threads) {
+      const parent = thread.delegatedFrom;
+      if (
+        parent !== undefined &&
+        parent.environmentId !== environmentId &&
+        thread.archivedAt === null &&
+        (delegatedChildIsWorking(thread) ||
+          backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? []))
+      ) {
+        keys.add(threadKey(parent));
+      }
+    }
+  }
+  return keys;
+}
+
+/**
  * A task a thread delegated to another machine can get new work there, which only a client
- * connected to both machines sees. While one is at work, a Ready row waits, as in the sidebar.
+ * connected to both machines sees. While one is not done, a Ready row waits.
  */
 export function withholdReadyForRemoteWork(
   rows: ReadonlyMap<ThreadId, SmartCleanupRow>,
@@ -149,7 +180,9 @@ export function withholdReadyForRemoteWork(
   for (const row of rows.values()) {
     if (smartCleanupOutcome(row.reason) !== "ready" || !hasRemoteWork(row.threadId)) continue;
     next ??= new Map(rows);
-    next.set(row.threadId, { ...row, reason: "background_work", reasonAt: null });
+    // The merged pull request the row named is not what it waits for now.
+    const { reasonPullRequestUrl: _, ...rest } = row;
+    next.set(row.threadId, { ...rest, reason: "background_work", reasonAt: null });
   }
   return next ?? rows;
 }
@@ -250,14 +283,17 @@ export function createSmartCleanupAtoms<R, E>(
     readonly liveThreadsAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>;
-    /** False until the environment's thread list has arrived, when an empty list means nothing. */
-    readonly liveThreadsLoadedAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
+    /**
+     * `live` once the environment's thread list is in step with its server. A cached or empty
+     * list proves nothing, so it is `pending`, or `failed` when the list could not be read.
+     */
+    readonly threadListStatusAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<"live" | "pending" | "failed">;
     /** Keys of the loaded threads the tag filter hides. The report lists none of them. */
     readonly hiddenThreadKeysAtom: Atom.Atom<ReadonlySet<string>>;
     /** Some environment hides tags, so a thread that is not loaded can be a hidden one. */
     readonly tagFilterActiveAtom: Atom.Atom<boolean>;
-    /** Keys of the threads with a delegated task at work on another connected environment. */
-    readonly remoteWorkKeysAtom: Atom.Atom<ReadonlySet<string>>;
   },
 ) {
   // Never cached or persisted: closing the report drops it, and opening it reads again.
@@ -331,6 +367,30 @@ export function createSmartCleanupAtoms<R, E>(
     }),
   );
 
+  const liveListAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => get(options.threadListStatusAtom(environmentId)) === "live"),
+  );
+
+  // The lists change on every streaming tick; this set only when a remote task starts or ends.
+  let previousRemoteWork: ReadonlySet<string> = new Set();
+  const remoteWorkAtom = Atom.make((get) => {
+    const next = remoteWorkParentKeys(
+      get(options.connectedEnvironmentIdsAtom)
+        .filter((environmentId) => get(liveListAtom(environmentId)))
+        .map((environmentId) => ({
+          environmentId,
+          threads: get(options.liveThreadsAtom(environmentId)).values(),
+        })),
+    );
+    if (
+      next.size !== previousRemoteWork.size ||
+      [...next].some((key) => !previousRemoteWork.has(key))
+    ) {
+      previousRemoteWork = next;
+    }
+    return previousRemoteWork;
+  });
+
   /** Null until the environment's report arrives. */
   const mergedRowsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
@@ -358,7 +418,7 @@ export function createSmartCleanupAtoms<R, E>(
       if (rows === null || !get(options.tagFilterActiveAtom)) return null;
       const hidden = get(options.hiddenThreadKeysAtom);
       // Until the list loads, no thread is known to be shown.
-      const live = get(options.liveThreadsLoadedAtom(environmentId))
+      const live = get(liveListAtom(environmentId))
         ? get(options.liveThreadsAtom(environmentId))
         : null;
       const next =
@@ -392,7 +452,7 @@ export function createSmartCleanupAtoms<R, E>(
                 return row === undefined ? [] : [[threadId, row] as const];
               }),
             );
-      const remoteWork = get(options.remoteWorkKeysAtom);
+      const remoteWork = get(remoteWorkAtom);
       return withholdReadyForRemoteWork(rows, (threadId) =>
         remoteWork.has(threadKey({ environmentId, threadId })),
       );
@@ -409,9 +469,7 @@ export function createSmartCleanupAtoms<R, E>(
           ? NO_DELTA
           : smartCleanupLiveDelta(
               rows,
-              get(options.liveThreadsLoadedAtom(environmentId))
-                ? get(options.liveThreadsAtom(environmentId))
-                : null,
+              get(liveListAtom(environmentId)) ? get(options.liveThreadsAtom(environmentId)) : null,
               get(hiddenAtom(environmentId)),
             );
       if (
@@ -442,6 +500,12 @@ export function createSmartCleanupAtoms<R, E>(
   const viewAtom = Atom.make((get): SmartCleanupView => {
     const connected = new Set(get(options.connectedEnvironmentIdsAtom));
     const scanned = new Set(get(scannedEnvironmentIdsAtom));
+    // A row can wait on a task on any connected machine, also one with Smart cleanup off, and the
+    // tag filter needs the machine's own list. So no row is listed before every list is live. A
+    // list that failed is left out, as an offline machine is.
+    const awaitsThreadLists = [...connected].some(
+      (environmentId) => get(options.threadListStatusAtom(environmentId)) === "pending",
+    );
     return buildSmartCleanupView(
       get(options.environmentIdsAtom).map((environmentId): SmartCleanupEnvironmentInput => {
         if (!scanned.has(environmentId)) {
@@ -453,13 +517,14 @@ export function createSmartCleanupAtoms<R, E>(
           };
         }
         const result = get(reportAtom(environmentId));
-        // With a tag filter on, no row can be listed before the thread list says which are shown.
-        const awaitsThreadList =
-          get(options.tagFilterActiveAtom) && !get(options.liveThreadsLoadedAtom(environmentId));
-        if (result._tag !== "Success" || awaitsThreadList) {
+        const ownList = get(options.threadListStatusAtom(environmentId));
+        if (result._tag !== "Success" || ownList !== "live" || awaitsThreadLists) {
           return {
             environmentId,
-            status: result._tag === "Failure" && !result.waiting ? "failed" : "scanning",
+            status:
+              (result._tag === "Failure" && !result.waiting) || ownList === "failed"
+                ? "failed"
+                : "scanning",
             rows: NO_ROWS,
             ...NO_DELTA,
           };

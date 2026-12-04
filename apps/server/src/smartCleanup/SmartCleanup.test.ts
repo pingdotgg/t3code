@@ -66,6 +66,45 @@ const link = (
         },
 });
 
+/** The turn item that places a reply in the conversation. */
+const replyItem = (
+  threadId: ThreadId,
+  runId: RunId,
+  ordinal: number,
+  text: string,
+  at: DateTime.Utc,
+  name = "assistant",
+) =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    yield* store.apply({
+      id: EventId.make(`event:${runId}:${name}-item`),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: at,
+      payload: {
+        id: TurnItemId.make(`item:${runId}:${name}`),
+        threadId,
+        runId,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal,
+        status: "completed",
+        title: null,
+        startedAt: at,
+        completedAt: at,
+        updatedAt: at,
+        type: "assistant_message",
+        messageId: MessageId.make(`message:${runId}:${name}`),
+        text,
+        streaming: false,
+      },
+    });
+  });
+
 const createThread = Effect.fn(function* (
   name: string,
   overrides: Partial<OrchestrationV2AppThread> = {},
@@ -178,6 +217,7 @@ const completeRun = Effect.fn(function* (threadId: ThreadId) {
     },
   });
   yield* message("assistant", "Uploads are now deduplicated.", hoursAgo(4));
+  yield* replyItem(threadId, runId, 1, "Uploads are now deduplicated.", hoursAgo(4));
 });
 
 /** A request another agent sent through MCP, as `t3_thread_send` does. */
@@ -339,6 +379,7 @@ const rewindRun = Effect.fn(function* (threadId: ThreadId) {
       updatedAt: hoursAgo(3),
     },
   });
+  yield* replyItem(threadId, runId, 2, "A reply the user rewound.", hoursAgo(3));
   return runId;
 });
 
@@ -422,6 +463,11 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         label: "Laptop",
       };
       const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
+      const question = {
+        id: RuntimeRequestId.make("question"),
+        kind: "user_input",
+        createdAt: hoursAgo(5),
+      } as const;
       const failedRead = new Map<string, PullRequestSummary | null>([
         [threadPullRequestKeyOf(link("merged")), null],
       ]);
@@ -603,7 +649,29 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "question",
           {
             openWork: {
-              runtimeRequest: true,
+              runtimeRequest: question,
+              linkRequest: { id: RuntimeRequestId.make("link-card"), rewound: true },
+            },
+          },
+        ],
+        [
+          "and that question keeps its own time, so a snooze set after it holds",
+          {
+            ...merged,
+            snoozedAt: hoursAgo(3),
+            snoozedUntil: DateTime.add(now, { days: 1 }),
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("link-card"),
+              kind: "user_input",
+              createdAt: now,
+              blocking: true,
+              userOnly: true,
+            },
+          },
+          "snoozed",
+          {
+            openWork: {
+              runtimeRequest: question,
               linkRequest: { id: RuntimeRequestId.make("link-card"), rewound: true },
             },
           },
@@ -869,7 +937,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             failedRunAt: null,
             backgroundWakeRun: false,
             waitingCard: false,
-            runtimeRequest: false,
+            runtimeRequest: null,
             linkRequest: null,
             // The base thread's own request, five hours ago.
             request: { messageId: MessageId.make("request"), at: hoursAgo(5) },
@@ -959,6 +1027,30 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       const asked = yield* createThread("asked", { pullRequests: [link("merged")] });
       yield* completeRun(asked);
       yield* agentRequest(asked, "Also fix the retry path", hoursAgo(1));
+      // The answer that follows a progress update at the same time, with an id that sorts first.
+      const askedRun = RunId.make(`run:${asked}`);
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      yield* projections.apply({
+        id: EventId.make(`event:${askedRun}:answer`),
+        type: "message.updated",
+        threadId: asked,
+        occurredAt: hoursAgo(4),
+        payload: {
+          id: MessageId.make(`message:${askedRun}:a-final`),
+          threadId: asked,
+          runId: askedRun,
+          nodeId: null,
+          role: "assistant",
+          text: "The final answer.",
+          attachments: [],
+          streaming: false,
+          createdBy: "agent",
+          creationSource: "web",
+          createdAt: hoursAgo(4),
+          updatedAt: hoursAgo(4),
+        },
+      });
+      yield* replyItem(asked, askedRun, 2, "The final answer.", hoursAgo(4), "a-final");
       const monitored = yield* createThread("monitored", { pullRequests: [link("merged")] });
       yield* completeRun(monitored);
       yield* wakeThenCancelledFollowUp(monitored);
@@ -1039,6 +1131,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       const askedAgain = yield* cleanup.inspect({ threadId: asked });
       assert.equal(askedAgain.row?.reason, "no_recorded_outcome");
       assert.equal(askedAgain.request?.text, "Also fix the retry path");
+      assert.equal(askedAgain.reply?.text, "The final answer.");
 
       hostAnswers.clear();
       const unreachable = yield* cleanup.inspect({ threadId: parent });

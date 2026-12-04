@@ -254,7 +254,8 @@ export function SmartCleanupRouteScreen() {
               );
             })}
 
-            {view.total === 0 && (scanning || anyScanned) ? (
+            {/* An out-of-date report has the "Scan again" line in place of a verdict. */}
+            {view.total === 0 && (scanning || (anyScanned && view.outdated === 0)) ? (
               <Text className="text-sm text-foreground-muted">
                 {scanning ? gt`Scanning threads.` : gt`No unsettled threads.`}
               </Text>

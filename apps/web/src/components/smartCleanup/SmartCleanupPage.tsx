@@ -328,7 +328,9 @@ export function SmartCleanupPage() {
                   );
                 })}
 
-                {shown.length === 0 && (scanning || scannedHosts.length > 0) ? (
+                {/* An out-of-date report has the "Scan again" line in place of a verdict. */}
+                {shown.length === 0 &&
+                (scanning || (scannedHosts.length > 0 && view.outdated === 0)) ? (
                   <p className="text-sm text-muted-foreground">
                     {scanning ? <T>Scanning threads.</T> : <T>No unsettled threads.</T>}
                   </p>

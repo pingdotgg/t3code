@@ -1,4 +1,5 @@
 import { createSmartCleanupAtoms } from "@t3tools/client-runtime/state/smart-cleanup";
+import * as Option from "effect/Option";
 import { Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -9,10 +10,14 @@ import {
 } from "./presentation";
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import { environmentThreadShells, threadEnvironment } from "./threads";
+import { environmentShell } from "./shell";
+import { environmentThreadShells } from "./threads";
 
-const liveThreadsLoadedAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => get(threadEnvironment.snapshotAtom(environmentId)) !== null),
+const threadListStatusAtom = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make((get) => {
+    const shell = get(environmentShell.stateValueAtom(environmentId));
+    return shell.status === "live" ? "live" : Option.isSome(shell.error) ? "failed" : "pending";
+  }),
 );
 
 export const smartCleanup = createSmartCleanupAtoms(connectionAtomRuntime, {
@@ -20,10 +25,9 @@ export const smartCleanup = createSmartCleanupAtoms(connectionAtomRuntime, {
   connectedEnvironmentIdsAtom,
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
   liveThreadsAtom: environmentThreadShells.environmentThreadIndexAtom,
-  liveThreadsLoadedAtom,
+  threadListStatusAtom,
   hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
   tagFilterActiveAtom: environmentThreadShells.anyEnvironmentHidingAtom,
-  remoteWorkKeysAtom: environmentThreadShells.remoteWorkAtom,
 });
 
 /** Some connected environment has Smart cleanup on in Labs, so its entry points show. */

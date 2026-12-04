@@ -2,6 +2,7 @@ import {
   EnvironmentId,
   type OrchestrationV2ThreadShell,
   ProjectId,
+  RunId,
   type SmartCleanupReason,
   smartCleanupRevision,
   type SmartCleanupRow,
@@ -10,9 +11,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
+import { threadKey } from "./entities.ts";
 import {
   buildSmartCleanupView,
   mergeSmartCleanupRows,
+  remoteWorkParentKeys,
   smartCleanupLiveDelta,
   type SmartCleanupEnvironmentInput,
   visibleSmartCleanupRows,
@@ -23,7 +26,7 @@ const assessedAt = DateTime.makeUnsafe("2026-09-04T12:00:00Z");
 const desk = EnvironmentId.make("desk");
 const laptop = EnvironmentId.make("laptop");
 
-/** Only the facts `smartCleanupRevision` and the active check read. */
+/** Only the facts the digest, the active check and the remote-work check read. */
 const thread = (overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
   ({
     status: "completed",
@@ -35,6 +38,8 @@ const thread = (overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
     settledAt: null,
     archivedAt: null,
     deletedAt: null,
+    createdAt: assessedAt,
+    updatedAt: assessedAt,
     ...overrides,
   }) as OrchestrationV2ThreadShell;
 
@@ -198,15 +203,45 @@ describe("visibleSmartCleanupRows", () => {
 });
 
 describe("withholdReadyForRemoteWork", () => {
-  it("makes a Ready row wait while a task it delegated to another machine is at work", () => {
+  it("makes a Ready row wait while a task it delegated to another machine is not done", () => {
+    const delegatedFrom = (id: string) => ({
+      delegatedFrom: { environmentId: desk, threadId: ThreadId.make(id), title: id },
+    });
+    const working = remoteWorkParentKeys([
+      {
+        environmentId: laptop,
+        threads: [
+          thread({ ...delegatedFrom("ready"), status: "running", latestRunId: RunId.make("run") }),
+          // Its run ended, but the command it waits on did not: the sidebar calls this idle.
+          thread({
+            ...delegatedFrom("asks"),
+            pendingBackgroundTasks: [{ taskId: "build", kind: "command", awaited: true }],
+          }),
+          thread(delegatedFrom("idle")),
+        ],
+      },
+    ]);
+    expect(working).toEqual(
+      new Set(
+        ["ready", "asks"].map((id) =>
+          threadKey({ environmentId: desk, threadId: ThreadId.make(id) }),
+        ),
+      ),
+    );
+
     const rows = new Map(
       [
-        row("ready", "pull_request_merged"),
+        {
+          ...row("ready", "pull_request_merged"),
+          reasonPullRequestUrl: "https://example.com/pull/1",
+        },
         row("asks", "question"),
         row("idle", "pull_request_merged"),
       ].map((entry) => [entry.threadId, entry] as const),
     );
-    const next = withholdReadyForRemoteWork(rows, (threadId) => threadId !== "idle");
+    const next = withholdReadyForRemoteWork(rows, (threadId) =>
+      working.has(threadKey({ environmentId: desk, threadId })),
+    );
 
     expect([...next.values()].map((entry) => entry.reason)).toEqual([
       "background_work",
@@ -214,6 +249,8 @@ describe("withholdReadyForRemoteWork", () => {
       "question",
       "pull_request_merged",
     ]);
+    // The merged pull request is not what the row waits for now.
+    expect(next.get(ThreadId.make("ready"))).not.toHaveProperty("reasonPullRequestUrl");
   });
 });
 

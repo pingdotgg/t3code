@@ -244,8 +244,8 @@ export interface ProjectionOpenWorkFacts {
   readonly backgroundWakeRun: boolean;
   /** A move or feedback card waits for the user's answer. No run holds these. */
   readonly waitingCard: boolean;
-  /** A runtime request is pending. The shell shows a newer card in its place. */
-  readonly runtimeRequest: boolean;
+  /** The pending runtime request the shell would show. A newer card can stand in front of it. */
+  readonly runtimeRequest: OrchestrationV2PendingRuntimeRequestSummary | null;
   /**
    * The newest waiting link card, by the id the shell gives it as a pending request. The shell
    * decides if it still asks. This tells that request apart from one a run waits on, and says
@@ -748,7 +748,7 @@ export interface ProjectionStoreV2Shape {
   readonly getSettlementCandidates: (
     threadId?: ThreadId,
   ) => Effect.Effect<ReadonlyArray<ProjectionSettlementCandidate>, ProjectionStoreV2Error>;
-  /** The last reply with text that is still in the conversation: a rewind takes replies out. */
+  /** The last reply with text, in conversation order. A rewind takes replies out of it. */
   readonly getLastReply: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ConversationMessage | null, ProjectionStoreV2Error>;
@@ -7393,18 +7393,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
 
     const getLastReply = Effect.fn("ProjectionStore.getLastReply")(
       function* (threadId: ThreadId) {
+        // Conversation order is the order of each message's first turn item, not of timestamps:
+        // a progress update and the answer after it can carry the same time.
         const rows = yield* sql<PayloadRow>`
           SELECT message.payload_json
-          FROM orchestration_v2_projection_messages AS message
-            INDEXED BY orchestration_v2_projection_messages_thread_created_idx
-          WHERE message.thread_id = ${threadId}
-            AND message.role = 'assistant'
+          FROM orchestration_v2_projection_turn_items AS item
+            INDEXED BY orchestration_v2_projection_turn_items_conversation_idx
+          CROSS JOIN orchestration_v2_projection_messages AS message
+            ON message.message_id = json_extract(item.payload_json, '$.messageId')
+          WHERE item.thread_id = ${threadId}
+            AND item.type NOT IN ${CONVERSATION_INDEX_EXCLUDED_TYPES}
+            AND item.type = 'assistant_message'
+            AND message.thread_id = item.thread_id
             AND trim(json_extract(message.payload_json, '$.text'), ${JAVASCRIPT_TRIM_WHITESPACE}) <> ''
             AND NOT EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs AS rewound
-              WHERE rewound.run_id = message.run_id AND rewound.status = 'rolled_back'
+              WHERE rewound.run_id = item.run_id AND rewound.status = 'rolled_back'
             )
-          ORDER BY message.created_at DESC, message.message_id DESC
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items AS first
+                INDEXED BY orchestration_v2_projection_turn_items_message_ordinal_idx
+              WHERE first.thread_id = item.thread_id
+                AND json_extract(first.payload_json, '$.messageId') = message.message_id
+                AND first.type IN ('user_message', 'assistant_message')
+                AND json_valid(first.payload_json)
+                AND first.ordinal < item.ordinal
+            )
+          ORDER BY item.ordinal DESC, item.turn_item_id DESC
           LIMIT 1
         `;
         return (yield* decodeRows(decodeMessagePayload, threadId)(rows))[0] ?? null;
@@ -9548,7 +9563,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly failed_run_at: string | null;
         readonly background_wake_run: number;
         readonly waiting_card: number;
-        readonly runtime_request: number;
+        readonly runtime_request_payload_json: string | null;
         readonly link_card_id: string | null;
         readonly link_card_rewound: number;
         readonly request_message_id: string | null;
@@ -9584,10 +9599,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   WHERE rewound.run_id = card.run_id AND rewound.status = 'rolled_back'
                 )
             ) AS waiting_card,
-            EXISTS (
-              SELECT 1 FROM orchestration_v2_projection_runtime_requests asked
+            (
+              SELECT asked.payload_json
+              FROM orchestration_v2_projection_runtime_requests asked
               WHERE asked.thread_id = t.value AND asked.status = 'pending'
-            ) AS runtime_request,
+              -- The shell's own choice among several.
+              ORDER BY (asked.kind = 'user_input') ASC,
+                asked.created_at DESC, asked.runtime_request_id DESC
+              LIMIT 1
+            ) AS runtime_request_payload_json,
             link.turn_item_id AS link_card_id,
             EXISTS (
               SELECT 1 FROM orchestration_v2_projection_runs rewound
@@ -9623,10 +9643,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1
           )
         ) WHERE queued_run OR held_run OR live_run OR waiting_card OR background_wake_run
-          OR runtime_request
+          OR runtime_request_payload_json IS NOT NULL
           OR failed_run_at IS NOT NULL OR link_card_id IS NOT NULL
           OR request_message_id IS NOT NULL
       `.pipe(
+        Effect.flatMap((rows) =>
+          Effect.forEach(rows, (row) =>
+            Effect.gen(function* () {
+              const asked = row.runtime_request_payload_json;
+              return {
+                ...row,
+                request_asked: asked === null ? null : yield* decodeRuntimeRequestPayload(asked),
+              };
+            }),
+          ),
+        ),
         Effect.map(
           (rows) =>
             new Map(
@@ -9640,7 +9671,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     row.failed_run_at === null ? null : DateTime.makeUnsafe(row.failed_run_at),
                   backgroundWakeRun: row.background_wake_run === 1,
                   waitingCard: row.waiting_card === 1,
-                  runtimeRequest: row.runtime_request === 1,
+                  runtimeRequest: pendingRuntimeRequestSummary(row.request_asked),
                   linkRequest:
                     row.link_card_id === null
                       ? null

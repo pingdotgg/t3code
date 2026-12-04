@@ -145,14 +145,12 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     // The snooze rule reads the shell, which can show a cancelled follow-up in front of the
     // failed run. Given the failure itself, one that came after the snooze still wakes the thread.
     const failedRunAt = input.openWork?.failedRunAt ?? null;
-    // The shell still lists a link card whose run the user rewound. It asks nothing now, unless
-    // it stands in front of a runtime request that is still pending.
+    // The shell still lists a link card whose run the user rewound. It asks nothing now, so the
+    // runtime request it stands in front of, if any, is the pending one.
     const linkCard = input.openWork?.linkRequest ?? null;
     const request =
-      linkCard?.rewound === true &&
-      thread.pendingRuntimeRequest?.id === linkCard.id &&
-      input.openWork?.runtimeRequest !== true
-        ? null
+      linkCard?.rewound === true && thread.pendingRuntimeRequest?.id === linkCard.id
+        ? (input.openWork?.runtimeRequest ?? null)
         : thread.pendingRuntimeRequest;
     const snoozed = isSnoozed(
       {
