@@ -63,23 +63,18 @@ describe("preview guest input", () => {
       },
     };
     const renderer = NodeVM.createContext({ document });
-    const dispatch = () => {
-      field.dispatchEvent(new Event("keydown", { cancelable: true }));
-    };
     const webContents = {
       focusedFrame: null,
       sendInputEvent: (event: Electron.KeyboardInputEvent) => {
-        if (event.type === "rawKeyDown") dispatch();
+        if (event.type === "rawKeyDown") {
+          field.dispatchEvent(new Event("keydown", { cancelable: true }));
+        }
       },
     };
     const debuggee = {
-      sendCommand: async (method: string, params: { expression: string }) => {
-        if (method === "Input.dispatchKeyEvent") {
-          dispatch();
-          return {};
-        }
-        return { result: { value: NodeVM.runInContext(params.expression, renderer) } };
-      },
+      sendCommand: async (_method: string, params: { expression: string }) => ({
+        result: { value: NodeVM.runInContext(params.expression, renderer) },
+      }),
     };
 
     await sendPageCommand(

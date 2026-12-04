@@ -389,11 +389,11 @@ const sendKeyCommand = async (
         watch?.view.removeEventListener("keydown", watch.listener, true); return watch; })()`;
       try {
         beforeDispatch?.();
+        for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
       } catch (error) {
         if (commands.length > 0) await evaluate(debuggee, `${release}, 0`);
         throw error;
       }
-      for (const event of toKeyboardInputEvents(params)) webContents.sendInputEvent(event);
       // Runs after the page handles the keys, so the reply also waits for them.
       await evaluate(
         debuggee,
@@ -468,9 +468,9 @@ export const sendPageCommand = async (
     beforeDispatch?.();
     return sendToFrame(debuggee, method, routed);
   }
-  beforeDispatch?.();
   switch (method) {
     case "Input.insertText":
+      beforeDispatch?.();
       await webContents.insertText(typeof params["text"] === "string" ? params["text"] : "");
       return {};
     case "Input.dispatchKeyEvent":
