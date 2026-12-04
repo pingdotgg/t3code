@@ -452,6 +452,64 @@ O, then {\up0 level} again.}
     ]);
   });
 
+  it("links EPUB hrefs to a spine item rendered through its manifest fallback", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="intro" href="intro.xhtml" media-type="application/xhtml+xml"/>
+          <item id="chapter" href="chapter.txt" media-type="text/plain" fallback="fallback"/>
+          <item id="fallback" href="fallback.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="intro"/><itemref idref="chapter"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="intro.xhtml">Intro</a></li>
+          <li><a href="chapter.txt">Reference</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("intro.xhtml", '<html><body><a href="chapter.txt">Read Reference</a></body></html>')
+      .file("chapter.txt", "Reference details")
+      .file("fallback.xhtml", "<html><body><p>Reference details</p></body></html>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([
+      { index: 0, title: "Intro" },
+      { index: 1, title: "Reference" },
+    ]);
+    expect((await book.page(0)).html).toBe('<a href="#" data-epub-index="1">Read Reference</a>');
+    expect((await book.page(1)).html).toBe("<p>Reference details</p>");
+  });
+
+  it("keeps same-page EPUB links and prefers the explicit spine entry", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="foreign" href="foreign.txt" media-type="text/plain" fallback="shared"/>
+          <item id="shared" href="shared.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="foreign"/><itemref idref="shared"/></spine></package>`,
+      )
+      .file("foreign.txt", "Foreign")
+      .file(
+        "shared.xhtml",
+        '<html><body><p id="note">Note</p><a href="#note">here</a><a href="shared.xhtml">shared</a></body></html>',
+      );
+    const book = await openEpub(archive);
+    expect((await book.page(0)).html).toContain(
+      '<a href="#" data-epub-index="0" data-epub-anchor="note">here</a><a href="#" data-epub-index="1">shared</a>',
+    );
+  });
+
   it("links EPUB anchors with a query and no path to the current chapter", async () => {
     const archive = new JSZip()
       .file(
