@@ -294,6 +294,8 @@ export const SendPromptInput = Schema.Struct({
   replyTo: Schema.optionalKey(ResponseContextRecord),
   /** Send `/compact` first so the message starts from summarized history. */
   compactFirst: Schema.Boolean,
+  /** apps/web's titleSeed: the server generates the thread's title from this message. */
+  titleSeed: Schema.optionalKey(Schema.String),
 });
 export type SendPromptInput = typeof SendPromptInput.Type;
 

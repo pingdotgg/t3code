@@ -974,6 +974,8 @@ export type ComposerMessage = typeof ComposerMessage.Type;
 export const ComposerEvents = UiSchema.TaggedEnum({
   /** The composer sent a prompt into its thread itself, as `SubmittedPrompt` leaves to its owner. */
   SentPrompt: {},
+  /** `/side` started this side chat; its thread opens it in the right panel, as apps/web. */
+  StartedSideChat: { threadId: ThreadId },
   SubmittedPrompt: {
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(UploadedAttachment)),

@@ -295,6 +295,26 @@ describe("Composer send", () => {
   const failSend = (s: ReturnType<typeof started>, text: string) =>
     s.send(ComposerMessage.FailedSend({ message: "offline", text, attachments: [], previews: {} }));
 
+  it("`/side` opens the side chat it started in the thread's right panel, as apps/web", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "/side what is this" })).keepPending(
+      "serverConfig",
+    );
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    assert.isTrue(
+      s.current.pending.some((pending) => pending.command.name === "t3/ComposerStartSideChat"),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    const sideChat = ThreadId.make("thread-side-1");
+    s.send(ComposerMessage.SucceededStartSideChat({ threadId: sideChat })).emitted(
+      ComposerEvents.StartedSideChat({ threadId: sideChat }),
+    );
+    // apps/web keeps the parent thread on screen; the side chat is a tab beside it.
+    assert.isFalse(
+      s.current.pending.some((pending) => pending.command.name === "effect/ui/Router/Push"),
+    );
+  });
+
   it("a failed send restores its text into an empty draft", () => {
     const s = started();
     s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));

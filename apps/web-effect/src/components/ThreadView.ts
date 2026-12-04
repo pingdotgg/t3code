@@ -2371,6 +2371,8 @@ const ThreadViewBase = Html.component({
       ResolvedChangeRequestLink: ($, { ask }) => askPanel($, ask, $.props.diffPanelOpen),
       PressedSideChat: ($, { threadId }) =>
         askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
+      StartedSideChat: ($, { threadId }) =>
+        askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
       ReceivedFavicon: ($, { url }) => $.evolve({ faviconUrl: url }),
       ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
       PressedOpenThread: ($, { threadId }) =>
@@ -3286,6 +3288,10 @@ const ThreadViewBase = Html.component({
                                     : undefined;
                               case "SentPrompt":
                                 return ThreadViewMessage.SentComposerPrompt();
+                              case "StartedSideChat":
+                                return ThreadViewMessage.StartedSideChat({
+                                  threadId: event.threadId,
+                                });
                               case "SubmittedPrompt":
                                 return ThreadViewMessage.SubmittedComposerPrompt({
                                   text: event.text,

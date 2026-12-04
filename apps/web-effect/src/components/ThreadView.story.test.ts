@@ -22,6 +22,7 @@ import { T3ServerRequestError } from "../services/T3Server.ts";
 import { Toast } from "../ui/index.ts";
 import { ComposerAsk } from "./composer/composerState.ts";
 import { ThreadAsk } from "./thread/messages.ts";
+import { PanelAsk } from "./panel/panelRequest.ts";
 import { RunThreadMenuOp } from "./thread/threadMenu.ts";
 import type { ThreadItem } from "../model.ts";
 import { AppRoute } from "../routes.ts";
@@ -479,6 +480,24 @@ describe("ThreadView", () => {
       assert.isTrue(s.model.findOpen);
       assert.strictEqual(s.model.findQuery, "needle");
       assert.strictEqual(s.model.findIndex, 1);
+    }),
+  );
+
+  it.effect("a side chat the composer started opens as a right panel tab, as apps/web", () =>
+    Effect.gen(function* () {
+      const sideChat = ThreadId.make("thread-side-1");
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .send(ThreadViewMessage.StartedSideChat({ threadId: sideChat }))
+        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+      assert.deepStrictEqual(
+        s.model.panelRequest?.ask,
+        PanelAsk.OpenSideChat({ threadId: sideChat }),
+      );
     }),
   );
 

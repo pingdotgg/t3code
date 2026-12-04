@@ -144,6 +144,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   ReceivedCitationLocation: { pathname: Schema.String, hash: Schema.String },
   RequestedComposerThreadMention: { threadId: ThreadId, title: Schema.String },
   PressedSideChat: { threadId: ThreadId },
+  /** The composer's `/side` started this side chat. */
+  StartedSideChat: { threadId: ThreadId },
   PressedOpenChanges: {},
   /**
    * apps/web's useOpenPrLink and openIssue: a pull request or issue opens in the right panel,

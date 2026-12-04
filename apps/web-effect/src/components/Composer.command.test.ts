@@ -1,4 +1,4 @@
-import { ProviderInstanceId, ThreadId } from "@t3tools/contracts";
+import { ChatAttachmentId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
 import { assert, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -45,6 +45,37 @@ const sideChatInput = {
   threadMentions: [],
   compactFirst: false,
 } as const;
+
+const titleSeeds: Array<string | undefined> = [];
+layer(
+  StartSideChat.layer.pipe(
+    Layer.provideMerge(
+      ComposerApiFixtures.makeMemory({ onSend: (input) => titleSeeds.push(input.titleSeed) }),
+    ),
+  ),
+)("StartSideChat title", (it) => {
+  it.effect("seeds the side chat's generated title with its message, as apps/web", () =>
+    Effect.gen(function* () {
+      const result = yield* StartSideChat.make({ input: sideChatInput, runtimeMode: null }).effect;
+      assert.strictEqual(result._tag, "SucceededStartSideChat");
+      const imageOnly = {
+        ...sideChatInput,
+        text: "",
+        attachments: [
+          {
+            type: "image" as const,
+            id: ChatAttachmentId.make("att-1"),
+            name: "shot.png",
+            mimeType: "image/png",
+            sizeBytes: 10,
+          },
+        ],
+      };
+      yield* StartSideChat.make({ input: imageOnly, runtimeMode: null }).effect;
+      assert.deepStrictEqual(titleSeeds, ["Why this way?", "Attached image"]);
+    }),
+  );
+});
 
 const discarded: Array<ThreadId> = [];
 layer(

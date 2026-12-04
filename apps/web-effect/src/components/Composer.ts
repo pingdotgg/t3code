@@ -47,6 +47,7 @@ import {
 import { restoreTrailingTokenSpace } from "@t3tools/shared/composerInlineTokens";
 import { videoMimeType } from "@t3tools/shared/video";
 import { parseSideChatCommand, serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
+import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
   collectProviderUsageLimits,
   hasProviderUsageLimits,
@@ -104,7 +105,7 @@ import {
 import { asText, messagesFor } from "../i18n/messages.ts";
 import { isHeicImageFile, prepareImageForAttachment } from "../lib/imageCompression.ts";
 import type { UploadedAttachment } from "../model.ts";
-import { AppRoute, threadRoute } from "../routes.ts";
+import { AppRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
@@ -626,7 +627,14 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
           Effect.tap((threadId) =>
             input.text.length > 0 || input.attachments.length > 0
               ? api
-                  .sendPrompt({ ...input, threadId })
+                  .sendPrompt({
+                    ...input,
+                    threadId,
+                    titleSeed: deriveThreadTitleSeed({
+                      text: input.text,
+                      attachments: input.attachments,
+                    }),
+                  })
                   // apps/web drops the side chat its message never reached.
                   .pipe(Effect.tapError(() => api.discardSideChat(threadId)))
               : Effect.void,
@@ -6133,11 +6141,7 @@ export const ComposerNoDeps = ComposerDef.make({
       }).evolve({ attachments: merged, previews: mergedPreviews, uploadError: message });
     },
     SucceededStartSideChat: ($, { threadId }) =>
-      $.run(
-        Router.push(AppRoute, threadRoute({ environmentId: $.props.environmentId, threadId })).pipe(
-          Command.asNoop,
-        ),
-      ),
+      $.emit(ComposerEvents.StartedSideChat({ threadId })),
     FailedSetThreadRuntimeMode: ($, { message }) =>
       $.evolve({ runtimeError: message, runtimeModeOverride: null }),
     CancelledFreshSession: ($) => $.evolve({ freshSession: false }),

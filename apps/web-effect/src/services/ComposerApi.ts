@@ -1022,6 +1022,7 @@ const make = Effect.gen(function* () {
       creationSource: "web",
       text: sendText(input.text, input.attachments),
       attachments: toChatAttachments(input.attachments),
+      ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
       modelSelection,
       ...(input.freshContext ? { freshContext: true } : {}),
       ...(input.dispatchMode === "steer" ? { deliveryIntent: "steer" as const } : {}),
