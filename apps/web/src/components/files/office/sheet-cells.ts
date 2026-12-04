@@ -208,7 +208,8 @@ export function selectCell(
 }
 
 function firstVisible(start: number, end: number, spans: readonly Span[]) {
-  for (let index = start; index <= end; ) {
+  let index = start;
+  while (index <= end) {
     const span = hiddenSpan(index, spans);
     if (!span) return index;
     index = span.end + 1;
