@@ -40,8 +40,8 @@ Report the plan to the user in this shape, in plain language, leading with the c
 
 - **Incoming:** how many commits, and the handful of upstream features and fixes worth knowing
   about. Do not list all of them.
-- **Preserved:** each fork feature from the changelog and its status: *untouched* (upstream did not
-  change its files), *auto-merges* (same file, no conflict), or *conflicts*.
+- **Preserved:** each fork feature from the changelog and its status: _untouched_ (upstream did not
+  change its files), _auto-merges_ (same file, no conflict), or _conflicts_.
 - **Conflicts:** each conflicting file, which fork feature it belongs to, what upstream changed
   there, and how you will resolve it under the changelog's rule.
 - **Overwritten or dropped:** any fork behaviour that will not survive, or that you recommend
@@ -66,7 +66,7 @@ it; never discard it.
      upstream's logic and dependencies, mTalk's names, IDs, port, paths, and stripped packages.
    - Anything else: start from upstream's version and re-apply the fork edit.
    - Upstream deleted a file the fork edited: find where the code moved and re-apply there.
-   If the fork edit no longer maps onto upstream's code, stop and ask rather than guess.
+     If the fork edit no longer maps onto upstream's code, stop and ask rather than guess.
 3. Revert each commit listed in `mtalk/upstream-skips.txt` (the script only reminds you).
 4. Commit the merge as `chore(sync): merge upstream/main (<short sha>)`.
 

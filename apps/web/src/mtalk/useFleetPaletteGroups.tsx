@@ -44,7 +44,9 @@ export function useFleetPaletteGroups(input: {
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const navigate = useNavigate();
   const searchFleet = useAtomCommand(mtalkFleetEnvironment.searchCommand, { reportFailure: false });
-  const listRepos = useAtomCommand(mtalkFleetEnvironment.listReposCommand, { reportFailure: false });
+  const listRepos = useAtomCommand(mtalkFleetEnvironment.listReposCommand, {
+    reportFailure: false,
+  });
   const ensureRepo = useAtomCommand(mtalkFleetEnvironment.ensureRepo, { reportFailure: false });
 
   const [matchesState, setMatchesState] = useState<{
@@ -54,7 +56,8 @@ export function useFleetPaletteGroups(input: {
   const [repos, setRepos] = useState<ReadonlyArray<FleetRepoEntry>>([]);
 
   const trimmed = query.trim();
-  const shouldSearch = enabled && primaryEnvironmentId !== null && trimmed.length >= 2 && !trimmed.startsWith(">");
+  const shouldSearch =
+    enabled && primaryEnvironmentId !== null && trimmed.length >= 2 && !trimmed.startsWith(">");
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads Fleet Repo Catalog over RPC when the palette opens
   useEffect(() => {
@@ -177,8 +180,7 @@ export function useFleetPaletteGroups(input: {
     const isLocal = repo.presentOn.some((p) => p.environmentId === primaryEnvironmentId);
     if (isLocal) return false;
     return (
-      repo.repository.toLowerCase().includes(needle) ||
-      repo.title.toLowerCase().includes(needle)
+      repo.repository.toLowerCase().includes(needle) || repo.title.toLowerCase().includes(needle)
     );
   });
 

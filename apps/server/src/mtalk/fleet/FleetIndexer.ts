@@ -76,10 +76,7 @@ function extractStringFields(value: unknown, keys: ReadonlyArray<string>): strin
 }
 
 /** Build a compact searchable summary of a tool turn item (tool name, command, paths, patterns). */
-export function summarizeToolTurnItem(
-  type: string,
-  payloadJson: string,
-): string | null {
+export function summarizeToolTurnItem(type: string, payloadJson: string): string | null {
   const payload = tryParseJson(payloadJson);
   if (!payload) return null;
 
@@ -176,42 +173,42 @@ export const scanLocalState = Effect.fn("FleetIndexer.scanLocalState")(function*
       identity?.locator.remoteUrl ??
       (normalizedRepo ? defaultRemoteUrlForRepo(normalizedRepo) : null);
 
-      projectMeta.set(project.projectId, {
-        projectId: project.projectId,
-        title: project.title,
-        workspaceRoot: project.workspaceRoot,
+    projectMeta.set(project.projectId, {
+      projectId: project.projectId,
+      title: project.title,
+      workspaceRoot: project.workspaceRoot,
+      repository: normalizedRepo,
+      remoteUrl,
+      defaultBranch: null,
+    });
+
+    if (normalizedRepo) {
+      repos.push({
         repository: normalizedRepo,
         remoteUrl,
+        title: project.title,
         defaultBranch: null,
+        dir: null,
+        path: null,
+        skip: false,
+        projectId: project.projectId,
+        workspaceRoot: project.workspaceRoot,
       });
-
-      if (normalizedRepo) {
-        repos.push({
-          repository: normalizedRepo,
-          remoteUrl,
-          title: project.title,
-          defaultBranch: null,
-          dir: null,
-          path: null,
-          skip: false,
-          projectId: project.projectId,
-          workspaceRoot: project.workspaceRoot,
-        });
-      }
     }
+  }
 
-    const sinceParam = input.since ?? "";
+  const sinceParam = input.since ?? "";
 
-    // Fetch all non-deleted threads (including archived & settled!) modified since cursor.
-    const threadRows = yield* sql<{
-      readonly thread_id: string;
-      readonly project_id: string;
-      readonly title: string;
-      readonly created_at: string;
-      readonly updated_at: string;
-      readonly archived_at: string | null;
-      readonly payload_json: string;
-    }>`
+  // Fetch all non-deleted threads (including archived & settled!) modified since cursor.
+  const threadRows = yield* sql<{
+    readonly thread_id: string;
+    readonly project_id: string;
+    readonly title: string;
+    readonly created_at: string;
+    readonly updated_at: string;
+    readonly archived_at: string | null;
+    readonly payload_json: string;
+  }>`
       SELECT thread_id, project_id, title, created_at, updated_at, archived_at, payload_json
       FROM orchestration_v2_projection_threads
       WHERE deleted_at IS NULL
@@ -219,58 +216,58 @@ export const scanLocalState = Effect.fn("FleetIndexer.scanLocalState")(function*
       ORDER BY updated_at ASC
     `.pipe(Effect.orElseSucceed(() => []));
 
-    const skippedSubagentThreadIds = new Set<string>();
-    const threads: FleetFeedThread[] = [];
-    let maxUpdatedAt: string | null = input.since;
+  const skippedSubagentThreadIds = new Set<string>();
+  const threads: FleetFeedThread[] = [];
+  let maxUpdatedAt: string | null = input.since;
 
-    for (const row of threadRows) {
-      const payload = tryParseJson(row.payload_json);
-      // Skip subagent / child delegated threads to keep fleet search focused on top-level threads.
-      const isSubagent =
-        (typeof payload?.parentThreadId === "string" && payload.parentThreadId.length > 0) ||
-        payload?.threadKind === "subagent" ||
-        payload?.isSubagent === true;
-      if (isSubagent) {
-        skippedSubagentThreadIds.add(row.thread_id);
-        continue;
-      }
-
-      const project = projectMeta.get(row.project_id);
-      const branch =
-        typeof payload?.branch === "string" && payload.branch.trim().length > 0
-          ? payload.branch.trim()
-          : null;
-      const settled =
-        payload?.settledOverride === "settled" ||
-        (typeof payload?.settledAt === "string" && payload.settledAt.length > 0);
-
-      threads.push({
-        threadId: ThreadId.make(row.thread_id),
-        projectId: ProjectId.make(row.project_id),
-        projectTitle: project?.title ?? "Workspace",
-        repository: project?.repository ?? null,
-        title: row.title || "Untitled thread",
-        branch,
-        archived: row.archived_at !== null,
-        settled,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      });
-
-      if (!maxUpdatedAt || row.updated_at > maxUpdatedAt) {
-        maxUpdatedAt = row.updated_at;
-      }
+  for (const row of threadRows) {
+    const payload = tryParseJson(row.payload_json);
+    // Skip subagent / child delegated threads to keep fleet search focused on top-level threads.
+    const isSubagent =
+      (typeof payload?.parentThreadId === "string" && payload.parentThreadId.length > 0) ||
+      payload?.threadKind === "subagent" ||
+      payload?.isSubagent === true;
+    if (isSubagent) {
+      skippedSubagentThreadIds.add(row.thread_id);
+      continue;
     }
 
-    // Fetch user & assistant messages modified since cursor (extracting only text in SQLite).
-    const messageRows = yield* sql<{
-      readonly message_id: string;
-      readonly thread_id: string;
-      readonly role: string;
-      readonly created_at: string;
-      readonly updated_at: string;
-      readonly message_text: string | null;
-    }>`
+    const project = projectMeta.get(row.project_id);
+    const branch =
+      typeof payload?.branch === "string" && payload.branch.trim().length > 0
+        ? payload.branch.trim()
+        : null;
+    const settled =
+      payload?.settledOverride === "settled" ||
+      (typeof payload?.settledAt === "string" && payload.settledAt.length > 0);
+
+    threads.push({
+      threadId: ThreadId.make(row.thread_id),
+      projectId: ProjectId.make(row.project_id),
+      projectTitle: project?.title ?? "Workspace",
+      repository: project?.repository ?? null,
+      title: row.title || "Untitled thread",
+      branch,
+      archived: row.archived_at !== null,
+      settled,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    });
+
+    if (!maxUpdatedAt || row.updated_at > maxUpdatedAt) {
+      maxUpdatedAt = row.updated_at;
+    }
+  }
+
+  // Fetch user & assistant messages modified since cursor (extracting only text in SQLite).
+  const messageRows = yield* sql<{
+    readonly message_id: string;
+    readonly thread_id: string;
+    readonly role: string;
+    readonly created_at: string;
+    readonly updated_at: string;
+    readonly message_text: string | null;
+  }>`
       SELECT
         m.message_id,
         m.thread_id,
@@ -286,37 +283,37 @@ export const scanLocalState = Effect.fn("FleetIndexer.scanLocalState")(function*
       ORDER BY m.updated_at ASC
     `.pipe(Effect.orElseSucceed(() => []));
 
-    const items: FleetFeedItem[] = [];
+  const items: FleetFeedItem[] = [];
 
-    for (const row of messageRows) {
-      if (skippedSubagentThreadIds.has(row.thread_id)) continue;
-      const text = clamp(row.message_text ?? "", MAX_MESSAGE_CHARS);
-      if (!text) continue;
-      items.push({
-        itemId: `msg:${row.message_id}`,
-        threadId: ThreadId.make(row.thread_id),
-        source: row.role === "user" ? "user" : "assistant",
-        text,
-        createdAt: row.created_at,
-        updatedAt: row.updated_at,
-      });
-      if (!maxUpdatedAt || row.updated_at > maxUpdatedAt) {
-        maxUpdatedAt = row.updated_at;
-      }
+  for (const row of messageRows) {
+    if (skippedSubagentThreadIds.has(row.thread_id)) continue;
+    const text = clamp(row.message_text ?? "", MAX_MESSAGE_CHARS);
+    if (!text) continue;
+    items.push({
+      itemId: `msg:${row.message_id}`,
+      threadId: ThreadId.make(row.thread_id),
+      source: row.role === "user" ? "user" : "assistant",
+      text,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    });
+    if (!maxUpdatedAt || row.updated_at > maxUpdatedAt) {
+      maxUpdatedAt = row.updated_at;
     }
+  }
 
-    // Fetch tool-call turn items modified since cursor — project only lightweight fields in SQLite
-    // so multi-megabyte command output blobs are never loaded into memory.
-    const toolRows = yield* sql<{
-      readonly turn_item_id: string;
-      readonly thread_id: string;
-      readonly type: string;
-      readonly updated_at: string;
-      readonly tool_name: string | null;
-      readonly tool_title: string | null;
-      readonly tool_input: string | null;
-      readonly tool_extra: string | null;
-    }>`
+  // Fetch tool-call turn items modified since cursor — project only lightweight fields in SQLite
+  // so multi-megabyte command output blobs are never loaded into memory.
+  const toolRows = yield* sql<{
+    readonly turn_item_id: string;
+    readonly thread_id: string;
+    readonly type: string;
+    readonly updated_at: string;
+    readonly tool_name: string | null;
+    readonly tool_title: string | null;
+    readonly tool_input: string | null;
+    readonly tool_extra: string | null;
+  }>`
       SELECT
         i.turn_item_id,
         i.thread_id,
@@ -346,33 +343,33 @@ export const scanLocalState = Effect.fn("FleetIndexer.scanLocalState")(function*
       ORDER BY i.updated_at ASC
     `.pipe(Effect.orElseSucceed(() => []));
 
-    for (const row of toolRows) {
-      if (skippedSubagentThreadIds.has(row.thread_id)) continue;
-      const parts = [
-        row.tool_name?.trim() || row.type,
-        row.tool_title?.trim() || "",
-        row.tool_input?.trim() || "",
-        row.tool_extra?.trim() || "",
-      ].filter(Boolean);
-      const summary = clamp(parts.join(" · "), MAX_TOOL_SUMMARY_CHARS);
-      if (!summary) continue;
-      items.push({
-        itemId: `tool:${row.turn_item_id}`,
-        threadId: ThreadId.make(row.thread_id),
-        source: "tool",
-        text: summary,
-        createdAt: row.updated_at,
-        updatedAt: row.updated_at,
-      });
-      if (!maxUpdatedAt || row.updated_at > maxUpdatedAt) {
-        maxUpdatedAt = row.updated_at;
-      }
+  for (const row of toolRows) {
+    if (skippedSubagentThreadIds.has(row.thread_id)) continue;
+    const parts = [
+      row.tool_name?.trim() || row.type,
+      row.tool_title?.trim() || "",
+      row.tool_input?.trim() || "",
+      row.tool_extra?.trim() || "",
+    ].filter(Boolean);
+    const summary = clamp(parts.join(" · "), MAX_TOOL_SUMMARY_CHARS);
+    if (!summary) continue;
+    items.push({
+      itemId: `tool:${row.turn_item_id}`,
+      threadId: ThreadId.make(row.thread_id),
+      source: "tool",
+      text: summary,
+      createdAt: row.updated_at,
+      updatedAt: row.updated_at,
+    });
+    if (!maxUpdatedAt || row.updated_at > maxUpdatedAt) {
+      maxUpdatedAt = row.updated_at;
     }
+  }
 
-    return {
-      threads,
-      items,
-      repos,
-      nextCursor: maxUpdatedAt,
-    } satisfies LocalIndexSnapshot;
+  return {
+    threads,
+    items,
+    repos,
+    nextCursor: maxUpdatedAt,
+  } satisfies LocalIndexSnapshot;
 });

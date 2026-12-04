@@ -16066,11 +16066,7 @@
   "5e566004b35a229c": ["Reclaiming ", ["amount"], " on ", ["environment"]],
   "b1212aaa86cd9e37": ["mTalk there restarts and is back in about ", ["minutes"], " min."],
   "891e6a0042a5823d": ["Could not reclaim space on ", ["environment"]],
-  "ef19ce3a31623053": [
-    "Restarts mTalk there. It will be offline for about ",
-    ["minutes"],
-    " min."
-  ],
+  "ef19ce3a31623053": ["Restarts mTalk there. It will be offline for about ", ["minutes"], " min."],
   "127d03b4d22e1c7e": ["The last attempt failed: ", ["reason"]],
   "2b083cdcf213ce2f": "Reclaim",
   "32441d85d8403ba4": "Copy command",

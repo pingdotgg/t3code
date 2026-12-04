@@ -13091,11 +13091,7 @@
       "plural",
       {
         "one": ["mTalk tog bort ", ["count"], " dolt tecken. Läs prompten innan du skickar den."],
-        "other": [
-          "mTalk tog bort ",
-          ["count"],
-          " dolda tecken. Läs prompten innan du skickar den."
-        ]
+        "other": ["mTalk tog bort ", ["count"], " dolda tecken. Läs prompten innan du skickar den."]
       }
     ]
   ],

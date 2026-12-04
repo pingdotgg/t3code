@@ -43,7 +43,9 @@ function gitRun(args: ReadonlyArray<string>, cwd = REPO_ROOT) {
   return spawnSync("git", [...args], { cwd, encoding: "utf8" });
 }
 
-function readSkipShas(rootDir: string): ReadonlyArray<{ readonly sha: string; readonly reason: string }> {
+function readSkipShas(
+  rootDir: string,
+): ReadonlyArray<{ readonly sha: string; readonly reason: string }> {
   const skipFile = path.join(rootDir, "mtalk/upstream-skips.txt");
   if (!fs.existsSync(skipFile)) return [];
   const entries: Array<{ readonly sha: string; readonly reason: string }> = [];
@@ -117,7 +119,9 @@ function appendHumanDecisions(
   const fresh = items.filter((item) => !existing.includes(item.id));
   if (fresh.length === 0) return;
 
-  const block = fresh.map((item) => `- [ ] \`${item.id}\` (${dateStr}): ${item.summary}`).join("\n");
+  const block = fresh
+    .map((item) => `- [ ] \`${item.id}\` (${dateStr}): ${item.summary}`)
+    .join("\n");
   const updated = existing.includes("_(None yet.)_")
     ? existing.replace("_(None yet.)_", block)
     : existing.replace("## Resolved Decisions", `${block}\n\n## Resolved Decisions`);
@@ -259,7 +263,9 @@ function main() {
 
   console.log("==> Merge clean and check:mtalk PASSED!");
   if (skips.length > 0) {
-    console.log(`==> Note: ${skips.length} commit(s) in mtalk/upstream-skips.txt to verify/revert after commit.`);
+    console.log(
+      `==> Note: ${skips.length} commit(s) in mtalk/upstream-skips.txt to verify/revert after commit.`,
+    );
   }
 }
 

@@ -419,7 +419,10 @@ export function SavedBackendListRow({
               />
             </div>
           )}
-          {terminalOpen && isConnected && canOperateTerminal && environment.serverConfig !== null ? (
+          {terminalOpen &&
+          isConnected &&
+          canOperateTerminal &&
+          environment.serverConfig !== null ? (
             <div id={`environment-terminal-${environmentId}`}>
               <InlineTerminal
                 environmentId={environmentId}

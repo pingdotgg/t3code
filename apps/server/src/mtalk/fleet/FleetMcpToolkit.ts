@@ -107,7 +107,8 @@ export const handlersLayer = McpToolAccess.toLayer(FleetToolkit, {
         })
         .pipe(
           Effect.mapError(
-            (err) => new OrchestratorMcpFailure({ code: "orchestration_error", message: err.message }),
+            (err) =>
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: err.message }),
           ),
         );
     }),
@@ -119,7 +120,8 @@ export const handlersLayer = McpToolAccess.toLayer(FleetToolkit, {
         .listRepos()
         .pipe(
           Effect.mapError(
-            (err) => new OrchestratorMcpFailure({ code: "orchestration_error", message: err.message }),
+            (err) =>
+              new OrchestratorMcpFailure({ code: "orchestration_error", message: err.message }),
           ),
         );
     }),

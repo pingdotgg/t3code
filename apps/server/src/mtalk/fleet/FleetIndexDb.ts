@@ -360,9 +360,7 @@ export class FleetIndexDb {
       const lookupFtsRowIdStmt = this.#db.prepare(
         "SELECT fts_rowid FROM fleet_fts_map WHERE environment_id = ? AND item_id = ?",
       );
-      const deleteFtsByRowIdStmt = this.#db.prepare(
-        "DELETE FROM fleet_items_fts WHERE rowid = ?",
-      );
+      const deleteFtsByRowIdStmt = this.#db.prepare("DELETE FROM fleet_items_fts WHERE rowid = ?");
       const insertFtsItemStmt = this.#db.prepare(`
         INSERT INTO fleet_items_fts (
           title, text, project_title, repository, machine_label,

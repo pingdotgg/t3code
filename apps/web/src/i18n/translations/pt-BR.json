@@ -16299,11 +16299,7 @@
   "60edca873aeab5aa": "Estes bancos de dados ainda retêm o espaço liberado pela limpeza do histórico. Execute o comando em cada máquina para recuperá-lo. Isso reinicia o serviço em segundo plano. Feche o app desktop antes se ele hospedar o ambiente.",
   "63e94f9165c2d8be": [["amount"], " em ", ["environment"]],
   "5e566004b35a229c": ["Recuperando ", ["amount"], " em ", ["environment"]],
-  "b1212aaa86cd9e37": [
-    "O mTalk nessa máquina reinicia e volta em cerca de ",
-    ["minutes"],
-    " min."
-  ],
+  "b1212aaa86cd9e37": ["O mTalk nessa máquina reinicia e volta em cerca de ", ["minutes"], " min."],
   "891e6a0042a5823d": ["Não foi possível recuperar espaço em ", ["environment"]],
   "ef19ce3a31623053": [
     "Reinicia o mTalk nessa máquina. Ele ficará offline por cerca de ",
