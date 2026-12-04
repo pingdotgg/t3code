@@ -5919,6 +5919,17 @@ describe("OrchestratorMcpService thread lookup", () => {
         assert.equal(result.thread.threadId, raw);
         assert.equal(timelineIds.at(-1), raw);
       }).pipe(Effect.provide(service([rawShell, encodedShell], sent, overrides)));
+      const deleted = DateTime.makeUnsafe("2026-10-05T00:00:00Z");
+      for (const shells of [
+        [{ ...rawShell, deletedAt: deleted }, encodedShell],
+        [{ ...encodedShell, deletedAt: deleted }],
+      ]) {
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const error = yield* mcp.readThread(client, { threadId: raw }).pipe(Effect.flip);
+          assert.equal(error.code, "thread_not_found");
+        }).pipe(Effect.provide(service(shells, sent, overrides)));
+      }
       const partial = ThreadId.make(
         `thread:delegated-task:command%3Amcp:${bareId}:delegate-task:1`,
       );
