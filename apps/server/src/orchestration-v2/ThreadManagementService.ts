@@ -1249,11 +1249,17 @@ const make = Effect.gen(function* () {
     const afterSequence = yield* orchestrator
       .getThreadEventSequence(input.threadId)
       .pipe(Effect.mapError(loadError));
+    const readRunsWith = (runIds: ReadonlyArray<RunId> | undefined) =>
+      getProjectThreadRecords(
+        input,
+        ["runs"],
+        runIds === undefined ? undefined : { runIds, includeRestartContinuations: true },
+      ).pipe(Effect.map(({ runs }) => runs));
     const messageRunId = (messageId: MessageId) =>
       getProjectThreadRecords(input, ["messages"], { messageIds: [messageId] }).pipe(
         Effect.map(({ messages }) => messages[0]?.runId),
       );
-    const readRuns = getProjectThreadRecords(input, ["runs"]).pipe(Effect.map(({ runs }) => runs));
+    const readRuns = readRunsWith(input.runId === undefined ? undefined : [input.runId]);
     const runs = yield* readRuns;
     const selectedRun =
       input.runId === undefined
@@ -1306,7 +1312,7 @@ const make = Effect.gen(function* () {
         // declines it or ends without reading it, so follow the message on each read.
         const movedTo = yield* messageRunId(found.userMessageId);
         if (movedTo != null && movedTo !== found.id) {
-          chain = yield* readRuns;
+          chain = yield* readRunsWith([movedTo]);
           current = chain.find((run) => run.id === movedTo) ?? found;
         }
         anchorRun = current;
