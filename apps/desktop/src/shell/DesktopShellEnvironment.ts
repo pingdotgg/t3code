@@ -513,7 +513,7 @@ const installWindowsEnvironment = Effect.fn("desktop.shellEnvironment.installWin
       }
     }
     const prepared = Boolean(noProfile.PATH && profile.PATH);
-    return { prepared, fromUserShell: prepared && !fromFallback };
+    return { prepared, fromUserShell: prepared && !fromFallback, launchctlPath: Option.none() };
   },
 );
 
@@ -679,6 +679,7 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
     return {
       prepared,
       fromUserShell: prepared && answeredBy !== undefined && userShells.includes(answeredBy),
+      launchctlPath,
     };
   },
 );
@@ -687,6 +688,8 @@ const installPosixEnvironment = Effect.fn("desktop.shellEnvironment.installPosix
 interface ShellDiscovery {
   readonly prepared: boolean;
   readonly fromUserShell: boolean;
+  /** The macOS session PATH, read only when no login shell answered. */
+  readonly launchctlPath: Option.Option<string>;
 }
 
 const installShellEnvironment = (
@@ -702,7 +705,7 @@ const installShellEnvironment = (
   if (config.platform === "darwin" || config.platform === "linux") {
     return installPosixEnvironment(config);
   }
-  return Effect.succeed({ prepared: false, fromUserShell: false });
+  return Effect.succeed({ prepared: false, fromUserShell: false, launchctlPath: Option.none() });
 };
 
 const ShellEnvironmentCache = Schema.fromJsonString(
@@ -805,23 +808,26 @@ export const make = Effect.gen(function* () {
       const patch: ShellEnvironmentPatch = Object.fromEntries(
         Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
       );
-      const kept = final ? Option.none() : yield* Ref.get(trusted);
+      // When no login shell answered, keep what is already applied, such as a restored cache.
+      const kept = final
+        ? Option.none()
+        : prepared
+          ? yield* Ref.get(trusted)
+          : Option.map(yield* Ref.get(latest), (snapshot) => snapshot.environment);
       if (final) yield* Ref.set(trusted, Option.some(patch));
-      if (Option.isSome(kept) && prepared) {
-        // A fallback only adds to the trusted result: its PATH folders and values that one lacks.
+      if (Option.isSome(kept)) {
+        // A fallback only adds to the kept result: its PATH folders and values that one lacks.
         const path = mergePaths(environment.platform, [
           nonEmptyPath(kept.value.PATH),
-          nonEmptyPath(patch.PATH),
+          prepared ? nonEmptyPath(patch.PATH) : discovery.launchctlPath,
         ]);
-        yield* publish(
-          {
-            ...patch,
-            ...Object.fromEntries(Object.entries(kept.value).filter(([, value]) => value != null)),
-            ...(Option.isSome(path) ? { PATH: path.value } : {}),
-          },
-          prepared,
-        );
-      } else if (prepared || Option.isNone(yield* Ref.get(latest))) {
+        const merged: ShellEnvironmentPatch = {
+          ...patch,
+          ...Object.fromEntries(Object.entries(kept.value).filter(([, value]) => value != null)),
+          ...(Option.isSome(path) ? { PATH: path.value } : {}),
+        };
+        if (prepared || merged.PATH !== kept.value.PATH) yield* publish(merged, prepared);
+      } else {
         yield* publish(patch, prepared);
       }
       if (prepared && Option.isNone(kept)) {
