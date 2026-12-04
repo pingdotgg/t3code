@@ -694,66 +694,62 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
   });
 
-  it.effect.each(["1.2.5", "1.2.4", "1.2.4 after a failed check"])(
-    "recovers a missing prepared installer without installing an older offer (%s)",
-    (row) => {
-      const [replacementVersion = "", checkFails] = row.split(" ");
-      const preparedVersion = "1.2.5";
-      const downloadedFile = "/cache/pending/T3-Code-1.2.5-arm64.zip";
-      let published = preparedVersion;
-      let downloadedVersion: string | undefined;
-      let installedVersion: string | undefined;
-      let installedFileExists: boolean | undefined;
-      const harness = makeHarness({
-        checkForUpdates: Effect.suspend(() =>
-          checkFails && published !== preparedVersion
-            ? Effect.fail(
-                new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
-                  channel: null,
-                  cause: null,
-                }),
-              )
-            : Effect.sync(() => harness.emit("update-available", { version: published })),
-        ),
-        downloadUpdate: Effect.sync(() => {
-          const file = "/cache/pending/T3-Code-" + published + "-arm64.zip";
-          harness.deletedFiles.delete(file);
-          downloadedVersion = published;
-          harness.emit("update-downloaded", { version: published, downloadedFile: file });
-        }),
-        quitAndInstall: Effect.sync(() => {
-          installedVersion = downloadedVersion;
-          installedFileExists = !harness.deletedFiles.has(downloadedFile);
-        }),
-      });
+  it.effect.each([
+    { name: "same version", republished: "1.2.5", checkFails: false, recovers: true },
+    { name: "older offer", republished: "1.2.4", checkFails: false, recovers: false },
+    { name: "failed check", republished: "1.2.4", checkFails: true, recovers: false },
+  ])("recovers a deleted update download only at its version ($name)", (row) => {
+    const preparedFile = "/cache/pending/T3-Code-1.2.5-arm64.zip";
+    let published = "1.2.5";
+    let downloadedVersion: string | undefined;
+    let installedVersion: string | undefined;
+    const harness = makeHarness({
+      checkForUpdates: Effect.suspend(() =>
+        row.checkFails && published !== "1.2.5"
+          ? Effect.fail(
+              new ElectronUpdater.ElectronUpdaterCheckForUpdatesError({
+                channel: null,
+                cause: null,
+              }),
+            )
+          : Effect.sync(() => harness.emit("update-available", { version: published })),
+      ),
+      // A failed check leaves electron-updater downloading whatever the feed now serves.
+      downloadUpdate: Effect.sync(() => {
+        const file = `/cache/pending/T3-Code-${published}-arm64.zip`;
+        harness.deletedFiles.delete(file);
+        downloadedVersion = published;
+        harness.emit("update-downloaded", { version: published, downloadedFile: file });
+      }),
+      quitAndInstall: Effect.sync(() => {
+        installedVersion = downloadedVersion;
+      }),
+    });
 
-      return Effect.scoped(
-        Effect.gen(function* () {
-          const updates = yield* DesktopUpdates.DesktopUpdates;
-          yield* updates.configure;
-          yield* updates.check("poll");
-          yield* updates.download;
-          yield* flushCallbacks;
-          assert.equal((yield* updates.getState).downloadedVersion, preparedVersion);
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        yield* updates.check("poll");
+        yield* updates.download;
+        yield* flushCallbacks;
 
-          harness.deletedFiles.add(downloadedFile);
-          published = replacementVersion;
-          const result = yield* updates.installPrepared(preparedVersion);
-          if (replacementVersion !== preparedVersion) {
-            assert.notEqual(installedVersion, replacementVersion);
-            assert.isTrue(result.failed);
-            assert.equal(harness.downloadCount(), 1);
-            assert.equal((yield* updates.getState).errorContext, "download");
-            return;
-          }
+        harness.deletedFiles.add(preparedFile);
+        published = row.republished;
+        const result = yield* updates.installPrepared("1.2.5");
+        if (row.recovers) {
           assert.isTrue(result.accepted);
           assert.equal(harness.downloadCount(), 2);
-          assert.equal(installedVersion, preparedVersion);
-          assert.isTrue(installedFileExists);
-        }),
-      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
-    },
-  );
+          assert.equal(installedVersion, "1.2.5");
+        } else {
+          assert.isTrue(result.failed);
+          assert.equal(harness.downloadCount(), 1);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.equal((yield* updates.getState).errorContext, "download");
+        }
+      }),
+    ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+  });
 
   it.effect("restores download state and permits retry after interruption", () =>
     Effect.gen(function* () {

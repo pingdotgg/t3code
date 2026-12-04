@@ -672,12 +672,12 @@ export const make = Effect.gen(function* () {
         );
   });
 
-  // Install refreshes before downloading, and a second check could pick a stale, older release.
   const failDownload = Effect.fn("desktop.updates.failDownload")(function* (message: string) {
     yield* updateState((current) => reduceDesktopUpdateStateOnDownloadFailure(current, message));
     yield* logUpdaterWarning(message);
   });
 
+  // Install refreshes before downloading, and a second check could pick a stale, older release.
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
     refresh: boolean,
     minimumVersion?: string,
@@ -1079,20 +1079,9 @@ export const make = Effect.gen(function* () {
           state: yield* Ref.get(updateStateRef),
         };
       }
-      const replacementVersion = (yield* Ref.get(updateStateRef)).downloadedVersion;
-      if (
-        replacementVersion === null ||
-        compareSemverVersions(replacementVersion, retainedVersion) < 0
-      ) {
-        yield* failDownload(`The update feed no longer offers ${retainedVersion}.`);
-        return {
-          accepted: true,
-          completed: false,
-          failed: true,
-          state: yield* Ref.get(updateStateRef),
-        };
+      if (expectedVersion !== undefined) {
+        installVersion = (yield* Ref.get(updateStateRef)).downloadedVersion ?? expectedVersion;
       }
-      if (expectedVersion !== undefined) installVersion = replacementVersion;
     } else if (
       // A download can be hours old: a release published since replaces it before restarting.
       retainsExpectedDownload &&
