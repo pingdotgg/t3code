@@ -490,7 +490,13 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
-  it.effect("stops resending a message whose dispatch keeps losing the socket", () =>
+  it.effect.each([
+    { lostReplyResends: undefined, sends: 3 },
+    { lostReplyResends: 0, sends: 1 },
+    { lostReplyResends: 5, sends: 6 },
+  ])(
+    "stops resending a message whose dispatch keeps losing the socket ($sends sends)",
+    ({ lostReplyResends, sends }) =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
       const supervisor = yield* makeSupervisor({ commands, projects: [] });
@@ -528,16 +534,15 @@ describe("V2 environment commands", () => {
         },
         runtimeMode: "full-access",
         interactionMode: "default",
+        ...(lostReplyResends === undefined ? {} : { lostReplyResends }),
       }).pipe(
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.exit,
       );
 
-      expect(commands.map((command) => command.commandId)).toEqual([
-        "command-socket-killer",
-        "command-socket-killer",
-        "command-socket-killer",
-      ]);
+      expect(commands.map((command) => command.commandId)).toEqual(
+        Array.from({ length: sends }, () => "command-socket-killer"),
+      );
       assert(Exit.isFailure(exit));
       expect(Cause.squash(exit.cause)).toMatchObject({ _tag: "RpcClientError" });
       // Callers keep the command id to resend it later rather than issuing a new command.

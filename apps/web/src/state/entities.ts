@@ -339,19 +339,6 @@ export function waitForProject(
   });
 }
 
-export function waitForThreadShellMatching(
-  ref: ScopedThreadRef,
-  predicate: (thread: EnvironmentThreadShell) => boolean,
-  timeoutMs: number,
-): Promise<boolean> {
-  return waitForAtomValue({
-    registry: appAtomRegistry,
-    atom: environmentThreadShells.threadShellAtom(ref),
-    predicate: (thread) => thread !== null && predicate(thread),
-    timeoutMs,
-  });
-}
-
 /** Waits for removal from the live store; delete replies arrive before the shell stream. */
 export function waitForProjectRemoval(ref: ScopedProjectRef, timeoutMs = 5_000): Promise<boolean> {
   return waitForAtomValue({

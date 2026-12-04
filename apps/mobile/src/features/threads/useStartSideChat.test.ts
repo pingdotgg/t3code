@@ -1,3 +1,4 @@
+import { SIDE_CHAT_LOST_REPLY_RESENDS } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -7,6 +8,7 @@ const device = vi.hoisted(() => ({
   shells: new Map<string, { latestRun: null; latestUserMessageAt: string | null }>(),
   forkCommands: new Map<string, string>(),
   turnTargets: [] as string[],
+  turnResends: [] as unknown[],
   loseForkReply: true,
   ids: 0,
 }));
@@ -44,7 +46,14 @@ vi.mock("../../state/threads", () => ({
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand:
     (command: string) =>
-    async (call: { input: { commandId: string; targetThreadId: string; threadId: string } }) => {
+    async (call: {
+      input: {
+        commandId: string;
+        targetThreadId: string;
+        threadId: string;
+        lostReplyResends?: number;
+      };
+    }) => {
       if (command === "fork") {
         const { commandId, targetThreadId } = call.input;
         if (!device.forkCommands.has(commandId)) {
@@ -53,7 +62,10 @@ vi.mock("../../state/use-atom-command", () => ({
         }
         if (device.loseForkReply) return { _tag: "Failure", cause: Cause.interrupt() };
       }
-      if (command === "startTurn") device.turnTargets.push(call.input.threadId);
+      if (command === "startTurn") {
+        device.turnTargets.push(call.input.threadId);
+        device.turnResends.push(call.input.lostReplyResends);
+      }
       return { _tag: "Success", value: undefined };
     },
 }));
@@ -80,5 +92,7 @@ describe("useStartSideChat", () => {
 
     expect(device.forkCommands.size).toBe(1);
     expect(device.turnTargets).toEqual([...device.forkCommands.values()]);
+    // The message waits out reconnects until the server confirms it by its command id.
+    expect(device.turnResends).toEqual([SIDE_CHAT_LOST_REPLY_RESENDS]);
   });
 });
