@@ -851,6 +851,7 @@ export const make = Effect.gen(function* () {
         trigger: "settle",
         observeCompletion: {},
       });
+      settleActionRunAt.set(threadId, settledAtMs);
       yield* (
         run.status === "started"
           ? (run.commandWritten ?? Effect.succeed(true))
@@ -859,10 +860,12 @@ export const make = Effect.gen(function* () {
         // An unwritten command stays queued: a re-emitted settlement or a restart retries it.
         Effect.flatMap((written) =>
           written
-            ? Effect.sync(() => settleActionRunAt.set(threadId, settledAtMs)).pipe(
-                Effect.andThen(dequeue),
-              )
-            : Effect.void,
+            ? dequeue
+            : Effect.sync(() => {
+                if (settleActionRunAt.get(threadId) === settledAtMs) {
+                  settleActionRunAt.delete(threadId);
+                }
+              }),
         ),
         FiberSet.run(settleScriptRuns),
       );
