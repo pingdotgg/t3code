@@ -104,6 +104,6 @@ test(
     });
     await browser.locator('html[data-docx-worker-synced="true"]').waitFor({ state: "attached" });
     await app.screenshot("position-after-returning-to-the-top");
-    expect((await scrollPosition()) === 0).toBe(true);
+    expect(await scrollPosition()).toBe(0);
   },
 );
