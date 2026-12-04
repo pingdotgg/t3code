@@ -12,8 +12,48 @@ import * as GitManager from "./GitManager.ts";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
+import * as VcsProjectConfig from "../vcs/VcsProjectConfig.ts";
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("GitWorkflowService", (it) => {
+  it.effect("names core.worktree when a redirected work tree blocks a command", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-git-redirect-" });
+      const cwd = `${root}/project`;
+      const other = `${root}/other`;
+      yield* fs.makeDirectory(cwd);
+      yield* fs.makeDirectory(other);
+      const git = yield* GitVcsDriver.GitVcsDriver;
+      for (const args of [["init"], ["config", "--local", "core.worktree", other]]) {
+        yield* git.execute({ operation: "test.setupRepo", cwd, args });
+      }
+      const workflow = yield* GitWorkflowService.GitWorkflowService;
+      assert.isFalse((yield* workflow.listRefs({ cwd })).isRepo);
+      const commitError = yield* workflow.hasCommit({ cwd, refName: "HEAD" }).pipe(Effect.flip);
+      assert.include(commitError.message, "core.worktree");
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        GitWorkflowService.layer.pipe(
+          Layer.provide(Layer.mock(GitManager.GitManager)({})),
+          Layer.provide(
+            Layer.effect(VcsDriverRegistry.VcsDriverRegistry, VcsDriverRegistry.make).pipe(
+              Layer.provide(
+                Layer.mock(VcsProjectConfig.VcsProjectConfig)({
+                  resolveKind: (input) => Effect.succeed(input.requestedKind ?? "auto"),
+                }),
+              ),
+            ),
+          ),
+          Layer.provideMerge(GitVcsDriver.layer),
+          Layer.provideMerge(VcsProcess.layer),
+          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), { prefix: "t3-git-redirect-" })),
+          Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+        ),
+      ),
+    ),
+  );
+
   it.effect("finds a name among the refs of every namespace", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
