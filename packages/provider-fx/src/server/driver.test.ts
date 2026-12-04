@@ -216,8 +216,8 @@ it.layer(layerTest)("FxDriver binary path", (it) => {
     Effect.gen(function* () {
       let creditsFail = true;
       let usageCalls = 0;
-      const firstUsageDone = yield* Deferred.make<void>();
-      const secondUsageDone = yield* Deferred.make<void>();
+      const partialPublished = yield* Deferred.make<ReadonlyArray<string>>();
+      const recoveredPublished = yield* Deferred.make<ReadonlyArray<string>>();
       const spawner = ChildProcessSpawner.make((command) => {
         const standard = ChildProcess.isStandardCommand(command) ? command : undefined;
         const args = standard?.args.join(" ") ?? "";
@@ -272,17 +272,11 @@ it.layer(layerTest)("FxDriver binary path", (it) => {
           return { stdout: "", code: 1 };
         };
         const { stdout, code } = makeStdout();
-        const onFinish =
-          args === "credits --json" && backend === "gateway"
-            ? Deferred.succeed(usageCalls <= 1 ? firstUsageDone : secondUsageDone, undefined).pipe(
-                Effect.asVoid,
-              )
-            : Effect.void;
         return Effect.succeed(
           ChildProcessSpawner.makeHandle({
             pid: ChildProcessSpawner.ProcessId(3),
-            exitCode: Effect.as(onFinish, ChildProcessSpawner.ExitCode(code)),
-            exitStatus: Effect.as(onFinish, {
+            exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+            exitStatus: Effect.succeed({
               _tag: "Exited",
               code: ChildProcessSpawner.ExitCode(code),
             }),
@@ -310,38 +304,42 @@ it.layer(layerTest)("FxDriver binary path", (it) => {
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       );
 
-      // Startup health check triggers one background usage refresh; credits fails while budget succeeds.
-      yield* Deferred.await(firstUsageDone);
-      // Yield several turns so any accidental tight retry loop from refreshUsage's publication would run.
-      for (let i = 0; i < 10; i += 1) {
-        yield* Effect.yieldNow;
-      }
-      assert.equal(usageCalls, 1);
-      const afterPartial = yield* instance.snapshot.getSnapshot;
-      assert.deepEqual(
-        afterPartial.usageLimits?.windows.map((window) => window.id),
-        ["gateway_budget"],
+      const recordPublished = (ids: ReadonlyArray<string>) => {
+        if (ids.length === 1 && ids[0] === "gateway_budget") {
+          return Deferred.succeed(partialPublished, ids).pipe(Effect.asVoid);
+        }
+        if (ids.length === 2) {
+          return Deferred.succeed(recoveredPublished, ids).pipe(Effect.asVoid);
+        }
+        return Effect.void;
+      };
+      yield* instance.snapshot.streamChanges.pipe(
+        Stream.runForEach((next) =>
+          recordPublished(next.usageLimits?.windows.map((window) => window.id) ?? []),
+        ),
+        Effect.forkScoped,
       );
+      const initialSnapshot = yield* instance.snapshot.getSnapshot;
+      yield* recordPublished(initialSnapshot.usageLimits?.windows.map((window) => window.id) ?? []);
+
+      // Startup health check triggers one background usage refresh; credits fails while budget succeeds.
+      const partialIds = yield* Deferred.await(partialPublished);
+      assert.deepEqual(partialIds, ["gateway_budget"]);
+      assert.equal(usageCalls, 1);
 
       // Next health check promotes `retryOnNextHealthCheck` and recovers the Token Pass window.
       creditsFail = false;
       yield* instance.snapshot.refresh;
-      yield* Deferred.await(secondUsageDone);
-      for (let i = 0; i < 10; i += 1) {
-        yield* Effect.yieldNow;
-      }
+      const recoveredIds = yield* Deferred.await(recoveredPublished);
+      assert.deepEqual(recoveredIds, ["gateway_budget", "gateway_token_pass"]);
       assert.equal(usageCalls, 2);
-      const afterRecovery = yield* instance.snapshot.getSnapshot;
-      assert.deepEqual(
-        afterRecovery.usageLimits?.windows.map((window) => window.id),
-        ["gateway_budget", "gateway_token_pass"],
-      );
 
       // A subsequent healthy health check preserves cached limits without re-running `fx usage`.
-      yield* instance.snapshot.refresh;
-      for (let i = 0; i < 10; i += 1) {
-        yield* Effect.yieldNow;
-      }
+      const healthySnapshot = yield* instance.snapshot.refresh;
+      assert.deepEqual(
+        healthySnapshot.usageLimits?.windows.map((window) => window.id),
+        ["gateway_budget", "gateway_token_pass"],
+      );
       assert.equal(usageCalls, 2);
     }),
   );
