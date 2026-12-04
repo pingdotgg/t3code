@@ -137,6 +137,22 @@ it("uses a thread read's saved link and keeps unfinished calls in their requeste
       source,
     ),
   ).toEqual({ ref: { threadId, environmentId: remote }, title: "Saved title" });
+  expect(
+    threadReadTarget(
+      {
+        ...read,
+        input: { threadId: "heyditto-stack" },
+        output: {
+          thread: {
+            threadId,
+            title: "Saved title",
+            link: "[Saved title](<t3-thread://v2/remote/task(1)>)",
+          },
+        },
+      },
+      source,
+    ),
+  ).toEqual({ ref: { threadId, environmentId: remote }, title: "Saved title" });
 });
 
 describe("tool image output parsing", () => {

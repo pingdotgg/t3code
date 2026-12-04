@@ -72,7 +72,7 @@ import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3too
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { runRanAfter } from "@t3tools/shared/orchestrationV2ThreadError";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { formatThreadLink } from "@t3tools/shared/threadLinks";
+import { formatThreadLink, hasThreadLinks } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import {
   normalizeThreadPullRequestKey,
@@ -141,7 +141,14 @@ import {
   runtimeModeRank,
   taskPrompt,
 } from "./delegatedTaskModes.ts";
-import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
+import { assertSameLink } from "./linkOrigin.ts";
+import {
+  assertTargetWithinLimits,
+  findSuggestedThreadId,
+  isLiveCallerShell,
+  threadNotFound,
+} from "./threadAccess.ts";
+import { resolveThreadTargetByName, threadTargetFailure } from "./threadTarget.ts";
 import { WITHHELD, withoutWebhookUrlToken } from "../scheduledTasks/webhookUrlToken.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
@@ -1600,6 +1607,82 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError(threadManagementFailure));
   });
 
+  const resolveTargetThreadShell = Effect.fn("OrchestratorMcpService.resolveTargetThreadShell")(
+    function* (scope: McpInvocationScope, target: ThreadId, missingMessage: string) {
+      const direct = yield* threadManagement
+        .getThreadShell(target)
+        .pipe(Effect.mapError(threadManagementFailure));
+      if (direct !== null && direct.deletedAt === null) {
+        return direct;
+      }
+      const suggested = yield* findSuggestedThreadId(threadManagement, scope, target);
+      if (suggested === null && !hasThreadLinks(target)) {
+        const [activeThreads, projectShells] = yield* Effect.all([
+          threadManagement
+            .listProjectThreads({ includeSubagents: false })
+            .pipe(Effect.mapError(threadManagementFailure)),
+          projects
+            .listShells()
+            .pipe(
+              Effect.mapError((error) =>
+                failure("orchestration_error", `Unable to list projects: ${error.message}`),
+              ),
+            ),
+        ]);
+        const activeProjects = projectShells
+          .filter((project) => project.archivedAt == null)
+          .map((project) => ({
+            id: project.id,
+            title: project.title,
+            workspaceRoot: project.workspaceRoot,
+            repositoryName: project.repositoryIdentity?.name,
+            repositoryDisplayName: project.repositoryIdentity?.displayName,
+          }));
+        const resolution = resolveThreadTargetByName({
+          query: target,
+          threads: activeThreads,
+          projects: activeProjects,
+        });
+        if (resolution._tag === "resolved") {
+          const resolved = yield* threadManagement
+            .getThreadShell(resolution.thread.id)
+            .pipe(Effect.mapError(threadManagementFailure));
+          if (resolved !== null && resolved.deletedAt === null) {
+            return resolved;
+          }
+        } else if (resolution._tag !== "not_found") {
+          return yield* threadTargetFailure(target, resolution, activeProjects);
+        }
+      }
+      return yield* threadNotFound(threadManagement, scope, target, missingMessage);
+    },
+  );
+
+  const loadTargetableScopedThread = Effect.fn("OrchestratorMcpService.loadTargetableScopedThread")(
+    function* <K extends "runs">(
+      scope: McpInvocationScope,
+      threadId: ThreadId,
+      callerFields: ReadonlyArray<K>,
+    ) {
+      const caller = yield* loadCaller(scope, callerFields);
+      if (caller.parent !== undefined && threadId === caller.parent.thread.id) {
+        return { ...caller, target: caller.parent } as const;
+      }
+      const shell = yield* resolveTargetThreadShell(
+        scope,
+        threadId,
+        `Thread ${threadId} was not found.`,
+      );
+      const target: Pick<OrchestrationV2ThreadProjection, "thread"> =
+        caller.parent !== undefined && shell.id === caller.parent.thread.id
+          ? caller.parent
+          : yield* threadManagement
+              .getProjectThreadRecords({ projectId: shell.projectId, threadId: shell.id }, [])
+              .pipe(Effect.mapError(threadManagementFailure));
+      return { ...caller, target } as const;
+    },
+  );
+
   const loadScopedThread = Effect.fn("OrchestratorMcpService.loadScopedThread")(function* <
     K extends "runs",
   >(scope: McpInvocationScope, threadId: ThreadId, callerFields: ReadonlyArray<K>) {
@@ -1685,18 +1768,13 @@ const make = Effect.gen(function* () {
     runLimit: number,
   ) {
     const { parent } = yield* loadCaller(scope, []);
-    const shell = yield* threadManagement
-      .getThreadShell(threadId)
-      .pipe(Effect.mapError(threadManagementFailure));
-    if (shell === null || shell.deletedAt !== null) {
-      return yield* threadNotFound(
-        threadManagement,
-        scope,
-        threadId,
-        `Thread ${threadId} is no longer available.`,
-      );
-    }
-    const input = { projectId: shell.projectId, threadId };
+    const shell = yield* resolveTargetThreadShell(
+      scope,
+      threadId,
+      `Thread ${threadId} is no longer available.`,
+    );
+    const resolvedThreadId = shell.id;
+    const input = { projectId: shell.projectId, threadId: resolvedThreadId };
     // Acknowledging a caller's child-task result matches it against every run and transfer.
     if (
       parent !== undefined &&
@@ -1720,7 +1798,7 @@ const make = Effect.gen(function* () {
         runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
         runtimeRequestStatuses: ["pending"],
       }),
-      threadManagement.getRunCount(threadId),
+      threadManagement.getRunCount(resolvedThreadId),
     ]).pipe(Effect.mapError(threadManagementFailure));
     const { providerTurns } = yield* threadManagement
       .getProjectThreadRecords(input, ["providerTurns"], {
@@ -3789,7 +3867,7 @@ const make = Effect.gen(function* () {
       const maxChars = input.maxCharsPerItem ?? DEFAULT_THREAD_ITEM_MAX_CHARS;
       const newestFirst = input.beforePosition !== undefined || input.afterPosition === undefined;
       const timeline = yield* threadManagement
-        .getTimelinePage(input.threadId, {
+        .getTimelinePage(target.thread.id, {
           ...(input.afterPosition === undefined ? {} : { afterPosition: input.afterPosition }),
           ...(newestFirst
             ? { beforePosition: input.beforePosition ?? Number.POSITIVE_INFINITY }
@@ -3910,10 +3988,17 @@ const make = Effect.gen(function* () {
       } satisfies OrchestratorMcpThreadReadResult;
     }),
     sendToThread: Effect.fn("OrchestratorMcpService.sendToThread")(function* (scope, input) {
-      const { parent, limits, target } = yield* loadScopedThread(scope, input.threadId, ["runs"]);
+      const { parent, limits, target } = yield* loadTargetableScopedThread(scope, input.threadId, [
+        "runs",
+      ]);
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread);
+      // Name-targeted sends skip McpToolAccess.writesThreads's ID shell check, so enforce link fencing here too.
+      if (target.thread.id !== scope.thread?.threadId) {
+        yield* assertSameLink({ scope, caller: parent?.thread }, target.thread);
+      }
 
+      const resolvedThreadId = target.thread.id;
       const mode = input.mode ?? "auto";
       const key = yield* requestKey(input.clientRequestId);
       const messageId = stableOperationMessageId({
@@ -3929,7 +4014,7 @@ const make = Effect.gen(function* () {
             requestKey: key,
             operation: "thread-send",
           }),
-          threadId: input.threadId,
+          threadId: resolvedThreadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           // A linked environment's agent has no thread here; the link names it.
           ...(parent === undefined && scope.client?.senderThread !== undefined
@@ -3950,13 +4035,13 @@ const make = Effect.gen(function* () {
               ? threadManagementFailure(error)
               : failure(
                   "orchestration_error",
-                  `Unable to send to thread ${input.threadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
+                  `Unable to send to thread ${resolvedThreadId}: ${userFacingDispatchErrorMessage(error) ?? errorMessage(error)}`,
                 ),
           ),
         );
       return {
-        threadId: input.threadId,
-        link: threadLinkFor(scope, input.threadId, target.thread.title),
+        threadId: resolvedThreadId,
+        link: threadLinkFor(scope, resolvedThreadId, target.thread.title),
         messageId,
         runId: result.run.id,
         ...(result.run.delegatedTaskId === undefined ? {} : { taskId: result.run.delegatedTaskId }),

@@ -34,7 +34,7 @@ export function threadReadTarget(
   const output = compactDynamicToolOutput(item.output, item.toolName);
   const returned = output?.isError ? undefined : output?.thread;
   const id = typeof args?.threadId === "string" ? args.threadId.trim() : "";
-  const threadId = id ? ThreadId.make(id) : returned ? ThreadId.make(returned.threadId) : null;
+  const threadId = returned ? ThreadId.make(returned.threadId) : id ? ThreadId.make(id) : null;
   if (threadId === null) return null;
   const thread = returned?.threadId === threadId ? returned : undefined;
   let linkedEnvironmentId: EnvironmentId | null = null;

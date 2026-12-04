@@ -58,6 +58,22 @@ const candidateThreadIds = (threadId: ThreadId, environmentId: EnvironmentId) =>
   return refs.filter((ref) => ref.environmentId === environmentId).map((ref) => ref.threadId);
 };
 
+export const findSuggestedThreadId = Effect.fn("OrchestratorMcpService.findSuggestedThreadId")(
+  function* (
+    threads: Pick<ThreadManagement.ThreadManagementService["Service"], "getThreadShell">,
+    scope: Pick<McpInvocationContext.McpInvocationScope, "environmentId">,
+    threadId: ThreadId,
+  ) {
+    for (const candidate of candidateThreadIds(threadId, scope.environmentId)) {
+      const shell = yield* threads.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null));
+      if (shell !== null && shell.deletedAt === null) {
+        return candidate;
+      }
+    }
+    return null;
+  },
+);
+
 /**
  * Agents paste bare uuids for `mcp:<uuid>` threads, bare hashes for `mcp:launch:<hash>` threads, unencoded delegated-task ids, and thread links.
  * The id is never rewritten, so permission checks keyed on it still hold; the miss
@@ -70,14 +86,7 @@ export const threadNotFound = Effect.fn("OrchestratorMcpService.threadNotFound")
   threadId: ThreadId,
   message: string,
 ) {
-  let suggested: ThreadId | null = null;
-  for (const candidate of candidateThreadIds(threadId, scope.environmentId)) {
-    const shell = yield* threads.getThreadShell(candidate).pipe(Effect.orElseSucceed(() => null));
-    if (shell !== null && shell.deletedAt === null) {
-      suggested = candidate;
-      break;
-    }
-  }
+  const suggested = yield* findSuggestedThreadId(threads, scope, threadId);
   if (suggested !== null && hasThreadLinks(threadId)) {
     return yield* new OrchestratorMcpFailure({
       code: "thread_not_found",

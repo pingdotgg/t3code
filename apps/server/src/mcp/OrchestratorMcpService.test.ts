@@ -5834,6 +5834,7 @@ describe("OrchestratorMcpService thread lookup", () => {
     shells: ReadonlyArray<OrchestrationV2ThreadShell>,
     sent: Ref.Ref<number>,
     overrides: Partial<ThreadManagementService.ThreadManagementService["Service"]> = {},
+    projectOverrides: Partial<ProjectService.ProjectService["Service"]> = {},
   ) =>
     layerOrchestratorService.pipe(
       Layer.provide(
@@ -5843,6 +5844,10 @@ describe("OrchestratorMcpService thread lookup", () => {
           Layer.mock(ThreadManagementService.ThreadManagementService)({
             getThreadShell: (threadId) =>
               Effect.succeed(shells.find((shell) => shell.id === threadId) ?? null),
+            listProjectThreads: () =>
+              Effect.succeed(
+                shells.filter((shell) => shell.deletedAt === null && shell.archivedAt === null),
+              ),
             sendToThread: () => Ref.update(sent, (count) => count + 1).pipe(Effect.as({} as never)),
             ...overrides,
           }),
@@ -5851,7 +5856,11 @@ describe("OrchestratorMcpService thread lookup", () => {
           Layer.mock(ProviderAdapterRegistry.ProviderAdapterRegistryV2)({
             list: () => Effect.succeed([]),
           }),
-          Layer.mock(ProjectService.ProjectService)({ getById: () => Effect.succeedNone }),
+          Layer.mock(ProjectService.ProjectService)({
+            getById: () => Effect.succeedNone,
+            listShells: () => Effect.succeed([]),
+            ...projectOverrides,
+          }),
           Layer.mock(SecretRequests.SecretRequests)({}),
           Layer.mock(RemoteDelegation.RemoteDelegation)({}),
           Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
@@ -6059,6 +6068,255 @@ describe("OrchestratorMcpService thread lookup", () => {
         ),
       );
     }),
+  );
+
+  it.effect(
+    "resolves thread titles and project names for readThread and sendToThread, reports close matches on ambiguity, and keeps exact IDs working",
+    () =>
+      Effect.gen(function* () {
+        const stackProjectId = ProjectId.make("project:heyditto-stack");
+        const backendProjectId = ProjectId.make("project:ditto-backend");
+        const appProjectId = ProjectId.make("project:ditto-app");
+        const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+        const makeProjectShell = (id: ProjectId, title: string, workspaceRoot: string) => ({
+          id,
+          title,
+          workspaceRoot,
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: now,
+          updatedAt: now,
+        });
+        const stackProject = makeProjectShell(
+          stackProjectId,
+          "heyditto-stack",
+          "/Users/dev/code/heyditto-stack",
+        );
+        const backendProject = makeProjectShell(
+          backendProjectId,
+          "ditto-backend",
+          "/Users/dev/code/ditto-backend",
+        );
+        const appProject = makeProjectShell(appProjectId, "ditto-app", "/Users/dev/code/ditto-app");
+
+        const stackThread = {
+          ...liveThreadShell(ThreadId.make("thread:stack-only")),
+          projectId: stackProjectId,
+          title: "Upgrade orchestrator",
+        };
+        const autoStackThread = {
+          ...liveThreadShell(ThreadId.make("thread:auto-only"), { runtimeMode: "auto" }),
+          projectId: backendProjectId,
+          title: "Auto mode worker",
+        };
+        const releaseBackend = {
+          ...liveThreadShell(ThreadId.make("thread:release-backend")),
+          projectId: backendProjectId,
+          title: "Release notes",
+        };
+        const releaseApp = {
+          ...liveThreadShell(ThreadId.make("thread:release-app")),
+          projectId: appProjectId,
+          title: "Release notes",
+        };
+        const allShells = [stackThread, autoStackThread, releaseBackend, releaseApp];
+        const allProjects = [stackProject, backendProject, appProject];
+
+        const sentInputs: Array<ThreadManagementService.ThreadManagementSendInput> = [];
+        const timelineReadIds: Array<ThreadId> = [];
+        const sent = yield* Ref.make(0);
+        const layer = service(
+          allShells,
+          sent,
+          {
+            getProjectThreadRecords: (input) => {
+              const shell = allShells.find((candidate) => candidate.id === input.threadId)!;
+              return Effect.succeed(idleThreadProjection(shell) as never);
+            },
+            getRunCount: () => Effect.succeed(0),
+            getTimelinePage: (threadId) => {
+              timelineReadIds.push(threadId);
+              return Effect.succeed({
+                items: [],
+                totalItems: 0,
+                hasMore: false,
+                hasEarlier: false,
+              });
+            },
+            sendToThread: (input) => {
+              sentInputs.push(input);
+              return Ref.update(sent, (count) => count + 1).pipe(
+                Effect.as({
+                  run: { id: RunId.make("run:named"), status: "running" },
+                  delivery: "started",
+                } as never),
+              );
+            },
+          },
+          { listShells: () => Effect.succeed(allProjects as never) },
+        );
+
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+
+          // Resolve by project name (e.g. heyditto-stack)
+          const readByProject = yield* mcp.readThread(client, {
+            threadId: ThreadId.make("heyditto-stack"),
+          });
+          assert.equal(readByProject.thread.threadId, stackThread.id);
+          assert.equal(readByProject.thread.title, stackThread.title);
+
+          const sentByProject = yield* mcp.sendToThread(client, {
+            threadId: ThreadId.make("heyditto-stack"),
+            message: "check status",
+          });
+          assert.equal(sentByProject.threadId, stackThread.id);
+          assert.include(sentByProject.link ?? "", stackThread.id);
+
+          // Resolve by thread title (case-insensitive)
+          const readByTitle = yield* mcp.readThread(client, {
+            threadId: ThreadId.make("upgrade orchestrator"),
+          });
+          assert.equal(readByTitle.thread.threadId, stackThread.id);
+
+          const sentByTitle = yield* mcp.sendToThread(client, {
+            threadId: ThreadId.make("UPGRADE ORCHESTRATOR"),
+            message: "continue",
+          });
+          assert.equal(sentByTitle.threadId, stackThread.id);
+
+          // Ambiguous thread title lists close matches and does not send
+          const ambiguousTitleRead = yield* mcp
+            .readThread(client, { threadId: ThreadId.make("Release notes") })
+            .pipe(Effect.flip);
+          assert.equal(ambiguousTitleRead.code, "invalid_request");
+          assert.include(ambiguousTitleRead.message, releaseBackend.id);
+          assert.include(ambiguousTitleRead.message, releaseApp.id);
+          assert.include(ambiguousTitleRead.message, "ditto-backend");
+          assert.include(ambiguousTitleRead.message, "ditto-app");
+
+          const ambiguousTitleSend = yield* mcp
+            .sendToThread(client, {
+              threadId: ThreadId.make("Release notes"),
+              message: "should not send",
+            })
+            .pipe(Effect.flip);
+          assert.equal(ambiguousTitleSend.code, "invalid_request");
+          assert.include(ambiguousTitleSend.message, releaseBackend.id);
+          assert.include(ambiguousTitleSend.message, releaseApp.id);
+
+          // Ambiguous project name lists close matches
+          const ambiguousProject = yield* mcp
+            .readThread(client, { threadId: ThreadId.make("ditto") })
+            .pipe(Effect.flip);
+          assert.equal(ambiguousProject.code, "invalid_request");
+          assert.include(ambiguousProject.message, "heyditto-stack");
+          assert.include(ambiguousProject.message, "ditto-backend");
+          assert.include(ambiguousProject.message, "ditto-app");
+
+          // Exact ID fallback still succeeds even when the thread's title is ambiguous
+          const readById = yield* mcp.readThread(client, { threadId: releaseBackend.id });
+          assert.equal(readById.thread.threadId, releaseBackend.id);
+
+          const sentById = yield* mcp.sendToThread(client, {
+            threadId: releaseApp.id,
+            message: "exact id send",
+          });
+          assert.equal(sentById.threadId, releaseApp.id);
+
+          // Fenced linked caller cannot bypass mode limits or link fencing by targeting by name
+          const fencedScope: McpInvocationScope = {
+            ...client,
+            client: {
+              sessionId: "link-fenced",
+              label: "Laptop",
+              access: "auto",
+              linked: true,
+            },
+          };
+          const escalatedSend = yield* mcp
+            .sendToThread(fencedScope, {
+              threadId: ThreadId.make("heyditto-stack"),
+              message: "blocked by mode",
+            })
+            .pipe(Effect.flip);
+          assert.equal(escalatedSend.code, "runtime_mode_escalation_denied");
+
+          const fencedSend = yield* mcp
+            .sendToThread(fencedScope, {
+              threadId: ThreadId.make("Auto mode worker"),
+              message: "blocked by link fence",
+            })
+            .pipe(Effect.flip);
+          assert.equal(fencedSend.code, "capability_denied");
+        }).pipe(Effect.provide(layer));
+
+        assert.deepEqual(timelineReadIds, [stackThread.id, stackThread.id, releaseBackend.id]);
+        assert.deepEqual(
+          sentInputs.map((entry) => entry.threadId),
+          [stackThread.id, stackThread.id, releaseApp.id],
+        );
+        assert.equal(yield* Ref.get(sent), 3);
+      }),
+  );
+
+  it.effect(
+    "lists close thread matches when a project name matches a project with multiple active threads",
+    () =>
+      Effect.gen(function* () {
+        const stackProjectId = ProjectId.make("project:heyditto-stack");
+        const now = DateTime.makeUnsafe("2026-12-01T00:00:00Z");
+        const stackProject = {
+          id: stackProjectId,
+          title: "heyditto-stack",
+          workspaceRoot: "/Users/dev/code/heyditto-stack",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        const threadA = {
+          ...liveThreadShell(ThreadId.make("thread:stack-a")),
+          projectId: stackProjectId,
+          title: "Ship auth fix",
+        };
+        const threadB = {
+          ...liveThreadShell(ThreadId.make("thread:stack-b")),
+          projectId: stackProjectId,
+          title: "Clean up migrations",
+        };
+        const sent = yield* Ref.make(0);
+        const layer = service(
+          [threadA, threadB],
+          sent,
+          {},
+          { listShells: () => Effect.succeed([stackProject as never]) },
+        );
+
+        const [readError, sendError] = yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          const read = yield* mcp
+            .readThread(client, { threadId: ThreadId.make("heyditto-stack") })
+            .pipe(Effect.flip);
+          const send = yield* mcp
+            .sendToThread(client, {
+              threadId: ThreadId.make("heyditto-stack"),
+              message: "hello",
+            })
+            .pipe(Effect.flip);
+          return [read, send] as const;
+        }).pipe(Effect.provide(layer));
+
+        for (const error of [readError, sendError]) {
+          assert.equal(error.code, "invalid_request");
+          assert.include(error.message, 'Project "heyditto-stack" matches 2 active threads');
+          assert.include(error.message, threadA.id);
+          assert.include(error.message, threadB.id);
+          assert.include(error.message, threadA.title);
+          assert.include(error.message, threadB.title);
+        }
+        assert.equal(yield* Ref.get(sent), 0);
+      }),
   );
 });
 
