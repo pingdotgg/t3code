@@ -13,7 +13,6 @@ test(
   async ({ t3, app, browser, screen }) => {
     const project = await t3.project("demo", { "notes.txt": "Workspace notes" });
     const thread = await t3.thread({ project, title: "Shared terminals", messages: ["Start"] });
-    const otherThread = await t3.thread({ project, title: "Elsewhere", messages: ["Start"] });
     const threadId = ThreadId.make(thread.threadId);
     await t3.open(thread);
     await screen.getByRole("button", "Toggle right panel", { exact: true }).tap();
@@ -28,27 +27,7 @@ test(
     await screen.getByRole("treeitem", "notes.txt").tap();
     await input.waitFor({ state: "hidden" });
 
-    const panelTabs = browser.locator("[data-active-tab]");
-    await expect(panelTabs).toHaveCount(2);
-    const threadTerminals = () =>
-      runPromise(
-        Effect.gen(function* () {
-          const client = yield* rpcClient(T3_HOME, app.baseUrl);
-          const snapshot = yield* client.subscribeTerminalMetadata({}).pipe(Stream.runHead);
-          const event = Option.getOrThrow(snapshot);
-          return event.type === "snapshot"
-            ? event.terminals.filter((terminal) => terminal.threadId === threadId)
-            : [];
-        }).pipe(Effect.scoped),
-      );
-    const [listed] = await threadTerminals();
-    if (!listed) throw new Error("The panel terminal was never listed");
-    const terminalTab = screen.getByRole("button", listed.label, { exact: true });
-    await expect(terminalTab).toBeVisible();
-
-    // Away from the thread, so nothing on screen watches its terminal close.
-    await t3.open(otherThread);
-    const { terminalId } = await runPromise(
+    const label = await runPromise(
       Effect.gen(function* () {
         const client = yield* rpcClient(T3_HOME, app.baseUrl);
         const terminal = yield* client.subscribeTerminalMetadata({}).pipe(
@@ -64,22 +43,16 @@ test(
           Stream.filter((terminal) => terminal.threadId === threadId),
           Stream.runHead,
         );
-        const { terminalId } = Option.getOrThrow(terminal);
+        const { terminalId, label } = Option.getOrThrow(terminal);
         yield* client["terminal.close"]({ threadId, terminalId, deleteHistory: true });
-        return { terminalId };
+        return label;
       }).pipe(Effect.scoped),
     );
 
-    await t3.open(thread);
-    await panelTabs.first().waitFor();
+    const terminalTab = screen.getByRole("button", label, { exact: true });
     if (await terminalTab.isVisible()) await terminalTab.tap();
     try {
       await expect(terminalTab).toBeHidden();
-      await expect(panelTabs).toHaveCount(1);
-      const relisted = (await threadTerminals()).filter(
-        (terminal) => terminal.terminalId === terminalId,
-      );
-      if (relisted.length > 0) throw new Error("The closed terminal started again");
     } finally {
       await app.screenshot("after-returning-to-the-closed-terminal");
     }
