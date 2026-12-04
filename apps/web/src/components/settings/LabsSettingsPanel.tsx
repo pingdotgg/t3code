@@ -49,8 +49,34 @@ export function LabsSettingsPanel() {
         <SimlockHostsRow />
         <FastWorktreeCheckoutRow />
         <AgentFeedbackRow />
+        <ThreadFactsRow />
       </SettingsSection>
     </SettingsPageContainer>
+  );
+}
+
+function ThreadFactsRow() {
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("thread-facts-beta")}
+      settingKeys={["threadFactsEnabled"]}
+      description={gt(
+        "Give the agent a short card of this thread's worktree, branch, linked pull requests and issues on each turn, and again after its context is compacted.",
+      )}
+      control={
+        <ScopedSwitch
+          settingKeys={["threadFactsEnabled"]}
+          checked={settings.threadFactsEnabled}
+          onCheckedChange={(checked) => updateSettings({ threadFactsEnabled: Boolean(checked) })}
+          aria-label={gt("Thread facts")}
+        />
+      }
+    />
   );
 }
 
