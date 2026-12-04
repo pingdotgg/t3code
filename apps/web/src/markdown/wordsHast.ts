@@ -168,6 +168,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     tag: string;
     nested: boolean;
   } | null> = [];
+  const unclosed: Array<NonNullable<(typeof anchors)[number]>> = [];
   const text = (end: number) => {
     if (end <= last) return;
     const parent = stack.at(-1)!;
@@ -229,9 +230,16 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       if (paragraph > 0) stack.length = paragraph;
     }
     const attributed = Boolean(match[3]?.trim());
-    if (!inSvg && attributed && tagName === "a" && anchors.at(-1) === null) {
-      anchors.pop();
-      const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === "a");
+    const outer = !inSvg && attributed && tagName === "a" ? anchors.lastIndexOf(null) : -1;
+    if (outer >= 0) {
+      // Bare anchors opened inside the attributed one close with it and stay text.
+      const bare = anchors.splice(outer).filter((anchor) => anchor !== null);
+      unclosed.push(...bare);
+      const inner = bare[0] ? stack.indexOf(bare[0].element) : -1;
+      const at = stack.findLastIndex(
+        (node, index) =>
+          (inner < 0 || index < inner) && node.type === "element" && node.tagName === "a",
+      );
       if (at > 0) stack.length = at;
     }
     const element: Element = {
@@ -264,7 +272,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     }
   }
   text(html.length);
-  for (const anchor of anchors) {
+  for (const anchor of [...anchors, ...unclosed.reverse()]) {
     if (!anchor) continue;
     const siblings = anchor.parent.children as ElementContent[];
     const at = siblings.indexOf(anchor.element);
