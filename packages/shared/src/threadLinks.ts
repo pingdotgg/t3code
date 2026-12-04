@@ -443,6 +443,8 @@ function parsedLinkSource(markdown: string) {
   if (!root) return { text, source, links, skippedRanges: undefined };
 
   const skippedRanges = scanCode ? new Array<{ start: number; end: number }>() : undefined;
+  let lines: ReturnType<typeof codeSpanLines> | undefined;
+  let lineIndex = 0;
   const pending: Nodes[] = [root];
   while (pending.length > 0) {
     const node = pending.pop()!;
@@ -456,6 +458,22 @@ function parsedLinkSource(markdown: string) {
       node.type === "imageReference"
     ) {
       if (start !== undefined && end !== undefined) skippedRanges?.push({ start, end });
+      continue;
+    }
+    if (node.type === "html" && skippedRanges && start !== undefined && end !== undefined) {
+      // A raw HTML block has no inlineCode nodes; keep the flat scanner's code spans inside it.
+      lines ??= codeSpanLines(text);
+      const ticks = new RegExp(String.raw`${ESCAPED_CHARACTER}|\`+`, "g");
+      ticks.lastIndex = start;
+      for (let match = ticks.exec(text); match && match.index < end; match = ticks.exec(text)) {
+        if (match[0][0] !== "`") continue;
+        while (lineIndex + 1 < lines.length && lines[lineIndex + 1]!.start <= match.index)
+          lineIndex++;
+        const spanEnd = findCodeSpanEnd(text, match.index, match[0].length, lines, lineIndex);
+        if (spanEnd === -1) continue;
+        skippedRanges.push({ start: match.index, end: spanEnd });
+        ticks.lastIndex = spanEnd;
+      }
       continue;
     }
     if (scanLabels && (node.type === "link" || node.type === "image")) {
