@@ -19,10 +19,13 @@ import {
   buildSmartCleanupView,
   createSmartCleanupViewAtoms,
   currentSmartCleanupReport,
+  finishSmartCleanupCheck,
   mergeSmartCleanupRows,
   heldThreadKeys,
+  type SmartCleanupCheckStates,
   smartCleanupLiveDelta,
   type SmartCleanupEnvironmentInput,
+  startSmartCleanupCheck,
   visibleSmartCleanupRows,
   withholdForThreadsUnder,
 } from "./smartCleanup.ts";
@@ -492,6 +495,20 @@ describe("smartCleanupLiveDelta", () => {
   });
 });
 
+describe("check states", () => {
+  it("counts checks under way and lets only the newest one decide the failure note", () => {
+    let states: SmartCleanupCheckStates = new Map();
+    states = startSmartCleanupCheck(states, "row", 1);
+    states = startSmartCleanupCheck(states, "row", 2);
+    // The older check ends last, and it failed. The newer one succeeded.
+    states = finishSmartCleanupCheck(states, "row", 2, false);
+    states = finishSmartCleanupCheck(states, "row", 1, true);
+    expect(states.get("row")).toEqual({ pending: 0, failed: false, turn: 2 });
+    // A scan drops the states. A check that outlives it changes nothing.
+    expect(finishSmartCleanupCheck(new Map(), "row", 2, true).size).toBe(0);
+  });
+});
+
 describe("mergeSmartCleanupRows", () => {
   it("replaces an inspected row and drops one that is gone", () => {
     const rows = mergeSmartCleanupRows(
@@ -578,8 +595,24 @@ describe("createSmartCleanupViewAtoms", () => {
     // The subagent fails, and the reloaded list leaves it out as it left the idle one out.
     reload();
     registry.set(listOf(laptop), "live");
-
     expect(view().counts).toMatchObject({ ready: 0, changed: 2 });
+
+    // "Scan again": the report on screen stays out of date until its replacement arrives.
+    const shown = registry.get(report);
+    registry.set(
+      report,
+      AsyncResult.success(shown._tag === "Success" ? shown.value : emptyReport, { waiting: true }),
+    );
+    expect(view().counts).toMatchObject({ ready: 0, changed: 2 });
+    registry.set(
+      report,
+      AsyncResult.success({
+        ...emptyReport,
+        // The new scan sees the failed subagent, which holds the thread above it.
+        rows: [row("parent", "pull_request_merged"), row("child", "failed", "parent")],
+      }),
+    );
+    expect(view().counts).toMatchObject({ ready: 0, changed: 0, waiting: 1, needs_you: 1 });
     registry.dispose();
   });
 

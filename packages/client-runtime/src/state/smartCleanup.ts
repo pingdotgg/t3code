@@ -109,6 +109,47 @@ const liveRevision = (thread: OrchestrationV2ThreadShell) => {
 const snoozeEndOf = (row: SmartCleanupRow) =>
   row.snoozeEndsAt === undefined ? null : DateTime.toEpochMillis(row.snoozeEndsAt);
 
+/** One row's checks ("Why?", "Check again"): how many are under way, and if the newest failed. */
+export interface SmartCleanupCheckState {
+  readonly pending: number;
+  readonly failed: boolean;
+  /** The newest check started. An older one that ends late does not decide `failed`. */
+  readonly turn: number;
+}
+
+/**
+ * Check states by row key. A screen keeps them above its sections, because a check can move a
+ * row to another section, which mounts the row again.
+ */
+export type SmartCleanupCheckStates = ReadonlyMap<string, SmartCleanupCheckState>;
+
+export const startSmartCleanupCheck = (
+  states: SmartCleanupCheckStates,
+  key: string,
+  turn: number,
+): SmartCleanupCheckStates =>
+  new Map(states).set(key, {
+    pending: (states.get(key)?.pending ?? 0) + 1,
+    failed: states.get(key)?.failed ?? false,
+    turn,
+  });
+
+export const finishSmartCleanupCheck = (
+  states: SmartCleanupCheckStates,
+  key: string,
+  turn: number,
+  failed: boolean,
+): SmartCleanupCheckStates => {
+  const state = states.get(key);
+  // A scan in between dropped the states: the check was for the report it replaced.
+  if (state === undefined) return states;
+  return new Map(states).set(key, {
+    ...state,
+    pending: state.pending - 1,
+    failed: turn === state.turn ? failed : state.failed,
+  });
+};
+
 /** A report's rows, with each later inspect replacing or removing its row. */
 export function mergeSmartCleanupRows(
   report: SmartCleanupReport,
@@ -485,19 +526,23 @@ export function createSmartCleanupViewAtoms<E>(
     }),
   );
 
-  // True once the thread list reloaded whole after the scan behind the report started. The
-  // mark is taken when a scan starts, not when its answer is first shown: a reload in between
-  // can already have dropped a thread the answer counts on.
+  // True once the thread list reloaded whole after the scan behind the shown report started.
+  // The mark is taken when a scan starts, not when its answer is first shown: a reload in
+  // between can already have dropped a thread the answer counts on. A rescan has a mark of
+  // its own, so the report on screen stays out of date until its replacement arrives.
   const reloadedAtom = Atom.family((environmentId: EnvironmentId) => {
-    let scan: { readonly generation: number } | null = null;
-    let scanning = false;
+    let shown: number | null = null;
+    let pending: number | null = null;
     return Atom.make((get) => {
       const result = get(reportAtom(environmentId));
       const generation = get(options.threadListGenerationAtom(environmentId));
-      const underWay = result._tag === "Initial" || result.waiting;
-      if (scan === null || (underWay && !scanning)) scan = { generation };
-      scanning = underWay;
-      return scan.generation !== generation;
+      if (result._tag === "Initial" || result.waiting) {
+        pending ??= generation;
+      } else {
+        shown = pending ?? shown ?? generation;
+        pending = null;
+      }
+      return shown !== null && shown !== generation;
     });
   });
 

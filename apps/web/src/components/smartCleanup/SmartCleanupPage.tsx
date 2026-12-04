@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  finishSmartCleanupCheck,
   SMART_CLEANUP_BUCKETS,
+  type SmartCleanupCheckState,
+  type SmartCleanupCheckStates,
   type SmartCleanupEntry,
+  startSmartCleanupCheck,
 } from "@t3tools/client-runtime/state/smart-cleanup";
 import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { smartCleanupReasonCopy } from "@t3tools/client-runtime/state/smart-cleanup-copy";
@@ -56,6 +60,17 @@ export function SmartCleanupPage() {
   // Kept here so a row keeps its evidence open when a check moves it to another section.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [pages, setPages] = useState<Partial<Record<Bucket, number>>>({});
+  // Kept here too: a check can move its row to another section, which mounts the row again.
+  const [checks, setChecks] = useState<SmartCleanupCheckStates>(new Map());
+  const checkTurns = useRef(0);
+  const startCheck = (key: string) => {
+    checkTurns.current += 1;
+    const turn = checkTurns.current;
+    setChecks((current) => startSmartCleanupCheck(current, key, turn));
+    return turn;
+  };
+  const finishCheck = (key: string, turn: number, failed: boolean) =>
+    setChecks((current) => finishSmartCleanupCheck(current, key, turn, failed));
   const scannable = useAtomValue(smartCleanup.scannedEnvironmentIdsAtom);
   const toggleExpanded = (key: string) =>
     setExpanded((current) => {
@@ -94,6 +109,7 @@ export function SmartCleanupPage() {
 
   const refresh = () => {
     setExpanded(new Set());
+    setChecks(new Map());
     for (const environmentId of scannable) {
       appAtomRegistry.refresh(smartCleanup.reportAtom(environmentId));
     }
@@ -295,6 +311,9 @@ export function SmartCleanupPage() {
                                 expanded={expanded}
                                 onToggleExpanded={toggleExpanded}
                                 scanning={scanning}
+                                checkState={checks.get(entry.key)}
+                                onCheckStart={startCheck}
+                                onCheckEnd={finishCheck}
                                 place={[
                                   entry.parentTitle === null
                                     ? undefined
@@ -350,10 +369,17 @@ function SmartCleanupRowView({
   onToggleExpanded,
   place,
   scanning,
+  checkState,
+  onCheckStart,
+  onCheckEnd,
 }: {
   readonly entry: SmartCleanupEntry;
   readonly expanded: ReadonlySet<string>;
   readonly onToggleExpanded: (key: string) => void;
+  readonly checkState: SmartCleanupCheckState | undefined;
+  /** Returns the turn to pass to `onCheckEnd`. */
+  readonly onCheckStart: (key: string) => number;
+  readonly onCheckEnd: (key: string, turn: number, failed: boolean) => void;
   /** Parent thread, project and machine. */
   readonly place: string;
   /** A check started now would be for the report this scan replaces, so none starts. */
@@ -363,11 +389,8 @@ function SmartCleanupRowView({
   const m = useMessages();
   const inspect = useAtomCommand(smartCleanup.inspect, { label: "Smart cleanup check" });
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  // A count, so closing and reopening a row mid-check does not end the busy state early.
-  const [checks, setChecks] = useState(0);
-  const [checkFailed, setCheckFailed] = useState(false);
-  const latestCheck = useRef(0);
-  const checking = checks > 0;
+  const checking = (checkState?.pending ?? 0) > 0;
+  const checkFailed = checkState?.failed ?? false;
   const { row } = entry;
   const expanded = expandedKeys.has(entry.key);
   const copy = smartCleanupReasonCopy(row.reason, m);
@@ -379,17 +402,13 @@ function SmartCleanupRowView({
 
   // Reads the thread again, and its unmerged pull requests from their host.
   const check = async () => {
-    setChecks((count) => count + 1);
-    latestCheck.current += 1;
-    const turn = latestCheck.current;
+    const turn = onCheckStart(entry.key);
     const result = await inspect({
       environmentId: entry.environmentId,
       input: { threadId: entry.threadId },
     });
-    // A failed check leaves the old verdict on the row, so the row says so. Only the newest
-    // check decides: an older one that ends late must not clear a newer failure.
-    if (turn === latestCheck.current) setCheckFailed(result._tag === "Failure");
-    setChecks((count) => count - 1);
+    // A failed check leaves the old verdict on the row, so the row says so.
+    onCheckEnd(entry.key, turn, result._tag === "Failure");
   };
   const toggle = () => {
     onToggleExpanded(entry.key);
