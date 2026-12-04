@@ -39,7 +39,6 @@ import { pullRequestLinkPanelTarget, useOpenPrLink } from "~/lib/openPullRequest
 import { useClientSettings } from "~/hooks/useSettings";
 import { usePrimaryEnvironmentId } from "~/state/environments";
 import {
-  UNDATED_PULL_REQUEST_UPDATED_AT,
   linkedThreadPullRequestReference,
   sharedPullRequestSummaryAtom,
   useSharedPullRequestSummary,
@@ -72,7 +71,7 @@ import {
   pullRequestChecksStatePresentation,
 } from "./pullRequestPresentation";
 import { PullRequestGlyph } from "./pullRequestIcons";
-import { pullRequestQuickActions } from "./pullRequestList.logic";
+import { linkedPullRequestRowDetails, pullRequestQuickActions } from "./pullRequestList.logic";
 import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequestSpeedActions";
 
 import { changeRequestTermKind } from "./changeRequestTerm";
@@ -142,18 +141,8 @@ function LinkRowImpl({
   const status = summary ?? snapshot;
   const isDraft = status?.isDraft ?? snapshot?.isDraft ?? false;
   const open = status === null || status.state === "open";
-  const checksState =
-    summary?.checksState !== undefined ? summary.checksState : snapshot?.checksState;
-  const reviewDecision =
-    summary?.reviewDecision !== undefined ? summary.reviewDecision : snapshot?.reviewDecision;
-  const additions = summary?.additions ?? snapshot?.additions ?? 0;
-  const deletions = summary?.deletions ?? snapshot?.deletions ?? 0;
-  const author = summary?.author !== undefined ? summary.author : snapshot?.author;
-  // Undated saved links synthesize epoch in threadPullRequestLinkToSummary; keep them undated.
-  const updatedAt =
-    summary !== null && summary.updatedAt !== UNDATED_PULL_REQUEST_UPDATED_AT
-      ? summary.updatedAt
-      : snapshot?.updatedAt;
+  const { checksState, reviewDecision, additions, deletions, author, updatedAt } =
+    linkedPullRequestRowDetails(summary, snapshot);
   const watching = link.watch !== undefined;
   const linkHost =
     sourceControlClients.findByChangeRequestUrl(link.url) ?? UNKNOWN_SOURCE_CONTROL_CLIENT;

@@ -49,6 +49,7 @@ import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import {
+  UNDATED_PULL_REQUEST_UPDATED_AT,
   mergePullRequestLists,
   type EnvironmentPullRequestStat,
   type MergedPullRequestList,
@@ -568,8 +569,6 @@ export const linkedPullRequestDetailAtom = createLinkedPullRequestSummaryAtomFam
       ),
     ),
 );
-
-export const UNDATED_PULL_REQUEST_UPDATED_AT = "1970-01-01T00:00:00.000Z";
 
 export function threadPullRequestLinkToSummary(
   link: ThreadPullRequestLink,
