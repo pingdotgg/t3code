@@ -121,6 +121,8 @@ export const layerRpc = (client: EnvironmentWakeRpcInvoker) =>
                 )
               : skipWake(String(error)),
           ),
+          // A rejected service-binding fetch surfaces as a defect, not as an RPC error.
+          Effect.catchDefect((defect) => skipWake(String(defect))),
         );
       }),
       // Fail safe: skip tunnel reclamation on transient RPC errors or a stalled lookup rather than

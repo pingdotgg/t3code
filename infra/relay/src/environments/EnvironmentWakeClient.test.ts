@@ -36,6 +36,9 @@ describe("EnvironmentWakeClient.layerRpc", () => {
             }),
           );
         }
+        if (target.environmentId === "env-binding-rejects") {
+          return Effect.die(new Error("service binding fetch rejected"));
+        }
         return Effect.succeed({ outcome: "woken" });
       },
       retainIdleTunnel: (target) =>
@@ -72,6 +75,9 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       expect(yield* wakeClient.wake({ userId: "user-1", environmentId: "env-rpc-down" })).toEqual({
         outcome: "noop",
       });
+      expect(
+        yield* wakeClient.wake({ userId: "user-1", environmentId: "env-binding-rejects" }),
+      ).toEqual({ outcome: "noop" });
 
       expect(
         yield* wakeClient.retainIdleTunnel({ userId: "user-1", environmentId: "env-sandbox" }),
