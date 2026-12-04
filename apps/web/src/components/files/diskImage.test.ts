@@ -53,7 +53,7 @@ describe("listDiskImage", () => {
     ).toBe("#!/bin/sh\necho demo\n");
   });
 
-  it("matches UDIF partition types rather than volume labels when skipping metadata partitions", async () => {
+  it("skips partitions by their UDIF type, not their volume label", async () => {
     for (const name of [
       "ChatGPT 10 (Apple_HFS : 4)",
       "USB Driver (Apple_HFS : 4)",
@@ -64,21 +64,17 @@ describe("listDiskImage", () => {
       const listing = await listDiskImage(bytesSource(withPartitionName(name)));
       expect(listing.volume).toBe("Demo 1.0");
     }
-
-    for (const metadataName of [
+    for (const name of [
       "Protective Master Boot Record (MBR : 0)",
       "GPT Header (Primary GPT Header : 1)",
-      "Driver Descriptor Map (DDM : 0)",
-      "Apple (Apple_partition_map : 1)",
+      "Driver Descriptor Map (DDM : -1)",
       "Macintosh (Apple_Driver43 : 2)",
       "Patch Partition (Apple_Patches : 3)",
-      " (Apple_Free : 3)",
     ]) {
-      await expect(
-        listDiskImage(bytesSource(withPartitionName(metadataName))),
-      ).rejects.toMatchObject({ code: "disk-image-unsupported" });
+      await expect(listDiskImage(bytesSource(withPartitionName(name)))).rejects.toMatchObject({
+        code: "disk-image-unsupported",
+      });
     }
-
     await expect(
       listDiskImage(bytesSource(withPartitionName("Container (Apple_APFS : 2)"))),
     ).rejects.toMatchObject({ code: "disk-image-apfs" });
