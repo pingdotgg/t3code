@@ -2,11 +2,13 @@
 // Electron captures cannot be cancelled when the caller times out or its paint probe fails.
 const pendingNativeCaptures = new WeakMap<Electron.WebContents, Promise<Electron.NativeImage>>();
 
-export const hasPendingGuestCapture = (webContents: Electron.WebContents) =>
-  pendingNativeCaptures.has(webContents);
+const activeScreenshots = new WeakSet<Electron.WebContents>();
 
-export const captureNativePage = (webContents: Electron.WebContents, stayHidden = true) => {
-  if (hasPendingGuestCapture(webContents))
+export const hasPendingGuestCapture = (webContents: Electron.WebContents) =>
+  pendingNativeCaptures.has(webContents) || activeScreenshots.has(webContents);
+
+const captureNativeCopy = (webContents: Electron.WebContents, stayHidden: boolean) => {
+  if (pendingNativeCaptures.has(webContents))
     throw new Error(
       "A native capture is still in progress on this guest. Try again after it settles.",
     );
@@ -20,6 +22,14 @@ export const captureNativePage = (webContents: Electron.WebContents, stayHidden 
   return capture;
 };
 
+export const captureNativePage = (webContents: Electron.WebContents, stayHidden = true) => {
+  if (hasPendingGuestCapture(webContents))
+    throw new Error(
+      "A native capture is still in progress on this guest. Try again after it settles.",
+    );
+  return captureNativeCopy(webContents, stayHidden);
+};
+
 /** Native capture remains available when an occluded guest's CDP capture stops. */
 export const captureGuestPage = async (
   webContents: Electron.WebContents,
@@ -30,6 +40,19 @@ export const captureGuestPage = async (
     throw new Error(
       "A native capture is still in progress on this guest. Try again after it settles.",
     );
+  activeScreenshots.add(webContents);
+  try {
+    return await captureGuestSequence(webContents, debuggee, params);
+  } finally {
+    activeScreenshots.delete(webContents);
+  }
+};
+
+const captureGuestSequence = async (
+  webContents: Electron.WebContents,
+  debuggee: Electron.Debugger,
+  params: Record<string, unknown>,
+): Promise<unknown> => {
   const format = params["format"] ?? "png";
   if (
     Object.keys(params).some(
@@ -70,7 +93,7 @@ export const captureGuestPage = async (
     };
     // A native warmup wakes suspended guests; its pixels can predate the last DOM change.
     await Promise.race([
-      Promise.all([paint(), captureNativePage(webContents)]),
+      Promise.all([paint(), captureNativeCopy(webContents, true)]),
       new Promise<never>((_, reject) => {
         deadline = setTimeout(
           () => reject(new Error("The screenshot paint boundary timed out.")),
@@ -81,7 +104,7 @@ export const captureGuestPage = async (
   } finally {
     clearTimeout(deadline);
   }
-  const image = await captureNativePage(webContents);
+  const image = await captureNativeCopy(webContents, true);
   const data =
     format === "jpeg"
       ? image.toJPEG(typeof params["quality"] === "number" ? params["quality"] : 80)
