@@ -408,6 +408,28 @@ it("a recalled prompt brings back the threads it linked", () => {
   assert.deepStrictEqual(s.current.model.threadMentions, [linked]);
 });
 
+it("one ArrowUp loads at most one earlier page of prompt history", () => {
+  const s = Story.start(ComposerNoDeps, {
+    ...props,
+    promptHistory: [],
+    promptHistoryEarlier: "page-1",
+  })
+    .shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
+  for (const pending of s.current.pending) s.keepPending(pending.command);
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(ComposerMessage.PressedHistoryKey({ direction: "back" })).emitted(
+    ComposerEvents.RequestedEarlierPrompts(),
+  );
+  // An agent-started page holds no typed prompt, only a cursor further back.
+  s.props((current) => ({ ...current, promptHistoryEarlier: "page-2" }));
+  s.send(ComposerMessage.ReceivedEarlierPrompts());
+  assert.isNull(s.current.model.historyLoading);
+  assert.notInclude(s.subscriptions.join(), "earlier-prompts");
+});
+
 it("a recalled message ending in a file chip gets the space that keeps it a chip", () => {
   const s = Story.start(ComposerNoDeps, {
     ...props,

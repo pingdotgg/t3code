@@ -7057,7 +7057,8 @@ export const ComposerNoDeps = ComposerDef.make({
       if (pending === null) return $.model;
       // Older prompts arrive before the ones already recalled past.
       const next = ($.props.promptHistory ?? []).length - pending.recalled - 1;
-      return next >= 0 ? recallPrompt($, next) : loadEarlierPrompts($, pending.recalled);
+      // One page per press: a page with no typed prompt leaves the next press to load the one before it.
+      return next >= 0 ? recallPrompt($, next) : $.evolve({ historyLoading: null });
     },
     // Leaving the prompt, such as for another thread, saves what the autosave was waiting on.
     LeftPrompt: ($) => {
