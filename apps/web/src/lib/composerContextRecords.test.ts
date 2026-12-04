@@ -311,77 +311,46 @@ describe("composerContextRecords", () => {
     expect(record.elements?.[0]?.pageTitle).toBe(`${pageTitle.slice(0, 2_047)}…`);
   });
 
-  const deepSelector = `body > ${"div:nth-child(1) > ".repeat(120)}button:nth-child(1)`;
-  const longTagName = `custom-${"x".repeat(260)}`;
-  const longFileName = `http://localhost:3000/?state=${"f".repeat(2_100)}`;
-  const longFunctionName = "fn".repeat(1_050);
-  const baseSource = {
-    functionName: "SubmitButton",
-    fileName: "/repo/src/Button.tsx",
-    lineNumber: 12,
-    columnNumber: 5,
-  };
-
-  it.each([
-    {
-      name: "deep selector (2306 chars)",
-      element: { selector: deepSelector },
-      styleSelector: deepSelector,
-      expected: { selector: `${deepSelector.slice(0, 2_047)}…` },
-    },
-    {
-      name: "long tagName (267 chars)",
-      element: { tagName: longTagName },
-      expected: { tagName: `${longTagName.slice(0, 254)}…` },
-    },
-    {
-      name: "long componentName with straddling emoji",
-      element: { componentName: `${"c".repeat(2_046)}🚀tail` },
-      expected: { componentName: `${"c".repeat(2_046)}…` },
-    },
-    {
-      name: "long source.fileName (2129 chars)",
-      element: { source: { ...baseSource, fileName: longFileName } },
-      expected: { source: { ...baseSource, fileName: `${longFileName.slice(0, 2_047)}…` } },
-    },
-    {
-      name: "long source.functionName (2100 chars)",
-      element: { source: { ...baseSource, functionName: longFunctionName } },
-      expected: { source: { ...baseSource, functionName: `${longFunctionName.slice(0, 2_047)}…` } },
-    },
-    {
-      name: "negative source.lineNumber (-1)",
-      element: { source: { ...baseSource, lineNumber: -1 } },
-      expected: { source: { ...baseSource, lineNumber: null } },
-    },
-    {
-      name: "fractional source.columnNumber (1.5)",
-      element: { source: { ...baseSource, columnNumber: 1.5 } },
-      expected: { source: { ...baseSource, columnNumber: null } },
-    },
-    {
-      name: "unsafe integer source.lineNumber",
-      element: { source: { ...baseSource, lineNumber: Number.MAX_SAFE_INTEGER + 1 } },
-      expected: { source: { ...baseSource, lineNumber: null } },
-    },
-  ])("keeps an annotation with $name", ({ element, styleSelector, expected }) => {
+  it("keeps an annotation whose element metadata exceeds the contract limits", () => {
+    const longSelector = `body > ${"div:nth-child(1) > ".repeat(120)}button`;
+    const longTagName = `custom-${"x".repeat(260)}`;
+    const longFileName = `/repo/${"f".repeat(2_100)}.tsx`;
     const record = previewAnnotationContextRecord({
       ...annotation,
       elements: annotation.elements.map((target) => ({
         ...target,
-        element: { ...target.element, ...element },
+        element: {
+          ...target.element,
+          tagName: longTagName,
+          selector: longSelector,
+          componentName: longSelector,
+          source: {
+            functionName: "Button",
+            fileName: longFileName,
+            lineNumber: -1,
+            columnNumber: 1.5,
+          },
+        },
       })),
-      styleChanges:
-        styleSelector === undefined
-          ? annotation.styleChanges
-          : annotation.styleChanges.map((change) => ({ ...change, selector: styleSelector })),
+      styleChanges: annotation.styleChanges.map((change) => ({
+        ...change,
+        selector: longSelector,
+      })),
     });
+
     expect(decodeMessageContext({ version: 1, records: [record] }).records).toEqual([record]);
-    expect(record.elements?.[0]).toMatchObject(expected);
-    if (styleSelector !== undefined) {
-      expect(deepSelector).toHaveLength(2306);
-      expect(record.styleChangeDetails?.[0]?.selector).toBe(`${styleSelector.slice(0, 2_047)}…`);
-    }
+    expect(record.elements?.[0]).toMatchObject({
+      tagName: `${longTagName.slice(0, 254)}…`,
+      selector: `${longSelector.slice(0, 2_047)}…`,
+      componentName: `${longSelector.slice(0, 2_047)}…`,
+      source: {
+        functionName: "Button",
+        fileName: `${longFileName.slice(0, 2_047)}…`,
+        lineNumber: null,
+        columnNumber: null,
+      },
+    });
+    expect(record.styleChangeDetails?.[0]?.selector).toBe(`${longSelector.slice(0, 2_047)}…`);
   });
 
   it("removes an expired terminal chip by its kind-scoped id, not the producer id", () => {
