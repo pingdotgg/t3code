@@ -4,7 +4,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import JSZip from "jszip";
 import "~/index.css";
 import { RightPanelSheet } from "~/components/RightPanelSheet";
-import { act, render } from "../../../../test/render";
+import { act, fakeTimers, render } from "../../../../test/render";
 import Spreadsheet from "./Spreadsheet";
 import { paintHeaders, paintSelection, shiftGrid } from "./sheet-paint";
 import { createWorkerClient } from "./worker-rpc";
@@ -60,6 +60,47 @@ it.each([
     }
   },
 );
+
+it("restores resized tracks on the active sheet and on sheets not yet shown", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Budget" sheetId="1" r:id="rId1"/><sheet name="Other" sheetId="2" r:id="rId2"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
+  );
+  for (const sheet of [1, 2])
+    archive.file(
+      `xl/worksheets/sheet${sheet}.xml`,
+      '<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>',
+    );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
+  const view = { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } };
+  const client = createWorkerClient<SheetMethods>(
+    new Worker(new URL("./spreadsheet.worker.ts", import.meta.url), { type: "module" }),
+  );
+  try {
+    await client.call("open", { bytes, view });
+    const resized = await client.call("resize", { sheet: 0, axis: "column", index: 0, delta: 40 });
+    const restored = await client.call("restore", {
+      tracks: [
+        { sheet: 0, axis: "column", index: 0, size: 150 },
+        { sheet: 1, axis: "row", index: 0, size: 60 },
+      ],
+    });
+    expect(restored.info.activeSheet).toBe(0);
+    expect(restored.info.contentWidth).toBeGreaterThan(resized.info.contentWidth);
+    const width = await client.call("position", { sheet: 0, cell: { row: 0, col: 0 } });
+    expect(width!.next.x - width!.start.x).toBe(150);
+    await client.call("show", { sheet: 1 });
+    const height = await client.call("position", { sheet: 1, cell: { row: 0, col: 0 } });
+    expect(height!.next.y - height!.start.y).toBe(60);
+  } finally {
+    client.close();
+  }
+});
 
 it.each([false, true])(
   "reflows preview tracks through sheet switches, frozen and hidden tracks: %s",
@@ -352,6 +393,98 @@ it("requests current dimensions after resizing and scrolling away and back befor
       ...canvas.getContext("2d")!.getImageData(Math.round(140 * ratio), Math.round(5 * ratio), 1, 1)
         .data,
     ]).toEqual([211, 236, 221, 255]);
+  });
+  expect(onError).not.toHaveBeenCalled();
+});
+
+it("keeps a resized column after a sheet switch stops the worker", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Overview" sheetId="1" r:id="rId1"/><sheet name="Actuals" sheetId="2" r:id="rId2"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
+  );
+  for (const sheet of [1, 2])
+    archive.file(
+      `xl/worksheets/sheet${sheet}.xml`,
+      '<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>',
+    );
+  const bytes = await archive.generateAsync({ type: "arraybuffer" });
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
+  const onError = vi.fn();
+  await using screen = await render(
+    createElement(Spreadsheet, {
+      bytes,
+      view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
+      onDetails: vi.fn(),
+      onError,
+    }),
+    { container },
+  );
+  const grid = screen.getByRole("grid", { name: "Overview" });
+  await expect.element(grid).toBeVisible();
+  const columnEdgeAt = (x: number) => {
+    const root = grid.element() as HTMLElement;
+    const rect = root.querySelector("canvas")!.getBoundingClientRect();
+    root.dispatchEvent(
+      new PointerEvent("pointermove", { clientX: rect.left + x, clientY: rect.top + 10 }),
+    );
+    return root.style.cursor === "col-resize";
+  };
+  await vi.waitFor(() => expect(columnEdgeAt(108)).toBe(true));
+  const root = grid.element() as HTMLElement;
+  // Synthetic pointer events have no browser pointer to capture.
+  using _capture = vi.spyOn(root, "setPointerCapture").mockImplementation(() => {});
+  using _release = vi.spyOn(root, "releasePointerCapture").mockImplementation(() => {});
+  const rect = root.querySelector("canvas")!.getBoundingClientRect();
+  const pointer = { bubbles: true, pointerId: 1, button: 0, clientY: rect.top + 10 };
+  await act(() => {
+    root.dispatchEvent(new PointerEvent("pointerdown", { ...pointer, clientX: rect.left + 108 }));
+    root.dispatchEvent(new PointerEvent("pointermove", { ...pointer, clientX: rect.left + 148 }));
+    root.dispatchEvent(new PointerEvent("pointerup", { ...pointer, clientX: rect.left + 148 }));
+  });
+  await vi.waitFor(() => expect(columnEdgeAt(148)).toBe(true));
+
+  const postMessage = Worker.prototype.postMessage;
+  let stalled: Worker | undefined;
+  let reopened = false;
+  using _stall = vi.spyOn(Worker.prototype, "postMessage").mockImplementation(function (
+    this: Worker,
+    message: unknown,
+    options?: Transferable[] | StructuredSerializeOptions,
+  ) {
+    if (
+      !stalled &&
+      typeof message === "object" &&
+      message !== null &&
+      "method" in message &&
+      message.method === "show"
+    ) {
+      stalled = this;
+      return;
+    }
+    if (stalled && this !== stalled && (message as { method?: string }).method === "frame")
+      reopened = true;
+    Reflect.apply(postMessage, this, [message, options]);
+  });
+  {
+    using _timers = fakeTimers();
+    await screen.getByRole("tab", { name: "Actuals" }).click();
+    await vi.waitFor(() => expect(stalled).toBeDefined());
+    await act(() => vi.advanceTimersByTime(30_000));
+  }
+  await expect.element(screen.getByText("This sheet could not be opened.")).toBeInTheDocument();
+  await expect
+    .element(screen.getByRole("tab", { name: "Overview" }))
+    .toHaveAttribute("aria-selected", "true");
+  await vi.waitFor(() => expect(reopened).toBe(true));
+  await vi.waitFor(() => {
+    expect(columnEdgeAt(108)).toBe(false);
+    expect(columnEdgeAt(148)).toBe(true);
   });
   expect(onError).not.toHaveBeenCalled();
 });

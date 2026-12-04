@@ -21,7 +21,7 @@ import { chartFonts, drawFrame, paintFrame } from "./sheet-frame";
 import { maximumColumnWidth, maximumRowHeight, minimumTrackSize } from "./sheet-sizing";
 import { sheetFonts } from "./sheet-fonts";
 import { frozenSize } from "./sheet-paint";
-import type { SheetLayout, SheetMethods, SheetTab } from "./sheet-protocol";
+import type { SheetLayout, SheetMethods, SheetTab, SheetTrack } from "./sheet-protocol";
 import { serveWorker, Transfer } from "./worker-rpc";
 
 // One worker holds one open workbook: its engine, recalculation, display lists and the painting of its cells. The
@@ -105,14 +105,10 @@ serveWorker<SheetMethods>({
       minimumTrackSize,
       Math.min(maximum, column ? Math.round(target) : target),
     );
-    const operation = column
-      ? { type: "setColWidth", sheet: input.sheet, col: input.index, width: size / digitWidth }
-      : { type: "setRowHeight", sheet: input.sheet, row: input.index, height: size * 0.75 };
-    opened.info = opened.workbook.applyOps([operation]).sheetInfo;
-    opened.ends.clear();
-    const { chartWidth, chartHeight } = layout(opened.workbook, input.sheet);
-    return { info: opened.info, chartWidth, chartHeight };
+    const track = { sheet: input.sheet, axis: input.axis, index: input.index, size };
+    return { ...setTracks(opened, [track]), size };
   },
+  restore: (input) => setTracks(required(), input.tracks),
   frame: async (input) => {
     const opened = active(input.sheet);
     const frozen = { rows: opened.info.frozenRows, cols: opened.info.frozenCols };
@@ -197,6 +193,25 @@ serveWorker<SheetMethods>({
     );
   },
 });
+
+/** Applies preview-only track sizes and reads the active sheet's geometry again. */
+function setTracks(opened: Opened, tracks: readonly SheetTrack[]) {
+  opened.info = opened.workbook.applyOps(
+    tracks.map((track) =>
+      track.axis === "column"
+        ? {
+            type: "setColWidth",
+            sheet: track.sheet,
+            col: track.index,
+            width: track.size / opened.view.digitWidth,
+          }
+        : { type: "setRowHeight", sheet: track.sheet, row: track.index, height: track.size * 0.75 },
+    ),
+  ).sheetInfo;
+  opened.ends.clear();
+  const { chartWidth, chartHeight } = layout(opened.workbook, opened.info.activeSheet);
+  return { info: opened.info, chartWidth, chartHeight };
+}
 
 function required() {
   if (!state.opened) throw new Error("The worker holds no workbook");
