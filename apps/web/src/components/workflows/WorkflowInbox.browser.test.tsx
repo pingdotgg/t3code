@@ -59,6 +59,8 @@ const state = vi.hoisted(() => ({
   references: {} as Record<string, ReadonlyArray<unknown>>,
   // What the live subscription says once an answer lands.
   onAnswer: null as (() => void) | null,
+  // Holds the answer's reply until it settles, as on a slow connection.
+  reply: null as Promise<void> | null,
 }));
 const canOperate = Atom.make(true);
 
@@ -102,11 +104,11 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   useAtomCommand: (() => (value: { readonly input: unknown }) => {
     state.commands.push(value.input);
     if (state.fail === null) state.onAnswer?.();
-    return Promise.resolve(
+    const result =
       state.fail === null
         ? AsyncResult.success(undefined)
-        : AsyncResult.failure(Cause.fail({ problem: state.fail })),
-    );
+        : AsyncResult.failure(Cause.fail({ problem: state.fail }));
+    return (state.reply ?? Promise.resolve()).then(() => result);
   }) as never,
 }));
 // Doubles for the Issues and Pull requests pages' own views: no tracker is read or written.
@@ -188,6 +190,7 @@ function setup() {
   state.fail = null;
   state.references = {};
   state.onAnswer = null;
+  state.reply = null;
 }
 
 describe("WorkflowInbox", () => {
@@ -504,16 +507,44 @@ describe("WorkflowInbox run detail", () => {
         { ...run("a", "#101 Crash on start"), subject: issueSubject },
         { ...run("b", "PR #7 Fix the crash"), subject: pullRequestSubject },
       ],
-      questions: [question("a", 1), question("b", 2)],
+      questions: [
+        question("a", 1),
+        question("b", 2),
+        {
+          ...question("a", 3),
+          name: "package",
+          request: { title: "a: ship the build?", choices: ["Ship", "Hold"] },
+        },
+      ],
     };
     state.references = { a: [touched(issueSubject)], b: [touched(pullRequestSubject)] };
     state.commands = [];
     state.fail = null;
     await using screen = await render(<QueueWithPane />);
     await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    const detail = screen.getByRole("region", { name: "The picked question" });
+    const questions = screen.getByRole("listbox", { name: "Questions" });
+
+    // A later question of the same run stays the decision, even if a filter hid it meanwhile.
+    await questions.getByRole("option").nth(2).click();
+    await expect.element(detail.getByText("a: ship the build?")).toBeVisible();
+    await screen.getByRole("button", { name: /Open run/ }).click();
+    const filter = screen.getByRole("searchbox", { name: "Filter questions" });
+    await filter.fill("bug");
+    await filter.fill("");
+    await screen.getByRole("button", { name: /Back to decision/ }).click();
+    await expect
+      .element(screen.getByRole("button", { name: /Back to decision/ }))
+      .not.toBeInTheDocument();
+    expect(detail.getByRole("heading", { level: 3 }).element().textContent).toBe(
+      "a: ship the build?",
+    );
+    await expect.element(detail.getByRole("button", { name: /Ship/ })).toBeVisible();
+
+    await questions.getByRole("option").nth(0).click();
+    await expect.element(detail.getByText("a: bug or intended?")).toBeVisible();
     await screen.getByRole("textbox", { name: /Reason for/ }).fill("draft kept");
     await userEvent.keyboard("{Escape}");
-    const detail = screen.getByRole("region", { name: "The picked question" });
     const before = detail.element().getBoundingClientRect();
 
     // O shows the run where the question was, with the decision still below it.
@@ -553,6 +584,33 @@ describe("WorkflowInbox run detail", () => {
 });
 
 describe("WorkflowInbox selection", () => {
+  it("points keyboard focus at the selected question when names differ by punctuation", async () => {
+    setup();
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("run-1", "Checks")],
+      questions: [
+        { ...question("run-1", 1), name: "check.a" },
+        { ...question("run-1", 2), name: "check/a" },
+      ],
+    };
+    await using screen = await render(<QueueWithPane />);
+    const listbox = screen.getByRole("listbox", { name: "Questions" }).element();
+    const options = Array.from(listbox.querySelectorAll('[role="option"]'));
+    expect(options).toHaveLength(2);
+
+    listbox.focus();
+    await userEvent.keyboard("{ArrowDown}");
+
+    expect(options[1]).toHaveAttribute("aria-selected", "true");
+    const activeOption = document.getElementById(
+      listbox.getAttribute("aria-activedescendant") ?? "",
+    );
+    expect(options.findIndex((option) => option === activeOption)).toBe(1);
+    expect(options[0]?.id).not.toBe(options[1]?.id);
+  });
+
   it("stays on the run it shows when an answer reorders the list or the scope changes", async () => {
     setup();
     await using _ = await desktop();
@@ -591,6 +649,32 @@ describe("WorkflowInbox selection", () => {
     await expect.element(screen.getByText("Run detail #2 Newer")).toBeVisible();
     expect(selectedRow()).toContain("#2 Newer");
     state.onAnswer = null;
+  });
+
+  it("stays on the answered run when the scope changes to All runs before the reply", async () => {
+    setup();
+    await using _ = await desktop();
+    const waiting = (runId: string, title: string, minute: number) => ({
+      ...run(runId, title),
+      updatedAt: at(minute),
+    });
+    state.snapshot = {
+      workflows: [],
+      runs: [waiting("a", "#1 Older", 1), waiting("b", "#2 Newer", 5)],
+      questions: [question("a", 1), question("b", 5)],
+    };
+    const reply = Promise.withResolvers<void>();
+    state.reply = reply.promise;
+    await using screen = await render(<QueueWithPane />);
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await userEvent.keyboard("1");
+    await userEvent.keyboard("{Enter}");
+    await screen.getByRole("button", { name: "Switch scope" }).click();
+    await expect.element(screen.getByRole("listbox", { name: "Runs" })).toBeVisible();
+    expect(selectedRow()).toContain("#1 Older");
+    reply.resolve();
+    await expect.element(screen.getByText("1 answered", { exact: false })).toBeVisible();
+    expect(selectedRow()).toContain("#1 Older");
   });
 
   it("moves on after answering a linked question, whichever arrives first", async () => {
