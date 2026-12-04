@@ -185,7 +185,8 @@ All builds and tests run on Ultra as `invbuild` (`fork/sync-ultra.sh`), never on
 waits for a gate run by hand, and a commit that passed goes into zone inv2a (`sudo -n /usr/local/sbin/invz-deploy`, the
 runner user's one root command: root's copy of `fork/ultra/runner/deploy.sh`, which asks main and the gate again, builds as
 `invrelease` from the commit fetched anew, and installs with root's own copies of the zone's scripts). Never from a pull
-request: every job says `if: github.event_name != 'pull_request'`, and the runner's job-started hook
+request: the group serves `.github/workflows/ultra.yml` from main alone, every job says
+`if: github.event_name != 'pull_request'`, and the runner's job-started hook
 (`fork/ultra/runner/job-started.sh`, root's, `node --test fork/ultra/runner.test.ts`) refuses all but main's own commits.
 Its user `invci` reaches the internet and DNS, and on loopback only listeners of its own unit (`fork/ultra/runner/egress.nft`:
 a connection it opens is marked, and the listener's cgroup must be the runner's); not the tailnet, private ranges, Docker's
