@@ -31,6 +31,7 @@ const cacheCodec = Schema.fromJsonString(
     version: Schema.Number,
     key: Schema.String,
     environment: Schema.Record(Schema.String, Schema.NullOr(Schema.String)),
+    fromUserShell: Schema.optionalKey(Schema.Boolean),
   }),
 );
 const encodeCache = Schema.encodeSync(cacheCodec);
@@ -348,6 +349,7 @@ describe("DesktopShellEnvironment", () => {
         const cachePath = `${stateDir}/shell-environment-cache.json`;
         const cached = yield* fs.readFileString(cachePath).pipe(Effect.flatMap(decodeCache));
         assert.equal(cached.environment.PATH, "/old/bin:/usr/bin");
+        assert.isTrue(cached.fromUserShell);
         assert.equal(cached.environment.PNPM_HOME, "/old/pnpm");
         assert.notProperty(cached.environment, "SSH_AUTH_SOCK");
         const started = yield* Deferred.make<void>();
@@ -474,6 +476,7 @@ describe("DesktopShellEnvironment", () => {
             SSH_AUTH_SOCK: "/stale.sock",
             NODE_OPTIONS: "--bad",
           },
+          fromUserShell: true,
         });
         const cachePath = `${stateDir}/shell-environment-cache.json`;
         yield* fs.writeFileString(cachePath, contents);
@@ -526,34 +529,52 @@ describe("DesktopShellEnvironment", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("lets a later fallback answer replace a cache that only a fallback wrote", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const stateDir = yield* fs.makeTempDirectoryScoped();
-      const cachePath = `${stateDir}/shell-environment-cache.json`;
-      const launch = (fallbackPath: string) => {
-        const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
-        return runShellEnvironment({
-          env,
-          stateDir,
-          platform: "linux",
-          handler: (command) =>
-            command._tag === "StandardCommand" && command.command === "/bin/bash"
-              ? envOutput({ PATH: fallbackPath })
-              : { output: "", exitCode: 7 },
-        }).pipe(Effect.as(env), Effect.provide(Logger.layer([])));
-      };
-      const cachedPath = fs.readFileString(cachePath).pipe(
-        Effect.flatMap(decodeCache),
-        Effect.map((cache) => cache.environment.PATH),
-      );
+  it.effect.each(["current", "pre-upgrade", "settled"] as const)(
+    "lets a later fallback answer replace a %s cache that only a fallback wrote",
+    (cacheAge) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const stateDir = yield* fs.makeTempDirectoryScoped();
+        const cachePath = `${stateDir}/shell-environment-cache.json`;
+        const launch = (fallbackPath: string, userShell = "/usr/bin/fish") => {
+          const env: NodeJS.ProcessEnv = {
+            SHELL: cacheAge === "settled" ? "" : userShell,
+            PATH: "/usr/bin",
+          };
+          return runShellEnvironment({
+            env,
+            stateDir,
+            platform: "linux",
+            userShell,
+            handler: (command) =>
+              command._tag === "StandardCommand" && command.command === "/bin/bash"
+                ? envOutput({ PATH: fallbackPath })
+                : { output: "", exitCode: 7 },
+          }).pipe(Effect.as(env), Effect.provide(Logger.layer([])));
+        };
+        const cachedPath = fs.readFileString(cachePath).pipe(
+          Effect.flatMap(decodeCache),
+          Effect.map((cache) => cache.environment.PATH),
+        );
 
-      yield* launch("/bash/bin");
-      assert.equal(yield* cachedPath, "/bash/bin:/usr/bin");
-      const env = yield* launch("/bash2/bin");
-      assert.equal(env.PATH, "/bash2/bin:/usr/bin");
-      assert.equal(yield* cachedPath, "/bash2/bin:/usr/bin");
-    }).pipe(Effect.provide(NodeServices.layer)),
+        if (cacheAge === "pre-upgrade") {
+          yield* fs.writeFileString(
+            cachePath,
+            encodeCache({
+              version: 1,
+              key: '["linux","/test-home","/usr/bin/fish",""]',
+              environment: { PATH: "/bash/bin:/usr/bin", DO_NOT_TRACK: "1" },
+            }),
+          );
+        } else {
+          yield* launch("/bash/bin", cacheAge === "settled" ? "" : undefined);
+        }
+        assert.equal(yield* cachedPath, "/bash/bin:/usr/bin");
+        const env = yield* launch("/bash2/bin");
+        assert.equal(env.PATH, "/bash2/bin:/usr/bin");
+        assert.equal(env.DO_NOT_TRACK, cacheAge === "pre-upgrade" ? "1" : undefined);
+        assert.equal(yield* cachedPath, "/bash2/bin:/usr/bin");
+      }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("cancels background discovery when the application scope closes", () =>
