@@ -115,6 +115,7 @@ import {
   EMPTY_LIST,
   labelColor,
   listArgsOf,
+  filterQueryMatcher,
   listDataOf,
   pullRequestHostEntries,
   pickFilter,
@@ -1458,18 +1459,16 @@ export const PullRequestsView = Html.component({
       // apps/web's pullRequestAuthorChoices / pullRequestLabelChoices: the loaded rows' values
       // that match what was typed in the submenu, then the hosts' answers not among them.
       const hosted = hostedOptions(h.queries.options);
-      const optionNeedle = (group: string) =>
-        model.optionSearch.group === group ? model.optionSearch.typed.trim().toLowerCase() : "";
-      const authorNeedle = optionNeedle("author");
-      const labelNeedle = optionNeedle("labels");
+      const optionMatcher = (group: string) =>
+        filterQueryMatcher(model.optionSearch.group === group ? model.optionSearch.typed : "");
+      const authorMatches = optionMatcher("author");
+      const labelMatches = optionMatcher("labels");
       const author = shownMenu.author;
       const authorKey = author?.toLowerCase();
       const pickedAuthor = facets.authors.find((facet) => facet.login.toLowerCase() === authorKey);
       const matchedAuthors = [
         ...facets.authors.filter(
-          (facet) =>
-            facet.login.toLowerCase() !== authorKey &&
-            facet.login.toLowerCase().includes(authorNeedle),
+          (facet) => facet.login.toLowerCase() !== authorKey && authorMatches(facet.login),
         ),
         ...hosted.authors
           .filter(
@@ -1497,9 +1496,7 @@ export const PullRequestsView = Html.component({
       const isPicked = (name: string) =>
         pickedLabels.some((picked) => picked.toLowerCase() === name.toLowerCase());
       const matchedLabels = [
-        ...facets.labels.filter(
-          (facet) => !isPicked(facet.name) && facet.name.toLowerCase().includes(labelNeedle),
-        ),
+        ...facets.labels.filter((facet) => !isPicked(facet.name) && labelMatches(facet.name)),
         ...hosted.labels
           .filter(
             (label) =>

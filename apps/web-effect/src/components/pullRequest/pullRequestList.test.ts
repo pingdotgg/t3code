@@ -6,6 +6,7 @@ import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import * as SourceControlApiFixtures from "../../services/SourceControlApi.test-fixtures.ts";
 import {
   EMPTY_LIST,
+  filterQueryMatcher,
   listArgsOf,
   pickFilter,
   pullRequestHostEntries,
@@ -95,6 +96,13 @@ it("the Filters menu shows a typed qualifier, and picking another value takes it
   });
   // A typed qualifier wins over the menu's value in what the host is asked.
   assert.strictEqual(listFilters(listArgsOf(typed, [])).draft, "only");
+});
+
+it("the author and label submenus match accents typed as combining marks", () => {
+  assert.isTrue(filterQueryMatcher("amélioration")("amélioration"));
+  // A decomposed stored label still matches the letters before its combining mark.
+  assert.isTrue(filterQueryMatcher("cafe")("café"));
+  assert.isFalse(filterQueryMatcher("tea")("café"));
 });
 
 it("a list narrowed to one host still offers the projects' other hosts", () => {

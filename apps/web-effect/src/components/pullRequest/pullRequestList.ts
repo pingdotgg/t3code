@@ -260,6 +260,17 @@ function matchesLocalFilters(
   );
 }
 
+/**
+ * apps/web's author and label submenu search. Folding alone composes a stored "café" into
+ * "café", which "cafe" no longer reaches, so the plain text is tried too.
+ */
+export function filterQueryMatcher(query: string): (value: string) => boolean {
+  const plain = query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(query.trim());
+  return (value) =>
+    value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
+}
+
 /** apps/web's matchesPullRequestQuery: every word, ignoring case and accents. */
 function matchesText(entry: SourceControlApi.ListedPullRequest, text: string): boolean {
   const query = foldPullRequestCompletionSearch(text.trim());
