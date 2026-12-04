@@ -662,7 +662,7 @@ describe("memberIconFallbacks", () => {
 });
 
 describe("resolveProjectDisplayTitle", () => {
-  it("uses a group's single rename for a later-joined checkout while preserving unrenamed groups and subfolders", () => {
+  it("uses a group's single rename for a later-joined checkout while preserving subfolders and single-member groups", () => {
     const remote = EnvironmentId.make("remote");
     const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
       makeProject(id, root, {
@@ -701,18 +701,27 @@ describe("resolveProjectDisplayTitle", () => {
     expect(resolveProjectDisplayTitle(joined, [unrenamed, joined], settings("repository"))).toBe(
       "t3code",
     );
+    const identitylessSubfolder = makeProject("web-newer", "/work/t3code/apps/web", {
+      title: "web",
+      repositoryIdentity: null,
+      updatedAt: "2026-01-02T00:00:00.000Z",
+    });
     expect(
       resolveProjectDisplayTitle(
-        joinedSubfolder,
-        [renamed, joinedSubfolder],
+        identitylessSubfolder,
+        [renamed, joinedSubfolder, identitylessSubfolder],
         settings("repository"),
       ),
     ).toBe("web");
+    const staleDuplicate = checkout("stale", "/work/t3code", {
+      title: "t3code",
+      updatedAt: "2025-12-31T00:00:00.000Z",
+    });
+    expect(
+      resolveProjectDisplayTitle(staleDuplicate, [staleDuplicate, renamed], settings("separate")),
+    ).toBe("t3code");
     expect(
       resolveProjectDisplayTitle(joined, [renamed, otherRename, joined], settings("repository")),
     ).toBe("t3code");
-    expect(resolveProjectDisplayTitle(joined, [renamed, joined], settings("separate"))).toBe(
-      "t3code",
-    );
   });
 });

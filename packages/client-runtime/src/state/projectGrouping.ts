@@ -419,17 +419,20 @@ function selectProjectIdentitySource<TProject extends EnvironmentProject>(
   return freshestIdentifiedProject ?? winner;
 }
 
-export function buildProjectGroups<TProject extends EnvironmentProject>(
-  input: {
-    readonly projects: ReadonlyArray<TProject>;
-    readonly settings: ProjectGroupingSettings;
-    readonly preferredEnvironmentId?: EnvironmentId | null;
-    readonly groupScratchProjects?: boolean;
-  },
-  resolve: M = mFallback,
-): ReadonlyArray<ProjectGroup<TProject>> {
+interface ResolvedPhysicalProject<TProject extends EnvironmentProject> {
+  readonly physicalProjectKey: string;
+  readonly winner: TProject;
+  readonly identitySource: TProject;
+  readonly logicalKey: string;
+}
+
+function resolvePhysicalProjects<TProject extends EnvironmentProject>(
+  projects: ReadonlyArray<TProject>,
+  settings: ProjectGroupingSettings,
+  groupScratchProjects = false,
+): Map<string, ResolvedPhysicalProject<TProject>> {
   const projectsByPhysicalKey = new Map<string, TProject[]>();
-  for (const project of input.projects) {
+  for (const project of projects) {
     const physicalProjectKey = derivePhysicalProjectKey(project);
     const existing = projectsByPhysicalKey.get(physicalProjectKey);
     if (existing) {
@@ -439,18 +442,37 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
     }
   }
 
-  const logicalKeyByPhysicalKey = new Map<string, string>();
-  const groupedMembers = new Map<string, ProjectGroupMember<TProject>[]>();
+  const resolved = new Map<string, ResolvedPhysicalProject<TProject>>();
   for (const [physicalProjectKey, physicalProjects] of projectsByPhysicalKey) {
     const winner = physicalProjects.reduce((current, candidate) =>
       shouldReplacePhysicalProjectWinner(current, candidate) ? candidate : current,
     );
     const identitySource = selectProjectIdentitySource(physicalProjects, winner);
     const logicalKey = deriveLogicalProjectKey(identitySource, {
-      groupingMode: resolveProjectGroupingMode(winner, input.settings),
-      groupScratchProjects: input.groupScratchProjects ?? false,
+      groupingMode: resolveProjectGroupingMode(winner, settings),
+      groupScratchProjects,
     });
-    logicalKeyByPhysicalKey.set(physicalProjectKey, logicalKey);
+    resolved.set(physicalProjectKey, { physicalProjectKey, winner, identitySource, logicalKey });
+  }
+  return resolved;
+}
+
+export function buildProjectGroups<TProject extends EnvironmentProject>(
+  input: {
+    readonly projects: ReadonlyArray<TProject>;
+    readonly settings: ProjectGroupingSettings;
+    readonly preferredEnvironmentId?: EnvironmentId | null;
+    readonly groupScratchProjects?: boolean;
+  },
+  resolve: M = mFallback,
+): ReadonlyArray<ProjectGroup<TProject>> {
+  const resolvedPhysicalProjects = resolvePhysicalProjects(
+    input.projects,
+    input.settings,
+    input.groupScratchProjects ?? false,
+  );
+  const groupedMembers = new Map<string, ProjectGroupMember<TProject>[]>();
+  for (const { physicalProjectKey, winner, logicalKey } of resolvedPhysicalProjects.values()) {
     const member = { physicalProjectKey, project: winner };
     const existing = groupedMembers.get(logicalKey);
     if (existing) {
@@ -465,7 +487,7 @@ export function buildProjectGroups<TProject extends EnvironmentProject>(
   for (const project of input.projects) {
     const physicalProjectKey = derivePhysicalProjectKey(project);
     const logicalKey =
-      logicalKeyByPhysicalKey.get(physicalProjectKey) ??
+      resolvedPhysicalProjects.get(physicalProjectKey)?.logicalKey ??
       deriveLogicalProjectKeyFromSettings(project, input.settings, {
         groupScratchProjects: input.groupScratchProjects ?? false,
       });
@@ -533,10 +555,6 @@ export function sortProjectsByGroupOrder<
   return [...projects].sort((left, right) => rankOf(left) - rankOf(right));
 }
 
-/**
- * The display title for a single checkout: its own title unless it still has a default title in a
- * group whose checkouts agree on one rename. Unrenamed groups and subfolders keep their own title.
- */
 export function resolveProjectDisplayTitle(
   project: EnvironmentProject,
   projects: ReadonlyArray<EnvironmentProject>,
@@ -545,25 +563,25 @@ export function resolveProjectDisplayTitle(
   if (project.hasCustomTitle === true || project.isScratch || projects.length <= 1) {
     return project.title;
   }
-  const group = buildProjectGroups({ projects, settings }).find((candidate) =>
-    candidate.memberProjectRefs.some(
-      (ref) => ref.environmentId === project.environmentId && ref.projectId === project.id,
-    ),
-  );
-  if (!group) {
+  const resolved = resolvePhysicalProjects(projects, settings);
+  const target = resolved.get(derivePhysicalProjectKey(project));
+  if (!target || isSubfolderOfRepositoryGroup(target.logicalKey, target.identitySource)) {
     return project.title;
   }
-  const physicalKey = derivePhysicalProjectKey(project);
-  const member =
-    group.members.find((candidate) => candidate.physicalProjectKey === physicalKey)?.project ??
-    project;
-  if (isSubfolderOfRepositoryGroup(group.key, member)) {
+  const groupMembers: Array<
+    Pick<EnvironmentProject, "title" | "hasCustomTitle" | "repositoryIdentity" | "workspaceRoot">
+  > = [];
+  for (const entry of resolved.values()) {
+    if (entry.logicalKey !== target.logicalKey) continue;
+    groupMembers.push({
+      title: entry.winner.title,
+      hasCustomTitle: entry.winner.hasCustomTitle,
+      repositoryIdentity: entry.identitySource.repositoryIdentity,
+      workspaceRoot: entry.winner.workspaceRoot,
+    });
+  }
+  if (groupMembers.length <= 1) {
     return project.title;
   }
-  return (
-    singleGroupRenameTitle(
-      group.key,
-      group.members.map((candidate) => candidate.project),
-    ) ?? project.title
-  );
+  return singleGroupRenameTitle(target.logicalKey, groupMembers) ?? project.title;
 }
