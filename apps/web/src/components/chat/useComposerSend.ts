@@ -1567,6 +1567,12 @@ export function useComposerSend(input: ComposerSendInput) {
       failure = turnAttachmentsResult;
     }
 
+    // Snapshot the next thread now; starting a turn can move this thread in the list.
+    const advanceToNextThread =
+      submissionIntent === "next" && !isLocalDraftThread
+        ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+          handleNewThreadInActiveProject)
+        : null;
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({
         environmentId,
@@ -1589,12 +1595,6 @@ export function useComposerSend(input: ComposerSendInput) {
       }
     }
 
-    // Snapshot the next thread now; starting the turn can move this thread in the list.
-    const advanceToNextThread =
-      submissionIntent === "next" && !isLocalDraftThread
-        ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
-          handleNewThreadInActiveProject)
-        : null;
     let backgroundDraftOpened = false;
     let turnStartSucceeded = false;
     if (failure === null && turnAttachmentsResult._tag === "Success") {
