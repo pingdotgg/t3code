@@ -68,8 +68,9 @@ function wave(samples: Float32Array) {
 }
 
 // Cloud dictation has no Silero session, so a level gate drives the same capture filter.
+// The gate is relative to the recording's quietest frame, so soft speech stays above it.
 const SPEECH_FRAME = 512;
-const SPEECH_RMS = 0.005;
+const SPEECH_FLOOR_RMS = 0.0003;
 function withoutSilence(samples: Float32Array) {
   const audio = createSpeechAudio({
     frameSamples: SPEECH_FRAME,
@@ -79,14 +80,21 @@ function withoutSilence(samples: Float32Array) {
     maxAudioMs: 0,
   });
   audio.append(samples);
-  const scores: number[] = [];
+  const levels: number[] = [];
+  let quietest = Infinity;
   for (let at = 0; at < samples.length; at += SPEECH_FRAME) {
     const end = Math.min(samples.length, at + SPEECH_FRAME);
     let energy = 0;
     for (let index = at; index < end; index++) energy += samples[index]! ** 2;
-    scores.push(Math.sqrt(energy / (end - at)) >= SPEECH_RMS ? 1 : 0);
+    const level = Math.sqrt(energy / (end - at));
+    levels.push(level);
+    quietest = Math.min(quietest, level);
   }
-  audio.score(0, scores);
+  const threshold = Math.max(SPEECH_FLOOR_RMS, 2 * quietest);
+  audio.score(
+    0,
+    levels.map((level) => (level >= threshold ? 1 : 0)),
+  );
   // A gate that hears nothing may have missed quiet speech; send the recording as it is.
   return audio.take(true)[0] ?? samples;
 }

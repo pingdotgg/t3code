@@ -226,13 +226,13 @@ it.effect("silence filtering trims silent audio before an OpenRouter upload", ()
     const samples = new Float32Array(16_000 * 5);
     for (let index = 32_000; index < 48_000; index++)
       samples[index] = 0.5 * Math.sin((2 * Math.PI * 220 * index) / 16_000);
-    const uploadedBytes = (speechSilenceFiltering: boolean) =>
+    const uploaded = (recording: Float32Array, speechSilenceFiltering: boolean) =>
       Effect.gen(function* () {
         upstream.mockClear();
         yield* service
           .transcribe(
             "openrouter",
-            new Uint8Array(samples.buffer),
+            new Uint8Array(recording.buffer),
             { ...DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, speechSilenceFiltering },
             "acme/transcribe-1",
           )
@@ -243,10 +243,24 @@ it.effect("silence filtering trims silent audio before an OpenRouter upload", ()
         const body = JSON.parse(yield* Effect.promise(() => new Response(init!.body).text())) as {
           input_audio: { data: string };
         };
-        return Buffer.from(body.input_audio.data, "base64").byteLength;
+        return Buffer.from(body.input_audio.data, "base64");
       });
-    const untrimmed = yield* uploadedBytes(false);
+    const untrimmed = (yield* uploaded(samples, false)).byteLength;
     expect(untrimmed).toBe(44 + samples.length * 2);
-    expect(yield* uploadedBytes(true)).toBeLessThan(untrimmed);
+    expect((yield* uploaded(samples, true)).byteLength).toBeLessThan(untrimmed);
+
+    // A softer phrase after a louder one is speech, not silence.
+    const mixed = new Float32Array(16_000 * 7);
+    for (let index = 0; index < 16_000; index++)
+      mixed[index] = 0.1 * Math.sin((2 * Math.PI * 220 * index) / 16_000);
+    for (let index = 48_000; index < 80_000; index++)
+      mixed[index] = 0.004 * Math.sin((2 * Math.PI * 220 * index) / 16_000);
+    const voiced = (wav: Buffer) =>
+      new Int16Array(wav.buffer, wav.byteOffset + 44, (wav.byteLength - 44) / 2).filter(
+        (sample) => Math.abs(sample) >= 32,
+      ).length;
+    const wav = yield* uploaded(mixed, true);
+    expect(voiced(wav)).toBe(voiced(yield* uploaded(mixed, false)));
+    expect(wav.byteLength).toBeLessThan(44 + mixed.length * 2);
   }),
 );
