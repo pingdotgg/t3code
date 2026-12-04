@@ -106,6 +106,14 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     readonly installState?: ProviderInstallState;
     /** The states an install started by `start` passes through, the first one included. */
     readonly installSteps?: ReadonlyArray<ProviderInstallState>;
+    /** Whether the user allows usage reads. Absent leaves the driver default. */
+    readonly usageAccess?: Effect.Effect<boolean>;
+    /** Write a Google token so `agy usage` would run if the driver probed. */
+    readonly signedIn?: boolean;
+    /** Version reported by the acquired executable for usage-probe tests. */
+    readonly usageVersion?: string;
+    /** stdout for `agy usage --json`; omitted, the stub rejects the subcommand. */
+    readonly usageStdout?: string;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -133,6 +141,8 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       readonly newSessionErrorData?: unknown;
       readonly initialMode?: string;
       readonly agentVersion?: string;
+      /** Successful `agy usage --json` stdout; otherwise the stub rejects the subcommand. */
+      readonly usageStdout?: string;
     } = {},
   ) {
     const directory = path.join(root, name);
@@ -144,6 +154,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       executablePath,
       [
         "#!/bin/sh",
+        options.usageStdout !== undefined
+          ? `if [ "$1" = "usage" ]; then printf '%s\\n' ${shellQuote(options.usageStdout)}; exit 0; fi`
+          : `if [ "$1" = "usage" ]; then echo 'Error: unexpected argument "usage".' >&2; exit 1; fi`,
         ...(options.loginRequired
           ? [`printf '%s\\n' ${shellQuote(ANTIGRAVITY_AUTH_STDOUT_PREFIX + authorizationUrl)}`]
           : []),
@@ -170,9 +183,12 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     } satisfies AntigravityInstallation.AntigravityExecutable;
   });
 
-  const first = yield* makeExecutable("runtime 'one");
-  const second = yield* makeExecutable("runtime two");
-  const signedOut = yield* makeExecutable("runtime signed-out", { loginRequired: true });
+  const first = yield* makeExecutable("runtime 'one", { usageStdout: options.usageStdout });
+  const second = yield* makeExecutable("runtime two", { usageStdout: options.usageStdout });
+  const signedOut = yield* makeExecutable("runtime signed-out", {
+    loginRequired: true,
+    usageStdout: options.usageStdout,
+  });
   const controls: {
     selected: AntigravityInstallation.AntigravityExecutable;
     failResolution: boolean;
@@ -182,6 +198,9 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
     failResolution: false,
     beforeAcquire: Effect.void,
   };
+  if (options.usageVersion !== undefined) {
+    controls.selected = { ...controls.selected, version: options.usageVersion };
+  }
   const acquisitions: Array<{ binaryPath: string | undefined; path: string | undefined }> = [];
   const releases: Array<string | null> = [];
   const launches: Array<{
@@ -285,10 +304,16 @@ const makeHarness = Effect.fn("makeAntigravityDriverHarness")(function* (
       provider: options.statusCache(instanceId),
     });
   }
+  if (options.signedIn) {
+    const tokenPath = path.join(profileDirectory, "antigravity-acp", "antigravity-oauth-token");
+    yield* fs.makeDirectory(path.dirname(tokenPath), { recursive: true });
+    yield* fs.writeFileString(tokenPath, "fixture-token");
+  }
   const instance = yield* AntigravityDriver.create({
     instanceId,
     displayName: "Google test account",
     enabled: options.enabled ?? true,
+    ...(options.usageAccess !== undefined ? { usageAccess: options.usageAccess } : {}),
     config: { ...AntigravityDriver.defaultConfig(), ...options.config },
     environment: [
       { name: "PATH", value: instancePath },
@@ -1127,6 +1152,123 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
         );
         expect(levelOf(yield* h.instance.snapshot.getSnapshot, "gemini-test-low")).toBe("high");
         yield* h.assertClosed;
+      }),
+  );
+
+  const usageStdout = JSON.stringify({
+    status: "SUCCESS",
+    command: {
+      name: "usage",
+      data: {
+        groups: [
+          {
+            name: "Gemini Models",
+            buckets: [
+              {
+                id: "gemini-weekly",
+                name: "Weekly Limit Remaining",
+                window: "weekly",
+                remaining_fraction: 0.5,
+                reset_time: "2026-12-08T06:54:52Z",
+              },
+            ],
+          },
+        ],
+      },
+    },
+  });
+
+  const usageLaunches = <T extends { readonly args: ReadonlyArray<string> }>(
+    launches: ReadonlyArray<T>,
+  ) => launches.filter((launch) => launch.args[0] === "usage");
+
+  /** Usage reads keep `usage-home` so later probes can reuse the copied token. */
+  const assertUsageProcessesExited = Effect.fn("assertUsageProcessesExited")(function* (h: {
+    readonly launches: ReadonlyArray<{
+      readonly args: ReadonlyArray<string>;
+      readonly handle: {
+        readonly exitCode: Effect.Effect<unknown>;
+        readonly isRunning: Effect.Effect<boolean>;
+      };
+      readonly cwd: string | undefined;
+    }>;
+    readonly fs: { readonly exists: (path: string) => Effect.Effect<boolean> };
+  }) {
+    for (const launch of h.launches) {
+      yield* launch.handle.exitCode.pipe(Effect.ignore);
+      expect(yield* launch.handle.isRunning).toBe(false);
+      // Session runtimes delete their cwd; `agy usage` does not.
+      if (launch.cwd && launch.args[0] !== "usage") {
+        expect(yield* h.fs.exists(launch.cwd)).toBe(false);
+      }
+    }
+  });
+
+  const snapshotWithUsageLimits = Effect.fn("snapshotWithUsageLimits")(function* (h: {
+    readonly instance: {
+      readonly snapshot: {
+        readonly getSnapshot: Effect.Effect<ServerProvider>;
+        readonly streamChanges: Stream.Stream<ServerProvider>;
+      };
+    };
+  }) {
+    const pull = yield* Stream.toPull(
+      h.instance.snapshot.streamChanges.pipe(
+        Stream.filter((snapshot) => snapshot.usageLimits !== undefined),
+      ),
+    );
+    const already = yield* h.instance.snapshot.getSnapshot;
+    if (already.usageLimits !== undefined) return already;
+    const next = yield* pull;
+    const snapshot = next[0];
+    if (!snapshot) return yield* Effect.die("Antigravity did not publish usage limits.");
+    return snapshot;
+  });
+
+  it.effect.skipIf(windowsHost)(
+    "does not run agy usage or publish limits when usage access is denied",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          usageAccess: Effect.succeed(false),
+          signedIn: true,
+          usageVersion: "1.5.22",
+          usageStdout,
+        });
+        const snapshot = yield* snapshotWithUsageLimits(h);
+        expect(snapshot.usageLimits?.needsUsageAccess).toBe(true);
+        expect(snapshot.usageLimits?.windows ?? []).toEqual([]);
+        expect(usageLaunches(h.launches)).toEqual([]);
+        yield* assertUsageProcessesExited(h);
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "runs agy usage and publishes limits when usage access is allowed",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeHarness({
+          usageAccess: Effect.succeed(true),
+          signedIn: true,
+          usageVersion: "1.5.22",
+          usageStdout,
+        });
+        const snapshot = yield* snapshotWithUsageLimits(h);
+        expect(snapshot.usageLimits?.needsUsageAccess).toBeUndefined();
+        expect(snapshot.usageLimits?.windows).toEqual([
+          {
+            id: "gemini-weekly",
+            kind: "weekly",
+            label: "Gemini Models · Weekly",
+            usedPercent: 50,
+            resetsAt: "2026-12-08T06:54:52.000Z",
+            windowDurationMins: 7 * 24 * 60,
+          },
+        ]);
+        expect(usageLaunches(h.launches).map((launch) => launch.args)).toEqual([
+          ["usage", "--json"],
+        ]);
+        yield* assertUsageProcessesExited(h);
       }),
   );
 });
