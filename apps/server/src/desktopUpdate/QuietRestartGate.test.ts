@@ -246,6 +246,46 @@ describe("QuietRestartGate", () => {
     }),
   );
 
+  it.effect("retries refused work through release listeners when the lease is released", () =>
+    Effect.gen(function* () {
+      const admission = yield* Admission.make();
+      const retries = yield* Ref.make(0);
+      yield* admission.onLeaseReleased(Ref.update(retries, (n) => n + 1));
+      yield* admission.onLeaseReleased(Effect.die("listener failed"));
+      yield* admission.onLeaseReleased(Ref.update(retries, (n) => n + 1));
+      const gate = yield* makeWithDeps(
+        {
+          hasActiveRun: Effect.succeed(false),
+          remoteClientCount: Effect.succeed(0),
+          hasRunningTerminalSubprocess: Effect.succeed(false),
+          publishUpdateMarker: Effect.void,
+        },
+        admission,
+      );
+
+      const res = yield* gate.probe({
+        version: 1,
+        type: "quietRestartProbe",
+        requestId: "req-retry",
+        targetVersion: "1.42.0",
+        targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+        allowUiOnlyDetach: false,
+      });
+      assert.equal(res.mode, "full");
+      assert.instanceOf(
+        yield* Effect.flip(admission.admit("active_run", Effect.void)),
+        Admission.QuietRestartDrainingError,
+      );
+
+      yield* gate.releaseLease("another-request");
+      assert.equal(yield* Ref.get(retries), 0);
+      yield* gate.releaseLease("req-retry");
+      assert.equal(yield* Ref.get(retries), 2);
+      yield* gate.releaseLease("req-retry");
+      assert.equal(yield* Ref.get(retries), 2);
+    }),
+  );
+
   it.effect(
     "does not publish update marker or drain on Phase 2 ui-only admission, and flags pendingBackendRollover",
     () =>

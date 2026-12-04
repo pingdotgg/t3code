@@ -220,9 +220,7 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
   const releaseLease: QuietRestartGate["Service"]["releaseLease"] = Effect.fn(
     "desktopUpdate.quietRestartGate.releaseLease",
   )(function* (requestId) {
-    yield* mutex.withPermits(1)(
-      Ref.update(lease, (current) => (current === requestId ? null : current)),
-    );
+    yield* fence.releaseLease(requestId);
   });
 
   return QuietRestartGate.of({

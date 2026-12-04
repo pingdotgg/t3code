@@ -35,7 +35,39 @@ export const make = Effect.fn("QuietRestartAdmission.make")(function* () {
       () => Ref.update(inFlight, (counts) => ({ ...counts, [kind]: counts[kind] - 1 })),
     );
 
-  return { mutex, lease, inFlight, isDraining, admit };
+  // Work refused while draining has no other retry, so a release lets its owners start it again.
+  const releaseListeners = yield* Ref.make<ReadonlyArray<Effect.Effect<void>>>([]);
+  const onLeaseReleased = (listener: Effect.Effect<void>) =>
+    Ref.update(releaseListeners, (listeners) => [...listeners, listener]);
+  const releaseLease = (requestId: string) =>
+    mutex
+      .withPermits(1)(
+        Ref.modify(lease, (current) => (current === requestId ? [true, null] : [false, current])),
+      )
+      .pipe(
+        Effect.flatMap((released) =>
+          released
+            ? Ref.get(releaseListeners).pipe(
+                Effect.flatMap((listeners) =>
+                  Effect.forEach(
+                    listeners,
+                    (listener) =>
+                      listener.pipe(
+                        Effect.catchCause((cause) =>
+                          Effect.logWarning("Quiet restart lease release listener failed", {
+                            cause,
+                          }),
+                        ),
+                      ),
+                    { discard: true },
+                  ),
+                ),
+              )
+            : Effect.void,
+        ),
+      );
+
+  return { mutex, lease, inFlight, isDraining, admit, onLeaseReleased, releaseLease };
 });
 
 export class QuietRestartAdmission extends Context.Service<

@@ -3914,6 +3914,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
   );
 
+  // A run that ended during a quiet-restart lease had its queued start refused; retry on release.
+  if (restartAdmission !== undefined) {
+    yield* restartAdmission.onLeaseReleased(
+      resumeQueuedRuns.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to resume queued V2 runs after quiet restart release", {
+            cause,
+          }),
+        ),
+        Effect.asVoid,
+      ),
+    );
+  }
+
   const dispatchDelegatedTaskCompletionDeliveryResolution = Effect.fn(
     "Orchestrator.dispatchDelegatedTaskCompletionDeliveryResolution",
   )(function* (
