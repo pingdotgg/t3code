@@ -9,6 +9,7 @@ import { usePreviewPanelInlineSize } from "~/hooks/usePreviewPanelInlineSize";
 import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 
 import { act, fakeTimers, render, type Screen } from "../../../test/render";
+import { useRightPanelClosePreview } from "./closePreview";
 import { useRightPanelEdgeCollapse } from "./useRightPanelEdgeCollapse";
 
 const KEY = "test:edge-collapse-width";
@@ -30,6 +31,7 @@ function Harness(props: HarnessProps) {
   const [maximized, setMaximized] = useState(false);
   const [row, setRow] = useState<HTMLDivElement | null>(null);
   const widthStorageKey = props.storageKey ?? KEY;
+  const closePreview = useRightPanelClosePreview(widthStorageKey);
   const { inlineSize, surfaceHidden } = useRightPanelEdgeCollapse({
     inlineSize: usePreviewPanelInlineSize({ container: row, widthStorageKey }),
     container: row,
@@ -63,6 +65,7 @@ function Harness(props: HarnessProps) {
         <div style={maximized ? { flex: "none", width: 0 } : { flex: "1 1 0", minWidth: 0 }} />
         <PreviewPanelShell mode="inline" open={open} maximized={maximized} inlineSize={inlineSize}>
           <div data-testid="surface-visible">{String(open && !surfaceHidden)}</div>
+          <div data-testid="close-preview">{String(closePreview)}</div>
         </PreviewPanelShell>
       </div>
     </>
@@ -111,6 +114,8 @@ async function setup(props: Partial<HarnessProps> = {}) {
   const handle = screen.container.querySelector<HTMLElement>('[role="separator"]')!;
   const surfaceVisible = () =>
     screen.container.querySelector('[data-testid="surface-visible"]')?.textContent;
+  const closePreview = () =>
+    screen.container.querySelector('[data-testid="close-preview"]')?.textContent;
   // Synthetic drag events have no active browser pointer to capture.
   vi.spyOn(handle, "setPointerCapture").mockImplementation(() => {});
   const startX = handle.getBoundingClientRect().left;
@@ -128,7 +133,7 @@ async function setup(props: Partial<HarnessProps> = {}) {
     },
   };
   const rerender = (overrides: Partial<HarnessProps>) => screen.rerender(element(overrides));
-  return { screen, host, handle, drag, callbacks, rerender, surfaceVisible };
+  return { screen, host, handle, drag, callbacks, rerender, surfaceVisible, closePreview };
 }
 
 function expectRestingPanel(host: HTMLElement, width: number) {
@@ -167,7 +172,7 @@ describe("useRightPanelEdgeCollapse", () => {
 
   it("closes past the right edge, hides hosted surfaces during preview, and reopens at the pre-drag width", async () => {
     using _storage = seedWidths();
-    const { screen, host, drag, callbacks, surfaceVisible } = await setup();
+    const { screen, host, drag, callbacks, surfaceVisible, closePreview } = await setup();
     await using _screen = screen;
     using _timers = fakeTimers();
 
@@ -177,19 +182,23 @@ describe("useRightPanelEdgeCollapse", () => {
     expect(host.style.borderLeftWidth).toBe("0px");
     expect(host.getBoundingClientRect().width).toBe(0);
     expect(surfaceVisible()).toBe("false");
+    expect(closePreview()).toBe("true");
 
     await drag.moveTo(200);
     expect(host.style.width).toBe(`var(${RESIZABLE_WIDTH_PROPERTY})`);
     expect(host.getBoundingClientRect().width).toBe(360);
     expect(surfaceVisible()).toBe("true");
+    expect(closePreview()).toBe("false");
 
     await drag.moveTo(50);
     expect(surfaceVisible()).toBe("false");
+    expect(closePreview()).toBe("true");
     await drag.release(50);
     expect(callbacks.onClosePanel).toHaveBeenCalledOnce();
     expect(callbacks.onMaximizePanel).not.toHaveBeenCalled();
     expect(host.style.width).toBe("0px");
     expect(surfaceVisible()).toBe("false");
+    expect(closePreview()).toBe("false");
     expect(host.style.getPropertyValue(RESIZABLE_WIDTH_PROPERTY)).toBe(`${START_WIDTH}px`);
     expect(localStorage.getItem(KEY)).toBe(String(START_WIDTH));
 
@@ -229,16 +238,18 @@ describe("useRightPanelEdgeCollapse", () => {
 
   it("reverts a close or maximize preview when the pointer is cancelled or the window blurs", async () => {
     using _storage = seedWidths();
-    const { screen, host, handle, drag, callbacks, surfaceVisible } = await setup();
+    const { screen, host, handle, drag, callbacks, surfaceVisible, closePreview } = await setup();
     await using _screen = screen;
     using _timers = fakeTimers();
 
     await drag.start();
     await drag.moveTo(50);
     expect(surfaceVisible()).toBe("false");
+    expect(closePreview()).toBe("true");
     await act(() => pointer(handle, "pointercancel", 0));
     expectRestingPanel(host, START_WIDTH);
     expect(surfaceVisible()).toBe("true");
+    expect(closePreview()).toBe("false");
 
     await drag.start();
     await drag.moveTo(ROW_WIDTH - 40);
@@ -253,16 +264,21 @@ describe("useRightPanelEdgeCollapse", () => {
 
   it("abandons the drag when the panel switches width keys", async () => {
     using _storage = seedWidths();
-    const { screen, host, drag, callbacks, rerender, surfaceVisible } = await setup();
+    const { screen, host, drag, callbacks, rerender, surfaceVisible, closePreview } = await setup();
     await using _screen = screen;
     using _timers = fakeTimers();
 
     await drag.start();
     await drag.moveTo(50);
     expect(surfaceVisible()).toBe("false");
+    expect(closePreview()).toBe("true");
     await rerender({ storageKey: OTHER_KEY });
     expectRestingPanel(host, START_WIDTH);
     expect(surfaceVisible()).toBe("true");
+    expect(closePreview()).toBe("false");
+    // Switching back to the original key confirms the old key was cleared too.
+    await rerender({ storageKey: KEY });
+    expect(closePreview()).toBe("false");
 
     await drag.release(50);
     expect(callbacks.onClosePanel).not.toHaveBeenCalled();
@@ -302,16 +318,20 @@ describe("useRightPanelEdgeCollapse", () => {
 
   it("gives the width and surface visibility back when the close callback leaves the panel open", async () => {
     using _storage = seedWidths();
-    const { screen, host, drag, callbacks, surfaceVisible } = await setup({ applies: false });
+    const { screen, host, drag, callbacks, surfaceVisible, closePreview } = await setup({
+      applies: false,
+    });
     await using _screen = screen;
     using _timers = fakeTimers();
 
     await drag.start();
     await drag.moveTo(50);
     expect(surfaceVisible()).toBe("false");
+    expect(closePreview()).toBe("true");
     await drag.release(50);
     expect(callbacks.onClosePanel).toHaveBeenCalledOnce();
     expect(surfaceVisible()).toBe("true");
+    expect(closePreview()).toBe("false");
     await nextFrame();
     expectRestingPanel(host, START_WIDTH);
   });

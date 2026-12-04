@@ -5,6 +5,7 @@ import { RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { useResizeDrag } from "~/hooks/useResizeDrag";
 import { useStableCallback } from "~/hooks/useStableCallback";
 
+import { setRightPanelClosePreview } from "./closePreview";
 import { type EdgeCollapseIntent, resolveEdgeCollapseIntent } from "./edgeCollapse.logic";
 
 export interface RightPanelEdgeCollapseOptions {
@@ -44,7 +45,8 @@ export function useRightPanelEdgeCollapse(
   const drag = useResizeDrag<HTMLElement>((event) => {
     const host = event.currentTarget.parentElement;
     if (!enabled || !host) return null;
-    dragKey.current = widthStorageKey;
+    const activeKey = widthStorageKey;
+    dragKey.current = activeKey;
     const container = options.container;
     const renderedWidth = Math.round(host.getBoundingClientRect().width);
     const startWidth = renderedWidth > 0 ? renderedWidth : inlineSize.width;
@@ -59,6 +61,7 @@ export function useRightPanelEdgeCollapse(
       if (next === hidden) return;
       hidden = next;
       setSurfaceHidden(next);
+      setRightPanelClosePreview(activeKey, next);
     };
     host.style.setProperty("transition-property", "none");
     return {
