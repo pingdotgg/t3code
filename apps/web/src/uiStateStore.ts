@@ -383,6 +383,7 @@ export function reorderProjects(
   currentProjectOrder: readonly string[],
   draggedProjectIds: readonly string[],
   targetProjectIds: readonly string[],
+  currentLegacyKeys: readonly string[],
 ): UiState {
   if (draggedProjectIds.length === 0) {
     return state;
@@ -416,9 +417,19 @@ export function reorderProjects(
 
   const insertIndex = originalTargetIndex - Math.max(0, draggedBeforeTarget - 1);
   projectOrder.splice(insertIndex, 0, ...removed);
+
+  // Refill slots for known projects and keep the saved slots for projects that are unavailable.
+  const currentKeys = new Set([...currentProjectOrder, ...currentLegacyKeys]);
+  let nextIndex = 0;
+  const savedOrder = state.projectOrder.flatMap((key) => {
+    if (!currentKeys.has(key)) return [key];
+    const replacement = projectOrder[nextIndex++];
+    return replacement === undefined ? [] : [replacement];
+  });
+  savedOrder.push(...projectOrder.slice(nextIndex));
   return {
     ...state,
-    projectOrder,
+    projectOrder: savedOrder,
   };
 }
 
@@ -434,6 +445,7 @@ interface UiStateStore extends UiState {
     currentProjectOrder: readonly string[],
     draggedProjectIds: readonly string[],
     targetProjectIds: readonly string[],
+    currentLegacyKeys: readonly string[],
   ) => void;
 }
 
@@ -452,9 +464,15 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
   setProjectExpanded: (projectIds, expanded) =>
     set((state) => setProjectExpanded(state, projectIds, expanded)),
-  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds) =>
+  reorderProjects: (currentProjectOrder, draggedProjectIds, targetProjectIds, currentLegacyKeys) =>
     set((state) =>
-      reorderProjects(state, currentProjectOrder, draggedProjectIds, targetProjectIds),
+      reorderProjects(
+        state,
+        currentProjectOrder,
+        draggedProjectIds,
+        targetProjectIds,
+        currentLegacyKeys,
+      ),
     ),
 }));
 

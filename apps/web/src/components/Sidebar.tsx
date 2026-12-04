@@ -148,7 +148,10 @@ import {
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
-import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
+import {
+  reorderSidebarProjectGroup,
+  useSidebarProjectGroups,
+} from "../hooks/useSidebarProjectGroups";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { startNewThreadFromContext } from "../lib/chatThreadActions";
@@ -1351,6 +1354,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectFoldersEnabled = useClientSettings(
     (settings) => settings.sidebarLayout === "projects",
   );
+  const manualProjectOrder = useClientSettings(
+    (settings) => settings.sidebarProjectSortOrder === "manual",
+  );
   const folderRowsMultiline = useClientSettings((settings) => settings.boringSidebarMultilineRows);
   const newThreadContext = useHandleNewThread();
   // Row callbacks capture only the handler; the rest of the context changes with the route.
@@ -1364,6 +1370,24 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     draggedFolderRef.current = group;
   });
   const readDraggedFolder = () => (canUpdateWorkspaces ? draggedFolderRef.current : null);
+  const readProjectOrderDropSource = useStableCallback((target: SidebarProjectSnapshot) => {
+    if (!manualProjectOrder || target.archived || target.isScratch) return null;
+    const dragged = draggedFolderRef.current;
+    if (dragged === null || dragged.projectKey === target.projectKey) return null;
+    const source = projectGroupByScopeKey.get(dragged.projectKey);
+    return source && !source.archived && !source.isScratch && source.pinned === target.pinned
+      ? source
+      : null;
+  });
+  const projectOrderDrop = {
+    canDrop: (target: SidebarProjectSnapshot) => readProjectOrderDropSource(target) !== null,
+    drop: useStableCallback((target: SidebarProjectSnapshot) => {
+      const source = readProjectOrderDropSource(target);
+      if (source === null) return;
+      setDraggedFolder(null);
+      reorderSidebarProjectGroup(projects, source, target);
+    }),
+  };
   const clearSelection = useThreadSelectionStore((s) => s.clearSelection);
   const setSelectionAnchor = useThreadSelectionStore((s) => s.setAnchor);
   const toggleThreadSelection = useThreadSelectionStore((s) => s.toggleThread);
@@ -3955,6 +3979,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         }
                         if (projectFolders !== null && item.marker === "active-placeholder") {
                           for (const folder of projectFolders) {
+                            const isProject = !folder.group.isScratch && !folder.group.archived;
+                            const canMove = isProject && manualProjectOrder;
+                            const canCopy = isProject && canUpdateWorkspaces;
                             items.push(
                               <SidebarProjectFolderHeader
                                 key={`project-folder:${folder.group.projectKey}`}
@@ -3963,13 +3990,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                                 hiddenThreads={folder.hiddenThreads}
                                 onToggle={toggleProjectFolder}
                                 onNewThread={startThreadInProjectFolder}
-                                onFolderDrag={
-                                  canUpdateWorkspaces &&
-                                  !folder.group.isScratch &&
-                                  !folder.group.archived
-                                    ? setDraggedFolder
+                                drag={
+                                  canMove || canCopy
+                                    ? {
+                                        effectAllowed: canMove
+                                          ? canCopy
+                                            ? "copyMove"
+                                            : "move"
+                                          : "copy",
+                                        onChange: setDraggedFolder,
+                                      }
                                     : undefined
                                 }
+                                orderDrop={canMove ? projectOrderDrop : undefined}
                                 menu={projectFolderMenu}
                               />,
                             );

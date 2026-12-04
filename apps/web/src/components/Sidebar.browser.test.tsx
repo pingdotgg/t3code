@@ -167,6 +167,65 @@ describe("sidebar header new thread", () => {
   );
 });
 
+it("reorders project folders by dragging onto another folder only in manual mode", async () => {
+  using stack = new DisposableStack();
+  const initialUiState = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(initialUiState, true));
+  useUiStateStore.setState({ projectOrder: [], sidebarProjectScopeKeys: [] });
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "projects" });
+  vi.mocked(useProjects).mockReturnValue([
+    project("alpha"),
+    project("beta"),
+    { ...project("pinned"), pinnedAt: "2026-01-01T00:00:00.000Z" },
+  ]);
+  stack.defer(() => vi.mocked(useProjects).mockReset());
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const alpha = screen.getByRole("button", { name: "alpha", exact: true });
+  const beta = screen.getByRole("button", { name: "beta", exact: true });
+  await expect.element(alpha).toBeVisible();
+  await expect.element(beta).toBeVisible();
+  const dragAlphaOnto = (destination: typeof beta) =>
+    act(() => {
+      const source = alpha.element();
+      const target = destination.element();
+      const dataTransfer = new DataTransfer();
+      const dragEvent = (type: string) =>
+        new DragEvent(type, { dataTransfer, bubbles: true, cancelable: true });
+      source.dispatchEvent(dragEvent("dragstart"));
+      const accepted = !target.dispatchEvent(dragEvent("dragover"));
+      if (accepted) target.dispatchEvent(dragEvent("drop"));
+      source.dispatchEvent(dragEvent("dragend"));
+      return accepted;
+    });
+
+  expect(await dragAlphaOnto(beta)).toBe(false);
+  __setClientSettingsForTests({ ...getClientSettings(), sidebarProjectSortOrder: "manual" });
+  await screen.rerender(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  const pinned = screen.getByRole("button", { name: "pinned", exact: true });
+  expect(await dragAlphaOnto(pinned)).toBe(false);
+  expect(await dragAlphaOnto(beta)).toBe(true);
+  const folders = screen.getByTestId("sidebar-project-folder");
+  await expect
+    .element(folders.nth(1).getByRole("button", { name: "beta", exact: true }))
+    .toBeVisible();
+  expect(useUiStateStore.getState().projectOrder).toEqual([
+    "local:/projects/beta",
+    "local:/projects/alpha",
+    "local:/projects/pinned",
+  ]);
+});
+
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
   it("numbers the unsent draft at the top before the threads below it", async () => {

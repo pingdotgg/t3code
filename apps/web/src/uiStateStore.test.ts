@@ -81,16 +81,35 @@ describe("uiStateStore pure functions", () => {
     expect(setProjectExpanded(next, keys, false)).toBe(next);
   });
 
-  it("moves grouped project members together", () => {
+  it("moves grouped project members together and preserves unavailable project positions", () => {
     const keyALocal = "env-local:proj-a";
     const keyARemote = "env-remote:proj-a";
     const keyB = "env-local:proj-b";
     const keyC = "env-local:proj-c";
     const currentOrder = [keyALocal, keyARemote, keyB, keyC];
 
-    const next = reorderProjects(makeUiState(), currentOrder, [keyALocal, keyARemote], [keyC]);
+    const legacyLocal = legacyProjectCwdPreferenceKey("/alpha");
+    const offlineFirst = "env-offline:/first";
+    const offlineSecond = legacyProjectCwdPreferenceKey("/second");
+    const state = makeUiState({
+      projectOrder: [legacyLocal, offlineFirst, keyARemote, keyB, offlineSecond, keyC],
+    });
+    const next = reorderProjects(
+      state,
+      currentOrder,
+      [keyALocal, keyARemote],
+      [keyC],
+      [legacyLocal],
+    );
 
-    expect(next.projectOrder).toEqual([keyB, keyC, keyALocal, keyARemote]);
+    expect(next.projectOrder).toEqual([
+      keyB,
+      offlineFirst,
+      keyC,
+      keyALocal,
+      offlineSecond,
+      keyARemote,
+    ]);
   });
 });
 
