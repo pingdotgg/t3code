@@ -10621,6 +10621,94 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("preserves a separate git add when a commit-all hook rejects the commit", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* writeTextFile(cwd, "notes.txt", "baseline\n");
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const head = yield* git(cwd, ["rev-parse", "HEAD"]);
+        yield* writeTextFile(cwd, "README.md", "original staged content\n");
+        yield* git(cwd, ["add", "README.md"]);
+        yield* writeTextFile(cwd, "README.md", "working copy for attempted commit\n");
+        // Target the real index as a second terminal would, even if Git gives hooks a private index.
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/pre-commit",
+          [
+            "#!/bin/sh",
+            "set -e",
+            "unset GIT_INDEX_FILE",
+            "echo 'separately staged' > notes.txt",
+            "git add -- notes.txt",
+            "echo 'still editing' > notes.txt",
+            "exit 1",
+          ].join("\n"),
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+
+        yield* driver.commit(cwd, "Rejected", "", { stage: {} }).pipe(Effect.flip);
+
+        assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
+        assert.equal(yield* fs.readFileString(path.join(cwd, "notes.txt")), "still editing\n");
+        assert.equal(yield* git(cwd, ["show", ":notes.txt"]), "separately staged");
+        assert.equal(yield* git(cwd, ["show", ":README.md"]), "original staged content");
+      }),
+    );
+
+    it.effect.each([
+      { externalPath: "notes.txt", overlaps: false, splitIndex: false },
+      { externalPath: "notes.txt", overlaps: false, splitIndex: true },
+      { externalPath: "README.md", overlaps: true, splitIndex: false },
+    ])(
+      "keeps a concurrent add of $externalPath when commit-all succeeds (split index: $splitIndex)",
+      ({ externalPath, overlaps, splitIndex }) =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* writeTextFile(cwd, "notes.txt", "baseline\n");
+          yield* initRepoWithCommit(cwd);
+          if (splitIndex) {
+            yield* git(cwd, ["config", "core.splitIndex", "true"]);
+            yield* git(cwd, ["config", "splitIndex.maxPercentChange", "0"]);
+            yield* git(cwd, ["config", "splitIndex.sharedIndexExpire", "now"]);
+            yield* git(cwd, ["update-index", "--split-index"]);
+          }
+          const fs = yield* FileSystem.FileSystem;
+          const path = yield* Path.Path;
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          yield* writeTextFile(cwd, "README.md", "commit this\n");
+          yield* writeTextFile(
+            cwd,
+            ".git/hooks/pre-commit",
+            [
+              "#!/bin/sh",
+              "set -e",
+              "echo formatted >> README.md",
+              "git add -- README.md",
+              "unset GIT_INDEX_FILE GIT_CONFIG_PARAMETERS",
+              `echo 'next commit' > ${externalPath}`,
+              `git add -- ${externalPath}`,
+              `echo 'more edits' > ${externalPath}`,
+            ].join("\n"),
+          );
+          yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+
+          const result = yield* driver.commit(cwd, "Commit all", "", { stage: {} });
+
+          assert.equal(result.commitSha, yield* git(cwd, ["rev-parse", "HEAD"]));
+          assert.equal(yield* git(cwd, ["show", "HEAD:README.md"]), "commit this\nformatted");
+          assert.equal(yield* git(cwd, ["show", "HEAD:notes.txt"]), "baseline");
+          assert.equal(yield* git(cwd, ["show", `:${externalPath}`]), "next commit");
+          assert.equal(yield* fs.readFileString(path.join(cwd, externalPath)), "more edits\n");
+          assert.equal(result.indexSyncFailed, overlaps);
+          if (!overlaps) {
+            assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "notes.txt");
+          }
+        }),
+    );
+
     const commitWithHooks = (
       hooks: Record<string, string>,
       options: {

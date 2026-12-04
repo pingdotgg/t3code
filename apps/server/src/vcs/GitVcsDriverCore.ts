@@ -50,6 +50,12 @@ import { resolveSpawnCommand, runsGitWithoutConsole } from "@t3tools/shared/shel
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
 import { resolveProjectFileBackedSetting } from "@t3tools/shared/projectSettings";
 import { gitCommandDuration, gitCommandsTotal, withMetrics } from "../observability/Metrics.ts";
+import {
+  copyIndexFile,
+  prepareCommitAllIndex,
+  privateIndexConfig,
+  withIndexLock,
+} from "./commitIndex.ts";
 import { branchNameFromHeadRef } from "./gitRefs.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { removeEmptyDirectory, type RemoveEmptyDirectoryError } from "./removeEmptyDirectory.ts";
@@ -3974,9 +3980,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     filePaths?: readonly string[],
     env?: NodeJS.ProcessEnv,
   ) {
-    const config = env
-      ? ["-c", "core.splitIndex=false", "-c", "splitIndex.sharedIndexExpire=never"]
-      : [];
+    const config = env ? privateIndexConfig : [];
     if (filePaths && filePaths.length > 0) {
       const fromStdin = yield* supportsPathspecFromFile(cwd);
       const selection = commitPathspecs(filePaths, fromStdin);
@@ -4203,30 +4207,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               objectDirectories,
             ),
           } satisfies NodeJS.ProcessEnv;
-          const config = [
-            "-c",
-            "core.splitIndex=false",
-            "-c",
-            "splitIndex.sharedIndexExpire=never",
-          ];
           if (yield* fileSystem.exists(indexPath)) {
-            const { mtime } = yield* fileSystem.stat(indexPath);
-            yield* fileSystem.copyFile(indexPath, tempIndexPath);
-            const indexTime = Option.isSome(mtime)
-              ? Math.max(0, Math.floor(mtime.value.getTime() / 1000))
-              : 0;
-            yield* fileSystem.utimes(tempIndexPath, indexTime, indexTime);
+            yield* copyIndexFile(fileSystem, indexPath, tempIndexPath);
             yield* runGit(
               "GitVcsDriver.prepareCommitContext.expandSplitIndex",
               cwd,
-              [...config, "update-index", "--no-split-index"],
+              [...privateIndexConfig, "update-index", "--no-split-index"],
               { env },
             );
           } else {
             yield* runGit(
               "GitVcsDriver.prepareCommitContext.emptyIndex",
               cwd,
-              [...config, "read-tree", "--empty"],
+              [...privateIndexConfig, "read-tree", "--empty"],
               { env },
             );
           }
@@ -4294,17 +4287,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       );
     });
 
-  // Keep the index mtime so Git's racy-clean check still distrusts entries from that second.
-  const copyIndexFile = Effect.fnUntraced(function* (from: string, to: string) {
-    const { mtime } = yield* fileSystem.stat(from);
-    yield* fileSystem.copyFile(from, to);
-    const indexTime = Option.match(mtime, {
-      onNone: () => 0,
-      onSome: (date) => Math.max(0, Math.floor(date.getTime() / 1000)),
-    });
-    yield* fileSystem.utimes(to, indexTime, indexTime);
-  });
-
   // A failed git commit rolls back its index lock. Staging into the real index beforehand needs
   // the same rollback, or a rejected commit replaces what the user had staged.
   const snapshotCommitIndex = Effect.fn("GitVcsDriver.commit.snapshotIndex")(
@@ -4323,7 +4305,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         prefix: "t3code-commit-index-",
       });
       const backup = path.join(directory, "index");
-      yield* copyIndexFile(indexPath, backup);
+      yield* copyIndexFile(fileSystem, indexPath, backup);
       // A split index only points at its sharedindex base, which staging may expire. Unsplit it.
       yield* runGit(
         "GitVcsDriver.commit.snapshotIndex",
@@ -4338,16 +4320,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         { allowNonZeroExit: true },
       ).pipe(Effect.map((result) => result.stdout.trim()));
       const head = yield* readHead;
-      const lockPath = `${indexPath}.lock`;
-      return Effect.acquireUseRelease(
-        fileSystem.writeFile(lockPath, new Uint8Array(), { flag: "wx" }),
-        () =>
-          Effect.gen(function* () {
-            // The index belongs to whatever is checked out now; a stale snapshot would undo a switch.
-            if ((yield* readHead) !== head) return;
-            yield* fileSystem.rename(backup, indexPath).pipe(Effect.uninterruptible);
-          }),
-        () => fileSystem.remove(lockPath).pipe(Effect.ignore({ log: "Debug" })),
+      return withIndexLock(
+        fileSystem,
+        indexPath,
+        Effect.gen(function* () {
+          // The index belongs to whatever is checked out now; a stale snapshot would undo a switch.
+          if ((yield* readHead) !== head) return;
+          yield* fileSystem.rename(backup, indexPath).pipe(Effect.uninterruptible);
+        }),
       ).pipe(Effect.ignore({ log: true }));
     },
     (effect, cwd) =>
@@ -4377,24 +4357,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const indexPath = yield* fileSystem.realPath(
           path.resolve(physicalCwd, indexLocation.replace(/\n$/, "")),
         );
-        const lockPath = `${indexPath}.lock`;
         const directory = yield* fileSystem.makeTempDirectoryScoped({
           directory: path.dirname(indexPath),
           prefix: "t3code-commit-index-",
         });
         const copy = path.join(directory, "index");
         // Git owns writes to the scratch index. Hold the real lock across the snapshot and install.
-        return yield* Effect.acquireUseRelease(
-          fileSystem.writeFile(lockPath, new Uint8Array(), { flag: "wx" }),
-          () =>
-            Effect.gen(function* () {
-              yield* copyIndexFile(indexPath, copy);
-              const indexSyncFailed = yield* update({ GIT_INDEX_FILE: copy });
-              // Node's rename can still publish after interruption. Keep the lock until it returns.
-              yield* fileSystem.rename(copy, indexPath).pipe(Effect.uninterruptible);
-              return indexSyncFailed;
-            }),
-          () => fileSystem.remove(lockPath).pipe(Effect.ignore({ log: "Debug" })),
+        return yield* withIndexLock(
+          fileSystem,
+          indexPath,
+          Effect.gen(function* () {
+            yield* copyIndexFile(fileSystem, indexPath, copy);
+            const indexSyncFailed = yield* update({ GIT_INDEX_FILE: copy });
+            // Node's rename can still publish after interruption. Keep the lock until it returns.
+            yield* fileSystem.rename(copy, indexPath).pipe(Effect.uninterruptible);
+            return indexSyncFailed;
+          }),
         );
       }),
     ).pipe(
@@ -4431,7 +4409,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
     });
     yield* requireExpectedBranch();
-    if (options?.stage?.unverified) {
+    if (options?.stage?.unverified && options.stage.filePaths?.length) {
       const indexMatchesHead =
         (yield* executeGit("GitVcsDriver.commit.indexChanges", cwd, [...diffCached, "--quiet"], {
           allowNonZeroExit: true,
@@ -4449,15 +4427,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         });
       }
     }
-    const { selection, result } = yield* Effect.scoped(
+    const { selection, created, allIndexSyncFailed } = yield* Effect.scoped(
       Effect.gen(function* () {
-        const restoreIndex =
-          options?.stage !== undefined ? yield* snapshotCommitIndex(cwd) : Effect.void;
+        const stage = options?.stage;
+        const allIndex =
+          stage && !stage.filePaths?.length
+            ? yield* prepareCommitAllIndex(cwd, execute, fileSystem, path)
+            : undefined;
+        const restoreIndex = stage?.filePaths?.length
+          ? yield* snapshotCommitIndex(cwd)
+          : Effect.void;
         return yield* Effect.gen(function* () {
-          const selection =
-            options?.stage !== undefined
-              ? yield* stageCommitChanges(cwd, options.stage.filePaths)
-              : undefined;
+          const selection = stage
+            ? yield* stageCommitChanges(cwd, stage.filePaths, allIndex?.env)
+            : undefined;
           const hasStagedChanges = selection
             ? yield* runGit(
                 "GitVcsDriver.commit.stagedChanges",
@@ -4483,6 +4466,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 cwd,
                 [...diffCached, "--quiet"],
                 {
+                  env: allIndex?.env,
                   allowNonZeroExit: true,
                 },
               )).exitCode !== 0;
@@ -4519,7 +4503,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           }
           // Staging can take a while, and another client may switch the checkout meanwhile.
           yield* requireExpectedBranch();
-          const args = [...(selection ? ["-c", "core.abbrev=no"] : []), "commit", "-m", subject];
+          const args = [
+            ...(allIndex ? privateIndexConfig : []),
+            ...(selection || allIndex ? ["-c", "core.abbrev=no"] : []),
+            "commit",
+            "-m",
+            subject,
+          ];
           const trimmedBody = body.trim();
           if (trimmedBody.length > 0) {
             args.push("-m", trimmedBody);
@@ -4539,26 +4529,44 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                     options.progress?.onOutputLine?.({ stream: "stderr", text: line }) ??
                     Effect.void,
                 };
-          const result = yield* executeGit("GitVcsDriver.commit.commit", cwd, args, {
+          const runCommit = executeGit("GitVcsDriver.commit.commit", cwd, args, {
             maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
             stdin: selection?.stdin,
+            env: allIndex?.env,
             ...(options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
             ...(progress ? { progress } : {}),
           });
-          return { selection, result };
+          // Keep hooks interruptible, but finish publishing the index once Git reports success.
+          return yield* Effect.uninterruptibleMask((restore) =>
+            Effect.gen(function* () {
+              const result = yield* restore(runCommit);
+              // A post-commit hook can move HEAD before git commit returns.
+              const [summary, another] = result.stdout.matchAll(
+                /^\[[^\r\n]*? ([0-9a-f]{40}(?:[0-9a-f]{24})?)\](?: |$)/gmu,
+              );
+              const created = another ? undefined : summary?.[1];
+              const allIndexSyncFailed = allIndex ? yield* allIndex.publish(created) : false;
+              return { selection, allIndexSyncFailed, created };
+            }),
+          );
         }).pipe(Effect.onError(() => restoreIndex));
       }),
     );
-    // Git prints the commit it created even when a post-commit hook has already moved HEAD.
-    const [summary, another] = result.stdout.matchAll(
-      /^\[[^\r\n]*? ([0-9a-f]{40}(?:[0-9a-f]{24})?)\](?: |$)/gmu,
-    );
-    const created = selection && !another ? summary?.[1] : undefined;
-    const head = yield* runGitStdout(
-      "GitVcsDriver.commit.revParseHead",
-      cwd,
-      created ? ["rev-list", "--parents", "-1", created, "--"] : ["rev-parse", "--verify", "HEAD"],
-    );
+    const head =
+      selection && created
+        ? yield* runGitStdout("GitVcsDriver.commit.revParseHead", cwd, [
+            "rev-list",
+            "--parents",
+            "-1",
+            created,
+            "--",
+          ])
+        : (created ??
+          (yield* runGitStdout("GitVcsDriver.commit.revParseHead", cwd, [
+            "rev-parse",
+            "--verify",
+            "HEAD",
+          ])));
     const [commitSha = "", parent] = head.trim().split(" ");
     const syncSelectedIndex = Effect.fnUntraced(function* () {
       if (!selection) return false;
@@ -4674,7 +4682,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ),
     );
 
-    return { commitSha, indexSyncFailed };
+    return { commitSha, indexSyncFailed: allIndexSyncFailed || indexSyncFailed };
   });
 
   // `push -u` exits 0 without the upstream when another writer holds the config lock.
