@@ -888,11 +888,6 @@ it.layer(
       expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
       expect(other!.writes).toEqual([modeReply]);
 
-      const stopRetry = yield* attach(DEFAULT_TERMINAL_ID, "first");
-      stopRetry();
-      yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
-      expect(shared!.writes).toEqual([modeReply, "iHELLO"]);
-
       stopFirst();
       yield* write(DEFAULT_TERMINAL_ID, "first", modeReply, true);
       yield* write(DEFAULT_TERMINAL_ID, "second", modeReply, true);
@@ -928,6 +923,28 @@ it.layer(
       yield* stalled;
       yield* write("stalled", "\x1b[4;1R");
       expect(process.writes).toEqual(["\x1b[2;1R", "\x1b[3;2R"]);
+    }),
+  );
+
+  it.effect("keeps query replies with a viewer when one of its output streams ends", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      const stopOther = yield* manager.attachStream(input, () => Effect.void, undefined, "other");
+      yield* Effect.addFinalizer(() => Effect.sync(stopOther));
+      const kept = yield* Stream.toPull(manager.attachOutputStream(input, "owner"));
+      yield* kept;
+      const write = (viewerId: string, data: string) =>
+        manager.write(
+          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data, reply: true },
+          viewerId,
+        );
+
+      yield* write("owner", "\x1b[1;1R");
+      yield* Stream.runHead(manager.attachOutputStream(input, "owner"));
+      yield* write("other", "\x1b[2;2R");
+      yield* write("owner", "\x1b[2;1R");
+      expect(ptyAdapter.processes[0]!.writes).toEqual(["\x1b[1;1R", "\x1b[2;1R"]);
     }),
   );
 

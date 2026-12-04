@@ -2297,8 +2297,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (viewerId !== undefined && (!viewer || viewer.behindStreams > 0)) return false;
     if (viewer?.answersQueries) return true;
     for (const other of viewers?.values() ?? []) {
-      if (other.answersQueries) return false;
+      if (other.answersQueries && other.behindStreams === 0) return false;
     }
+    for (const other of viewers?.values() ?? []) other.answersQueries = false;
     if (viewer) viewer.answersQueries = true;
     return true;
   };
@@ -3988,10 +3989,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       const viewer = terminalViewers.get(sessionKey)?.get(viewerId);
       if (!viewer) return;
       viewer.behindStreams += value ? 1 : -1;
-      if (value) viewer.answersQueries = false;
     };
-    // The output queue stops a subscription only when it overflows or the stream ends; the
-    // viewer is live again once it pulls far enough to start the resync.
+    // The output queue stops a subscription when it overflows or the stream ends; the viewer is
+    // live again once it pulls far enough to start the resync. Ending only marks it behind until
+    // the release below, and ownership moves only when another viewer answers meanwhile.
     const stopsBehind = (registerCleanup: (stop: () => void) => void) => (stop: () => void) =>
       registerCleanup(() => {
         stop();
