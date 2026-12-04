@@ -1314,6 +1314,7 @@ function ThreadRouteContent(
     selectedThreadDetail.runs.findLast((run) => run.workspacePreparation !== undefined)
       ?.workspacePreparation?.type === "worktree";
   const serverConfig = routeEnvironmentRuntime?.serverConfig ?? null;
+  const usageSelection = (selectedThreadWithDraftSettings ?? selectedThread).modelSelection;
   return (
     <>
       {inspectorHeader}
@@ -1339,6 +1340,14 @@ function ThreadRouteContent(
             <ThreadHeader
               title={selectedThread.title}
               subtitle={threadStatusLabel ?? headerSubtitle}
+              usageProvider={
+                threadStatusLabel === null
+                  ? serverConfig?.providers.find(
+                      (provider) => provider.instanceId === usageSelection.instanceId,
+                    )
+                  : undefined
+              }
+              usageModel={usageSelection.model}
               gitControls={threadGitControlProps}
               hasThreadCwd={selectedThreadCwd !== null}
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}

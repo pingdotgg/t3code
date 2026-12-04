@@ -24,6 +24,7 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  threadUsagePace,
   usesChatGptSharing,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
@@ -219,6 +220,58 @@ describe("pace", () => {
     expect(paceOf(window, now)).toBe("under");
     expect(paceOf({ ...window, usedPercent: 62 }, now)).toBe("on");
     expect(paceOf({ ...window, usedPercent: 80 }, now)).toBe("ahead");
+  });
+
+  it("shows the shortest live timed limit that applies to the thread model", () => {
+    const plan = provider({
+      usageLimits: {
+        checkedAt: window.resetsAt,
+        windows: [
+          { ...window, label: "Weekly", windowDurationMins: 10_080 },
+          { ...window, label: "Expired", resetsAt: "2026-09-03T12:00:00.000Z" },
+          { ...window, label: "No duration", windowDurationMins: undefined },
+          { ...window, modelIds: ["gpt-6.2-sol"] },
+        ],
+      },
+    });
+    expect(threadUsagePace(plan, "gpt-6.2-sol", now)).toEqual({
+      label: "Session",
+      pace: "under",
+    });
+    expect(threadUsagePace(plan, "another-model", now)).toEqual({ label: "Weekly", pace: "under" });
+    expect(threadUsagePace(plan, "gpt-6.2-sol", Date.parse(window.resetsAt))).toBeNull();
+  });
+
+  it.each([
+    {
+      driver: "claudeAgent",
+      scopedId: "seven_day_fable",
+      generalId: "seven_day",
+      scopedModel: "claude-fable-5",
+      otherModel: "claude-sonnet-4-6",
+    },
+    {
+      driver: "cursor",
+      scopedId: "autoPercentUsed",
+      generalId: "totalPercentUsed",
+      scopedModel: "composer-2",
+      otherModel: "claude-sonnet-4-6",
+    },
+  ])("only shows $driver's model-scoped quota for its own models", (scope) => {
+    const general = { ...window, id: scope.generalId, label: "Overall" };
+    const scoped = { ...window, id: scope.scopedId, label: "Scoped", usedPercent: 80 };
+    const plan = provider({
+      driver: ProviderDriverKind.make(scope.driver),
+      usageLimits: { checkedAt: window.resetsAt, windows: [scoped, general] },
+    });
+    expect(threadUsagePace(plan, scope.otherModel, now)).toEqual({
+      label: "Overall",
+      pace: "under",
+    });
+    expect(threadUsagePace(plan, scope.scopedModel, now)).toEqual({
+      label: "Scoped",
+      pace: "ahead",
+    });
   });
 });
 

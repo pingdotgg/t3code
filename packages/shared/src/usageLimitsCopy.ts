@@ -10,6 +10,7 @@ import type { M } from "gt-i18n";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
+  type LimitPace,
   type LimitPool,
   type LimitPresentations,
   providersWithLimits,
@@ -21,6 +22,17 @@ import {
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+
+const USAGE_PACE_LABEL = {
+  ahead: msg`Ahead of pace`,
+  on: msg`On pace`,
+  under: msg`Under pace`,
+} satisfies Record<LimitPace, string | Msg>;
+
+/** @public */
+export function usagePaceLabel(pace: LimitPace, resolve: M = mFallback): string {
+  return resolve(USAGE_PACE_LABEL[pace]);
+}
 
 const CURSOR_USAGE_WINDOW_COPY: Readonly<
   Record<string, { readonly label: string | Msg; readonly description: string }>

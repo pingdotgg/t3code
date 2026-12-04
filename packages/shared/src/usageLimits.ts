@@ -23,6 +23,25 @@ import * as DateTime from "effect/DateTime";
 import { isLocalLoopbackHost, isWildcardHost } from "./hostClassification.ts";
 
 const MINUTE = 60_000;
+const CLAUDE_SCOPED_WINDOW_PREFIX = "seven_day_";
+const claudeUsageScopeToken = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+
+export function claudeScopedUsageWindowId(displayName: string): string {
+  return `${CLAUDE_SCOPED_WINDOW_PREFIX}${claudeUsageScopeToken(displayName)}`;
+}
+
+export function claudeUsageWindowAppliesToModel(
+  window: Pick<ServerProviderUsageWindow, "id">,
+  model: string | null,
+): boolean {
+  if (!window.id.startsWith(CLAUDE_SCOPED_WINDOW_PREFIX)) return true;
+  return (
+    model !== null &&
+    claudeUsageScopeToken(model).includes(window.id.slice(CLAUDE_SCOPED_WINDOW_PREFIX.length))
+  );
+}
+
+const cursorModelUsesAutoQuota = (model: string) => /^(auto|default|grok|composer)/.test(model);
 
 export function exhaustedUsageWindow(
   provider: ServerProvider | undefined,
@@ -46,7 +65,7 @@ export function exhaustedUsageWindow(
     case "cursor": {
       const api = exhausted.find((window) => window.id === "apiPercentUsed");
       const auto = exhausted.find((window) => window.id === "autoPercentUsed");
-      return /^(auto|default|grok|composer)/.test(model) ? auto && api : api;
+      return cursorModelUsesAutoQuota(model) ? auto && api : api;
     }
     case "antigravity": {
       // `agy usage` meters Gemini and Claude/GPT ("3p-") models in separate buckets.
@@ -808,6 +827,47 @@ export type LimitPace = "ahead" | "on" | "under";
 export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPace | null {
   const elapsed = elapsedShare(window, now);
   return elapsed === null ? null : paceOfShares(window.usedPercent, elapsed);
+}
+
+function cursorUsageWindowAppliesToModel(id: string, model: string | null): boolean {
+  if (id === "autoPercentUsed") return model !== null && cursorModelUsesAutoQuota(model);
+  if (id === "apiPercentUsed") return model !== null && !cursorModelUsesAutoQuota(model);
+  return true;
+}
+
+export function threadUsagePace(
+  provider: ServerProvider | undefined,
+  model: string | null,
+  now: number,
+): { readonly label: string; readonly pace: LimitPace } | null {
+  const limits = provider?.usageLimits;
+  if (!provider?.enabled || !limits || limits.needsUsageAccess || limits.unavailable) return null;
+
+  let selected: { label: string; pace: LimitPace; duration: number } | null = null;
+  for (const window of limits.windows) {
+    if (window.modelIds && (model === null || !window.modelIds.includes(model))) continue;
+    if (window.providerIds && !window.providerIds.includes(model?.split("/")[0] ?? "")) continue;
+    if (provider.driver === "claudeAgent" && !claudeUsageWindowAppliesToModel(window, model)) {
+      continue;
+    }
+    if (provider.driver === "cursor" && !cursorUsageWindowAppliesToModel(window.id, model)) {
+      continue;
+    }
+    if (
+      provider.driver === "opencode" &&
+      window.id.startsWith("go_") &&
+      !model?.startsWith("opencode-go/")
+    ) {
+      continue;
+    }
+    const duration = window.windowDurationMins;
+    const reset = resetMillis(window);
+    if (duration === undefined || reset === null || reset <= now) continue;
+    if (selected && duration >= selected.duration) continue;
+    const pace = paceOf(window, now);
+    if (pace !== null) selected = { label: window.label, pace, duration };
+  }
+  return selected && { label: selected.label, pace: selected.pace };
 }
 
 function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
