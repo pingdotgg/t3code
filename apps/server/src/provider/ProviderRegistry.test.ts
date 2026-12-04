@@ -3159,29 +3159,31 @@ it.layer(
       }),
     );
 
-    it.effect("tells clients to refetch when a replacement follows a sync without the instance", () =>
-      Effect.gen(function* () {
-        const h = yield* makeWorkspaceRescanHarness;
-        yield* h.seed("/workspace");
-        const replacement = yield* h.makeInstance;
-        const waitFor = (ready: (providers: ReadonlyArray<ServerProvider>) => boolean) =>
-          h.registry.streamChanges.pipe(
-            Stream.filter(ready),
-            Stream.runHead,
-            Effect.map(Option.getOrThrow),
-            Effect.forkChild({ startImmediately: true }),
-          );
-        const retired = yield* waitFor((providers) => providers.length === 0);
-        yield* Ref.set(h.instances, []);
-        yield* PubSub.publish(h.changes, undefined);
-        yield* Fiber.join(retired);
-        const replaced = yield* waitFor((providers) => providers.length > 0);
-        yield* Ref.set(h.instances, [replacement.instance]);
-        yield* PubSub.publish(h.changes, undefined);
-        const [provider] = yield* Fiber.join(replaced);
-        assert.isDefined(provider?.workspaceRescannedAt);
-        assert.isUndefined(provider?.workspaceSnapshots);
-      }),
+    it.effect(
+      "tells clients to refetch when a replacement follows a sync without the instance",
+      () =>
+        Effect.gen(function* () {
+          const h = yield* makeWorkspaceRescanHarness;
+          yield* h.seed("/workspace");
+          const replacement = yield* h.makeInstance;
+          const waitFor = (ready: (providers: ReadonlyArray<ServerProvider>) => boolean) =>
+            h.registry.streamChanges.pipe(
+              Stream.filter(ready),
+              Stream.runHead,
+              Effect.map(Option.getOrThrow),
+              Effect.forkChild({ startImmediately: true }),
+            );
+          const retired = yield* waitFor((providers) => providers.length === 0);
+          yield* Ref.set(h.instances, []);
+          yield* PubSub.publish(h.changes, undefined);
+          yield* Fiber.join(retired);
+          const replaced = yield* waitFor((providers) => providers.length > 0);
+          yield* Ref.set(h.instances, [replacement.instance]);
+          yield* PubSub.publish(h.changes, undefined);
+          const [provider] = yield* Fiber.join(replaced);
+          assert.isDefined(provider?.workspaceRescannedAt);
+          assert.isUndefined(provider?.workspaceSnapshots);
+        }),
     );
 
     it.effect("ignores a queued rescan from a replaced instance", () =>
