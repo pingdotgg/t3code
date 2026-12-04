@@ -2911,7 +2911,7 @@ packages:
         optional: true
 
   '@alchemy.run/daytona-v2@file:packages/sandbox-core/deps/alchemy-daytona-v2-pr3982.tgz':
-    resolution: {integrity: sha512-LyBI36fklmwXJ0q1ACtTfj8Oab6QjO126fH/YhJMwOKxcsqb2oKgGVuxQYGMSHZKq98sIeo0K0Vb9cp6HbYb4g==, tarball: file:packages/sandbox-core/deps/alchemy-daytona-v2-pr3982.tgz}
+    resolution: {integrity: sha512-nP+iSE4CYaX9aO7rzumNAN7bTAifnPgZSlLA4KxT3v41HDZuEOu5fDJoxIWNz3m9glIQTIjAwqmQD1dd006ghg==, tarball: file:packages/sandbox-core/deps/alchemy-daytona-v2-pr3982.tgz}
     version: 2.0.0-beta.87
     peerDependencies:
       '@distilled.cloud/daytona-v2': 1.0.0-rc.22

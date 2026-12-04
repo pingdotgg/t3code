@@ -10,10 +10,11 @@ import {
   makeSandboxWakeHttpEffect,
 } from "@t3tools/sandbox-core/wake/SandboxWakeWorker";
 import type * as Alchemy from "alchemy";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
-/** Every sandbox this worker wakes lives in the Daytona project the deploy credentials name. */
+/** Every sandbox this worker wakes lives in the Daytona project its API key belongs to. */
 const PROVIDER_INSTANCE_ID = "plana-daytona";
 
 /**
@@ -28,7 +29,9 @@ export const layer = SandboxWakeWorker.make(
     workersDev: false,
   },
   Effect.gen(function* () {
-    const sandboxes = yield* DaytonaV2.CreateSandbox();
+    // A key held as a secret rather than one Alchemy mints, so deploys need no Daytona user session.
+    const apiKey = yield* Config.Redacted("DAYTONA_SANDBOX_WAKE_API_KEY");
+    const sandboxes = yield* DaytonaV2.CreateSandbox({ apiKey });
     const runtimeContext: Alchemy.BaseRuntimeContext = yield* Cloudflare.Worker;
     const handlers = layerEnvironmentWakeRpcHandlers.pipe(
       Layer.provide(DaytonaV2EnvironmentRegistry.layer(PROVIDER_INSTANCE_ID)),
