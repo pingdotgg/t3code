@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as DateTime from "effect/DateTime";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 import {
+  type CardTerm,
   answeredCardAnswers,
   cardAnswerDisplayText,
   cardAnswerGraded,
@@ -21,6 +22,7 @@ import {
   blanksAnswerMessage,
   cardAnswerMessage,
   numberAnswerMessage,
+  numberAnswerExpected,
   numberAnswerRight,
   quizAnswerGrade,
   quizAnswerMessage,
@@ -1091,12 +1093,230 @@ The full recipe for a block sliding down a ramp:
       "It is faster.\n\nrollout: one run of a model.\n\nlog-probability: the log of a probability.",
     );
   });
+  it("a label in brackets or after a colon is not a definition", () => {
+    for (const [reply, term, meaning] of [
+      ["shorts (dead)", "shorts", "unwanted copper connections between separate nets"],
+      ["shorts: 1, passed", "shorts", "unwanted copper connections between separate nets"],
+      [
+        '"decoupling distance" (degraded class)',
+        "decoupling distance",
+        "the gap between a power pin and its nearby capacitor",
+      ],
+    ] as const) {
+      expect(
+        withTermMeanings({ reply, terms: [{ term, meaning }], around: "", answers: [] }),
+      ).toContain(meaning);
+    }
+    const expReply = String.raw`$\exp(x)$: $e \approx 2.718$ raised to the power $x$`;
+    expect(
+      withTermMeanings({
+        reply: expReply,
+        terms: [{ term: "exp", meaning: "e, about 2.718, raised to the power x" }],
+        around: "",
+        answers: [],
+      }),
+    ).toBe(`${expReply}\n\n≈: about equal to.`);
+    for (const reply of ["logits (raw scores)", "logits: raw scores"]) {
+      expect(
+        withTermMeanings({
+          reply,
+          terms: [{ term: "logits", meaning: "the raw scores a model gives each token" }],
+          around: "",
+          answers: [],
+        }),
+      ).toBe(reply);
+    }
+  });
+  it("built-in meanings skip look-alikes and never stack", () => {
+    const gloss = (reply: string, terms: ReadonlyArray<CardTerm> = [], earlier = "") =>
+      withTermMeanings({ reply, terms, around: "", answers: [], earlier });
+    for (const reply of [
+      "The chip runs at 85°C.",
+      "See <https://example.com> or <bob@example.com>.",
+      "A Map<K, V> holds pairs.",
+      "In Exp. 2 we doubled the rate.",
+      "Come at this from the right angle.",
+      "Check the power distribution network; the probability of a short is low.",
+      "Short to ground. Check the power distribution network; the probability of a short is low.",
+    ])
+      expect(gloss(reply)).toBe(reply);
+    expect(gloss("Compute exp(2).")).toBe(
+      "Compute exp(2).\n\nexp: a calculator button: e (about 2.718) raised to the power of the number in brackets; each +1 in that number multiplies the result by about 2.72.",
+    );
+    expect(gloss("Here a > b holds.", [], "> Note: read this first.\ninput -> output")).toContain(
+      "(greater than)",
+    );
+    expect(gloss("    - check that p < q holds")).toContain("(less than)");
+    expect(
+      gloss("`shorts` — 1, passed", [{ term: "shorts", meaning: "unwanted copper links" }]),
+    ).toContain("unwanted copper links");
+    expect(
+      gloss("Draw a right angle at the corner.", [
+        { term: "angle", meaning: "the opening between two lines" },
+      ]).match(/\(/gu)?.length,
+    ).toBe(1);
+    expect(
+      gloss("Read the logits.", [
+        { term: "logit", meaning: "a raw score" },
+        { term: "logits", meaning: "raw scores" },
+      ]).match(/\(/gu)?.length,
+    ).toBe(1);
+  });
+
+  // The old tag pattern took 212 s on 10,000 spaces; a linear one takes about 5 ms.
+  it("reads < and > inside TeX as comparisons without spaces", () => {
+    expect(
+      withTermMeanings({
+        reply: String.raw`At $T<1$ the leader gains.`,
+        terms: [],
+        around: "",
+        answers: [],
+      }),
+    ).toBe(String.raw`At $T<1$ the leader gains.` + "\n\n<: less than.");
+  });
+
+  it("explains distribution with its sense in the sentence before", () => {
+    expect(
+      withTermMeanings({
+        reply:
+          "The model turns logits into probabilities. That shape is the distribution you control.",
+        terms: [],
+        around: "",
+        answers: [],
+      }),
+    ).toContain("(the full list of chances");
+  });
+
+  it("strips tags from a long lesson in linear time", () => {
+    expect(
+      withTermMeanings({
+        reply: "a < b",
+        terms: [],
+        around: "",
+        answers: [],
+        earlier: `<a${" ".repeat(10_000)}`,
+      }),
+    ).toContain("(less than)");
+  });
+
+  it("the app's own gloss doesn't count as the card defining the next term", () => {
+    const ideal = {
+      term: "ideal",
+      meaning: "the target before the fail limit, the cutoff for failure",
+    };
+    const fail = { term: "fail limit", meaning: "the cutoff for failure" };
+    const reply = "Compare ideal and fail limit.";
+    expect(withTermMeanings({ reply, terms: [ideal, fail], around: "", answers: [] })).toBe(
+      `Compare ideal (${ideal.meaning}) and fail limit (${fail.meaning}).`,
+    );
+    expect(
+      withTermMeanings({
+        reply,
+        terms: [
+          { ...ideal, meaning: "the fail limit (a boundary that makes a check fail)" },
+          { ...fail, meaning: "a boundary that makes a check fail" },
+        ],
+        around: "",
+        answers: [],
+      }),
+    ).toContain("and fail limit (a boundary that makes a check fail)");
+  });
+  it("explains <, >, °, logarithm, right angle and exp once per lesson", () => {
+    const fold = (
+      reply: string,
+      earlier = "",
+      terms: Array<{ term: string; meaning: string }> = [],
+    ) => withTermMeanings({ reply, terms, around: "", answers: [], earlier });
+    const meanings = [
+      ["<", "$T < 1$", "less than"],
+      [">", "x > 0", "greater than"],
+      ["°", "Turn 30°.", "degrees, the unit for angles (a full turn is 360°)"],
+      [
+        "logarithm",
+        "Use a logarithm.",
+        "the power you raise a base to, to get a number: log₁₀ 1000 = 3 because 10³ = 1000",
+      ],
+      [
+        "right angle",
+        "The walls meet at a right angle, like a corner.",
+        "a square corner, exactly 90°",
+      ],
+      [
+        "exp",
+        String.raw`$\exp(z)$ is $e$ (about 2.718) raised to the power $z$`,
+        "a calculator button: e (about 2.718) raised to the power of the number in brackets; each +1 in that number multiplies the result by about 2.72",
+      ],
+    ] as const;
+    for (const [term, reply, meaning] of meanings) {
+      const first = fold(reply);
+      expect(first, term).toContain(meaning);
+      expect(fold(reply, first), term).toBe(reply);
+      const listed = { term, meaning: `the tutor's meaning for ${term}` };
+      expect(fold(reply, "", [listed]), term).not.toContain(meaning);
+    }
+    for (const reply of [String.raw`Turn $30^\circ$.`, String.raw`Turn $30^{\circ}$.`]) {
+      const first = fold(reply);
+      expect(first).toBe(`${reply}\n\n°: ${meanings[2][2]}.`);
+      expect(fold("Turn 45°.", first)).toBe("Turn 45°.");
+    }
+    expect(fold("Use exp(z).")).toContain(meanings[5][2]);
+    expect(fold("x < 1", fold("x < 1"))).toBe("x < 1");
+    expect(fold("Compare x > 0. The > symbol means greater than.")).toBe(
+      "Compare x > 0. The > symbol means greater than.",
+    );
+    expect(fold('Use <i title="x > 0">values</i>; x > 0.')).toBe(
+      'Use <i title="x > 0">values</i>; x > (greater than) 0.',
+    );
+    for (const reply of [
+      "> quote",
+      "x -> y",
+      "x => y",
+      "x <- y",
+      "x<-y",
+      "x → y",
+      "Use <b>bold</b>.",
+      "`x < 1; x > 0; exp(z)`",
+      "```js\nx < 1; x > 0; exp(z)\n```",
+      "~~~js\nx < 1; x > 0; exp(z)\n~~~",
+      "<code>x > 0</code>",
+      "<pre>x < 1</pre>",
+      '<i title="x > 0">hello</i>',
+      "Use exponential growth.",
+      "At ω = 100 rad/s.",
+    ]) {
+      expect(fold(reply)).toBe(reply);
+    }
+  });
+  it("explains distribution and the update only in their sense", () => {
+    const fold = (reply: string, earlier = "") =>
+      withTermMeanings({ reply, terms: [], around: "", answers: [], earlier });
+    const reply = "Training uses a probability distribution before the update.";
+    const first = fold(reply);
+    expect(first).toContain(
+      "distribution (the full list of chances, one for each possible outcome, adding up to 1)",
+    );
+    expect(first).toContain("the update (the training step that changes the model's weights)");
+    expect(fold(reply, first)).toBe(reply);
+    for (const context of ["training", "rollouts", "rewards", "gradients", "weights"]) {
+      expect(fold(`Consider ${context} after the update.`)).toContain(
+        "the update (the training step",
+      );
+    }
+    for (const reply of ["Check the power distribution network.", "Install the update."]) {
+      expect(fold(reply)).toBe(reply);
+    }
+  });
+  it("the expected number reads within, not ±", () => {
+    expect(numberAnswerExpected({ answer: 7.39, tolerance: 0.15, unit: "times" })).toBe(
+      "7.39 times (within 0.15)",
+    );
+    expect(numberAnswerExpected({ answer: 7.39, tolerance: 0.15 })).toBe("7.39 (within 0.15)");
+    expect(numberAnswerExpected({ answer: 7.39, tolerance: 0, unit: "times" })).toBe("7.39 times");
+  });
   it("explains ≈, ± and Ω once per lesson", () => {
     const fold = (reply: string, earlier = "") =>
       withTermMeanings({ reply, terms: [], around: "", answers: [], earlier });
-    expect(fold("Use $\\exp(1) \\approx 2.718$.")).toBe(
-      "Use $\\exp(1) \\approx 2.718$.\n\n≈: about equal to.",
-    );
+    expect(fold("Use $e \\approx 2.718$.")).toBe("Use $e \\approx 2.718$.\n\n≈: about equal to.");
     expect(fold("Each part is 10 kΩ ± 5%.")).toBe(
       "Each part is 10 kΩ (ohms, the unit of electrical resistance; kΩ is a thousand ohms) ± (plus or minus) 5%.",
     );
