@@ -1,11 +1,21 @@
 import UIKit
 
 final class AccountsViewController: UITableViewController {
-    private weak var workspace: WorkspaceController?
+    var onSaved: ((SavedEnvironment) -> Void)?
+    var isEnabled: ((String) -> Bool)?
+    var onSetEnabled: ((String, Bool) -> Void)?
+    var status: ((String) -> String?)?
+
+    private weak var original: WorkspaceController?
+    // Settings can stay open while the user disables or reauthorizes this machine.
+    private var workspace: WorkspaceController? {
+        guard let original, let sessions = original.sessions else { return original }
+        return sessions.machine(original.environment.id)
+    }
     private let onConnected: (SavedEnvironment) -> Void
-    private let onRemoved: () -> Void
-    private let onChangedAccount: () -> Void
-    private var saved: [SavedEnvironment] = []
+    let onRemoved: () -> Void
+    let onChangedAccount: () -> Void
+    private(set) var saved: [SavedEnvironment] = []
     private var hasShares = false
     private enum Section { case environments, add, preferences, server }
     private var sections: [Section] {
@@ -14,7 +24,7 @@ final class AccountsViewController: UITableViewController {
 
     init(workspace: WorkspaceController?, onConnected: @escaping (SavedEnvironment) -> Void,
          onRemoved: @escaping () -> Void, onChangedAccount: @escaping () -> Void) {
-        self.workspace = workspace
+        original = workspace
         self.onConnected = onConnected
         self.onRemoved = onRemoved
         self.onChangedAccount = onChangedAccount
@@ -26,7 +36,7 @@ final class AccountsViewController: UITableViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         tableView.backgroundColor = .black
-        if workspace != nil {
+        if original != nil {
             title = String(localized: "Settings")
             navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
                 self?.dismiss(animated: true)
@@ -56,14 +66,47 @@ final class AccountsViewController: UITableViewController {
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         refreshSharedItems()
-        performAction { [self] in
-            saved = try await EnvironmentAuth.shared.saved()
-            tableView.reloadData()
-        }
+        performAction { [self] in try await reloadSaved() }
+    }
+
+    func reloadSaved() async throws {
+        saved = try await EnvironmentAuth.shared.saved()
+        refreshConnections()
+    }
+
+    func refreshConnections() {
+        guard isViewLoaded else { return }
+        tableView.reloadData()
+        (navigationController?.topViewController as? ConnectViewController)?.refreshConnections()
+    }
+
+    func enabled(_ id: String) -> Bool { isEnabled?(id) ?? true }
+
+    func connectionLabel(_ id: String) -> String {
+        enabled(id) ? status?(id) ?? String(localized: "Connecting…") : String(localized: "Off")
+    }
+
+    func setEnabled(_ id: String, _ enabled: Bool) {
+        onSetEnabled?(id, enabled)
+        refreshConnections()
+    }
+
+    func didSave(_ environment: SavedEnvironment) {
+        saved.removeAll { $0.id == environment.id }
+        saved.insert(environment, at: 0)
+        onSaved?(environment)
+        refreshConnections()
+    }
+
+    func finishConnecting() {
+        let current = workspace?.environment.id
+        let target = saved.first { $0.id == current && enabled($0.id) } ?? saved.first { enabled($0.id) }
+        if let target { onConnected(target) }
+        else { navigationController?.popToViewController(self, animated: true) }
     }
 
     func refreshSharedItems() {
-        guard workspace == nil, SharedItemsController.available else { return }
+        guard original == nil, SharedItemsController.available else { return }
         if let page = presentedViewController?.children.first as? SharedItemsController { page.reload() }
         Task { [weak self] in
             let pending = (try? await SharedItemsController.pending().isEmpty) == false
@@ -84,7 +127,11 @@ final class AccountsViewController: UITableViewController {
     }
 
     override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        sections[section] == .environments ? String(localized: "Environments") : nil
+        switch sections[section] {
+        case .environments: String(localized: "Environments")
+        case .server: workspace?.environment.name
+        default: nil
+        }
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt path: IndexPath) -> UITableViewCell {
@@ -95,12 +142,16 @@ final class AccountsViewController: UITableViewController {
         case .environments:
             let env = saved[path.row]
             content.text = env.name
-            content.secondaryText = env.address
+            content.secondaryText = [connectionLabel(env.id), env.address].joined(separator: " · ")
+            content.secondaryTextProperties.numberOfLines = 0
             content.image = UIImage(systemName: env.isCloud ? "cloud" : "desktopcomputer")
-            cell.accessoryType = env.id == workspace?.environment.id ? .checkmark : .none
+            cell.accessoryView = machineSwitch(name: env.name, enabled: enabled(env.id)) { [weak self] in
+                self?.setEnabled(env.id, $0)
+            }
+            if env.id == workspace?.environment.id { cell.accessibilityTraits.insert(.selected) }
         case .add:
             if path.row == 0 {
-                content.text = saved.contains(where: \.isCloud) ? "T3 Connect" : String(localized: "Sign in with T3 Connect")
+                content.text = saved.contains(where: \.isCloud) ? String(localized: "Manage T3 Connect") : String(localized: "Sign in with T3 Connect")
                 content.image = UIImage(systemName: "cloud")
                 content.textProperties.font = .preferredFont(forTextStyle: .headline)
             } else {
@@ -166,7 +217,7 @@ final class AccountsViewController: UITableViewController {
     func openConnection(cloud: Bool) {
         let next: UIViewController
         if cloud {
-            next = ConnectViewController(onConnected: onConnected, onSignOut: onRemoved, onChangedAccount: onChangedAccount)
+            next = ConnectViewController(accounts: self)
         } else {
             next = PairViewController(onConnected: onConnected)
         }
@@ -206,6 +257,17 @@ final class AccountsViewController: UITableViewController {
         })
         present(alert, animated: true)
     }
+}
+
+@MainActor
+func machineSwitch(name: String, enabled: Bool, change: @escaping (Bool) -> Void) -> UISwitch {
+    let toggle = UISwitch()
+    toggle.isOn = enabled
+    toggle.accessibilityLabel = String(localized: "Enable \(name)")
+    toggle.addAction(UIAction { action in
+        if let toggle = action.sender as? UISwitch { change(toggle.isOn) }
+    }, for: .valueChanged)
+    return toggle
 }
 
 final class PairViewController: UIViewController, UITextFieldDelegate {

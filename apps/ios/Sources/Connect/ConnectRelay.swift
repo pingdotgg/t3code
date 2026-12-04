@@ -3,6 +3,7 @@ import Foundation
 struct LinkedEnvironment: Decodable {
     let environmentId: String
     let label: String
+    let endpoint: ConnectRelay.Endpoint?
 }
 
 enum ConnectError: LocalizedError {
@@ -22,11 +23,11 @@ enum ConnectError: LocalizedError {
 }
 
 struct ConnectRelay {
-    struct Grant: Decodable {
-        struct Endpoint: Decodable {
-            let httpBaseUrl: URL
-        }
+    struct Endpoint: Decodable {
+        let httpBaseUrl: URL
+    }
 
+    struct Grant: Decodable {
         let environmentId: String
         let endpoint: Endpoint
         let credential: String
@@ -159,6 +160,7 @@ final class ConnectApprovals {
         do {
             return try await redeem(grant)
         } catch EnvironmentAuthError.approvalPending {
+            try Task.checkCancellation()
             pending[environmentID] = (session, grant)
             throw EnvironmentAuthError.approvalPending
         }

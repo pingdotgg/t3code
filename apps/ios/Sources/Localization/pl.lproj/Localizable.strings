@@ -461,6 +461,7 @@
 "Editing queued message" = "Edytowanie wiadomości w kolejce";
 "Email address" = "Adres e-mail";
 "Empty folder" = "Pusty folder";
+"Enable %@" = "Włącz %@";
 "Enabled" = "Włączone";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Podaj od 1 do 1440 minut. Puste pole oznacza brak limitu.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Podaj od 10 do 3600 sekund. Puste pole oznacza 120.";
@@ -669,6 +670,7 @@
 "Looking up repository…" = "Wyszukiwanie repozytorium…";
 "Machine linked" = "Połączono komputer";
 "Machines" = "Maszyny";
+"Manage T3 Connect" = "Zarządzaj T3 Connect";
 "Mark as unviewed" = "Oznacz jako nieprzejrzany";
 "Mark as viewed" = "Oznacz jako przejrzany";
 "Mark read" = "Oznacz jako przeczytane";
@@ -920,6 +922,7 @@
 "Recent deliveries" = "Ostatnie dostarczenia";
 "Recently updated" = "Ostatnio zaktualizowane";
 "Reconnect" = "Połącz ponownie";
+"Reconnect %@" = "Połącz ponownie z %@";
 "Reconnecting…" = "Łączenie ponownie…";
 "Recursive" = "Rekurencyjnie";
 "References" = "Odwołania";
@@ -1411,6 +1414,7 @@
 "Turn off" = "Wyłącz";
 "Turn on" = "Włącz";
 "Turn on T3 Connect in Sharing & access on your computer." = "Włącz T3 Connect na komputerze w sekcji „Udostępnianie i dostęp”.";
+"Turn on the machines you want to use together." = "Włącz komputery, z których chcesz korzystać jednocześnie.";
 "Ultrafast" = "Ultraszybka";
 "Unarchive" = "Przywróć z archiwum";
 "Uncached input" = "Wejście spoza pamięci podręcznej";
@@ -1462,6 +1466,7 @@
 "Use local branch" = "Użyj lokalnej gałęzi";
 "Use project default" = "Użyj ustawień domyślnych projektu";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "W poleceniu użyj pól żądania, np. {{body.issue.title}}. Po zapisaniu pobierz adres webhooka na komputerze lub w przeglądarce.";
+"Use T3 Connect" = "Użyj T3 Connect";
 "Use the full sign-in page to finish signing in." = "Dokończ logowanie na pełnej stronie logowania.";
 "Use the keyboard button to type in the selected field." = "Użyj przycisku klawiatury, aby pisać w wybranym polu.";
 "Use this value" = "Użyj tej wartości";

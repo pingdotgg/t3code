@@ -3,6 +3,57 @@ import XCTest
 @testable import T3Code
 
 final class WorkspaceIntegrationTests: XCTestCase {
+    @MainActor
+    func testHiddenMachineKeepsReceivingChanges() async throws {
+        let variables = ProcessInfo.processInfo.environment
+        guard let a = variables["T3_IOS_TEST_PAIRING_URL"], let b = variables["T3_IOS_TEST_SECOND_PAIRING_URL"],
+              let root = variables["T3_IOS_TEST_PROJECT"], root.hasPrefix("/") else {
+            throw XCTSkip("Supply two isolated servers and a temporary project directory.")
+        }
+        let auth = EnvironmentAuth.shared
+        let saved = try await auth.saved()
+        try XCTSkipUnless(saved.isEmpty, "Use a simulator with no saved environments.")
+        var hosts: [SavedEnvironment] = []
+        for link in [a, b] {
+            let target = try PairingLink(link)
+            guard ["localhost", "127.0.0.1", "[::1]"].contains(target.baseURL.host) else {
+                return XCTFail("Use loopback servers.")
+            }
+            let host = try await auth.pair(link)
+            addTeardownBlock { try await auth.remove(host.id) }
+            hosts.append(host)
+        }
+        guard hosts[0].id != hosts[1].id else { return XCTFail("Use distinct environments.") }
+        let key = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: key))
+        let sessions = WorkspaceSessions(defaults: defaults)
+        defer { sessions.stop(); defaults.removePersistentDomain(forName: key) }
+        sessions.restore(hosts)
+        let finished = expectation(description: "Both background connections receive a new project")
+        let check = Task {
+            defer { finished.fulfill() }
+            for machine in sessions.machines {
+                let initial = try await machine.data.shell().first { !$0.isCached }
+                XCTAssertNotNil(initial)
+            }
+            for (index, machine) in sessions.machines.enumerated() {
+                sessions.display(machine)
+                let updates = await machine.data.shell()
+                sessions.display(sessions.machines[1 - index])
+                let id = try await machine.commands.createProject(path: root + "/" + UUID().uuidString)
+                let changed = try await updates.first { snapshot in
+                    !snapshot.isCached && snapshot.projects.contains { $0.id == id }
+                }
+                XCTAssertNotNil(changed)
+                XCTAssertFalse(sessions.active === machine)
+                XCTAssertTrue(sessions.machines.allSatisfy(\.connected))
+            }
+        }
+        await fulfillment(of: [finished], timeout: 45)
+        check.cancel()
+        try await check.value
+    }
+
     func testReplayConversation() async throws {
         let variables = ProcessInfo.processInfo.environment
         guard let link = variables["T3_IOS_TEST_PAIRING_URL"], !link.isEmpty,

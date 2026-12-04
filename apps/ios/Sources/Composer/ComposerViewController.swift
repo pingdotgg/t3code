@@ -80,6 +80,10 @@ final class ComposerViewController: UIViewController, UITextViewDelegate {
     private let send = UIButton(type: .system)
 
     static func removeDrafts(environmentID: String) {
+        for composer in live.allObjects where composer.target?.id.hasPrefix(environmentID + "/") == true {
+            composer.target = nil
+            composer.draftIdentity = UUID()
+        }
         ComposerDrafts.remove(environmentID: environmentID)
         ComposerModelKey.forget(in: environmentID)
     }

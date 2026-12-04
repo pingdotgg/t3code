@@ -101,6 +101,7 @@ final class TimelineFindSession: UIFindSession {
     private var hasEarlier: Bool { pages.next != nil }
     private var loadingEarlier = false
     private var isCached = false
+    private var canLoad: Bool { hasEarlier && !loadingEarlier && !isCached }
     private var revealedItem: String?
     var isSeeking: Bool { destination != nil }
     var historyTarget: String? { revealedItem == nil ? destination?.entryID : nil }
@@ -142,7 +143,15 @@ final class TimelineFindSession: UIFindSession {
     }
 
     func continueSearch() {
-        guard let query else { return }
+        guard let query, canLoad else { return }
+        // A server lookup may return the match already on screen. Read one
+        // missing page directly and keep the current match as the list grows.
+        if (destination == nil && !matches.isEmpty) || revealedItem != nil {
+            stopSeeking()
+            showMore?(false)
+            loadEarlier?()
+            return
+        }
         if destination == nil { destination = Destination(query: query.text, entryID: nil) }
         destination?.pages = 1
         destination?.lastPage = nil
@@ -153,7 +162,7 @@ final class TimelineFindSession: UIFindSession {
     // A stale server match must not download an entire conversation. Stop
     // after two pages or a failed page and let the reader continue explicitly.
     private func requestHistory() {
-        guard !isCached, hasEarlier, !loadingEarlier, lookup == nil, let target = destination else { return }
+        guard canLoad, lookup == nil, let target = destination else { return }
         if target.entryID == nil, !target.checkedServer, let findEntry {
             destination?.checkedServer = true
             lookup = Task { [weak self] in
@@ -201,7 +210,7 @@ final class TimelineFindSession: UIFindSession {
                 if selected != previous || revealedItem != target { onHighlight?(selected, target) }
                 if selected != nil && !isCached { stopSeeking() }
                 else { revealedItem = target }
-                showMore?(false)
+                showMore?(canLoad)
             } else if destination != nil, targetID != nil || matches.isEmpty, isCached || hasEarlier || items.isEmpty {
                 current = NSNotFound
                 revealedItem = nil
@@ -212,7 +221,7 @@ final class TimelineFindSession: UIFindSession {
                 current = previous.flatMap { self.matches.firstIndex(of: $0) } ?? (matches.isEmpty ? NSNotFound : matches.count - 1)
                 let selected = matches.indices.contains(current) ? matches[current] : nil
                 if previous != selected { onHighlight?(selected, nil) }
-                showMore?(selected == nil && hasEarlier && !loadingEarlier && !isCached)
+                showMore?(canLoad)
             }
             interaction?.updateResultCount()
         }
@@ -221,6 +230,7 @@ final class TimelineFindSession: UIFindSession {
     override func highlightNextResult(in direction: UITextStorageDirection) {
         guard !matches.isEmpty else { return }
         stopSeeking()
+        showMore?(canLoad)
         if current == NSNotFound { current = direction == .forward ? matches.count - 1 : 0 }
         current = (current + (direction == .forward ? 1 : -1) + matches.count) % matches.count
         onHighlight?(matches[current], nil)

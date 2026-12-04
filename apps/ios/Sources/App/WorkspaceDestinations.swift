@@ -31,7 +31,8 @@ extension WorkspaceController {
         let hasThread = chat?.threadID != nil
         return WorkspaceAction.allCases.filter { action in
             switch action {
-            case .newThread, .newProject: return live && canWrite
+            case .newThread: return inbox != nil || (live && canWrite)
+            case .newProject: return live && canWrite
             case .triage: return live && canWrite && catalog?.supportsTriage == true
             case .find, .messages, .copyLink: return hasThread
             case .files: return liveChat && scopes.contains("filesystem:read")
@@ -79,6 +80,20 @@ extension WorkspaceController {
     }
 
     func updateWorkspaceButtons() {
+        inbox?.updateButtons()
+        let actions = menuActions(WorkspaceToolbar().visible)
+        #if canImport(UIKit, _version: 9127.0.85)
+        if #available(iOS 27.1, *) {
+            switch sidebar.traitCollection.verticalBarEdge {
+            case .leading, .trailing:
+                // A horizontal stack cannot rotate or send individual items to overflow.
+                sidebar.workspaceButtons = actions.map { UIBarButtonItem(primaryAction: $0) }
+                    + [.flexibleSpace(), UIBarButtonItem(primaryAction: paletteAction())]
+                return
+            default: break
+            }
+        }
+        #endif
         func button(_ action: UIAction) -> UIButton {
             let button = UIButton(type: .system)
             button.setImage(action.image, for: .normal)
@@ -93,7 +108,7 @@ extension WorkspaceController {
             return button
         }
         // Separate bar items add system spacing that crowds the narrow split column.
-        let shortcuts = menuActions(WorkspaceToolbar().visible).map(button)
+        let shortcuts = actions.map(button)
         var items: [UIBarButtonItem] = []
         if !shortcuts.isEmpty {
             items.append(UIBarButtonItem(customView: UIStackView(arrangedSubviews: shortcuts)))
@@ -113,44 +128,45 @@ extension WorkspaceController {
 
     @objc func showPalette() {
         guard presentedViewController == nil else { return }
-        performAction { [weak self] in
-            let saved = try await EnvironmentAuth.shared.saved()
-            guard let self, view.window != nil, presentedViewController == nil else { return }
-            let machines = saved.filter { $0.id != self.environment.id }
-            let actions = availableActions.filter { $0 != .nextMachine }
-            let ready = sidebar.hasTagSettings || sidebar.tagSettingsUnavailable
-            let palette = CommandPalette(data: ready && connected ? data : nil, shell: ready ? snapshot : ShellSnapshot(), current: chat?.threadID,
-                                         actions: actions, machines: machines, tags: sidebar.tagVisibility) { [weak self] target in
-                guard let self else { return }
+        let palette = CommandPalette(active: self, machines: sessions?.machines ?? [self]) { [weak self] id, target in
+            guard let self else { return }
+            if case .action(let action) = target { run(action); return }
+            if case .machine(let id) = target {
+                sessions?.select(id, combined: false) { $0.show(.primary) }
+                return
+            }
+            let open: (WorkspaceController) -> Void = { machine in
                 switch target {
-                case .action(let action): run(action)
                 case .project(let id):
-                    if canWrite, let project = project(id) { startFreshDraft(project) }
-                case .thread(let id): openThread(id)
+                    guard machine.connected, machine.canWrite, !machine.showingCache,
+                          let project = machine.project(id), project.raw["archivedAt"] == .null else { machine.reportFailure(WorkspaceError.unavailable); return }
+                    machine.startFreshDraft(project)
+                case .thread(let id): machine.openThread(id)
                 case .message(let thread, let query):
-                    open(thread)
-                    chat?.find(query, messageID: thread.searchMessageID)
-                case .machine(let id):
-                    if let next = machines.first(where: { $0.id == id }) { onSwitch?(next, nil) }
+                    machine.openThread(ThreadDestination(id: thread.id, search: (query, thread.searchMessageID)))
+                case .machine, .action: break
                 }
             }
-            self.palette = palette
-            let nav = UINavigationController(rootViewController: palette)
-            nav.modalPresentationStyle = .formSheet
-            nav.preferredContentSize = CGSize(width: 640, height: 600)
-            present(nav, animated: true)
+            if id == environment.id { open(self) }
+            else { sessions?.select(id, then: open) }
         }
+        self.palette = palette
+        let nav = UINavigationController(rootViewController: palette)
+        nav.modalPresentationStyle = .formSheet
+        nav.preferredContentSize = CGSize(width: 640, height: 600)
+        present(nav, animated: true)
     }
 
     func run(_ action: WorkspaceAction) {
         guard availableActions.contains(action) else { return }
         switch action {
         case .newThread:
-            if let project = chat?.project { startFreshDraft(project) } else { sidebar.newThread() }
+            if inbox != nil { sessions?.compose() }
+            else if let project = chat?.project { startFreshDraft(project) } else { sidebar.newThread() }
         case .newProject: newProject()
         case .search:
             show(.primary)
-            sidebar.focusSearch()
+            if let inbox { inbox.focusSearch() } else { sidebar.focusSearch() }
         case .find: chat?.timeline.findInThread()
         case .messages: chat?.timeline.showMessageIndex()
         case .files: chat?.files()
@@ -191,22 +207,13 @@ extension WorkspaceController {
         case .sidebar:
             if !isCollapsed, displayMode != .secondaryOnly { hide(.primary) }
             else { show(.primary) }
-        case .machines:
-            let inbox = MachinesViewController(active: environment, data: data, rpc: rpc) { [weak self] host, id, query, messageID in
-                let target = ThreadDestination(id: id, search: query.map { ($0, messageID) })
-                self?.openThread(target, environmentID: host)
-            }
-            present(UINavigationController(rootViewController: inbox), animated: true)
+        case .machines: sessions?.showAll()
         case .nextMachine:
-            performAction { [weak self] in
-                let saved = try await EnvironmentAuth.shared.saved()
-                guard let self else { return }
-                guard saved.count > 1, let index = saved.firstIndex(where: { $0.id == self.environment.id }) else {
-                    onSettings?()
-                    return
-                }
-                onSwitch?(saved[(index + 1) % saved.count], nil)
+            guard let machines = sessions?.machines, machines.count > 1, let index = machines.firstIndex(of: self) else {
+                onSettings?()
+                return
             }
+            onSwitch?(machines[(index + 1) % machines.count].environment, nil)
         }
     }
 
@@ -292,6 +299,10 @@ extension WorkspaceController {
             }
             return
         }
+        guard environment.permissions.contains("orchestration:read") else {
+            reportFailure(RPCError(String(localized: "No permission to read threads")))
+            return
+        }
         let id = destination.id
         let local = snapshot.threads.first(where: { $0.id == id }) ??
             destination.alternate.flatMap { other in snapshot.threads.first { $0.id == other } }
@@ -317,6 +328,7 @@ extension WorkspaceController {
     func follow(_ route: WorkspaceRoute) {
         switch route {
         case .compose:
+            if inbox != nil { sessions?.compose(); return }
             cancelOpening()
             skipRestoration()
             if !receivedShell || snapshot.isCached || (catalog == nil && !sidebar.tagSettingsUnavailable) { pendingCompose = true }

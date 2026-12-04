@@ -65,6 +65,7 @@
 "Creates a project in %@" = "Creates a project in %@";
 "Delete “%@”?" = "Delete “%@”?";
 "Disable %@?" = "Disable %@?";
+"Enable %@" = "Enable %@";
 "Every %@" = "Every %@";
 "Exit code %lld" = "Exit code %lld";
 "Expires %@" = "Expires %@";
@@ -97,6 +98,7 @@
 "Pull into %@?" = "Pull into %@?";
 "Push %@?" = "Push %@?";
 "Read a resource from %@?" = "Read a resource from %@?";
+"Reconnect %@" = "Reconnect %@";
 "Remove %@" = "Remove %@";
 "Remove %@ from favorites" = "Remove %@ from favorites";
 "Remove %@?" = "Remove %@?";

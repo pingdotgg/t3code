@@ -461,6 +461,7 @@
 "Editing queued message" = "キュー内のメッセージを編集中";
 "Email address" = "メールアドレス";
 "Empty folder" = "空のフォルダ";
+"Enable %@" = "%@ を有効にする";
 "Enabled" = "有効";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "1～1440分で入力してください。空欄なら無制限です。";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "10～3600秒で入力してください。空欄なら120秒です。";
@@ -669,6 +670,7 @@
 "Looking up repository…" = "リポジトリを検索しています…";
 "Machine linked" = "マシンをリンクしました";
 "Machines" = "マシン";
+"Manage T3 Connect" = "T3 Connect を管理";
 "Mark as unviewed" = "未確認にする";
 "Mark as viewed" = "確認済みにする";
 "Mark read" = "既読にする";
@@ -920,6 +922,7 @@
 "Recent deliveries" = "最近の配信";
 "Recently updated" = "更新日が新しい順";
 "Reconnect" = "再接続";
+"Reconnect %@" = "%@ に再接続";
 "Reconnecting…" = "再接続しています…";
 "Recursive" = "再帰的";
 "References" = "参照";
@@ -1411,6 +1414,7 @@
 "Turn off" = "オフにする";
 "Turn on" = "オンにする";
 "Turn on T3 Connect in Sharing & access on your computer." = "コンピュータの「共有とアクセス」で T3 Connect をオンにしてください。";
+"Turn on the machines you want to use together." = "同時に使うマシンをオンにしてください。";
 "Ultrafast" = "超高速";
 "Unarchive" = "アーカイブ解除";
 "Uncached input" = "キャッシュされていない入力";
@@ -1462,6 +1466,7 @@
 "Use local branch" = "ローカルブランチを使用";
 "Use project default" = "プロジェクトの既定値を使用";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "プロンプトに {{body.issue.title}} などのリクエストフィールドを使えます。保存後、デスクトップまたはウェブで Webhook URL を取得してください。";
+"Use T3 Connect" = "T3 Connect を使う";
 "Use the full sign-in page to finish signing in." = "サインインページを開いてサインインを完了してください。";
 "Use the keyboard button to type in the selected field." = "キーボードボタンで選択した欄に入力します。";
 "Use this value" = "この値を使用";

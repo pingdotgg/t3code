@@ -12,12 +12,21 @@ settings:
     TARGETED_DEVICE_FAMILY: "1,2"
     SUPPORTS_MACCATALYST: NO
     EXCLUDED_ARCHS[sdk=iphonesimulator*]: x86_64
-    CURRENT_PROJECT_VERSION: 1
+    CURRENT_PROJECT_VERSION: 2
     MARKETING_VERSION: 0.1
 targetTemplates:
   NativeApp:
     type: application
     platform: iOS
+    preBuildScripts:
+      - name: Check iPhone Duo SDK
+        runOnlyWhenInstalling: true
+        basedOnDependencyAnalysis: false
+        script: |
+          if ! [ "$SDK_VERSION_ACTUAL" -ge 270100 ]; then
+            echo "error: Archive with the iOS 27.1 SDK or later for full-screen iPhone Duo support."
+            exit 1
+          fi
     sources:
       - path: Sources
         type: syncedFolder

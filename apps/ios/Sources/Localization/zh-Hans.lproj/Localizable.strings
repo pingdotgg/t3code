@@ -461,6 +461,7 @@
 "Editing queued message" = "正在编辑排队消息";
 "Email address" = "电子邮箱";
 "Empty folder" = "空文件夹";
+"Enable %@" = "启用 %@";
 "Enabled" = "启用";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "输入 1 到 1440 分钟。留空表示不限。";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "输入 10 到 3600 秒。留空则为 120 秒。";
@@ -669,6 +670,7 @@
 "Looking up repository…" = "正在查找仓库…";
 "Machine linked" = "机器已关联";
 "Machines" = "机器";
+"Manage T3 Connect" = "管理 T3 Connect";
 "Mark as unviewed" = "标记为未查看";
 "Mark as viewed" = "标记为已查看";
 "Mark read" = "标为已读";
@@ -920,6 +922,7 @@
 "Recent deliveries" = "最近投递";
 "Recently updated" = "按更新时间从晚到早";
 "Reconnect" = "重新连接";
+"Reconnect %@" = "重新连接到 %@";
 "Reconnecting…" = "正在重新连接…";
 "Recursive" = "递归";
 "References" = "引用";
@@ -1411,6 +1414,7 @@
 "Turn off" = "关闭";
 "Turn on" = "开启";
 "Turn on T3 Connect in Sharing & access on your computer." = "在电脑的“共享与访问”中启用 T3 Connect。";
+"Turn on the machines you want to use together." = "启用你想同时使用的机器。";
 "Ultrafast" = "极速";
 "Unarchive" = "取消归档";
 "Uncached input" = "未缓存的输入";
@@ -1462,6 +1466,7 @@
 "Use local branch" = "使用本地分支";
 "Use project default" = "使用项目默认值";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "在提示词中使用 {{body.issue.title}} 等请求字段。保存后，在桌面端或网页端获取 Webhook 地址。";
+"Use T3 Connect" = "使用 T3 Connect";
 "Use the full sign-in page to finish signing in." = "请在完整的登录页面上完成登录。";
 "Use the keyboard button to type in the selected field." = "使用键盘按钮在所选字段中输入。";
 "Use this value" = "使用此值";

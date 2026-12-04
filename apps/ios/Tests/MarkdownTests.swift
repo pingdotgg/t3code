@@ -127,14 +127,21 @@ final class MarkdownTests: XCTestCase {
         XCTAssertEqual(links.map(\.absoluteString), ["t3-file:/src/App.swift:32", "t3-file:./A%20B.swift#L8", "t3-file:src/main.ts:9"])
     }
 
-    func testTableAdaptsToWidthWithoutLosingColumnsOrLinks() {
-        let source = "| File | Owner | State |\n|---|---|---|\n| [main.ts](./main.ts) | | Ready |"
+    func testTableAdaptsToWidthWithoutLosingColumnsOrLinks() throws {
+        let source = "| File | Owner | State |\n|---|---|---|\n| [main.ts](./main.ts#L8) | | Ready |"
         let wide = ChatMarkdown.render(source, width: 600)
         let narrow = ChatMarkdown.render(source, width: 90)
         XCTAssertTrue(wide.string.contains("main.ts\t\tReady"))
         XCTAssertFalse(narrow.string.contains("\t"))
         XCTAssertTrue(narrow.string.contains("State  Ready"))
-        let index = (narrow.string as NSString).range(of: "main.ts").location
-        XCTAssertEqual((narrow.attribute(.link, at: index, effectiveRange: nil) as? URL)?.path, "./main.ts")
+        for text in [wide, narrow] {
+            let range = try XCTUnwrap(text.string.range(of: "main.ts"))
+            let index = NSRange(range, in: text.string).location
+            let url = try XCTUnwrap(text.attribute(.link, at: index, effectiveRange: nil) as? URL)
+            XCTAssertEqual(url.absoluteString, "t3-file:./main.ts#L8")
+            let target = WorkspaceLink(url)
+            XCTAssertEqual(target.path, "./main.ts", url.absoluteString)
+            XCTAssertEqual(target.line, 8, url.absoluteString)
+        }
     }
 }

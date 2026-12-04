@@ -34,7 +34,7 @@ final class ChatController: UIViewController {
     private let queue = UIButton(type: .system)
     private let start = UIButton(type: .system)
     private let empty = UILabel()
-    private let heading = UIButton(type: .system)
+    private lazy var heading = UIButton(type: .system)
     weak var git: GitViewController?
     weak var settings: ThreadSettingsViewController?
     private var pendingSearch: (query: String, messageID: String?)?
@@ -60,10 +60,10 @@ final class ChatController: UIViewController {
     private var keyboardBottom: NSLayoutConstraint!
     private weak var otherPaneInput: UIView?
     private var finding = false
+    private lazy var controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, prompts, start, composer.view])
     private var controlsCenter: NSLayoutConstraint!
     private var controlsWidth: NSLayoutConstraint!
     private var preferredWidth: NSLayoutConstraint!
-    private lazy var returnButton = workspace?.visitCloseButton()
     var sideClose: UIBarButtonItem? { didSet { viewIfLoaded?.setNeedsLayout() } }
     private lazy var composeButton = UIBarButtonItem(systemItem: .compose, primaryAction: UIAction { [weak self] _ in
         if let self { workspace?.startFreshDraft(project) }
@@ -90,19 +90,22 @@ final class ChatController: UIViewController {
         super.viewDidLoad()
         workspace?.restoreReadingPosition(of: self)
         view.backgroundColor = .black
-        heading.accessibilityTraits.insert(.header)
-        heading.addAction(UIAction { [weak self] _ in self?.timeline.showMessageIndex() }, for: .touchUpInside)
-        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
-        navigationItem.titleView = heading
+        if #unavailable(iOS 26) {
+            heading.addAction(UIAction { [weak self] _ in self?.timeline.showMessageIndex() }, for: .touchUpInside)
+            registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in self.updateHeading() }
+            navigationItem.titleView = heading
+        }
         let actions = UIBarButtonItem(image: UIImage(systemName: "ellipsis"), menu: UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] done in done(self?.actions() ?? []) }
         ]))
-        actions.accessibilityLabel = String(localized: "Thread actions")
+        actions.title = String(localized: "Thread actions")
+        actions.accessibilityLabel = actions.title
         actions.accessibilityIdentifier = "thread.actions"
         let tools = UIBarButtonItem(image: UIImage(systemName: "sidebar.right"), menu: UIMenu(children: [
             UIDeferredMenuElement.uncached { [weak self] done in done(self?.tools() ?? []) }
         ]))
-        tools.accessibilityLabel = String(localized: "Workspace tools")
+        tools.title = String(localized: "Workspace tools")
+        tools.accessibilityLabel = tools.title
         tools.accessibilityIdentifier = "thread.tools"
         navigationItem.rightBarButtonItems = [actions, tools]
 
@@ -128,7 +131,6 @@ final class ChatController: UIViewController {
         queue.showsMenuAsPrimaryAction = true
         start.addAction(UIAction { [weak self] _ in self?.chooseWorkspace() }, for: .touchUpInside)
         guest.addAction(UIAction { [weak self] _ in self?.shareThread() }, for: .touchUpInside)
-        let controls = UIStackView(arrangedSubviews: [banner, guest, agents, queue, goal, prompts, start, composer.view])
         controls.axis = .vertical
         controls.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(controls)
@@ -151,10 +153,10 @@ final class ChatController: UIViewController {
         let chatBottom = timeline.view.bottomAnchor.constraint(equalTo: controls.topAnchor)
         // The system Find toolbar floats above the keyboard, outside the keyboard guide.
         let findBottom = timeline.view.bottomAnchor.constraint(equalTo: controls.bottomAnchor, constant: -68)
-        timeline.onFindVisibility = { [weak self, weak controls] searching in
+        timeline.onFindVisibility = { [weak self] searching in
             self?.finding = searching
             self?.updateKeyboardAnchor()
-            controls?.isHidden = searching
+            self?.controls.isHidden = searching
             (searching ? chatBottom : findBottom).isActive = false
             (searching ? findBottom : chatBottom).isActive = true
         }
@@ -193,32 +195,43 @@ final class ChatController: UIViewController {
     override func viewWillLayoutSubviews() {
         super.viewWillLayoutSubviews()
         updateKeyboardAnchor()
-        // The Duo can float its system bar above the ordinary bottom safe area.
-        #if canImport(UIKit, _version: 9127.0.85)
-        if #available(iOS 27.1, *) {
-            let safe = view.safeAreaInsets
-            let regions = view.reservedRegions(kind: .occlusion).filter(\.isActive).map(\.frame)
-            let extra = WorkspaceGeometry.clearance(bounds: view.bounds, safe: safe, divisions: [], occlusions: regions)
-            let center = (extra.left - extra.right) / 2
-            let width = -extra.left - extra.right
-            if controlsCenter.constant != center { controlsCenter.constant = center }
-            if controlsWidth.constant != width {
-                controlsWidth.constant = width
-                preferredWidth.constant = width
-            }
-            let inset = max(safe.bottom + extra.bottom, view.edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom)
-            if bottomClearance.constant != -inset { bottomClearance.constant = -inset }
-        }
-        #endif
-        let showCompose = canWrite && thread != nil && view.bounds.width >= 500 && splitViewController?.isCollapsed == false
+        let showCompose = canWrite && thread != nil && splitViewController?.isCollapsed == false
+            && (view.bounds.width >= 500 || workspace?.hasHinge == true)
         let mainRoot = workspace?.isMainRoot(self) == true
-        let closeVisit = mainRoot ? returnButton : nil
+        let closeVisit = mainRoot ? workspace?.detailReturnButton : nil
         let leading = workspace?.sideChat === self ? sideClose : closeVisit ?? (showCompose ? composeButton : nil)
         if navigationItem.leftBarButtonItem !== leading {
             navigationItem.leftItemsSupplementBackButton = closeVisit == nil
             navigationItem.leftBarButtonItem = leading
         }
     }
+
+    #if canImport(UIKit, _version: 9127.0.85)
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard #available(iOS 27.1, *), view.window != nil else { return }
+        // Use the measured stack and keyboard guide. Reading the current stack
+        // origin here would undo a correction on the very next layout pass.
+        var safe = view.safeAreaInsets
+        safe.bottom = max(safe.bottom, view.edgeInsets(for: .bar(onEdge: UIRectEdge.bottom, extent: 48)).bottom)
+        let keyboard = view.keyboardLayoutGuide.layoutFrame
+        let divisions = view.reservedRegions(kind: .division).map { $0.frame }
+        let occlusions = view.reservedRegions(kind: .occlusion).map { $0.frame }
+        let height: CGFloat = finding ? 0 : controls.bounds.height
+        let keyboardTop: CGFloat? = keyboardBottom.isActive && !keyboard.isEmpty ? keyboard.minY : nil
+        let extra = WorkspaceGeometry.composerInsets(bounds: view.bounds, safe: safe, divisions: divisions,
+            occlusions: occlusions, controlsHeight: height, keyboardTop: keyboardTop)
+        let center = (extra.left - extra.right) / 2
+        let width = -extra.left - extra.right
+        if controlsCenter.constant != center { controlsCenter.constant = center }
+        if controlsWidth.constant != width {
+            controlsWidth.constant = width
+            preferredWidth.constant = width
+        }
+        let inset = safe.bottom + extra.bottom
+        if bottomClearance.constant != -inset { bottomClearance.constant = -inset }
+    }
+    #endif
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
@@ -535,6 +548,29 @@ final class ChatController: UIViewController {
         let title = thread?.title ?? String(localized: "New thread")
         let branch = thread?.branch.map { " · " + $0 } ?? ""
         let subtitle = project.title + branch + (thread?.isRunning == true ? " · " + String(localized: "Working") : "")
+        if detail == nil {
+            empty.text = String(localized: "Loading thread…")
+            empty.isHidden = thread == nil
+        }
+        // A custom title button makes UIKit lay out the navigation bar indefinitely
+        // when the Duo moves the buttons between the side and the top.
+        if #available(iOS 26, *) {
+            navigationItem.title = title
+            navigationItem.subtitle = subtitle
+            if thread != nil, navigationItem.titleMenuProvider == nil {
+                navigationItem.titleMenuProvider = { [weak self] _ in
+                    UIMenu(children: [
+                        UIAction(title: String(localized: "Your messages"), image: UIImage(systemName: "list.bullet")) { [weak self] _ in
+                            self?.timeline.showMessageIndex()
+                        },
+                        UIAction(title: String(localized: "Find in thread"), image: UIImage(systemName: "text.magnifyingglass")) { [weak self] _ in
+                            self?.timeline.findInThread()
+                        }
+                    ])
+                }
+            }
+            return
+        }
         var config = UIButton.Configuration.plain()
         config.contentInsets = .init(top: 4, leading: 0, bottom: 4, trailing: 0)
         config.titleAlignment = .center
@@ -552,10 +588,6 @@ final class ChatController: UIViewController {
         heading.accessibilityTraits = thread == nil ? .header : [.button, .header]
         heading.accessibilityLabel = [title, subtitle].joined(separator: ", ")
         heading.accessibilityHint = thread == nil ? nil : String(localized: "Your messages")
-        if detail == nil {
-            empty.text = String(localized: "Loading thread…")
-            empty.isHidden = thread == nil
-        }
     }
 
     var showingCache: Bool { detail?.isCached == true || workspace?.showingCache == true }

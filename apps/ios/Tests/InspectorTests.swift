@@ -60,13 +60,17 @@ final class InspectorTests: XCTestCase {
         await resize(960, .regular)
         XCTAssertNotNil(file.viewIfLoaded?.window)
         XCTAssertFalse(workspace.isShowing(.primary))
-        let sheet = expectation(description: "File appears in the compact sheet")
-        file.onAppear = { [weak nav] in
-            if nav?.presentingViewController != nil { sheet.fulfill() }
-        }
         await resize(390, .compact)
-        await fulfillment(of: [sheet], timeout: 3)
+        // UIKit can move the visible inspector directly into a sheet without
+        // another appearance callback for the file.
+        if workspace.presentedViewController !== nav || file.viewIfLoaded?.window == nil {
+            let sheet = expectation(description: "File appears in the compact sheet")
+            file.onAppear = { sheet.fulfill() }
+            await fulfillment(of: [sheet], timeout: 3)
+            file.onAppear = nil
+        }
         XCTAssertTrue(workspace.isCollapsed)
+        XCTAssertTrue(workspace.presentedViewController === nav)
         XCTAssertTrue(nav.topViewController === file)
         XCTAssertNotNil(file.viewIfLoaded?.window)
         let column = expectation(description: "File returns to the expanded inspector")

@@ -10,21 +10,18 @@ final class ConnectViewController: UITableViewController {
         case environment(LinkedEnvironment)
     }
 
-    private let onConnected: (SavedEnvironment) -> Void
-    private let onSignOut: () -> Void
-    private let onChangedAccount: () -> Void
+    private let accounts: AccountsViewController
     private let client = ConnectClient.shared
+    private let requests = ConnectRequests()
     private var rows: [Row] = []
     private var operation: Task<Void, Never>?
     private var started = false
-    private var connectingID: String?
+    private var listing = false
+    private var accountEmail: String?
     private var pendingEmail: String?
 
-    init(onConnected: @escaping (SavedEnvironment) -> Void, onSignOut: @escaping () -> Void,
-         onChangedAccount: @escaping () -> Void) {
-        self.onConnected = onConnected
-        self.onSignOut = onSignOut
-        self.onChangedAccount = onChangedAccount
+    init(accounts: AccountsViewController) {
+        self.accounts = accounts
         super.init(style: .plain)
         title = "T3 Connect"
     }
@@ -57,6 +54,7 @@ final class ConnectViewController: UITableViewController {
         super.viewDidDisappear(animated)
         if isMovingFromParent || isBeingDismissed || navigationController?.isBeingDismissed == true {
             operation?.cancel()
+            requests.cancelAll()
         }
     }
 
@@ -73,7 +71,8 @@ final class ConnectViewController: UITableViewController {
 
     private func loadEnvironments() async throws {
         if try await client.removePreviousAccountIfNeeded() {
-            onChangedAccount()
+            requests.cancelAll()
+            accounts.onChangedAccount()
             return
         }
         if case .signIn = rows.first {
@@ -82,7 +81,14 @@ final class ConnectViewController: UITableViewController {
             emptyState(String(localized: "Loading servers…"))
         }
         let environments = try await client.environments()
+        try await accounts.reloadSaved()
         try Task.checkCancellation()
+        show(environments, email: client.email)
+    }
+
+    func show(_ environments: [LinkedEnvironment], email: String?) {
+        listing = true
+        accountEmail = email
         rows = environments.map(Row.environment)
         render()
         if rows.isEmpty {
@@ -95,6 +101,9 @@ final class ConnectViewController: UITableViewController {
     }
 
     private func showSignInOptions() async {
+        requests.cancelAll()
+        listing = false
+        accountEmail = nil
         let providers = await client.socialProviders()
         guard !Task.isCancelled else { return }
         rows = [.signIn] + providers.map { .provider(name: $0.name, strategy: $0.strategy) }
@@ -106,18 +115,15 @@ final class ConnectViewController: UITableViewController {
     }
 
     private func run(_ message: String, _ action: @escaping (ConnectViewController) async throws -> Void) {
-        guard operation == nil else { return }
+        guard operation == nil, !requests.busy else { return }
         if rows.isEmpty { emptyState(message) }
         tableView.allowsSelection = false
-        navigationItem.rightBarButtonItem?.isEnabled = false
         operation = Task { [weak self] in
             guard let self else { return }
             defer {
                 self.operation = nil
-                self.connectingID = nil
                 self.tableView.allowsSelection = true
-                self.navigationItem.rightBarButtonItem?.isEnabled = true
-                self.tableView.reloadData()
+                self.refreshConnections()
             }
             do {
                 try await action(self)
@@ -136,14 +142,30 @@ final class ConnectViewController: UITableViewController {
                 self.present(alert, animated: true)
             }
         }
+        refreshConnections()
     }
 
     private func render() {
         contentUnavailableConfiguration = nil
-        navigationItem.rightBarButtonItem = client.hasSession ? UIBarButtonItem(
-            title: String(localized: "Sign Out"),
-            primaryAction: UIAction { [weak self] _ in self?.confirmSignOut() }
-        ) : nil
+        var actions: [UIBarButtonItem] = []
+        if listing {
+            actions.append(UIBarButtonItem(systemItem: .done, primaryAction: UIAction { [weak self] _ in
+                self?.accounts.finishConnecting()
+            }))
+        }
+        if listing || client.hasSession {
+            let signOut = UIAction(title: String(localized: "Sign Out"), image: UIImage(systemName: "rectangle.portrait.and.arrow.right"),
+                                   attributes: .destructive) { [weak self] _ in self?.confirmSignOut() }
+            actions.append(UIBarButtonItem(image: UIImage(systemName: "ellipsis.circle"), menu: UIMenu(children: [signOut])))
+        }
+        navigationItem.rightBarButtonItems = actions
+        refreshConnections()
+    }
+
+    func refreshConnections() {
+        guard isViewLoaded else { return }
+        let ready = operation == nil && !requests.busy
+        for item in navigationItem.rightBarButtonItems ?? [] { item.isEnabled = ready }
         tableView.reloadData()
     }
 
@@ -158,7 +180,7 @@ final class ConnectViewController: UITableViewController {
             self?.run(String(localized: "Signing out…")) { controller in
                 try await controller.client.signOut()
                 controller.pendingEmail = nil
-                controller.onSignOut()
+                controller.accounts.onRemoved()
                 await controller.showSignInOptions()
             }
         })
@@ -215,40 +237,33 @@ final class ConnectViewController: UITableViewController {
         present(alert, animated: true)
     }
 
-    private func connect(_ environment: LinkedEnvironment) {
-        connectingID = environment.environmentId
-        tableView.reloadData()
-        run(String(localized: "Connecting…")) { controller in
-            do {
-                let saved = try await controller.client.connect(environmentID: environment.environmentId)
-                try Task.checkCancellation()
-                controller.onConnected(saved)
-            } catch EnvironmentAuthError.approvalPending {
-                let code = ConnectRelay.verificationCode(try await EnvironmentAuth.shared.thumbprint())
-                try Task.checkCancellation()
-                let alert = UIAlertController(
-                    title: code,
-                    message: String(localized: "In Sharing & access on \(environment.label), approve this device if the code matches."),
-                    preferredStyle: .alert
-                )
-                alert.addAction(UIAlertAction(title: String(localized: "Cancel"), style: .cancel))
-                alert.addAction(UIAlertAction(title: String(localized: "Continue"), style: .default) { [weak controller] _ in
-                    controller?.connect(environment)
-                })
-                controller.present(alert, animated: true)
-            }
+    private func connect(_ id: String) {
+        guard listing, operation == nil else { return }
+        requests.start(id) { [client] in
+            try await client.connect(environmentID: id)
+        } approvalCode: {
+            ConnectRelay.verificationCode(try await EnvironmentAuth.shared.thumbprint())
+        } saved: { [accounts] in
+            accounts.didSave($0)
+        } changed: { [weak self] in
+            self?.refreshConnections()
         }
     }
 
     override func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
 
+    override func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
+        listing && !rows.isEmpty ? String(localized: "Turn on the machines you want to use together.") : nil
+    }
+
     override func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
-        rows.isEmpty ? nil : client.email
+        rows.isEmpty ? nil : accountEmail
     }
 
     override func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath)
         cell.backgroundColor = .black
+        cell.accessoryView = nil
         cell.accessoryType = .disclosureIndicator
         cell.accessibilityTraits = .button
         var content = cell.defaultContentConfiguration()
@@ -272,9 +287,9 @@ final class ConnectViewController: UITableViewController {
         case .environment(let environment):
             content.text = environment.label
             content.image = UIImage(systemName: "desktopcomputer")
-            if connectingID == environment.environmentId {
-                content.secondaryText = String(localized: "Connecting…")
-            }
+            content.secondaryTextProperties.numberOfLines = 0
+            cell.accessoryType = .none
+            cell.accessoryView = machineControl(environment, content: &content)
         }
         cell.contentConfiguration = content
         return cell
@@ -287,7 +302,74 @@ final class ConnectViewController: UITableViewController {
         case .provider(_, let strategy): signIn(provider: strategy)
         case .email: enterEmailOrCode(isCode: false)
         case .code: enterEmailOrCode(isCode: true)
-        case .environment(let environment): connect(environment)
+        case .environment(let environment):
+            let id = environment.environmentId
+            if case .connecting = requests.states[id] {
+                cancel(id)
+            } else if requests.states[id] == nil, accounts.saved.contains(where: { $0.id == id && $0.isCloud }) {
+                accounts.setEnabled(id, !accounts.enabled(id))
+            } else {
+                connect(id)
+            }
         }
+    }
+
+    private func cancel(_ id: String) {
+        requests.cancel(id)
+        refreshConnections()
+    }
+
+    private func machineControl(_ environment: LinkedEnvironment, content: inout UIListContentConfiguration) -> UIView {
+        let id = environment.environmentId
+        let saved = accounts.saved.first { $0.id == id }
+        let retry = UIAction { [weak self] _ in self?.connect(id) }
+        func button(_ title: String, action: UIAction? = nil) -> UIButton {
+            var config = UIButton.Configuration.plain()
+            config.title = title
+            let button = UIButton(configuration: config)
+            button.addAction(action ?? retry, for: .touchUpInside)
+            button.isEnabled = operation == nil
+            button.sizeToFit()
+            return button
+        }
+        switch requests.states[id] {
+        case .connecting:
+            content.secondaryText = String(localized: "Connecting…")
+            return button(String(localized: "Cancel"), action: UIAction { [weak self] _ in self?.cancel(id) })
+        case .approval(let code):
+            content.secondaryText = code + "\n" + String(localized: "In Sharing & access on \(environment.label), approve this device if the code matches.")
+            return button(String(localized: "Continue"))
+        case .failed(let message):
+            content.secondaryText = message
+            content.secondaryTextProperties.color = .systemOrange
+            return button(String(localized: "Retry"))
+        case nil: break
+        }
+        if let saved {
+            content.secondaryText = [accounts.connectionLabel(id), saved.address].joined(separator: " · ")
+            if !saved.isCloud { return button(String(localized: "Use T3 Connect")) }
+        } else {
+            content.secondaryText = environment.endpoint?.httpBaseUrl.host()
+        }
+        let toggle = machineSwitch(name: environment.label, enabled: saved != nil && accounts.enabled(id)) { [weak self] enabled in
+            guard let self, operation == nil else { return }
+            if saved != nil { accounts.setEnabled(id, enabled) }
+            else if enabled { connect(id) }
+        }
+        toggle.isEnabled = operation == nil
+        guard saved != nil else { return toggle }
+        var config = UIButton.Configuration.plain()
+        config.image = UIImage(systemName: "arrow.clockwise")
+        let reconnect = UIButton(configuration: config)
+        reconnect.addAction(retry, for: .touchUpInside)
+        reconnect.accessibilityLabel = String(localized: "Reconnect \(environment.label)")
+        reconnect.isEnabled = operation == nil
+        reconnect.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        reconnect.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+        let controls = UIStackView(arrangedSubviews: [reconnect, toggle])
+        controls.alignment = .center
+        controls.spacing = 8
+        controls.frame.size = controls.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
+        return controls
     }
 }

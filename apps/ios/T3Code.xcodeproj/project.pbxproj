@@ -197,6 +197,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 3DDD7AE25585C35AAA0B822B /* Build configuration list for PBXNativeTarget "T3Code" */;
 			buildPhases = (
+				A95863E511EECE0F3D6E30A7 /* Check iPhone Duo SDK */,
 				8B2C9B791F8C203B4259C7C1 /* Sources */,
 				8BD204B7D5C77D48EA454F46 /* Resources */,
 				1352AE5242BBA5613892014E /* Frameworks */,
@@ -245,6 +246,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = 2022A33597376906ECBFE87D /* Build configuration list for PBXNativeTarget "T3CodePersonal" */;
 			buildPhases = (
+				9C80E00C4B3EFC46FAD8722E /* Check iPhone Duo SDK */,
 				6355A210359BB3A3C76F88E9 /* Sources */,
 				341FF15CBDA299F07141550A /* Resources */,
 				2108388F383776C1297406BE /* Frameworks */,
@@ -363,6 +365,47 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		9C80E00C4B3EFC46FAD8722E /* Check iPhone Duo SDK */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Check iPhone Duo SDK";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 1;
+			shellPath = /bin/sh;
+			shellScript = "if ! [ \"$SDK_VERSION_ACTUAL\" -ge 270100 ]; then\n  echo \"error: Archive with the iOS 27.1 SDK or later for full-screen iPhone Duo support.\"\n  exit 1\nfi\n";
+		};
+		A95863E511EECE0F3D6E30A7 /* Check iPhone Duo SDK */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Check iPhone Duo SDK";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 1;
+			shellPath = /bin/sh;
+			shellScript = "if ! [ \"$SDK_VERSION_ACTUAL\" -ge 270100 ]; then\n  echo \"error: Archive with the iOS 27.1 SDK or later for full-screen iPhone Duo support.\"\n  exit 1\nfi\n";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		182CE30108F3C4259FB8ED88 /* Sources */ = {
@@ -524,7 +567,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
 				ENABLE_NS_ASSERTIONS = NO;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
@@ -625,7 +668,7 @@
 				CLANG_WARN_UNREACHABLE_CODE = YES;
 				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
 				COPY_PHASE_STRIP = NO;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 2;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_STRICT_OBJC_MSGSEND = YES;
 				ENABLE_TESTABILITY = YES;

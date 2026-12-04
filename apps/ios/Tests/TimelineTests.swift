@@ -314,12 +314,17 @@ final class TimelineTests: XCTestCase {
 
     @MainActor
     func testStreamingKeepsReadingPositionWhenReturningToAnEvictedLongReply() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
         let timeline = TimelineViewController()
-        timeline.view.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
+        window.rootViewController = timeline
+        window.isHidden = false
+        defer { window.isHidden = true }
         timeline.view.layoutIfNeeded()
+        let reply = (0..<800).map { "Paragraph \($0) in a long reply." }.joined(separator: "\n\n")
         var items = (0..<280).map { index in
             TimelineItem(id: "\(index)", kind: .assistant,
-                         text: index == 10 ? String(repeating: "A long reply.\n\n", count: 80) : "Reply \(index)")
+                         text: index == 10 ? reply : "Reply \(index)")
         }
         timeline.display(items)
         while let task = timeline.rendering { await task.value }
@@ -335,12 +340,32 @@ final class TimelineTests: XCTestCase {
         }
 
         // An update can arrive after a fling but before text is ready again.
-        list.contentOffset.y = try top(10) + 850
+        timeline.didReceiveMemoryWarning()
+        let path = IndexPath(item: 10, section: 0)
+        let height = try XCTUnwrap(list.layoutAttributesForItem(at: path)).frame.height
+        for fraction in [0.7, 0.4] {
+            list.contentOffset.y = try top(10) + fraction * height
+            list.layoutIfNeeded()
+            let cell = try XCTUnwrap(list.cellForItem(at: path))
+            cell.layoutIfNeeded()
+            let body = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+            let visible = body.convert(list.bounds, from: list).intersection(body.bounds)
+            XCTAssertFalse(visible.isEmpty)
+            guard !visible.isEmpty else { continue }
+            let glyphs = body.layoutManager.glyphRange(forBoundingRect: visible, in: body.textContainer)
+            XCTAssertGreaterThan(glyphs.length, 0)
+            XCTAssertTrue(body.layoutManager.boundingRect(forGlyphRange: glyphs, in: body.textContainer).intersects(visible))
+            XCTAssertLessThan(body.textStorage.length, reply.utf16.count)
+        }
+        let offset = list.contentOffset.y - (try top(10))
         items[items.count - 1] = TimelineItem(id: "279", kind: .assistant, text: "Still working", isStreaming: true)
         timeline.display(items)
-        XCTAssertEqual(list.contentOffset.y - (try top(10)), 850, accuracy: 1)
+        XCTAssertEqual(list.contentOffset.y - (try top(10)), offset, accuracy: 1)
         while let task = timeline.rendering { await task.value }
-        XCTAssertEqual(list.contentOffset.y - (try top(10)), 850, accuracy: 1)
+        XCTAssertEqual(list.contentOffset.y - (try top(10)), offset, accuracy: 1)
+        let cell = try XCTUnwrap(list.cellForItem(at: path))
+        let body = try XCTUnwrap(cell.contentView.subviews.compactMap { $0 as? UITextView }.first)
+        XCTAssertTrue(body.text.contains("Paragraph 799"))
     }
 
     func testMultipleMeasurementsChangeOnlySubsequentBoundaries() {
@@ -670,6 +695,46 @@ final class TimelineTests: XCTestCase {
         XCTAssertEqual(session.highlightedResultIndex, 0)
         XCTAssertNil(timeline.historyTarget)
         XCTAssertLessThan(timeline.scrollView.contentOffset.y, 1)
+    }
+
+    @MainActor
+    func testFindLoadsOneGapWithALocalMatchAndKeepsItsHighlight() async throws {
+        let timeline = makeTimeline()
+        let interaction = UIFindInteraction(sessionDelegate: timeline)
+        let session = try XCTUnwrap(timeline.findInteraction(interaction, sessionFor: timeline.view) as? TimelineFindSession)
+        let recent = TimelineItem(id: "recent", kind: .assistant, text: "Needle")
+        let older = TimelineItem(id: "older", kind: .assistant, text: "Needle")
+        let gap = HistoryGap(seamItemID: recent.id, cursor: "gap", ordinal: 10, afterOrdinal: 1)
+        var requests: [TimelineRequest] = []
+        var highlighted: [String?] = []
+        var more = false
+        timeline.onLoadEarlier = { requests.append($0) }
+        session.onHighlight = { match, _ in highlighted.append(match?.id) }
+        session.showMore = { more = $0 }
+        timeline.display([recent], hasEarlier: true, gaps: [gap])
+        session.performSearch(query: "needle", options: nil)
+        await session.searching?.value
+        XCTAssertTrue(more)
+        XCTAssertEqual(highlighted, [recent.id])
+        XCTAssertTrue(requests.isEmpty)
+        session.continueSearch()
+        await session.searching?.value
+        XCTAssertEqual(requests, [.gap(recent.id)])
+        timeline.display([recent], hasEarlier: true, gaps: [gap], loading: .gap(recent.id))
+        await session.searching?.value
+        XCTAssertFalse(more)
+        timeline.display([older, recent], hasEarlier: true)
+        await session.searching?.value
+        XCTAssertTrue(more)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertEqual(session.resultCount, 2)
+        XCTAssertEqual(session.highlightedResultIndex, 1)
+        XCTAssertEqual(highlighted, [recent.id])
+        session.highlightNextResult(in: .backward)
+        XCTAssertEqual(highlighted, [recent.id, older.id])
+        timeline.display([older, recent])
+        await session.searching?.value
+        XCTAssertFalse(more)
     }
 
     @MainActor

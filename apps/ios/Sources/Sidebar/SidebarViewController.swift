@@ -2,6 +2,7 @@ import UIKit
 
 final class SidebarViewController: UITableViewController, UISearchBarDelegate {
     var returnButton: UIBarButtonItem? { didSet { if isViewLoaded { updateButtons() } } }
+    var allMachines: UIAction? { didSet { if isViewLoaded { updateButtons() } } }
     var workspace: WorkspaceData?
     var environmentID = "" {
         didSet {
@@ -241,7 +242,8 @@ final class SidebarViewController: UITableViewController, UISearchBarDelegate {
             image: UIImage(systemName: "gearshape"), primaryAction: UIAction { [weak self] _ in self?.onSettings?() }
         )
         settings.accessibilityLabel = String(localized: "Settings and environments")
-        navigationItem.leftBarButtonItems = [returnButton, settings].compactMap { $0 }
+        let back = returnButton ?? allMachines.map { UIBarButtonItem(primaryAction: $0) }
+        navigationItem.leftBarButtonItems = [back, settings].compactMap { $0 }
         let filtered = filter.archived || filter.projectID != nil || filter.scope != .all || tagVisibility.isFiltering
         let options = UIBarButtonItem(
             image: UIImage(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle"),

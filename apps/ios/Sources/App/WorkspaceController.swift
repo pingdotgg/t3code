@@ -9,15 +9,36 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var onSettings: (() -> Void)?
     var onReconnect: (() -> Void)?
     var onSwitch: ((SavedEnvironment, WorkspaceRoute?) -> Void)?
-    weak var parentMachine: WorkspaceController?
+    weak var sessions: WorkspaceSessions?
+    private(set) var detailReturnButton: UIBarButtonItem?
+    weak var parentMachine: WorkspaceController? {
+        didSet {
+            sidebar.returnButton = visitCloseButton()
+            detailReturnButton = visitCloseButton()
+            for page in openChats { page.viewIfLoaded?.setNeedsLayout() }
+        }
+    }
+    private let primaryNavigation = WorkspaceColumn()
+    var inbox: MachinesViewController? { primaryNavigation.viewControllers.first as? MachinesViewController }
+
+    func setInbox(_ inbox: MachinesViewController?) {
+        let root: UIViewController = inbox ?? sidebar
+        guard primaryNavigation.viewControllers.first !== root else { return }
+        primaryNavigation.setViewControllers([root] + primaryNavigation.viewControllers.dropFirst(), animated: false)
+    }
+
+    func composeFromList() {
+        if inbox != nil { sessions?.compose() } else { sidebar.newThread() }
+    }
     let sidebar = SidebarViewController()
     private let detailNavigation = WorkspaceColumn()
     var chat: ChatController? { detailNavigation.topViewController as? ChatController }
     private weak var selectedChat: ChatController?
     private var bookmarks: ReadingPositions
     private var geometry: WorkspaceGeometry?
-    private var hasHinge = false
+    private(set) var hasHinge = false
     private var savedSidebarMode: DisplayMode?
+    private var wideSidebarMode: DisplayMode = .oneBesideSecondary
     private weak var inspector: WorkspaceColumn?
     private weak var pendingFold: SheetDismissal?
     var sideChat: ChatController? { inspector?.topViewController as? ChatController }
@@ -29,6 +50,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
     private var threadTools: ThreadTools?
     private var tasks: [Task<Void, Never>] = []
+    private var stopped = false
     private(set) var receivedShell = false
     private(set) var snapshot = ShellSnapshot()
     weak var palette: CommandPalette?
@@ -40,6 +62,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     var pendingThread: ThreadDestination?
     var projects: [Project] { snapshot.projects }
     private var needsAccount = false
+    var requiresSignIn: Bool { needsAccount }
     private var pendingProject: String?
     private var pendingPin: (id: String, key: String)?
     private var restoredSelection = false
@@ -69,7 +92,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sidebar.navigationItem.backButtonDisplayMode = .minimal
         sidebar.navigationItem.titleMenuProvider = { [weak self] _ in self?.destinations() }
         wireSidebar()
-        setViewController(WorkspaceColumn(rootViewController: sidebar), for: .primary)
+        primaryNavigation.setViewControllers([sidebar], animated: false)
+        setViewController(primaryNavigation, for: .primary)
         setViewController(detailNavigation, for: .secondary)
         showPlaceholder()
     }
@@ -78,6 +102,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        restoreIfNeeded()
         checkSharedItems()
     }
 
@@ -86,18 +111,27 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         view.backgroundColor = .black
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
+            sidebar.registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { [weak self] (_: SidebarViewController, _) in
+                self?.updateWorkspaceButtons()
+            }
             registerForTraitChanges(UITraitCollection.systemTraitsAffectingVerticalBarEdge) { (controller: WorkspaceController, _) in
                 controller.view.setNeedsLayout()
                 controller.chat?.viewIfLoaded?.setNeedsLayout()
+                controller.sideChat?.viewIfLoaded?.setNeedsLayout()
             }
             view.addInteraction(UIHingeInteraction { [weak self] _, update in
                 guard let self, !hasHinge, update.hinge != nil else { return }
                 hasHinge = true
                 view.setNeedsLayout()
+                chat?.viewIfLoaded?.setNeedsLayout()
             })
         }
         #endif
-        subscribe()
+        start()
+    }
+
+    func start() {
+        if !stopped && tasks.isEmpty { subscribe() }
     }
 
     override func viewWillLayoutSubviews() {
@@ -105,7 +139,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         var division: CGRect?
         #if canImport(UIKit, _version: 9127.0.85)
         if #available(iOS 27.1, *) {
-            division = view.reservedRegions(kind: .division).first(where: { $0.isActive })?.frame
+            // The inner display can lay out before the first hinge update.
+            let folds = view.reservedRegions(kind: .division, options: .includeInactive)
+            if !folds.isEmpty { hasHinge = true }
+            division = folds.first(where: { $0.isActive })?.frame
         }
         #endif
         let next = WorkspaceGeometry(size: view.bounds.size, insets: view.safeAreaInsets,
@@ -115,7 +152,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let changedPlacement = next.supportsInspectorColumn != geometry?.supportsInspectorColumn
         geometry = next
         updateSidebar()
-        maximumPrimaryColumnWidth = max(380, next.sidebar)
+        let maximum = next.pinsSidebar ? next.sidebar : max(380, next.sidebar)
+        if maximum > maximumPrimaryColumnWidth { maximumPrimaryColumnWidth = maximum }
+        minimumPrimaryColumnWidth = next.pinsSidebar ? next.sidebar : 280
+        maximumPrimaryColumnWidth = maximum
         preferredPrimaryColumnWidth = next.sidebar
         if #available(iOS 26, *) {
             minimumSecondaryColumnWidth = 320
@@ -141,6 +181,11 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // UIKit can hide the sidebar before the first narrow layout. Remember
+        // the user's choice while the wide layout is still on screen.
+        if !isCollapsed, geometry?.overlay == false, savedSidebarMode == nil, transitionCoordinator == nil {
+            wideSidebarMode = displayMode == .secondaryOnly ? .secondaryOnly : .oneBesideSecondary
+        }
         // UIKit can hide the inspector without sending didHide for that column.
         if #available(iOS 26, *), canShowBesideChat, let inspector,
            viewController(for: .inspector) === inspector, !isShowing(.inspector) {
@@ -202,7 +247,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
 
     func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
         if let child = presentationController.presentedViewController as? WorkspaceController {
-            child.stop()
+            for visit in child.openWorkspaces.reversed() { visit.finishVisit() }
         }
         if inspector === presentationController.presentedViewController {
             if let sideChat { saveReadingPosition(of: sideChat) }
@@ -237,6 +282,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         sidebar.onTagVisibilityChange = { [weak self] in
             self?.palette?.dismiss(animated: true)
             self?.restoreIfNeeded()
+            if let self { sessions?.changed(self) }
         }
         sidebar.onSelectMessage = { [weak self] thread, query in
             self?.open(thread)
@@ -268,7 +314,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
             switch action {
             case .archive(let archive):
                 try await commands.setArchived(threadID: thread.id, archived: archive)
-                if archive, self?.chat?.threadID == thread.id { self?.recordSelection(nil); self?.showPlaceholder() }
+                if archive, self?.chat?.threadID == thread.id { self?.showPlaceholder(); self?.recordSelection(nil) }
             case .pin(let value): try await self?.pin(thread, pinned: value)
             case .settle(let value): try await commands.setSettled(thread, settled: value)
             case .snooze(let until): try await commands.snooze(threadID: thread.id, until: until)
@@ -308,7 +354,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         config.text = String(localized: "Select a thread")
         if canWrite {
             config.button.title = String(localized: "New thread")
-            config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.sidebar.newThread() }
+            config.buttonProperties.primaryAction = UIAction { [weak self] _ in self?.composeFromList() }
         }
         empty.contentUnavailableConfiguration = config
         detailNavigation.setViewControllers([empty], animated: false)
@@ -431,7 +477,9 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func recordSelection(_ id: String?) {
+        guard !stopped else { return }
         sidebar.select(threadID: id)
+        sessions?.changed(self)
         if let id, let thread = chat?.thread, thread.id == id {
             HomeShortcuts.update(environment: environment, thread: thread)
         }
@@ -448,7 +496,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     func saveReadingPosition(of chat: ChatController) {
-        guard let id = chat.threadID, chat.detail != nil else { return }
+        guard !stopped, let id = chat.threadID, chat.detail != nil else { return }
         bookmarks[id] = chat.timeline.bookmark
     }
 
@@ -457,10 +505,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         // Check the settled hierarchy before treating disappearance as Back.
         DispatchQueue.main.async { [weak self, weak controller] in
             guard let self, let controller, chat === controller, isCollapsed,
-                  controller.viewIfLoaded?.window == nil, sidebar.viewIfLoaded?.window != nil else { return }
+                  controller.viewIfLoaded?.window == nil, primaryNavigation.viewIfLoaded?.window != nil else { return }
             saveReadingPosition()
-            recordSelection(nil)
             showPlaceholder()
+            recordSelection(nil)
         }
     }
 
@@ -509,7 +557,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         let hideForInspector = inspector != nil && geometry.supportsInspectorColumn && !geometry.roomForThree
         if geometry.overlay || hideForInspector {
             if savedSidebarMode == nil {
-                savedSidebarMode = !isCollapsed && displayMode == .secondaryOnly ? .secondaryOnly : .oneBesideSecondary
+                savedSidebarMode = geometry.overlay ? wideSidebarMode
+                    : (!isCollapsed && displayMode == .secondaryOnly ? .secondaryOnly : .oneBesideSecondary)
             }
             preferredSplitBehavior = geometry.overlay ? .overlay : .tile
             preferredDisplayMode = geometry.overlay && chat == nil ? .oneOverSecondary : .secondaryOnly
@@ -541,8 +590,10 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func subscribe() {
+        guard !stopped else { return }
         tasks.forEach { $0.cancel() }
-        shellError = nil
+        let canRead = environment.permissions.contains("orchestration:read")
+        shellError = canRead ? nil : String(localized: "No permission to read threads")
         catalogError = nil
         tasks = [
             Task { [weak self, rpc] in
@@ -562,6 +613,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                 }
             },
             Task { [weak self, data] in
+                guard canRead else { return }
                 do {
                     for try await value in await data.shell() {
                         guard !Task.isCancelled, let self else { return }
@@ -573,6 +625,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         }) { self.pendingPin = nil }
                         linkReview?.update(projects: projects, threads: value.threads, catalog: catalog)
                         sidebar.display(value)
+                        sessions?.changed(self)
                         let writable = canWrite && !value.isCached
                         if sidebar.canWrite != writable { sidebar.canWrite = writable }
                         if pendingCompose && !value.isCached { follow(.compose) }
@@ -598,6 +651,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
                         sidebar.scratchWorkspaceRoot = value.scratchWorkspaceRoot
                         sidebar.hiddenTags = value.hiddenThreadTags
                         sidebar.tagSettingsUnavailable = false
+                        sessions?.changed(self)
                         if pendingCompose { follow(.compose) }
                         restoreIfNeeded()
                         linkReview?.update(projects: projects, threads: snapshot.threads, catalog: value)
@@ -618,7 +672,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     private func restoreIfNeeded() {
-        guard !restoredSelection, receivedShell, sidebar.hasTagSettings || catalogError != nil else { return }
+        guard !stopped, viewIfLoaded?.window != nil, !restoredSelection, receivedShell, sidebar.hasTagSettings || catalogError != nil else { return }
         if let id = UserDefaults.standard.string(forKey: selectionKey),
            !snapshot.isCached || snapshot.cachedThreadIDs.contains(id),
            let thread = sidebar.visibleThreads(snapshot.threads).first(where: { $0.id == id }) {
@@ -637,6 +691,7 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
         updateWorkspaceButtons()
         threadTools?.updateButtons()
         sidebar.statusMessage = transportError ?? shellError ?? catalogError ?? cachedMessage
+        sessions?.changed(self, status: true)
         chat?.setConnectionMessage(connectionMessage)
         sideChat?.setConnectionMessage(connectionMessage)
     }
@@ -656,11 +711,12 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     func wake() { Task { [rpc] in await rpc.wake() } }
 
     func stop() {
-        (presentedViewController as? WorkspaceController)?.stop()
+        guard !stopped else { return }
+        stopped = true
+        if let child = presentedViewController as? WorkspaceController, child.sessions == nil { child.stop() }
         cancelOpening()
         tasks.forEach { $0.cancel() }
-        chat?.stop()
-        sideChat?.stop()
+        for page in openChats { page.stop() }
         Task { [rpc] in await rpc.close() }
     }
 
@@ -692,6 +748,8 @@ final class WorkspaceController: UISplitViewController, UISplitViewControllerDel
     }
 
     @objc private func jump(_ command: UIKeyCommand) {
-        if let key = command.input, let number = Int(key) { sidebar.jumpToThread(at: number - 1) }
+        guard let key = command.input, let number = Int(key) else { return }
+        if let inbox { inbox.jumpToThread(at: number - 1) }
+        else { sidebar.jumpToThread(at: number - 1) }
     }
 }

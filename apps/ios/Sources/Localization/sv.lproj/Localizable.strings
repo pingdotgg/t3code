@@ -461,6 +461,7 @@
 "Editing queued message" = "Redigerar köat meddelande";
 "Email address" = "E-postadress";
 "Empty folder" = "Tom mapp";
+"Enable %@" = "Aktivera %@";
 "Enabled" = "Aktiverad";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Ange 1 till 1440 minuter. Lämna tomt för ingen gräns.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Ange 10 till 3600 sekunder. Lämna tomt för 120.";
@@ -669,6 +670,7 @@
 "Looking up repository…" = "Söker efter arkiv…";
 "Machine linked" = "Datorn har länkats";
 "Machines" = "Datorer";
+"Manage T3 Connect" = "Hantera T3 Connect";
 "Mark as unviewed" = "Markera som ej sedd";
 "Mark as viewed" = "Markera som sedd";
 "Mark read" = "Markera som läst";
@@ -920,6 +922,7 @@
 "Recent deliveries" = "Senaste leveranser";
 "Recently updated" = "Nyligen uppdaterade";
 "Reconnect" = "Anslut igen";
+"Reconnect %@" = "Anslut till %@ igen";
 "Reconnecting…" = "Återansluter…";
 "Recursive" = "Rekursivt";
 "References" = "Referenser";
@@ -1411,6 +1414,7 @@
 "Turn off" = "Stäng av";
 "Turn on" = "Slå på";
 "Turn on T3 Connect in Sharing & access on your computer." = "Aktivera T3 Connect under Delning och åtkomst på datorn.";
+"Turn on the machines you want to use together." = "Aktivera de datorer du vill använda samtidigt.";
 "Ultrafast" = "Ultrasnabb";
 "Unarchive" = "Avarkivera";
 "Uncached input" = "Ej cachade indata";
@@ -1462,6 +1466,7 @@
 "Use local branch" = "Använd lokal gren";
 "Use project default" = "Använd projektets standardvärde";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "Använd anropsfält som {{body.issue.title}} i instruktionen. Hämta webhookens URL i datorappen eller på webben när du har sparat.";
+"Use T3 Connect" = "Använd T3 Connect";
 "Use the full sign-in page to finish signing in." = "Slutför inloggningen på den fullständiga inloggningssidan.";
 "Use the keyboard button to type in the selected field." = "Använd tangentbordsknappen för att skriva i det valda fältet.";
 "Use this value" = "Använd det här värdet";

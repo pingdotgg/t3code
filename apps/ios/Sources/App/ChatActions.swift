@@ -263,11 +263,14 @@ struct WorkspaceLink: Equatable {
     var line: Int?
 
     init(_ url: URL) {
-        path = url.path(percentEncoded: false)
+        // A link bridged through attributed text can lose its relative path and
+        // fragment in URL's accessors on iOS 27.1. Reparse the serialized link.
+        let parts = URLComponents(string: url.absoluteString)
+        path = parts?.path ?? ""
         if let match = path.firstMatch(of: #/:([0-9]+)(?::[0-9]+)?$/#) {
             line = Int(match.1)
             path.removeSubrange(match.range)
-        } else if let fragment = url.fragment {
+        } else if let fragment = parts?.fragment {
             line = Int(fragment.drop(while: { $0 == "L" }).prefix(while: \.isNumber))
         }
     }

@@ -4,38 +4,60 @@ struct WorkspaceGeometry: Equatable {
     var sidebar: CGFloat
     var inspector: CGFloat
     var overlay: Bool
+    var pinsSidebar: Bool
     var supportsInspectorColumn: Bool
     var roomForThree: Bool
 
     init(size: CGSize, insets: UIEdgeInsets, hinge: Bool, division: CGRect?, rightToLeft: Bool = false) {
         let width = max(0, size.width - insets.left - insets.right)
-        let seam = division.flatMap { rect -> CGFloat? in
-            let left = rect.minX - insets.left
-            let right = size.width - insets.right - rect.maxX
-            guard rect.height >= size.height / 2, (rightToLeft ? right : left) >= 280,
-                  (rightToLeft ? left : right) >= 320 else { return nil }
-            return rightToLeft ? size.width - rect.midX : rect.midX
+        // The chat changes sides when an inspector replaces the sidebar.
+        var leading = width, trailing = width
+        var seam: CGFloat?
+        if let fold = division, fold.height > fold.width, fold.intersects(CGRect(origin: .zero, size: size)) {
+            let left = fold.minX - insets.left
+            let right = size.width - fold.maxX - insets.right
+            (leading, trailing) = rightToLeft ? (right, left) : (left, right)
+            seam = rightToLeft ? size.width - fold.midX : fold.midX
         }
-        overlay = seam == nil && (width < 600 || (hinge && size.width < size.height))
-        sidebar = seam ?? (overlay ? min(350, width) : min(380, max(280, (width * 0.32).rounded())))
-        supportsInspectorColumn = size.width >= 820 && width >= 600
-        inspector = max(260, min(size.width - 320, seam.map { size.width - $0 } ?? (width * 0.40).rounded()))
+        overlay = width < 600 || leading < 280 || trailing < 320 || (hinge && size.width < size.height)
+        pinsSidebar = seam != nil && !overlay
+        sidebar = overlay ? min(350, width) : seam ?? min(380, max(280, (width * 0.32).rounded()))
+        supportsInspectorColumn = size.width >= 820 && width >= 600 && leading >= 320 && trailing >= 260
+        inspector = max(260, min(width - 320, seam.map { size.width - $0 } ?? (width * 0.40).rounded()))
         roomForThree = width - sidebar - inspector >= 320
     }
 
     // UIKit reports a fold in each column's coordinates. A column can overlap
     // just the edge of the fold, or span both halves when its neighbor is hidden.
-    static func clearance(bounds: CGRect, safe: UIEdgeInsets, divisions: [CGRect], occlusions: [CGRect] = []) -> UIEdgeInsets {
+    static func columnInsets(bounds: CGRect, safe: UIEdgeInsets, divisions: [CGRect]) -> UIEdgeInsets {
         var left = bounds.minX + safe.left
         var right = bounds.maxX - safe.right
-        var bottom = bounds.maxY - safe.bottom
-        for region in divisions where region.height >= bounds.height / 2 {
+        for region in divisions where region.height > region.width {
             let fold = bounds.intersection(region)
             guard !fold.isEmpty, fold.maxX > left, fold.minX < right else { continue }
             if right - fold.maxX >= fold.minX - left { left = fold.maxX }
             else { right = fold.minX }
         }
-        for region in occlusions where region.maxY >= bottom && region.minY < bottom && region.maxX > left && region.minX < right {
+        return UIEdgeInsets(top: 0, left: left - bounds.minX - safe.left, bottom: 0, right: bounds.maxX - right - safe.right)
+    }
+
+    // Keep scrolling continuous in laptop pose. Only lift fixed controls if
+    // their resting position above the keyboard would put them across the fold.
+    static func composerInsets(bounds: CGRect, safe: UIEdgeInsets, divisions: [CGRect], occlusions: [CGRect],
+                               controlsHeight: CGFloat, keyboardTop: CGFloat? = nil) -> UIEdgeInsets {
+        guard controlsHeight > 0 else { return .zero }
+        var left = bounds.minX + safe.left
+        var right = bounds.maxX - safe.right
+        var bottom = bounds.maxY - safe.bottom
+        func coversControls(_ region: CGRect) -> Bool {
+            let edge = min(bottom, keyboardTop ?? bottom)
+            return region.minY < edge && region.maxY > max(bounds.minY + safe.top, edge - controlsHeight)
+                && region.maxX > left && region.minX < right
+        }
+        for fold in divisions where fold.width > fold.height && coversControls(fold) {
+            bottom = max(bounds.minY, fold.minY)
+        }
+        for region in occlusions where coversControls(region) {
             let spaceBefore = region.minX - left
             let spaceAfter = right - region.maxX
             if max(spaceBefore, spaceAfter) < 280 { bottom = max(bounds.minY, region.minY) }
@@ -53,10 +75,15 @@ class WorkspaceColumn: UINavigationController {
         super.viewDidLayoutSubviews()
         guard #available(iOS 27.1, *), view.window != nil else { return }
         var safe = view.safeAreaInsets
-        safe.left -= additionalSafeAreaInsets.left
-        safe.right -= additionalSafeAreaInsets.right
-        let folds = view.reservedRegions(kind: .division).filter(\.isActive).map(\.frame)
-        let extra = WorkspaceGeometry.clearance(bounds: view.bounds, safe: safe, divisions: folds)
+        safe.left = max(0, safe.left - additionalSafeAreaInsets.left)
+        safe.right = max(0, safe.right - additionalSafeAreaInsets.right)
+        let folds = view.reservedRegions(kind: .division).map(\.frame)
+        var extra = WorkspaceGeometry.columnInsets(bounds: view.bounds, safe: safe, divisions: folds)
+        // UIKit rounds safe areas to pixels. Apply that rounding before comparing
+        // the next inset so fractional fold coordinates settle in one pass.
+        let scale = max(1, traitCollection.displayScale)
+        extra.left = ceil(extra.left * scale) / scale
+        extra.right = ceil(extra.right * scale) / scale
         if extra != additionalSafeAreaInsets { additionalSafeAreaInsets = extra }
     }
     #endif

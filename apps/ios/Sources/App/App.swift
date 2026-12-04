@@ -8,7 +8,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     private var rootWorkspace: WorkspaceController? { window?.rootViewController as? WorkspaceController }
     private var workspace: WorkspaceController? { rootWorkspace?.visibleWorkspace }
-    private let activeKey = "activeEnvironment"
+    private let sessions = WorkspaceSessions()
+    private weak var settings: AccountsViewController?
     private var restoring: Task<Void, Never>?
     private var pendingRoute: WorkspaceRoute?
     private var incomingURL: URL?
@@ -24,6 +25,9 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         // Hosted tests supply their own windows and must never reconnect a saved account.
         guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
         incomingURL = connectionOptions.urlContexts.first?.url
+        sessions.configure = { [weak self] in self?.configure($0) }
+        sessions.onActivate = { [weak self] target, done in self?.activate(target, then: done) }
+        sessions.onStatus = { [weak self] in self?.settings?.refreshConnections() }
         HomeShortcuts.update()
         if let item = connectionOptions.shortcutItem { pendingRoute = shortcut(item) }
         restore()
@@ -35,8 +39,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             do {
                 let saved = try await EnvironmentAuth.shared.saved()
                 guard !Task.isCancelled else { return }
-                let id = UserDefaults.standard.string(forKey: activeKey)
-                activate(saved.first { $0.id == id } ?? saved.first)
+                sessions.restore(saved)
+                activate(sessions.preferred)
             } catch {
                 activate(nil)
                 window?.rootViewController?.reportFailure(error)
@@ -50,14 +54,14 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
 
     func sceneDidBecomeActive(_ scene: UIScene) {
-        for controller in rootWorkspace?.openWorkspaces ?? [] { controller.wake() }
+        for controller in sessions.machines { controller.wake() }
         workspace?.checkSharedItems()
         let nav = window?.rootViewController as? UINavigationController
         (nav?.viewControllers.first as? AccountsViewController)?.refreshSharedItems()
     }
 
     func sceneDidEnterBackground(_ scene: UIScene) {
-        let open = rootWorkspace?.openWorkspaces ?? []
+        let open = sessions.machines
         for controller in open { controller.saveReadingPosition() }
         ComposerDrafts.persist()
         guard !open.isEmpty else { return }
@@ -71,7 +75,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidDisconnect(_ scene: UIScene) {
         restoring?.cancel()
-        rootWorkspace?.stop()
+        sessions.stop()
     }
 
     func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
@@ -114,7 +118,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     private func presentPairing(_ url: URL) {
         guard url.scheme == "t3code-native", url.host == "pair" else { return }
-        let form = PairViewController(onConnected: { [weak self] in self?.activate($0) })
+        let form = PairViewController(onConnected: { [weak self] in self?.openSaved($0) })
         form.incomingLink = url.absoluteString
         form.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel, primaryAction: UIAction { [weak form] _ in
             form?.dismiss(animated: true)
@@ -122,60 +126,104 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window?.rootViewController?.frontController.present(UINavigationController(rootViewController: form), animated: true)
     }
 
-    private func makeWorkspace(_ environment: SavedEnvironment) -> WorkspaceController {
-        let controller = WorkspaceController(environment: environment)
+    private func configure(_ controller: WorkspaceController) {
         controller.onSwitch = { [weak self, weak controller] next, route in
             guard let self, let controller, workspace === controller else { return }
+            if !sessions.isEnabled(next.id) { sessions.setEnabled(next.id, true) }
+            guard let target = sessions.machine(next.id) else { controller.reportFailure(WorkspaceError.missingMachine); return }
             controller.saveReadingPosition()
             if let route, route.isLinked, controller.chat != nil || controller.parentMachine != nil {
-                controller.visit(next, route: route, make: makeWorkspace)
+                controller.visit(next, route: route) { _ in target }
             } else {
-                pendingRoute = route
-                activate(next)
+                if route != nil { target.skipRestoration() }
+                activate(target) { if let route { target.follow(route) } }
             }
         }
-        controller.onSettings = { [weak self, weak controller] in
-            guard let self, let controller else { return }
-            controller.present(UINavigationController(rootViewController: accounts(for: controller)), animated: true)
-        }
+        controller.onSettings = { [weak self] in self?.showSettings() }
         controller.onReconnect = { [weak self, weak controller] in
-            guard let self, let controller else { return }
-            let accounts = accounts(for: controller)
-            let nav = UINavigationController(rootViewController: accounts)
-            controller.frontController.present(nav, animated: true) {
-                accounts.openConnection(cloud: environment.isCloud)
-            }
+            guard let controller else { return }
+            self?.showSettings(reconnect: controller.environment.isCloud)
         }
-        return controller
     }
 
-    private func activate(_ environment: SavedEnvironment?) {
-        rootWorkspace?.stop()
-        UserDefaults.standard.set(environment?.id, forKey: activeKey)
-        window?.rootViewController?.dismiss(animated: false)
-        if let environment {
-            window?.rootViewController = makeWorkspace(environment)
-        } else {
-            window?.rootViewController = UINavigationController(rootViewController: accounts(for: nil))
+    private func openSaved(_ environment: SavedEnvironment) {
+        sessions.save(environment, reconnect: sessions.machine(environment.id)?.requiresSignIn == true)
+        activate(sessions.machine(environment.id))
+    }
+
+    private func showSettings(reconnect: Bool? = nil) {
+        guard let workspace else { return }
+        let accounts = accounts(for: workspace)
+        let nav = SettingsNavigation(rootViewController: accounts)
+        nav.onClose = { [weak self] in
+            guard let self, let rootWorkspace,
+                  rootWorkspace.openWorkspaces.contains(where: { self.sessions.machine($0.environment.id) !== $0 }) else { return }
+            activate(sessions.preferred)
         }
-        if workspace != nil, let route = pendingRoute {
-            pendingRoute = nil
-            follow(route)
+        workspace.frontController.present(nav, animated: true) {
+            if let reconnect { accounts.openConnection(cloud: reconnect) }
         }
+    }
+
+    private func activate(_ target: WorkspaceController?, then done: @escaping () -> Void = {}) {
+        let previous = rootWorkspace?.openWorkspaces ?? []
+        for controller in previous { controller.saveReadingPosition() }
+        let show = { [weak self] in
+            guard let self else { return }
+            for controller in previous.dropFirst() { controller.finishVisit() }
+            sessions.display(target)
+            if let target {
+                if rootWorkspace !== target { window?.rootViewController = target }
+                if let route = pendingRoute {
+                    pendingRoute = nil
+                    follow(route)
+                }
+            } else {
+                window?.rootViewController = UINavigationController(rootViewController: accounts(for: nil))
+            }
+            done()
+        }
+        if let root = window?.rootViewController, root.presentedViewController != nil {
+            (root.presentedViewController as? SettingsNavigation)?.onClose = nil
+            root.dismiss(animated: false, completion: show)
+        } else { show() }
     }
 
     private func accounts(for workspace: WorkspaceController?) -> AccountsViewController {
-        AccountsViewController(workspace: workspace, onConnected: { [weak self] in
-            self?.workspace?.saveReadingPosition()
-            self?.activate($0)
-        },
-                               onRemoved: { [weak self] in self?.restore() },
-                               onChangedAccount: { [weak self] in
-            guard let self else { return }
-            activate(nil)
-            let nav = window?.rootViewController as? UINavigationController
-            (nav?.topViewController as? AccountsViewController)?.openConnection(cloud: true)
-        })
+        let page = AccountsViewController(workspace: workspace,
+            onConnected: { [weak self] in self?.openSaved($0) },
+            onRemoved: { [weak self] in self?.restore() },
+            onChangedAccount: { [weak self] in
+                guard let self else { return }
+                Task {
+                    do {
+                        self.sessions.restore(try await EnvironmentAuth.shared.saved())
+                        self.activate(nil) { [weak self] in self?.settings?.openConnection(cloud: true) }
+                    } catch { self.window?.rootViewController?.reportFailure(error) }
+                }
+            })
+        page.isEnabled = { [weak self] in self?.sessions.isEnabled($0) ?? false }
+        page.onSetEnabled = { [weak self] in self?.sessions.setEnabled($0, $1) }
+        page.onSaved = { [weak self] in self?.sessions.save($0, reconnect: true) }
+        page.status = { [weak self] id in
+            guard let machine = self?.sessions.machine(id) else { return nil }
+            return machine.sidebar.statusMessage ?? (machine.connected ? String(localized: "Connected") : nil)
+        }
+        settings = page
+        return page
+    }
+}
+
+// Keep the switches available while the user changes several connections.
+// Choose a replacement for a disabled machine after Settings actually closes.
+private final class SettingsNavigation: UINavigationController {
+    var onClose: (() -> Void)?
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard isBeingDismissed || presentingViewController == nil else { return }
+        let close = onClose
+        onClose = nil
+        DispatchQueue.main.async { close?() }
     }
 }
 

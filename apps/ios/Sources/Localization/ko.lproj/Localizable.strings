@@ -461,6 +461,7 @@
 "Editing queued message" = "대기 메시지 편집 중";
 "Email address" = "이메일 주소";
 "Empty folder" = "빈 폴더";
+"Enable %@" = "%@ 사용";
 "Enabled" = "사용";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "1~1440분을 입력하세요. 비워 두면 제한이 없습니다.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "10~3600초를 입력하세요. 비워 두면 120초입니다.";
@@ -669,6 +670,7 @@
 "Looking up repository…" = "저장소 조회 중…";
 "Machine linked" = "기기 연결됨";
 "Machines" = "머신";
+"Manage T3 Connect" = "T3 Connect 관리";
 "Mark as unviewed" = "미확인으로 표시";
 "Mark as viewed" = "확인함으로 표시";
 "Mark read" = "읽음으로 표시";
@@ -920,6 +922,7 @@
 "Recent deliveries" = "최근 전송";
 "Recently updated" = "최근 업데이트순";
 "Reconnect" = "다시 연결";
+"Reconnect %@" = "%@에 다시 연결";
 "Reconnecting…" = "다시 연결하는 중…";
 "Recursive" = "재귀";
 "References" = "참조";
@@ -1411,6 +1414,7 @@
 "Turn off" = "끄기";
 "Turn on" = "켜기";
 "Turn on T3 Connect in Sharing & access on your computer." = "컴퓨터의 ‘공유 및 액세스’에서 T3 Connect를 켜세요.";
+"Turn on the machines you want to use together." = "동시에 사용할 기기를 켜세요.";
 "Ultrafast" = "매우 빠름";
 "Unarchive" = "보관 해제";
 "Uncached input" = "캐시되지 않은 입력";
@@ -1462,6 +1466,7 @@
 "Use local branch" = "로컬 브랜치 사용";
 "Use project default" = "프로젝트 기본값 사용";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "프롬프트에 {{body.issue.title}} 같은 요청 필드를 사용하세요. 저장 후 데스크톱 또는 웹에서 웹훅 URL을 확인하세요.";
+"Use T3 Connect" = "T3 Connect 사용";
 "Use the full sign-in page to finish signing in." = "전체 로그인 페이지에서 로그인을 완료하세요.";
 "Use the keyboard button to type in the selected field." = "키보드 버튼을 눌러 선택한 필드에 입력하세요.";
 "Use this value" = "이 값 사용";

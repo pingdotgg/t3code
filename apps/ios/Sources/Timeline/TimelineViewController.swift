@@ -53,6 +53,7 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
     private var viewport = CGSize.zero
     private var texts: [String: TimelineText] = [:]
     private var evictedHeights: [String: CGFloat] = [:]
+    private var hasLongPreview = false
     private var readyWindow: Range<Int>?
     private(set) var rendering: Task<Void, Never>?
     private var followsEnd = true
@@ -187,7 +188,8 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         super.viewDidLayoutSubviews()
         let size = list.bounds.size
         let category = traitCollection.preferredContentSizeCategory
-        let insets = UIEdgeInsets(top: view.safeAreaInsets.top + 6, left: 0, bottom: view.safeAreaInsets.bottom + 10, right: 0)
+        let searchHeight = moreResults.map { max(44, $0.bounds.height) + 8 } ?? 0
+        let insets = UIEdgeInsets(top: view.safeAreaInsets.top + 6 + searchHeight, left: 0, bottom: view.safeAreaInsets.bottom + 10, right: 0)
         let remeasure = viewport.width != size.width || metrics.category != category || metrics.sizes != sizes
             || metrics.previews != (thumbnail != nil) || metrics.workspacePreviews != (workspaceThumbnail != nil)
         guard !updating, size.width > 0, size.height > 0,
@@ -365,6 +367,12 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
 
     private func rememberPosition(at requested: CGFloat? = nil) {
         recordedOffset = list.contentOffset.y
+        if hasLongPreview {
+            hasLongPreview = false
+            for case let cell as TimelineCell in list.visibleCells {
+                if let index = list.indexPath(for: cell)?.item { updatePreview(cell, at: index) }
+            }
+        }
         let offset = (requested ?? list.contentOffset.y) + list.contentInset.top
         let rect = CGRect(x: 0, y: offset, width: 1, height: viewport.height)
         if let index = layout.frames.rows(in: rect).first(where: { !rows[$0].range.isEmpty }) {
@@ -729,7 +737,15 @@ final class TimelineViewController: UIViewController, UICollectionViewDataSource
         }
         cell.configure(header: header, item: item,
                        text: text, metrics: metrics, userExpansion: row.userExpansion(in: items, metrics: metrics, text: text))
+        if text == nil { updatePreview(cell, at: index) }
         cell.showMatch(item?.id == match?.id ? match?.range : nil)
+    }
+
+    private func updatePreview(_ cell: TimelineCell, at index: Int) {
+        guard rows.indices.contains(index), let item = rows[index].body(in: items),
+              let height = evictedHeights[item.id], height > metrics.line * 12 else { return }
+        hasLongPreview = true
+        cell.preview(at: list.bounds.minY - layout.frames.top(index), height: height, viewport: viewport.height)
     }
 
     private func activate(_ id: TimelineRow.ID) {
@@ -848,12 +864,13 @@ extension TimelineViewController: UIFindInteractionDelegate {
     }
 
     private func showMoreResults(_ visible: Bool) {
+        guard visible != (moreResults != nil) else { return }
+        view.setNeedsLayout()
         guard visible else {
             moreResults?.removeFromSuperview()
             moreResults = nil
             return
         }
-        guard moreResults == nil else { return }
         var config = UIButton.Configuration.filled()
         config.title = String(localized: "Search older messages")
         config.image = UIImage(systemName: "arrow.up")

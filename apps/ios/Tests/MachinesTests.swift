@@ -4,11 +4,8 @@ import XCTest
 
 final class MachinesTests: XCTestCase {
     @MainActor
-    func testSearchFitsTheHeaderWhenTheSheetGetsItsWidthAfterLoading() throws {
-        let host = machine("layout")
-        let rpc = RPCClient(environmentID: host.id)
-        let data = WorkspaceData(rpc: rpc, environmentID: host.id)
-        let list = MachinesViewController(active: host, data: data, rpc: rpc) { _, _, _, _ in }
+    func testSearchFitsTheHeaderWhenTheColumnGetsItsWidthAfterLoading() throws {
+        let list = MachinesViewController()
         let header = try XCTUnwrap(list.tableView.tableHeaderView)
         let field = try XCTUnwrap(header.subviews.first { $0.accessibilityIdentifier == "machines.search" })
         for width: CGFloat in [0, 390, 700, 320] {
@@ -42,6 +39,35 @@ final class MachinesTests: XCTestCase {
         XCTAssertNotEqual(attention.id, working.id)
         XCTAssertTrue(attention.label.detail.hasPrefix("localhost:4100"))
         XCTAssertTrue(working.label.detail.hasPrefix("localhost:4200"))
+
+        let both = await MachineInbox.Display().replacing(with: slices)
+        let remaining = await both.next.replacing(with: [slices[1]])
+        XCTAssertTrue(remaining.moved)
+        XCTAssertEqual(remaining.next.entries, [working.id: working])
+        XCTAssertNil(remaining.next.sections[.attention])
+    }
+
+    func testHostsWithTheSameRelayAddressHaveDistinctStableNames() {
+        let machines = [machine("environment-a-0001"), machine("environment-b-0001")]
+        let names = machines.map { MachineInbox.name($0, among: machines) }
+        XCTAssertNotEqual(names[0], names[1])
+        XCTAssertEqual(names, machines.map { MachineInbox.name($0, among: machines.reversed()) })
+    }
+
+    func testPinsRemainTogetherWhileRunningOrUnreadAndRequestsStillTakePriority() async {
+        let threads = [
+            ThreadSummary(id: "busy", projectId: "p", title: "Working", isRunning: true, isPinned: true,
+                          raw: ["pinOrderKey": "z"]),
+            ThreadSummary(id: "new", projectId: "p", title: "Unread", isUnread: true, isPinned: true,
+                          raw: ["pinOrderKey": "a"]),
+            ThreadSummary(id: "help", projectId: "p", title: "Question", needsAttention: true, isPinned: true)
+        ]
+        let inbox = await MachineInbox.build(machine: machine("a"), shell: ShellSnapshot(threads: threads),
+                                             tags: SidebarTags(environmentID: "a", hidden: []), query: "", matches: [])
+        let groups = await MachineInbox.grouped([inbox])
+        XCTAssertEqual(groups[.attention]?.map(\.id.thread), ["help"])
+        XCTAssertEqual(groups[.pinned]?.map(\.id.thread), ["new", "busy"])
+        XCTAssertEqual(groups[.pinned]?.map(\.label.state), [.unread, .working])
     }
 
     func testSavedPreviewsRequireReadAccessKnownTagsAndSavedMessages() async {

@@ -50,17 +50,15 @@ final class ThreadTools: WorkspaceColumn, UINavigationControllerDelegate {
         buttons = []
         for action in Self.tools where available.contains(action) || action == selected {
             let label = action.label
-            let button = UIButton(type: .system, primaryAction: UIAction(image: UIImage(systemName: label.symbol)) { [weak self] _ in
+            let button = UIBarButtonItem(primaryAction: UIAction(title: label.title, image: UIImage(systemName: label.symbol)) { [weak self] _ in
                 self?.workspace?.run(action)
             })
             button.accessibilityLabel = label.title
             button.accessibilityIdentifier = "tools." + action.rawValue
             button.tintColor = action == selected ? .systemBlue : .label
-            if action == selected { button.accessibilityTraits.insert(.selected) }
-            button.widthAnchor.constraint(equalToConstant: 48).isActive = true
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+            button.isSelected = action == selected
             if !buttons.isEmpty { buttons.append(.flexibleSpace()) }
-            buttons.append(UIBarButtonItem(customView: button))
+            buttons.append(button)
         }
         updateToolbar(topViewController)
     }

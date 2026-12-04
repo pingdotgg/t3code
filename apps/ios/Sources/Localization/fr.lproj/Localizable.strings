@@ -461,6 +461,7 @@
 "Editing queued message" = "Modification d’un message en file d’attente";
 "Email address" = "Adresse e-mail";
 "Empty folder" = "Dossier vide";
+"Enable %@" = "Activer %@";
 "Enabled" = "Activée";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Saisissez de 1 à 1440 minutes. Laissez vide pour ne pas fixer de limite.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Saisissez de 10 à 3600 secondes. Laissez vide pour utiliser 120.";
@@ -669,6 +670,7 @@
 "Looking up repository…" = "Recherche du dépôt…";
 "Machine linked" = "Machine associée";
 "Machines" = "Machines";
+"Manage T3 Connect" = "Gérer T3 Connect";
 "Mark as unviewed" = "Marquer comme non consulté";
 "Mark as viewed" = "Marquer comme consulté";
 "Mark read" = "Marquer comme lu";
@@ -920,6 +922,7 @@
 "Recent deliveries" = "Envois récents";
 "Recently updated" = "Mise à jour la plus récente";
 "Reconnect" = "Se reconnecter";
+"Reconnect %@" = "Se reconnecter à %@";
 "Reconnecting…" = "Reconnexion…";
 "Recursive" = "Récursif";
 "References" = "Références";
@@ -1411,6 +1414,7 @@
 "Turn off" = "Désactiver";
 "Turn on" = "Activer";
 "Turn on T3 Connect in Sharing & access on your computer." = "Sur votre ordinateur, activez T3 Connect dans « Partage et accès ».";
+"Turn on the machines you want to use together." = "Activez les machines que vous souhaitez utiliser en même temps.";
 "Ultrafast" = "Ultrarapide";
 "Unarchive" = "Désarchiver";
 "Uncached input" = "Entrée hors cache";
@@ -1462,6 +1466,7 @@
 "Use local branch" = "Utiliser la branche locale";
 "Use project default" = "Utiliser la valeur par défaut du projet";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "Utilisez des champs comme {{body.issue.title}} dans la demande. Après l’enregistrement, récupérez l’URL du webhook sur ordinateur ou sur le Web.";
+"Use T3 Connect" = "Utiliser T3 Connect";
 "Use the full sign-in page to finish signing in." = "Terminez la connexion sur la page de connexion complète.";
 "Use the keyboard button to type in the selected field." = "Utilisez le bouton du clavier pour saisir du texte dans le champ sélectionné.";
 "Use this value" = "Utiliser cette valeur";

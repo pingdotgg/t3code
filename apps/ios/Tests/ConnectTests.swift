@@ -1,7 +1,127 @@
+import UIKit
 import XCTest
 @testable import T3Code
 
 final class ConnectTests: XCTestCase {
+    private func machine(_ id: String) -> SavedEnvironment {
+        SavedEnvironment(id: id, name: "Mac", baseURL: URL(string: "https://\(id).invalid")!,
+                         isCloud: true, permissions: [])
+    }
+
+    @MainActor
+    func testApprovalAndOfflineMachineDoNotBlockOtherConnections() async throws {
+        let requests = ConnectRequests()
+        var saved: [String] = []
+        let ready = machine("ready")
+        let waiting = machine("waiting")
+        let (gate, release) = AsyncStream<Void>.makeStream()
+        let slow = requests.start(waiting.id) {
+            for await _ in gate { break }
+            throw EnvironmentAuthError.approvalPending
+        } approvalCode: { "2345-6789" } saved: { saved.append($0.id) } changed: {}
+        let duplicate = requests.start(waiting.id) {
+            XCTFail("Started a second grant on the same host")
+            return waiting
+        } approvalCode: { "" } saved: { _ in } changed: {}
+        XCTAssertEqual(slow, duplicate)
+        await requests.start("offline") {
+            throw ConnectError.offline
+        } approvalCode: { "" } saved: { _ in XCTFail() } changed: {}.value
+        await requests.start(ready.id) { ready } approvalCode: { "" } saved: { saved.append($0.id) } changed: {}.value
+        XCTAssertTrue(requests.busy)
+        XCTAssertEqual(saved, [ready.id])
+        release.finish()
+        await slow.value
+        XCTAssertFalse(requests.busy)
+        guard case .approval("2345-6789") = requests.states[waiting.id] else { return XCTFail("Missing host approval") }
+        await requests.start(waiting.id) { waiting } approvalCode: { "" } saved: { saved.append($0.id) } changed: {}.value
+        XCTAssertEqual(saved, [ready.id, waiting.id])
+        XCTAssertNil(requests.states[waiting.id])
+        guard case .failed(let message) = requests.states["offline"] else { return XCTFail("Missing host error") }
+        XCTAssertEqual(message, ConnectError.offline.localizedDescription)
+    }
+
+    @MainActor
+    func testCancelledRequestCannotReplaceANewerApproval() async {
+        let requests = ConnectRequests()
+        let (started, signal) = AsyncStream<CheckedContinuation<Void, Never>>.makeStream()
+        let old = requests.start("a") {
+            await withCheckedContinuation { continuation in signal.yield(continuation) }
+            throw ConnectError.offline
+        } approvalCode: { "" } saved: { _ in XCTFail() } changed: {}
+        var iterator = started.makeAsyncIterator()
+        let release = await iterator.next()
+        signal.finish()
+        requests.cancel("a")
+        await requests.start("a") {
+            throw EnvironmentAuthError.approvalPending
+        } approvalCode: { "ABCD-EFGH" } saved: { _ in XCTFail() } changed: {}.value
+        release?.resume()
+        await old.value
+        guard case .approval("ABCD-EFGH") = requests.states["a"] else { return XCTFail("Stale request won") }
+        requests.cancelAll()
+        XCTAssertTrue(requests.states.isEmpty)
+    }
+
+    @MainActor
+    func testSettingsAddsEachMachineImmediatelyAndOnlyOpensOnDone() throws {
+        var opened: [String] = []
+        var enabled: Set<String> = []
+        let accounts = AccountsViewController(workspace: nil, onConnected: { opened.append($0.id) },
+                                              onRemoved: {}, onChangedAccount: {})
+        accounts.onSaved = { enabled.insert($0.id) }
+        accounts.isEnabled = { enabled.contains($0) }
+        accounts.onSetEnabled = { id, on in
+            if on { enabled.insert(id) } else { enabled.remove(id) }
+        }
+        accounts.status = { $0 == "a" ? "Ready" : "Waiting" }
+        accounts.didSave(machine("a"))
+        accounts.didSave(machine("b"))
+        XCTAssertEqual(enabled, ["a", "b"])
+        XCTAssertTrue(opened.isEmpty)
+        let row = accounts.tableView(accounts.tableView, cellForRowAt: IndexPath(row: 0, section: 0))
+        let content = try XCTUnwrap(row.contentConfiguration as? UIListContentConfiguration)
+        XCTAssertEqual(content.secondaryText, "Waiting · b.invalid")
+        let toggle = try XCTUnwrap(row.accessoryView as? UISwitch)
+        XCTAssertTrue(toggle.isOn)
+        toggle.isOn = false
+        toggle.sendActions(for: .valueChanged)
+        XCTAssertEqual(enabled, ["a"])
+        XCTAssertEqual(accounts.saved.count, 2)
+        XCTAssertTrue(opened.isEmpty)
+        accounts.finishConnecting()
+        XCTAssertEqual(opened, ["a"])
+    }
+
+    @MainActor
+    func testConnectListsSavedAndAvailableMachinesTogetherWithoutReauthorizingSavedOnes() throws {
+        let accounts = AccountsViewController(workspace: nil, onConnected: { _ in XCTFail() },
+                                              onRemoved: {}, onChangedAccount: {})
+        var enabled = true
+        accounts.isEnabled = { _ in enabled }
+        accounts.onSetEnabled = { id, on in
+            XCTAssertEqual(id, "a")
+            enabled = on
+        }
+        accounts.didSave(machine("a"))
+        let page = ConnectViewController(accounts: accounts)
+        page.loadViewIfNeeded()
+        page.show([.init(environmentId: "a", label: "Mac", endpoint: nil),
+                   .init(environmentId: "b", label: "Mac", endpoint: .init(httpBaseUrl: machine("b").baseURL))], email: nil)
+        let first = IndexPath(row: 0, section: 0)
+        let second = IndexPath(row: 1, section: 0)
+        let connected = page.tableView(page.tableView, cellForRowAt: first)
+        let controls = try XCTUnwrap(connected.accessoryView as? UIStackView)
+        XCTAssertTrue(try XCTUnwrap(controls.arrangedSubviews.last as? UISwitch).isOn)
+        let available = page.tableView(page.tableView, cellForRowAt: second)
+        XCTAssertEqual((available.contentConfiguration as? UIListContentConfiguration)?.secondaryText, "b.invalid")
+        XCTAssertFalse(try XCTUnwrap(available.accessoryView as? UISwitch).isOn)
+        page.tableView(page.tableView, didSelectRowAt: first)
+        XCTAssertFalse(enabled)
+        page.tableView(page.tableView, didSelectRowAt: first)
+        XCTAssertTrue(enabled)
+    }
+
     @MainActor
     func testSelectedServerUsesOneGrantThroughApprovalThenMintsAgain() async throws {
         let config = URLSessionConfiguration.ephemeral

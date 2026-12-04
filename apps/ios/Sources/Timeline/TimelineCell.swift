@@ -47,6 +47,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
     private var header: TimelineRow.Header?
     private var item: TimelineItem?
     private var text: TimelineText?
+    private var previewTop: CGFloat?
     private var highlight: NSRange?
     private var originalMatch: NSAttributedString?
 
@@ -136,7 +137,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         if previewsChanged || self.item?.attachments != item?.attachments { updateFiles(item?.attachments ?? []) }
         if self.text?.string !== text?.string || (text == nil && (self.item !== item || fontChanged)) {
             showMatch(nil)
-            let selection = self.item?.id == item?.id ? body.selectedRange : NSRange(location: 0, length: 0)
+            let selection = self.item?.id == item?.id && previewTop == nil ? body.selectedRange : NSRange(location: 0, length: 0)
+            previewTop = nil
             if let text, self.text?.metrics == text.metrics, let prefix = text.unchangedPrefix, self.text?.revision == prefix.revision,
                body.textStorage.length >= prefix.length {
                 let removed = NSRange(location: prefix.length, length: body.textStorage.length - prefix.length)
@@ -160,6 +162,26 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         setNeedsLayout()
     }
 
+    // An evicted reply can span many screens. Approximate the visible part
+    // from the old height while the worker restores formatted text. Slice
+    // bytes so a jump near the end need not walk all the preceding characters.
+    func preview(at offset: CGFloat, height: CGFloat, viewport: CGFloat) {
+        guard text == nil, let item else { return }
+        let step = max(metrics.line * 6, viewport / 4)
+        let top = floor(max(0, min(offset, height - 1)) / step) * step
+        guard top != previewTop else { return }
+        previewTop = top
+        let bytes = item.text.utf8
+        let density = CGFloat(bytes.count) / height
+        let limit = min(8192, max(384, Int(density * viewport * 2)))
+        var start = bytes.index(bytes.startIndex, offsetBy: Int(density * top))
+        var end = bytes.index(start, offsetBy: limit, limitedBy: bytes.endIndex) ?? bytes.endIndex
+        while start > bytes.startIndex, bytes[start] & 0xc0 == 0x80 { bytes.formIndex(before: &start) }
+        while end < bytes.endIndex, bytes[end] & 0xc0 == 0x80 { bytes.formIndex(after: &end) }
+        body.text = String(decoding: bytes[start..<end], as: UTF8.self)
+        setNeedsLayout()
+    }
+
     func selectMessage() {
         body.becomeFirstResponder()
         body.selectAll(nil)
@@ -172,7 +194,7 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
             self.highlight = nil
             self.originalMatch = nil
         }
-        guard let range, range.length > 0, NSMaxRange(range) <= body.textStorage.length else { return }
+        guard text != nil, let range, range.length > 0, NSMaxRange(range) <= body.textStorage.length else { return }
         highlight = range
         originalMatch = body.textStorage.attributedSubstring(from: range)
         body.textStorage.addAttributes([.backgroundColor: UIColor.systemYellow, .foregroundColor: UIColor.black], range: range)
@@ -263,7 +285,8 @@ final class TimelineCell: UICollectionViewCell, UITextViewDelegate {
         let footer = more == nil ? 0 : metrics.actionHeight
         let height = max(0, contentView.bounds.height - y - (user ? 19 : 10) - attachments - footer)
         bubble.frame = CGRect(x: x - 13, y: headerHeight + 9, width: width + 26, height: max(0, contentView.bounds.height - headerHeight - 18))
-        body.frame = CGRect(x: x, y: y, width: width, height: height)
+        let start = min(previewTop ?? 0, height)
+        body.frame = CGRect(x: x, y: y + start, width: width, height: height - start)
         more?.frame = CGRect(x: x, y: y + height, width: width, height: footer)
         var next = y + height + footer
         for (button, file) in zip(files, item.attachments) {

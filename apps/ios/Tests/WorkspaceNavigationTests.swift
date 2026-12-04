@@ -34,18 +34,19 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
     func testColumnClearsOnlyThePartOfTheFoldOutsideItsSafeArea() {
         let column = CGRect(x: 0, y: 0, width: 411, height: 669)
         let fold = CGRect(x: -40, y: 0, width: 80, height: 669)
-        XCTAssertEqual(WorkspaceGeometry.clearance(bounds: column, safe: .zero, divisions: [fold]).left, 40)
+        XCTAssertEqual(WorkspaceGeometry.columnInsets(bounds: column, safe: .zero, divisions: [fold]).left, 40)
         let safe = UIEdgeInsets(top: 82, left: 40, bottom: 34, right: 0)
-        XCTAssertEqual(WorkspaceGeometry.clearance(bounds: column, safe: safe, divisions: [fold]), .zero)
+        XCTAssertEqual(WorkspaceGeometry.columnInsets(bounds: column, safe: safe, divisions: [fold]), .zero)
         let camera = CGRect(x: 371, y: 620, width: 40, height: 49)
-        XCTAssertEqual(WorkspaceGeometry.clearance(bounds: column, safe: safe, divisions: [fold], occlusions: [camera]).right, 40)
+        XCTAssertEqual(WorkspaceGeometry.composerInsets(bounds: column, safe: safe, divisions: [fold],
+                                                        occlusions: [camera], controlsHeight: 100).right, 40)
     }
 
     func testFullWidthChatUsesTheWiderPageOfTheBook() {
         let screen = CGRect(x: 0, y: 0, width: 960, height: 560)
         let safe = UIEdgeInsets(top: 0, left: 8, bottom: 20, right: 72)
         let fold = CGRect(x: 456, y: 0, width: 48, height: 560)
-        let extra = WorkspaceGeometry.clearance(bounds: screen, safe: safe, divisions: [fold])
+        let extra = WorkspaceGeometry.columnInsets(bounds: screen, safe: safe, divisions: [fold])
         XCTAssertEqual(extra.right + safe.right, 504)
         XCTAssertEqual(extra.left, 0)
     }
@@ -57,8 +58,8 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         XCTAssertEqual(geometry.sidebar, 425)
         XCTAssertEqual(geometry.inspector, 485)
         let bar = CGRect(x: 145, y: 620, width: 100, height: 60)
-        let extra = WorkspaceGeometry.clearance(bounds: CGRect(x: 0, y: 0, width: 390, height: 680),
-                                                safe: .zero, divisions: [], occlusions: [bar])
+        let extra = WorkspaceGeometry.composerInsets(bounds: CGRect(x: 0, y: 0, width: 390, height: 680),
+                                                     safe: .zero, divisions: [], occlusions: [bar], controlsHeight: 100)
         XCTAssertEqual(extra, UIEdgeInsets(top: 0, left: 0, bottom: 60, right: 0))
     }
 
@@ -67,6 +68,34 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                                          hinge: false, division: nil)
         XCTAssertTrue(geometry.roomForThree)
         XCTAssertFalse(geometry.overlay)
+    }
+
+    func testInspectorLeavesRoomForChatBesideTheSystemBar() {
+        let size = CGSize(width: 820, height: 669)
+        let insets = UIEdgeInsets(top: 0, left: 80, bottom: 0, right: 0)
+        let fold = CGRect(x: 375, y: 0, width: 20, height: 669)
+        let geometry = WorkspaceGeometry(size: size, insets: insets, hinge: true, division: fold)
+        XCTAssertFalse(geometry.overlay)
+        XCTAssertFalse(geometry.supportsInspectorColumn)
+        let mirrored = WorkspaceGeometry(size: size, insets: UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 80),
+                                         hinge: true, division: fold.offsetBy(dx: 50, dy: 0), rightToLeft: true)
+        XCTAssertFalse(mirrored.supportsInspectorColumn)
+    }
+
+    func testLaptopFoldMovesOnlyControlsThatWouldCrossIt() {
+        let screen = CGRect(x: 0, y: 0, width: 669, height: 951)
+        let fold = CGRect(x: -50, y: 451, width: 800, height: 49)
+        let camera = CGRect(x: 615, y: 901, width: 54, height: 50)
+        func clearance(keyboardTop: CGFloat?, height: CGFloat = 115) -> UIEdgeInsets {
+            WorkspaceGeometry.composerInsets(bounds: screen, safe: .zero, divisions: [fold], occlusions: [camera],
+                                             controlsHeight: height, keyboardTop: keyboardTop)
+        }
+        XCTAssertEqual(clearance(keyboardTop: nil), UIEdgeInsets(top: 0, left: 0, bottom: 0, right: 54))
+        XCTAssertEqual(clearance(keyboardTop: 640), .zero)
+        XCTAssertEqual(clearance(keyboardTop: 615), .zero)
+        XCTAssertEqual(clearance(keyboardTop: 640, height: 180), UIEdgeInsets(top: 0, left: 0, bottom: 500, right: 0))
+        XCTAssertEqual(clearance(keyboardTop: 480).bottom, 500)
+        XCTAssertEqual(clearance(keyboardTop: 440), .zero)
     }
 
     func testInspectorThresholdUsesWindowWidthBeforeSafeAreaInsets() {
@@ -97,7 +126,7 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
         UIView.setAnimationsEnabled(false)
         func machine(_ name: String) -> SavedEnvironment {
             SavedEnvironment(id: UUID().uuidString, name: name, baseURL: URL(string: "https://example.invalid")!,
-                             isCloud: false, permissions: ["orchestration:operate"])
+                             isCloud: false, permissions: ["orchestration:read", "orchestration:operate"])
         }
         let first = machine("Desk")
         let second = machine("Laptop")
@@ -139,6 +168,13 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
                 }
             } else {
                 child.closeVisit()
+            }
+            if let transition = child.transitionCoordinator {
+                await withCheckedContinuation { continuation in
+                    if !transition.animate(alongsideTransition: nil, completion: { _ in continuation.resume() }) {
+                        continuation.resume()
+                    }
+                }
             }
             await layout(root)
             XCTAssertTrue(root.visibleWorkspace === root)
@@ -425,6 +461,15 @@ final class WorkspaceNavigationTests: XCTestCase, UINavigationControllerDelegate
             await resize(workspace, .regular)
             XCTAssertTrue(workspace.chat === linked)
             XCTAssertNotNil(linked.viewIfLoaded?.window)
+            if #available(iOS 26, *) {
+                let item = linked.navigationItem
+                XCTAssertNil(item.titleView)
+                XCTAssertEqual(item.title, "Side chat")
+                XCTAssertEqual(item.subtitle, chat.project.title)
+                let menu = try XCTUnwrap(item.titleMenuProvider?([]))
+                XCTAssertEqual(menu.children.map(\.title), [String(localized: "Your messages"), String(localized: "Find in thread")])
+                XCTAssertNil(chat.navigationItem.titleMenuProvider)
+            }
 
             // UIKit can update the stack before attaching the previous view, even without animation.
             let shown = expectation(description: "Back finished displaying the original draft")

@@ -330,8 +330,9 @@ private final class MarkdownRenderer {
         case "t3code-native", "t3code", "t3code-dev", "t3code-preview":
             return url.host == "threads" || url.host == "new" ? url : nil
         case nil, "file", "sandbox":
-            guard url.host?.isEmpty != false, !url.path.isEmpty,
-                  var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
+            guard url.host?.isEmpty != false, !url.path.isEmpty else { return nil }
+            if url.scheme == nil { return URL(string: "t3-file:" + url.relativeString) }
+            guard var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
             parts.scheme = "t3-file"
             return parts.url
         default:

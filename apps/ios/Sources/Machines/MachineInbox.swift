@@ -7,11 +7,12 @@ struct MachineInbox: Sendable {
     }
 
     enum Section: CaseIterable, Sendable {
-        case attention, working, recent, saved, machines
+        case attention, pinned, working, recent, saved, machines
 
         var title: String {
             switch self {
             case .attention: String(localized: "Needs attention")
+            case .pinned: String(localized: "Pinned")
             case .working: String(localized: "Working")
             case .recent: String(localized: "Recent")
             case .saved: String(localized: "Saved previews")
@@ -25,6 +26,7 @@ struct MachineInbox: Sendable {
         let section: Section
         let label: SidebarList.Label
         let updated: Date
+        let pinOrder: String?
         let query: String?
         let messageID: String?
     }
@@ -33,7 +35,16 @@ struct MachineInbox: Sendable {
     var nextWake: Date?
 
     static func name(_ machine: SavedEnvironment, among machines: [SavedEnvironment]) -> String {
-        machines.contains { $0.id != machine.id && $0.name == machine.name } ? machine.address : machine.name
+        let others = machines.filter { $0.id != machine.id && $0.name == machine.name }
+        guard !others.isEmpty else { return machine.name }
+        let sameAddress = others.filter { $0.address == machine.address }
+        guard !sameAddress.isEmpty else { return machine.address }
+        // Several machines can share both a display name and a relay hostname.
+        var count = 4
+        while count < machine.id.count && sameAddress.contains(where: { $0.id.suffix(count) == machine.id.suffix(count) }) {
+            count += 1
+        }
+        return machine.name + " · " + machine.id.suffix(count)
     }
 
     @concurrent static func build(machine: SavedEnvironment, shell: ShellSnapshot, tags: SidebarTags,
@@ -49,6 +60,7 @@ struct MachineInbox: Sendable {
         var result = Self(nextWake: list.nextWake)
         for (id, label) in list.labels {
             if Task.isCancelled { return Self() }
+            guard let thread = list.threads[id] else { continue }
             let section: Section
             if shell.isCached {
                 guard shell.cachedThreadIDs.contains(id) else { continue }
@@ -56,8 +68,9 @@ struct MachineInbox: Sendable {
             } else {
                 switch label.state {
                 case .attention: section = .attention
-                case .working: section = .working
                 case .settled where query.isEmpty, .snoozed where query.isEmpty: continue
+                case _ where thread.isPinned: section = .pinned
+                case .working: section = .working
                 default: section = .recent
                 }
             }
@@ -65,10 +78,10 @@ struct MachineInbox: Sendable {
             let scoped = SidebarList.Label(title: label.title, detail: detail, date: label.date,
                                            state: label.state, unread: label.unread, wrapTitle: true)
             let messageQuery = list.messageQueries[id]
-            let thread = list.threads[id]
             result.entries.append(Entry(id: ID(machine: machine.id, thread: id), section: section, label: scoped,
-                                        updated: thread?.dates.activityAt ?? thread?.dates.createdAt ?? thread?.updatedAt ?? .distantPast,
-                                        query: messageQuery, messageID: messageQuery == nil ? nil : thread?.searchMessageID))
+                                        updated: thread.dates.activityAt ?? thread.dates.createdAt ?? thread.updatedAt ?? .distantPast,
+                                        pinOrder: section == .pinned ? thread.raw["pinOrderKey"].string : nil,
+                                        query: messageQuery, messageID: messageQuery == nil ? nil : thread.searchMessageID))
         }
         return result
     }
@@ -76,10 +89,34 @@ struct MachineInbox: Sendable {
     @concurrent static func grouped(_ machines: [Self]) async -> [Section: [Entry]] {
         Dictionary(grouping: machines.flatMap(\.entries), by: \.section).mapValues { entries in
             entries.sorted { lhs, rhs in
+                if lhs.pinOrder != rhs.pinOrder {
+                    guard let left = lhs.pinOrder else { return false }
+                    guard let right = rhs.pinOrder else { return true }
+                    return left < right
+                }
                 if lhs.updated != rhs.updated { return lhs.updated > rhs.updated }
                 if lhs.id.machine != rhs.id.machine { return lhs.id.machine < rhs.id.machine }
                 return lhs.id.thread < rhs.id.thread
             }
+        }
+    }
+
+    struct Display: Sendable {
+        var sections: [Section: [ID]] = [:]
+        var entries: [ID: Entry] = [:]
+
+        @concurrent func replacing(with inboxes: [MachineInbox]) async -> (next: Self, moved: Bool, changed: [ID]) {
+            let groups = await MachineInbox.grouped(inboxes)
+            var next = Self()
+            var changed: [ID] = []
+            for (section, rows) in groups {
+                next.sections[section] = rows.map(\.id)
+                for row in rows {
+                    if let old = entries[row.id], old.label != row.label { changed.append(row.id) }
+                    next.entries[row.id] = row
+                }
+            }
+            return (next, next.sections != sections, changed)
         }
     }
 }

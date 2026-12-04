@@ -30,7 +30,6 @@ extension WorkspaceController {
         guard presentedViewController == nil else { return }
         let next = make(target)
         next.parentMachine = self
-        next.sidebar.returnButton = next.visitCloseButton()
         next.skipRestoration()
         next.modalPresentationStyle = .pageSheet
         next.sheetPresentationController?.prefersGrabberVisible = true
@@ -49,11 +48,17 @@ extension WorkspaceController {
 
     @objc func closeVisit() { parentMachine?.endVisit() }
 
+    func finishVisit() {
+        parentMachine = nil
+        if sessions == nil { stop() }
+    }
+
     private func endVisit(completion: (() -> Void)? = nil) {
         guard let next = presentedViewController as? WorkspaceController, !next.isBeingDismissed else { return }
-        for controller in next.openWorkspaces { controller.saveReadingPosition() }
+        let visits = next.openWorkspaces
+        for controller in visits { controller.saveReadingPosition() }
         dismiss(animated: UIView.areAnimationsEnabled) {
-            next.stop()
+            for controller in visits.reversed() { controller.finishVisit() }
             completion?()
         }
     }

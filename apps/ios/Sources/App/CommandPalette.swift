@@ -56,7 +56,17 @@ struct PaletteIndex: Sendable {
         case action(WorkspaceAction), project(String), thread(String), machine(String), message(ThreadSummary, String)
     }
 
+    struct Source: Sendable {
+        var name: String?
+        let shell: ShellSnapshot
+        let tags: SidebarTags
+        let canCreate: Bool
+        var current: String?
+        var search: (@Sendable (String) async throws -> [ThreadSummary])?
+    }
+
     struct Row: Sendable {
+        let hostID: String
         let target: Target
         let title: String
         let detail: String?
@@ -68,50 +78,72 @@ struct PaletteIndex: Sendable {
         let name: String
         let terms: String
         let secondary: Bool
+        let date: Date
+    }
+
+    private struct Host: Sendable {
+        let name: String?
+        let projects: [String: String]
+        let tags: SidebarTags
+        let parents: [ThreadSummary]
+        let search: (@Sendable (String) async throws -> [ThreadSummary])?
+
+        func row(_ target: Target, _ title: String, _ detail: String?, _ symbol: String) -> Row {
+            let subtitle = [name, detail].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+            return Row(hostID: tags.environmentID, target: target, title: title, detail: subtitle, symbol: symbol)
+        }
     }
 
     private var entries: [Entry] = []
     private let choosingDraft: Bool
-    private let projectNames: [String: String]
-    private let tags: SidebarTags
-    private let parents: [ThreadSummary]
+    private var hosts: [String: Host] = [:]
 
-    init(actions: [WorkspaceAction], shell: ShellSnapshot, current: String?, machines: [SavedEnvironment],
-         tags: SidebarTags = SidebarTags(environmentID: ""), choosingDraft: Bool = false) {
+    init(actions: [WorkspaceAction], machines: [SavedEnvironment], sources: [Source], choosingDraft: Bool = false) {
         self.choosingDraft = choosingDraft
-        self.tags = tags
-        parents = tags.isFiltering ? shell.threads : []
-        let hidden = tags.hiddenIDs(in: shell.threads, isCached: shell.isCached)
-        projectNames = Dictionary(shell.projects.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
-        func add(_ row: Row, extra: String = "", secondary: Bool = false) {
+        func add(_ row: Row, extra: String = "", secondary: Bool = false, date: Date = .distantFuture) {
             let name = Self.fold(row.title)
             entries.append(Entry(row: row, name: name, terms: name + " " + Self.fold((row.detail ?? "") + " " + extra),
-                                 secondary: secondary))
+                                 secondary: secondary, date: date))
         }
         for action in actions {
             let label = action.label
-            add(Row(target: .action(action), title: label.title, detail: nil, symbol: label.symbol))
+            add(Row(hostID: sources.first?.tags.environmentID ?? "", target: .action(action),
+                    title: label.title, detail: nil, symbol: label.symbol))
         }
         for machine in machines {
-            add(Row(target: .machine(machine.id), title: machine.name, detail: machine.address, symbol: "desktopcomputer"))
+            let name = sources.first { $0.tags.environmentID == machine.id }?.name ?? machine.name
+            let detail = name == machine.name ? machine.address : name
+            add(Row(hostID: machine.id, target: .machine(machine.id), title: machine.name,
+                    detail: detail, symbol: "desktopcomputer"), extra: machine.address)
         }
-        if choosingDraft || actions.contains(.newThread) {
-            for project in shell.projects where project.raw["archivedAt"] == .null {
-                let label = String(localized: "New thread")
-                add(Row(target: .project(project.id), title: project.title,
-                        detail: choosingDraft ? label + " · " + project.workspaceRoot : label,
-                        symbol: "folder.badge.plus"), extra: project.workspaceRoot)
+        for source in sources {
+            let shell = source.shell
+            let tags = source.tags
+            let projects = Dictionary(shell.projects.map { ($0.id, $0.title) }, uniquingKeysWith: { a, _ in a })
+            let host = Host(name: source.name, projects: projects, tags: tags,
+                            parents: tags.isFiltering ? shell.threads : [], search: source.search)
+            hosts[tags.environmentID] = host
+            if choosingDraft || source.canCreate {
+                for project in shell.projects where project.raw["archivedAt"] == .null {
+                    let label = String(localized: "New thread")
+                    add(host.row(.project(project.id), project.title,
+                                 choosingDraft ? label + " · " + project.workspaceRoot : label, "folder.badge.plus"),
+                        extra: project.workspaceRoot)
+                }
+            }
+            let hidden = tags.hiddenIDs(in: shell.threads, isCached: shell.isCached)
+            for thread in shell.threads {
+                if Task.isCancelled { return }
+                guard !hidden.contains(thread.id), !shell.isCached || shell.cachedThreadIDs.contains(thread.id) else { continue }
+                if choosingDraft && (thread.archivedAt != nil || thread.isProviderAgent) { continue }
+                let date = choosingDraft ? thread.updatedAt?.formatted(date: .abbreviated, time: .shortened) : nil
+                let detail = [projects[thread.projectId], thread.branch, date].compactMap { $0 }.joined(separator: " · ")
+                add(host.row(.thread(thread.id), thread.title, detail, thread.isRunning ? "waveform" : "bubble.left"),
+                    extra: ([thread.id] + thread.sidebarTags.map { "#" + $0 }).joined(separator: " "),
+                    secondary: thread.id == source.current, date: thread.updatedAt ?? .distantPast)
             }
         }
-        for thread in shell.threads.sorted(by: { ($0.updatedAt ?? .distantPast) > ($1.updatedAt ?? .distantPast) }) {
-            if Task.isCancelled { break }
-            guard !hidden.contains(thread.id) else { continue }
-            if choosingDraft && (thread.archivedAt != nil || thread.isProviderAgent) { continue }
-            let date = choosingDraft ? thread.updatedAt?.formatted(date: .abbreviated, time: .shortened) : nil
-            let detail = [projectNames[thread.projectId], thread.branch, date].compactMap { $0 }.joined(separator: " · ")
-            add(Row(target: .thread(thread.id), title: thread.title, detail: detail,
-                    symbol: thread.isRunning ? "waveform" : "bubble.left"), extra: ([thread.id] + thread.sidebarTags.map { "#" + $0 }).joined(separator: " "), secondary: thread.id == current)
-        }
+        entries.sort { $0.date > $1.date }
     }
 
     private static func fold(_ text: String) -> String {
@@ -153,32 +185,49 @@ struct PaletteIndex: Sendable {
         return result
     }
 
-    func addingMessages(_ messages: [ThreadSummary], to local: [Row], query: String) -> [Row] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty, !trimmed.hasPrefix(">") else { return local }
-        let hidden = tags.hiddenIDs(in: parents + messages, isCached: false)
+    func messageRows(_ messages: [ThreadSummary], hostID: String, query: String, local: [Row]) -> [Row] {
+        guard let host = hosts[hostID] else { return [] }
+        let hidden = host.tags.hiddenIDs(in: host.parents + messages, isCached: false)
         var seen = Set(local.compactMap { row -> String? in
-            guard case .thread(let id) = row.target else { return nil }
+            guard row.hostID == hostID, case .thread(let id) = row.target else { return nil }
             return id
         })
-        // Keep existing rows in place while the user is choosing a result.
-        var result = local
+        var result: [Row] = []
         for thread in messages.prefix(32) where !hidden.contains(thread.id) && seen.insert(thread.id).inserted {
             if choosingDraft && (thread.archivedAt != nil || thread.isProviderAgent) { continue }
             let snippet = thread.searchSnippet?.trimmingCharacters(in: CharacterSet(charactersIn: "# "))
-            result.append(Row(target: snippet == nil ? .thread(thread.id) : .message(thread, trimmed),
-                              title: thread.title, detail: snippet ?? thread.preview ?? projectNames[thread.projectId],
-                              symbol: "text.bubble"))
+            result.append(host.row(snippet == nil && thread.searchMessageID == nil ? .thread(thread.id) : .message(thread, query),
+                                   thread.title, snippet ?? thread.preview ?? host.projects[thread.projectId], "text.bubble"))
         }
         return result
+    }
+
+    // Append each machine's hits as they arrive. A slow machine must not block a
+    // working one or move a result the user has already selected.
+    @concurrent func searchMessages(_ query: String, local: [Row],
+                                    append: @MainActor @Sendable ([Row]) -> Void) async {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 2, !trimmed.hasPrefix(">") else { return }
+        await withTaskGroup(of: [Row].self) { group in
+            for (id, host) in hosts {
+                guard let search = host.search else { continue }
+                group.addTask {
+                    guard !Task.isCancelled, let hits = try? await search(trimmed), !Task.isCancelled else { return [] }
+                    return messageRows(hits, hostID: id, query: trimmed, local: local)
+                }
+            }
+            for await rows in group where !rows.isEmpty {
+                guard !Task.isCancelled else { return }
+                await append(rows)
+            }
+        }
     }
 }
 
 final class CommandPalette: UITableViewController, UISearchBarDelegate {
-    private let data: WorkspaceData?
     private let choosingDraft: Bool
     private let index: Task<PaletteIndex, Never>
-    private let run: (PaletteIndex.Target) -> Void
+    private let run: (String, PaletteIndex.Target) -> Void
     private let search = UISearchBar()
     private var rows: [PaletteIndex.Row] = []
     private var lookup: Task<Void, Never>?
@@ -186,13 +235,43 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
     private var resultsReady = false
     private var submitWhenReady = false
 
-    init(data: WorkspaceData?, shell: ShellSnapshot, current: String?, actions: [WorkspaceAction],
-         machines: [SavedEnvironment], tags: SidebarTags, choosingDraft: Bool = false, run: @escaping (PaletteIndex.Target) -> Void) {
+    convenience init(active: WorkspaceController, machines: [WorkspaceController],
+                     run: @escaping (String, PaletteIndex.Target) -> Void) {
+        let all = [active] + machines.filter { $0.environment.id != active.environment.id }
+        let environments = all.map(\.environment)
+        let sources = all.map { workspace -> PaletteIndex.Source in
+            let machine = workspace.environment
+            let readable = machine.permissions.contains("orchestration:read")
+            let live = readable && workspace.connected && workspace.receivedShell && !workspace.showingCache
+            let ready = workspace.sidebar.hasTagSettings
+            var shell = readable ? workspace.snapshot : ShellSnapshot()
+            if !ready { shell.threads = [] }
+            var source = PaletteIndex.Source(name: all.count > 1 ? MachineInbox.name(machine, among: environments) : nil,
+                                             shell: shell, tags: workspace.sidebar.tagVisibility, canCreate: live && workspace.canWrite,
+                                             current: workspace === active ? workspace.chat?.threadID : nil)
+            if live && ready {
+                source.search = { [data = workspace.data] in try await data.search($0) }
+            }
+            return source
+        }
+        self.init(actions: active.availableActions.filter { $0 != .nextMachine }, machines: Array(environments.dropFirst()),
+                  sources: sources, choosingDraft: false, run: run)
+    }
+
+    convenience init(data: WorkspaceData?, shell: ShellSnapshot, current: String?, actions: [WorkspaceAction],
+                     machines: [SavedEnvironment], tags: SidebarTags, choosingDraft: Bool = false,
+                     run: @escaping (PaletteIndex.Target) -> Void) {
+        var source = PaletteIndex.Source(shell: shell, tags: tags, canCreate: actions.contains(.newThread), current: current)
+        if let data { source.search = { try await data.search($0) } }
+        self.init(actions: actions, machines: machines, sources: [source], choosingDraft: choosingDraft) { _, target in run(target) }
+    }
+
+    private init(actions: [WorkspaceAction], machines: [SavedEnvironment], sources: [PaletteIndex.Source],
+                 choosingDraft: Bool, run: @escaping (String, PaletteIndex.Target) -> Void) {
         self.choosingDraft = choosingDraft
-        self.data = data
         self.run = run
         index = Task.detached(priority: .userInitiated) {
-            PaletteIndex(actions: actions, shell: shell, current: current, machines: machines, tags: tags, choosingDraft: choosingDraft)
+            PaletteIndex(actions: actions, machines: machines, sources: sources, choosingDraft: choosingDraft)
         }
         super.init(style: .plain)
     }
@@ -213,7 +292,7 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
         title = choosingDraft ? search.placeholder : String(localized: "Command palette")
         navigationItem.titleView = search
         navigationItem.rightBarButtonItem = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
-            self?.dismiss(animated: true)
+            self?.cancel()
         })
         searchBar(search, textDidChange: "")
     }
@@ -227,31 +306,22 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
         lookup?.cancel()
         resultsReady = false
         submitWhenReady = false
-        lookup = Task { [weak self, index, data] in
+        lookup = Task { [weak self, index] in
             let index = await index.value
             guard !Task.isCancelled else { return }
             let local = await Self.match(index, query)
             guard !Task.isCancelled else { return }
             self?.show(local, reset: true)
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard let data, trimmed.count >= 2, !trimmed.hasPrefix(">") else { return }
-            do {
-                try await Task.sleep(for: .milliseconds(180))
-                let matches = try await data.search(trimmed)
-                let all = await Self.merge(index, query, matches, local)
-                guard !Task.isCancelled else { return }
-                self?.show(all, reset: false)
-            } catch { /* Local matches stay available offline. */ }
+            do { try await Task.sleep(for: .milliseconds(180)) } catch { return }
+            await index.searchMessages(query, local: local) { [weak self] hits in
+                guard !Task.isCancelled, let self else { return }
+                self.show(self.rows + hits, reset: false)
+            }
         }
     }
 
-    nonisolated private static func match(_ index: PaletteIndex, _ query: String) async -> [PaletteIndex.Row] {
+    @concurrent private static func match(_ index: PaletteIndex, _ query: String) async -> [PaletteIndex.Row] {
         index.results(query)
-    }
-
-    nonisolated private static func merge(_ index: PaletteIndex, _ query: String, _ messages: [ThreadSummary],
-                                          _ local: [PaletteIndex.Row]) async -> [PaletteIndex.Row] {
-        index.addingMessages(messages, to: local, query: query)
     }
 
     private func show(_ result: [PaletteIndex.Row], reset: Bool) {
@@ -311,8 +381,8 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
         lookup?.cancel()
         submitWhenReady = false
         resultsReady = false
-        let target = rows[row].target
-        dismiss(animated: true) { [run] in run(target) }
+        let result = rows[row]
+        dismiss(animated: true) { [run] in run(result.hostID, result.target) }
     }
 
     override var keyCommands: [UIKeyCommand]? {
@@ -325,7 +395,10 @@ final class CommandPalette: UITableViewController, UISearchBarDelegate {
         }
     }
 
-    @objc private func cancel() { dismiss(animated: true) }
+    @objc private func cancel() {
+        lookup?.cancel()
+        dismiss(animated: true)
+    }
     @objc private func moveSelection(_ command: UIKeyCommand) {
         guard !rows.isEmpty else { return }
         selection = (selection + (command.input == UIKeyCommand.inputDownArrow ? 1 : -1) + rows.count) % rows.count

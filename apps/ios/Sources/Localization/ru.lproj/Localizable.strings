@@ -461,6 +461,7 @@
 "Editing queued message" = "Редактирование сообщения в очереди";
 "Email address" = "Электронная почта";
 "Empty folder" = "Пустая папка";
+"Enable %@" = "Включить %@";
 "Enabled" = "Включена";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Введите от 1 до 1440 минут. Оставьте поле пустым, чтобы не задавать лимит.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Введите от 10 до 3600 секунд. Оставьте поле пустым для 120.";
@@ -669,6 +670,7 @@
 "Looking up repository…" = "Поиск репозитория…";
 "Machine linked" = "Компьютер привязан";
 "Machines" = "Машины";
+"Manage T3 Connect" = "Управление T3 Connect";
 "Mark as unviewed" = "Отметить как непросмотренный";
 "Mark as viewed" = "Отметить как просмотренный";
 "Mark read" = "Отметить прочитанным";
@@ -920,6 +922,7 @@
 "Recent deliveries" = "Последние доставки";
 "Recently updated" = "Недавно обновлённые";
 "Reconnect" = "Подключиться снова";
+"Reconnect %@" = "Снова подключиться к %@";
 "Reconnecting…" = "Переподключение…";
 "Recursive" = "Рекурсивно";
 "References" = "Ссылки";
@@ -1411,6 +1414,7 @@
 "Turn off" = "Выключить";
 "Turn on" = "Включить";
 "Turn on T3 Connect in Sharing & access on your computer." = "Включите T3 Connect в разделе «Общий доступ» на компьютере.";
+"Turn on the machines you want to use together." = "Включите компьютеры, с которыми хотите работать одновременно.";
 "Ultrafast" = "Сверхбыстрая";
 "Unarchive" = "Разархивировать";
 "Uncached input" = "Ввод без кеша";
@@ -1462,6 +1466,7 @@
 "Use local branch" = "Использовать локальную ветку";
 "Use project default" = "Использовать настройки проекта";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "Используйте в запросе поля вроде {{body.issue.title}}. После сохранения получите URL вебхука в настольном приложении или веб-версии.";
+"Use T3 Connect" = "Использовать T3 Connect";
 "Use the full sign-in page to finish signing in." = "Завершите вход на полной странице авторизации.";
 "Use the keyboard button to type in the selected field." = "Нажмите кнопку клавиатуры для ввода в выбранное поле.";
 "Use this value" = "Использовать это значение";

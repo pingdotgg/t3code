@@ -461,6 +461,7 @@
 "Editing queued message" = "Editando mensagem da fila";
 "Email address" = "Endereço de e-mail";
 "Empty folder" = "Pasta vazia";
+"Enable %@" = "Ativar %@";
 "Enabled" = "Ativada";
 "Enter 1 to 1440 minutes. Leave empty for no limit." = "Digite de 1 a 1440 minutos. Deixe em branco para não limitar.";
 "Enter 10 to 3600 seconds. Leave empty for 120." = "Digite de 10 a 3600 segundos. Deixe em branco para usar 120.";
@@ -669,6 +670,7 @@
 "Looking up repository…" = "Buscando repositório…";
 "Machine linked" = "Máquina vinculada";
 "Machines" = "Máquinas";
+"Manage T3 Connect" = "Gerenciar o T3 Connect";
 "Mark as unviewed" = "Marcar como não visualizado";
 "Mark as viewed" = "Marcar como visualizado";
 "Mark read" = "Marcar como lida";
@@ -920,6 +922,7 @@
 "Recent deliveries" = "Entregas recentes";
 "Recently updated" = "Atualizadas recentemente";
 "Reconnect" = "Reconectar";
+"Reconnect %@" = "Reconectar a %@";
 "Reconnecting…" = "Reconectando…";
 "Recursive" = "Recursivo";
 "References" = "Referências";
@@ -1411,6 +1414,7 @@
 "Turn off" = "Desativar";
 "Turn on" = "Ativar";
 "Turn on T3 Connect in Sharing & access on your computer." = "No computador, ative o T3 Connect em “Compartilhamento e acesso”.";
+"Turn on the machines you want to use together." = "Ative as máquinas que você quer usar ao mesmo tempo.";
 "Ultrafast" = "Ultrarrápida";
 "Unarchive" = "Desarquivar";
 "Uncached input" = "Entrada sem cache";
@@ -1462,6 +1466,7 @@
 "Use local branch" = "Usar branch local";
 "Use project default" = "Usar padrão do projeto";
 "Use request fields such as {{body.issue.title}} in the prompt. Get the webhook URL on desktop or web after saving." = "Use campos como {{body.issue.title}} no prompt. Depois de salvar, obtenha a URL do webhook no computador ou na web.";
+"Use T3 Connect" = "Usar o T3 Connect";
 "Use the full sign-in page to finish signing in." = "Use a página completa de login para concluir a entrada.";
 "Use the keyboard button to type in the selected field." = "Use o botão do teclado para digitar no campo selecionado.";
 "Use this value" = "Usar este valor";
