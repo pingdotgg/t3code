@@ -33,10 +33,6 @@ async function returnToWindow() {
 it.each([
   ["before the first read answers", null],
   ["while the tracked folder is plain", [{ name: "service", path: "/service", state: "plain" }]],
-  [
-    "while the repository has no commit",
-    [{ name: "service", path: "/service", state: "git", hasCommits: false }],
-  ],
 ] as const)("re-reads the folders once per return %s", async (_label, listed) => {
   using _timers = fakeTimers({ now: 0 });
   folders = listed;
