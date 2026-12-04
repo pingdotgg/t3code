@@ -18,7 +18,6 @@ import {
   enumerateDays,
   enumerateHourStarts,
   formatCount,
-  formatPercent,
   formatTokens,
   formatUsd,
   makeWindow,
@@ -97,6 +96,26 @@ const WIDE_CHART_HEIGHT = 260;
 const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
 const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
+
+const usagePercentFormatters = new Map<string, Intl.NumberFormat>();
+
+function formatUsagePercent(share: number, locale: string): string {
+  let formatter = usagePercentFormatters.get(locale);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(locale, {
+      style: "percent",
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+      useGrouping: false,
+    });
+    usagePercentFormatters.set(locale, formatter);
+  }
+
+  const percent = share * 100;
+  if (percent > 0 && percent < 0.1) return `<${formatter.format(0.001)}`;
+  if (percent > 99.9 && percent < 100) return `>${formatter.format(0.999)}`;
+  return formatter.format(Number(percent.toFixed(1)) / 100);
+}
 
 export function UsageRouteScreen(props: { readonly workspace?: boolean }) {
   const route = useRoute<RouteProp<{ Usage: { tab?: string } | undefined }, "Usage">>();
@@ -645,14 +664,14 @@ function ProviderSection(props: {
             )}
             <Text className="text-sm text-foreground-muted">
               {metric === "cost"
-                ? gt`${{ share: formatPercent(share) }} of cost · ${{ tokens: formatTokens(provider.totalTokens) }} ${plural(
+                ? gt`${{ share: formatUsagePercent(share, locale) }} of cost · ${{ tokens: formatTokens(provider.totalTokens) }} ${plural(
                     { n: Math.round(provider.totalTokens) },
                     {
                       one: "token",
                       other: "tokens",
                     },
                   )}`
-                : gt`${{ share: formatPercent(share) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`}
+                : gt`${{ share: formatUsagePercent(share, locale) }} of tokens · ${{ cost: formatUsd(provider.costUsd, locale) }}`}
             </Text>
           </View>
         );
@@ -705,7 +724,7 @@ function TotalsSection(props: {
           columns={props.columns}
           label={gt`Cached input`}
           value={formatTokens(merged.cachedInputTokens)}
-          detail={gt`${{ share: formatPercent(cachedShare) }} of observed input`}
+          detail={gt`${{ share: formatUsagePercent(cachedShare, locale) }} of observed input`}
         />
         <MetricCell
           columns={props.columns}
@@ -728,7 +747,7 @@ function TotalsSection(props: {
         <MetricCell
           columns={props.columns}
           label={gt({ context: "share of usage records with no known price" })`Unpriced`}
-          value={formatPercent(merged.costQuality.unpricedShare)}
+          value={formatUsagePercent(merged.costQuality.unpricedShare, locale)}
           detail={gt({
             context: "detail under a percentage of usage records that have no known price",
           })`of records, excluded from cost`}
@@ -907,8 +926,8 @@ function ModelsSection(props: {
               <Text className="text-sm text-foreground-muted">
                 {metric === "tokens"
                   ? isModelCostUnknown(model)
-                    ? gt`${{ share: formatPercent(model.tokenShare) }} of tokens · no known rates`
-                    : gt`${{ share: formatPercent(model.tokenShare) }} of tokens · ${{ cost: formatUsd(model.costUsd, locale) }}`
+                    ? gt`${{ share: formatUsagePercent(model.tokenShare, locale) }} of tokens · no known rates`
+                    : gt`${{ share: formatUsagePercent(model.tokenShare, locale) }} of tokens · ${{ cost: formatUsd(model.costUsd, locale) }}`
                   : isModelCostUnknown(model)
                     ? gt`no known rates · ${{ tokens: formatTokens(model.totalTokens) }} ${plural(
                         { n: Math.round(model.totalTokens) },
@@ -917,7 +936,7 @@ function ModelsSection(props: {
                           other: "tokens",
                         },
                       )}`
-                    : gt`${{ share: formatPercent(model.costShare) }} of cost · ${{ tokens: formatTokens(model.totalTokens) }} ${plural(
+                    : gt`${{ share: formatUsagePercent(model.costShare, locale) }} of cost · ${{ tokens: formatTokens(model.totalTokens) }} ${plural(
                         { n: Math.round(model.totalTokens) },
                         {
                           one: "token",
