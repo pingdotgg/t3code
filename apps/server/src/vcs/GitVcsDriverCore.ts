@@ -6158,7 +6158,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ).pipe(Effect.ensuring(Effect.sync(releaseUnusedBudget)));
     });
     const attachFileFingerprints = Effect.fn("GitVcsDriver.getReviewDiffPreview.fingerprints")(
-      function* (parsed: ParsedReviewNumstat) {
+      function* (parsed: ParsedReviewNumstat, options: { readonly comparesWorktree: boolean }) {
         if (!input.includeFileFingerprints || input.file !== undefined) {
           return parsed.files;
         }
@@ -6169,6 +6169,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               const meta = parsed.rawByPath.get(file.path);
               if (meta === undefined) return { _tag: "done" as const, file };
               const oldTag = `${meta.oldMode}:${meta.newMode}:${meta.oldOid.slice(0, 16)}`;
+              // Worktree gitlinks can report a non-zero submodule commit OID even while dirty, so
+              // omit their fingerprint and fall back to timestamp invalidation.
+              if (
+                meta.newMode === "160000" &&
+                (options.comparesWorktree || ZERO_GIT_OID_PATTERN.test(meta.newOid))
+              ) {
+                return { _tag: "done" as const, file };
+              }
               if (meta.newMode === "000000" || !ZERO_GIT_OID_PATTERN.test(meta.newOid)) {
                 return {
                   _tag: "done" as const,
@@ -6178,8 +6186,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                   },
                 };
               }
-              // Submodule directory stat does not reflect edits inside the submodule.
-              if (meta.newMode === "160000") return { _tag: "done" as const, file };
               const fullPath = path.resolve(cwd, file.path);
               const relative = path.relative(cwd, fullPath);
               if (
@@ -6351,7 +6357,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         [...diffArgs, "--raw", "--numstat", "-z", commit.parent, commit.sha, "--", ...pathArgs],
         { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
       );
-      const files = yield* attachFileFingerprints(parseReviewNumstatWithMeta(stat.stdout));
+      const files = yield* attachFileFingerprints(parseReviewNumstatWithMeta(stat.stdout), {
+        comparesWorktree: false,
+      });
       const patch =
         input.metadataOnly && !input.file
           ? { stdout: "", stdoutTruncated: false }
@@ -6410,7 +6418,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       if (result.exitCode === 0) {
         return {
           ref,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(result.stdout)),
+          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(result.stdout), {
+            comparesWorktree: true,
+          }),
         };
       }
       if (ref === "HEAD" && isUnbornHeadStderr(result.stderr)) {
@@ -6423,7 +6433,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         );
         return {
           ref: emptyTree,
-          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout)),
+          files: yield* attachFileFingerprints(parseReviewNumstatWithMeta(stdout), {
+            comparesWorktree: true,
+          }),
         };
       }
       return yield* new GitCommandError({

@@ -266,6 +266,13 @@ it("keeps edits to a retry selection when branch status arrives after the failur
       .dispatchEvent(new MouseEvent("click", { bubbles: true }));
   });
   expect(commit.run).toHaveBeenCalledOnce();
+  expect(commit.run).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: "commit",
+      featureBranch: true,
+      expectedBranch: "main",
+    }),
+  );
 
   await openCommit();
   await page.getByRole("checkbox", { name: "Include also-later.txt" }).click();
@@ -520,4 +527,104 @@ it("keeps commit dialog branch, file list, and exclusions aligned with the full-
   await expect
     .element(dialog.getByRole("checkbox", { name: "Include exclude.txt", exact: true }))
     .toBeChecked();
+});
+
+it("passes expectedBranch from the commit-files snapshot on commit and omits it on detached HEAD", async () => {
+  setup();
+  const mainSlim: VcsStatusResult = {
+    isRepo: true,
+    hasPrimaryRemote: false,
+    isDefaultRef: true,
+    refName: "main",
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 1,
+      insertions: 2,
+      deletions: 0,
+    },
+    hasUpstream: false,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+  };
+  const mainFull: VcsStatusResult = {
+    ...mainSlim,
+    workingTree: {
+      files: [{ path: "keep.txt", insertions: 2, deletions: 0 }],
+      insertions: 2,
+      deletions: 0,
+    },
+  };
+  const featureSlim: VcsStatusResult = {
+    ...mainSlim,
+    isDefaultRef: false,
+    refName: "feature/next",
+  };
+  const detachedFull: VcsStatusResult = {
+    ...mainFull,
+    isDefaultRef: false,
+    refName: null,
+  };
+
+  commit.run.mockReset();
+  commit.run.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Commit rejected"))));
+  commit.status = featureSlim;
+  commit.fullStatusQuery = {
+    data: mainFull,
+    error: null,
+    isPending: false,
+    refresh: () => {},
+  };
+  const ui = () => (
+    <GitActionsControl
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+      target={{ key: "repo", cwd: "/repo", name: "Repo" }}
+      showChanges={false}
+    />
+  );
+  await using screen = await render(ui());
+  const openCommit = async () => {
+    await page.getByRole("button", { name: "Git action options" }).click();
+    await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  };
+
+  const clickDialogCommit = async () => {
+    const dialog = page.getByRole("dialog");
+    await expect.element(dialog).toBeVisible();
+    await act(() => {
+      dialog
+        .getByRole("button", { name: "Commit", exact: true })
+        .element()
+        .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await expect.element(dialog).not.toBeInTheDocument();
+  };
+
+  // Slim status moved to feature/next, but the commit dialog displays main from the full snapshot.
+  await openCommit();
+  await clickDialogCommit();
+  expect(commit.run).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      action: "commit",
+      expectedBranch: "main",
+    }),
+  );
+
+  // Detached HEAD must omit expectedBranch so detached commits keep working.
+  commit.status = { ...detachedFull, workingTree: mainSlim.workingTree };
+  commit.fullStatusQuery = {
+    data: detachedFull,
+    error: null,
+    isPending: false,
+    refresh: () => {},
+  };
+  await screen.rerender(ui());
+  await openCommit();
+  await clickDialogCommit();
+  expect(commit.run).toHaveBeenCalledTimes(2);
+  const detachedCall = commit.run.mock.calls[1]?.[0] as RunVcsStackedActionInput | undefined;
+  expect(detachedCall?.action).toBe("commit");
+  expect(detachedCall?.expectedBranch).toBeUndefined();
 });

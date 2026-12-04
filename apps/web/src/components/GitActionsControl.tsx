@@ -1371,6 +1371,7 @@ function CheckoutGitActionsControl({
       action: "commit",
       ...(commitMessage ? { commitMessage } : {}),
       ...(!allSelected ? { filePaths: selectedFiles.map((f) => f.path) } : {}),
+      ...(commitFilesStatus?.refName ? { expectedBranch: commitFilesStatus.refName } : {}),
       statusOverride: commitFilesStatus,
       featureBranch,
       skipDefaultBranchPrompt: featureBranch,

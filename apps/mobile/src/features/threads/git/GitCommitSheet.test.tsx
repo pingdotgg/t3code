@@ -210,12 +210,14 @@ it("keeps excluded files and commit message after a failed commit until a commit
       action: "commit",
       featureBranch: false,
       commitMessage: "fix: preserve commit message",
+      expectedBranch: "main",
       filePaths: ["include.ts"],
     },
     {
       action: "commit",
       featureBranch: false,
       commitMessage: "fix: preserve commit message",
+      expectedBranch: "main",
       filePaths: ["include.ts"],
     },
   ]);
@@ -249,7 +251,7 @@ it("resets excluded files when moving from detached HEAD to a named branch", asy
   await onBranch.commit();
   expect(state.ran).toEqual([
     { action: "commit", featureBranch: false, filePaths: ["include.ts"] },
-    { action: "commit", featureBranch: false },
+    { action: "commit", featureBranch: false, expectedBranch: "feature" },
   ]);
 });
 
@@ -276,8 +278,18 @@ it.each(["before reopening", "after reopening"])(
     state.result = { commit: { status: "created" } };
     await retry.commit();
     expect(state.ran).toEqual([
-      { action: "commit", featureBranch: true, filePaths: ["include.ts"] },
-      { action: "commit", featureBranch: false, filePaths: ["include.ts"] },
+      {
+        action: "commit",
+        featureBranch: true,
+        expectedBranch: "main",
+        filePaths: ["include.ts"],
+      },
+      {
+        action: "commit",
+        featureBranch: false,
+        expectedBranch: "feature/retry",
+        filePaths: ["include.ts"],
+      },
     ]);
   },
 );
@@ -313,6 +325,7 @@ it.each([
   expect(state.ran.at(-1)).toEqual({
     action: "commit",
     featureBranch: false,
+    expectedBranch: scenario.checkedOut,
     ...(scenario.includedAfterFailure ? {} : { filePaths: ["include.ts"] }),
   });
 });
@@ -368,7 +381,12 @@ it("treats remaining files as all selected when an excluded file disappears", as
     sheet.refresh();
     await sheet.commit();
     expect(state.ran).toEqual([
-      { action: "commit", featureBranch: false, filePaths: ["include.ts"] },
+      {
+        action: "commit",
+        featureBranch: false,
+        expectedBranch: "main",
+        filePaths: ["include.ts"],
+      },
     ]);
   } finally {
     state.files = initialFiles;
@@ -482,6 +500,47 @@ it("shows full-file subscription errors with retry for initial and refresh failu
     expect(sheet.textContent()).toContain("No changed files to commit.");
   } finally {
     sheet.close();
+    state.slimStatus = undefined;
+    state.fullStatus = undefined;
+  }
+});
+
+it("passes expectedBranch from the full-file snapshot even when slim status advances to another branch", async () => {
+  state.cwd = "/repo/snapshot-expected-branch";
+  state.result = { commit: { status: "created" } };
+  state.ran = [];
+  state.slimStatus = {
+    data: {
+      refName: "feature/next",
+      isDefaultRef: false,
+      workingTree: {
+        files: [],
+        filesOmitted: true,
+        fileCount: 1,
+      },
+    },
+  };
+  state.fullStatus = {
+    data: {
+      refName: "main",
+      isDefaultRef: true,
+      workingTree: {
+        files: [{ path: "keep.ts", insertions: 1, deletions: 0 }],
+      },
+    },
+  };
+
+  const sheet = openSheet();
+  try {
+    await sheet.commit();
+    expect(state.ran).toEqual([
+      {
+        action: "commit",
+        featureBranch: false,
+        expectedBranch: "main",
+      },
+    ]);
+  } finally {
     state.slimStatus = undefined;
     state.fullStatus = undefined;
   }

@@ -145,6 +145,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       action: "commit",
       featureBranch,
       ...(commitMessage ? { commitMessage } : {}),
+      ...(commitStatus?.refName ? { expectedBranch: commitStatus.refName } : {}),
       ...(excludedFiles.size > 0 ? { filePaths: selectedFiles.map((file) => file.path) } : {}),
       onProgress: (event) => {
         if (event.kind === "action_failed") checkedOutBranch = event.createdBranch;

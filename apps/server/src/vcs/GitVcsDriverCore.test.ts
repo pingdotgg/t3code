@@ -4910,6 +4910,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const growsLastByteClosed = yield* Deferred.make<void>();
           const shrinksClosed = yield* Deferred.make<void>();
           let growsLastByteOneByteReads = 0;
+          let overflowProbeRead = false;
 
           const wrappedFileSystem = FileSystem.FileSystem.of({
             ...delegate,
@@ -4933,7 +4934,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
             }),
             open: Effect.fnUntraced(function* (filePath, options) {
               const name = NodePath.basename(filePath);
-              if (name === "grows-last-byte.txt") {
+              if (name === "grows-over-cap.txt") {
+                yield* Deferred.await(growthReadStarted);
+              } else if (name === "grows-last-byte.txt") {
                 yield* Deferred.await(allFillsClosed);
               } else if (name === "shrinks.txt") {
                 yield* Deferred.await(growsLastByteClosed);
@@ -4968,7 +4971,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
                 read: (buffer, readOptions) =>
                   Effect.gen(function* () {
                     if (name === "grows-over-cap.txt" && buffer.byteLength === 1) {
-                      yield* Deferred.await(growthReadStarted);
+                      overflowProbeRead = true;
                     }
                     if (name === "grows-last-byte.txt" && buffer.byteLength === 1) {
                       growsLastByteOneByteReads += 1;
@@ -4998,11 +5001,84 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           assert.isTrue(Deferred.isDoneUnsafe(growthReadStarted));
           assert.isTrue(Deferred.isDoneUnsafe(overflowProbeDone));
+          assert.isTrue(overflowProbeRead);
           assert.isUndefined(fpOf("grows-over-cap.txt"));
           assert.include(fpOf("grows-last-byte.txt") ?? "", ":wt-");
           assert.include(fpOf("shrinks.txt") ?? "", ":wt-");
           assert.include(fpOf("after-refund.txt") ?? "", `:wt-${expectedAfterRefundHash}:`);
         }),
+    );
+
+    it.effect(
+      "omits fingerprints for worktree gitlinks while retaining OID fingerprints for commit-to-commit gitlinks",
+      () =>
+        withGitFileProtocol(
+          Effect.gen(function* () {
+            const cwd = yield* makeTmpDir();
+            const submoduleRepo = yield* makeTmpDir("git-submodule-fp-");
+            yield* initRepoWithCommit(submoduleRepo);
+            yield* writeTextFile(submoduleRepo, "sub.txt", "v1\n");
+            yield* git(submoduleRepo, ["add", "sub.txt"]);
+            yield* git(submoduleRepo, ["commit", "-m", "Submodule v1"]);
+            const oldSubSha = yield* git(submoduleRepo, ["rev-parse", "HEAD"]);
+
+            const { initialBranch } = yield* initRepoWithCommit(cwd);
+            yield* git(cwd, ["submodule", "add", NodeURL.pathToFileURL(submoduleRepo).href, "sub"]);
+            yield* git(cwd, ["commit", "-m", "Add submodule"]);
+
+            yield* git(cwd, ["checkout", "-b", "feature/submodule-fp"]);
+            const subPath = NodePath.join(cwd, "sub");
+            yield* writeTextFile(subPath, "sub.txt", "v2\n");
+            yield* git(subPath, ["add", "sub.txt"]);
+            yield* git(subPath, ["commit", "-m", "Submodule v2"]);
+            const newSubSha = yield* git(subPath, ["rev-parse", "HEAD"]);
+
+            // Stage the bumped gitlink, then dirty the submodule so `git diff --raw HEAD` emits a
+            // non-zero submodule OID even though the patch carries a `-dirty` suffix.
+            yield* git(cwd, ["add", "sub"]);
+            yield* writeTextFile(subPath, "sub.txt", "dirty\n");
+
+            const driver = yield* GitVcsDriver.GitVcsDriver;
+            const worktreePreview = yield* driver.getReviewDiffPreview({
+              cwd,
+              sourceKind: "working-tree",
+              metadataOnly: true,
+              includeFileFingerprints: true,
+            });
+            const wtSub = worktreePreview.sources[0]!.files?.find((file) => file.path === "sub");
+            assert.isDefined(wtSub);
+            assert.isUndefined(wtSub!.fingerprint);
+
+            yield* git(cwd, ["commit", "-m", "Bump submodule"]);
+            const bumpCommitSha = yield* git(cwd, ["rev-parse", "HEAD"]);
+
+            const branchPreview = yield* driver.getReviewDiffPreview({
+              cwd,
+              baseRef: initialBranch,
+              sourceKind: "branch-range",
+              metadataOnly: true,
+              includeFileFingerprints: true,
+            });
+            const brSub = branchPreview.sources[0]!.files?.find((file) => file.path === "sub");
+            assert.isDefined(brSub);
+            assert.isUndefined(brSub!.fingerprint);
+
+            const commitPreview = yield* driver.getReviewDiffPreview({
+              cwd,
+              commitSha: bumpCommitSha,
+              metadataOnly: true,
+              includeFileFingerprints: true,
+            });
+            const commitSub = commitPreview.sources[0]!.files?.find((file) => file.path === "sub");
+            assert.isDefined(commitSub?.fingerprint);
+            const [oldMode, newMode, oldOid, newOid, status] = commitSub!.fingerprint!.split(":");
+            assert.equal(oldMode, "160000");
+            assert.equal(newMode, "160000");
+            assert.isTrue(oldOid!.length >= 7 && oldSubSha.startsWith(oldOid!));
+            assert.isTrue(newOid!.length >= 7 && newSubSha.startsWith(newOid!));
+            assert.equal(status, "M");
+          }),
+        ),
     );
 
     it.effect("propagates patch failures instead of reporting an empty complete diff", () =>
