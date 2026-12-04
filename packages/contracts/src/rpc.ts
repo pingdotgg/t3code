@@ -194,6 +194,13 @@ import {
   ReviewDiffPreviewInput,
   ReviewDiffPreviewResult,
 } from "./review.ts";
+import {
+  SmartCleanupDisabledError,
+  SmartCleanupError,
+  SmartCleanupInspectInput,
+  SmartCleanupInspectResult,
+  SmartCleanupReport,
+} from "./smartCleanup.ts";
 import { KeybindingsConfigError } from "./keybindings.ts";
 import { OrchestrationSearchThreadsError } from "./threadSearch.ts";
 import {
@@ -573,6 +580,9 @@ export const WS_METHODS = {
   reviewGetBranchCommits: "review.getBranchCommits",
   reviewGetDiffPreview: "review.getDiffPreview",
   reviewGetDiffFileContents: "review.getDiffFileContents",
+
+  smartCleanupGetReport: "smartCleanup.getReport",
+  smartCleanupInspect: "smartCleanup.inspect",
 
   terminalOpen: "terminal.open",
   terminalAttach: "terminal.attach",
@@ -2058,6 +2068,26 @@ const WsReviewGetDiffFileContentsRpc = Rpc.make(WS_METHODS.reviewGetDiffFileCont
   error: Schema.Union([ReviewDiffPreviewError, EnvironmentAuthorizationError]),
 });
 
+const WsSmartCleanupGetReportRpc = Rpc.make(WS_METHODS.smartCleanupGetReport, {
+  payload: Schema.Struct({}),
+  success: SmartCleanupReport,
+  error: Schema.Union([
+    SmartCleanupError,
+    SmartCleanupDisabledError,
+    EnvironmentAuthorizationError,
+  ]),
+});
+
+const WsSmartCleanupInspectRpc = Rpc.make(WS_METHODS.smartCleanupInspect, {
+  payload: SmartCleanupInspectInput,
+  success: SmartCleanupInspectResult,
+  error: Schema.Union([
+    SmartCleanupError,
+    SmartCleanupDisabledError,
+    EnvironmentAuthorizationError,
+  ]),
+});
+
 const WsTerminalOpenRpc = Rpc.make(WS_METHODS.terminalOpen, {
   payload: TerminalOpenInput,
   success: TerminalSessionSnapshot,
@@ -2815,6 +2845,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsReviewGetBranchCommitsRpc,
   WsReviewGetDiffPreviewRpc,
   WsReviewGetDiffFileContentsRpc,
+  WsSmartCleanupGetReportRpc,
+  WsSmartCleanupInspectRpc,
   WsTerminalOpenRpc,
   WsTerminalAttachRpc,
   WsTerminalObserveRpc,
