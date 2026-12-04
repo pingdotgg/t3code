@@ -152,7 +152,10 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
       attempt: number,
       input: OrchestrationV2SubscribeThreadInput,
     ) => Stream.Stream<OrchestrationV2ThreadStreamItem>,
-    initialText = "Hel",
+    options?: {
+      readonly initialText?: string;
+      readonly onObserved?: (value: EnvironmentThreadState) => Effect.Effect<void>;
+    },
   ) =>
     Effect.gen(function* () {
       const inputs: Array<OrchestrationV2SubscribeThreadInput> = [];
@@ -216,7 +219,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         loadThread: () =>
           Effect.succeedSome({
             snapshotSequence: 10,
-            projection: streamingProjection(initialText),
+            projection: streamingProjection(options?.initialText ?? "Hel"),
           }),
         saveThread: () => Effect.void,
         removeThread: () => Effect.void,
@@ -244,7 +247,7 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         Stream.runForEach((value) =>
           Effect.sync(() => {
             observedStatuses.push(value.status);
-          }),
+          }).pipe(Effect.andThen(options?.onObserved?.(value) ?? Effect.void)),
         ),
         Effect.forkScoped,
       );
@@ -357,37 +360,47 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
     () =>
       Effect.gen(function* () {
         const secondStream = yield* Queue.unbounded<OrchestrationV2ThreadStreamItem>();
-        const harness = yield* makeDeltaHarness((attempt) => {
-          if (attempt === 1) {
-            // Single replay chunk: valid prefix + mismatched delta + synchronized marker.
-            return Stream.fromArray<OrchestrationV2ThreadStreamItem>([
-              {
-                kind: "text-delta",
-                sequence: 11,
-                target: "message",
-                id: MESSAGE_ID,
-                mirrorItemId: ITEM_ID,
-                offset: 3,
-                chunk: "lo",
-                occurredAt: LATER,
-              },
-              {
-                kind: "text-delta",
-                sequence: 12,
-                target: "message",
-                id: MESSAGE_ID,
-                mirrorItemId: ITEM_ID,
-                offset: 99,
-                chunk: "CORRUPT",
-                occurredAt: LATER,
-              },
-              { kind: "synchronized" },
-            ]);
-          }
-          return Stream.fromQueue(secondStream);
-        });
+        const observedBatch = yield* Deferred.make<void>();
+        const harness = yield* makeDeltaHarness(
+          (attempt) => {
+            if (attempt === 1) {
+              // Single replay chunk: valid prefix + mismatched delta + synchronized marker.
+              return Stream.fromArray<OrchestrationV2ThreadStreamItem>([
+                {
+                  kind: "text-delta",
+                  sequence: 11,
+                  target: "message",
+                  id: MESSAGE_ID,
+                  mirrorItemId: ITEM_ID,
+                  offset: 3,
+                  chunk: "lo",
+                  occurredAt: LATER,
+                },
+                {
+                  kind: "text-delta",
+                  sequence: 12,
+                  target: "message",
+                  id: MESSAGE_ID,
+                  mirrorItemId: ITEM_ID,
+                  offset: 99,
+                  chunk: "CORRUPT",
+                  occurredAt: LATER,
+                },
+                { kind: "synchronized" },
+              ]);
+            }
+            return Stream.fromQueue(secondStream);
+          },
+          {
+            onObserved: (value) =>
+              value.sequence === 11 && value.status === "synchronizing"
+                ? Deferred.succeed(observedBatch, undefined).pipe(Effect.asVoid)
+                : Effect.void,
+          },
+        );
 
         yield* harness.waitForSubscription(2);
+        yield* Deferred.await(observedBatch);
         expect(harness.inputs).toHaveLength(2);
         expect(harness.inputs[0]).toMatchObject({ afterSequence: 10, acceptTextDeltas: true });
         expect("afterSequence" in harness.inputs[1]!).toBe(false);
@@ -476,7 +489,10 @@ describe("makeEnvironmentThreadState text-delta resync", () => {
         expect(errored.status).toBe("cached");
         expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(3);
 
-        yield* TestClock.adjust("250 millis");
+        yield* TestClock.adjust("249 millis");
+        expect(yield* SubscriptionRef.get(harness.subscriptionCount)).toBe(3);
+
+        yield* TestClock.adjust("1 millis");
         yield* harness.waitForSubscription(4);
         expect("afterSequence" in harness.inputs[3]!).toBe(false);
         expect("acceptTextDeltas" in harness.inputs[3]!).toBe(false);
