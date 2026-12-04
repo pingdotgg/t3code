@@ -25,10 +25,17 @@ import { newMessageId, newThreadId, randomUUID } from "~/lib/utils";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { readThreadShell, waitForThreadShell } from "../../state/entities";
+import {
+  readThreadShell,
+  waitForThreadShell,
+  waitForThreadShellMatching,
+} from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
+
+// Long enough for a dropped socket to reconnect and replay the side chat's shell.
+const UNCONFIRMED_SEND_WAIT_MS = 15_000;
 
 const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorage);
 
@@ -151,7 +158,12 @@ export function useSideChat(input: {
           createdAt: new Date().toISOString(),
         },
       });
-      if (turn._tag === "Failure") {
+      // A reply lost with the socket may follow a send the server applied; its message shows here.
+      const landed =
+        turn._tag === "Failure" &&
+        isAtomCommandOutcomeUnknown(turn) &&
+        (await waitForThreadShellMatching(targetRef, sideChatHasStarted, UNCONFIRMED_SEND_WAIT_MS));
+      if (turn._tag === "Failure" && !landed) {
         reportFailure(turn, m(msg("Could not send the side chat message.")));
         discard();
         return false;
