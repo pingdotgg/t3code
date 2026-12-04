@@ -338,6 +338,14 @@ function isSpanningBlockOpen(line: string): boolean {
   return SPANNING_BLOCKS.some(([open]) => open.test(line));
 }
 
+/** Bullet markers whose content starts at `column`, nesting items past five columns. */
+function listItemPrefix(column: number): string {
+  let prefix = "";
+  let remaining = column;
+  for (; remaining > 5; remaining -= 2) prefix += "- ";
+  return `${prefix}-${" ".repeat(remaining - 1)}`;
+}
+
 function interruptsFootnoteDefinition(line: string): boolean {
   return (
     (line.includes("[^") && FOOTNOTE_DEFINITION_START.test(line)) ||
@@ -1106,10 +1114,18 @@ function splitMarkdownBlocks(
         const mayStartFootnote = mayHaveFootnotes && line.includes("[^");
         const containerMarkers = mayStartFootnote ? CONTAINER_MARKERS.exec(line)?.[0] : undefined;
         let fnMatch = mayStartFootnote ? FOOTNOTE_DEFINITION_START.exec(line) : null;
-        if (
-          containerMarkers &&
-          FOOTNOTE_DEFINITION_START.test(line.slice(containerMarkers.length))
-        ) {
+        // A definition indented past three spaces can still open at a wide list item's content column.
+        const listedFootnote =
+          mayStartFootnote &&
+          !fnMatch &&
+          !containerMarkers &&
+          !dedented &&
+          !whitespace.includes("\t") &&
+          FOOTNOTE_DEFINITION_START.test(line.slice(whitespace.length));
+        const containedStart =
+          containerMarkers?.length ?? (listedFootnote ? whitespace.length : -1);
+        let footnoteLine = line;
+        if (containedStart >= 0 && FOOTNOTE_DEFINITION_START.test(line.slice(containedStart))) {
           if (lineIndex > containedFootnotesParsedThrough) {
             // Parse this container's lines once; past the cap its definitions stay local.
             let end = lineIndex + 1;
@@ -1134,7 +1150,17 @@ function splitMarkdownBlocks(
               lineStarts[end - 1]! + sourceLines[end - 1]!.length - lineStarts[from]!;
             // The container may continue lines above it, but a long paragraph above cannot be inside it.
             let start = flowStart;
-            if (charsFrom(start) > SHARED_FOOTNOTES_MAX_CHARS) {
+            if (listedFootnote) {
+              // The flow restarts after blank lines, so walk back to the item's own lines.
+              start = lineIndex;
+              while (
+                start > 0 &&
+                /^(?:[ \t]|\r?$)|^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]/.test(sourceLines[start - 1]!) &&
+                charsFrom(start - 1) <= SHARED_FOOTNOTES_MAX_CHARS
+              ) {
+                start--;
+              }
+            } else if (charsFrom(start) > SHARED_FOOTNOTES_MAX_CHARS) {
               start = lineIndex;
               while (start > flowStart && CONTAINER_MARKERS.test(sourceLines[start - 1]!)) start--;
             }
@@ -1146,8 +1172,10 @@ function splitMarkdownBlocks(
           }
           const containedEnd = containedFootnotes.get(lineIndex);
           if (containedEnd !== undefined) {
-            fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(containerMarkers.length));
+            fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(containedStart));
             containedFootnoteEnd = containedEnd;
+            // Rebuild the item around the definition so its later lines keep their meaning.
+            if (listedFootnote) footnoteLine = listItemPrefix(indent) + line.slice(indent);
           }
           skippedContainedFootnote = containedFootnotesSkipped;
         }
@@ -1158,7 +1186,7 @@ function splitMarkdownBlocks(
           if (!seenFootnoteKeys.has(key)) {
             seenFootnoteKeys.add(key);
             activeFootnoteLabel = label;
-            activeFootnoteLines = [line];
+            activeFootnoteLines = [footnoteLine];
             activeFootnoteOffset = lineStarts[lineIndex]!;
           } else {
             activeFootnoteLabel = null;
