@@ -35,7 +35,9 @@ import {
   fleetLinkAction,
   fleetLinkBackOffered,
   fleetMoreNodeId,
+  fleetNameMatches,
   fleetNeighborhood,
+  fleetSearch,
   fleetStackPartial,
   fleetSummary,
   fleetTwoWayLinks,
@@ -475,15 +477,7 @@ export const ConnectionsMap = <M, RS = never, RC = never>(
   });
   const focus = options.drag === null ? options.selection : null;
   const lit = focus === null ? null : fleetNeighborhood(graph, stacks, focus);
-  const query = options.query.trim().toLowerCase();
-  const matches =
-    query.length === 0
-      ? null
-      : new Set(
-          graph.nodes
-            .filter((node) => node.kind !== "client" && node.label.toLowerCase().includes(query))
-            .map((node) => node.id),
-        );
+  const matches = options.query.trim() === "" ? null : new Set(fleetSearch(graph, options.query));
   const dimNode = (id: string) =>
     (matches !== null && !matches.has(id)) || (lit !== null && !lit.nodes.has(id));
   const fade = (dimmed: boolean) => (dimmed ? "opacity-30" : "");
@@ -1856,11 +1850,10 @@ const StackDetails = <M, RS, RC>(
       },
     ];
   });
-  const needle = options.stackQuery.trim().toLocaleLowerCase();
-  const shown =
-    needle === ""
-      ? members
-      : members.filter((member) => member.label.toLocaleLowerCase().includes(needle));
+  const filtering = options.stackQuery.trim() !== "";
+  const shown = filtering
+    ? members.filter((member) => fleetNameMatches(member.label, options.stackQuery))
+    : members;
   const range =
     stack.firstLabel === stack.lastLabel
       ? stack.firstLabel
