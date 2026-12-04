@@ -120,7 +120,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
   const [disconnectingEnvironment, setDisconnectingEnvironment] = useState(false);
   const handleDisconnectActiveEnvironment = async (environmentId: EnvironmentId) => {
     setDisconnectingEnvironment(true);
-    const location = router.latestLocation;
+    const pathname = router.latestLocation.pathname;
     const result = await setEnvironmentEnabled({ environmentId, enabled: false });
     setDisconnectingEnvironment(false);
     if (result._tag === "Failure") {
@@ -137,7 +137,7 @@ export function useSystemComposerBanners(input: SystemComposerBannersInput) {
       return;
     }
     // The disconnect can outlast the user's stay on this thread; leave wherever they went since.
-    if (router.latestLocation !== location) return;
+    if (router.latestLocation.pathname !== pathname) return;
     void navigate({ to: "/", replace: true });
   };
   const handleDisconnectActiveEnvironmentStable = useStableCallback(
