@@ -11,10 +11,12 @@ import { subscribeWorkspaceMcpEvents, workspaceMcpFetch } from "./workspaceMcpHt
 // The real module builds the connection runtime; these tests only choose where a request goes.
 const connected = vi.hoisted(() => ({
   environmentId: null as string | null,
+  hasPrimary: true,
   authorize: vi.fn(),
 }));
 vi.mock("./workspaceMcpEnvironment", () => ({
   readWorkspaceMcpEnvironmentId: () => connected.environmentId,
+  hasPrimaryEnvironment: () => connected.hasPrimary,
   authorizeWorkspaceMcpRequest: connected.authorize,
 }));
 
@@ -223,5 +225,24 @@ describe("workspace MCP app requests", { concurrent: false }, () => {
     expect(request.url).toBe(`${RELAY_ORIGIN}/api/workspace-mcp-apps/events`);
     expect(request.credentials).toBe("omit");
     expect(request.headers.get("dpop")).toBe("proof-for-relay-token");
+  });
+
+  it("waits for an environment in the hosted app instead of opening a stream on the page origin", async () => {
+    const fetchMock = vi.fn();
+    const eventSource = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("EventSource", eventSource);
+    vi.useFakeTimers();
+    stubWindow(hostedWindow);
+    connected.environmentId = null;
+    connected.hasPrimary = false;
+    const onError = vi.fn();
+
+    subscribeWorkspaceMcpEvents(() => undefined, onError);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+
+    expect(eventSource).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+    connected.hasPrimary = true;
   });
 });

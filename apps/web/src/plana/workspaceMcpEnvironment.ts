@@ -34,6 +34,11 @@ export function readWorkspaceMcpEnvironmentId(): EnvironmentId | null {
   return appAtomRegistry.get(connectedEnvironmentIdAtom);
 }
 
+/** False in the hosted app, where no server shares the page's origin. */
+export function hasPrimaryEnvironment(): boolean {
+  return appAtomRegistry.get(primaryEnvironmentIdAtom) !== null;
+}
+
 const authorizeUrl = createEnvironmentCommand(connectionAtomRuntime, {
   label: "workspace-mcp-apps:authorize-url",
   execute: authorizeConnectedEnvironmentHttpUrl,

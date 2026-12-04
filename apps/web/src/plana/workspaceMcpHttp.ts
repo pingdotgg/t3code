@@ -2,6 +2,7 @@ import { readDesktopPrimaryBearerToken } from "../environments/primary/desktopAu
 import { resolvePrimaryEnvironmentHttpUrl } from "../environments/primary/target";
 import {
   authorizeWorkspaceMcpRequest,
+  hasPrimaryEnvironment,
   readWorkspaceMcpEnvironmentId,
 } from "./workspaceMcpEnvironment";
 
@@ -100,6 +101,9 @@ export function subscribeWorkspaceMcpEvents(
       try {
         const res = await send(EVENTS_PATH, {}, "event-source");
         if (res === null) {
+          // No primary and nothing connected yet: wait for the environment rather than
+          // open a stream on the page's own origin, which serves only assets.
+          if (!hasPrimaryEnvironment()) throw new Error("no environment connected");
           const source = new EventSource(workspaceMcpUrl(EVENTS_PATH), { withCredentials: true });
           source.addEventListener("message", (event) => onData(String(event.data)));
           source.addEventListener("error", onError);
