@@ -622,8 +622,14 @@ export function filterCommandPaletteGroups(
   if (input.allOptions && input.isInSubmenu) {
     const { allOptions, ...submenuInput } = input;
     const scoped = filterCommandPaletteGroups(submenuInput, resolve);
-    if (scoped.length > 0 || input.query.trim().length === 0) return scoped;
-    return filterCommandPaletteGroups(
+    const hasRealMatch = scoped.some((group) =>
+      group.items.some(
+        (item) =>
+          item.value !== "github-repositories:error" && item.value !== "github-repositories:none",
+      ),
+    );
+    if (hasRealMatch || input.query.trim().length === 0) return scoped;
+    const rootMatches = filterCommandPaletteGroups(
       {
         ...input,
         activeGroups: allOptions.rootGroups,
@@ -631,6 +637,7 @@ export function filterCommandPaletteGroups(
       },
       resolve,
     );
+    return rootMatches.length > 0 ? rootMatches : scoped;
   }
 
   const isActionsFilter = input.query.startsWith(">");
