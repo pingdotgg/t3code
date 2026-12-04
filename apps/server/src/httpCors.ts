@@ -10,7 +10,7 @@ export const browserApiCorsAllowedHeaders = [
   "range",
   ORCHESTRATION_PROTOCOL_HEADER,
 ] as const;
-/** Ranged asset previews (disk images) read the total size from Content-Range. */
+/** Ranged file previews read the total size from Content-Range. */
 export const browserApiCorsExposedHeaders = ["content-range"] as const;
 
 export const DESKTOP_RENDERER_ORIGINS = ["t3code://app", "t3code-dev://app"] as const;
