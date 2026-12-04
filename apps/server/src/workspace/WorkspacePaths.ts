@@ -103,6 +103,20 @@ export class WorkspacePaths extends Context.Service<
   }
 >()("t3/workspace/WorkspacePaths") {}
 
+// Windows paths are case-insensitive, so one folder must keep one spelling. Only segments the real
+// path spells the same way take its case: junctions and 8.3 short names stay as given.
+const matchOnDiskCase = (workspaceRoot: string, realPath: string, separator: string) => {
+  const given = workspaceRoot.split(separator);
+  const real = realPath.split(separator);
+  if (given.length !== real.length) return workspaceRoot;
+  return given
+    .map((segment, index) => {
+      const onDisk = real[index] ?? segment;
+      return segment.toLowerCase() === onDisk.toLowerCase() ? onDisk : segment;
+    })
+    .join(separator);
+};
+
 const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -170,7 +184,11 @@ const make = Effect.gen(function* () {
         normalizedWorkspaceRoot,
       });
     }
-    return normalizedWorkspaceRoot;
+    if ((yield* HostProcess.Platform) !== "win32") return normalizedWorkspaceRoot;
+    return yield* fileSystem.realPath(normalizedWorkspaceRoot).pipe(
+      Effect.map((realPath) => matchOnDiskCase(normalizedWorkspaceRoot, realPath, path.sep)),
+      Effect.orElseSucceed(() => normalizedWorkspaceRoot),
+    );
   });
 
   const resolveRelativePathWithinRoot: WorkspacePaths["Service"]["resolveRelativePathWithinRoot"] =
