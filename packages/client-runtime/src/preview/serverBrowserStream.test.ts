@@ -63,6 +63,49 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
+  it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
+    vi.useFakeTimers();
+    try {
+      const onFrame = vi.fn();
+      const client = createPreviewStreamClient(
+        { ...target, paused: true },
+        {
+          onFrame,
+          onControl: vi.fn(),
+          onViewport: vi.fn(),
+          onConnectedChange: vi.fn(),
+          onUnauthorized: vi.fn(),
+        },
+      );
+      const firstSocket = FakeSocket.current;
+      expect(new URL(firstSocket.url).searchParams.get("paused")).toBe("true");
+      firstSocket.readyState = 0; // CONNECTING
+      client.setPaused(false);
+      expect(firstSocket.sent).toEqual([]);
+      firstSocket.readyState = FakeSocket.OPEN;
+      firstSocket.dispatchEvent(new Event("open"));
+      expect(firstSocket.sent).toEqual(['{"type":"resume"}']);
+
+      // Read-only / non-controlling viewers can pause and resume their own stream.
+      firstSocket.control({ ...agent, canOperate: false });
+      client.setPaused(true);
+      expect(firstSocket.sent).toEqual(['{"type":"resume"}', '{"type":"pause"}']);
+
+      // In-flight binary frames arriving while paused are acked without painting.
+      firstSocket.message(new ArrayBuffer(4));
+      expect(onFrame).not.toHaveBeenCalled();
+      expect(firstSocket.sent).toEqual(['{"type":"resume"}', '{"type":"pause"}', '{"type":"ack"}']);
+
+      // Reconnecting while paused includes paused=true on the new WebSocket URL.
+      firstSocket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+      vi.advanceTimersByTime(500);
+      expect(FakeSocket.current).not.toBe(firstSocket);
+      expect(new URL(FakeSocket.current.url).searchParams.get("paused")).toBe("true");
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("keeps read-only frames flowing while refusing takeover and every mutation", () => {
     const { client, socket, onFrame } = connect();
     socket.control({ ...agent, canOperate: false });

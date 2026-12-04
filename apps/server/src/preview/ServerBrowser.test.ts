@@ -40,6 +40,7 @@ import * as DesktopChannel from "./DesktopBrowserChannel.ts";
 import * as Manager from "./Manager.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as ServerBrowser from "./ServerBrowser.ts";
+import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
 
@@ -1513,7 +1514,8 @@ it.effect(
           return cdp;
         };
 
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+        vi.setSystemTime(100_000);
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
 
         const viewer = yield* browser.attachViewer({
@@ -1530,6 +1532,8 @@ it.effect(
         yield* Effect.promise(() => captureEntered.promise);
         // Capture completes at 1700ms; only 300ms remain before the 2000ms viewer deadline.
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(1_700));
+        // A backward wall-clock step must not inflate the remaining monotonic shrink budget.
+        vi.setSystemTime(95_000);
         finishCapture.resolve();
         yield* Effect.promise(() => vi.advanceTimersByTimeAsync(299));
         expect(frameFiber.pollUnsafe()).toBeUndefined();
@@ -1547,15 +1551,29 @@ it.effect(
 it.effect("discards a stale initial still that finishes after a newer live screencast frame", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const { browser, tabId } = yield* ready;
+      const { browser, broker, tabId } = yield* ready;
       const oversized = makeJpeg(2560, 1600);
       const staleStill = makeJpeg(1280, 800);
       const liveFrame = Buffer.from("newer-live-frame").toString("base64");
       const shrinkEntered = Promise.withResolvers<void>();
       const finishShrink = Promise.withResolvers<{ result: { value: string } }>();
+      const stillCaptureCompleted = yield* Deferred.make<void>();
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => finishShrink.resolve({ result: { value: staleStill } })),
       );
+      const originalCaptureViewport = ServerBrowserPage.captureViewport;
+      const captureSpy = vi
+        .spyOn(ServerBrowserPage, "captureViewport")
+        .mockImplementation((...args) => {
+          const promise = originalCaptureViewport(...args);
+          if (args[1].format === "jpeg") {
+            return promise.finally(() => {
+              Deferred.doneUnsafe(stillCaptureCompleted, Exit.void);
+            });
+          }
+          return promise;
+        });
+      yield* Effect.addFinalizer(() => Effect.sync(() => captureSpy.mockRestore()));
       const context = contexts[0]!;
       const originalNewCdp = context.newCDPSession.bind(context);
       let viewerCdp: ReturnType<typeof makeSession> | undefined;
@@ -1597,16 +1615,186 @@ it.effect("discards a stale initial still that finishes after a newer live scree
         expect(firstFrame.value.data.toString()).toBe("newer-live-frame");
       }
 
-      // Now let the older still finish shrinking; it must be discarded.
+      // Let the older still finish shrinking, then wait for its capture path and the tab capture
+      // lock to drain before inspecting the queue.
       finishShrink.resolve({ result: { value: staleStill } });
-      yield* Effect.promise(() => Promise.resolve());
-      yield* Effect.yieldNow;
+      yield* Deferred.await(stillCaptureCompleted);
+      yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
       const extraFrames = (yield* Queue.clear(viewer.output)).filter(
         (item) => item._tag === "frame",
       );
       expect(extraFrames).toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect.each(["offer-failure", "compaction"] as const)(
+  "recovers with a current still when the first live frame is dropped during initial still capture (%s)",
+  (dropMode) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, tabId } = yield* ready;
+        const oversized = makeJpeg(2560, 1600);
+        const staleStill = makeJpeg(1280, 800);
+        const recoveredStill = makeJpeg(1278, 800);
+        const liveFrame = Buffer.from("dropped-first-live-frame").toString("base64");
+        const shrinkEntered = Promise.withResolvers<void>();
+        const finishShrink = Promise.withResolvers<{ result: { value: string } }>();
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => finishShrink.resolve({ result: { value: staleStill } })),
+        );
+        let captures = 0;
+        const context = contexts[0]!;
+        const originalNewCdp = context.newCDPSession.bind(context);
+        let viewerCdp: ReturnType<typeof makeSession> | undefined;
+        context.newCDPSession = async (target) => {
+          const cdp = await originalNewCdp(target);
+          viewerCdp = cdp;
+          const baseSend = cdp.send.getMockImplementation()!;
+          cdp.send.mockImplementation(async (method, input) => {
+            if (
+              method === "Page.captureScreenshot" &&
+              (input as { format?: string })?.format === "jpeg"
+            ) {
+              captures += 1;
+              return { data: captures === 1 ? oversized : recoveredStill };
+            }
+            if (method === "Runtime.callFunctionOn") {
+              shrinkEntered.resolve();
+              return await finishShrink.promise;
+            }
+            return baseSend(method, input);
+          });
+          return cdp;
+        };
+
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+
+        const viewer = yield* browser.attachViewer({
+          ...viewerInput(tabId, true),
+          maxWidth: 1280,
+          maxHeight: 800,
+          quality: 70,
+        });
+        yield* Effect.promise(() => shrinkEntered.promise);
+        yield* Queue.clear(viewer.output);
+        const output = viewer.output as Queue.Queue<ServerBrowser.ServerBrowserViewerOutput>;
+
+        if (dropMode === "offer-failure") {
+          let idx = 0;
+          while (Queue.offerUnsafe(output, { _tag: "clipboard", text: `fill-${idx}` })) idx += 1;
+          viewerCdp!.emit("Page.screencastFrame", { data: liveFrame, sessionId: 1, metadata: {} });
+          const drained = (yield* Queue.clear(viewer.output)).filter(
+            (item) => item._tag === "frame",
+          );
+          expect(drained).toEqual([]);
+        } else {
+          viewerCdp!.emit("Page.screencastFrame", { data: liveFrame, sessionId: 1, metadata: {} });
+          let idx = 0;
+          while (Queue.offerUnsafe(output, { _tag: "clipboard", text: `fill-${idx}` })) idx += 1;
+          // Trigger synchronous queue compaction on the full backlog, dropping the queued live frame.
+          yield* viewer.input({ type: "takeControl" });
+          const drained = (yield* Queue.clear(viewer.output)).filter(
+            (item) => item._tag === "frame",
+          );
+          expect(drained).toEqual([]);
+        }
+
+        // The stale initial still finishes and is discarded; settle must deliver a recovery still.
+        finishShrink.resolve({ result: { value: staleStill } });
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
+        const recovered = yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((item) => item._tag === "frame"),
+          Stream.runHead,
+        );
+        expect(captures).toBe(2);
+        expect(Option.isSome(recovered)).toBe(true);
+        if (Option.isSome(recovered)) {
+          expect(
+            Buffer.from(recovered.value.data).equals(Buffer.from(recoveredStill, "base64")),
+          ).toBe(true);
+        }
+      }),
+    ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "pauses screencast frames while keeping an idle headless agent tab protected from idle sweep",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+        yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+        const { browser, broker, tabId } = yield* ready;
+        const viewerScope = yield* Scope.fork(yield* Effect.scope);
+        const viewer = yield* browser
+          .attachViewer({ ...viewerInput(tabId, false), paused: true })
+          .pipe(Scope.provide(viewerScope));
+        const viewerCdp = contexts[0]!.sessions.at(-1)!;
+        expect(viewerCdp.send).not.toHaveBeenCalledWith("Page.startScreencast", expect.anything());
+        expect((yield* Queue.clear(viewer.output)).filter((item) => item._tag === "frame")).toEqual(
+          [],
+        );
+
+        // Late CDP screencast frames while paused are acked without queueing frames to the viewer.
+        viewerCdp.emit("Page.screencastFrame", {
+          data: Buffer.from("paused-frame").toString("base64"),
+          sessionId: 1,
+          metadata: {},
+        });
+        expect(viewerCdp.send).toHaveBeenCalledWith("Page.screencastFrameAck", { sessionId: 1 });
+        expect((yield* Queue.clear(viewer.output)).filter((item) => item._tag === "frame")).toEqual(
+          [],
+        );
+
+        // Snapshots must not resume screencast for a paused viewer.
+        yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+        expect(viewerCdp.send).not.toHaveBeenCalledWith("Page.startScreencast", expect.anything());
+
+        // Even well past the 30-minute idle cutoff, the paused viewer protects the headless tab.
+        now.mockReturnValue(31 * 60 * 1000 + 1_000);
+        yield* TestClock.adjust("2 minutes");
+        const alive = yield* broker.invoke<PreviewAutomationStatus>({
+          scope,
+          tabId,
+          operation: "status",
+          input: {},
+        });
+        expect(alive.available).toBe(true);
+        expect(alive.tabId).toBe(tabId);
+
+        // Resuming restarts screencast and delivers a fresh still frame.
+        yield* viewer.setPaused(false);
+        expect(viewerCdp.send).toHaveBeenCalledWith("Page.startScreencast", expect.anything());
+        const resumedFrame = yield* Stream.fromQueue(viewer.output).pipe(
+          Stream.filter((item) => item._tag === "frame"),
+          Stream.runHead,
+        );
+        expect(Option.isSome(resumedFrame)).toBe(true);
+
+        // Pausing again stops screencast and suppresses subsequent frames.
+        viewerCdp.send.mockClear();
+        yield* viewer.setPaused(true);
+        expect(viewerCdp.send).toHaveBeenCalledWith("Page.stopScreencast");
+        viewerCdp.emit("Page.screencastFrame", {
+          data: Buffer.from("paused-again").toString("base64"),
+          sessionId: 2,
+          metadata: {},
+        });
+        expect((yield* Queue.clear(viewer.output)).filter((item) => item._tag === "frame")).toEqual(
+          [],
+        );
+
+        // Once the viewer actually detaches, the next idle sweep drops the idle headless tab.
+        yield* Scope.close(viewerScope, Exit.void);
+        now.mockReturnValue(62 * 60 * 1000 + 1_000);
+        yield* TestClock.adjust("2 minutes");
+        expect(
+          yield* browser.attachViewer(viewerInput(tabId, false)).pipe(Effect.flip),
+        ).toMatchObject({ _tag: "ServerBrowserTabNotFoundError" });
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 it.effect.each(["before-settle", "after-settle"] as const)(
@@ -1621,11 +1809,25 @@ it.effect.each(["before-settle", "after-settle"] as const)(
         const freshCrisp = makeJpeg(1280, 801);
         const firstShrinkEntered = Promise.withResolvers<void>();
         const finishFirstShrink = Promise.withResolvers<{ result: { value: string } }>();
+        const firstCaptureCompleted = yield* Deferred.make<void>();
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => finishFirstShrink.resolve({ result: { value: staleCrisp } })),
         );
         let settleCaptures = 0;
         let interceptSettle = false;
+        const originalCaptureViewport = ServerBrowserPage.captureViewport;
+        const captureSpy = vi
+          .spyOn(ServerBrowserPage, "captureViewport")
+          .mockImplementation((...args) => {
+            const promise = originalCaptureViewport(...args);
+            if (interceptSettle && settleCaptures === 1) {
+              return promise.finally(() => {
+                Deferred.doneUnsafe(firstCaptureCompleted, Exit.void);
+              });
+            }
+            return promise;
+          });
+        yield* Effect.addFinalizer(() => Effect.sync(() => captureSpy.mockRestore()));
         const context = contexts[0]!;
         const originalNewCdp = context.newCDPSession.bind(context);
         let viewerCdp: ReturnType<typeof makeSession> | undefined;
@@ -1667,7 +1869,7 @@ it.effect.each(["before-settle", "after-settle"] as const)(
         yield* Queue.clear(viewer.output);
         interceptSettle = true;
 
-        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date", "performance"] });
         yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
 
         const emitAndAck = Effect.fnUntraced(function* (id: number, label: string) {
@@ -1706,14 +1908,10 @@ it.effect.each(["before-settle", "after-settle"] as const)(
 
         // The older settle still completes now and must be discarded (not overwrite newerLive).
         finishFirstShrink.resolve({ result: { value: staleCrisp } });
+        yield* Deferred.await(firstCaptureCompleted);
 
         if (completionTiming === "before-settle") {
-          yield* Effect.promise(() => Promise.resolve());
-          yield* Effect.yieldNow;
-          const afterStale = (yield* Queue.clear(viewer.output)).filter(
-            (item) => item._tag === "frame",
-          );
-          expect(afterStale).toEqual([]);
+          expect(settleCaptures).toBe(1);
           // Once the settle window after newerLive elapses, a fresh crisp still is captured and pushed.
           yield* Effect.promise(() => vi.advanceTimersByTimeAsync(205));
         }
@@ -2079,6 +2277,52 @@ it.effect("reports a pending dialog without evaluating the page and resolves it 
       expect(resolved.dialog).toBeNull();
     }),
   ).pipe(Effect.provide(layer)),
+);
+
+it.effect(
+  "assigns a stable dialogId across reconnects for a pending JS prompt and a new dialogId for the next prompt",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const { browser, broker, tabId } = yield* ready;
+        const page = contexts[0]!.page;
+        const openPrompt = () => ({
+          type: () => "prompt",
+          message: () => "Enter token",
+          defaultValue: () => "initial",
+          accept: vi.fn(async () => {}),
+          dismiss: vi.fn(async () => {}),
+        });
+        const firstDialog = openPrompt();
+        page.emit("dialog", firstDialog);
+
+        const readControlDialogId = Effect.fnUntraced(function* () {
+          const viewerScope = yield* Scope.fork(yield* Effect.scope);
+          const viewer = yield* browser
+            .attachViewer(viewerInput(tabId, false))
+            .pipe(Scope.provide(viewerScope));
+          const control = yield* Stream.fromQueue(viewer.output).pipe(
+            Stream.filter((item) => item._tag === "control"),
+            Stream.runHead,
+          );
+          yield* Scope.close(viewerScope, Exit.void);
+          expect(Option.isSome(control)).toBe(true);
+          return Option.isSome(control) ? control.value.dialog?.dialogId : undefined;
+        });
+
+        const firstId = yield* readControlDialogId();
+        const reconnectedId = yield* readControlDialogId();
+        expect(firstId).toBeTypeOf("string");
+        expect(reconnectedId).toBe(firstId);
+
+        yield* broker.invoke({ scope, tabId, operation: "dialog", input: { accept: false } });
+        page.emit("dialog", openPrompt());
+
+        const secondId = yield* readControlDialogId();
+        expect(secondId).toBeTypeOf("string");
+        expect(secondId).not.toBe(firstId);
+      }),
+    ).pipe(Effect.provide(layer)),
 );
 
 const basicChallenge = {

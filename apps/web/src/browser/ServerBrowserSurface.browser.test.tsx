@@ -11,6 +11,7 @@ import { act, fakeTimers, render } from "../../test/render";
 
 const mocks = vi.hoisted(() => ({
   createClient: vi.fn<(target: unknown, handlers: PreviewStreamEvents) => unknown>(),
+  setPaused: vi.fn<(paused: boolean) => void>(),
   stopClient: vi.fn<() => void>(),
   sent: [] as PreviewStreamInput[],
   access: { url: "ws://preview.test", token: "test" },
@@ -36,9 +37,11 @@ import { ServerBrowserSurface } from "./ServerBrowserSurface";
 function setup() {
   mocks.sent.length = 0;
   mocks.painted = null;
+  mocks.setPaused.mockReset();
   mocks.stopClient.mockReset();
   mocks.createClient.mockReset().mockImplementation(() => ({
     send: (input: PreviewStreamInput) => mocks.sent.push(input),
+    setPaused: mocks.setPaused,
     stop: mocks.stopClient,
   }));
 }
@@ -213,26 +216,54 @@ describe("ServerBrowserSurface frames", () => {
     });
   });
 
-  it("disconnects the screencast stream while document.hidden is true and resumes when visible", async () => {
+  it("pauses frame streaming while document.hidden is true without detaching the viewer", async () => {
     setup();
     let hidden = false;
     using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
-    const { screen } = await renderSurface("you");
-    await using _screen = screen;
-    expect(mocks.createClient).toHaveBeenCalledTimes(1);
+    const onNoFrames = vi.fn();
+    const container = document.createElement("div");
+    container.style.cssText = "width: 400px; height: 300px; display: flex;";
+    await using _screen = await render(
+      <ServerBrowserSurface
+        environmentId={EnvironmentId.make("environment-hidden")}
+        threadId="thread-hidden"
+        tabId="tab-hidden"
+        visible
+        followSize={false}
+        onNoFrames={onNoFrames}
+        className="flex-1"
+      />,
+      { container },
+    );
+    await vi.waitFor(() => expect(mocks.createClient).toHaveBeenCalledTimes(1));
+    expect(mocks.createClient.mock.calls[0]?.[0]).toMatchObject({ paused: false });
     expect(mocks.stopClient).not.toHaveBeenCalled();
+
+    using _timers = fakeTimers();
+    const handlers = mocks.createClient.mock.calls.at(-1)![1];
+    await act(() => handlers.onConnectedChange(true));
 
     hidden = true;
     await act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    expect(mocks.stopClient).toHaveBeenCalledTimes(1);
+    expect(mocks.stopClient).not.toHaveBeenCalled();
+    expect(mocks.setPaused).toHaveBeenLastCalledWith(true);
+
+    // Pausing while hidden must not report stalled frames.
+    await act(() => vi.advanceTimersByTime(15_000));
+    expect(onNoFrames).not.toHaveBeenCalled();
 
     hidden = false;
     await act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    expect(mocks.createClient).toHaveBeenCalledTimes(2);
+    expect(mocks.createClient).toHaveBeenCalledTimes(1);
+    expect(mocks.setPaused).toHaveBeenLastCalledWith(false);
+
+    // Once resumed without a painted frame, the no-frame timeout arms again.
+    await act(() => vi.advanceTimersByTime(10_000));
+    expect(onNoFrames).toHaveBeenCalledOnce();
   });
 
   it("applies shrink hysteresis independently per axis so alternating aspect jitter does not thrash", async () => {
@@ -318,14 +349,13 @@ describe("ServerBrowserSurface frames", () => {
     });
   });
 
-  it("preserves unfinished HTTP-auth and JS prompt drafts across document-hidden reconnects", async () => {
+  it("retains dialog drafts across reconnects only when the dialog instance ID matches", async () => {
     setup();
-    let hidden = false;
-    using _hidden = vi.spyOn(document, "hidden", "get").mockImplementation(() => hidden);
     const { screen } = await renderSurface("you");
     await using _screen = screen;
 
     const authDialog = {
+      dialogId: "dialog-auth-1",
       type: "auth",
       message: "Sign in to preview",
       defaultValue: "",
@@ -337,34 +367,30 @@ describe("ServerBrowserSurface frames", () => {
         handlers.onControl?.({ canOperate: true, controller: "you", generation: 1, dialog }),
       );
     };
-    const hideAndReturn = async () => {
-      hidden = true;
-      await act(() => {
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
-      hidden = false;
-      await act(() => {
-        document.dispatchEvent(new Event("visibilitychange"));
-      });
+    const reconnect = async () => {
+      const handlers = mocks.createClient.mock.calls.at(-1)![1];
+      await act(() => handlers.onConnectedChange(false));
+      await act(() => handlers.onConnectedChange(true));
     };
 
     await emitControl(authDialog);
     await userEvent.fill(screen.getByRole("textbox", { name: "Username" }), "alice");
     await userEvent.fill(screen.getByLabelText("Password"), "s3cr3t");
 
-    // Switching away and returning while the same auth challenge is still open keeps the draft.
-    await hideAndReturn();
+    // Reconnecting while the same auth challenge is still open keeps the draft.
+    await reconnect();
     await emitControl(authDialog);
     await expect.element(screen.getByRole("textbox", { name: "Username" })).toHaveValue("alice");
     await expect.element(screen.getByLabelText("Password")).toHaveValue("s3cr3t");
 
     // A different auth challenge resets both username and password.
-    await emitControl({ ...authDialog, authChallengeId: "auth-2" });
+    await emitControl({ ...authDialog, dialogId: "dialog-auth-2", authChallengeId: "auth-2" });
     await expect.element(screen.getByRole("textbox", { name: "Username" })).toHaveValue("");
     await expect.element(screen.getByLabelText("Password")).toHaveValue("");
 
-    // JS prompt drafts also survive document-hidden reconnects for the same prompt.
+    // JS prompt drafts survive reconnects only for the same dialogId.
     const promptDialog = {
+      dialogId: "dialog-prompt-1",
       type: "prompt",
       message: "Enter token",
       defaultValue: "initial",
@@ -375,16 +401,23 @@ describe("ServerBrowserSurface frames", () => {
       .toHaveValue("initial");
     await userEvent.fill(screen.getByRole("textbox", { name: "Dialog response" }), "draft-token");
 
-    await hideAndReturn();
+    await reconnect();
     await emitControl(promptDialog);
     await expect
       .element(screen.getByRole("textbox", { name: "Dialog response" }))
       .toHaveValue("draft-token");
 
-    // Once the dialog actually closes, opening a later prompt with the same message starts fresh.
-    await hideAndReturn();
-    await emitControl(null);
-    await emitControl(promptDialog);
+    // A second prompt with identical message/defaultValue but a new dialogId must NOT inherit the old draft.
+    await reconnect();
+    await emitControl({ ...promptDialog, dialogId: "dialog-prompt-2" });
+    await expect
+      .element(screen.getByRole("textbox", { name: "Dialog response" }))
+      .toHaveValue("initial");
+
+    // A prompt without a dialog instance ID never inherits an earlier draft.
+    await userEvent.fill(screen.getByRole("textbox", { name: "Dialog response" }), "draft-two");
+    await reconnect();
+    await emitControl({ type: "prompt", message: "Enter token", defaultValue: "initial" });
     await expect
       .element(screen.getByRole("textbox", { name: "Dialog response" }))
       .toHaveValue("initial");

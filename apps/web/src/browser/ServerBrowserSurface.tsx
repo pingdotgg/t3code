@@ -117,23 +117,16 @@ interface DialogIdentity {
   readonly environmentId: EnvironmentId;
   readonly threadId: string;
   readonly tabId: string;
-  readonly type: string;
-  readonly message: string;
-  readonly defaultValue: string;
-  readonly authChallengeId: string | undefined;
+  readonly dialogId: string;
 }
 
 function sameDialogIdentity(left: DialogIdentity | null, right: DialogIdentity | null): boolean {
-  if (left === right) return true;
   if (!left || !right) return false;
   return (
     left.environmentId === right.environmentId &&
     left.threadId === right.threadId &&
     left.tabId === right.tabId &&
-    left.type === right.type &&
-    left.authChallengeId === right.authChallengeId &&
-    left.message === right.message &&
-    left.defaultValue === right.defaultValue
+    left.dialogId === right.dialogId
   );
 }
 
@@ -225,7 +218,7 @@ export function ServerBrowserSurface(props: {
   const sizeRef = useRef<{ width: number; height: number } | null>(null);
   const hasFrameRef = useRef(false);
   const controlRef = useRef<PreviewStreamControl | null>(null);
-  // Persists across visibility-only reconnects so an open dialog keeps its draft.
+  // Persists across reconnects so an open dialog keeps its draft only for the same instance.
   const dialogIdentityRef = useRef<DialogIdentity | null>(null);
   const [control, setControl] = useState<PreviewStreamControl | null>(null);
   const [promptText, setPromptText] = useState("");
@@ -248,13 +241,14 @@ export function ServerBrowserSurface(props: {
   };
   const unauthorizedRef = useRef(0);
   const [accessDenied, setAccessDenied] = useState(false);
+  const connectedRef = useRef(false);
+  const noFrameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const documentHidden = useSyncExternalStore(
     subscribeDocumentVisibility,
     getDocumentHidden,
     getServerDocumentHidden,
   );
-  const streamVisible = visible && !documentHidden;
-  const access = usePreviewStreamAccess(environmentId, { retry: streamVisible && !accessDenied });
+  const access = usePreviewStreamAccess(environmentId, { retry: visible && !accessDenied });
   const [hostSetup, setHostSetup] = useState<PreviewStreamHostSetup | null>(null);
   const pendingMoveRef = useRef<MouseInput | null>(null);
   const pendingWheelRef = useRef<WheelInput | null>(null);
@@ -272,8 +266,17 @@ export function ServerBrowserSurface(props: {
   const probeRef = useRef<TouchProbe | null>(null);
   const lastProbeRef = useRef<{ x: number; y: number; editable: boolean; at: number } | null>(null);
   const firstFrame = useEffectEvent(() => onFirstFrame?.());
-  const noFrames = useEffectEvent(() => onNoFrames?.());
   const [framesStalled, setFramesStalled] = useState(false);
+  const syncNoFrameTimer = useEffectEvent((paused: boolean) => {
+    if (noFrameTimerRef.current !== null) clearTimeout(noFrameTimerRef.current);
+    noFrameTimerRef.current = null;
+    if (paused || !connectedRef.current || hasFrameRef.current) return;
+    noFrameTimerRef.current = setTimeout(() => {
+      noFrameTimerRef.current = null;
+      setFramesStalled(true);
+      onNoFrames?.();
+    }, NO_FRAME_TIMEOUT_MS);
+  });
   const viewportChanged = useEffectEvent((viewport: PreviewStreamViewport) =>
     onViewport?.(viewport),
   );
@@ -438,22 +441,24 @@ export function ServerBrowserSurface(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the preview stream client and paints its frames onto the canvas while visible
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!streamVisible || accessDenied || hostSetup || !access || !cap || !canvas) return;
+    if (!visible || accessDenied || hostSetup || !access || !cap || !canvas) return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-    let noFrameTimer: ReturnType<typeof setTimeout> | null = null;
-    const clearNoFrameTimer = () => {
-      if (noFrameTimer !== null) clearTimeout(noFrameTimer);
-      noFrameTimer = null;
-    };
     const painter = createPreviewFramePainter(canvas, () => {
       if (hasFrameRef.current) return;
       hasFrameRef.current = true;
-      clearNoFrameTimer();
+      syncNoFrameTimer(true);
       setFramesStalled(false);
       firstFrame();
     });
     const client = createPreviewStreamClient(
-      { access, threadId, tabId, maxWidth: cap.width, maxHeight: cap.height },
+      {
+        access,
+        threadId,
+        tabId,
+        maxWidth: cap.width,
+        maxHeight: cap.height,
+        paused: getDocumentHidden(),
+      },
       {
         onFrame: (jpeg) => {
           unauthorizedRef.current = 0;
@@ -489,18 +494,21 @@ export function ServerBrowserSurface(props: {
           controlRef.current = next;
           setControl(next);
           controlChanged(next);
-          const nextDialogIdentity: DialogIdentity | null = next.dialog
-            ? {
-                environmentId,
-                threadId,
-                tabId,
-                type: next.dialog.type,
-                message: next.dialog.message,
-                defaultValue: next.dialog.defaultValue,
-                authChallengeId: next.dialog.authChallengeId,
-              }
-            : null;
-          if (!sameDialogIdentity(dialogIdentityRef.current, nextDialogIdentity)) {
+          const instanceId = next.dialog?.dialogId ?? next.dialog?.authChallengeId;
+          const nextDialogIdentity: DialogIdentity | null =
+            next.dialog && instanceId
+              ? {
+                  environmentId,
+                  threadId,
+                  tabId,
+                  dialogId: instanceId,
+                }
+              : null;
+          if (
+            next.dialog === null
+              ? dialogIdentityRef.current !== null
+              : !sameDialogIdentity(dialogIdentityRef.current, nextDialogIdentity)
+          ) {
             dialogIdentityRef.current = nextDialogIdentity;
             setPromptText(next.dialog?.defaultValue ?? "");
             setPassword("");
@@ -514,15 +522,12 @@ export function ServerBrowserSurface(props: {
           }
         },
         onConnectedChange: (connected) => {
-          clearNoFrameTimer();
+          connectedRef.current = connected;
           if (connected) {
-            if (!hasFrameRef.current)
-              noFrameTimer = setTimeout(() => {
-                setFramesStalled(true);
-                noFrames();
-              }, NO_FRAME_TIMEOUT_MS);
+            syncNoFrameTimer(getDocumentHidden());
             return;
           }
+          syncNoFrameTimer(true);
           setFileChooser(null);
           controlRef.current = null;
           setControl(null);
@@ -547,7 +552,8 @@ export function ServerBrowserSurface(props: {
     clientRef.current = client;
     return () => {
       painter.stop();
-      clearNoFrameTimer();
+      connectedRef.current = false;
+      syncNoFrameTimer(true);
       if (refreshTimer !== null) clearTimeout(refreshTimer);
       client.stop();
       if (clientRef.current === client) clientRef.current = null;
@@ -564,10 +570,17 @@ export function ServerBrowserSurface(props: {
     environmentId,
     followSize,
     hostSetup,
-    streamVisible,
     tabId,
     threadId,
+    visible,
   ]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pauses frame streaming while the document is hidden without detaching viewer presence
+  useEffect(() => {
+    clientRef.current?.setPaused(documentHidden);
+    if (documentHidden) clearInput();
+    syncNoFrameTimer(documentHidden);
+  }, [clearInput, documentHidden]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers a non-passive wheel listener on the canvas so it can stop the panel scrolling
   useEffect(() => {

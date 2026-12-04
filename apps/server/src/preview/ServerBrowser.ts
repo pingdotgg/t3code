@@ -325,9 +325,11 @@ export type ServerBrowserViewerOutput =
       readonly controller: "agent" | "you" | "another-viewer" | "unclaimed";
       readonly generation: number;
       readonly dialog: {
+        readonly dialogId: string;
         readonly type: string;
         readonly message: string;
         readonly defaultValue: string;
+        readonly authChallengeId?: string;
       } | null;
     }
   | {
@@ -375,6 +377,7 @@ export type ServerBrowserViewerOutput =
 export interface ServerBrowserViewer {
   readonly output: Queue.Dequeue<ServerBrowserViewerOutput>;
   readonly input: (message: unknown) => Effect.Effect<void>;
+  readonly setPaused: (paused: boolean) => Effect.Effect<void>;
 }
 
 export type ProfileReporter = (input: PreviewReportProfilesInput) => Effect.Effect<void>;
@@ -389,6 +392,7 @@ export class ServerBrowser extends Context.Service<
       readonly maxHeight: number;
       readonly quality: number;
       readonly canOperate: boolean;
+      readonly paused?: boolean;
     }) => Effect.Effect<
       ServerBrowserViewer,
       ServerBrowserTabNotFoundError | ServerBrowserLaunchError,
@@ -433,6 +437,7 @@ interface ViewerState {
   readonly push: (output: ServerBrowserViewerOutput) => void;
   readonly pause: () => Promise<void>;
   readonly resume: () => Promise<void>;
+  paused: boolean;
   scrolledAt: number;
 
   requestedSize: { width: number; height: number; order: number } | null;
@@ -465,6 +470,7 @@ interface DialogResponse {
 }
 
 interface PendingDialog {
+  readonly dialogId: string;
   readonly authChallengeId?: string;
   readonly type: string;
   readonly message: string;
@@ -856,6 +862,14 @@ const make = Effect.gen(function* () {
         }
       : null;
 
+  const viewerDialogStatus = (tab: ServerTab) =>
+    tab.dialog
+      ? {
+          dialogId: tab.dialog.dialogId,
+          ...dialogStatus(tab)!,
+        }
+      : null;
+
   const updateFileChooserInterception = (tab: ServerTab) => {
     // Only agents and streamed controllers can answer intercepted uploads; native desktop views use the OS picker.
     const intercept = !tab.desktop || tab.agentOperating || tab.control.controller !== null;
@@ -880,7 +894,7 @@ const make = Effect.gen(function* () {
                 ? "agent"
                 : "unclaimed",
         generation: tab.control.generation,
-        dialog: dialogStatus(tab),
+        dialog: viewerDialogStatus(tab),
       });
   };
 
@@ -922,6 +936,7 @@ const make = Effect.gen(function* () {
       return;
     }
     tab.dialog = {
+      dialogId: NodeCrypto.randomUUID(),
       type: "auth",
       authChallengeId: NodeCrypto.randomUUID(),
       message: `${challenge.source === "Proxy" ? "The proxy " : ""}${challenge.origin} asks you to sign in.${challenge.realm ? ` It says: ${challenge.realm}` : ""}`,
@@ -1626,6 +1641,7 @@ const make = Effect.gen(function* () {
       }
       if (tab.dialog?.type === "auth") void tab.dialog.dismiss().catch(constVoid);
       tab.dialog = {
+        dialogId: NodeCrypto.randomUUID(),
         type: dialog.type(),
         message: dialog.message(),
         defaultValue: dialog.defaultValue(),
@@ -2761,12 +2777,14 @@ const make = Effect.gen(function* () {
     (tab: ServerTab): ServerBrowserPage.PointerReporter =>
     async ({ x, y }, phase) => {
       const encoder = tab.recording?.encoder;
+      const hasActiveViewer = [...tab.viewers].some((viewer) => !viewer.paused);
 
-      if (tab.viewers.size === 0 && !encoder && !tab.desktop) return;
+      if (!hasActiveViewer && !encoder && !tab.desktop) return;
       const show = (next: "move" | "click") => {
         const sequence = ++pointerSequence;
-        for (const viewer of tab.viewers)
-          viewer.push({ _tag: "pointer", phase: next, x, y, sequence });
+        for (const viewer of tab.viewers) {
+          if (!viewer.paused) viewer.push({ _tag: "pointer", phase: next, x, y, sequence });
+        }
         if (tab.desktop)
           runFork(
             desktopChannel.pointer(
@@ -3689,13 +3707,19 @@ const make = Effect.gen(function* () {
       data.byteLength > 0 && lastFrameData !== null && data.equals(lastFrameData);
     let screencastParams = Promise.resolve();
     let screencastScale = 1;
+    let streamPaused = input.paused === true;
+    let streamGeneration = 0;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+    let viewerClosed = false;
+    let liveFrameGeneration = 0;
     const maxWidth = Math.max(1, Math.round(input.maxWidth));
     const maxHeight = Math.max(1, Math.round(input.maxHeight));
     const startScreencast = (scale: number) => {
       screencastScale = scale;
       screencastParams = screencastParams.then(async () => {
-        if (tab.capturing > 0) return;
+        if (tab.capturing > 0 || streamPaused || viewerClosed) return;
         await session.send("Page.stopScreencast").catch(constVoid);
+        if (tab.capturing > 0 || streamPaused || viewerClosed) return;
         await session
           .send("Page.startScreencast", {
             format: "jpeg",
@@ -3710,14 +3734,68 @@ const make = Effect.gen(function* () {
     const pushFrame = (data: Buffer, ack: Effect.Effect<void>) => {
       if (isDuplicateFrame(data)) {
         runFork(ack);
-        return false;
+        return "duplicate" as const;
       }
       if (Queue.offerUnsafe(output, { _tag: "frame", data, ack })) {
         if (data.byteLength > 0) lastFrameData = data;
-        return true;
+        return "queued" as const;
       }
       runFork(ack);
-      return false;
+      return "dropped" as const;
+    };
+    const scheduleSettle = () => {
+      if (viewerClosed || streamPaused) return;
+      if (settleTimer !== null) clearTimeout(settleTimer);
+      settleTimer = setTimeout(() => {
+        settleTimer = null;
+        if (viewerClosed || streamPaused || (!motion && !mayHaveDropped)) return;
+        mayHaveDropped = false;
+        if (motion) {
+          motion = false;
+          recentFrames.length = 0;
+          void startScreencast(1);
+        }
+        void pushStill(true);
+      }, SCREENCAST_SETTLE_MS);
+    };
+    const pushStill = async (crispRecovery: boolean) => {
+      const requestedGeneration = liveFrameGeneration;
+      const requestedStreamGeneration = streamGeneration;
+      let captureGeneration = requestedGeneration;
+      const data = await withCaptureLock(tab, () => {
+        if (
+          viewerClosed ||
+          streamPaused ||
+          streamGeneration !== requestedStreamGeneration ||
+          (!crispRecovery && liveFrameGeneration !== requestedGeneration)
+        ) {
+          return Promise.resolve(null);
+        }
+        captureGeneration = liveFrameGeneration;
+        return ServerBrowserPage.captureViewport(session, {
+          format: "jpeg",
+          quality,
+          timeoutMs: VIEWER_STILL_TIMEOUT_MS,
+          ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
+        });
+      }).catch(() => null);
+      if (viewerClosed || streamPaused || streamGeneration !== requestedStreamGeneration || !data) {
+        return;
+      }
+      if (liveFrameGeneration !== captureGeneration) {
+        if (crispRecovery) {
+          if (settleTimer !== null) {
+            mayHaveDropped = true;
+          } else {
+            void pushStill(true);
+          }
+        }
+        return;
+      }
+      if (pushFrame(Buffer.from(data, "base64"), Effect.void) === "dropped" && !crispRecovery) {
+        mayHaveDropped = true;
+        scheduleSettle();
+      }
     };
     const viewer: ViewerState = {
       id: NodeCrypto.randomUUID(),
@@ -3729,7 +3807,13 @@ const make = Effect.gen(function* () {
       push: (next) => {
         // Dropped frames must still release Chromium.
         if (Queue.offerUnsafe(output, next)) return;
-        if (next._tag === "frame") runFork(next.ack);
+        if (next._tag === "frame") {
+          runFork(next.ack);
+          if (!viewerClosed && !streamPaused) {
+            mayHaveDropped = true;
+            if (settleTimer === null) scheduleSettle();
+          }
+        }
         // State a stalled viewer cannot miss compacts its backlog. It runs
         // synchronously so an older compaction can never land after a newer one.
         else if (
@@ -3756,11 +3840,17 @@ const make = Effect.gen(function* () {
           );
           for (const item of [...rest.slice(state.length - VIEWER_OUTPUT_LIMIT), ...state])
             Queue.offerUnsafe(output, item);
+          let droppedFrame = false;
           for (const item of dropped.value) {
             if (item._tag === "frame") {
+              droppedFrame = true;
               lastFrameData = null;
               runFork(item.ack);
             }
+          }
+          if (droppedFrame && !viewerClosed && !streamPaused) {
+            mayHaveDropped = true;
+            if (settleTimer === null) scheduleSettle();
           }
         }
       },
@@ -3771,6 +3861,7 @@ const make = Effect.gen(function* () {
         return screencastParams;
       },
       resume: () => startScreencast(screencastScale),
+      paused: streamPaused,
       scrolledAt: 0,
       requestedSize: null,
     };
@@ -3795,37 +3886,6 @@ const make = Effect.gen(function* () {
     }
     broadcastControl(tab);
     pushFileChooser(tab);
-    let settleTimer: ReturnType<typeof setTimeout> | null = null;
-    let viewerClosed = false;
-    let liveFrameGeneration = 0;
-    const pushStill = async (crispRecovery: boolean) => {
-      const requestedGeneration = liveFrameGeneration;
-      let captureGeneration = requestedGeneration;
-      const data = await withCaptureLock(tab, () => {
-        if (viewerClosed || (!crispRecovery && liveFrameGeneration !== requestedGeneration)) {
-          return Promise.resolve(null);
-        }
-        captureGeneration = liveFrameGeneration;
-        return ServerBrowserPage.captureViewport(session, {
-          format: "jpeg",
-          quality,
-          timeoutMs: VIEWER_STILL_TIMEOUT_MS,
-          ...(tab.dialog === null ? { maxWidth, maxHeight } : {}),
-        });
-      }).catch(() => null);
-      if (viewerClosed || !data) return;
-      if (liveFrameGeneration !== captureGeneration) {
-        if (crispRecovery) {
-          if (settleTimer !== null) {
-            mayHaveDropped = true;
-          } else {
-            void pushStill(true);
-          }
-        }
-        return;
-      }
-      pushFrame(Buffer.from(data, "base64"), Effect.void);
-    };
     yield* Effect.addFinalizer(() =>
       Effect.sync(() => {
         viewerClosed = true;
@@ -3833,9 +3893,13 @@ const make = Effect.gen(function* () {
         settleTimer = null;
       }),
     );
-    let screencastStarted = false;
     session.on("Page.screencastFrame", (frame) => {
-      screencastStarted = true;
+      if (viewerClosed || streamPaused) {
+        void session
+          .send("Page.screencastFrameAck", { sessionId: frame.sessionId })
+          .catch(constVoid);
+        return;
+      }
       const hadInFlight = framesInFlight > 0;
       framesInFlight += 1;
       const data = Buffer.from(frame.data, "base64");
@@ -3870,27 +3934,54 @@ const make = Effect.gen(function* () {
         recentFrames.length = 0;
         void startScreencast(1);
       }
-      if (settleTimer !== null) clearTimeout(settleTimer);
-      settleTimer = setTimeout(() => {
-        settleTimer = null;
-        if (!motion && !mayHaveDropped) return;
-        mayHaveDropped = false;
-        if (motion) {
-          motion = false;
-          recentFrames.length = 0;
-          void startScreencast(1);
-        }
-        void pushStill(true);
-      }, SCREENCAST_SETTLE_MS);
-      pushFrame(data, ack);
+      if (pushFrame(data, ack) === "dropped") mayHaveDropped = true;
+      scheduleSettle();
     });
     void broadcastViewport(tab).catch(constVoid);
-    yield* Effect.promise(() => startScreencast(1));
-    // An idle page does not repaint for a new screencast, so the viewer
-    // starts from a still unless a live frame beat it.
-    if (!screencastStarted) yield* Effect.forkScoped(Effect.promise(() => pushStill(false)));
+    if (!streamPaused) {
+      const generationBeforeStart = liveFrameGeneration;
+      yield* Effect.promise(() => startScreencast(1));
+      // An idle page does not repaint for a new screencast, so the viewer
+      // starts from a still unless a live frame beat it.
+      if (!viewerClosed && !streamPaused && liveFrameGeneration === generationBeforeStart) {
+        yield* Effect.forkScoped(Effect.promise(() => pushStill(false)));
+      }
+    }
+    const setPaused: ServerBrowserViewer["setPaused"] = (paused) =>
+      Effect.promise(async () => {
+        if (viewerClosed || streamPaused === paused) return;
+        streamPaused = paused;
+        viewer.paused = paused;
+        streamGeneration += 1;
+        const currentStreamGeneration = streamGeneration;
+        if (paused) {
+          if (settleTimer !== null) {
+            clearTimeout(settleTimer);
+            settleTimer = null;
+          }
+          motion = false;
+          mayHaveDropped = false;
+          recentFrames.length = 0;
+          screencastScale = 1;
+          lastFrameData = null;
+          await viewer.pause();
+          return;
+        }
+        lastFrameData = null;
+        const generationBeforeStart = liveFrameGeneration;
+        await startScreencast(1);
+        if (
+          !viewerClosed &&
+          !streamPaused &&
+          streamGeneration === currentStreamGeneration &&
+          liveFrameGeneration === generationBeforeStart
+        ) {
+          void pushStill(false);
+        }
+      });
     return {
       output,
+      setPaused,
       input: (raw: unknown) =>
         Effect.promise(async () => {
           if (!viewer.canOperate) return;
