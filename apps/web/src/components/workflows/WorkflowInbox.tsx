@@ -124,8 +124,6 @@ function scrollReading(region: HTMLElement, event: KeyboardEvent): boolean {
   return true;
 }
 
-const ROW_HEIGHT = 32;
-
 const failureText = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
 }) => {
@@ -728,7 +726,13 @@ export function WorkflowInbox({
       setArmed({ key: ask.key, choice: choice.value });
       if (choice.requireReason && (reasons.get(ask.key)?.trim() ?? "") === "") {
         reasonInput.current?.focus();
-      } else if (toList) focusList();
+      } else if (toList) {
+        focusList();
+        // Narrow, the list is hidden while the detail shows: leaving the button is what counts.
+        if (document.activeElement === event.target && event.target instanceof HTMLElement) {
+          event.target.blur();
+        }
+      }
       return true;
     };
     const confirm = () => {
@@ -887,10 +891,12 @@ export function WorkflowInbox({
   // The list mounts only the rows in view, so the picked one is scrolled to by its index. Only as
   // the pick changes: an update that reorders the list must not pull it back while it is browsed.
   const scrolledTo = useRef<string | null>(null);
+  const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the virtualized list's DOM scroller to keep the picked row in view
   useEffect(() => {
     const key = current?.key ?? null;
-    if (key === scrolledTo.current || list.current === null) return;
+    // Hidden, the list has no size to scroll in: it scrolls once it shows again.
+    if (key === scrolledTo.current || list.current === null || listHidden) return;
     scrolledTo.current = key;
     if (currentIndex >= 0) {
       void list.current.scrollIndexIntoView({ index: currentIndex, animated: false });
@@ -1023,7 +1029,6 @@ export function WorkflowInbox({
     );
   }
 
-  const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
   const previewHidden = !wide && !listHidden;
   const linkActions = (
     <LinkActions hasInApp={(links?.inApp.length ?? 0) > 0} external={links?.external ?? []} />
@@ -1213,6 +1218,7 @@ export function WorkflowInbox({
                 listRef={list}
                 rows={queue}
                 initialIndex={currentIndex}
+                pinnedIndex={currentIndex}
                 renderRow={(row, index, nowMs) => {
                   const askKey = row.ask?.key ?? "";
                   return (
@@ -1373,11 +1379,14 @@ function InboxList({
   listRef,
   rows,
   initialIndex,
+  pinnedIndex,
   renderRow,
 }: {
   readonly listRef: React.RefObject<LegendListRef | null>;
   readonly rows: ReadonlyArray<WorkflowInboxRow>;
   readonly initialIndex: number;
+  /** Kept mounted while scrolled away, so `aria-activedescendant` always names a row. */
+  readonly pinnedIndex: number;
   /** Rows in view render again whenever this changes, so it closes over all they read. */
   readonly renderRow: (row: WorkflowInboxRow, index: number, nowMs: number) => ReactNode;
 }) {
@@ -1389,8 +1398,11 @@ function InboxList({
       keyExtractor={(row) => row.key}
       renderItem={({ item, index }) => renderRow(item, index, nowMs)}
       extraData={{ renderRow, nowMs }}
-      estimatedItemSize={ROW_HEIGHT}
-      getFixedItemSize={() => ROW_HEIGHT}
+      {...(pinnedIndex >= 0 ? { alwaysRender: { indices: [pinnedIndex] } } : {})}
+      // The listbox around it is the Tab stop; Chromium would make this scroller one too.
+      tabIndex={-1}
+      // Measured, not fixed: the row is 2rem, which the interface font size setting scales.
+      estimatedItemSize={32}
       {...(initialIndex > 0 ? { initialScrollIndex: initialIndex } : {})}
       // Legend counts style padding (not class padding) in its size and row positions.
       style={{ paddingTop: 4, paddingBottom: 4 }}

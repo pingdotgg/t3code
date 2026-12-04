@@ -947,6 +947,52 @@ describe("WorkflowInbox long lists", () => {
     expect(picked).toHaveAttribute("aria-posinset", "121");
     await expect.element(picked!).toBeInViewport();
     expect(options().length).toBeLessThan(100);
+
+    // Scrolled far away, the picked row stays mounted, so the listbox still names it.
+    const scroller = questions.element().querySelector<HTMLElement>("[tabindex='-1']")!;
+    expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
+    scroller.scrollTop = 0;
+    await expect.element(screen.getByText("Run 0", { exact: true })).toBeVisible();
+    const named = document.getElementById(
+      questions.element().getAttribute("aria-activedescendant")!,
+    );
+    expect(named?.textContent).toContain("Run 120");
+  });
+
+  it("lays rows out at their own height when the interface font is larger", async () => {
+    setup();
+    await using _ = await desktop();
+    const root = document.documentElement;
+    const fontSize = root.style.fontSize;
+    root.style.fontSize = "20px";
+    try {
+      const ids = Array.from({ length: 40 }, (_, index) => `r${index}`);
+      state.snapshot = {
+        workflows: [],
+        runs: ids.map((id, index) => run(id, `Run ${index}`)),
+        questions: ids.map((id, index) => question(id, index)),
+      };
+      await using screen = await render(<QueueWithPane />);
+      await expect.element(screen.getByText("Run 0", { exact: true }).first()).toBeVisible();
+      await expect
+        .poll(() => {
+          const rows = [
+            ...screen
+              .getByRole("listbox", { name: "Questions" })
+              .element()
+              .querySelectorAll("[role=option]"),
+          ]
+            .map((row) => row.getBoundingClientRect())
+            .sort((a, b) => a.top - b.top);
+          return (
+            rows.slice(1).every((row, index) => row.top >= rows[index]!.bottom - 0.5) &&
+            rows[0]!.height === 40
+          );
+        })
+        .toBe(true);
+    } finally {
+      root.style.fontSize = fontSize;
+    }
   });
 });
 
@@ -978,5 +1024,31 @@ describe("WorkflowInbox numbers off the list", () => {
     await userEvent.keyboard("{Enter}");
     await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
     expect(state.commands).toEqual([{ runId: "a", name: "triage", choice: "Bug" }]);
+  });
+
+  it("sends the armed choice, not a focused one, where the list is hidden", async () => {
+    setup();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Crash")],
+      questions: [question("a", 1)],
+    };
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    await browserPage.viewport(420, 800);
+    try {
+      await using screen = await render(<QueueWithPane deepLink="a" />);
+      const intended = screen.getByRole("button", { name: /Intended/ });
+      await expect.element(intended).toBeVisible();
+      intended.element().focus();
+      await userEvent.keyboard("1");
+      await expect.element(screen.getByText("Answer Bug? Press", { exact: false })).toBeVisible();
+      await userEvent.keyboard("{Enter}");
+      await expect
+        .poll(() => state.commands)
+        .toEqual([{ runId: "a", name: "triage", choice: "Bug" }]);
+    } finally {
+      await browserPage.viewport(width, height);
+    }
   });
 });
