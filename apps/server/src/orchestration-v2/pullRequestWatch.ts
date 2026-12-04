@@ -17,6 +17,7 @@ const SNIPPET_LENGTH = 200;
 export type PullRequestWatchChange =
   | { readonly kind: "checks-failed"; readonly failed: ReadonlyArray<PullRequestCheck> }
   | { readonly kind: "checks-passed"; readonly count: number; readonly required: boolean }
+  | { readonly kind: "checks-skipped"; readonly count: number; readonly required: boolean }
   | {
       readonly kind: "checks-finished";
       readonly passed: number;
@@ -143,10 +144,12 @@ export function evaluatePullRequestWatch(
   }
   const required = checks.filter((check) => check.required === true);
   const gate = required.length > 0 ? required : checks;
-  const passedNow =
+  const gateDone =
     awaitingApproval.length === 0 &&
     gate.every((check) => check.status !== "pending" && !isFailedCheck(check));
-  if (checks.length > 0 && !(unread && passedNow)) {
+  // A skipped or neutral check ran nothing, so a gate of only those is finished without passing.
+  const passedNow = gateDone && gate.some((check) => check.status === "success");
+  if (checks.length > 0 && !(unread && gateDone)) {
     const gateNames = gate.map((check) => check.name);
     const told = passed && passedChecks.length === 0 ? gateNames : passedChecks;
     // Checks can start and finish between sweeps; a new name in the gate is news.
@@ -164,6 +167,7 @@ export function evaluatePullRequestWatch(
       awaitingApproval.length === 0 &&
       checks.every((check) => check.status !== "pending");
     owedChecks = owed;
+    const skippedNow = gateDone && !passedNow && settled;
     if (passedNow && (!passed || gateGrew)) {
       // CI running at the start that has since settled green is news. The start rollup can be
       // pending only on optional checks, so a passed gate alone is not.
@@ -179,6 +183,10 @@ export function evaluatePullRequestWatch(
     } else if (settled && owed.length > 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
+    } else if (skippedNow && (passed || gateGrew)) {
+      if (!checksBaseline || watch.checksPending === true) {
+        changes.push({ kind: "checks-skipped", count: gate.length, required: required.length > 0 });
+      }
     } else if (gate.some(isFailedCheck)) {
       // A failed gate never sends the passed wake. A failure seen while other checks run, or a
       // rerun, owes one wake once all have finished; one first told after the others finished gets
@@ -199,13 +207,18 @@ export function evaluatePullRequestWatch(
         });
       }
     }
+    // While not passed, the told names are the gate the agent heard was skipped. Names told for
+    // the other outcome start over.
+    const toldSame = passed === passedNow ? told : [];
     passed = passedNow;
     // Without required checks, told names add up, so a varying check list cannot wake twice.
-    passedChecks = !passedNow
-      ? []
+    passedChecks = !(passedNow || skippedNow)
+      ? gateDone
+        ? toldSame
+        : []
       : required.length > 0
         ? gateNames
-        : [...new Set([...told, ...gateNames])];
+        : [...new Set([...toldSame, ...gateNames])];
   }
 
   // Only a head never read with checks waits for them; a legacy watch's clock starts at its next
@@ -430,6 +443,10 @@ function changeLines(
       return [
         `- All ${change.count} ${change.required ? "required " : ""}${change.count === 1 ? "check" : "checks"} passed${context.commit}.`,
       ];
+    case "checks-skipped":
+      return [
+        `- No ${change.required ? "required " : ""}check ran${context.commit}: ${change.count === 1 ? "the only one was" : `all ${change.count} were`} skipped or neutral, so none has passed.`,
+      ];
     case "remarks":
       return [
         `- ${change.remarks.length} new ${change.remarks.length === 1 ? "comment" : "comments"}:`,
@@ -458,6 +475,7 @@ function changeLines(
 const SUMMARY: Record<PullRequestWatchChange["kind"], string> = {
   "checks-failed": "checks failed",
   "checks-passed": "checks passed",
+  "checks-skipped": "no checks ran",
   "checks-finished": "checks finished",
   "checks-awaiting-approval": "checks await approval",
   remarks: "new comments",

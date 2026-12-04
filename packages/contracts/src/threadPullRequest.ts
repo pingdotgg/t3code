@@ -89,6 +89,10 @@ export const ThreadPullRequestWatch = Schema.Struct({
   headSha: Schema.NullOr(TrimmedNonEmptyString),
   failedChecks: Schema.Array(TrimmedNonEmptyString),
   passed: Schema.Boolean,
+  /**
+   * The checks the agent was told passed. While `passed` is false, the ones it was told finished
+   * without any of them running.
+   */
   passedChecks: Schema.Array(TrimmedNonEmptyString).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),

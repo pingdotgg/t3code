@@ -679,6 +679,59 @@ describe("evaluatePullRequestWatch", () => {
     assert.deepEqual(evaluatePullRequestWatch(green.next, botDone, noRemarks).changes, []);
   });
 
+  it("never reports a gate of only skipped and neutral checks as passed", () => {
+    const inert = detail({ checks: [check("deploy", "skipped"), check("docs", "neutral")] });
+    const first = evaluate(watch(), inert, noRemarks, 0);
+    assert.deepEqual(first.changes, [{ kind: "checks-skipped", count: 2, required: false }]);
+    assert.isFalse(first.next.passed);
+    const wake = pullRequestWatchMessage({
+      number: 7,
+      url: "https://github.com/o/r/pull/7",
+      baseBranch: "main",
+      headSha: "aaaaaaaaaa",
+      report: first,
+    });
+    assert.include(
+      wake.text,
+      "- No check ran on aaaaaaa: all 2 were skipped or neutral, so none has passed.",
+    );
+    assert.deepEqual(wake.notification, {
+      source: { kind: "monitor" },
+      outcome: "updated",
+      summary: "#7: no checks ran",
+    });
+    const later = evaluate(first.next, inert, noRemarks, 15 * 60_000);
+    assert.deepEqual(later.changes, []);
+    assert.isFalse(later.next.passed);
+
+    const ran = detail({ checks: [...inert.checks, check("test", "success")] });
+    const result = evaluatePullRequestWatch(later.next, ran, noRemarks);
+    assert.deepEqual(result.changes, [{ kind: "checks-passed", count: 3, required: false }]);
+    assert.deepEqual(evaluatePullRequestWatch(result.next, inert, noRemarks).changes, [
+      { kind: "checks-skipped", count: 2, required: false },
+    ]);
+  });
+
+  it("does not let a success outside the required gate pass a skipped gate", () => {
+    const required = { ...check("deploy", "skipped"), required: true };
+    const running = detail({ checks: [required, check("lint", "pending")] });
+    const early = evaluatePullRequestWatch(watch(), running, noRemarks);
+    assert.deepEqual(early.changes, []);
+    const done = detail({ checks: [required, check("lint", "success")] });
+    const result = evaluatePullRequestWatch(early.next, done, noRemarks);
+    assert.deepEqual(result.changes, [{ kind: "checks-skipped", count: 1, required: true }]);
+    assert.isFalse(result.next.passed);
+    assert.deepEqual(evaluatePullRequestWatch(result.next, done, noRemarks).changes, []);
+  });
+
+  it("records skipped checks already on the pull request without reporting them", () => {
+    const inert = detail({ checks: [check("deploy", "skipped")] });
+    const baseline = evaluatePullRequestWatch(watch({ awaitingBaseline: "all" }), inert, noRemarks);
+    assert.deepEqual(baseline.changes, []);
+    assert.isFalse(baseline.next.passed);
+    assert.deepEqual(evaluatePullRequestWatch(baseline.next, inert, noRemarks).changes, []);
+  });
+
   it("reports an owed non-required failure once after the required notice", () => {
     const required = { ...check("test", "success"), required: true };
     const early = detail({ checks: [required, check("e2e", "pending")] });
