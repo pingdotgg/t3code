@@ -95,7 +95,6 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
             projectedItem={row.projectedItem}
             message={row.message}
             showCopyButton={row.showAssistantCopyButton}
-            showForkButton={row.showAssistantForkButton}
             copyStreaming={row.assistantCopyStreaming}
           />
         ) : null}
@@ -203,7 +202,6 @@ export function AssistantMetaTimelineRow({
         projectedItem={row.projectedItem}
         message={row.message}
         showCopyButton={row.showAssistantCopyButton}
-        showForkButton={row.showAssistantForkButton}
         copyStreaming={row.assistantCopyStreaming}
         alwaysVisible
       />
@@ -216,7 +214,6 @@ function AssistantMessageMeta({
   projectedItem,
   message,
   showCopyButton,
-  showForkButton = true,
   copyStreaming,
   alwaysVisible = false,
 }: {
@@ -224,7 +221,6 @@ function AssistantMessageMeta({
   projectedItem?: Extract<TimelineRow, { kind: "message" }>["projectedItem"];
   message: ChatMessage;
   showCopyButton: boolean;
-  showForkButton?: boolean | undefined;
   copyStreaming: boolean;
   alwaysVisible?: boolean;
 }) {
@@ -252,7 +248,8 @@ function AssistantMessageMeta({
         showCopyButton={showCopyButton}
         streaming={copyStreaming}
       />
-      {showForkButton && projectedItem?.item.type === "assistant_message" ? (
+      {ctx.chatPolicy.showAssistantForkAction &&
+      projectedItem?.item.type === "assistant_message" ? (
         <AssistantForkButton projectedItem={projectedItem} />
       ) : null}
       {!message.streaming && projectedItem ? (

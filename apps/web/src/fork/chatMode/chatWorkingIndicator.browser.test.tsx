@@ -58,7 +58,18 @@ it.each([
     const query = (selector: string) => screen.container.querySelector(selector)!;
     const layer = query("[data-chat-working-indicator]");
     await expect.element(page.getByText(/^Working for /)).toBeVisible();
-    const pill = layer.firstElementChild!.firstElementChild!.getBoundingClientRect();
+    const pillEl = layer.firstElementChild!.firstElementChild!;
+    const pill = pillEl.getBoundingClientRect();
+    const timerSpan = pillEl.querySelector("span")!;
+    const labelTextNode = timerSpan.previousSibling;
+    expect(labelTextNode?.nodeType).toBe(Node.TEXT_NODE);
+    const labelRange = document.createRange();
+    const trimmedLabel = (labelTextNode!.textContent ?? "").trimEnd();
+    labelRange.setStart(labelTextNode!, 0);
+    labelRange.setEnd(labelTextNode!, trimmedLabel.length);
+    expect(
+      timerSpan.getBoundingClientRect().left - labelRange.getBoundingClientRect().right,
+    ).toBeGreaterThan(1);
 
     expect(
       intersects(

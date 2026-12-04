@@ -30,9 +30,10 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
 import {
-  CLASSIC_DRAFTS_STORAGE_KEY,
+  classicDraftStorageKey,
   hydrateClassicDraftsFromStorage,
   isClassicDraft,
+  setClassicDraft,
   useClassicThreadToggle,
   useIsChatDraft,
 } from "./classicDraft";
@@ -290,10 +291,15 @@ describe("Classic thread toggle", () => {
     expect((await runMultiSend("multi-classic")).chat).toBe(false);
   });
 
-  it("persists per-draft Classic selection in localStorage and prunes it when discarded or promoted (#512)", async () => {
-    localStorage.removeItem(CLASSIC_DRAFTS_STORAGE_KEY);
+  it("persists one localStorage key per Classic draft without startup pruning, supports concurrent tabs, storage clear, rapid double-toggles, and QuotaExceededError (#569, #571)", async () => {
     const persistedDraftId = DraftId.make("draft-persisted-classic");
     const promotedDraftId = DraftId.make("draft-promoted-classic");
+    const otherTabDraftId = DraftId.make("draft-other-tab-unflushed");
+    localStorage.removeItem(classicDraftStorageKey(persistedDraftId));
+    localStorage.removeItem(classicDraftStorageKey(promotedDraftId));
+    localStorage.removeItem(classicDraftStorageKey(otherTabDraftId));
+    hydrateClassicDraftsFromStorage();
+
     const projectRef = scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID);
     useComposerDraftStore.getState().setProjectDraftThreadId(projectRef, persistedDraftId, {
       threadId: ThreadId.make("thread-persisted-classic"),
@@ -316,44 +322,112 @@ describe("Classic thread toggle", () => {
     await act(() => toggleA.current!.select(classicValue));
     await act(() => toggleB.current!.select(classicValue));
 
-    const storedAfterToggle = JSON.parse(
-      localStorage.getItem(CLASSIC_DRAFTS_STORAGE_KEY) ?? "[]",
-    ) as string[];
-    expect(storedAfterToggle).toEqual(expect.arrayContaining([persistedDraftId, promotedDraftId]));
+    expect(localStorage.getItem(classicDraftStorageKey(persistedDraftId))).toBe("1");
+    expect(localStorage.getItem(classicDraftStorageKey(promotedDraftId))).toBe("1");
 
-    // Simulate reload with an extra stale draft ID in storage: live drafts survive and stale IDs prune.
-    localStorage.setItem(
-      CLASSIC_DRAFTS_STORAGE_KEY,
-      JSON.stringify([persistedDraftId, promotedDraftId, "draft-already-gone"]),
-    );
+    // Reload/hydrate in another tab before composerDraftStore's 300ms flush does NOT prune unknown keys.
+    localStorage.setItem(classicDraftStorageKey(otherTabDraftId), "1");
     await act(() => {
       hydrateClassicDraftsFromStorage();
     });
     expect(isClassicDraft(persistedDraftId)).toBe(true);
     expect(isClassicDraft(promotedDraftId)).toBe(true);
-    expect(isClassicDraft("draft-already-gone")).toBe(false);
-    expect(JSON.parse(localStorage.getItem(CLASSIC_DRAFTS_STORAGE_KEY) ?? "[]")).toEqual([
-      persistedDraftId,
-      promotedDraftId,
-    ]);
+    expect(isClassicDraft(otherTabDraftId)).toBe(true);
+    expect(localStorage.getItem(classicDraftStorageKey(otherTabDraftId))).toBe("1");
 
-    // Discarding a draft prunes its Classic flag from memory and localStorage.
+    // Toggling draft A leaves draft B and another tab's key untouched; storage events sync per key.
+    localStorage.removeItem(classicDraftStorageKey(otherTabDraftId));
+    await act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: classicDraftStorageKey(otherTabDraftId),
+          oldValue: "1",
+          newValue: null,
+          storageArea: window.localStorage,
+        }),
+      );
+    });
+    expect(isClassicDraft(otherTabDraftId)).toBe(false);
+    expect(isClassicDraft(persistedDraftId)).toBe(true);
+
+    // A stale cross-tab removal event cannot overwrite a newer local Classic write.
+    await act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: classicDraftStorageKey(persistedDraftId),
+          oldValue: "1",
+          newValue: null,
+          storageArea: window.localStorage,
+        }),
+      );
+    });
+    expect(isClassicDraft(persistedDraftId)).toBe(true);
+
+    // sessionStorage.clear() emits key === null with storageArea === sessionStorage and must not clear Classic flags.
+    await act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: null,
+          storageArea: window.sessionStorage,
+        }),
+      );
+    });
+    expect(isClassicDraft(persistedDraftId)).toBe(true);
+    expect(isClassicDraft(promotedDraftId)).toBe(true);
+
+    // Rapid double-toggle before re-render uses in-memory atom rather than stale closure.
+    await act(() => {
+      toggleA.current!.select(classicValue);
+      toggleA.current!.select(classicValue);
+    });
+    expect(isClassicDraft(persistedDraftId)).toBe(true);
+    expect(localStorage.getItem(classicDraftStorageKey(persistedDraftId))).toBe("1");
+
+    // QuotaExceededError on setItem still toggles cleanly via in-memory atom.
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("QuotaExceededError", "QuotaExceededError");
+    });
+    try {
+      await act(() => toggleA.current!.select(classicValue));
+      expect(isClassicDraft(persistedDraftId)).toBe(false);
+      await act(() => toggleA.current!.select(classicValue));
+      expect(isClassicDraft(persistedDraftId)).toBe(true);
+    } finally {
+      setItemSpy.mockRestore();
+    }
+
+    // localStorage.clear() emits StorageEvent with key === null and clears in-memory state.
+    localStorage.removeItem(classicDraftStorageKey(persistedDraftId));
+    localStorage.removeItem(classicDraftStorageKey(promotedDraftId));
+    await act(() => {
+      window.dispatchEvent(
+        new StorageEvent("storage", { key: null, storageArea: window.localStorage }),
+      );
+    });
+    expect(isClassicDraft(persistedDraftId)).toBe(false);
+    expect(isClassicDraft(promotedDraftId)).toBe(false);
+
+    // Restore flags before testing discard & promote cleanup.
+    await act(() => {
+      setClassicDraft(persistedDraftId, true);
+      setClassicDraft(promotedDraftId, true);
+    });
+
+    // Discarding a draft removes only its key from memory and localStorage.
     await act(() => {
       useComposerDraftStore.getState().clearDraftThread(persistedDraftId);
     });
     expect(isClassicDraft(persistedDraftId)).toBe(false);
     expect(isClassicDraft(promotedDraftId)).toBe(true);
-    const storedAfterDiscard = JSON.parse(
-      localStorage.getItem(CLASSIC_DRAFTS_STORAGE_KEY) ?? "[]",
-    ) as string[];
-    expect(storedAfterDiscard).toEqual([promotedDraftId]);
+    expect(localStorage.getItem(classicDraftStorageKey(persistedDraftId))).toBeNull();
+    expect(localStorage.getItem(classicDraftStorageKey(promotedDraftId))).toBe("1");
 
-    // Promoting (sending) a draft prunes its Classic flag too.
+    // Promoting (sending) a draft removes its Classic key too.
     await act(() => {
       useComposerDraftStore.getState().markDraftThreadPromoting(promotedDraftId);
       useComposerDraftStore.getState().finalizePromotedDraftThread(promotedDraftId);
     });
     expect(isClassicDraft(promotedDraftId)).toBe(false);
-    expect(localStorage.getItem(CLASSIC_DRAFTS_STORAGE_KEY)).toBeNull();
+    expect(localStorage.getItem(classicDraftStorageKey(promotedDraftId))).toBeNull();
   });
 });

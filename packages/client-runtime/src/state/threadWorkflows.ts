@@ -1,6 +1,5 @@
 import {
   type ChatAttachment,
-  isChatThread,
   isCompactionCommandMessage,
   isSilentTriggerMessageId,
   type OrchestrationV2ProjectedTurnItem,
@@ -11,6 +10,7 @@ import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { filterChatModeQueuedRuns } from "../fork/chatModeQueuedRuns.ts";
 import { compactionBlocksSteering } from "./composerDispatch.ts";
 import type { ThreadStructure } from "./models.ts";
 
@@ -170,26 +170,27 @@ export function threadSupportsProviderHandoff(projection: Projection | null | un
 
 export function getUserQueuedThreadRuns(
   projection: Pick<Projection, "runs" | "messages"> & {
-    readonly thread?: Pick<Projection["thread"], "tags"> | undefined;
+    readonly thread: Pick<Projection["thread"], "tags">;
   },
 ): ReadonlyArray<Run> {
   if (!projection.runs.some((run) => run.status === "queued")) return [];
 
-  const visibleMessageIds = isChatThread(projection.thread) ? new Set<Message["id"]>() : null;
-  const automaticCompletionMessageIds = new Set<Message["id"]>();
-  for (const message of projection.messages) {
-    if (message.delegatedCompletion !== undefined || message.notification !== undefined) {
-      automaticCompletionMessageIds.add(message.id);
-    } else if (visibleMessageIds !== null) {
-      visibleMessageIds.add(message.id);
-    }
-  }
-  return projection.runs.filter(
-    (run) =>
-      run.status === "queued" &&
-      !automaticCompletionMessageIds.has(run.userMessageId) &&
-      !isSilentTriggerMessageId(run.userMessageId) &&
-      (visibleMessageIds === null || visibleMessageIds.has(run.userMessageId)),
+  const automaticCompletionMessageIds = new Set(
+    projection.messages
+      .filter(
+        (message) =>
+          message.delegatedCompletion !== undefined || message.notification !== undefined,
+      )
+      .map((message) => message.id),
+  );
+  return filterChatModeQueuedRuns(
+    projection,
+    projection.runs.filter(
+      (run) =>
+        run.status === "queued" &&
+        !automaticCompletionMessageIds.has(run.userMessageId) &&
+        !isSilentTriggerMessageId(run.userMessageId),
+    ),
   );
 }
 

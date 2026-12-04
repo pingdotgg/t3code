@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { chromium, type Browser } from "playwright-core";
+import { expandWorkersShelfForThread } from "./lib/fork/expandWorkersShelf.ts";
 
 // A snapshot from an older build on purpose: the packaged server must migrate it forward, as it
 // does for every upgrading user. It holds one project and two threads, nothing else.
@@ -102,15 +103,7 @@ try {
   try {
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
-    const workersToggle = page.locator('[data-testid="sidebar-workers-shelf-toggle"]');
-    await thread.or(workersToggle).first().waitFor({ timeout: STEP_TIMEOUT_MS });
-    if (
-      !(await thread.isVisible()) &&
-      (await workersToggle.isVisible()) &&
-      (await workersToggle.getAttribute("aria-expanded")) === "false"
-    ) {
-      await workersToggle.click();
-    }
+    await expandWorkersShelfForThread(page, thread, STEP_TIMEOUT_MS);
     await thread.waitFor({ timeout: STEP_TIMEOUT_MS });
     step = "opening the thread";
     await thread.click();

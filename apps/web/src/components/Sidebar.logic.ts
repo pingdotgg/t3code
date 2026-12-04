@@ -265,6 +265,7 @@ export function resolveSidebarDropTarget(
   items: readonly SidebarListItem[],
   activeKey: string,
   overId: string,
+  options?: { readonly canDropInActive?: boolean },
 ): SidebarDropTarget | null {
   const activeIndex = items.findIndex((item) => sidebarListItemId(item) === activeKey);
   const overIndex = items.findIndex((item) => sidebarListItemId(item) === overId);
@@ -272,7 +273,13 @@ export function resolveSidebarDropTarget(
   const moved = items.filter((_, index) => index !== activeIndex);
   moved.splice(overIndex, 0, items[activeIndex]!);
   const section = sectionAtSidebarSlot(moved, overIndex);
-  if (section === "working" || section === "workers" || section === "snoozed") return null;
+  if (
+    section === "working" ||
+    section === "workers" ||
+    section === "snoozed" ||
+    (section === "active" && options?.canDropInActive === false)
+  )
+    return null;
   const pinnedOrder: string[] = [];
   const activeOrder: string[] = [];
   let currentSection: SidebarSection = "pinned";
@@ -393,6 +400,7 @@ export function planSidebarThreadDrop(input: {
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
   readonly activeReorderableKeys?: ReadonlySet<string>;
   readonly activeTimeOrdered?: boolean;
+  readonly canDropInActive?: boolean;
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -448,6 +456,7 @@ export function planSidebarThreadDrop(input: {
   };
   switch (target.section) {
     case "active": {
+      if (input.canDropInActive === false) return { kind: "none" };
       if (input.activeTimeOrdered) {
         return activeSection === "active"
           ? { kind: "none" }

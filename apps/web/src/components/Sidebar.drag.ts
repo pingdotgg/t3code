@@ -34,6 +34,7 @@ export function createSidebarCollisionDetection(
   options: {
     items?: readonly SidebarListItem[];
     activationY?: number | null;
+    canDropInActive?: (key: string) => boolean;
   } = {},
 ): CollisionDetection {
   const validity = new Map<string, boolean>();
@@ -69,9 +70,12 @@ export function createSidebarCollisionDetection(
           const target = collisions.find((collision) => {
             const id = String(collision.id);
             if (!sections.has(id)) {
+              const activeKey = String(args.active.id);
               sections.set(
                 id,
-                resolveSidebarDropTarget(items, String(args.active.id), id)?.section ?? null,
+                resolveSidebarDropTarget(items, activeKey, id, {
+                  canDropInActive: options.canDropInActive?.(activeKey) ?? true,
+                })?.section ?? null,
               );
             }
             return sections.get(id) === boundarySection;
@@ -104,6 +108,7 @@ export function createSidebarSortingStrategy(input: {
   cardHeight?: number;
   slimHeight?: number;
   boundaryLabelHeight?: number;
+  canDropInActive?: (key: string) => boolean;
 }): SortingStrategy {
   if (input.enabled === false) return () => stationary;
   const { items } = input;
@@ -115,7 +120,9 @@ export function createSidebarSortingStrategy(input: {
     const active = items[activeIndex];
     const over = items[overIndex] ?? active;
     if (active?.kind !== "thread" || !over || !rects[0]) return [];
-    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over));
+    const target = resolveSidebarDropTarget(items, active.key, sidebarListItemId(over), {
+      canDropInActive: input.canDropInActive?.(active.key) ?? true,
+    });
     if (!target) return [];
     const groups: Record<SidebarSection, ThreadItem[]> = {
       pinned: [],

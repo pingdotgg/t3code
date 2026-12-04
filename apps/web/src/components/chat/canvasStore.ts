@@ -115,7 +115,6 @@ export function resolveChatCanvasModel({
   threadRef,
   preview,
   detailsCardInlineOpen,
-  detailsCardPopoverOnly = false,
 }: {
   measurements: ChatCanvasMeasurements;
   detailsCardMeasurement: DetailsCardMeasurement | null;
@@ -123,7 +122,6 @@ export function resolveChatCanvasModel({
   threadRef: ScopedThreadRef | null;
   preview: ChatCanvasPreview | null;
   detailsCardInlineOpen: boolean;
-  detailsCardPopoverOnly?: boolean;
 }) {
   const container = { width: measurements.width, height: measurements.height };
   const { findBar } = measurements;
@@ -149,7 +147,6 @@ export function resolveChatCanvasModel({
       ? detailsCardMeasurement
       : null;
   const detailsCard =
-    !detailsCardPopoverOnly &&
     detailsCardInlineOpen &&
     preferredDetailsCard &&
     detailsCardMeasured?.width === preferredDetailsCard.width &&
@@ -173,17 +170,15 @@ export function resolveChatCanvasModel({
     detailsCard,
     findBar,
   });
-  const detailsCardPlacement = detailsCardPopoverOnly
-    ? null
-    : resolveThreadDetailsCardLayout({
-        container,
-        narrowestWidth: measurements.narrowestWidth ?? measurements.width,
-        width: measurements.detailsCardWidth,
-        lane,
-        frame: layout.frame,
-        overlapsDetailsCard: layout.overlapsDetailsCard,
-        topInset: detailsCardTopInset,
-      });
+  const detailsCardPlacement = resolveThreadDetailsCardLayout({
+    container,
+    narrowestWidth: measurements.narrowestWidth ?? measurements.width,
+    width: measurements.detailsCardWidth,
+    lane,
+    frame: layout.frame,
+    overlapsDetailsCard: layout.overlapsDetailsCard,
+    topInset: detailsCardTopInset,
+  });
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
   return {
     container,

@@ -17,6 +17,7 @@ import "~/index.css";
 import type { ExpandedImagePreview } from "~/components/chat/ExpandedImagePreview";
 import { ComposerPrimaryActions } from "~/components/chat/ComposerPrimaryActions";
 import { MessagesTimeline } from "~/components/chat/MessagesTimeline";
+import { resolveChatPresentationPolicy } from "./chatPresentation";
 import { deriveTimelineEntriesFromVisibleTurnItems } from "~/session-logic";
 import type { ChatFileAttachment } from "~/types";
 import { render } from "../../../test/render";
@@ -438,12 +439,13 @@ describe("Chat assistant rows", () => {
     expect(page.getByText("interrupted", { exact: true }).all().length).toBeGreaterThan(0);
   });
 
-  it("renders plain Submit message without Steer/Queue chrome during active runs while keeping pre-send compaction opt-out", async () => {
+  it("renders plain Submit message without Steer/Queue chrome during active runs while keeping Stop and pre-send compaction opt-out", async () => {
+    const chatPolicy = resolveChatPresentationPolicy(true);
+    const classicPolicy = resolveChatPresentationPolicy(false);
     const baseProps = {
       compact: false,
       canOperateThread: true,
       pendingAction: null,
-      isRunning: true,
       canInterrupt: true,
       followUpBehavior: "steer" as const,
       canSteer: true,
@@ -457,7 +459,7 @@ describe("Chat assistant rows", () => {
     };
 
     await using screen = await render(
-      <ComposerPrimaryActions {...baseProps} showActiveTurnDispatchChrome={false} />,
+      <ComposerPrimaryActions {...baseProps} isRunning={chatPolicy.showActiveTurnDispatchChrome} />,
     );
     await expect.element(page.getByRole("button", { name: "Submit message" })).toBeVisible();
     expect(page.getByRole("button", { name: "Steer message" }).query()).toBeNull();
@@ -465,7 +467,16 @@ describe("Chat assistant rows", () => {
     await screen.rerender(
       <ComposerPrimaryActions
         {...baseProps}
-        showActiveTurnDispatchChrome={false}
+        isRunning={chatPolicy.showActiveTurnDispatchChrome}
+        hasSendableContent={false}
+      />,
+    );
+    await expect.element(page.getByRole("button", { name: "Stop generation" })).toBeVisible();
+
+    await screen.rerender(
+      <ComposerPrimaryActions
+        {...baseProps}
+        isRunning={chatPolicy.showActiveTurnDispatchChrome}
         isEditingQueuedMessage
       />,
     );
@@ -477,7 +488,6 @@ describe("Chat assistant rows", () => {
         isRunning={false}
         canInterrupt={false}
         compactBeforeSendTokens={120_000}
-        showActiveTurnDispatchChrome={false}
       />,
     );
     await expect.element(page.getByRole("button", { name: "Compact and send" })).toBeVisible();
@@ -485,7 +495,12 @@ describe("Chat assistant rows", () => {
       screen.container.querySelector('[data-chat-composer-compact-send="true"]'),
     ).not.toBeNull();
 
-    await screen.rerender(<ComposerPrimaryActions {...baseProps} showActiveTurnDispatchChrome />);
+    await screen.rerender(
+      <ComposerPrimaryActions
+        {...baseProps}
+        isRunning={classicPolicy.showActiveTurnDispatchChrome}
+      />,
+    );
     await expect.element(page.getByRole("button", { name: "Steer message" })).toBeVisible();
   });
 });

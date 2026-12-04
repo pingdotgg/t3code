@@ -730,7 +730,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
     threadStartCheckpointAvailable,
     historyGaps: historyControls?.gaps?.length ? historyControls.gaps : undefined,
     availableRevertTurnCounts,
-    retryableWorkspacePreparationRunIds,
     worktreeSetup,
     toolCallVisibility,
     revealedMessageId,

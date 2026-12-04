@@ -665,7 +665,6 @@ type MessagesTimelineRowContent =
       showAssistantMeta: boolean;
       suppressEmptyResponse?: boolean;
       showAssistantCopyButton: boolean;
-      showAssistantForkButton?: boolean | undefined;
       assistantCopyStreaming: boolean;
       revertTurnCount?: number | undefined;
       /** Another of your messages follows directly, so the two sit closer together. */
@@ -683,7 +682,6 @@ type MessagesTimelineRowContent =
       createdAt: string;
       message: ChatMessage;
       showAssistantCopyButton: boolean;
-      showAssistantForkButton?: boolean | undefined;
       assistantCopyStreaming: boolean;
     }
   | {
@@ -1417,7 +1415,6 @@ function attachTrailingToolGroupsToAssistant(
       createdAt: rows[lastTrailingWorkIndex]?.createdAt ?? row.message.updatedAt,
       message: row.message,
       showAssistantCopyButton: row.showAssistantCopyButton,
-      showAssistantForkButton: row.showAssistantForkButton,
       assistantCopyStreaming: row.assistantCopyStreaming,
     });
   }
@@ -1676,7 +1673,6 @@ export function deriveMessagesTimelineRows(
     threadStartCheckpointAvailable?: boolean;
     historyGaps?: ReadonlyArray<ThreadHistoryGapSeam> | undefined;
     availableRevertTurnCounts?: ReadonlySet<number> | undefined;
-    retryableWorkspacePreparationRunIds?: ReadonlySet<RunId> | undefined;
     worktreeSetup?: WorktreeSetupSnapshot | null;
     toolCallVisibility?: ToolCallVisibility;
     revealedMessageId?: MessageId | null;
@@ -2407,7 +2403,6 @@ export function deriveMessagesTimelineRows(
         timelineEntry.message.runId != null &&
         embeddedResultRunIds.has(timelineEntry.message.runId),
       showAssistantCopyButton: assistantMeta.showCopy,
-      showAssistantForkButton: assistantMeta.showFork,
       assistantCopyStreaming: assistantMeta.copyStreaming,
       revertTurnCount:
         timelineEntry.message.role === "user"
@@ -2534,7 +2529,6 @@ export function deriveMessagesTimelineRows(
       attachCreatedThreadSummaries(nextRows, timelineEntries, collapsedFoldMemberIds),
     ),
     chatPolicy.active,
-    input.retryableWorkspacePreparationRunIds,
   );
   return result.map((row, index) => {
     if (timelineRowIsWorkLog(row) && timelineRowIsWorkLog(result[index + 1])) {
@@ -2683,7 +2677,6 @@ function replaceStreamingMessageRows(
     expandedWorkGroupIds: previousExpandedGroups,
     pendingApprovalRequestIds: previousPendingApprovalRequestIds,
     availableRevertTurnCounts: previousAvailableRevertTurnCounts,
-    retryableWorkspacePreparationRunIds: previousRetryableWorkspacePreparationRunIds,
     ...previousContext
   } = previous.input;
   const {
@@ -2695,7 +2688,6 @@ function replaceStreamingMessageRows(
     expandedWorkGroupIds,
     pendingApprovalRequestIds,
     availableRevertTurnCounts,
-    retryableWorkspacePreparationRunIds,
     ...context
   } = input;
   // Shell/checkpoint selectors rebuild summaries per event; compare contents.
@@ -2708,7 +2700,6 @@ function replaceStreamingMessageRows(
     !shallow(previousExpandedGroups, expandedWorkGroupIds) ||
     !shallow(previousPendingApprovalRequestIds, pendingApprovalRequestIds) ||
     !shallow(previousAvailableRevertTurnCounts, availableRevertTurnCounts) ||
-    !shallow(previousRetryableWorkspacePreparationRunIds, retryableWorkspacePreparationRunIds) ||
     !sameCheckpointSummaries(previousCheckpoints, turnDiffSummaries)
   ) {
     return null;
@@ -2912,7 +2903,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.projectedItem === bm.projectedItem &&
         a.message === bm.message &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
-        a.showAssistantForkButton === bm.showAssistantForkButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming
       );
     }
@@ -3030,7 +3020,6 @@ function isRowUnchanged(a: MessagesTimelineRow, b: MessagesTimelineRow): boolean
         a.showAssistantMeta === bm.showAssistantMeta &&
         a.suppressEmptyResponse === bm.suppressEmptyResponse &&
         a.showAssistantCopyButton === bm.showAssistantCopyButton &&
-        a.showAssistantForkButton === bm.showAssistantForkButton &&
         a.assistantCopyStreaming === bm.assistantCopyStreaming &&
         a.revertTurnCount === bm.revertTurnCount &&
         a.groupedWithNext === bm.groupedWithNext &&

@@ -17,6 +17,7 @@ import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
+import { filterChatModeQueuedRuns } from "./chatModeQueuedRuns.ts";
 import { applyOrchestrationV2ProjectionEvent } from "../state/orchestrationV2Projection.ts";
 import { createEnvironmentThreadDetailAtoms } from "../state/threadDetail.ts";
 import { EMPTY_ENVIRONMENT_THREAD_STATE } from "../state/threadState.ts";
@@ -309,5 +310,68 @@ describe("Chat mode queued runs filtering", () => {
     } finally {
       registry.dispose();
     }
+  });
+
+  it("recomputes queuedCountAtom only when Chat tag membership changes and not on unrelated thread edits", () => {
+    const missingMessageRun = makeRun("run:queued", 2, "msg:hidden");
+    const classicProjection = makeProjection({
+      tags: [],
+      runs: [makeRun("run:active", 1, "msg:user:active", { status: "running" }), missingMessageRun],
+      messages: [makeUserMessage("msg:user:active", "run:active", "Start")],
+    });
+    const ref = { environmentId: ENV_ID, threadId: THREAD_ID };
+    const stateAtom = Atom.make(
+      AsyncResult.success({
+        ...EMPTY_ENVIRONMENT_THREAD_STATE,
+        data: Option.some(classicProjection),
+      }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const countAtom = details.queuedCountAtom(ref);
+    const registry = AtomRegistry.make();
+    try {
+      registry.mount(countAtom);
+      expect(registry.get(countAtom)).toBe(1);
+
+      // Unrelated thread metadata updates keep the same Chat status and count.
+      const renamedProjection: OrchestrationV2ThreadProjection = {
+        ...classicProjection,
+        thread: { ...classicProjection.thread, title: "Renamed thread" },
+      };
+      registry.set(
+        stateAtom,
+        AsyncResult.success({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          data: Option.some(renamedProjection),
+        }),
+      );
+      expect(registry.get(countAtom)).toBe(1);
+
+      // Flipping to a Chat thread invalidates queuedCountAtom via isChatThread(projection.thread).
+      const chatProjection: OrchestrationV2ThreadProjection = {
+        ...renamedProjection,
+        thread: { ...renamedProjection.thread, tags: [CHAT_THREAD_TAG] },
+      };
+      registry.set(
+        stateAtom,
+        AsyncResult.success({
+          ...EMPTY_ENVIRONMENT_THREAD_STATE,
+          data: Option.some(chatProjection),
+        }),
+      );
+      expect(registry.get(countAtom)).toBe(0);
+    } finally {
+      registry.dispose();
+    }
+  });
+
+  it("filterChatModeQueuedRuns short-circuits empty runs and non-Chat threads", () => {
+    const queued = [makeRun("run:q1", 2, "msg:missing")];
+    const classicProjection = makeProjection({ tags: [], runs: queued, messages: [] });
+    const chatProjection = makeProjection({ tags: [CHAT_THREAD_TAG], runs: queued, messages: [] });
+
+    expect(filterChatModeQueuedRuns(classicProjection, queued)).toBe(queued);
+    expect(filterChatModeQueuedRuns(chatProjection, [])).toEqual([]);
+    expect(filterChatModeQueuedRuns(chatProjection, queued)).toEqual([]);
   });
 });

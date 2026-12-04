@@ -1,4 +1,5 @@
 import {
+  isChatThread,
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2TurnItem,
@@ -493,7 +494,7 @@ export function createEnvironmentThreadDetailAtoms<E>(
         previous = null;
         count = 0;
       } else if (
-        projection.thread !== previous?.thread ||
+        isChatThread(projection.thread) !== isChatThread(previous?.thread) ||
         projection.runs !== previous?.runs ||
         projection.messages !== previous?.messages
       ) {

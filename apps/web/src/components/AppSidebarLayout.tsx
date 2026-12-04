@@ -13,7 +13,6 @@ import { useLocation, useRouter, type AnyRouter } from "@tanstack/react-router";
 import { moveWorkspaceFocus, workspaceAreaProps } from "../lib/workspaceFocus";
 import { isCommandPaletteOpen } from "../commandPaletteBus";
 import { isElectron } from "../env";
-import { WORKERS_SHELF_DEFAULT_ENABLED } from "../fork/chatMode/workersShelf";
 import { isWhiteboardBuild } from "../fork/whiteboard/build";
 import {
   useWhiteboardBoardHidden,
@@ -520,10 +519,7 @@ export function AppSidebarLayout({
               }}
               style={windowControlsInsetStyle}
             >
-              <ThreadSidebar
-                routeReveal={sidebarRouteReveal}
-                workersShelfEnabled={WORKERS_SHELF_DEFAULT_ENABLED}
-              />
+              <ThreadSidebar routeReveal={sidebarRouteReveal} />
               <SidebarRail onDoubleClick={resetSidebarWidth} />
             </Sidebar>
           </>

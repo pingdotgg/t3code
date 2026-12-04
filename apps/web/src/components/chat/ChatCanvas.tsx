@@ -2,11 +2,8 @@ import { useLayoutEffect, useRef, useState, type ComponentProps, type CSSPropert
 import { useStore } from "zustand";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import type { ChatCanvasPreview } from "./chatCanvasLayout";
-import {
-  resolveChatCanvasModel,
-  selectCanvasMeasurements,
-  type ChatCanvasStore,
-} from "./canvasStore";
+import { selectCanvasMeasurements, type ChatCanvasStore } from "./canvasStore";
+import { resolveChatModeCanvasModel } from "../../fork/chatMode/chatPresentation";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
 import { observeResize } from "../../lib/observeResize";
 import type { ScopedThreadRef } from "@t3tools/contracts";
@@ -157,7 +154,7 @@ export function ChatCanvas({
       ? false
       : selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, threadRef, "inline"),
   );
-  const model = resolveChatCanvasModel({
+  const model = resolveChatModeCanvasModel({
     measurements,
     detailsCardMeasurement,
     threadRef,

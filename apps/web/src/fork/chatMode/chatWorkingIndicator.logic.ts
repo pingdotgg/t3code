@@ -16,10 +16,11 @@ export function showsWorkingIndicator(input: {
   readonly chatMode: boolean;
   readonly working: boolean;
   readonly localSendPending: boolean;
+  readonly draftHero?: boolean;
   readonly activityRun: IndicatorRun | null;
   readonly runtime: IndicatorRuntime | null;
 }): boolean {
-  if (!input.chatMode || !input.working) return false;
+  if (!input.chatMode || !input.working || input.draftHero === true) return false;
   if (input.localSendPending) return true;
   const run = isLatestRunSettled(input.activityRun, input.runtime) ? null : input.activityRun;
   if (run?.status === "queued") return false;
@@ -43,16 +44,6 @@ export function workingDurationText(
   return seconds < 60 ? resolve(msg`${{ seconds }}s`) : formatDuration(seconds * 1000, resolve);
 }
 
-export function workingForText(
-  startIso: string,
-  environmentId: EnvironmentId,
-  nowMs: number,
-  format: (duration: string) => string = (duration) => `Working for ${duration}`,
-  resolve: MessageResolver = m,
-): string {
-  return format(workingDurationText(startIso, environmentId, nowMs, resolve));
-}
-
-export function chatWorkingReservePx(chatMode: boolean): number {
-  return chatMode ? WORKING_INDICATOR_RESERVE_PX : 0;
+export function chatWorkingReservePx(chatMode: boolean, draftHero = false): number {
+  return chatMode && !draftHero ? WORKING_INDICATOR_RESERVE_PX : 0;
 }

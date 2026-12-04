@@ -3,53 +3,61 @@ import { T, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 
 import { tickTextContent } from "../../lib/tickTextContent";
-import { isChatServerThread } from "./chatPresentation";
+import { isChatServerThread, resolveChatPresentationPolicy } from "./chatPresentation";
 import {
   chatWorkingReservePx,
   type IndicatorRun,
   type IndicatorRuntime,
   scrollToEndBottom,
   showsWorkingIndicator,
-  workingForText,
+  workingDurationText,
 } from "./chatWorkingIndicator.logic";
+import { useIsChatDraft } from "./classicDraft";
 
-export function resolveChatModeOverlay(input: {
+export function useChatSurface(input: {
   readonly isServerThread: boolean;
-  readonly isChatDraft?: boolean;
+  readonly draftId: string | null;
   readonly projectionThread: Parameters<typeof isChatThread>[0];
   readonly shellSource: Parameters<typeof isChatThread>[0];
   readonly environmentId: EnvironmentId;
   readonly working: boolean;
   readonly localSendPending: boolean;
+  readonly draftHero: boolean;
   readonly activityRun: IndicatorRun | null;
   readonly runtime: IndicatorRuntime | null;
   readonly startedAt: string | null;
   readonly composerInset: number;
   readonly scrollToEndClearance: number;
 }) {
-  const active = isChatServerThread(input) || input.isChatDraft === true;
-  const reserve = chatWorkingReservePx(active);
+  const isChatDraft = useIsChatDraft(input.isServerThread ? null : input.draftId);
+  const active = isChatServerThread(input) || isChatDraft;
+  const policy = resolveChatPresentationPolicy(active);
+  const reserve = chatWorkingReservePx(active, input.draftHero);
   return {
     active,
+    policy,
     timelineInset: input.composerInset + reserve,
     scrollToEndBottom: scrollToEndBottom(input.scrollToEndClearance, input.composerInset, reserve),
-    indicator: active ? (
-      <ChatWorkingIndicator
-        chatMode
-        environmentId={input.environmentId}
-        working={input.working}
-        localSendPending={input.localSendPending}
-        activityRun={input.activityRun}
-        runtime={input.runtime}
-        startedAt={input.startedAt}
-        composerInset={input.composerInset}
-      />
-    ) : null,
+    indicator:
+      active && !input.draftHero ? (
+        <ChatWorkingIndicator
+          chatMode
+          draftHero={input.draftHero}
+          environmentId={input.environmentId}
+          working={input.working}
+          localSendPending={input.localSendPending}
+          activityRun={input.activityRun}
+          runtime={input.runtime}
+          startedAt={input.startedAt}
+          composerInset={input.composerInset}
+        />
+      ) : null,
   };
 }
 
 export function ChatWorkingIndicator(props: {
   readonly chatMode: boolean;
+  readonly draftHero?: boolean;
   readonly environmentId: EnvironmentId;
   readonly working: boolean;
   readonly localSendPending: boolean;
@@ -68,15 +76,29 @@ export function ChatWorkingIndicator(props: {
   );
 }
 
+function WorkingTimer(props: {
+  readonly startedAt: string;
+  readonly environmentId: EnvironmentId;
+}) {
+  const resolve = useMessages();
+  const { startedAt, environmentId } = props;
+  return (
+    <span
+      ref={tickTextContent(
+        (nowMs) => workingDurationText(startedAt, environmentId, nowMs, resolve),
+        true,
+      )}
+    />
+  );
+}
+
 const WorkingIndicatorLayer = memo(function WorkingIndicatorLayer(props: {
   readonly startedAt: string | null;
   readonly environmentId: EnvironmentId;
   readonly composerInset: number;
 }) {
   const gt = useGT();
-  const resolve = useMessages();
   const { startedAt, environmentId } = props;
-  const formatWorkingFor = (duration: string) => gt`Working for ${{ duration }}`;
   return (
     <div
       data-chat-working-indicator="true"
@@ -84,17 +106,13 @@ const WorkingIndicatorLayer = memo(function WorkingIndicatorLayer(props: {
       style={{ bottom: props.composerInset + 2 }}
     >
       <div className="mx-auto w-full max-w-(--chat-content-max-width)">
-        <div className="flex h-6 w-fit items-baseline rounded-md bg-background px-1 text-sm leading-relaxed text-muted-foreground tabular-nums">
+        <div className="h-6 w-fit rounded-md bg-background px-1 text-sm leading-6 text-muted-foreground tabular-nums">
           {startedAt === null ? (
-            <T>Working…</T>
+            gt`Working…`
           ) : (
-            <span
-              ref={tickTextContent(
-                (nowMs) =>
-                  workingForText(startedAt, environmentId, nowMs, formatWorkingFor, resolve),
-                true,
-              )}
-            />
+            <T>
+              Working for <WorkingTimer startedAt={startedAt} environmentId={environmentId} />
+            </T>
           )}
         </div>
       </div>

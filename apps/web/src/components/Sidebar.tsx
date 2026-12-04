@@ -297,7 +297,12 @@ import {
   SidebarSectionPlaceholder,
 } from "./sidebar/SidebarListMarkers";
 import { WORKERS_SHELF_LABEL } from "../fork/forkCopy";
-import { isWorkerSidebarThread, WORKERS_SHELF_EXPANDED_KEY } from "../fork/chatMode/workersShelf";
+import {
+  canDropSidebarThreadInActive,
+  isWorkersShelfThread,
+  useWorkersShelfExpanded,
+  WORKERS_SHELF_DEFAULT_ENABLED,
+} from "../fork/chatMode/workersShelf";
 
 function sameSidebarProviderEntries(
   left: ReadonlyMap<string, SidebarProviderEntry>,
@@ -498,11 +503,7 @@ function useSidebarThreads(input: {
     false,
     Schema.Boolean,
   );
-  const [workersShelfExpanded, setWorkersShelfExpanded] = useLocalStorage(
-    WORKERS_SHELF_EXPANDED_KEY,
-    false,
-    Schema.Boolean,
-  );
+  const [workersShelfExpanded, setWorkersShelfExpanded] = useWorkersShelfExpanded();
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -728,7 +729,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         ? pinned
         : optimisticDrop.section === "settled"
           ? settled
-          : workersShelfEnabled && isWorkerSidebarThread(projected)
+          : isWorkersShelfThread(projected, workersShelfEnabled)
             ? workers
             : inbox(projected, true)
       ).push(
@@ -741,7 +742,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
         snoozed: configLoaded && effectiveSnoozed(thread, { now: preciseNow }),
         settled: configLoaded && thread.settledOverride === "settled",
         pinned: thread.pinnedAt != null,
-        worker: workersShelfEnabled && isWorkerSidebarThread(thread),
+        worker: isWorkersShelfThread(thread, workersShelfEnabled),
       });
       (section === "snoozed"
         ? snoozed
@@ -986,7 +987,7 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 
 export default function Sidebar({
   routeReveal,
-  workersShelfEnabled = false,
+  workersShelfEnabled = WORKERS_SHELF_DEFAULT_ENABLED,
 }: {
   routeReveal: SidebarRouteReveal;
   workersShelfEnabled?: boolean;
@@ -2170,12 +2171,17 @@ export default function Sidebar({
     previousShelfExpansionKeyRef.current = shelfExpansionKey;
     listMotionRef.current?.update(listMotionPass.animate && shelvesUnchanged);
   }, [listMotionPass, shelfExpansionKey]);
+  const canThreadDropInActive = (key: string) =>
+    canDropSidebarThreadInActive(threadByKey.get(key), workersShelfEnabled);
   const handleThreadDragOver = (event: DragOverEvent) => {
+    const activeKey = String(event.active.id);
     const target = event.over
-      ? resolveSidebarDropTarget(sidebarListItems, String(event.active.id), String(event.over.id))
+      ? resolveSidebarDropTarget(sidebarListItems, activeKey, String(event.over.id), {
+          canDropInActive: canThreadDropInActive(activeKey),
+        })
       : null;
     setDragState((current) =>
-      current === null || current.activeKey !== String(event.active.id)
+      current === null || current.activeKey !== activeKey
         ? current
         : { ...current, targetSection: target?.section ?? null },
     );
@@ -2202,6 +2208,7 @@ export default function Sidebar({
     settledVisibleCount,
     routeThreadKey: routeRowThreadKey,
     snoozedThreadCount: snoozedThreads.length,
+    canDropInActive: canThreadDropInActive,
   });
   const draggedThreadKey = dragState?.activeKey;
   const draggedFromSection = dragState?.activeSection;
@@ -2211,9 +2218,12 @@ export default function Sidebar({
       return createSidebarCollisionDetection(() => true);
     const source = threadByKey.get(draggedThreadKey);
     if (source === undefined) return createSidebarCollisionDetection(() => false);
+    const activeDropAllowed = canDropSidebarThreadInActive(source, workersShelfEnabled);
     return createSidebarCollisionDetection(
       (id) => {
-        const target = resolveSidebarDropTarget(sidebarListItems, draggedThreadKey, id);
+        const target = resolveSidebarDropTarget(sidebarListItems, draggedThreadKey, id, {
+          canDropInActive: activeDropAllowed,
+        });
         if (target === null) return false;
         return (
           planSidebarThreadDrop({
@@ -2230,12 +2240,14 @@ export default function Sidebar({
             activeKeysById,
             activeReorderableKeys: activeReorderableThreadKeys,
             activeTimeOrdered: workingShelfEnabled,
+            canDropInActive: activeDropAllowed,
           }).kind !== "none"
         );
       },
       {
         items: sidebarListItems,
         activationY: dragActivationY ?? null,
+        canDropInActive: canThreadDropInActive,
       },
     );
   })();
@@ -2243,11 +2255,14 @@ export default function Sidebar({
     if (projectFolders !== null) return;
     const activeKey = String(event.active.id);
     const activeSection = sectionByThreadKey.get(activeKey);
+    const activeThread = threadByKey.get(activeKey);
+    const activeDropAllowed = canDropSidebarThreadInActive(activeThread, workersShelfEnabled);
     const target =
       event.over === null
         ? null
-        : resolveSidebarDropTarget(sidebarListItems, activeKey, String(event.over.id));
-    const activeThread = threadByKey.get(activeKey);
+        : resolveSidebarDropTarget(sidebarListItems, activeKey, String(event.over.id), {
+            canDropInActive: activeDropAllowed,
+          });
     if (activeSection === undefined || target === null || activeThread === undefined) return;
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
     const plan = planSidebarThreadDrop({
@@ -2264,6 +2279,7 @@ export default function Sidebar({
       activeKeysById,
       activeReorderableKeys: activeReorderableThreadKeys,
       activeTimeOrdered: workingShelfEnabled,
+      canDropInActive: activeDropAllowed,
     });
     if (plan.kind === "none") return;
     if (plan.kind === "settle" && settlingThreadKeysRef.current.has(activeKey)) return;

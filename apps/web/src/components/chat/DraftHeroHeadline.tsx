@@ -118,7 +118,7 @@ export function DraftHeroHeadline({
   const activeProjectKey = activeProjectGroup?.projectKey ?? "";
   const hasResolvedProject = activeProjectTitle !== null;
   const canChooseProject = projectPickerEntries.length > 0;
-  const shouldShowProjectMenu = canChooseProject;
+  const shouldShowProjectMenu = canChooseProject || classicThread.items.length > 0;
   const menuEntries = projectPickerEntries.filter(
     ({ targetProject }) =>
       !isScratchProject(targetProject, scratchWorkspaceRootFor(targetProject.environmentId)),
@@ -237,7 +237,12 @@ export function DraftHeroHeadline({
           }
         >
           <DraftProjectName
-            value={isScratchDraft ? gt`No project` : (activeProjectTitle ?? gt`Choose a project`)}
+            value={
+              isScratchDraft
+                ? gt`No project`
+                : (activeProjectTitle ??
+                  (canChooseProject ? gt`Choose a project` : gt`Add a project`))
+            }
             singleLine
           />
         </TooltipTrigger>
@@ -351,10 +356,13 @@ export function DraftHeroHeadline({
       (entry) => entry.environmentId === activeProject.environmentId,
     );
     return (
-      <TriageDraftHero
-        machineLabel={environment?.label ?? null}
-        serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
-      />
+      <>
+        <TriageDraftHero
+          machineLabel={environment?.label ?? null}
+          serverVersion={environment?.serverConfig?.environment.serverVersion ?? null}
+        />
+        {classicThread.standaloneControl}
+      </>
     );
   }
 
@@ -368,7 +376,7 @@ export function DraftHeroHeadline({
         <h1 className="w-full text-center font-normal text-2xl text-foreground tracking-tight sm:text-3xl">
           {isScratchDraft ? (
             <T>What should we work on?</T>
-          ) : canChooseProject ? (
+          ) : shouldShowProjectMenu ? (
             <T>
               <Var>{projectSelector}</Var> to start
             </T>

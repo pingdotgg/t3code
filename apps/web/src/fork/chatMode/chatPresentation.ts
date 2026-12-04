@@ -1,6 +1,7 @@
-import { isChatThread, type RunId } from "@t3tools/contracts";
+import { isChatThread } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 
+import { resolveChatCanvasModel } from "../../components/chat/canvasStore";
 import type { MessagesTimelineRow } from "../../components/chat/MessagesTimeline.logic";
 import type { ChatMessage } from "../../types";
 
@@ -8,7 +9,6 @@ interface ChatAssistantMetaState {
   readonly showMeta: boolean;
   readonly showCopy: boolean;
   readonly copyStreaming: boolean;
-  readonly showFork: boolean;
 }
 
 export interface ChatPresentationPolicy {
@@ -21,8 +21,9 @@ export interface ChatPresentationPolicy {
   readonly showUserRevertAction: boolean;
   readonly showUserPromptLinkAction: boolean;
   readonly showAssistantStatusBadge: boolean;
+  readonly showAssistantForkAction: boolean;
   readonly showActiveTurnDispatchChrome: boolean;
-  readonly showDraftPermissions: boolean;
+  readonly showPermissions: boolean;
   readonly detailsCardPopoverOnly: boolean;
   readonly effectiveVisibility: (v: ToolCallVisibility | undefined) => ToolCallVisibility;
   readonly assistantMeta: (input: {
@@ -43,8 +44,9 @@ const CLASSIC_POLICY: ChatPresentationPolicy = {
   showUserRevertAction: true,
   showUserPromptLinkAction: true,
   showAssistantStatusBadge: true,
+  showAssistantForkAction: true,
   showActiveTurnDispatchChrome: true,
-  showDraftPermissions: true,
+  showPermissions: true,
   detailsCardPopoverOnly: false,
   effectiveVisibility: (v) => v ?? "showAll",
   assistantMeta: ({ isAssistant, isTerminal, streaming, responseInProgress }) => {
@@ -53,7 +55,6 @@ const CLASSIC_POLICY: ChatPresentationPolicy = {
       showMeta,
       showCopy: showMeta,
       copyStreaming: streaming || responseInProgress,
-      showFork: showMeta,
     };
   },
 };
@@ -68,8 +69,9 @@ const CHAT_POLICY: ChatPresentationPolicy = {
   showUserRevertAction: false,
   showUserPromptLinkAction: false,
   showAssistantStatusBadge: false,
+  showAssistantForkAction: false,
   showActiveTurnDispatchChrome: false,
-  showDraftPermissions: false,
+  showPermissions: false,
   detailsCardPopoverOnly: true,
   effectiveVisibility: () => "showAll",
   assistantMeta: ({ isAssistant, streaming }) => {
@@ -78,7 +80,6 @@ const CHAT_POLICY: ChatPresentationPolicy = {
       showMeta,
       showCopy: showMeta,
       copyStreaming: streaming,
-      showFork: false,
     };
   },
 };
@@ -87,6 +88,23 @@ export function resolveChatPresentationPolicy(
   chatPresentation: boolean | undefined,
 ): ChatPresentationPolicy {
   return chatPresentation === true ? CHAT_POLICY : CLASSIC_POLICY;
+}
+
+export function resolveChatModeCanvasModel(
+  input: Parameters<typeof resolveChatCanvasModel>[0] & {
+    readonly detailsCardPopoverOnly?: boolean;
+  },
+): ReturnType<typeof resolveChatCanvasModel> {
+  const { detailsCardPopoverOnly = false, ...upstreamInput } = input;
+  const model = resolveChatCanvasModel(
+    detailsCardPopoverOnly ? { ...upstreamInput, detailsCardInlineOpen: false } : upstreamInput,
+  );
+  if (!detailsCardPopoverOnly) return model;
+  return {
+    ...model,
+    detailsCardPlacement: null,
+    detailsCardMode: "popover",
+  };
 }
 
 export function isChatServerThread(input: {
@@ -107,22 +125,14 @@ export function hideEmptyAssistantBody(
   return text.trim().length === 0 && (message.attachments?.length ?? 0) > 0;
 }
 
-function isSuppressedChatRow(
-  row: MessagesTimelineRow,
-  retryableWorkspacePreparationRunIds?: ReadonlySet<RunId>,
-): boolean {
+function isSuppressedChatRow(row: MessagesTimelineRow): boolean {
   if (row.kind === "working" || row.kind === "thinking" || row.kind === "context-compaction") {
     return true;
   }
   if (row.kind === "event") {
-    const { item, visibility } = row.projectedItem;
-    if (item.type === "run_interrupt_request") return true;
-    if (item.type === "run_interrupt_result") {
-      return !(
-        visibility === "local" &&
-        item.runId !== null &&
-        retryableWorkspacePreparationRunIds?.has(item.runId) === true
-      );
+    const { type } = row.projectedItem.item;
+    if (type === "run_interrupt_request" || type === "run_interrupt_result") {
+      return true;
     }
   }
   return false;
@@ -131,16 +141,15 @@ function isSuppressedChatRow(
 export function applyChatPresentationRows(
   rows: MessagesTimelineRow[],
   chatPresentation: boolean,
-  retryableWorkspacePreparationRunIds?: ReadonlySet<RunId>,
 ): MessagesTimelineRow[] {
   if (!chatPresentation) return rows;
   let afterAgent = false;
   return rows.flatMap((row): MessagesTimelineRow[] => {
-    if (isSuppressedChatRow(row, retryableWorkspacePreparationRunIds)) return [];
-    if (row.kind === "event" || row.kind === "html-render" || row.kind === "mcp-app") {
+    if (isSuppressedChatRow(row)) return [];
+    if (row.kind !== "message") {
       afterAgent = false;
+      return [row];
     }
-    if (row.kind !== "message") return [row];
     const fromAgent = row.message.role === "assistant";
     const follows = fromAgent && afterAgent;
     afterAgent = fromAgent;
