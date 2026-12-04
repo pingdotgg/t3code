@@ -583,8 +583,11 @@ export const ThreadTimeline = Html.component({
   message: ThreadTimelineMessage,
   events: ThreadTimelineEvents,
   reads: { i18n: I18n },
-  /** What follows the rows inside the list, so following the end keeps it in view. */
-  slots: ["footer"],
+  /**
+   * `footer` follows the rows inside the list, so following the end keeps it in view. `status` is
+   * a transient line drawn in the end padding after it, taking no height, so it never shifts the rows.
+   */
+  slots: ["footer", "status"],
   restore: (model) => ({
     ...model,
     opening: null,
@@ -770,15 +773,26 @@ export const ThreadTimeline = Html.component({
                   last &&
                     h.div
                       .key("timeline-footer")
-                      .class("flex flex-col gap-4 pt-4 pb-6")
+                      .class("pt-4")
                       .children(
-                        gapControls(null),
-                        h.slots.footer,
-                        anchorKey !== undefined &&
-                          h.div
-                            .key("anchor-end-space")
-                            .attr("aria-hidden", "true")
-                            .onMount(AnchorEndSpace({ anchorKey, scrollContainer })),
+                        h.div
+                          .class("flex flex-col gap-4")
+                          .children(
+                            gapControls(null),
+                            h.slots.footer,
+                            anchorKey !== undefined &&
+                              h.div
+                                .key("anchor-end-space")
+                                .attr("aria-hidden", "true")
+                                .onMount(AnchorEndSpace({ anchorKey, scrollContainer })),
+                          ),
+                        h.div
+                          .class("relative h-6 overflow-clip")
+                          .children(
+                            h.div
+                              .class("pointer-events-none absolute inset-x-0 top-0")
+                              .children(h.slots.status),
+                          ),
                       ),
                 );
             }),

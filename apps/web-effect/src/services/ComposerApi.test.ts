@@ -27,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RpcClientError } from "effect/rpc";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
 import * as ComposerApi from "./ComposerApi.ts";
@@ -51,6 +52,8 @@ const socketClosed = new RpcClientError.RpcClientError({
  */
 const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
   losesForks: () => boolean,
+  /** The environment's HTTP routes, such as voice transcription; unavailable when omitted. */
+  http?: HttpClient.HttpClient,
 ) {
   const forks: Array<Extract<OrchestrationV2Command, { type: "thread.fork" }>> = [];
   const dispatched: Array<OrchestrationV2Command> = [];
@@ -99,6 +102,7 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
     T3Rpc.T3Rpc,
     Effect.map(Effect.service(T3Rpc.T3Rpc), (unavailable) => ({
       ...unavailable,
+      ...(http === undefined ? {} : { http }),
       client: Effect.succeed(client),
       run: <A, E>(
         operation: Effect.Effect<
@@ -298,3 +302,53 @@ it("offers setup for a signed-out provider that setup can sign in, as apps/web",
   assert.isFalse(provider.pickerReady);
   assert.strictEqual(provider.statusMessage, "Open provider setup to sign in.");
 });
+
+it.effect("Retry transcribes the recording a failed transcription kept, once", () =>
+  Effect.gen(function* () {
+    const transcribed: Array<number> = [];
+    let available = false;
+    const http = HttpClient.make((request) =>
+      Effect.sync(() => {
+        if (request.body._tag === "Uint8Array") transcribed.push(request.body.body.length);
+        return HttpClientResponse.fromWeb(
+          request,
+          available
+            ? new Response(JSON.stringify({ text: " hello world " }))
+            : new Response("transcriber down", { status: 503 }),
+        );
+      }),
+    );
+    const { composer } = yield* makeComposer(
+      () => false,
+      // The real client resolves routes against the environment's origin.
+      http.pipe(
+        HttpClient.mapRequest(HttpClientRequest.prependUrl("https://environment.example.test")),
+      ),
+    );
+    const pcm = new Uint8Array(new Float32Array([0.1, 0.2]).buffer);
+
+    const first = yield* composer.voice.keepRecording(pcm);
+    const failed = yield* Effect.flip(composer.voice.retry(first));
+    // The failure keeps the audio again, under a new id, so the next Retry needs no recording.
+    expect(failed.stage).toBe("transcribe");
+    expect(failed.recording).toBeDefined();
+    expect(failed.recording).not.toBe(first);
+
+    available = true;
+    expect(yield* composer.voice.retry(failed.recording!)).toBe("hello world");
+    expect(transcribed).toHaveLength(2);
+    // Taken once: the same recording cannot be transcribed twice.
+    const dropped = yield* Effect.flip(composer.voice.retry(failed.recording!));
+    expect(dropped.recording).toBeUndefined();
+    expect(transcribed).toHaveLength(2);
+  }),
+);
+
+it.effect("cancel drops a kept recording, so Retry has nothing left to transcribe", () =>
+  Effect.gen(function* () {
+    const { composer } = yield* makeComposer(() => false);
+    const recording = yield* composer.voice.keepRecording(new Uint8Array(8));
+    yield* composer.voice.cancel;
+    expect(yield* composer.voice.takeRecording(recording)).toBeNull();
+  }),
+);

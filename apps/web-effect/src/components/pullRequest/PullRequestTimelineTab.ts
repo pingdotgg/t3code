@@ -324,11 +324,16 @@ function VerdictRow(
           : null,
       ),
       comment.body.trim().length > 0
-        ? h.div
-            .class("mt-3")
-            .children(
-              Markdown(h, { key: `pr-v:${comment.id}`, markdown: comment.body, theme, detail }),
-            )
+        ? h.div.class("mt-3").children(
+            Markdown(h, {
+              key: `pr-v:${comment.id}`,
+              markdown: comment.body,
+              theme,
+              detail,
+              environmentId: model.environmentId,
+              m,
+            }),
+          )
         : null,
     );
 }

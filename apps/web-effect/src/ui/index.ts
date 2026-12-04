@@ -17,6 +17,7 @@ export {
 export { BarChart, type BarDatum, type BarTone } from "./BarChart.ts";
 export { Checkbox } from "./Checkbox.ts";
 export { CodeBlock, InlineCode } from "./CodeBlock.ts";
+export { ColorPicker } from "./ColorPicker.ts";
 export { CopyButton } from "./CopyButton.ts";
 export { Empty, EmptyMedia, type EmptySize } from "./Empty.ts";
 export { fileTypeIconStyle } from "./fileTypeIcon.ts";

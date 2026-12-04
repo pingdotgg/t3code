@@ -1,0 +1,139 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { UiSchema } from "effect/ui";
+
+import { messagesFor } from "../../i18n/messages.ts";
+import { I18n } from "../../i18n/I18n.ts";
+import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import {
+  PullRequestHostMediaNoDeps,
+  PullRequestMarkdown,
+  pullRequestBodySegments,
+} from "./PullRequestMarkdown.ts";
+
+const environmentId = EnvironmentId.make("memory");
+const changeRequest = { provider: "github", url: "https://github.com/acme/app/pull/1" };
+const attachment =
+  "https://github.com/user-attachments/assets/0b9c6d8e-1111-4222-8333-444455556666";
+
+// A URL in `<pre>` and one inside a code span that runs over several lines stay literal; a
+// standalone video and a bare image are lifted.
+const body = [
+  "Before the demo.",
+  "",
+  "https://example.com/demo.mp4",
+  "",
+  "https://example.com/shot.png",
+  "",
+  "<pre>",
+  "https://example.com/in-pre.mp4",
+  "</pre>",
+  "",
+  "Use `example",
+  "https://example.com/in-span.mp4",
+  "end`.",
+  "",
+  attachment,
+].join("\n");
+
+it("lifts standalone media and keeps code URLs literal", () => {
+  const segments = pullRequestBodySegments(body);
+  assert.deepStrictEqual(
+    segments.map((segment) =>
+      segment.kind === "attachment" ? `${segment.media}:${segment.url}` : segment.kind,
+    ),
+    [
+      "markdown",
+      "video:https://example.com/demo.mp4",
+      "image:https://example.com/shot.png",
+      "markdown",
+      `unknown:${attachment}`,
+    ],
+  );
+  const code = segments[3];
+  assert.isTrue(code?.kind === "markdown" && code.text.includes("in-pre.mp4"));
+  assert.isTrue(code?.kind === "markdown" && code.text.includes("in-span.mp4"));
+});
+
+const Body = Html.component({
+  name: "PullRequestMarkdownHarness",
+  props: Schema.Struct({ markdown: Schema.String }),
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({}),
+  reads: { i18n: I18n },
+}).make({
+  init: () => ({}),
+  update: {},
+  view: (h) =>
+    PullRequestMarkdown(h, {
+      key: "body",
+      markdown: h.props.markdown,
+      theme: "dark",
+      detail: { ...changeRequest, repository: "acme/app", workspaceRoot: "/repo" },
+      environmentId,
+      m: messagesFor(h.reads.i18n.locale),
+    }),
+});
+
+const markdownMount = (markdown: string) =>
+  MountWordsMarkdown({ markdown, theme: "dark", changeRequest });
+
+it.effect("draws a body's segments in one image gallery, with its videos as players", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(Body, { markdown: body });
+    s.expect(Locator.attr("data-image-gallery"))
+      .toHaveCount(1)
+      .expect(HtmlLocator.label("Pull request video"))
+      .toExist()
+      .expectMount(markdownMount("Before the demo."))
+      .expectMount(markdownMount("![](https://example.com/shot.png)"))
+      .expectMount(
+        markdownMount(
+          [
+            "<pre>",
+            "https://example.com/in-pre.mp4",
+            "</pre>",
+            "",
+            "Use `example",
+            "https://example.com/in-span.mp4",
+            "end`.",
+          ].join("\n"),
+        ),
+      );
+  }),
+);
+
+const hostProps = {
+  environmentId,
+  cwd: "/repo",
+  url: attachment,
+  fetchUrl: attachment,
+  repository: "acme/app",
+  label: null,
+  probe: true,
+  theme: "dark",
+  changeRequest,
+} as const;
+
+it.effect("an upload the host says is a video plays from its minted URL", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(PullRequestHostMediaNoDeps, hostProps);
+    s.loaded("media", { src: "https://env.test/asset/1", kind: "video" })
+      .expect(HtmlLocator.label("Pull request video"))
+      .toHaveAttribute("src", "https://env.test/asset/1");
+  }),
+);
+
+it.effect("an upload that is neither image nor video links to its host", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(PullRequestHostMediaNoDeps, hostProps);
+    s.loaded("media", { src: "https://env.test/asset/1", kind: null })
+      .expect(HtmlLocator.role("link", { name: "Open attachment on GitHub" }))
+      .toHaveAttribute("href", attachment);
+  }),
+);

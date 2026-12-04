@@ -183,6 +183,10 @@
       "types": "./src/hostPressureDismissals.ts",
       "default": "./src/hostPressureDismissals.ts"
     },
+    "./github-star-prompt": {
+      "types": "./src/githubStarPrompt.ts",
+      "default": "./src/githubStarPrompt.ts"
+    },
     "./environment": {
       "types": "./src/environment/index.ts",
       "default": "./src/environment/index.ts"

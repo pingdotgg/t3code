@@ -148,6 +148,7 @@ import {
   ThreadTimeline,
   type ThreadTimelineEvents,
 } from "./thread/ThreadTimeline.ts";
+import { BackgroundWorkLine, ThreadSyncStatus } from "./thread/ThreadNow.ts";
 import {
   closedFind,
   failedFindPatch,
@@ -2849,7 +2850,25 @@ const ThreadViewBase = Html.component({
       // apps/web's held send shows as the message it will be; a queued one stays in the queue.
       const heldSends = h.reads.pendingQueued.filter((entry) => entry.held === true);
       const queuedSends = h.reads.pendingQueued.filter((entry) => entry.held !== true);
+      // apps/web runIsLive: a live run's Stop is the composer's, not the work line's.
+      const runIsLive = isWorking && detail?.status !== "waiting";
+      const syncStatus = ThreadSyncStatus(h, {
+        key: "thread-sync-status",
+        props: { environmentId: h.props.environmentId, threadId: h.props.threadId },
+      });
       const footer = [
+        BackgroundWorkLine(h, {
+          key: "background-work",
+          props: {
+            environmentId: h.props.environmentId,
+            threadId: h.props.threadId,
+            stopDisabled: runIsLive || model.operateGranted === false,
+          },
+          onEmit: (event) =>
+            event._tag === "RequestedOpenThread"
+              ? ThreadViewMessage.PressedOpenThread({ threadId: event.threadId })
+              : ThreadViewMessage.FailedAction({ message: event.message }),
+        }),
         ...heldSends.map((entry) => HeldMessage(h, entry)),
         meta !== null &&
           (meta.queued.length > 0 || queuedSends.length > 0) &&
@@ -3149,16 +3168,24 @@ const ThreadViewBase = Html.component({
                               ? streamError === null &&
                                   h.div
                                     .attr("aria-label", m(msg("Loading the thread…")))
-                                    .class("flex min-h-[45vh] flex-col justify-end gap-4")
+                                    .class("relative flex min-h-[45vh] flex-col justify-end gap-4")
                                     .children(
+                                      h.div
+                                        .key("sync-status")
+                                        .class("pointer-events-none absolute inset-x-0 top-0")
+                                        .children(syncStatus),
                                       Skeleton(h, { shape: "bubble" }).class("ml-auto h-10 w-2/5"),
                                       Skeleton(h).class("h-4 w-3/4"),
                                       Skeleton(h).class("h-4 w-1/2"),
                                     )
                               : snapshot.rows.length === 0
                                 ? h.div
-                                    .class("flex flex-1 items-center justify-center")
+                                    .class("relative flex flex-1 items-center justify-center")
                                     .children(
+                                      h.div
+                                        .key("sync-status")
+                                        .class("pointer-events-none absolute inset-x-0 top-0")
+                                        .children(syncStatus),
                                       h.p
                                         .class("text-sm text-muted-foreground")
                                         .children(
@@ -3220,7 +3247,7 @@ const ThreadViewBase = Html.component({
                                       environmentId: h.props.environmentId,
                                       scrollContainer: "[data-thread-timeline]",
                                     },
-                                    slots: { footer },
+                                    slots: { footer, status: syncStatus },
                                     onEmit: onTimelineEvent,
                                   }),
                             !hasRows && footer,

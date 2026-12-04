@@ -687,7 +687,13 @@ export const AddProviderDialog = (
                             Settings.Row(h, {
                               title: m(msg("Accent color")),
                               description: m(msg("Optional marker shown in the picker.")),
-                              control: AddAccentColorPicker(h, m, model.addAccentColor),
+                              controls: [
+                                AddAccentColorPicker(
+                                  h,
+                                  model.addLabel || driverLabel,
+                                  model.addAccentColor,
+                                ),
+                              ],
                             }),
                           ),
                         ]

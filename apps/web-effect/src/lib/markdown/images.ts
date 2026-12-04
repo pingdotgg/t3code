@@ -15,7 +15,7 @@ export interface ImageRequest {
 }
 
 const IMAGE_CLASS =
-  "inline-block h-auto w-auto max-h-[30rem] max-w-[min(100%,30rem)] object-contain rounded-lg border border-border/40 cursor-zoom-in";
+  "inline-block h-auto w-auto max-h-[30rem] max-w-[min(100%,30rem)] object-contain cursor-zoom-in";
 const PENDING_CLASS =
   "inline-block aspect-video w-full max-w-[min(100%,30rem)] rounded-lg border border-border/40 bg-muted/60";
 
@@ -113,14 +113,18 @@ export function applyImages(
   return [...pending.values()];
 }
 
-/** apps/web markdownImageGallery: the message's previewable images, and the pressed one's place. */
+/**
+ * apps/web markdownImageGallery: the previewable images of the pressed one's `data-image-gallery`
+ * scope (a pull request body drawn in segments), else of its message, and the pressed one's place.
+ */
 export function imageGallery(
   root: ParentNode,
   pressed: HTMLImageElement,
 ): { readonly items: Array<LightboxItem>; readonly index: number } {
   const items: Array<LightboxItem> = [];
   let index = 0;
-  for (const img of root.querySelectorAll<HTMLImageElement>("img[data-t3-image][src]")) {
+  const scope = pressed.closest("[data-image-gallery]") ?? root;
+  for (const img of scope.querySelectorAll<HTMLImageElement>("img[data-t3-image][src]")) {
     if (img === pressed) index = items.length;
     items.push({
       src: img.currentSrc || img.src,

@@ -16,11 +16,10 @@ import type { SpeechStreamText } from "@t3tools/contracts";
 import { Mic } from "lucide";
 
 import { Button, LucideIcon, Popover } from "../../ui/index.ts";
-import { COMPOSER_ICON_BUTTON } from "./ComposerControls.ts";
-import { VoicePill } from "./ComposerVoice.ts";
+import { VoiceErrorPill, VoicePill } from "./ComposerVoice.ts";
 import { citationCommentAnchorId } from "./promptEditor/citationAnchor.ts";
 import { resolveAssistantCitationRange } from "../../lib/assistantTextSelection.ts";
-import type { ComposerModel, VoiceState } from "./composerState.ts";
+import type { ComposerModel, VoiceError, VoiceState } from "./composerState.ts";
 import { ComposerMessage } from "./composerState.ts";
 
 // apps/web's AssistantCitationCommentEditor. The quote's chip is drawn inline by the prompt editor.
@@ -33,6 +32,7 @@ export const CitationCommentRef = Html.ref("ComposerCitationComment", "textarea"
 /** The composer's dictation, which the comment editor can take, as apps/web's text fields do. */
 export interface CommentVoice {
   readonly voice: VoiceState;
+  readonly error: VoiceError | null;
   /** The recording now running fills this comment, not the prompt. */
   readonly dictatingHere: boolean;
   readonly preview: SpeechStreamText | null;
@@ -41,7 +41,8 @@ export interface CommentVoice {
 
 const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
   const tooLong = draft.length > ASSISTANT_CITATION_MAX_COMMENT_LENGTH;
-  const recording = speech.dictatingHere && speech.voice !== "idle";
+  const failed = speech.dictatingHere && speech.voice === "failed" ? speech.error : null;
+  const recording = speech.dictatingHere && speech.voice !== "idle" && failed === null;
   const voiceLabel = m(msg("Start voice input"));
   return h.div.attr("data-citation-comment-editor", "true").children(
     h.textarea
@@ -94,29 +95,31 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
             speech.preview.committed,
             h.span.class("text-muted-foreground").children(speech.preview.tentative),
           ),
+      failed !== null && VoiceErrorPill(h, { error: failed, m, disabled: false, size: "compact" }),
       recording &&
         VoicePill(h, {
           voice: speech.voice,
           m,
+          size: "compact",
           finishShortcut: speech.finishShortcut,
           onCancel: ComposerMessage.CancelledVoice(),
           onFinish: ComposerMessage.PressedFinishVoice(),
           onSkip: ComposerMessage.PressedSkipCleanup(),
         }),
+      // apps/web's compact ComposerSpeechButton, sized to the row's `xs` buttons.
       speech.voice === "idle" &&
-        h.button
-          .attr("type", "button")
+        Button(h, {
+          variant: "ghost",
+          size: "icon-xs",
+          onPress: ComposerMessage.PressedCommentVoice(),
+        })
           .attr("aria-label", voiceLabel)
           .attr(
             "title",
             speech.finishShortcut ? `${voiceLabel} (${speech.finishShortcut})` : voiceLabel,
           )
-          .class(COMPOSER_ICON_BUTTON)
           .on("pointerdown", () => undefined, { preventDefault: "always" })
-          .on("click", ComposerMessage.PressedCommentVoice())
-          .children(
-            LucideIcon(h, Mic, { size: 16 }).attr("class", "pointer-events-none size-4 shrink-0"),
-          ),
+          .children(LucideIcon(h, Mic, { size: 16 })),
       // Wrap as a pair so Save never lands alone on a new row under Cancel.
       h.div.class("flex gap-2").children(
         Button(h, {

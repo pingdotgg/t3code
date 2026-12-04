@@ -5,6 +5,7 @@ import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { canReactPullRequestComment } from "@t3tools/client-runtime/pull-request-reactions";
 import {
+  type EnvironmentId,
   pullRequestConversationThreads,
   type PullRequestActor,
   type PullRequestComment,
@@ -35,7 +36,7 @@ import {
   X,
 } from "lucide";
 
-import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import { PullRequestMarkdown } from "./PullRequestMarkdown.ts";
 import { conversationItems, filterConversationItems } from "./conversationItems.ts";
 import {
   Alert,
@@ -101,27 +102,25 @@ export function reviewStateLabel(state: string | null): string | null {
   }
 }
 
-export function Markdown<M>(
-  h: Html.H<M>,
+export function Markdown<Msg>(
+  h: Html.H<Msg>,
   input: {
     readonly key: string;
     readonly markdown: string;
     readonly theme: "dark" | "light";
     /** The pull request, so its host's `#12` and commit references link (apps/web's context). */
-    readonly detail: { readonly provider: string; readonly url: string };
+    readonly detail: {
+      readonly provider: string;
+      readonly url: string;
+      readonly repository?: string | undefined;
+      readonly workspaceRoot?: string | undefined;
+    };
+    /** Where the body's credentialed host media is minted; links without it. */
+    readonly environmentId?: EnvironmentId | undefined;
+    readonly m: M;
   },
 ) {
-  return h.div
-    .key(`${input.key}:${input.theme}`)
-    .class("t3-words-markdown t3-chat-markdown w-full min-w-0 [word-break:break-word]")
-    .onMount(
-      MountWordsMarkdown({
-        markdown: input.markdown,
-        theme: input.theme,
-        changeRequest: { provider: input.detail.provider, url: input.detail.url },
-      }),
-    )
-    .children(input.markdown);
+  return PullRequestMarkdown(h, input);
 }
 
 export function CommentCard(
@@ -224,7 +223,14 @@ export function CommentCard(
             ),
           )
         : comment.body.trim().length > 0
-          ? Markdown(h, { key: `pr-c:${comment.id}`, markdown: comment.body, theme, detail })
+          ? Markdown(h, {
+              key: `pr-c:${comment.id}`,
+              markdown: comment.body,
+              theme,
+              detail,
+              environmentId: model.environmentId,
+              m,
+            })
           : h.p.class(`text-[11px] ${MUTED}`).children(m(msg("No summary."))),
       ReactionBar(h, {
         reactions: comment.reactions,
@@ -253,7 +259,8 @@ export type ThreadCardState = Pick<
   | "editingCommentId"
   | "editingCommentBody"
   | "reactionPickerFor"
->;
+> &
+  Partial<Pick<DetailState, "environmentId">>;
 
 /**
  * A review conversation: its comments, Resolve, more replies and a reply form. Generic in its
@@ -385,6 +392,8 @@ export function ThreadCard<Out>(
                       markdown: comment.body,
                       theme,
                       detail,
+                      environmentId: model.environmentId,
+                      m,
                     }),
                 ReactionBar(h, {
                   reactions: comment.reactions,
@@ -874,6 +883,8 @@ export function SummaryTab(
               h.div.class("min-w-0 flex-1").children(
                 Markdown(h, {
                   key: `pr-body:${detail.repository}#${detail.number}`,
+                  environmentId: model.environmentId,
+                  m,
                   markdown:
                     detail.body.trim().length > 0
                       ? detail.body

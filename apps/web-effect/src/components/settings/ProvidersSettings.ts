@@ -145,8 +145,8 @@ import {
   Switch,
   Toast,
   Tooltip,
-  buttonClass,
 } from "../../ui/index.ts";
+import { AccentColorPicker as AccentColorPopover } from "./AccentColorPicker.ts";
 import { agentsResult } from "./agentsResult.ts";
 import {
   AgentsAuthState,
@@ -1290,33 +1290,19 @@ const StatusRow = (
 };
 
 /** apps/web's inline ProviderAccentColorPicker: a plus that becomes a swatch once set. */
-const AccentColorPicker = (h: H, m: M, row: AgentsProviderRow) =>
-  h.span.class("inline-flex shrink-0 items-center gap-0.5").children(
-    h.label
-      .class(buttonClass({ variant: "ghost-muted", size: "icon-xs" }), "relative overflow-hidden")
-      .children(
-        row.instance.accentColor
-          ? h.span
-              .attr("aria-hidden", "true")
-              .attr("style", `background:${row.instance.accentColor}`)
-              .class("size-3.5 rounded-full ring-1 ring-border")
-          : LucideIcon(h, Plus, { size: 14 }),
-        h.input
-          .attr("type", "color")
-          .attr("aria-label", m(msg("Accent color")))
-          .class("absolute inset-0 cursor-pointer opacity-0")
-          .value(row.instance.accentColor ?? "#888888")
-          .on("change", ({ value }) =>
-            Msg.ChangedAccentColor({ instanceId: row.instanceId, value }),
-          ),
-      ),
-    row.instance.accentColor
-      ? Settings.ResetButton(h, {
-          label: m(msg("Reset accent color")),
-          onPress: Msg.PressedClearAccentColor({ instanceId: row.instanceId }),
-        })
-      : null,
-  );
+const AccentColorPicker = (h: H, row: AgentsProviderRow) =>
+  AccentColorPopover(h, {
+    key: `accent-color:${row.instanceId}`,
+    props: {
+      displayName: row.displayName,
+      value: row.instance.accentColor ?? "",
+      id: `provider-accent-${row.instanceId}`,
+    },
+    onEmit: ({ value }) =>
+      value === ""
+        ? Msg.PressedClearAccentColor({ instanceId: row.instanceId })
+        : Msg.ChangedAccentColor({ instanceId: row.instanceId, value }),
+  });
 
 const readsUsage = (driver: string) =>
   Object.values(PROVIDER_PRESENTATION).some((presentation) => presentation.driver === driver);
@@ -1324,15 +1310,17 @@ const readsUsage = (driver: string) =>
 const IdentityRows = (h: H, m: M, row: AgentsProviderRow) => [
   Settings.Row(h, {
     title: m(msg("Display name")),
-    control: h.div.class("flex w-full min-w-0 items-center justify-end gap-2 sm:w-auto").children(
-      AccentColorPicker(h, m, row),
-      CommitInput(h, m, {
-        label: m(msg("Display name")),
-        value: row.instance.displayName ?? "",
-        placeholder: row.driverLabel,
-        onCommit: (value) => Msg.ChangedDisplayName({ instanceId: row.instanceId, value }),
-      }),
-    ),
+    controls: [
+      h.div.class("flex w-full min-w-0 items-center justify-end gap-2 sm:w-auto").children(
+        AccentColorPicker(h, row),
+        CommitInput(h, m, {
+          label: m(msg("Display name")),
+          value: row.instance.displayName ?? "",
+          placeholder: row.driverLabel,
+          onCommit: (value) => Msg.ChangedDisplayName({ instanceId: row.instanceId, value }),
+        }),
+      ),
+    ],
   }),
   readsUsage(row.driver)
     ? Settings.Row(h, {

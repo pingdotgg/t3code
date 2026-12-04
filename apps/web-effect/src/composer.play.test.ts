@@ -335,6 +335,76 @@ it.effect("dictation shows the live transcript, and Skip inserts it without clea
   ),
 );
 
+it.effect("a failed transcription offers Retry, which transcribes the kept recording", () => {
+  const retried: Array<string> = [];
+  let starts = 0;
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Finish voice input" }));
+
+    yield* play.expect(Locator.text("Transcription failed")).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Record again" })).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Retry transcription" }));
+
+    yield* expectDraft(play, "hello world");
+    assert.deepStrictEqual(retried, ["voice-recording-1"]);
+    assert.strictEqual(starts, 1);
+    yield* play.expect(Locator.text("Transcription failed")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      composerLayers({
+        voice: {
+          available: Effect.succeed(true),
+          start: () => Effect.sync(() => void starts++),
+          stop: Effect.fail(
+            new ComposerApi.VoiceCaptureError({
+              stage: "transcribe",
+              cause: "transcriber down",
+              recording: "voice-recording-1",
+            }),
+          ),
+          retry: (recording) =>
+            Effect.sync(() => {
+              retried.push(recording);
+              return "hello world";
+            }),
+        },
+      }),
+    ),
+  );
+});
+
+it.effect("a microphone that failed to open offers Record again, which records anew", () => {
+  let starts = 0;
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* play.expect(Locator.text("Mic blocked")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Record again" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Finish voice input" })).toExist();
+    assert.strictEqual(starts, 2);
+    // Dismiss puts the microphone back.
+    yield* play.click(HtmlLocator.role("button", { name: "Cancel voice input" }));
+    yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toExist();
+  }).pipe(
+    Effect.provide(
+      composerLayers({
+        voice: {
+          available: Effect.succeed(true),
+          start: () =>
+            starts++ === 0
+              ? Effect.fail(
+                  new ComposerApi.VoiceCaptureError({ stage: "microphone", cause: "denied" }),
+                )
+              : Effect.void,
+        },
+      }),
+    ),
+  );
+});
+
 it.effect("composer fits images to the provider's byte limit before uploading them", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {

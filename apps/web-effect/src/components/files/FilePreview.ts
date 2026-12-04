@@ -11,7 +11,8 @@ import {
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
-import { binaryPreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";
+import { resolveMarkedText } from "@t3tools/client-runtime/errors";
+import { binaryPreviewKind, filePreviewKind, officePreviewKind } from "@t3tools/shared/filePreview";
 import { mediaKindFromPath } from "@t3tools/shared/mediaPreview";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -103,7 +104,11 @@ import {
   FocusFileCommentField,
   RenderEditableFile,
 } from "./editableFile.ts";
-import { COMMENT_ANNOTATION_ATTRIBUTE, DiffsContainer } from "../../lib/pierreDiff.ts";
+import {
+  COMMENT_ANNOTATION_ATTRIBUTE,
+  DiffsContainer,
+  RenderPierreFile,
+} from "../../lib/pierreDiff.ts";
 import { editorIconOptions, isWindowsPlatform } from "./editorIcons.ts";
 import {
   contentKey,
@@ -120,7 +125,8 @@ import {
 import { MediaFilePreview } from "./MediaFilePreview.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
 import { PreviewImage } from "./PreviewImage.ts";
-import { SurfaceFailure, SurfaceLoading, UnsupportedFile } from "./previewShared.ts";
+import { SurfaceFailure, SurfaceLoading, SurfaceNotice, UnsupportedFile } from "./previewShared.ts";
+import { type PreviewText, ReadUndecodedFileText } from "./previewText.ts";
 
 export const FilePreviewProps = Schema.Struct({
   environmentId: EnvironmentId,
@@ -280,6 +286,33 @@ export const previewKindOf = (path: string): PreviewKind =>
 /** A text file past the 1 MB read limit, which apps/web loads in full from its URL. */
 const isLargeText = (path: string, file: FilesApi.WorkspaceFileContents | null) =>
   file !== null && file.truncated && !file.binary && previewKindOf(path) === "text";
+
+/**
+ * apps/web's document preview of a file the server would not read as text: a text-like name
+ * (say a CSV that is not UTF-8) still shows its text, read from a download URL.
+ */
+const showsUndecodedText = (path: string) => {
+  const kind = filePreviewKind({ name: path });
+  return (
+    previewKindOf(path) === "text" &&
+    (kind === "text" || kind === "markdown" || kind === "mermaid" || kind === "html")
+  );
+};
+
+/** The text an undecodable file shows; a rendered HTML page loads its URL instead. */
+const undecodedArgs = (
+  props: FilePreviewProps,
+  model: Pick<FilePreviewModel, "showSource" | "revealHandled">,
+  file: FilesApi.WorkspaceFileContents | null,
+) =>
+  file?.binary === true &&
+  showsUndecodedText(props.relativePath) &&
+  !showsPage(props.relativePath, sourceShownOf(props, model))
+    ? { ...fileArgs(props), threadId: props.threadId ?? null }
+    : undefined;
+
+const undecodedOf = (result: AsyncResult.AsyncResult<PreviewText, unknown>) =>
+  Option.getOrNull(AsyncResult.value(result));
 
 export class CreateFileUrl extends Command.Service<CreateFileUrl>()("t3/files/CreateFileUrl", {
   args: {
@@ -709,6 +742,10 @@ export const FilePreviewNoDeps = Html.component({
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? FilePreviewMessage.ReadFileContents() : undefined,
     },
+    undecoded: {
+      query: ReadUndecodedFileText,
+      args: ({ props, model, queries }) => undecodedArgs(props, model, fileOf(queries.file)),
+    },
     config: {
       query: LiveServerConfig,
       args: ({ props }) => ({ environmentId: props.environmentId }),
@@ -799,7 +836,11 @@ export const FilePreviewNoDeps = Html.component({
     ChangedWordWrap: ($, { wordWrap }) => $.evolve({ wordWrap }),
     ToggledSource: ($) => {
       const showSource = !sourceShownOf($.props, $.model);
-      const save = saveRendered(renderedOf($.props.relativePath), !showSource);
+      // apps/web's document preview keeps an undecodable file's toggle to itself.
+      const save =
+        fileOf($.queries.file)?.binary === true
+          ? null
+          : saveRendered(renderedOf($.props.relativePath), !showSource);
       const page =
         showsPage($.props.relativePath, showSource) && $.model.mediaUrl === null
           ? createMediaUrl($.props)
@@ -809,12 +850,11 @@ export const FilePreviewNoDeps = Html.component({
         ...(page === null ? [] : [page]),
       );
     },
-    PressedCopyContents: ($) =>
-      fileOf($.queries.file) === null
-        ? $
-        : $.evolve({ copied: true }).run(
-            CopyText.make({ text: fileOf($.queries.file)?.contents ?? "" }),
-          ),
+    PressedCopyContents: ($) => {
+      const file = fileOf($.queries.file);
+      const text = file?.binary === true ? undecodedOf($.queries.undecoded)?.text : file?.contents;
+      return text === undefined ? $ : $.evolve({ copied: true }).run(CopyText.make({ text }));
+    },
     PressedOpenInEditor: ($) => {
       const open = openPreferred($.props, $.queries, $.model.editor);
       return open === null ? $ : $.evolve({ notice: null }).run(open);
@@ -1024,6 +1064,9 @@ export const FilePreviewNoDeps = Html.component({
     const markdown = isMarkdownPath(props.relativePath);
     const rendered = renderedKindOf(props.relativePath, markdown);
     const textReady = file !== null && !file.binary;
+    // A file the server would not read as text, shown from its download, as apps/web's.
+    const undecodable = file !== null && file.binary && showsUndecodedText(props.relativePath);
+    const undecoded = undecodable ? undecodedOf(h.queries.undecoded) : null;
     // The browser's PDF viewer has its own Save.
     const rendersOwnSave = kind === "pdf" && !isElectron;
     const largeText = isLargeText(props.relativePath, file);
@@ -1190,7 +1233,8 @@ export const FilePreviewNoDeps = Html.component({
         // apps/web renders Markdown up to 64 MB; a notebook has no source view.
         rendered !== null &&
           rendered !== "notebook" &&
-          textReady &&
+          file !== null &&
+          (textReady || undecodable) &&
           !(rendered === "markdown" && file.byteLength > MARKDOWN_RENDER_MAX_BYTES)
           ? IconToggle(h, tips, {
               id: "rendered",
@@ -1213,10 +1257,14 @@ export const FilePreviewNoDeps = Html.component({
               children: icon(TextWrap),
             })
           : null,
-        textReady && !file.truncated
+        (textReady && !file.truncated) || undecoded !== null
           ? IconButton(h, tips, {
               id: "copy",
-              label: model.copied ? m(msg("Copied")) : m(msg("Copy contents")),
+              label: model.copied
+                ? m(msg("Copied"))
+                : undecoded?.truncated === true
+                  ? m(msg("Copy preview"))
+                  : m(msg("Copy contents")),
               onPress: FilePreviewMessage.PressedCopyContents(),
               children: model.copied ? Icons.check(h, 13) : icon(Copy),
             })
@@ -1358,7 +1406,9 @@ export const FilePreviewNoDeps = Html.component({
           : HtmlPage(h, props.relativePath, model.mediaUrl)
         : rendered === "mermaid" && !sourceShown && textReady
           ? MermaidFilePreview(h, { key: "mermaid", props: { text: file.contents } })
-          : null;
+          : rendered === "mermaid" && !sourceShown && undecoded !== null
+            ? MermaidFilePreview(h, { key: "mermaid", props: { text: undecoded.text } })
+            : null;
     // The editor shows where no rendered view replaces the file's text.
     const sourceShownOrPlain = rendered === null || (rendered !== "notebook" && sourceShown);
     // apps/web's read failure: the reason, the path the server tried, and the workspace folder.
@@ -1396,6 +1446,67 @@ export const FilePreviewNoDeps = Html.component({
                 ),
             ),
         );
+    // apps/web's document preview of an undecodable text file: its table or Markdown, or its
+    // read-only source.
+    const undecodedView = () => {
+      if (undecoded === null) {
+        return Option.match(AsyncResult.error(h.queries.undecoded), {
+          onSome: (failure) => SurfaceFailure(h, m, resolveMarkedText(failure.message, m)),
+          onNone: () => SurfaceLoading(h, m),
+        });
+      }
+      if (rendered === "table" && !sourceShown) {
+        return LargeTextPreview(h, {
+          fallback: () => SurfaceLoading(h, m),
+          key: `undecoded-table:${props.relativePath}`,
+          props: {
+            url: "",
+            text: undecoded.text,
+            name: props.relativePath,
+            preview: "",
+            sizeBytes: new TextEncoder().encode(undecoded.text).length,
+            theme: props.theme,
+            wrap,
+            delimiter: filePreviewDelimiter({ name: props.relativePath }),
+            markdownCwd: null,
+          },
+        });
+      }
+      if (rendered === "markdown" && !sourceShown) {
+        return h.div.class("min-h-0 flex-1 overflow-y-auto").children(
+          ChatMarkdown(h, {
+            key: "undecoded-markdown",
+            props: {
+              markdown: undecoded.text,
+              theme: props.theme,
+              className: "t3-words-markdown t3-chat-markdown mx-auto max-w-4xl px-6 py-5",
+              findText: false,
+              ...(props.cwd ? { cwd: props.cwd } : {}),
+              ...(props.threadId ? { threadId: props.threadId } : {}),
+            },
+          }),
+        );
+      }
+      return h.div
+        .attr("aria-label", m(msg("File contents")))
+        .key(`undecoded-src:${wrap}`)
+        .class("t3-pierre-diff min-h-0 flex-1 overflow-auto bg-background")
+        .children(
+          h.pre.class("sr-only").children(undecoded.text.slice(0, 20000)),
+          h.div.onMount(
+            RenderPierreFile({
+              fileName: props.relativePath,
+              contents: undecoded.text,
+              theme: props.theme,
+              wrap,
+              query: "",
+              activeMatch: 0,
+              revealLine: 0,
+              commentable: false,
+            }).pipe(Mount.map(() => Component.noop)),
+          ),
+        );
+    };
     const body =
       model.urlError !== null && kind === "image"
         ? SurfaceFailure(h, m, m(msg("Unable to load workspace image.")))
@@ -1418,7 +1529,9 @@ export const FilePreviewNoDeps = Html.component({
                         )
                         .children(Spinner(h))
                     : file.binary
-                      ? UnsupportedFile(h, m, props.relativePath)
+                      ? undecodable
+                        ? undecodedView()
+                        : UnsupportedFile(h, m, props.relativePath)
                       : rendered === "table" && !sourceShown
                         ? LargeTextPreview(h, {
                             fallback: () => SurfaceLoading(h, m),
@@ -1557,6 +1670,12 @@ export const FilePreviewNoDeps = Html.component({
                 ),
               )
           : null,
+        undecoded?.truncated === true
+          ? SurfaceNotice(
+              h,
+              m(msg("Preview limited to the first 1 MB. Save the file to read it in full.")),
+            )
+          : null,
         h.div.class("flex min-h-0 flex-1 overflow-hidden").children(
           h.div
             .attr(FILE_CONTENT_ATTRIBUTE, "")
@@ -1632,6 +1751,7 @@ export const FilePreview = FilePreviewNoDeps.pipe(
     Layer.mergeAll(
       ReadFile.layer,
       RereadFile.layer,
+      ReadUndecodedFileText.layer,
       LiveServerConfig.layer,
       LiveRemoteOpen.layer,
       GetRemoteCapableEditors.layer,

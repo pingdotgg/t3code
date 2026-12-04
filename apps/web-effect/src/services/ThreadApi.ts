@@ -9,7 +9,10 @@ import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
   EnvironmentThreads,
   type EnvironmentThreadState,
+  resolveThreadSyncPhase,
+  selectThreadShell,
   ThreadCommandQueue,
+  type ThreadSyncPhase,
 } from "@t3tools/client-runtime/state/threads";
 import { VcsStatuses } from "@t3tools/client-runtime/state/vcs";
 import {
@@ -62,6 +65,11 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { projectThreadSnapshot, type ThreadSnapshot } from "../domain/thread/timeline.ts";
+import {
+  projectBackgroundWork,
+  sameBackgroundWork,
+  type BackgroundWork,
+} from "../domain/thread/backgroundWork.ts";
 import {
   followsWorktreeSetup,
   resolveWorktreeSetupState,
@@ -211,6 +219,7 @@ const THREAD_API_FAILURES = {
   adoptHandoff: "Adopt thread failed",
   handoffOptions: "Load machines failed",
   startHandoff: "Move thread failed",
+  stopBackgroundWork: "Failed to stop background work.",
 } as const;
 
 export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestError>()(
@@ -246,6 +255,7 @@ export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestEr
       "adoptHandoff",
       "handoffOptions",
       "startHandoff",
+      "stopBackgroundWork",
     ]),
     threadId: Schema.optional(ThreadId),
     cause: Schema.Defect(),
@@ -396,6 +406,19 @@ export class ThreadApi extends Context.Service<
       cwd: string,
       faviconPath?: string | null,
     ) => Stream.Stream<string | null>;
+    /**
+     * apps/web's background-work roster: commands and subagents still running after their run
+     * ended, each with the turn item that started it.
+     */
+    readonly backgroundWork: (
+      threadId: ThreadId,
+    ) => Stream.Stream<BackgroundWork, Environments.ClientError>;
+    /** apps/web's interrupt from the work line: stops the thread's background work. */
+    readonly stopBackgroundWork: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
+    /** Whether the thread's messages load, sync or failed to (apps/web resolveThreadSyncPhase). */
+    readonly syncPhase: (
+      threadId: ThreadId,
+    ) => Stream.Stream<ThreadSyncPhase | null, Environments.ClientError>;
     /** Starts syncing a thread the user is about to open; the shared cache keeps it a while. */
     readonly prefetch: (threadId: ThreadId) => Effect.Effect<void>;
     /** Local branch names, current first as git lists them. */
@@ -794,8 +817,52 @@ const make = Effect.gen(function* () {
     (operation: ThreadApiRequestError["operation"], threadId: ThreadId) => (cause: unknown) =>
       new ThreadApiRequestError({ operation, threadId, cause });
 
+  const shellOf = (ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }) =>
+    shells.changes(ref.environmentId).pipe(
+      Stream.map((state) => selectThreadShell(Option.getOrNull(state.snapshot), ref)),
+      Stream.changes,
+    );
+
+  const backgroundWork = (threadId: ThreadId) =>
+    Stream.unwrap(
+      Effect.map(refOf(threadId), (ref) =>
+        Stream.zipLatest(
+          threads.changes(ref).pipe(
+            Stream.map((state) => Option.getOrNull(state.data)),
+            Stream.changes,
+          ),
+          shellOf(ref),
+        ).pipe(
+          Stream.map(([projection, shell]) => projectBackgroundWork(projection, shell)),
+          Stream.changesWith(sameBackgroundWork),
+        ),
+      ),
+    );
+
+  const syncPhase = (threadId: ThreadId) =>
+    Stream.unwrap(
+      Effect.map(refOf(threadId), (ref) =>
+        Stream.zipLatest(threads.changes(ref), shellOf(ref)).pipe(
+          Stream.map(([state, shell]) =>
+            resolveThreadSyncPhase({
+              detailExists: Option.isSome(state.data),
+              // apps/web falls back to a shell built from the detail when the list lacks it.
+              shellExists: shell !== null || Option.isSome(state.data),
+              status: state.status,
+              hasError: Option.isSome(state.error),
+            }),
+          ),
+          Stream.changes,
+        ),
+      ),
+    );
+
   return {
     snapshots,
+    backgroundWork,
+    stopBackgroundWork: (threadId) =>
+      command("stopBackgroundWork", threadId)(Operations.interruptThreadTurn({ threadId })),
+    syncPhase,
     forkFromRun: Effect.fn("ThreadApi.forkFromRun")(function* ({ sourceThreadId, runId, title }) {
       const targetThreadId = yield* nextThreadId;
       yield* command(

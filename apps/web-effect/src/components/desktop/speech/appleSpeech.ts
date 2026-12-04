@@ -10,6 +10,8 @@ export const appleSpeechBridge = desktopBridge?.appleSpeech;
 export class AppleSpeechError extends Schema.TaggedError<AppleSpeechError>()("AppleSpeechError", {
   reason: Schema.Literals(["unavailable", "unsupported-locale", "failed"]),
   cause: Schema.optional(Schema.Defect()),
+  /** The recording ComposerApi kept for Retry when the transcription failed. */
+  recording: Schema.optional(Schema.String),
 }) {
   /** An untranslated `msg` key; callers resolve it with their locale. */
   override get message(): string {

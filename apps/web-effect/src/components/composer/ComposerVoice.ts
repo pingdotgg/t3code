@@ -11,7 +11,13 @@ import { Check, CircleAlert, Mic, RefreshCw, X } from "lucide";
 
 import * as ComposerApi from "../../services/ComposerApi.ts";
 import { Button, Dialog, LucideIcon, NativeSelect, Spinner, Tooltip } from "../../ui/index.ts";
-import { ComposerMessage, type VoiceSetup, type VoiceState } from "./composerState.ts";
+import {
+  ComposerMessage,
+  type VoiceError,
+  type VoiceErrorCode,
+  type VoiceSetup,
+  type VoiceState,
+} from "./composerState.ts";
 import { preferredMicrophone } from "../../domain/composer/microphones.ts";
 
 type H = Html.H<ComposerMessage>;
@@ -104,6 +110,25 @@ export const voiceStatus = (voice: VoiceState, m: M) => {
 };
 
 /**
+ * apps/web's VoiceInputPill: the capsule every dictation state renders in. Default matches the
+ * composer's send button; compact matches the `xs` buttons of text-field action rows.
+ */
+const pillShell = <Msg>(h: Html.H<Msg>, size: "default" | "compact", tone: "default" | "error") =>
+  h.div
+    .attr("data-slot", "voice-input-pill")
+    .attr("data-size", size)
+    .class(
+      "flex min-w-0 items-center gap-1.5 rounded-full p-0.5 ring-1 ring-inset",
+      size === "compact"
+        ? // Phones give the capsule its own row so the field's buttons stay together below it.
+          "h-7 max-sm:order-first max-sm:basis-full sm:h-6"
+        : "h-9 max-w-fit grow-[1.5] basis-0 sm:h-8",
+      tone === "error"
+        ? "bg-destructive/6 text-destructive ring-destructive/24"
+        : "bg-muted/48 ring-border",
+    );
+
+/**
  * apps/web's ComposerSpeechRecordingPill, in place of the mic while dictation runs. The composer
  * and the Voice settings' model test each pass their own messages.
  */
@@ -113,11 +138,13 @@ export const VoicePill = <Msg = ComposerMessage>(
     readonly voice: VoiceState;
     readonly m: M;
     readonly finishShortcut: string | null;
+    readonly size?: "default" | "compact" | undefined;
     readonly onCancel: Msg;
     readonly onFinish: Msg;
     readonly onSkip: Msg;
   },
 ) => {
+  const compact = options.size === "compact";
   const withTooltip = (id: string, label: string, element: Tooltip.TriggerTarget<Msg>) =>
     Tooltip.Trigger(h, {
       key: `tooltip-${id}`,
@@ -130,19 +157,15 @@ export const VoicePill = <Msg = ComposerMessage>(
   const recordingLayout = starting || voice === "recording";
   const cancelLabel = m(msg("Cancel voice input"));
   const finishLabel = m(msg("Finish voice input"));
-  return h.div
+  return pillShell(h, compact ? "compact" : "default", "default")
     .key("voice-pill")
-    .attr("data-slot", "voice-input-pill")
-    .class(
-      "flex h-9 min-w-0 max-w-fit grow-[1.5] basis-0 items-center gap-1.5 rounded-full bg-muted/48 p-0.5 ring-1 ring-border ring-inset sm:h-8",
-    )
     .children(
       withTooltip(
         "voice-cancel",
         `${cancelLabel} (Esc)`,
         Button(h, {
           variant: "ghost",
-          size: "icon-sm-pill",
+          size: compact ? "icon-xs-pill" : "icon-sm-pill",
           onPress: options.onCancel,
         })
           .attr("aria-label", cancelLabel)
@@ -177,7 +200,7 @@ export const VoicePill = <Msg = ComposerMessage>(
       voice === "cleaning"
         ? Button(h, {
             variant: "ghost",
-            size: "sm-pill",
+            size: compact ? "xs-pill" : "sm-pill",
             onPress: options.onSkip,
           })
             .class("shrink-0")
@@ -187,7 +210,7 @@ export const VoicePill = <Msg = ComposerMessage>(
               "voice-finish",
               options.finishShortcut ? `${finishLabel} (${options.finishShortcut})` : finishLabel,
               Button(h, {
-                size: "icon-sm-pill",
+                size: compact ? "icon-xs-pill" : "icon-sm-pill",
                 disabled: starting,
                 onPress: options.onFinish,
               })
@@ -200,6 +223,97 @@ export const VoicePill = <Msg = ComposerMessage>(
                 ),
             )
           : null,
+    );
+};
+
+/** apps/web's VOICE_ERROR_LABELS: the pill's short label for each failure. */
+const voiceErrorLabel = (code: VoiceErrorCode | null, m: M) => {
+  switch (code) {
+    case "microphone-blocked":
+      return m(msg("Mic blocked"));
+    case "start-failed":
+      return m(msg("Couldn’t start"));
+    case "language-unsupported":
+      return m(msg("Language unsupported"));
+    case "unavailable":
+      return m(msg("Voice input unavailable"));
+    case "transcription-failed":
+      return m(msg("Transcription failed"));
+    case "no-speech":
+      return m(msg("No speech heard"));
+    case null:
+      return m(msg("Voice input failed"));
+  }
+};
+
+/**
+ * apps/web's VoiceInputErrorPill, in place of the mic after a dictation fails. A failed
+ * transcription offers Retry, which transcribes the kept recording again; anything else
+ * offers Record again.
+ */
+export const VoiceErrorPill = (
+  h: H,
+  options: {
+    readonly error: VoiceError;
+    readonly m: M;
+    readonly disabled: boolean;
+    readonly size?: "default" | "compact" | undefined;
+  },
+) => {
+  const { error, m } = options;
+  const compact = options.size === "compact";
+  const message = m(error.message);
+  const dismissLabel = m(msg("Dismiss voice input error"));
+  const action =
+    error.code === "transcription-failed"
+      ? {
+          label: m(msg("Retry transcription")),
+          text: m(msg({ context: "verb, retries transcription" })`Retry`),
+        }
+      : { label: m(msg("Record again")), text: m(msg("Record again")) };
+  return pillShell(h, compact ? "compact" : "default", "error")
+    .key("voice-error-pill")
+    .children(
+      Tooltip.Trigger(h, {
+        key: "tooltip-voice-dismiss",
+        label: m(msg`Dismiss (${{ shortcut: "Esc" }})`),
+        render: (trigger) =>
+          trigger(
+            Button(h, {
+              variant: "ghost",
+              size: compact ? "icon-xs-pill" : "icon-sm-pill",
+              onPress: ComposerMessage.CancelledVoice(),
+            })
+              .attr("aria-label", dismissLabel)
+              .class("shrink-0")
+              .on("pointerdown", () => undefined, { preventDefault: "always" })
+              .children(LucideIcon(h, X, { size: 16 })),
+          ),
+      }),
+      h.span
+        .attr("tabindex", "0")
+        .attr("role", "status")
+        .attr("aria-label", message)
+        .attr("title", message)
+        .class(
+          "flex min-w-0 items-center gap-1.5 rounded-sm text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        )
+        .children(
+          LucideIcon(h, CircleAlert, { size: 14 })
+            .attr("aria-hidden", "true")
+            .attr("class", "size-3.5 shrink-0"),
+          h.span.class("truncate").children(voiceErrorLabel(error.code, m)),
+        ),
+      Button(h, {
+        variant: "outline",
+        size: compact ? "xs-pill" : "sm-pill",
+        disabled: options.disabled,
+        onPress: ComposerMessage.PressedRetryVoice(),
+      })
+        .attr("aria-label", action.label)
+        .class("ms-auto shrink-0")
+        .on("pointerdown", () => undefined, { preventDefault: "always" })
+        .children(action.text),
     );
 };
 

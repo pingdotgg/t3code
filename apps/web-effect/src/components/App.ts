@@ -125,6 +125,14 @@ import * as DesktopShell from "../services/desktop/DesktopShell.ts";
 // The prefix of ConnectDeviceNotices' toast ids; that module stays its own chunk.
 const CONNECT_DEVICE_TOAST_PREFIX = "t3-connect-device:";
 import { Toast } from "../ui/index.ts";
+import {
+  ChooseStarPromptAction,
+  GITHUB_STAR_TOAST_ID,
+  starToastActions,
+  starToastIcon,
+} from "./app/GitHubStarPrompt.ts";
+import * as GitHubStarPromptService from "../services/GitHubStarPrompt.ts";
+import * as PromptsSent from "../services/PromptsSent.ts";
 import { Toaster, ToasterRelay } from "../ui/Toaster.ts";
 import { MoveThreadToMachine } from "./thread/ThreadHandoff.ts";
 import { Confirmations } from "../ui/Confirmations.ts";
@@ -1269,6 +1277,7 @@ export const AppNoDeps = Html.component({
             PageAsk.Thread({ threadKey, ask: ThreadAsk.ReplaceDraftWithLinkedPrompt() }),
           ),
         ),
+      PressedGitHubStarPrompt: ($, { choice }) => $.run(ChooseStarPromptAction.make({ choice })),
       PressedConnectDeviceDecision: ($, { decision, linkId }) =>
         $.run(
           RunAccessAction.make({
@@ -1567,10 +1576,20 @@ export const AppNoDeps = Html.component({
           Toast.Provider(h, {
             resolve: messagesFor(model.locale),
             leadingIcon: (toast) => {
+              if (toast.id === GITHUB_STAR_TOAST_ID) return starToastIcon(h, toast.type);
               const ref = parseThreadToastId(toast.id);
               return ref === null ? null : threadToastIcon(h, ref.kind);
             },
+            onDismissed: (id) =>
+              id === GITHUB_STAR_TOAST_ID
+                ? AppMessage.PressedGitHubStarPrompt({ choice: "dismiss" })
+                : undefined,
             action: (toast) => {
+              if (toast.id === GITHUB_STAR_TOAST_ID) {
+                return starToastActions(messagesFor(model.locale), toast.type, (choice) =>
+                  AppMessage.PressedGitHubStarPrompt({ choice }),
+                );
+              }
               // apps/web's device-approval toasts open Sharing & access to review the device.
               if (toast.id.startsWith(CONNECT_DEVICE_TOAST_PREFIX)) {
                 const m = messagesFor(model.locale);
@@ -1661,7 +1680,16 @@ export const AppNoDeps = Html.component({
     Component.provide(OpenLocalWorkspace.layer),
     Component.provide(Router.Forward.layer),
     Component.provide([OpenToastLink.layer, Router.Back.layer]),
-    Component.provide([Confirmations.layer, ImageLightbox.layer, Toaster.layer]),
+    Component.provide([
+      Confirmations.layer,
+      ImageLightbox.layer,
+      Toaster.layer,
+      // App-wide, so the composer's sends, the prompt and App's toast buttons share one instance.
+      ChooseStarPromptAction.layer.pipe(
+        Layer.provideMerge(GitHubStarPromptService.layer),
+        Layer.provideMerge(PromptsSent.layer),
+      ),
+    ]),
     Component.provide(
       Layer.mergeAll(LiveShells.layer, LiveServerConfig.layer, LiveClientSettings.layer),
     ),

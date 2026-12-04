@@ -324,8 +324,30 @@ export const VoiceState = Schema.Literals([
   "recording",
   "transcribing",
   "cleaning",
+  /** The last dictation failed; its error pill offers Record again, or Retry with the recording kept. */
+  "failed",
 ]);
 export type VoiceState = typeof VoiceState.Type;
+
+/** client-runtime's VoiceInputErrorCode values web-effect's dictation reports. */
+export const VoiceErrorCode = Schema.Literals([
+  "microphone-blocked",
+  "start-failed",
+  "language-unsupported",
+  "unavailable",
+  "transcription-failed",
+  "no-speech",
+]);
+export type VoiceErrorCode = typeof VoiceErrorCode.Type;
+
+/** apps/web's voice error state: the failure, its label, and the recording a Retry transcribes. */
+export const VoiceError = Schema.Struct({
+  /** A `msg` key, resolved in the language on screen. */
+  message: Schema.String,
+  code: Schema.NullOr(VoiceErrorCode),
+  recording: Schema.NullOr(Schema.String),
+});
+export type VoiceError = typeof VoiceError.Type;
 
 /** The model apps/web's first-run voice setup offers to download. */
 export const VoiceSetupModel = Schema.Struct({
@@ -511,6 +533,8 @@ export const ComposerModel = Schema.Struct({
   voice: VoiceState,
   /** The live transcript while the environment streams the recording. */
   voicePreview: Schema.NullOr(SpeechStreamText),
+  /** Set while `voice` is "failed". */
+  voiceError: Schema.NullOr(VoiceError),
   /** Where the transcript goes: the prompt, or the open citation comment. */
   voiceTarget: Schema.Literals(["prompt", "comment"]),
   /** The transcript waiting on cleanup, which Skip inserts as it is. */
@@ -929,7 +953,9 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   SucceededCleanUpVoice: { text: Schema.String },
   FailedCleanUpVoice: {},
   PressedSkipCleanup: {},
-  FailedVoice: { message: Schema.String },
+  FailedVoice: { error: VoiceError },
+  /** The error pill's Retry or Record again, or the dictation shortcut while it shows. */
+  PressedRetryVoice: {},
   ReceivedVoicePreview: { preview: Schema.NullOr(SpeechStreamText) },
   /** The dictation chord went down; `at` is the event's time stamp. */
   PressedDictationKey: {

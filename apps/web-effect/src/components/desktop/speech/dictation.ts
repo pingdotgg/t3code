@@ -13,7 +13,7 @@ import { desktopBridge } from "../../../lib/desktop.ts";
 import type * as ComposerApi from "../../../services/ComposerApi.ts";
 import type * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
 import { microphoneOrder } from "../../../domain/composer/microphones.ts";
-import { appleSpeechBridge, transcribeWithAppleSpeech } from "./appleSpeech.ts";
+import { AppleSpeechError, appleSpeechBridge, transcribeWithAppleSpeech } from "./appleSpeech.ts";
 
 /** Whether this device chose Apple Speech, which only the macOS desktop app offers. */
 export const dictatesOnDevice = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
@@ -130,8 +130,43 @@ export const finishDictation = Effect.fn("dictation.finish")(function* (
   if (!(yield* dictatesOnDevice(core))) return yield* api.voice.stop;
   const pcm = yield* api.voice.stopRecording;
   if (pcm === null) return "";
+  return yield* transcribeOnDevice(api, core, pcm);
+});
+
+/** Apple Speech, keeping a recording it failed on for Retry, as the environment path does. */
+const transcribeOnDevice = Effect.fn("dictation.transcribeOnDevice")(function* (
+  api: ComposerApi.ComposerApi["Service"],
+  core: SettingsCoreApi.SettingsCoreApi["Service"],
+  pcm: Uint8Array,
+) {
   const settings = yield* clientSettings(core);
-  return yield* transcribeWithAppleSpeech(pcm, settings.speechLanguage);
+  return yield* transcribeWithAppleSpeech(pcm, settings.speechLanguage).pipe(
+    Effect.catchIf(
+      (error) => error.reason === "failed",
+      (error) =>
+        api.voice
+          .keepRecording(pcm)
+          .pipe(
+            Effect.flatMap((recording) =>
+              Effect.fail(
+                new AppleSpeechError({ reason: "failed", cause: error.cause, recording }),
+              ),
+            ),
+          ),
+    ),
+  );
+});
+
+/** apps/web's Retry: transcribes the recording a failed transcription kept, where it was heard. */
+export const retryDictation = Effect.fn("dictation.retry")(function* (
+  api: ComposerApi.ComposerApi["Service"],
+  core: SettingsCoreApi.SettingsCoreApi["Service"],
+  recording: string,
+) {
+  if (!(yield* dictatesOnDevice(core))) return yield* api.voice.retry(recording);
+  const pcm = yield* api.voice.takeRecording(recording);
+  if (pcm === null) return yield* new AppleSpeechError({ reason: "failed" });
+  return yield* transcribeOnDevice(api, core, pcm);
 });
 
 /** apps/web's cleanupContext: at most 1,024 characters either side of the selection. */

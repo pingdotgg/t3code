@@ -128,8 +128,10 @@ import {
   dictationAvailable,
   finishDictation,
   preferredSpeechLanguages,
+  retryDictation,
   startDictation,
 } from "./desktop/speech/dictation.ts";
+import type { AppleSpeechError } from "./desktop/speech/appleSpeech.ts";
 import { resolveStageLabel, resolveStageVariant, StageBackdrop } from "./sidebar/StageBackdrop.ts";
 import {
   ListMentionablePullRequests,
@@ -247,9 +249,15 @@ import {
   promptSuggestionKey,
   type PendingAttachment,
   type QuestionAttachment,
+  type VoiceError,
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
-import { LiveTranscript, VoicePill, VoiceSetupDialog } from "./composer/ComposerVoice.ts";
+import {
+  LiveTranscript,
+  VoiceErrorPill,
+  VoicePill,
+  VoiceSetupDialog,
+} from "./composer/ComposerVoice.ts";
 import { ComposerQuestionPanel } from "./composer/ComposerQuestionPanel.ts";
 import {
   carryDisplacedAnswer,
@@ -914,8 +922,62 @@ class StartVoice extends Command.Service<StartVoice>()("t3/ComposerStartVoice", 
                   return ComposerMessage.UnavailableVoice({ reason: started.reason });
               }
             },
-            onFailure: (error) => ComposerMessage.FailedVoice({ message: error.message }),
+            onFailure: (error) => ComposerMessage.FailedVoice({ error: voiceErrorOf(error) }),
           }),
+        );
+    }),
+  );
+}
+
+/**
+ * apps/web's controller failures: a failed transcription keeps its recording for Retry, the
+ * microphone and start failures offer Record again.
+ */
+const voiceErrorOf = (error: ComposerApi.VoiceCaptureError | AppleSpeechError): VoiceError => {
+  const recording = error.recording ?? null;
+  if (error._tag === "AppleSpeechError") {
+    return {
+      message: error.message,
+      code:
+        error.reason === "failed"
+          ? "transcription-failed"
+          : error.reason === "unsupported-locale"
+            ? "language-unsupported"
+            : "unavailable",
+      recording,
+    };
+  }
+  switch (error.stage) {
+    case "microphone":
+      return { message: error.message, code: "microphone-blocked", recording };
+    case "record":
+      return { message: error.message, code: "start-failed", recording };
+    case "transcribe":
+      return { message: error.message, code: "transcription-failed", recording };
+    default:
+      return { message: error.message, code: null, recording };
+  }
+};
+
+/** Transcribes the recording a failed transcription kept, as finishing it did. */
+class RetryVoice extends Command.Service<RetryVoice>()("t3/ComposerRetryVoice", {
+  args: { recording: Schema.String },
+  success: ComposerMessage,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
+      return ({ recording }) =>
+        retryDictation(api, core, recording).pipe(
+          Effect.flatMap((text) =>
+            Effect.map(cleansUp(core, text), (cleanUp) =>
+              ComposerMessage.SucceededStopVoice({ text, cleanUp }),
+            ),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed(ComposerMessage.FailedVoice({ error: voiceErrorOf(error) })),
+          ),
         );
     }),
   );
@@ -937,7 +999,7 @@ class StopVoice extends Command.Service<StopVoice>()("t3/ComposerStopVoice", {
             ),
           ),
           Effect.catch((error) =>
-            Effect.succeed(ComposerMessage.FailedVoice({ message: error.message })),
+            Effect.succeed(ComposerMessage.FailedVoice({ error: voiceErrorOf(error) })),
           ),
         );
     }),
@@ -1947,6 +2009,7 @@ const FOOTER_FIELDS = [
   "sendAfterUpload",
   "notices",
   "voiceTarget",
+  "voiceError",
 ] as const satisfies ReadonlyArray<keyof ComposerView>;
 
 /** Everything in the Model the footer shows: the prompt text is not in it. */
@@ -2382,7 +2445,10 @@ function ComposerFooter(
         lockedInstance: props.lockedProviderInstance ?? null,
       });
   // apps/web: below the footer's compact width, a dictation's recording pill takes the footer.
-  const takesFooter = dictating(model) ? "@max-[620px]/composer-surface:hidden" : "";
+  const takesFooter =
+    voiceShown(model) && model.voiceTarget === "prompt"
+      ? "@max-[620px]/composer-surface:hidden"
+      : "";
   // apps/web's resolveComposerControlsOwnership: permissions hide while they match the default.
   const showPermissions =
     runtimeMode !== null &&
@@ -2537,6 +2603,13 @@ function ComposerFooter(
                           ),
                           h.span.class("text-muted-foreground").children(compactTokens),
                         ),
+                    }),
+                  model.voiceError !== null &&
+                    model.voiceTarget === "prompt" &&
+                    VoiceErrorPill(h, {
+                      error: model.voiceError,
+                      m,
+                      disabled: voiceBlocked,
                     }),
                   dictating(model) &&
                     model.voiceTarget === "prompt" &&
@@ -5593,6 +5666,7 @@ const stashDraft = ($: ComposerStep) => {
 const startVoice = ($: ComposerStep) =>
   $.evolve({
     voice: "starting",
+    voiceError: null,
     uploadError: null,
     voicePreview: null,
     voiceTranscript: null,
@@ -5613,13 +5687,39 @@ const toggleVoice = ($: ComposerStep) => {
       return finishVoice($);
     case "starting":
       return $.evolve({ voiceStopQueued: true });
+    case "failed":
+      return retryVoice($);
     default:
       return $.model;
   }
 };
 
+/**
+ * apps/web's start after an error: a kept recording is transcribed again, otherwise a new one
+ * starts for the same field.
+ */
+const retryVoice = ($: ComposerStep) => {
+  if ($.model.voice !== "failed") return $.model;
+  const recording = $.model.voiceError?.recording ?? null;
+  return recording === null
+    ? startVoice($)
+    : $.evolve({
+        voice: "transcribing",
+        voiceError: null,
+        voicePreview: null,
+        voiceTranscript: null,
+        voicePress: null,
+        voiceStopQueued: false,
+      }).run(RetryVoice.make({ recording }));
+};
+
+/** Recording, transcribing, cleaning up, or showing its error pill: the pill holds the mic's place. */
+const voiceShown = (model: Pick<ComposerModel, "voice">) =>
+  dictating(model) || model.voice === "failed";
+
 const VOICE_IDLE = {
   voice: "idle",
+  voiceError: null,
   voiceTarget: "prompt",
   voicePreview: null,
   voiceTranscript: null,
@@ -5634,13 +5734,21 @@ const VOICE_IDLE = {
 const cancelVoice = ($: ComposerStep) =>
   $.evolve(VOICE_IDLE).run(
     Command.interrupt(StopVoice),
+    Command.interrupt(RetryVoice),
     Command.interrupt(CleanUpVoice),
     CancelVoice.make({}),
   );
 
 /** Adds a transcript at the caret, after a space when the caret sits against a word. */
 const insertTranscript = ($: ComposerStep, text: string) => {
-  if (text.length === 0) return $.evolve(VOICE_IDLE);
+  if (text.trim().length === 0) {
+    return $.evolve({
+      ...VOICE_IDLE,
+      voice: "failed",
+      voiceTarget: $.model.voiceTarget,
+      voiceError: { message: msg("No speech was detected."), code: "no-speech", recording: null },
+    });
+  }
   const comment = $.model.citationComment;
   if ($.model.voiceTarget === "comment" && comment !== null) {
     const spacer = comment.draft.length > 0 && !/\s$/.test(comment.draft) ? " " : "";
@@ -5817,6 +5925,7 @@ export const ComposerNoDeps = ComposerDef.make({
       keepFullHistory: false,
       suggestion: null,
       voice: "unavailable",
+      voiceError: null,
       voicePreview: null,
       voiceTranscript: null,
       voiceStopQueued: false,
@@ -7103,11 +7212,22 @@ export const ComposerNoDeps = ComposerDef.make({
       $.model.voice === "cleaning"
         ? insertTranscript($, $.model.voiceTranscript ?? "").run(Command.interrupt(CleanUpVoice))
         : $.model,
-    FailedVoice: ($, { message }) => $.evolve({ ...VOICE_IDLE, uploadError: message }),
+    // A failure after Cancel has nothing to report.
+    FailedVoice: ($, { error }) =>
+      dictating($.model)
+        ? $.evolve({
+            ...VOICE_IDLE,
+            voice: "failed",
+            voiceTarget: $.model.voiceTarget,
+            voiceError: error,
+          })
+        : $.model,
+    PressedRetryVoice: ($) => retryVoice($),
     ReceivedVoicePreview: ($, { preview }) =>
       preview === $.model.voicePreview ? $.model : $.evolve({ voicePreview: preview }),
     PressedDictationKey: ($, { code, modifiers, at }) => {
       if ($.model.voice === "recording") return finishVoice($);
+      if ($.model.voice === "failed") return retryVoice($);
       if ($.model.voice !== "idle" || questionBlocksVoice($)) return $.model;
       return startVoice($).evolve({ voicePress: { code, modifiers, at } });
     },
@@ -7851,8 +7971,16 @@ export const ComposerNoDeps = ComposerDef.make({
         Subscription.make("voice-preview", voicePreviewMessages),
       // A thread switched away from keeps its composer, but not a live microphone.
       props.onScreen === false &&
-        dictating(model) &&
+        voiceShown(model) &&
         Subscription.make("hidden-dictation", Stream.make(ComposerMessage.CancelledVoice())),
+      // apps/web's text-field dictation ends with its editor, so a closed comment drops it too.
+      model.voiceTarget === "comment" &&
+        model.citationComment === null &&
+        voiceShown(model) &&
+        Subscription.make(
+          "closed-comment-dictation",
+          Stream.make(ComposerMessage.CancelledVoice()),
+        ),
       model.voiceSetup?.downloading === true &&
         model.voiceSetup.model !== null &&
         Subscription.make("voice-model-progress", model.voiceSetup.model.id, (modelId) =>
@@ -8221,6 +8349,7 @@ export const ComposerNoDeps = ComposerDef.make({
                             storageKeyOf(props),
                             {
                               voice: model.voice,
+                              error: model.voiceError,
                               dictatingHere: model.voiceTarget === "comment",
                               preview: model.voiceTarget === "comment" ? model.voicePreview : null,
                               finishShortcut: DICTATION_SHORTCUT,
@@ -8248,7 +8377,7 @@ export const ComposerNoDeps = ComposerDef.make({
                   question !== null && answerTyping(question, props),
                   question !== null && questionTakesFiles(model.catalog, question),
                   isClaudeUltrathinkPrompt(model.draft),
-                  resting && !dictating(model),
+                  resting && !voiceShown(model),
                   ...footerInputs(model),
                 ),
               ),
@@ -8309,6 +8438,7 @@ export const Composer = ComposerNoDeps.pipe(
       StartSideChat.layer,
       StartVoice.layer,
       StopVoice.layer,
+      RetryVoice.layer,
       CancelVoice.layer,
       CleanUpVoice.layer,
       LoadVoiceSetup.layer,

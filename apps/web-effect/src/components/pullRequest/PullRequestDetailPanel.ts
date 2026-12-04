@@ -1066,6 +1066,7 @@ export const PullRequestDetailPanel = Html.component({
       const state: DetailState = {
         ...model,
         loaded,
+        environmentId: h.props.reference.environmentId,
         refreshing: h.queries.detail.waiting || h.queries.stack.waiting || h.queries.linked.waiting,
         error,
       };

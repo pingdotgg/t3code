@@ -1121,6 +1121,47 @@ it("a fallback model notice's Use action switches back to the default model", ()
   );
 });
 
+it("a dictation that heard nothing offers Record again, and a failure after Cancel shows nothing", () => {
+  const s = Story.start(ComposerNoDeps, props)
+    .shared(DraftReviewComments, [])
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
+  const settle = () => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  settle();
+  s.keepPending("settings").keepPending("catalog").keepPending("notices");
+  s.send(
+    ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [], voiceAvailable: true }),
+  );
+  settle();
+  s.send(ComposerMessage.PressedVoice());
+  settle();
+  s.send(ComposerMessage.StartedVoice()).send(ComposerMessage.PressedVoice());
+  settle();
+  s.send(ComposerMessage.SucceededStopVoice({ text: "  ", cleanUp: false }));
+  assert.strictEqual(s.current.model.voice, "failed");
+  assert.deepStrictEqual(s.current.model.voiceError, {
+    message: "No speech was detected.",
+    code: "no-speech",
+    recording: null,
+  });
+  // Nothing was kept, so the pill's button records again.
+  s.send(ComposerMessage.PressedRetryVoice());
+  settle();
+  assert.strictEqual(s.current.model.voice, "starting");
+  s.send(ComposerMessage.CancelledVoice());
+  settle();
+  s.send(
+    ComposerMessage.FailedVoice({
+      error: { message: "Could not start voice recording.", code: "start-failed", recording: null },
+    }),
+  );
+  assert.strictEqual(s.current.model.voice, "idle");
+  assert.strictEqual(s.current.model.voiceError, null);
+});
+
 it("dictating in a quote's comment editor fills the comment, not the prompt", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])

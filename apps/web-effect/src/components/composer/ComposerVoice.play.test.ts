@@ -3,12 +3,14 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import { Html } from "effect/ui/html";
 
 import { messagesFor } from "../../i18n/messages.ts";
+import * as ComposerApiFixtures from "../../services/ComposerApi.test-fixtures.ts";
 import { ComposerMessage, VoiceSetup } from "./composerState.ts";
-import { VoiceSetupDialog } from "./ComposerVoice.ts";
+import { VoiceErrorPill, VoicePill, VoiceSetupDialog } from "./ComposerVoice.ts";
 
 const saved: ReadonlyArray<VoiceMicrophoneEntry> = [
   { kind: "device", deviceId: "usb-mic-1", label: "USB Mic" },
@@ -51,4 +53,70 @@ it.effect("keeps a saved microphone picked by name before device ids are known",
       .expect(Locator.text("That microphone is unplugged. Pick another one."))
       .toBeAbsent();
   }).pipe(Effect.provide(TestHost.layer())),
+);
+
+const PillHost = Html.component({
+  name: "VoicePillHost",
+  props: Schema.Struct({ failed: Schema.Boolean }),
+  model: Schema.Null,
+  message: ComposerMessage,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) => {
+    const m = messagesFor("en");
+    return h.props.failed
+      ? VoiceErrorPill(h, {
+          error: {
+            message: "Could not transcribe this recording.",
+            code: "transcription-failed",
+            recording: "r1",
+          },
+          m,
+          disabled: false,
+          size: "compact",
+        })
+      : VoicePill(h, {
+          voice: "recording",
+          m,
+          finishShortcut: null,
+          size: "compact",
+          onCancel: ComposerMessage.CancelledVoice(),
+          onFinish: ComposerMessage.PressedFinishVoice(),
+          onSkip: ComposerMessage.PressedSkipCleanup(),
+        });
+  },
+});
+
+const pill = Locator.attr("data-slot", "voice-input-pill");
+
+it.effect("a text field's compact recording pill is round, with round xs buttons", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(PillHost, { failed: false });
+    yield* play.expect(pill).toHaveAttribute("data-size", "compact");
+    yield* play.expect(Locator.and(pill, Locator.className("rounded-full"))).toExist();
+    for (const name of ["Cancel voice input", "Finish voice input"]) {
+      yield* play
+        .expect(Locator.and(HtmlLocator.role("button", { name }), Locator.className("size-6")))
+        .toExist();
+    }
+  }).pipe(Effect.provide(Layer.merge(TestHost.layer(), ComposerApiFixtures.layerMemory))),
+);
+
+it.effect("a compact error pill offers Retry for a failed transcription", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(PillHost, { failed: true });
+    yield* play.expect(pill).toHaveAttribute("data-size", "compact");
+    yield* play
+      .expect(HtmlLocator.role("status", { name: "Could not transcribe this recording." }))
+      .toHaveText("Transcription failed");
+    yield* play
+      .expect(
+        Locator.and(
+          HtmlLocator.role("button", { name: "Retry transcription" }),
+          Locator.className("rounded-full"),
+        ),
+      )
+      .toHaveText("Retry");
+  }).pipe(Effect.provide(Layer.merge(TestHost.layer(), ComposerApiFixtures.layerMemory))),
 );

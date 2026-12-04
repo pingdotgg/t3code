@@ -7,6 +7,7 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
+import { RenderPierreFile } from "../../lib/pierreDiff.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import {
   AddReviewComment,
@@ -190,5 +191,48 @@ it.effect("a document keeps its Save in the file header, with no second header r
       .toBeAbsent()
       .expect(Locator.attr("data-surface-subheader"))
       .toHaveCount(1);
+  }),
+);
+
+it.effect("a CSV the server cannot read as text switches table and source with one toggle", () =>
+  Effect.gen(function* () {
+    const s = yield* HtmlScene.make(FilePreviewNoDeps, {
+      ...props,
+      relativePath: "people.csv",
+      threadId: ThreadId.make("thread-files"),
+    });
+    s.shared(DraftReviewComments, [])
+      .loaded("config", ServerConfigFixtures.serverConfig())
+      .loaded("remoteOpen", { state: { mode: "local-exec" }, label: null })
+      .loaded("remoteEditors", [])
+      .loaded("writeAccess", true)
+      // "张三" in GBK, which the server reports as binary_file.
+      .loaded("file", {
+        relativePath: "people.csv",
+        contents: "",
+        byteLength: 0,
+        truncated: false,
+        binary: true,
+      })
+      .loaded("undecoded", { text: "Name,Role\n张三,Engineer\n", truncated: false })
+      .expect(Locator.text("No preview for this file"))
+      .toBeAbsent()
+      .expect(HtmlLocator.role("button", { name: "Show source" }))
+      .toHaveCount(1)
+      .click(HtmlLocator.role("button", { name: "Show source" }))
+      .expect(HtmlLocator.role("button", { name: "Show table" }))
+      .toHaveCount(1)
+      .expectMount(
+        RenderPierreFile({
+          fileName: "people.csv",
+          contents: "Name,Role\n张三,Engineer\n",
+          theme: "dark",
+          wrap: true,
+          query: "",
+          activeMatch: 0,
+          revealLine: 0,
+          commentable: false,
+        }),
+      );
   }),
 );

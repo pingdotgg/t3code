@@ -206,6 +206,10 @@ const TypeIcon = <M>(h: Html.H<M>, type: string | undefined) => {
 export interface ToastAction<M> {
   readonly label: string;
   readonly onPress: M;
+  /** A secondary action's look; outline unless apps/web draws it ghost. */
+  readonly variant?: "outline" | "ghost" | undefined;
+  /** Shown but not pressable, such as while the action runs. */
+  readonly disabled?: boolean | undefined;
 }
 
 /**
@@ -346,9 +350,10 @@ export const Provider = <M, C extends View.Children<M>>(
                               }),
                             extras.map((extra, extraIndex) =>
                               Button(h, {
-                                variant: "outline",
+                                variant: extra.variant ?? "outline",
                                 size: "xs",
                                 onPress: extra.onPress,
+                                disabled: extra.disabled,
                               })
                                 .key(`extra:${extraIndex}`)
                                 .attr("data-slot", "toast-secondary-action")
@@ -360,6 +365,7 @@ export const Provider = <M, C extends View.Children<M>>(
                                 variant: "default",
                                 size: "xs",
                                 onPress: button.onPress,
+                                disabled: button.disabled,
                                 element: toastProvider.action({
                                   element: h.button.attr("data-slot", "toast-action"),
                                   toast,

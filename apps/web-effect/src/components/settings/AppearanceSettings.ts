@@ -63,7 +63,6 @@ import { SettingsSelect } from "./DataSelect.ts";
 import {
   EDITABLE_THEME_ROLES,
   findTheme,
-  hexForColorInput,
   resolveCoreTheme,
   serializeThemeFile,
   standardColors,
@@ -91,6 +90,7 @@ import {
 import { ThemeJsonEditor } from "./CoreThemeJsonEditor.ts";
 import { ThemeSearch } from "./CoreThemeSearch.ts";
 import { SidebarRowLayoutSettings } from "./SidebarRowLayoutSettings.ts";
+import { ThemeColorPicker } from "./ThemeColorPicker.ts";
 
 // Port of apps/web/src/components/settings/AppearanceSettingsPanel.tsx, the theme library's mode
 // tiles and theme cards (ThemeSettings.tsx), and TypographySettings.tsx.
@@ -702,20 +702,17 @@ function ThemeEditorDialog(
               ThemeWireframe(h, [{ colors }]),
               h.div.class("grid gap-2 sm:grid-cols-2").children(
                 EDITABLE_THEME_ROLES.map(([role, label]) =>
-                  h.label
+                  h.div
                     .key(role)
+                    .attr("data-theme-color-role", role)
                     .class("flex items-center gap-2 text-xs text-foreground")
                     .children(
-                      h.input
-                        .attr("type", "color")
-                        .attr("aria-label", m(msg`Choose ${{ label: m(label) }} color`))
-                        .class(
-                          "size-7 shrink-0 cursor-pointer rounded border border-input bg-transparent",
-                        )
-                        .value(hexForColorInput(colors[role]))
-                        .on("input", ({ value }) =>
+                      ThemeColorPicker(h, {
+                        key: `color:${role}`,
+                        props: { label: m(label), value: colors[role], id: `theme-color-${role}` },
+                        onEmit: ({ value }) =>
                           CoreFormMessage.UpdatedThemeEditorColor({ role, value }),
-                        ),
+                      }),
                       h.span.class("min-w-0 flex-1 truncate").children(m(label)),
                       h.code.class("text-[11px] text-muted-foreground").children(colors[role]),
                     ),

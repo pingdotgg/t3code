@@ -1,6 +1,7 @@
 import { UiSchema } from "effect/ui";
 import type { Html } from "effect/ui/html";
 import {
+  type EnvironmentId,
   PullRequestAction,
   PullRequestLabelCandidate,
   PullRequestListEntry,
@@ -114,6 +115,8 @@ export type PullRequestDetailPanelModel = typeof PullRequestDetailPanelModel.Typ
 /** The Model with what the panel's queries hold, as the panel's parts draw it. */
 export interface DetailState extends PullRequestDetailPanelModel {
   readonly loaded: PullRequestLoaded | null;
+  /** The panel's environment, which mints the body's host media. */
+  readonly environmentId: EnvironmentId;
   /** A re-read is in flight; the shown detail stays until it answers. */
   readonly refreshing: boolean;
   /** Why the last read failed, while the previous detail stays on screen. */

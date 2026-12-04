@@ -4,11 +4,7 @@ import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
 import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
-import {
-  decodeFilePreviewText,
-  FILE_TEXT_PREVIEW_MAX_BYTES,
-  filePreviewKind,
-} from "@t3tools/shared/filePreview";
+import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 import * as Effect from "effect/Effect";
@@ -37,6 +33,7 @@ import type { Tips } from "../panel/chrome.ts";
 import { CopyText } from "../panel/clipboard.ts";
 import { AttachmentTarget } from "../panel/panelRequest.ts";
 import { SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.ts";
+import { PreviewText, readPreviewText } from "./previewText.ts";
 import { NotebookPreview } from "./NotebookPreview.ts";
 import { FontPreview } from "./richPreview.ts";
 
@@ -69,7 +66,7 @@ export const AttachmentPreviewProps = Schema.Struct({
 });
 export type AttachmentPreviewProps = typeof AttachmentPreviewProps.Type;
 
-const TextContent = Schema.Struct({ text: Schema.String, truncated: Schema.Boolean });
+const TextContent = PreviewText;
 
 export const AttachmentPreviewModel = Schema.Struct({
   url: Schema.NullOr(Schema.String),
@@ -162,7 +159,6 @@ const assetUrl = (
   });
 
 const unavailable: MarkedText = [msg("The attachment is unavailable.")];
-const unreadable: MarkedText = [msg("The file could not be loaded. Reconnect and try again.")];
 
 class MintAttachmentUrl extends Command.Service<MintAttachmentUrl>()("t3/files/MintAttachmentUrl", {
   args: { attachment: AttachmentTarget },
@@ -196,44 +192,14 @@ class ReadAttachmentText extends Command.Service<ReadAttachmentText>()(
     Effect.map(
       HttpClient.HttpClient,
       (client) =>
-        ({ url, sizeBytes }: { readonly url: string; readonly sizeBytes: number }) => {
-          let length = 0;
-          return client
-            .get(url, {
-              headers: sizeBytes > 0 ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {},
-            })
-            .pipe(
-              Effect.flatMap(HttpClientResponse.filterStatusOk),
-              Effect.flatMap((response) =>
-                response.stream.pipe(
-                  Stream.takeUntil(
-                    (chunk) => (length += chunk.length) > FILE_TEXT_PREVIEW_MAX_BYTES,
-                  ),
-                  Stream.runCollect,
-                ),
-              ),
-              Effect.mapError((): MarkedText => unreadable),
-              Effect.flatMap((chunks) =>
-                Effect.try({
-                  try: () => {
-                    const bytes = new Uint8Array(length);
-                    let offset = 0;
-                    for (const chunk of chunks) {
-                      bytes.set(chunk.subarray(0, bytes.length - offset), offset);
-                      offset += Math.min(chunk.length, bytes.length - offset);
-                    }
-                    return decodeFilePreviewText(bytes);
-                  },
-                  catch: (cause): MarkedText =>
-                    cause instanceof Error ? [cause.message] : [msg("Could not load this file.")],
-                }),
-              ),
-              Effect.match({
-                onSuccess: (content) => AttachmentPreviewMessage.LoadedText({ content }),
-                onFailure: (error) => AttachmentPreviewMessage.Failed({ error }),
-              }),
-            );
-        },
+        ({ url, sizeBytes }: { readonly url: string; readonly sizeBytes: number }) =>
+          readPreviewText(url, sizeBytes).pipe(
+            Effect.provideService(HttpClient.HttpClient, client),
+            Effect.match({
+              onSuccess: (content) => AttachmentPreviewMessage.LoadedText({ content }),
+              onFailure: (error) => AttachmentPreviewMessage.Failed({ error }),
+            }),
+          ),
     ),
   ).pipe(Layer.provide(FetchHttpClient.layer));
 }

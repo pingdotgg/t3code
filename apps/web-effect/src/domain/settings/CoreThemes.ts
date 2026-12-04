@@ -350,14 +350,3 @@ export const EDITABLE_THEME_ROLES: ReadonlyArray<readonly [ThemeColorRole, Marke
   ["sidebarForeground", msg({ context: "theme color role" })`Sidebar text`],
   ["codeBackground", msg("Code surface")],
 ];
-
-/** `#rrggbb` for a color input; non-hex colors fall back to black so the picker still opens. */
-export function hexForColorInput(color: string): string {
-  const value = color.trim();
-  if (/^#[0-9a-f]{6}$/i.test(value)) return value.toLowerCase();
-  if (/^#[0-9a-f]{3}$/i.test(value)) {
-    return `#${value.slice(1).replace(/./g, (digit) => digit + digit)}`.toLowerCase();
-  }
-  if (/^#[0-9a-f]{8}$/i.test(value)) return value.slice(0, 7).toLowerCase();
-  return "#000000";
-}

@@ -74,6 +74,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import { PromptsSent } from "./PromptsSent.ts";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
@@ -162,6 +163,8 @@ export class VoiceCaptureError extends Schema.TaggedError<VoiceCaptureError>()(
   {
     stage: Schema.Literals(["microphone", "record", "transcribe", "cleanup", "models", "download"]),
     cause: Schema.Defect(),
+    /** The failed recording `voice.retry` can transcribe again, kept until the next one starts. */
+    recording: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
@@ -387,7 +390,14 @@ export class ComposerApi extends Context.Service<
       ) => Effect.Effect<void, VoiceCaptureError>;
       /** The running recording's level and live transcript; idle values between recordings. */
       readonly activity: Stream.Stream<VoiceActivity>;
+      /** A failed transcription keeps the recording; its error names it for `retry`. */
       readonly stop: Effect.Effect<string, VoiceCaptureError>;
+      /** apps/web's Retry: transcribes the kept recording again instead of recording anew. */
+      readonly retry: (recording: string) => Effect.Effect<string, VoiceCaptureError>;
+      /** Keeps on-device dictation's failed recording for its Retry; returns the recording's id. */
+      readonly keepRecording: (pcm: Uint8Array) => Effect.Effect<string>;
+      /** Takes a kept recording back, or null once a newer recording or cancel dropped it. */
+      readonly takeRecording: (recording: string) => Effect.Effect<Uint8Array | null>;
       /** Ends the recording without transcribing, for on-device dictation; null when nothing was heard. */
       readonly stopRecording: Effect.Effect<Uint8Array | null>;
       readonly cancel: Effect.Effect<void>;
@@ -813,6 +823,12 @@ interface VoiceCapture {
   live: ReturnType<typeof openSpeechStream> | null;
 }
 
+interface KeptRecording {
+  readonly id: string;
+  readonly pcm: Uint8Array;
+  readonly transcription: SpeechTranscriptionOptions;
+}
+
 const stopCapture = (capture: VoiceCapture) =>
   Effect.sync(() => {
     capture.processor.disconnect();
@@ -998,6 +1014,17 @@ const make = Effect.gen(function* () {
     return { ...input, text, attachments };
   });
 
+  // App provides it above every composer (the star prompt counts sends); tests may leave it out.
+  const recordPromptSent = (environmentId: EnvironmentId) =>
+    Effect.serviceOption(PromptsSent).pipe(
+      Effect.flatMap(
+        Option.match({
+          onNone: () => Effect.void,
+          onSome: (sent) => sent.record(environmentId),
+        }),
+      ),
+    );
+
   const sendPrompt = Effect.fn("ComposerApi.sendPrompt")(function* (sent: SendPromptInput) {
     const input = yield* checkAttachments(sent);
     const client = yield* rpc.client;
@@ -1052,6 +1079,7 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
     );
     yield* uploads.claim(input.attachments.map((attachment) => attachment.id));
+    yield* recordPromptSent(environmentId);
   });
 
   const sendWhenUploaded = Effect.fn("ComposerApi.sendWhenUploaded")(function* (
@@ -1134,6 +1162,7 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new ComposerRequestError({ operation: "launchThread", cause })),
     );
     yield* uploads.claim(input.attachments.map((attachment) => attachment.id));
+    yield* recordPromptSent(environmentId);
     return result.threadId;
   });
 
@@ -1408,6 +1437,9 @@ const make = Effect.gen(function* () {
     startSideChat(sourceThreadId, runtimeMode, true);
 
   const captureRef = yield* Ref.make<VoiceCapture | null>(null);
+  // One failed recording at a time, as apps/web's controller keeps for its Retry.
+  const keptRef = yield* Ref.make<KeptRecording | null>(null);
+  let keptCount = 0;
   // The audio callback publishes many times a second, so listeners take activity directly.
   let activityNow = IDLE_ACTIVITY;
   const activityListeners = new Set<(activity: VoiceActivity) => void>();
@@ -1447,6 +1479,29 @@ const make = Effect.gen(function* () {
         Effect.map((result) => result.text.trim()),
         Effect.mapError((cause) => new VoiceCaptureError({ stage: "transcribe", cause })),
       );
+  const keep = (pcm: Uint8Array, transcription: SpeechTranscriptionOptions) =>
+    Effect.suspend(() => {
+      keptCount += 1;
+      const id = `voice-recording-${keptCount}`;
+      return Ref.set(keptRef, { id, pcm, transcription }).pipe(Effect.as(id));
+    });
+  const take = (recording: string) =>
+    Ref.modify(keptRef, (kept): [KeptRecording | null, KeptRecording | null] =>
+      kept?.id === recording ? [kept, null] : [null, kept],
+    );
+  /** Transcribes in one request; a failure keeps the audio so Retry needs no new recording. */
+  const transcribeKept = (pcm: Uint8Array, transcription: SpeechTranscriptionOptions) =>
+    transcribe(pcm, transcription).pipe(
+      Effect.catch((error) =>
+        keep(pcm, transcription).pipe(
+          Effect.flatMap((recording) =>
+            Effect.fail(
+              new VoiceCaptureError({ stage: "transcribe", cause: error.cause, recording }),
+            ),
+          ),
+        ),
+      ),
+    );
   const speechPost = <A, I>(
     path: string,
     body: unknown,
@@ -1513,6 +1568,7 @@ const make = Effect.gen(function* () {
         },
         catch: (cause) => new VoiceCaptureError({ stage: "record", cause }),
       });
+      yield* Ref.set(keptRef, null);
       const previous = yield* Ref.getAndSet(captureRef, capture);
       if (previous) {
         previous.abort.abort();
@@ -1574,9 +1630,19 @@ const make = Effect.gen(function* () {
       capture.abort.abort();
       return capture.chunks.length === 0
         ? ""
-        : yield* transcribe(pcmBytes(capture.chunks), capture.transcription);
+        : yield* transcribeKept(pcmBytes(capture.chunks), capture.transcription);
     }).pipe(Effect.ensuring(settleActivity)),
-    cancel: Ref.getAndSet(captureRef, null).pipe(
+    retry: Effect.fn("ComposerApi.voice.retry")(function* (recording) {
+      const kept = yield* take(recording);
+      if (kept === null) {
+        return yield* new VoiceCaptureError({ stage: "transcribe", cause: "recording-dropped" });
+      }
+      return yield* transcribeKept(kept.pcm, kept.transcription);
+    }),
+    keepRecording: (pcm) => keep(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
+    takeRecording: (recording) => take(recording).pipe(Effect.map((kept) => kept?.pcm ?? null)),
+    cancel: Ref.set(keptRef, null).pipe(
+      Effect.andThen(Ref.getAndSet(captureRef, null)),
       Effect.flatMap((capture) => {
         capture?.abort.abort();
         return capture ? stopCapture(capture) : Effect.void;

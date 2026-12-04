@@ -170,6 +170,9 @@ export const makeMemory = (options?: {
         threadFacts: () => Stream.never,
         threadTaskList: () => Stream.never,
         threadSubagents: () => Stream.never,
+        backgroundWork: () => Stream.never,
+        stopBackgroundWork: () => Effect.void,
+        syncPhase: () => Stream.never,
         runLineageAction: () => Effect.void,
         vcsRefs: () =>
           Effect.succeed({

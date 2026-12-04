@@ -38,12 +38,14 @@ export const BUTTON_SIZES = [
   "lg",
   "xl",
   "sm-pill",
+  "xs-pill",
   "icon-micro",
   "icon-tiny",
   "icon-xs",
   "icon-sm",
   "icon",
   "icon-sm-pill",
+  "icon-xs-pill",
   "icon-sm-round",
   "icon-fixed-sm",
   "icon-picker",
@@ -109,6 +111,8 @@ const SIZES: Record<ButtonSize, string> = {
   lg: "h-10 px-[calc(--spacing(3.5)-1px)] sm:h-9",
   xl: "h-11 px-[calc(--spacing(4)-1px)] text-lg sm:h-10 sm:text-base [&_svg:not([class*='size-'])]:size-5 sm:[&_svg:not([class*='size-'])]:size-4.5",
   "sm-pill": "h-8 gap-1.5 rounded-full px-2.5 sm:h-7",
+  "xs-pill":
+    "h-6 gap-1 rounded-full px-[calc(--spacing(2)-1px)] text-sm before:rounded-full sm:h-5 sm:text-xs [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
   "icon-micro":
     "size-5 rounded-sm p-0 before:rounded-[calc(var(--radius-sm)-1px)] [&_svg:not([class*='size-'])]:size-3",
   "icon-tiny": "size-4 p-0 [&_svg:not([class*='size-'])]:size-3",
@@ -117,6 +121,8 @@ const SIZES: Record<ButtonSize, string> = {
   "icon-sm": "size-8 sm:size-7",
   icon: "size-9 sm:size-8",
   "icon-sm-pill": "size-8 rounded-full before:rounded-full sm:size-7",
+  "icon-xs-pill":
+    "size-6 rounded-full before:rounded-full sm:size-5 [&_svg:not([class*='size-'])]:size-4 sm:[&_svg:not([class*='size-'])]:size-3.5",
   "icon-sm-round": "size-8 rounded-full sm:size-7",
   /** 28px at every width. */
   "icon-fixed-sm": "size-7 sm:size-7",

@@ -25,8 +25,8 @@ import {
   Switch,
   Textarea,
   Tooltip,
-  buttonClass,
 } from "../../ui/index.ts";
+import { AccentColorPicker } from "./AccentColorPicker.ts";
 import { ProviderIcon } from "../composer/providerIcons.ts";
 import type { AgentsEnvironment } from "../../domain/settings/AgentsModel.ts";
 import {
@@ -327,32 +327,14 @@ export const AddConfigFields = (
   });
 };
 
-/** apps/web's ProviderAccentColorPicker (inline): a plus that becomes a swatch once set. */
-export const AddAccentColorPicker = (h: H, m: M, value: string) =>
-  h.span.class("inline-flex shrink-0 items-center gap-0.5").children(
-    h.label
-      .class(buttonClass({ variant: "ghost-muted", size: "icon-xs" }), "relative overflow-hidden")
-      .children(
-        value
-          ? h.span
-              .attr("aria-hidden", "true")
-              .attr("style", `background:${value}`)
-              .class("size-3.5 rounded-full ring-1 ring-border")
-          : LucideIcon(h, Plus, { size: 14 }),
-        h.input
-          .attr("type", "color")
-          .attr("aria-label", m(msg("Accent color")))
-          .class("absolute inset-0 cursor-pointer opacity-0")
-          .value(value || "#888888")
-          .on("change", ({ value: next }) => Msg.ChangedAddAccentColor({ value: next })),
-      ),
-    value
-      ? Settings.ResetButton(h, {
-          label: m(msg("Reset accent color")),
-          onPress: Msg.PressedClearAddAccentColor(),
-        })
-      : null,
-  );
+/** apps/web's ProviderAccentColorPicker (inline), for the instance being added. */
+export const AddAccentColorPicker = (h: H, displayName: string, value: string) =>
+  AccentColorPicker(h, {
+    key: "add-accent-color",
+    props: { displayName, value, id: "add-provider-accent" },
+    onEmit: ({ value: next }) =>
+      next === "" ? Msg.PressedClearAddAccentColor() : Msg.ChangedAddAccentColor({ value: next }),
+  });
 
 const isConfiguredAgent = (environment: AgentsEnvironment, agentId: string) =>
   Object.values(environment.providerInstances).some((instance) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { resolveThreadSyncPhase } from "./threadSync";
+import { resolveThreadSyncPhase } from "./threadState.ts";
 
 describe("resolveThreadSyncPhase", () => {
   it("reports a failed sync instead of syncing over cached messages", () => {
@@ -28,5 +28,24 @@ describe("resolveThreadSyncPhase", () => {
         hasError: false,
       }),
     ).toBe("syncing");
+  });
+
+  it("says nothing once live, or for a thread its environment doesn't list", () => {
+    expect(
+      resolveThreadSyncPhase({
+        detailExists: true,
+        shellExists: true,
+        status: "live",
+        hasError: false,
+      }),
+    ).toBeNull();
+    expect(
+      resolveThreadSyncPhase({
+        detailExists: false,
+        shellExists: false,
+        status: "empty",
+        hasError: false,
+      }),
+    ).toBeNull();
   });
 });
