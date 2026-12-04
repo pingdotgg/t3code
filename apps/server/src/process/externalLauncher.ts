@@ -792,7 +792,9 @@ const hasStockWindowsShellVerb = Effect.fn("externalLauncher.hasStockWindowsShel
     [handle.stdout.pipe(Stream.decodeText(), Stream.mkString), handle.exitCode],
     { concurrency: "unbounded" },
   );
-  return exitCode === 0 && /REG_SZ\s+none\s*$/im.test(stdout);
+  // Folder\shell has no default on stock Windows, which reg.exe prints as a localized
+  // "(value not set)"; the PowerShell reveal treats that and an empty verb as stock too.
+  return exitCode === 0 && /REG_SZ[ \t]*(?:none|\(.*\))?[ \t]*$/im.test(stdout);
 }, Effect.scoped);
 
 // Stock Windows answers "none"; any other verb may be a replacement file manager, which only

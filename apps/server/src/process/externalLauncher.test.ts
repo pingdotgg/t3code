@@ -786,9 +786,15 @@ it.effect.skipIf(windowsHost)(
 
 const STOCK_FOLDER_VERB =
   "\r\nHKEY_CLASSES_ROOT\\Directory\\shell\r\n    (Default)    REG_SZ    none\r\n\r\n";
+// reg.exe's answer for Folder\shell on stock Windows, which has no default verb.
+const STOCK_FOLDER_UNSET =
+  "\r\nHKEY_CLASSES_ROOT\\Folder\\shell\r\n    (Default)    REG_SZ    (value not set)\r\n\r\n";
+const stockShellVerb = (command: ChildProcess.StandardCommand) => ({
+  stdout: command.args[1] === "HKCR\\Folder\\shell" ? STOCK_FOLDER_UNSET : STOCK_FOLDER_VERB,
+});
 
 it.effect.each([
-  ["selects the file with Explorer on stock Windows", { stdout: STOCK_FOLDER_VERB }, true],
+  ["selects the file with Explorer on stock Windows", undefined, true],
   [
     "keeps the PowerShell reveal for a replacement file manager",
     { stdout: "    (Default)    REG_SZ    open\r\n" },
@@ -831,9 +837,10 @@ it.effect.each([
           spawnResult: (command) =>
             !command.command.endsWith("reg.exe")
               ? undefined
-              : only === undefined || command.args[1] === `HKCR\\${only}\\shell`
+              : registry !== undefined &&
+                  (only === undefined || command.args[1] === `HKCR\\${only}\\shell`)
                 ? registry
-                : { stdout: STOCK_FOLDER_VERB },
+                : stockShellVerb(command),
         }),
       ),
     );
@@ -886,7 +893,7 @@ it.effect("does not ask Explorer to select a file that does not exist", () =>
           platform: "win32",
           env: { PATH: binDir, PATHEXT: ".COM;.EXE;.BAT;.CMD", SYSTEMROOT: "C:\\Windows" },
           spawnResult: (command) =>
-            command.command.endsWith("reg.exe") ? { stdout: STOCK_FOLDER_VERB } : undefined,
+            command.command.endsWith("reg.exe") ? stockShellVerb(command) : undefined,
         }),
       ),
     );
