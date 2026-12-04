@@ -375,6 +375,54 @@ describe("AntigravityAdapterV2 compaction", () => {
   );
 });
 
+describe("AntigravityAdapterV2 profile MCP wait", () => {
+  it.effect("Stop during the wait settles the prompt without sending it to agy", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profileDirectory = yield* fileSystem.makeTempDirectoryScoped();
+      yield* fileSystem.makeDirectory(path.join(profileDirectory, "config"));
+      yield* fileSystem.writeFileString(
+        path.join(profileDirectory, "config", "mcp_config.json"),
+        '{"mcpServers":{"slow":{"command":"x"}}}',
+      );
+      type RuntimeService = AcpSessionRuntime.AcpSessionRuntime["Service"];
+      const calls: Array<string> = [];
+      const inner = {
+        prompt: () =>
+          Effect.sync(() => calls.push("prompt")).pipe(Effect.as({ stopReason: "end_turn" })),
+        cancel: Effect.sync(() => void calls.push("cancel")),
+      } as unknown as RuntimeService;
+      const flavor = makeAntigravityAcpAdapterFlavor({
+        instanceId: ProviderInstanceId.make("antigravity-mcp-wait-test"),
+        random: undefined as never,
+        fileSystem,
+        path,
+        host: undefined as never,
+        selfInvocation: undefined as never,
+        makeRuntime: () => Effect.succeed(inner),
+        withProcess: (_stop, task) => task,
+        defaultModel: Effect.undefined,
+        profileDirectory,
+      });
+      const runtime = yield* flavor.makeRuntime({
+        cwd: profileDirectory,
+        mcpServers: [],
+      } as unknown as Parameters<typeof flavor.makeRuntime>[0]);
+      const dispatched = yield* Deferred.make<void>();
+      const prompt = yield* Effect.forkChild(runtime.prompt({ prompt: [] }, { dispatched }), {
+        startImmediately: true,
+      });
+
+      yield* runtime.cancel;
+
+      assert.deepEqual(yield* Fiber.join(prompt), { stopReason: "cancelled" });
+      assert.isTrue(yield* Deferred.isDone(dispatched));
+      assert.deepEqual(calls, ["cancel"]);
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+});
+
 describe("AntigravityAdapterV2 session open", () => {
   it.effect.each([
     {
@@ -4690,6 +4738,51 @@ describe("AntigravityAdapterV2 Stop-hook continuations", () => {
       assert.equal(postHook?.text, "I'll render once the fetch finishes.");
       assert.equal(preHook?.phase, "final_answer");
     }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "does not promote short pre-reasoning narration to final_answer before a much longer reply",
+    () =>
+      Effect.gen(function* () {
+        const narration = "I'm checking the updated render metrics before wrapping up.";
+        const { startTurn, throughTerminal } = yield* openSessionWithRunningCommand(
+          {},
+          undefined,
+          undefined,
+          {
+            initialToolCalls: [
+              { sessionUpdate: "agent_message_chunk", content: { type: "text", text: narration } },
+              {
+                sessionUpdate: "agent_thought_chunk",
+                content: { type: "text", text: "Preparing the full summary." },
+              },
+              {
+                sessionUpdate: "agent_message_chunk",
+                content: {
+                  type: "text",
+                  text: "Audited every virtualized surface across the web app and replaced DOM-unmounting lists with plain flow layout. ",
+                },
+              },
+            ],
+          },
+        );
+        yield* startTurn(1, false);
+        const run = yield* throughTerminal;
+        const replies = new Map<string, { readonly text: string; readonly phase: unknown }>();
+        for (const event of run) {
+          if (event.type !== "turn_item.updated" || event.turnItem.type !== "assistant_message") {
+            continue;
+          }
+          replies.set(event.turnItem.id, {
+            text: event.turnItem.text,
+            phase: event.turnItem.phase,
+          });
+        }
+        const [first] = [...replies.values()];
+        assert.equal(replies.size, 2);
+        assert.equal(first?.text, narration);
+        assert.equal(first?.phase, undefined);
+      }).pipe(Effect.provide(layerSession)),
   );
 });
 

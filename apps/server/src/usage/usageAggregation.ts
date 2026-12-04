@@ -13,7 +13,7 @@ import { EMPTY_TOTALS, type UsageRecord } from "@t3tools/provider-core/server/us
 import { cacheSavingsUsd, lookupRate, priceUsage, type RateTable } from "./usagePricing.ts";
 
 // en-CA gives ISO-ordered parts in the requested zone; Date getters are host-local.
-function makeDayFormatter(timeZone: string): (timestampMs: number) => string {
+function makeDayFormatter(timeZone: string): (timestampMs: number) => string | null {
   let format: Intl.DateTimeFormat;
   try {
     format = new Intl.DateTimeFormat("en-CA", {
@@ -33,11 +33,14 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string {
   // Cache quarter-hour slots to avoid per-record Intl calls; fixed-offset midnight can split slots and needs exact formatting.
   const days = new Map<number, string | null>();
   return (timestampMs) => {
+    if (!Number.isFinite(timestampMs) || Math.abs(timestampMs) > MAX_DATE_MS) {
+      return null;
+    }
     const slot = Math.floor(timestampMs / QUARTER_HOUR_MS);
     let day = days.get(slot);
     if (day === undefined) {
-      const first = format.format(new Date(slot * QUARTER_HOUR_MS));
-      const last = format.format(new Date((slot + 1) * QUARTER_HOUR_MS - 1));
+      const first = format.format(new Date(Math.max(-MAX_DATE_MS, slot * QUARTER_HOUR_MS)));
+      const last = format.format(new Date(Math.min(MAX_DATE_MS, (slot + 1) * QUARTER_HOUR_MS - 1)));
       day = first === last ? first : null;
       days.set(slot, day);
     }
@@ -45,6 +48,7 @@ function makeDayFormatter(timeZone: string): (timestampMs: number) => string {
   };
 }
 
+const MAX_DATE_MS = 8_640_000_000_000_000;
 const QUARTER_HOUR_MS = 15 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 
@@ -89,7 +93,7 @@ export function usageTimestampFilter(
       return timestampMs >= options.sinceTimeMs && timestampMs < options.untilTimeMs;
     }
     const day = toDay(timestampMs);
-    return day >= options.sinceDay && day <= options.untilDay;
+    return day !== null && day >= options.sinceDay && day <= options.untilDay;
   };
 }
 
@@ -242,7 +246,7 @@ interface Contribution {
 export class UsageAggregator {
   readonly #buckets = new Map<string, MutableBucket>();
   readonly #seen = new Map<string, Contribution>();
-  readonly #toDay: (timestampMs: number) => string;
+  readonly #toDay: (timestampMs: number) => string | null;
   readonly #hourlyWindow: { readonly sinceTimeMs: number; readonly untilTimeMs: number } | null;
   readonly #options: AggregateOptions;
   #lastBucket: {
@@ -312,8 +316,9 @@ export class UsageAggregator {
 
     const day = this.#toDay(record.timestampMs);
     if (
-      this.#hourlyWindow === null &&
-      (day < this.#options.sinceDay || day > this.#options.untilDay)
+      day === null ||
+      (this.#hourlyWindow === null &&
+        (day < this.#options.sinceDay || day > this.#options.untilDay))
     ) {
       return null;
     }
@@ -432,8 +437,11 @@ export class UsageAggregator {
     this.#seen.clear();
     const buckets: UsageBucket[] = [];
     for (const [key, bucket] of this.#buckets) {
-      const [day = "", hourStart = "", provider = "", model = "", sourcePath = ""] =
-        key.split("\u0000");
+      const [day = "", hourStart = "", provider = ""] = key.split("\u0000", 3);
+      const modelStart = day.length + hourStart.length + provider.length + 3;
+      const sourceSeparator = key.lastIndexOf("\u0000");
+      const model = key.slice(modelStart, sourceSeparator);
+      const sourcePath = key.slice(sourceSeparator + 1);
       const category = bucket.categoryCostUsd;
       const fastCostUsd = roundUsd(bucket.fastCostUsd);
       const ultrafastCostUsd = roundUsd(bucket.ultrafastCostUsd);
