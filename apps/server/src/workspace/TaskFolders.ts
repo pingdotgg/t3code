@@ -1,3 +1,6 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.realPath is Node's JS realpath, which keeps the letter case it is given.
+import * as NodeFSP from "node:fs/promises";
+
 import {
   GitCommandError,
   isRuntimeModeAbove,
@@ -569,8 +572,9 @@ const make = Effect.gen(function* () {
   // rename: a worktree linked to the repository, on the thread's branch. Null when it is.
   /** The checkout's own Git directory when it is a worktree linked to its repository. */
   const linkedGitDir = Effect.fnUntraced(function* (checkout: TaskFolderCheckout) {
+    // Git records the case on disk; native realpath corrects a project path typed in another case.
     const real = (target: string) =>
-      fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+      Effect.promise(() => NodeFSP.realpath(target).catch(() => target));
     const resolved = yield* gitDirPointer(checkout.worktreePath);
     if (
       resolved === null ||

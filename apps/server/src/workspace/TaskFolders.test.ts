@@ -1386,6 +1386,31 @@ it.live("resumes once an excluded dependency's worktree is replaced by a clone",
   ),
 );
 
+// Git writes a worktree's `.git` with the folder's case on disk, not the case the project was added with.
+it.live("resumes a thread whose project path differs from disk only in letter case", () =>
+  withState((state) =>
+    Effect.gen(function* () {
+      const { fileSystem, path, tmp, repository } = yield* fixture;
+      const app = yield* repository("Developer/app");
+      const lib = yield* repository("Developer/lib");
+      const lower = (folder: string) =>
+        path.join(tmp, path.relative(tmp, folder).replace("Developer", "developer"));
+      // Only a case-insensitive volume, like macOS's default, has both spellings.
+      if (!(yield* fileSystem.exists(lower(app)))) return;
+      state.workspaceRoot = lower(app);
+      state.trackedFolders = tracked(lower(lib));
+      const { taskFolder } = yield* create("feature", [{ path: lower(lib) }]);
+
+      yield* (yield* TaskFolders.TaskFolders).restore({
+        taskFolder,
+        branch: "feature",
+        projectCommands: "permitted",
+        recreate: () => Effect.die("nothing is missing"),
+      });
+    }),
+  ),
+);
+
 // A project whose `t3.json` lays its own folder out, with a marker file per command that ran.
 const layoutProject = Effect.gen(function* () {
   const { fileSystem, path, tmp, run, repository } = yield* fixture;
