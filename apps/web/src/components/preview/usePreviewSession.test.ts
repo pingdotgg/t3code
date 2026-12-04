@@ -10,7 +10,10 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { readThreadPreviewState, resetPreviewStateForTests } from "~/previewStateStore";
-import { createPreviewSessionSyncAtom } from "./usePreviewSession";
+import {
+  createPreviewSessionSyncAtom,
+  PREVIEW_SESSION_SYNC_IDLE_TTL_MS,
+} from "./usePreviewSession";
 
 const ENV = EnvironmentId.make("env-preview-sync");
 const THREAD_A = scopeThreadRef(ENV, ThreadId.make("thread-a"));
@@ -29,7 +32,7 @@ function makeSnapshot(threadId: string, tabId: string): PreviewSessionSnapshot {
   };
 }
 
-function makeHarness(idleTtlMs = 5 * 60_000) {
+function makeHarness(idleTtlMs = PREVIEW_SESSION_SYNC_IDLE_TTL_MS) {
   const listCalls = new Map<string, number>();
   const listResults = new Map<string, PreviewListResult>();
   const eventsAtom = Atom.make<AsyncResult.AsyncResult<PreviewEvent, never>>(

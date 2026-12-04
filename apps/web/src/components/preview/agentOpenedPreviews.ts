@@ -311,47 +311,76 @@ export function startEnvironmentDeviceWatches(deps: {
   readonly watchEnvironment: (environmentId: EnvironmentId) => () => void;
 }): () => void {
   const watchedEnvironments = new Map<EnvironmentId, () => void>();
+  let syncing = false;
+  let needsResync = false;
+  let disposed = false;
+
   const syncWatchedEnvironments = () => {
-    const connectedIds = deps.registry.get(deps.connectedEnvironmentIdsAtom);
-    const serverConfigs = deps.registry.get(deps.serverConfigsAtom);
-    const floatingEnvironments = new Set<EnvironmentId>();
-    for (const [threadKey, entry] of Object.entries(
-      usePreviewMiniPlayerStore.getState().byThreadKey,
-    )) {
-      if (entry.source.kind !== "device") continue;
-      const ref = parseScopedThreadKey(threadKey);
-      if (ref !== null) floatingEnvironments.add(ref.environmentId);
+    if (disposed) return;
+    if (syncing) {
+      needsResync = true;
+      return;
     }
-    const desired = new Set<EnvironmentId>();
-    for (const environmentId of connectedIds) {
-      if (
-        shouldWatchEnvironmentDevices(
-          serverConfigs.get(environmentId),
-          floatingEnvironments.has(environmentId),
-        )
-      ) {
-        desired.add(environmentId);
-      }
-    }
-    for (const [environmentId, stop] of watchedEnvironments) {
-      if (desired.has(environmentId)) continue;
-      stop();
-      watchedEnvironments.delete(environmentId);
-      // Keep the baseline across transient disconnects while watching stays enabled,
-      // but clear it when demand ends so a later restart does not diff against stale sessions.
-      if (
-        !shouldWatchEnvironmentDevices(
-          serverConfigs.get(environmentId),
-          floatingEnvironments.has(environmentId),
-        )
-      ) {
-        deviceSessionBaselines.delete(environmentId);
-      }
-    }
-    for (const environmentId of desired) {
-      if (!watchedEnvironments.has(environmentId)) {
-        watchedEnvironments.set(environmentId, deps.watchEnvironment(environmentId));
-      }
+    syncing = true;
+    try {
+      do {
+        if (disposed) return;
+        needsResync = false;
+        const connectedIds = deps.registry.get(deps.connectedEnvironmentIdsAtom);
+        const serverConfigs = deps.registry.get(deps.serverConfigsAtom);
+        const floatingEnvironments = new Set<EnvironmentId>();
+        for (const [threadKey, entry] of Object.entries(
+          usePreviewMiniPlayerStore.getState().byThreadKey,
+        )) {
+          if (entry.source.kind !== "device") continue;
+          const ref = parseScopedThreadKey(threadKey);
+          if (ref !== null) floatingEnvironments.add(ref.environmentId);
+        }
+        const desired = new Set<EnvironmentId>();
+        for (const environmentId of connectedIds) {
+          if (
+            shouldWatchEnvironmentDevices(
+              serverConfigs.get(environmentId),
+              floatingEnvironments.has(environmentId),
+            )
+          ) {
+            desired.add(environmentId);
+          }
+        }
+        for (const [environmentId, stop] of watchedEnvironments) {
+          if (desired.has(environmentId)) continue;
+          watchedEnvironments.delete(environmentId);
+          stop();
+          if (disposed) return;
+          if (needsResync) break;
+        }
+        if (needsResync) continue;
+        // Keep baselines across transient disconnects while watching stays demanded,
+        // but clear them whenever demand ends so a later restart does not diff stale sessions.
+        for (const environmentId of deviceSessionBaselines.keys()) {
+          if (
+            !shouldWatchEnvironmentDevices(
+              serverConfigs.get(environmentId),
+              floatingEnvironments.has(environmentId),
+            )
+          ) {
+            deviceSessionBaselines.delete(environmentId);
+          }
+        }
+        for (const environmentId of desired) {
+          if (watchedEnvironments.has(environmentId)) continue;
+          const stop = deps.watchEnvironment(environmentId);
+          if (disposed) {
+            stop();
+            return;
+          }
+          watchedEnvironments.set(environmentId, stop);
+          if (needsResync) break;
+        }
+      } while (needsResync);
+    } finally {
+      syncing = false;
+      needsResync = false;
     }
   };
   const stopEnvironments = deps.registry.subscribe(
@@ -362,10 +391,12 @@ export function startEnvironmentDeviceWatches(deps: {
   const stopMiniPlayers = usePreviewMiniPlayerStore.subscribe(syncWatchedEnvironments);
   syncWatchedEnvironments();
   return () => {
+    disposed = true;
     stopEnvironments();
     stopConfigs();
     stopMiniPlayers();
     for (const stop of watchedEnvironments.values()) stop();
+    watchedEnvironments.clear();
   };
 }
 
