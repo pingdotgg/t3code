@@ -374,6 +374,7 @@ const makeTestPreviewWebContents = (
 
 const makeStillImage = (pixels = "fresh-png") => ({
   toPNG: () => Buffer.from(pixels),
+  toBitmap: () => Buffer.alloc(0),
   toJPEG: () => Buffer.from(pixels),
   getSize: () => ({ width: 100, height: 80 }),
 });
@@ -416,6 +417,7 @@ const setupStill = (manager: PreviewManager.PreviewManager["Service"], paint = P
 const setupRecordingRaceTabs = (manager: PreviewManager.PreviewManager["Service"]) =>
   Effect.gen(function* () {
     const capturePage = vi.fn(async () => ({
+      toBitmap: () => Buffer.alloc(0),
       toJPEG: () => Buffer.from("unused-recording-frame"),
       getSize: () => ({ width: 1280, height: 720 }),
     }));
@@ -1977,6 +1979,7 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("close-race-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -2080,6 +2083,7 @@ describe("PreviewManager", () => {
         const secondPng = Buffer.from("second-preview-png");
         const pngImage = (png: Buffer) => ({
           toPNG: () => png,
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => png,
           getSize: () => ({ width: 1280, height: 720 }),
         });
@@ -2222,6 +2226,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const setBackgroundThrottling = vi.fn();
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("recording-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -2270,6 +2275,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const setBackgroundThrottling = vi.fn<(enabled: boolean) => void>();
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("recording-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -2320,6 +2326,7 @@ describe("PreviewManager", () => {
         const windowEvents = new Map<string, () => void>();
         const host = makeTestHostWebContents();
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("recording-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -2392,6 +2399,7 @@ describe("PreviewManager", () => {
         const firstWindowThrottling = vi.fn();
         const replacementWindowThrottling = vi.fn();
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("recording-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -2429,6 +2437,7 @@ describe("PreviewManager", () => {
         const firstWindowThrottling = vi.fn();
         const replacementWindowThrottling = vi.fn();
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("recording-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -2491,6 +2500,7 @@ describe("PreviewManager", () => {
           markWarmupStarted = resolve;
         });
         const capturedImage = {
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("recording-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         };
@@ -2548,6 +2558,7 @@ describe("PreviewManager", () => {
       );
       const capturePage = vi.fn(async () => ({
         toPNG: () => Buffer.from("png"),
+        toBitmap: () => Buffer.alloc(0),
         toJPEG: () => Buffer.from("jpeg"),
         getSize: () => ({ width: 100, height: 80 }),
       }));
@@ -2798,6 +2809,7 @@ describe("PreviewManager", () => {
         const wc = Object.assign(
           makeTestPreviewWebContents(
             async () => ({
+              toBitmap: () => Buffer.alloc(0),
               toJPEG: () => Buffer.from("jpeg"),
               getSize: () => ({ width: 100, height: 80 }),
             }),
@@ -2880,6 +2892,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const image = {
           toPNG: () => Buffer.from("stale-png"),
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("stale-jpeg"),
           getSize: () => ({ width: 100, height: 80 }),
         };
@@ -2912,10 +2925,12 @@ describe("PreviewManager", () => {
         const firstJpeg = Buffer.from("first-recording-frame");
         const secondJpeg = Buffer.from("second-recording-frame");
         const firstCapturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => firstJpeg,
           getSize: () => ({ width: 800, height: 600 }),
         }));
         const secondCapturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => secondJpeg,
           getSize: () => ({ width: 390, height: 844 }),
         }));
@@ -3041,6 +3056,7 @@ describe("PreviewManager", () => {
         Effect.gen(function* () {
           let humanInput: ((input: unknown) => void) | undefined;
           const contents = makeTestPreviewWebContents(async () => ({
+            toBitmap: () => Buffer.alloc(0),
             toJPEG: () => Buffer.from("frame"),
             getSize: () => ({ width: 800, height: 600 }),
           }));
@@ -3095,6 +3111,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         let humanInput: ((input: unknown) => void) | undefined;
         const contents = makeTestPreviewWebContents(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("frame"),
           getSize: () => ({ width: 800, height: 600 }),
         }));
@@ -3126,6 +3143,7 @@ describe("PreviewManager", () => {
         const staleInput = humanInput;
         const replacement = makeTestPreviewWebContents(
           async () => ({
+            toBitmap: () => Buffer.alloc(0),
             toJPEG: () => Buffer.from("frame"),
             getSize: () => ({ width: 800, height: 600 }),
           }),
@@ -3153,6 +3171,7 @@ describe("PreviewManager", () => {
         >();
         const contents = Object.assign(
           makeTestPreviewWebContents(async () => ({
+            toBitmap: () => Buffer.alloc(0),
             toJPEG: () => Buffer.from("frame"),
             getSize: () => ({ width: 800, height: 600 }),
           })),
@@ -3248,6 +3267,7 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const capturedImage = {
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("unused-recording-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         };
@@ -3309,6 +3329,7 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("closing-preview-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -3343,6 +3364,7 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("serialized-preview-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -3418,6 +3440,7 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const image = {
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("preview-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         };
@@ -3460,10 +3483,12 @@ describe("PreviewManager", () => {
     withManager((manager) =>
       Effect.gen(function* () {
         const initialCapturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("stale-preview-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
         const replacementCapturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("replacement-preview-frame"),
           getSize: () => ({ width: 1280, height: 720 }),
         }));
@@ -3598,6 +3623,7 @@ describe("PreviewManager", () => {
         const guest = {
           ...makeTestPreviewWebContents(async () => ({
             toPNG: () => Buffer.from("unused"),
+            toBitmap: () => Buffer.alloc(0),
             toJPEG: () => Buffer.from("unused"),
             getSize: () => ({ width: 1, height: 1 }),
           })),
@@ -3658,6 +3684,7 @@ describe("PreviewManager", () => {
       Effect.gen(function* () {
         const picked = new Map<number, (event: unknown, ...args: unknown[]) => void>();
         const capturePage = vi.fn(async () => ({
+          toBitmap: () => Buffer.alloc(0),
           toJPEG: () => Buffer.from("annotation"),
           toDataURL: () => "data:image/png;base64,YW5ub3RhdGlvbg==",
           getSize: () => ({ width: 10, height: 10 }),
@@ -3753,6 +3780,7 @@ describe("PreviewManager", () => {
             isEmpty: () => emptyImage === "viewport",
             getSize: () =>
               emptyImage === "viewport" ? { width: 0, height: 0 } : { width: 2000, height: 1200 },
+            toBitmap: () => Buffer.alloc(0),
             toJPEG: () => Buffer.from("unused"),
             toDataURL: () => (emptyImage === "viewport" ? "data:," : "data:image/png;base64,full"),
             crop,
