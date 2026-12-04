@@ -352,14 +352,6 @@ export function splitPullRequestBody(
   return segments.map((segment) => withDefinitions(segment, leading));
 }
 
-// A code span cannot cross a blank line, so only a backtick since the last one can open it.
-function paragraphHasBacktick(markdown: ReadonlyArray<string>) {
-  for (let index = markdown.length - 1; index >= 0 && markdown[index]!.trim(); index -= 1) {
-    if (markdown[index]!.includes("`")) return true;
-  }
-  return false;
-}
-
 /** `baseOffset` is where `body` starts in the whole body, so a table cell's edits write back. */
 function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullRequestBodySegment> {
   const segments: PullRequestBodySegment[] = [];
@@ -375,11 +367,28 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
   // Blank lines around a run are dropped, but never leading spaces: four of them open an
   // indented code block, so trimming a run would silently turn code into prose.
+  // A code span cannot cross a blank line, so only a backtick since the last one can open it.
+  // Lines are scanned once each, so long runs of candidates stay linear.
+  let scannedLines = 0;
+  let lastBlank = -1;
+  let lastBacktick = -1;
+  const paragraphHasBacktick = () => {
+    for (; scannedLines < markdown.length; scannedLines += 1) {
+      const text = markdown[scannedLines]!;
+      if (!text.trim()) lastBlank = scannedLines;
+      else if (text.includes("`")) lastBacktick = scannedLines;
+    }
+    return lastBacktick > lastBlank;
+  };
+
   const flushMarkdown = () => {
     const joined = markdown.join("\n");
     const text = joined.replace(/^(?:\r?\n)+/u, "");
     const sourceOffset = markdownStart + joined.length - text.length;
     markdown.length = 0;
+    scannedLines = 0;
+    lastBlank = -1;
+    lastBacktick = -1;
     if (text.trim().length > 0) {
       segments.push({
         id: `markdown:${segments.length}`,
@@ -495,7 +504,7 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
 
     const bareAttachment = attachmentFromLine(line);
     if (markdown.at(-1)?.trim() && (bareAttachment || STANDALONE_VIDEO_TAG_PATTERN.test(line))) {
-      if (!inlineCodeLine && inlineBudget > 0 && paragraphHasBacktick(markdown)) {
+      if (!inlineCodeLine && inlineBudget > 0 && paragraphHasBacktick()) {
         const blank = /(?:\r?\n|\r(?!\n))[ \t]*(?:\r?\n|\r)/gu;
         blank.lastIndex = lineStart - baseOffset;
         const source = body.slice(markdownStart - baseOffset, blank.exec(body)?.index);
