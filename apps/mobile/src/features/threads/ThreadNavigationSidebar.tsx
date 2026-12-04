@@ -717,7 +717,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 renderItem={renderListItem}
                 contentContainerStyle={{
                   paddingBottom: Math.max(
-                    noticeClearance,
+                    // The list ends this inset above the bottom the notice measures from.
+                    noticeClearance - insets.bottom,
                     floatingTabsEnabled
                       ? FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
                       : Math.max(insets.bottom, 16) + fabClearance - insets.bottom,
