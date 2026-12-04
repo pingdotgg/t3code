@@ -18,6 +18,7 @@ import {
   OrchestrationProjectShell as ProjectShellSchema,
   OrchestrationV2ThreadShell as ThreadShellSchema,
 } from "@t3tools/contracts";
+import { turnItemCanChangeUserWait } from "@t3tools/shared/agentAwareness";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 // @effect-diagnostics-next-line nodeBuiltinImport:off - a synchronous digest of a few project rows.
 import * as NodeCrypto from "node:crypto";
@@ -579,7 +580,25 @@ export type ShellApplicationEvent =
   | {
       readonly sequence: number;
       readonly event: Pick<OrchestrationV2StoredEvent["event"], "threadId">;
+      readonly acknowledgesCommand?: true;
     };
+
+/** Optimistic client updates wait for these receipts, even when the command changed nothing. */
+const ACKNOWLEDGED_THREAD_EVENTS: ReadonlySet<string> = new Set<
+  OrchestrationV2StoredEvent["event"]["type"]
+>([
+  "thread.settled",
+  "thread.unsettled",
+  "thread.snoozed",
+  "thread.unsnoozed",
+  "thread.auto-settle-set",
+  "thread.pinned",
+  "thread.unpinned",
+  "thread.pin-reordered",
+  "thread.active-reordered",
+  "thread.model-selection-updated",
+  "thread.provider-switched",
+]);
 
 /** Focused subagents receive these updates through their thread subscription. */
 export function shouldPublishShellApplicationEvent(
@@ -596,6 +615,9 @@ export function shouldPublishShellApplicationEvent(
   }
   if (event.type === "thread.deleted") {
     // Replay and the live tail overlap; keep known IDs so late events stay filtered.
+    return true;
+  }
+  if (event.type === "turn-item.updated" && turnItemCanChangeUserWait(event.payload)) {
     return true;
   }
   return !(
@@ -616,7 +638,11 @@ export function toShellApplicationEvent(stored: ApplicationStoredEvent): ShellAp
         type: stored.type,
         sequence: stored.sequence,
       }
-    : { sequence: stored.sequence, event: { threadId: stored.event.threadId } };
+    : {
+        sequence: stored.sequence,
+        event: { threadId: stored.event.threadId },
+        ...(ACKNOWLEDGED_THREAD_EVENTS.has(stored.event.type) && { acknowledgesCommand: true }),
+      };
 }
 
 export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
@@ -628,7 +654,13 @@ export function coalesceShellApplicationEvents<A extends ShellApplicationEvent>(
       "aggregateKind" in stored
         ? `project:${stored.aggregateId}`
         : `thread:${stored.event.threadId}`;
-    latestByAggregate.set(key, stored);
+    const previous = latestByAggregate.get(key);
+    latestByAggregate.set(
+      key,
+      previous && "acknowledgesCommand" in previous
+        ? { ...stored, acknowledgesCommand: true }
+        : stored,
+    );
   }
   return Array.from(latestByAggregate.values()).sort(
     (left, right) => left.sequence - right.sequence,
@@ -819,6 +851,7 @@ export function skipUnchangedThreadShells<A extends OrchestrationV2ShellStreamIt
           const previous = lastSent.get(item.thread.id);
           if (
             previous !== undefined &&
+            !("acknowledgesCommand" in item) &&
             now - previous.sentAt < UNCHANGED_THREAD_SHELL_RESEND_MS &&
             sameThreadShell(
               { ...item.thread, updatedAt: previous.thread.updatedAt },
@@ -841,7 +874,7 @@ export function shellStreamItemFromThreadShell(input: {
 }): Extract<
   OrchestrationV2ShellStreamItem,
   { readonly kind: "thread.updated" | "thread.removed" }
-> {
+> & { readonly acknowledgesCommand?: true } {
   if (input.shell !== null) {
     if (input.shell.archivedAt !== null) {
       return {
@@ -856,6 +889,7 @@ export function shellStreamItemFromThreadShell(input: {
       sequence: input.stored.sequence,
       location: "active",
       thread: input.shell,
+      ...("acknowledgesCommand" in input.stored && { acknowledgesCommand: true }),
     };
   }
 

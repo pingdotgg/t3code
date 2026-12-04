@@ -116,11 +116,30 @@ describe("turnDetail", () => {
       activity: null,
     },
     {
-      name: "nothing while the context is compacted",
+      name: "the context being compacted",
       entries: [
         prompt,
         command("git"),
-        work("compact", { tone: "info", sourceActivityKind: "context-compaction" }),
+        work("compact", {
+          tone: "info",
+          sourceActivityKind: "context-compaction",
+          label: "Compacting context",
+          toolLifecycleStatus: "inProgress",
+        }),
+      ],
+      activity: "Compacting context",
+    },
+    {
+      name: "nothing once the context is compacted",
+      entries: [
+        prompt,
+        command("git"),
+        work("compact", {
+          tone: "info",
+          sourceActivityKind: "context-compaction",
+          label: "Context compacted",
+          toolLifecycleStatus: "completed",
+        }),
       ],
       activity: null,
     },
@@ -131,6 +150,42 @@ describe("turnDetail", () => {
     },
   ])("names $name", ({ entries, activity }) => {
     expect(turnDetail(entries, undefined, null).activity).toBe(activity);
+  });
+
+  it("cuts a long step without splitting an emoji", () => {
+    const edit = work("edit", { itemType: "file_change", changedFiles: [`${"a".repeat(111)}😀z`] });
+    expect(turnDetail([prompt, edit], undefined, null).activity).not.toMatch(/[\uD800-\uDFFF]/u);
+  });
+
+  it("keeps a joined emoji whole when announcing a long activity label", () => {
+    const path = "a".repeat(110);
+    const edit = work("edit", { itemType: "file_change", changedFiles: [`${path}👩‍💻.ts`] });
+    expect(turnDetail([prompt, edit], undefined, null).activity).toBe(`Editing ${path}…`);
+  });
+
+  it("cuts a long step at a word break without a space before the ellipsis", () => {
+    const edit = work("edit", {
+      itemType: "file_change",
+      changedFiles: [`${"a".repeat(111)} word`],
+    });
+    expect(turnDetail([prompt, edit], undefined, null).activity).toBe(
+      `Editing ${"a".repeat(111)}…`,
+    );
+  });
+
+  it("cuts a long step without splitting a combining mark from its base", () => {
+    const accented = work("edit", {
+      itemType: "file_change",
+      changedFiles: [`${"a".repeat(111)}e\u0301z`],
+    });
+    expect(turnDetail([prompt, accented], undefined, null).activity).toBe(
+      `Editing ${"a".repeat(111)}…`,
+    );
+
+    const thai = work("edit", { itemType: "file_change", changedFiles: [`${"a".repeat(110)}ที่z`] });
+    expect(turnDetail([prompt, thai], undefined, null).activity).toBe(
+      `Editing ${"a".repeat(110)}…`,
+    );
   });
 
   it.each<{
@@ -295,6 +350,12 @@ describe("nextTurnDetailAnnouncement", () => {
         frame(null, [first, { ...said("empty", true, true), text: "<!-- note -->" }]),
       ]),
     ).toEqual(["T3 Code: Tests pass in web. See the docs"]);
+  });
+
+  it("cuts a long message without splitting an emoji", () => {
+    const long = { ...said("long", true, true), text: `${"a".repeat(1999)}😀z` };
+    const [spoken] = speak("messages", [frame(null), frame(null, [long])]);
+    expect(spoken).not.toMatch(/[\uD800-\uDFFF]/u);
   });
 
   it("says a step again after waiting on the user", () => {

@@ -18,11 +18,22 @@ const commands = vi.hoisted(() => ({
   unsettle: vi.fn(),
   snooze: vi.fn(),
   unsnooze: vi.fn(),
+  reorderActive: vi.fn(),
 }));
-const router = vi.hoisted(() => ({
-  navigate: vi.fn(async () => {}),
-  state: { location: { href: "/" }, matches: [{ params: {} as Record<string, string> }] },
-}));
+const router = vi.hoisted(() => {
+  const listeners = new Set<(event: { action: { type: string } }) => void>();
+  return {
+    navigate: vi.fn(async () => {}),
+    state: { location: { href: "/" }, matches: [{ params: {} as Record<string, string> }] },
+    history: {
+      listeners,
+      subscribe: (listener: (event: { action: { type: string } }) => void) => {
+        listeners.add(listener);
+        return () => listeners.delete(listener);
+      },
+    },
+  };
+});
 vi.mock("../state/use-atom-query-runner", () => ({ useAtomQueryRunner: () => vi.fn() }));
 vi.mock("../state/session", async (original) => ({
   ...(await original<typeof import("../state/session")>()),
@@ -49,8 +60,10 @@ vi.mock("../lib/announce", () => ({ announce: vi.fn(), cancelAnnouncement: vi.fn
 vi.mock("../lib/archivedThreadsState", () => ({ refreshArchivedThreadsForEnvironment: vi.fn() }));
 const threadShell = vi.hoisted(() => ({
   title: "Thread",
-  pinOrderKey: "a0",
+  pinOrderKey: "a0" as string | null,
   pinnedAt: null as string | null,
+  activeOrderKey: null as string | null,
+  unsettledAt: null as string | null,
   snoozedUntil: null as string | null,
   projectId: "project",
   environmentId: "undo-env",
@@ -84,6 +97,8 @@ vi.mock("../state/use-atom-command", () => ({
         return commands.snooze;
       case threadEnvironment.unsnooze:
         return commands.unsnooze;
+      case threadEnvironment.reorderActive:
+        return commands.reorderActive;
       default:
         return vi.fn();
     }
@@ -108,7 +123,10 @@ beforeEach(() => {
   router.navigate.mockClear();
   router.state.location.href = "/";
   router.state.matches[0]!.params = {};
+  threadShell.pinOrderKey = "a0";
   threadShell.pinnedAt = null;
+  threadShell.activeOrderKey = null;
+  threadShell.unsettledAt = null;
   threadShell.snoozedUntil = null;
   shellLoaded.current = true;
 });
@@ -168,6 +186,17 @@ describe("unpin Undo", () => {
     expect(commands.pin.mock.invocationCallOrder[0]).toBeLessThan(
       commands.snooze.mock.invocationCallOrder[0]!,
     );
+  });
+
+  it("restores a pin saved without an order key in its place instead of at the top", async () => {
+    threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
+    threadShell.pinOrderKey = null;
+    await useThreadActions().unpinThread(target);
+    await currentUndo()();
+    expect(commands.pin).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId },
+    });
   });
 
   it("restores the pin without an already expired snooze", async () => {
@@ -251,6 +280,25 @@ describe("archive navigation", () => {
   });
 });
 
+describe("delete navigation", () => {
+  it.each([
+    { type: "REPLACE", by: "the app's missing-thread redirect", fallsBack: true },
+    { type: "PUSH", by: "the user opening another thread", fallsBack: false },
+  ])("falls back: $fallsBack after $by while deleting", async ({ type, fallsBack }) => {
+    router.state.matches[0]!.params = {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+    };
+    commands.delete.mockImplementation(async () => {
+      for (const listener of router.history.listeners) listener({ action: { type } });
+      return { _tag: "Success", value: undefined };
+    });
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(router.navigate).toHaveBeenCalledTimes(fallsBack ? 1 : 0);
+    expect(router.history.listeners.size).toBe(0);
+  });
+});
+
 describe("settle and snooze Undo", () => {
   it("un-settles from the notice and expires the Undo after a manual un-settle", async () => {
     const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");
@@ -282,6 +330,35 @@ describe("settle and snooze Undo", () => {
     });
   });
 
+  it("puts a manually ordered thread back in its active position", async () => {
+    threadShell.activeOrderKey = "b5";
+    await useThreadActions().settleThread(target);
+    await currentUndo()();
+    expect(commands.unsettle).toHaveBeenCalledOnce();
+    expect(commands.reorderActive).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, orderKey: "b5" },
+    });
+    expect(commands.unsettle.mock.invocationCallOrder[0]).toBeLessThan(
+      commands.reorderActive.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it("puts an automatically ordered thread back at its Active anchor", async () => {
+    threadShell.unsettledAt = "2026-01-02T00:00:00.000Z";
+    await useThreadActions().settleThread(target);
+    await currentUndo()();
+    expect(commands.unsettle).toHaveBeenCalledExactlyOnceWith({
+      environmentId: target.environmentId,
+      input: {
+        threadId: target.threadId,
+        reason: "user",
+        restoreUnsettledAt: "2026-01-02T00:00:00.000Z",
+      },
+    });
+    expect(commands.reorderActive).not.toHaveBeenCalled();
+  });
+
   it("stops settle restoration if restoring the pin fails", async () => {
     threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
     threadShell.snoozedUntil = "2030-01-01T09:00:00.000Z";
@@ -292,6 +369,37 @@ describe("settle and snooze Undo", () => {
     expect(commands.unsettle).toHaveBeenCalledOnce();
     expect(commands.pin).toHaveBeenCalledOnce();
     expect(commands.snooze).not.toHaveBeenCalled();
+  });
+
+  describe("a settle still waiting to sync", () => {
+    const snoozedUntil = "2030-01-01T09:00:00.000Z";
+    const cancelledOnDevice = { _tag: "Success", value: { sequence: 0, cancelledOnDevice: true } };
+
+    it("re-snoozes a thread whose queued snooze the settle replaced", async () => {
+      // Snoozed offline: the queued snooze shows the thread snoozed.
+      threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
+      threadShell.snoozedUntil = snoozedUntil;
+      await useThreadActions().settleThread(target);
+      // The settle replaced the queued snooze; cancelling it leaves the thread unsnoozed.
+      threadShell.snoozedUntil = null;
+      commands.unsettle.mockResolvedValue(cancelledOnDevice);
+      await currentUndo()();
+      expect(commands.pin).not.toHaveBeenCalled();
+      expect(commands.snooze).toHaveBeenCalledExactlyOnceWith({
+        environmentId: target.environmentId,
+        input: { threadId: target.threadId, snoozedUntil },
+      });
+    });
+
+    it("leaves a snooze the environment still holds alone", async () => {
+      threadShell.pinnedAt = "2026-01-01T00:00:00.000Z";
+      threadShell.snoozedUntil = snoozedUntil;
+      await useThreadActions().settleThread(target);
+      commands.unsettle.mockResolvedValue(cancelledOnDevice);
+      await currentUndo()();
+      expect(commands.pin).not.toHaveBeenCalled();
+      expect(commands.snooze).not.toHaveBeenCalled();
+    });
   });
 
   it("expires an older unpin Undo when the thread is settled", async () => {

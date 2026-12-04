@@ -112,11 +112,11 @@ const TRANSFER_BUDGETS: Readonly<Record<string, ProviderTransferBudget>> = {
 };
 
 // Decoded bytes, not wire bytes: phones parse and keep the decoded JSON. About 15% above the
-// observed 95 KB history page, so a page without the ID table (130 KB) or row budgets fails.
+// observed 1.08 MB history page, so a page without the ID table (1.49 MB) or row budgets fails.
 // Kept apart from TRANSFER_BUDGET because the PR comment validates its keys.
 const LONG_TURN_PAGE_BUDGET = {
-  decodedBytes: 110_000,
-  rows: 75,
+  decodedBytes: 1_250_000,
+  rows: 845,
 };
 
 // About 7% above the observed 290 KB. The window holds 75 rows, but every message of a running

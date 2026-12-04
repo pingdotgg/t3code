@@ -1,7 +1,8 @@
 ---
 import RetroIcon from "../components/RetroIcon.astro";
 import RetroBox from "../components/RetroBox.astro";
-import { GITHUB_REPOSITORY_URL, MARKETING_STATS } from "../lib/site";
+import { GITHUB_REPOSITORY_URL } from "../lib/site";
+import { MARKETING_STATS } from "../lib/stats";
 import "../styles/retro.css";
 
 const agents = [
@@ -18,13 +19,7 @@ const agents = [
     artwork: "Silver and green software box with a robot hand stacking glowing code blocks.",
   },
   {
-    name: "Cursor",
-    slug: "cursor",
-    caption: "Point. Click. Question everything.",
-    artwork: "Black and chrome software box with an enormous silver arrow and lightning bolts.",
-  },
-  {
-    name: "Grok",
+    name: "Grok Build",
     slug: "grok",
     caption: "Adult supervision sold separately.",
     artwork: "Black and red software box with a spacecraft and an UH OH sticker.",

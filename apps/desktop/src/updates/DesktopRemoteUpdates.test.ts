@@ -40,6 +40,7 @@ function runRemoteUpdatesTest(
   harness: ReturnType<typeof makeHarness>,
   body: (context: {
     readonly reports: DesktopUpdateStatusReport[];
+    readonly takeTerminalReport: Effect.Effect<DesktopUpdateStatusReport>;
     readonly requests: Queue.Queue<DesktopTelemetryRequestDesktopUpdate>;
     readonly commits: Queue.Queue<DesktopTelemetryCommitDesktopUpdate>;
     readonly cancellations: Queue.Queue<DesktopTelemetryCancelDesktopUpdate>;
@@ -51,6 +52,7 @@ function runRemoteUpdatesTest(
       const commits = yield* Queue.unbounded<DesktopTelemetryCommitDesktopUpdate>();
       const cancellations = yield* Queue.unbounded<DesktopTelemetryCancelDesktopUpdate>();
       const reports: DesktopUpdateStatusReport[] = [];
+      const terminals = yield* Queue.unbounded<DesktopUpdateStatusReport>();
       const publisher = DesktopTelemetryPublisher.DesktopTelemetryPublisher.of({
         latest: Effect.succeedNone,
         changes: Stream.empty,
@@ -60,7 +62,12 @@ function runRemoteUpdatesTest(
         publishUpdateReport: (report) =>
           Effect.sync(() => {
             reports.push(report);
-          }),
+          }).pipe(
+            Effect.andThen(
+              report.outcome === undefined ? Effect.void : Queue.offer(terminals, report),
+            ),
+            Effect.asVoid,
+          ),
         updateRequests: Stream.fromQueue(requests),
         updateCommits: Stream.fromQueue(commits),
         updateCancellations: Stream.fromQueue(cancellations),
@@ -72,7 +79,13 @@ function runRemoteUpdatesTest(
         Effect.provideService(DesktopTelemetryPublisher.DesktopTelemetryPublisher, publisher),
       );
       yield* settle;
-      yield* body({ reports, requests, commits, cancellations });
+      yield* body({
+        reports,
+        takeTerminalReport: Queue.take(terminals),
+        requests,
+        commits,
+        cancellations,
+      });
     }),
   ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
 }
@@ -102,6 +115,29 @@ describe("DesktopRemoteUpdates", () => {
         assert.equal(terminals[0]?.requestId, "req-1");
         assert.equal(harness.quitAndInstalls(), 0);
 
+        yield* Queue.offer(requests, request("req-retry"));
+        yield* settle;
+        assert.deepEqual(
+          terminalReports(reports).map((report) => report.outcome),
+          ["ready-to-install", "ready-to-install"],
+        );
+        assert.equal(terminalReports(reports)[1]?.requestId, "req-retry");
+        assert.equal(terminalReports(reports)[1]?.preparedRequestId, "req-1");
+        assert.equal(harness.quitAndInstalls(), 0);
+        assert.equal(harness.downloadCount(), 1);
+
+        yield* Queue.offer(requests, {
+          ...request("req-other-track"),
+          channel: "nightly",
+          targetVersion: "1.2.4-nightly.20261027.1",
+        });
+        yield* settle;
+        assert.equal(terminalReports(reports)[2]?.outcome, "failed");
+        assert.equal(
+          terminalReports(reports)[2]?.reason,
+          "A prepared desktop update is already in progress.",
+        );
+
         yield* Queue.offer(commits, {
           version: 1,
           type: "commitDesktopUpdate",
@@ -118,6 +154,90 @@ describe("DesktopRemoteUpdates", () => {
       }),
     );
   });
+
+  it.effect("does not renew the preparation lease when a retry recovers its token", () => {
+    const harness = makeHarness();
+
+    return runRemoteUpdatesTest(harness, ({ reports, requests, commits }) =>
+      Effect.gen(function* () {
+        harness.emit("update-downloaded", { version: "1.2.4" });
+        yield* settle;
+        yield* Queue.offer(requests, request("req-original"));
+        yield* settle;
+
+        yield* TestClock.adjust(Duration.minutes(4));
+        harness.emit("update-available", { version: "1.2.4" });
+        yield* settle;
+        yield* Queue.offer(requests, request("req-retry"));
+        yield* settle;
+        assert.equal(terminalReports(reports)[1]?.preparedRequestId, "req-original");
+
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* Queue.offer(commits, {
+          version: 1,
+          type: "commitDesktopUpdate",
+          requestId: "req-original",
+        });
+        yield* settle;
+        assert.equal(
+          terminalReports(reports)[2]?.reason,
+          "This desktop update is no longer prepared.",
+        );
+        assert.equal(harness.quitAndInstalls(), 0);
+
+        yield* Queue.offer(requests, request("req-new"));
+        yield* settle;
+        yield* Queue.offer(commits, {
+          version: 1,
+          type: "commitDesktopUpdate",
+          requestId: "req-new",
+        });
+        yield* settle;
+        assert.equal(harness.quitAndInstalls(), 1);
+      }),
+    );
+  });
+
+  it.effect(
+    "prepares a replacement when a background check supersedes an uncommitted download",
+    () => {
+      let published = "1.2.4";
+      const harness = makeHarness({
+        checkForUpdates: Effect.sync(() =>
+          harness.emit("update-available", { version: published }),
+        ),
+        downloadUpdate: Effect.sync(() =>
+          harness.emit("update-downloaded", { version: published }),
+        ),
+      });
+
+      return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* Queue.offer(requests, request("req-disconnected"));
+          yield* TestClock.adjust(Duration.seconds(1));
+          const prepared = yield* takeTerminalReport;
+          assert.equal(prepared.requestId, "req-disconnected");
+          assert.equal(prepared.outcome, "ready-to-install");
+          assert.equal(prepared.state.downloadedVersion, "1.2.4");
+
+          published = "1.2.5";
+          const checked = yield* updates.check("poll");
+          assert.equal(checked.state.availableVersion, "1.2.5");
+          assert.isNull(checked.state.downloadedVersion);
+
+          yield* Queue.offer(requests, request("req-reconnected"));
+          yield* TestClock.adjust(Duration.seconds(1));
+          const retry = yield* takeTerminalReport;
+          assert.isUndefined(retry.reason);
+          assert.equal(retry.requestId, "req-reconnected");
+          assert.equal(retry.outcome, "ready-to-install");
+          assert.equal(retry.state.downloadedVersion, "1.2.5");
+          assert.isUndefined(retry.preparedRequestId);
+        }),
+      );
+    },
+  );
 
   it.effect("switches to the requested track before preparing its release", () => {
     // In-memory settings keep the channel write off real disk I/O.
@@ -667,16 +787,15 @@ describe("DesktopRemoteUpdates", () => {
   it.effect("waits for a background check before installing a prepared update", () => {
     const backgroundCheckStarted = Deferred.makeUnsafe<void>();
     const releaseBackgroundCheck = Deferred.makeUnsafe<void>();
-    let checks = 0;
+    let blockCheck = false;
     const harness = makeHarness({
-      checkForUpdates: Effect.suspend(() => {
-        checks += 1;
-        return checks === 2
+      checkForUpdates: Effect.suspend(() =>
+        blockCheck
           ? Deferred.succeed(backgroundCheckStarted, undefined).pipe(
               Effect.andThen(Deferred.await(releaseBackgroundCheck)),
             )
-          : Effect.void;
-      }),
+          : Effect.void,
+      ),
     });
 
     return runRemoteUpdatesTest(harness, ({ requests, commits }) =>
@@ -689,9 +808,10 @@ describe("DesktopRemoteUpdates", () => {
         harness.emit("update-downloaded", { version: "1.2.4" });
         yield* settle;
 
+        blockCheck = true;
         const backgroundCheck = yield* updates.check("poll").pipe(Effect.forkChild);
         yield* Deferred.await(backgroundCheckStarted);
-        assert.equal((yield* updates.getState).status, "checking");
+        assert.isTrue(yield* updates.isActionActive);
 
         yield* Queue.offer(commits, {
           version: 1,
@@ -701,7 +821,6 @@ describe("DesktopRemoteUpdates", () => {
         yield* settle;
         assert.equal(harness.quitAndInstalls(), 0);
 
-        harness.emit("update-downloaded", { version: "1.2.4" });
         yield* Deferred.succeed(releaseBackgroundCheck, undefined);
         yield* Fiber.join(backgroundCheck);
         yield* settle;
@@ -926,6 +1045,49 @@ describe("DesktopRemoteUpdates", () => {
             .map((report) => report.outcome),
           ["ready-to-install", "failed", "failed"],
         );
+      }),
+    );
+  });
+
+  it.effect("prepares the replacement for a release that did not apply before restart", () => {
+    let published = "1.2.4";
+    const harness = makeHarness({
+      installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: published })),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const checked = yield* updates.check("poll");
+        assert.equal(checked.state.notAppliedVersion, "1.2.4");
+        assert.equal(checked.state.availableVersion, "1.2.4");
+
+        published = "1.2.5";
+        yield* Queue.offer(requests, request("req-retry-after-failed-install"));
+        yield* TestClock.adjust(Duration.seconds(1));
+        const retry = yield* takeTerminalReport;
+        assert.isUndefined(retry.reason);
+        assert.equal(retry.outcome, "ready-to-install");
+        assert.equal(retry.state.downloadedVersion, "1.2.5");
+      }),
+    );
+  });
+
+  it.effect("refuses a remote retry while the feed still offers the failed release", () => {
+    const harness = makeHarness({
+      installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+    });
+    return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
+      Effect.gen(function* () {
+        yield* (yield* DesktopUpdates.DesktopUpdates).check("poll");
+        yield* Queue.offer(requests, request("req-retry-same-release"));
+        yield* TestClock.adjust(Duration.seconds(1));
+        const retry = yield* takeTerminalReport;
+        assert.deepEqual([retry.outcome, harness.downloadCount()], ["failed", 0]);
+        assert.include(retry.reason ?? "", "1.2.4 did not apply");
       }),
     );
   });

@@ -1,4 +1,5 @@
 import {
+  AcpRegistryOperationError,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -7,6 +8,7 @@ import {
   type ServerProvider,
   type AcpRegistryConfigurableProvider,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -174,6 +176,66 @@ it("does not import with provider management alone", async () => {
   expect(commands.import).not.toHaveBeenCalled();
 });
 
+it("keeps Delete off and Import retryable after a failed history copy", async () => {
+  setup();
+  commands.import.mockResolvedValueOnce(
+    AsyncResult.fail(
+      new AcpRegistryOperationError({
+        reason: "session_import_failed",
+        message: "Could not import the ACP session history.",
+        threadId: ThreadId.make("thread-history-pending"),
+      }),
+    ),
+  );
+  await using screen = await renderSection();
+  await screen.click("List sessions");
+  await screen.click("Import");
+  await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
+});
+
+it.each([
+  {
+    name: "a failed history copy",
+    result: AsyncResult.fail(
+      new AcpRegistryOperationError({
+        reason: "session_import_failed",
+        message: "Could not import the ACP session history.",
+        threadId: ThreadId.make("thread-history-pending"),
+      }),
+    ),
+    importLabel: "Import",
+  },
+  {
+    name: "an import",
+    result: AsyncResult.success({ threadId: ThreadId.make("thread-imported"), imported: true }),
+    importLabel: "Imported",
+  },
+])("keeps ownership from $name through a stale refresh", async ({ result, importLabel }) => {
+  setup();
+  await using screen = await renderSection();
+  await screen.click("List sessions");
+  let finishRefresh!: (value: unknown) => void;
+  commands.list.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishRefresh = resolve;
+    }),
+  );
+  await screen.click("Refresh");
+  commands.import.mockResolvedValueOnce(result);
+  await screen.click("Import");
+  await act(async () =>
+    finishRefresh({ _tag: "Success", value: { sessions: [session], nextCursor: null } }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await expect
+    .element(screen.getByRole("button", { name: importLabel, exact: true }))
+    .toBeInTheDocument();
+
+  await screen.click("Refresh");
+  await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
+});
+
 it("rechecks task access after confirming deletion", async () => {
   setup();
   await using screen = await renderSection();
@@ -184,6 +246,39 @@ it("rechecks task access after confirming deletion", async () => {
   });
   await screen.click("Delete");
   expect(commands.delete).not.toHaveBeenCalled();
+});
+
+it("keeps a deleted ACP session out of a pending page only", async () => {
+  setup();
+  commands.list.mockResolvedValueOnce({
+    _tag: "Success",
+    value: { sessions: [session], nextCursor: "page-2" },
+  });
+  let finishPage!: (value: unknown) => void;
+  commands.list.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishPage = resolve;
+    }),
+  );
+  const otherSession = { ...session, sessionId: `${session.sessionId}0` };
+  await using screen = await renderSection();
+  const deletedRow = screen.getByText(session.sessionId, { exact: true });
+  await screen.click("List sessions");
+  await screen.click("Load more");
+  await screen.click("Delete");
+  await expect.element(deletedRow).not.toBeInTheDocument();
+
+  await act(async () =>
+    finishPage({
+      _tag: "Success",
+      value: { sessions: [session, otherSession], nextCursor: null },
+    }),
+  );
+  await expect.element(screen.getByText(otherSession.sessionId, { exact: true })).toBeVisible();
+  await expect.element(deletedRow).not.toBeInTheDocument();
+
+  await screen.click("Refresh");
+  await expect.element(deletedRow).toBeVisible();
 });
 
 it.each(["Save", "Disable"])("keeps other provider edits through a %s refetch", async (action) => {
@@ -282,8 +377,11 @@ it.each([true, false])(
     });
     await using screen = await renderSection({ canList, projects: [project, second] });
     await screen.getByRole("combobox").click();
-    if (canList) await userEvent.keyboard("{ArrowDown}{Enter}");
-    else await screen.getByRole("option", { name: "Second", exact: true }).click();
+    if (canList) {
+      // Keys sent before the popup takes focus only move focus onto the selected option.
+      await expect.element(screen.getByRole("option", { name: "Antigravity" })).toHaveFocus();
+      await userEvent.keyboard("{ArrowDown}{Enter}");
+    } else await screen.getByRole("option", { name: "Second", exact: true }).click();
     await expect
       .element(
         screen.getByRole("combobox", {

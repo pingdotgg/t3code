@@ -1,8 +1,5 @@
 import {
   MessageId,
-  CheckpointId,
-  CheckpointRef,
-  CheckpointScopeId,
   RuntimeRequestId,
   NodeId,
   ProviderInstanceId,
@@ -17,9 +14,7 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
-import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { summarizeToolGroup } from "@t3tools/client-runtime/work-log/presentation";
-import { getReviewSectionIdForCheckpoint } from "../features/review/reviewModel";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -30,6 +25,7 @@ import {
   createThreadFeedCache,
   deriveThreadFeedPresentation,
   messageFoldRunId,
+  threadFeedEntryMatchesSource,
   type ThreadFeedCache,
   type ThreadFeedEntry,
   type ThreadFeedLatestRun,
@@ -38,6 +34,23 @@ import {
 const threadId = ThreadId.make("thread-1");
 const sourceThreadId = ThreadId.make("thread-source");
 const runId = RunId.make("run-1");
+
+it.each(["info", "warning", "error", undefined] as const)(
+  "renders %s system notice severity",
+  (level) => {
+    const item = {
+      ...base("notice", "2026-08-29T00:00:00.000Z", 1),
+      type: "system_notice" as const,
+      message: "Extension notice",
+      ...(level === undefined ? {} : { level }),
+    };
+    const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0];
+    expect(activity?.icon).toBe(level === "info" ? "zap" : "warning");
+    expect(activity?.summary).toBe(item.message);
+  },
+);
 
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
@@ -54,7 +67,36 @@ it("shows a captured MCP app for a failed deferred write", () => {
     input: {},
     output: { t3McpApp: mcpApp, result: { content: [], isError: true } },
   };
-  expect(buildThreadFeed([projected(item, 0)])).toMatchObject([{ type: "mcp-app", app: mcpApp }]);
+  expect(buildThreadFeed([projected(item, 0)])).toMatchObject([
+    { type: "activity-group" },
+    { type: "mcp-app", app: mcpApp },
+  ]);
+});
+
+it("keeps an MCP app call's tool activity beside its app card", () => {
+  const mcpApp = {
+    attachmentId: "repro-app-html",
+    server: "repro",
+    tool: "aggregate_rum_events",
+    resourceUri: "ui://repro/dataviz",
+  };
+  const item: OrchestrationV2TurnItem = {
+    ...base("repro-app", "2026-08-29T00:00:00.000Z", 1),
+    type: "dynamic_tool",
+    toolName: "repro.aggregate_rum_events",
+    input: { query: "@type:view" },
+    output: {
+      t3McpApp: mcpApp,
+      result: { content: [{ type: "text", text: "Notice\nview\tcount\n/home\t42" }] },
+    },
+  };
+  const feed = buildThreadFeed([projected(item, 0)]);
+  expect(feed).toContainEqual(expect.objectContaining({ type: "mcp-app", app: mcpApp }));
+  const activities = feed.flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  );
+  expect(activities).toHaveLength(1);
+  expect(activities[0]?.getFullDetail()).toContain("@type:view");
 });
 
 it("keeps historical plan detail accessible from its paged turn item", () => {
@@ -91,6 +133,11 @@ it("keeps historical plan detail accessible from its paged turn item", () => {
     "message",
   ]);
   expect(presented[2]).toMatchObject({ activities: [{ projectedItem: { item } }] });
+  expect(presented.findIndex((entry) => threadFeedEntryMatchesSource(entry, item.id))).toBe(2);
+  expect(presented.some((entry) => threadFeedEntryMatchesSource(entry, "missing-plan"))).toBe(
+    false,
+  );
+  expect(messageFoldRunId(entries, item.id, presented)).toBe(runId);
 });
 
 it("shows a compact command as one mobile divider before, during, and after compaction", () => {
@@ -201,6 +248,62 @@ it("keeps the interrupted row for a compaction stopped before its provider start
         : [],
     ),
   ).toContain("run_interrupt_result");
+});
+
+it("folds a stopped run once a newer run has finished after it", () => {
+  const nextRunId = RunId.make("run-2");
+  const next = (item: OrchestrationV2TurnItem) => ({ ...item, runId: nextRunId });
+  const latestRun = {
+    runId: nextRunId,
+    status: "completed" as const,
+    startedAt: "2026-06-20T00:00:10.000Z",
+    completedAt: "2026-06-20T00:00:13.000Z",
+  };
+  const rows = deriveThreadFeedPresentation(
+    buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command(), 1),
+      projected(
+        {
+          ...base("interrupt-result", "2026-06-20T00:00:04.000Z", 2),
+          type: "run_interrupt_result",
+          status: "interrupted",
+          message: "Stopped by user",
+        },
+        2,
+      ),
+      projected(
+        next({
+          ...userMessage("2026-06-20T00:00:10.000Z"),
+          id: TurnItemId.make("item-user-2"),
+          messageId: MessageId.make("message-user-2"),
+        }),
+        3,
+      ),
+      projected(
+        next({ ...command("2026-06-20T00:00:12.000Z"), id: TurnItemId.make("item-command-2") }),
+        4,
+      ),
+      projected(
+        next({
+          ...assistantMessage("2026-06-20T00:00:13.000Z"),
+          id: TurnItemId.make("item-assistant-2"),
+          messageId: MessageId.make("message-assistant-2"),
+        }),
+        5,
+      ),
+    ]),
+    latestRun,
+    new Set(),
+  );
+
+  expect(rows.find((entry) => entry.id === "run-fold:run-1")).toMatchObject({
+    type: "run-fold",
+    label: "You stopped after 1s",
+  });
+  expect(rows.find((entry) => entry.id === "run-fold:run-2")).toMatchObject({
+    label: "Worked for 3s",
+  });
 });
 
 it.each(["/compact", "Continue"])(
@@ -407,6 +510,33 @@ function assistantMessage(updatedAt = "2026-06-20T00:00:03.000Z") {
 }
 
 describe("buildThreadFeed", () => {
+  it("hides a withdrawn reply after its replacement completes", () => {
+    const reply = assistantMessage();
+    const withdrawn: OrchestrationV2TurnItem = {
+      ...reply,
+      ...base("item-draft", "2026-06-20T00:00:02.000Z", 1),
+      messageId: MessageId.make("message-draft"),
+      status: "cancelled",
+      text: "",
+    };
+    const feed = buildThreadFeed([projected(withdrawn, 0), projected(reply, 1)]);
+    expect(feed).toMatchObject([{ type: "message", message: { text: "Done" } }]);
+  });
+
+  it("times a run from its own rows when the prompt above it is another run's", () => {
+    // After a jump leaves a gap, the rows below it can start mid-run, under an older prompt.
+    const later = RunId.make("run-2");
+    const feed = buildThreadFeed([
+      projected(userMessage("2026-05-20T00:00:01.000Z"), 0),
+      projected({ ...command(), runId: later }, 1),
+      projected({ ...assistantMessage(), runId: later }, 2),
+    ]);
+    const fold = deriveThreadFeedPresentation(feed, null, new Set()).find(
+      (entry) => entry.type === "run-fold",
+    );
+    expect(fold).toMatchObject({ label: "Worked for 1s", createdAt: "2026-06-20T00:00:02.000Z" });
+  });
+
   it("keeps async answers in question history instead of user bubbles", () => {
     const requestId = RuntimeRequestId.make("question");
     const question: OrchestrationV2TurnItem = {
@@ -472,6 +602,22 @@ describe("buildThreadFeed", () => {
     },
   );
 
+  it("returns the cached feed when its rows have not changed", () => {
+    const message = (id: string, role: "user" | "assistant"): OrchestrationV2TurnItem => ({
+      ...(role === "user" ? userMessage() : assistantMessage()),
+      id: TurnItemId.make(id),
+      messageId: MessageId.make(id),
+    });
+    const rows = [
+      projected(message("ask", "user"), 0),
+      projected(message("reply", "assistant"), 1),
+    ];
+    const cache = createThreadFeedCache();
+    const feed = buildThreadFeed(rows, { cache });
+    expect(buildThreadFeed(rows, { cache })).toBe(feed);
+    expect(buildThreadFeed([...rows], { cache })).not.toBe(feed);
+  });
+
   it.each([false, true])(
     "keeps answered questions outside settled work (attachments only: %s)",
     (attachmentsOnly) => {
@@ -519,125 +665,6 @@ describe("buildThreadFeed", () => {
       expect(
         deriveThreadFeedPresentation(feed, null, new Set([runId])).map((entry) => entry.type),
       ).toEqual(["message", "run-fold", "activity-group", "activity-group", "message"]);
-    },
-  );
-
-  it.each([false, true])(
-    "carries a late checkpoint to only the final answer without changing cached messages (cache: %s)",
-    (cached) => {
-      const cache = cached ? createThreadFeedCache() : undefined;
-      const earlier = {
-        ...assistantMessage(),
-        id: TurnItemId.make("earlier-item"),
-        messageId: MessageId.make("earlier-message"),
-        text: "Working on the files",
-      };
-      const final = assistantMessage("2026-06-20T00:00:04.000Z");
-      const rows = [projected(earlier, 0), projected(final, 1)];
-      const before = buildThreadFeed(rows, { cache });
-      const [summary] = deriveThreadCheckpointSummaries({
-        messages: [earlier, final].map((message) => ({
-          ...message,
-          id: message.messageId,
-          role: "assistant",
-          createdBy: "agent",
-          creationSource: "provider",
-          attachments: [],
-          createdAt: message.startedAt,
-        })),
-        checkpoints: [
-          {
-            id: CheckpointId.make("checkpoint-final"),
-            threadId,
-            scopeId: CheckpointScopeId.make("scope"),
-            runId,
-            nodeId: NodeId.make("node"),
-            parentCheckpointId: null,
-            ordinalWithinScope: 1,
-            appRunOrdinal: 2,
-            ref: CheckpointRef.make("checkpoint-ref"),
-            status: "ready",
-            capturedAt: final.updatedAt,
-            files: [
-              { path: "src/one.ts", kind: "modified", additions: 10, deletions: 2 },
-              { path: "src/two.ts", kind: "added", additions: 5, deletions: 0 },
-            ],
-          },
-        ],
-      });
-      expect(summary).toBeDefined();
-      if (!summary) return;
-      const after = buildThreadFeed(rows, { checkpointSummaries: [summary], cache });
-      expect(after[0]).toBe(before[0]);
-      expect(after[1]).toMatchObject({
-        type: "message",
-        message: { id: final.messageId, checkpointSummary: summary },
-      });
-      expect(before[1]).not.toHaveProperty("message.checkpointSummary");
-      expect(getReviewSectionIdForCheckpoint(summary)).toBe("turn:2");
-      const fallback = deriveThreadFeedPresentation(
-        [after.at(-1)!],
-        null,
-        new Set(),
-        new Set(),
-        null,
-        false,
-        cache,
-      );
-      expect(fallback.at(-1)).toMatchObject({ message: { checkpointSummary: summary } });
-      const workRows = [
-        projected(userMessage(), 0),
-        projected(command(), 1),
-        projected({ ...command(), id: TurnItemId.make("second-command") }, 2),
-        projected(final, 3),
-      ];
-      const workBefore = buildThreadFeed(workRows, { cache });
-      deriveThreadFeedPresentation(workBefore, null, new Set(), new Set(), null, false, cache);
-      const workAfter = buildThreadFeed(workRows, { checkpointSummaries: [summary], cache });
-      for (const expanded of [new Set<RunId>(), new Set([runId])]) {
-        const presented = deriveThreadFeedPresentation(
-          workAfter,
-          null,
-          expanded,
-          new Set(),
-          null,
-          false,
-          cache,
-        );
-        expect(presented.find((entry) => entry.type === "run-fold")).toMatchObject({
-          checkpointSummary: summary,
-        });
-        expect(presented.at(-1)).not.toHaveProperty("message.checkpointSummary");
-      }
-      const active = deriveThreadFeedPresentation(
-        workAfter,
-        {
-          runId,
-          status: "running",
-          startedAt: "2026-06-20T00:00:00.000Z",
-          completedAt: null,
-        },
-        new Set(),
-        new Set(),
-        null,
-        false,
-        cache,
-      );
-      expect(active.find((entry) => entry.type === "work-toggle")).toMatchObject({
-        checkpointSummary: summary,
-      });
-      expect(active.at(-1)).not.toHaveProperty("message.checkpointSummary");
-      expect(workBefore.at(-1)).not.toHaveProperty("message.checkpointSummary");
-
-      for (const checkpoint of [
-        { ...summary, files: [] },
-        ...(["missing", "error", "stale"] as const).map((status) => ({ ...summary, status })),
-        { ...summary, runId: RunId.make("another-run") },
-        { ...summary, assistantMessageId: MessageId.make("unloaded-message") },
-      ]) {
-        expect(buildThreadFeed(rows, { checkpointSummaries: [checkpoint], cache })).toEqual(before);
-      }
-      expect(buildThreadFeed(rows, { cache })).toEqual(before);
     },
   );
 
@@ -692,6 +719,37 @@ describe("buildThreadFeed", () => {
     )[0]!;
     expect(workEntryRowLabel(activity.workEntry)).toBe("src/a.ts +2 more");
     expect(summarizeToolGroup([activity.workEntry]).summary).toBe("Changed 3 files");
+  });
+
+  it("labels a running command without command text by its status", () => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("commandless", "2026-06-20T00:00:02.000Z", 1),
+      type: "command_execution",
+      title: "Ran command",
+      status: "running",
+      completedAt: null,
+      runId: null,
+      input: "",
+    };
+    const feed = buildThreadFeed([
+      projected({ ...userMessage(), runId: null }, 0),
+      projected(item, 1),
+    ]);
+    const activity = feed.flatMap((entry) =>
+      entry.type === "activity-group" ? entry.activities : [],
+    )[0]!;
+    expect(workEntryRowLabel(activity.workEntry)).toBe("Running command");
+    const presented = deriveThreadFeedPresentation(
+      feed,
+      null,
+      new Set(),
+      new Set(),
+      "2026-06-20T00:00:01.000Z",
+      true,
+    );
+    expect(presented.find((entry) => entry.type === "activity-group")).toMatchObject({
+      activities: [{ live: true, groupStandIn: { label: "Running command" } }],
+    });
   });
 
   it("anchors feedback before later committed turns", () => {
@@ -1014,6 +1072,90 @@ describe("buildThreadFeed", () => {
     ]);
   });
 
+  it("drops blank replies and treats subagent items as real work", () => {
+    const subagent: OrchestrationV2TurnItem = {
+      ...base("item-subagent", "2026-06-20T00:00:02.000Z", 2),
+      type: "subagent",
+      subagentId: NodeId.make("child-agent"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: sourceThreadId,
+      prompt: "Review the diff",
+      result: "Approved",
+    };
+    const reply = (id: string, updatedAt: string, text: string) => ({
+      ...assistantMessage(updatedAt),
+      id: TurnItemId.make(`item-${id}`),
+      messageId: MessageId.make(`message-${id}`),
+      text,
+    });
+    // Long enough to be kept when nothing but housekeeping follows it.
+    const plan = reply(
+      "plan",
+      "2026-06-20T00:00:01.500Z",
+      "Round 2 scope covers the fold guard in client-runtime, the web and mobile timeline mappers, and the ACP closing-segment narration filter. Both reviewers get the same brief before we open the pull request.",
+    );
+    const presentedIds = (...work: OrchestrationV2TurnItem[]) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed(
+          [
+            userMessage(),
+            plan,
+            ...work,
+            reply("final", "2026-06-20T00:00:03.000Z", "Both reviewers approved."),
+            reply("blank", "2026-06-20T00:00:04.000Z", "   "),
+          ].map((item, index) => projected(item, index)),
+        ),
+        null,
+        new Set(),
+      ).map((entry) => entry.id);
+
+    expect(presentedIds()).toEqual(["message-user", "message-plan", "message-final"]);
+    expect(presentedIds(subagent)).toEqual(["message-user", "run-fold:run-1", "message-final"]);
+  });
+
+  it("keeps a substantive reply visible before a trailing watch_pull_request wrap-up", () => {
+    const watchTool: OrchestrationV2TurnItem = {
+      ...base("item-watch", "2026-06-20T00:00:03.000Z", 3),
+      type: "dynamic_tool",
+      toolName: "mcp__t3-code__watch_pull_request",
+      input: { number: 25632 },
+      output: { watching: true },
+    };
+    const feed = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected(command("2026-06-20T00:00:01.000Z"), 1),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:02.000Z"),
+          id: TurnItemId.make("item-summary"),
+          messageId: MessageId.make("message-summary"),
+          text: "Closed #25391, #24213, and #16016 as fixed, plus #16252 since it no longer occurs, each with a reason comment; #25623 was already closed, and #25632 is now updated with main merged in at 0a511f7.",
+        },
+        2,
+      ),
+      projected(watchTool, 3),
+      projected(
+        {
+          ...assistantMessage("2026-06-20T00:00:04.000Z"),
+          id: TurnItemId.make("item-final"),
+          messageId: MessageId.make("message-final"),
+          text: "Watching #25632. I'll continue when checks arrive.",
+        },
+        4,
+      ),
+    ]);
+
+    const presented = deriveThreadFeedPresentation(feed, null, new Set());
+    expect(presented.map((entry) => entry.id)).toEqual([
+      "message-user",
+      "run-fold:run-1",
+      "message-summary",
+      "message-final",
+    ]);
+  });
+
   it("splits a settled turn's work fold at a steer", () => {
     const steer = {
       ...userMessage("2026-06-20T00:00:04.000Z"),
@@ -1282,24 +1424,24 @@ describe("buildThreadFeed", () => {
       "assistant:resume-answer",
     ]);
 
-    expect(
-      shape(
-        deriveThreadFeedPresentation(
-          feed(true),
-          null,
-          new Set(),
-          new Set(),
-          "2026-06-20T00:01:12.000Z",
-          true,
-        ),
-      ),
-    ).toEqual([
+    const working = deriveThreadFeedPresentation(
+      feed(true),
+      null,
+      new Set(),
+      new Set(),
+      "2026-06-20T00:01:12.000Z",
+      true,
+    );
+    expect(shape(working)).toEqual([
       "user:launch",
       "fold:Worked for 8s",
       "assistant:launch-answer",
       "user:resume",
+      "fold:Working",
       "activity-group",
     ]);
+    // The live timer row becomes the settled fold in place.
+    expect(working[4]?.id).toBe(settled[4]?.id);
   });
 
   it("keeps imported V1 turns folded once the thread's first V2 run starts", () => {
@@ -1387,7 +1529,74 @@ describe("buildThreadFeed", () => {
     expect(presented.some((entry) => entry.type === "thinking")).toBe(false);
   });
 
-  it("does not show Thinking once the open run's provider turn has ended", () => {
+  // regression: #40551 a finished status after the children is the parent parking, not new work
+  it("keeps waiting on running subagents after the parent's finished status", () => {
+    const child = (
+      id: string,
+      ordinal: number,
+      status: "running" | "completed",
+    ): OrchestrationV2TurnItem => ({
+      ...base(id, `2026-06-20T00:00:0${ordinal}.000Z`, ordinal),
+      status,
+      completedAt:
+        status === "running" ? null : DateTime.makeUnsafe(`2026-06-20T00:00:0${ordinal}.000Z`),
+      type: "subagent",
+      subagentId: NodeId.make(id),
+      origin: "provider_native",
+      driver: ProviderDriverKind.make("antigravity"),
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      childThreadId: null,
+      prompt: `Read ${id}`,
+      result: null,
+    });
+    const startedAt = "2026-06-20T00:00:01.000Z";
+    const latestRun = { runId, status: "running" as const, startedAt, completedAt: null };
+    const present = (tail: ReadonlyArray<OrchestrationV2TurnItem>) =>
+      deriveThreadFeedPresentation(
+        buildThreadFeed([
+          projected(userMessage(), 0),
+          projected(child("a", 2, "running"), 1),
+          projected(child("b", 3, "completed"), 2),
+          projected(child("c", 4, "running"), 3),
+          ...tail.map((item, index) => projected(item, index + 4)),
+        ]),
+        latestRun,
+        new Set(),
+        new Set(),
+        startedAt,
+      );
+    const thinkingLabel = (rows: ReadonlyArray<ThreadFeedEntry>) => {
+      const row = rows.find((entry) => entry.type === "thinking");
+      return row?.type === "thinking" ? row.label : undefined;
+    };
+    expect(
+      thinkingLabel(
+        present([
+          {
+            ...assistantMessage("2026-06-20T00:00:05.000Z"),
+            id: TurnItemId.make("status"),
+            messageId: MessageId.make("status"),
+            text: "Subagents launched; waiting for them to report back.",
+          },
+        ]),
+      ),
+    ).toBe("Waiting on 2 subagents");
+    expect(
+      thinkingLabel(
+        present([
+          {
+            ...assistantMessage("2026-06-20T00:00:05.000Z"),
+            id: TurnItemId.make("foreign"),
+            messageId: MessageId.make("foreign"),
+            runId: RunId.make("run-2"),
+            text: "Earlier answer.",
+          },
+        ]),
+      ),
+    ).toBeUndefined();
+  });
+
+  it("does not show Thinking once the provider turn has ended or its reply is streaming", () => {
     const startedAt = "2026-04-01T00:00:01.000Z";
     const run = { runId, status: "running" as const, startedAt, completedAt: null };
     expect(
@@ -1397,8 +1606,17 @@ describe("buildThreadFeed", () => {
         new Set(),
         new Set(),
         startedAt,
+      ).map((row) => row.type),
+    ).toEqual(["run-fold"]);
+    const streamingReply = buildThreadFeed([
+      projected(userMessage(), 0),
+      projected({ ...assistantMessage(), streaming: true }, 1),
+    ]);
+    expect(
+      deriveThreadFeedPresentation(streamingReply, run, new Set(), new Set(), startedAt).map(
+        (row) => row.type,
       ),
-    ).toEqual([]);
+    ).toEqual(["message", "run-fold", "message"]);
   });
   it("hides tool calls or everything but the final answer", () => {
     const at = (second: number) => `2026-06-20T00:00:${String(second).padStart(2, "0")}.000Z`;
@@ -1468,6 +1686,16 @@ describe("buildThreadFeed", () => {
         phase === "final_answer",
       );
     }
+    const confirmed = { ...answer, phase: "final_answer" as const };
+    const continued = buildThreadFeed(
+      [user, confirmed, passed, final].map((item, index) => projected(item, index)),
+    );
+    expect(
+      deriveThreadFeedPresentation(continued, null, new Set()).some(
+        (row) => row.type === "message" && row.message.id === answer.messageId,
+      ),
+    ).toBe(true);
+    expect(rows([user, confirmed, passed, final], "zen")).toEqual(["user", "answer", "final"]);
     expect(rows([user, steer, step, passed, final], "zen")).toEqual(["user", "steer", "final"]);
     expect(rows([user, steer, answer, step], "zen", running)).toEqual([
       "user",
@@ -1738,8 +1966,9 @@ describe("subagent continued by a later turn", () => {
   ];
 
   it("keeps each turn's fold between its own prompt and answer", () => {
+    const feed = buildThreadFeed(items.map((entry, index) => projected(entry, index)));
     const presented = deriveThreadFeedPresentation(
-      buildThreadFeed(items.map((entry, index) => projected(entry, index))),
+      feed,
       { runId: run2, status: "completed", startedAt: at(30), completedAt: at(41) },
       new Set(),
     );
@@ -1751,6 +1980,53 @@ describe("subagent continued by a later turn", () => {
       `run-fold:${run2}`,
       "closing-2",
     ]);
+
+    // While the run works, its fold row already holds that slot with a live timer.
+    const live = deriveThreadFeedPresentation(
+      feed,
+      { runId: run2, status: "running", startedAt: at(30), completedAt: null },
+      new Set(),
+      new Set(),
+      at(30),
+    );
+    expect(live.slice(3, 6).map((entry) => entry.id)).toEqual([
+      "prompt-2",
+      `run-fold:${run2}`,
+      expect.not.stringMatching(/^run-fold:/),
+    ]);
+    expect(live[4]).toMatchObject({ workingSince: at(30) });
+    expect(live.filter((entry) => entry.type === "run-fold")).toHaveLength(2);
+  });
+
+  it("puts the live fold after a plan the settled fold leaves in view", () => {
+    const planned = buildThreadFeed(
+      [
+        user("prompt", run2, 1, 0),
+        {
+          ...item("plan", run2, 2, 1),
+          type: "proposed_plan",
+          planId: "plan",
+          markdown: "The plan",
+          streaming: false,
+        } as OrchestrationV2TurnItem,
+        reasoning("reasoning", run2, 3, 2),
+        assistant("closing", run2, 4, 9),
+      ].map((entry, index) => projected(entry, index)),
+    );
+    const ids = (running: boolean) =>
+      deriveThreadFeedPresentation(
+        planned,
+        running
+          ? { runId: run2, status: "running", startedAt: at(0), completedAt: null }
+          : { runId: run2, status: "completed", startedAt: at(0), completedAt: at(9) },
+        new Set(),
+        new Set(),
+        running ? at(0) : null,
+      ).map((entry) => entry.id);
+    const settledIds = ids(false);
+    const foldIndex = settledIds.indexOf(`run-fold:${run2}`);
+    expect(foldIndex).toBeGreaterThan(1);
+    expect(ids(true).indexOf(`run-fold:${run2}`)).toBe(foldIndex);
   });
 });
 
@@ -1965,6 +2241,13 @@ describe("streamed feed updates", () => {
     completedAt: null,
   };
   const settled = { ...running, status: "completed" as const, completedAt: at(50) };
+  // A follow-up the server accepted waits under the running turn until a run picks it up.
+  const queuedBehindRun: OrchestrationV2TurnItem[] = [
+    ...history,
+    reply("a3", 22, runs[2], "Working", true),
+    shell("s4", 23, runs[2]),
+    { ...user("queued", 30, runs[2]), runId: null },
+  ];
   // Each step is what one streamed event leaves behind, including the edits
   // that reach back into earlier runs.
   const steps: ReadonlyArray<{
@@ -2051,6 +2334,8 @@ describe("streamed feed updates", () => {
       ],
       latestRun: running,
     },
+    { items: queuedBehindRun, latestRun: running },
+    { items: queuedBehindRun, latestRun: running },
   ];
   // Like the projection reducer, an unchanged item at an unchanged position keeps its row.
   const rowsByItem = new Map<
