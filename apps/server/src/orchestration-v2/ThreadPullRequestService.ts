@@ -256,20 +256,31 @@ export const make = Effect.gen(function* () {
           if (claimants.length === 0 || claimants.some((linker) => linker.id === thread.id)) {
             return;
           }
-          const project = yield* projectStore.getShell(thread.projectId);
+          // The snapshot may predate discovery, which can have cleared or replaced this PR since.
+          const reread = yield* orchestrator.getPullRequestSnapshot({ threadId: thread.id });
+          const current = reread.threads[0];
+          if (
+            current === undefined ||
+            current.archivedAt !== null ||
+            current.worktreePath !== null ||
+            !samePullRequest(current.branchPullRequest, saved)
+          ) {
+            return;
+          }
+          const project = yield* projectStore.getShell(current.projectId);
           if (Option.isNone(project)) return;
           const uuid = yield* random.uuidV4();
           yield* orchestrator.dispatch({
             type: "thread.pull-request.sync",
-            commandId: CommandId.make(`server:thread-pull-request:${thread.id}:${uuid}`),
-            threadId: thread.id,
-            projectId: thread.projectId,
-            snapshotSequence: snapshot.snapshotSequence,
+            commandId: CommandId.make(`server:thread-pull-request:${current.id}:${uuid}`),
+            threadId: current.id,
+            projectId: current.projectId,
+            snapshotSequence: reread.snapshotSequence,
             expected: {
               workspaceRoot: project.value.workspaceRoot,
-              branch: thread.branch,
-              worktreePath: thread.worktreePath,
-              linkedPullRequest: thread.linkedPullRequest ?? null,
+              branch: current.branch,
+              worktreePath: current.worktreePath,
+              linkedPullRequest: current.linkedPullRequest ?? null,
               branchPullRequest: saved,
             },
             branchPullRequest: null,
@@ -636,11 +647,8 @@ export const make = Effect.gen(function* () {
       );
     }
     if (request.threadId === null) noPullRequestRechecks.retain(groups);
-    // Read again after discovery, so threads it cleared are not cleared twice, and ones whose
-    // lookup failed or that the sweep skips (settled) are still released.
-    if (request.backfill) {
-      yield* releaseClaimedBranchPullRequests(yield* orchestrator.getPullRequestSnapshot({}));
-    }
+    // Also reaches settled threads, which discovery skips, and ones whose lookup failed.
+    if (request.backfill) yield* releaseClaimedBranchPullRequests(threadSnapshot);
   });
 
   // At most one queued request per thread, so a turn end's events share one lookup.

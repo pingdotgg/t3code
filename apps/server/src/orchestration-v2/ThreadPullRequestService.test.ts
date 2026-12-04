@@ -1622,6 +1622,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         const sweepStarted = yield* Deferred.make<void>();
         const linked = yield* Deferred.make<void>();
         const commands: Array<OrchestrationV2ServerCommand> = [];
+        let fullReads = 0;
         const dependencies = Layer.mergeAll(
           Layer.mock(Orchestrator.OrchestratorV2)({
             streamDomainEvents: Stream.fromEffect(Deferred.await(sweepStarted)).pipe(
@@ -1661,6 +1662,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
                   ),
                 };
                 if (options.threadId === undefined && options.pullRequestNumber === undefined) {
+                  fullReads += 1;
                   yield* Deferred.succeed(sweepStarted, undefined);
                 }
                 return read;
@@ -1728,6 +1730,8 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               : [],
           ),
         ).toEqual([{ threadId: bystander.id, branchPullRequest: null }]);
+        // Startup reads every thread once; a release rereads only the thread it clears.
+        expect(fullReads).toBe(1);
       }),
   );
 });
