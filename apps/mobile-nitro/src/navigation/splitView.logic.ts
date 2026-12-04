@@ -136,6 +136,122 @@ export function reconcileMountedInspectorPanes(
 /** Minimum viewport width (pt) to host the side-by-side 3rd Inspector column; narrower windows present it in a bottom sheet. Matches apps/mobile's FILE_INSPECTOR_MIN_VIEWPORT_WIDTH. */
 export const FILE_INSPECTOR_MIN_VIEWPORT_WIDTH = 820;
 
+export interface InspectorVisibilityState {
+  /** Root detail route key (`base[1]?.key ?? null`); changing it resets inspector visibility. */
+  readonly rootDetailKey: string | null;
+  /** Whether the user (or an active pushed route's auto-reveal) wants the 3rd inspector column shown. */
+  readonly showsColumn: boolean;
+  /** Route key for which the user opened the inspector bottom sheet on a narrow/compact viewport. */
+  readonly sheetRouteKey: string | null;
+  /** Route key whose `revealKey` auto-opened `showsColumn`, so popping it does not open a parent's default pane. */
+  readonly autoRevealedRouteKey: string | null;
+}
+
+export const EMPTY_INSPECTOR_VISIBILITY_STATE: InspectorVisibilityState = {
+  rootDetailKey: null,
+  showsColumn: false,
+  sheetRouteKey: null,
+  autoRevealedRouteKey: null,
+};
+
+/**
+ * Reconciles inspector visibility across navigation and posture changes: root detail switches reset
+ * visibility, in-detail pushes/pops preserve `showsColumn`, and expanding promotes sheets to column.
+ */
+export function reconcileInspectorVisibility(
+  current: InspectorVisibilityState,
+  input: {
+    readonly rootDetailKey: string | null;
+    readonly baseRouteKeys: ReadonlySet<string>;
+    readonly inspectorColumnSupported: boolean;
+  },
+): InspectorVisibilityState {
+  if (current.rootDetailKey !== input.rootDetailKey) {
+    return {
+      rootDetailKey: input.rootDetailKey,
+      showsColumn: false,
+      sheetRouteKey: null,
+      autoRevealedRouteKey: null,
+    };
+  }
+  let showsColumn = current.showsColumn;
+  let sheetRouteKey = current.sheetRouteKey;
+  let autoRevealedRouteKey = current.autoRevealedRouteKey;
+
+  if (autoRevealedRouteKey !== null && !input.baseRouteKeys.has(autoRevealedRouteKey)) {
+    showsColumn = false;
+    autoRevealedRouteKey = null;
+  }
+  if (
+    sheetRouteKey !== null &&
+    (input.inspectorColumnSupported || !input.baseRouteKeys.has(sheetRouteKey))
+  ) {
+    sheetRouteKey = null;
+  }
+  if (
+    showsColumn === current.showsColumn &&
+    sheetRouteKey === current.sheetRouteKey &&
+    autoRevealedRouteKey === current.autoRevealedRouteKey
+  ) {
+    return current;
+  }
+  return {
+    rootDetailKey: current.rootDetailKey,
+    showsColumn,
+    sheetRouteKey,
+    autoRevealedRouteKey,
+  };
+}
+
+/** User-initiated inspector open: docks in the 3rd column when wide, or opens a sheet for `focusedKey` when narrow. */
+export function openInspectorVisibility(
+  current: InspectorVisibilityState,
+  input: {
+    readonly rootDetailKey: string | null;
+    readonly focusedKey: string | null;
+    readonly inspectorColumnSupported: boolean;
+  },
+): InspectorVisibilityState {
+  return {
+    rootDetailKey: input.rootDetailKey,
+    showsColumn: true,
+    sheetRouteKey: input.inspectorColumnSupported ? null : input.focusedKey,
+    autoRevealedRouteKey: null,
+  };
+}
+
+/** Explicit inspector close (close button, toggle, sheet swipe-dismiss, or sidebar taking inspector's place). */
+export function closeInspectorVisibility(
+  current: InspectorVisibilityState,
+): InspectorVisibilityState {
+  if (
+    !current.showsColumn &&
+    current.sheetRouteKey === null &&
+    current.autoRevealedRouteKey === null
+  ) {
+    return current;
+  }
+  return {
+    rootDetailKey: current.rootDetailKey,
+    showsColumn: false,
+    sheetRouteKey: null,
+    autoRevealedRouteKey: null,
+  };
+}
+
+/** Auto-reveals the inspector column for `routeKey` without clobbering an already-open user inspector. */
+export function autoRevealInspectorVisibility(
+  current: InspectorVisibilityState,
+  routeKey: string,
+): InspectorVisibilityState {
+  if (current.showsColumn) return current;
+  return {
+    ...current,
+    showsColumn: true,
+    autoRevealedRouteKey: routeKey,
+  };
+}
+
 /**
  * Whether the split navigator has enough width to dock the Inspector as a side-by-side 3rd column.
  * Narrower expanded poses (e.g. iPhone Duo unfolded portrait) and collapsed poses present it as a sheet.

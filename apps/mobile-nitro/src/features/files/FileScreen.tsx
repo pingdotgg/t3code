@@ -391,17 +391,19 @@ function TextFile(
       );
     }
     return (
-      <SourceView
-        path={path}
-        contents={file.contents}
-        wordWrap={wordWrap}
-        {...(file.truncated
-          ? { notice: m(msg("Preview limited to the first 1 MB of a truncated file.")) }
-          : {})}
-        {...(props.line === undefined ? {} : { initialLine: props.line })}
-        refreshing={fileResult.waiting}
-        onRefresh={refresh}
-      />
+      <View layout={{ flex: 1, paddingLeft: insets.left, paddingRight: insets.right }}>
+        <SourceView
+          path={path}
+          contents={file.contents}
+          wordWrap={wordWrap}
+          {...(file.truncated
+            ? { notice: m(msg("Preview limited to the first 1 MB of a truncated file.")) }
+            : {})}
+          {...(props.line === undefined ? {} : { initialLine: props.line })}
+          refreshing={fileResult.waiting}
+          onRefresh={refresh}
+        />
+      </View>
     );
   })();
 

@@ -225,13 +225,21 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   /// screen swaps it for another (e.g. the forge tab switching between PRs and issues).
   private weak var configuredItem: UINavigationItem?
   private weak var configuredController: UIViewController?
+  private var appliedSubtitle: String?
+  private weak var appliedTitleView: UIView?
+  private var appliedToolbarItems: [UIBarButtonItem]?
 
   private func removeItems() {
     if ownsBottomSearchToolbar, let controller = configuredController {
-      controller.toolbarItems = nil
+      let stillOwnsToolbar =
+        appliedToolbarItems == nil || controller.toolbarItems == appliedToolbarItems
+      if stillOwnsToolbar {
+        controller.toolbarItems = nil
+      }
       ownsBottomSearchToolbar = false
       appliedBottomFilter = false
-      if let nav = controller.navigationController,
+      appliedToolbarItems = nil
+      if stillOwnsToolbar, let nav = controller.navigationController,
         nav.topViewController?.toolbarItems?.isEmpty != false
       {
         nav.setToolbarHidden(true, animated: false)
@@ -251,15 +259,17 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     item.leftBarButtonItems = item.leftBarButtonItems?.filter { button in
       !mine.contains { $0 === button }
     }
-    if item.titleView is BrandTitleView || item.titleView is StatusTitleView {
+    if let appliedTitleView, item.titleView === appliedTitleView {
       item.titleView = nil
     }
     if let searchController, item.searchController === searchController {
       item.searchController = nil
     }
-    if #available(iOS 26.0, *), leadingSubtitle != nil {
+    if #available(iOS 26.0, *), let appliedSubtitle, item.subtitle == appliedSubtitle {
       item.subtitle = nil
     }
+    appliedSubtitle = nil
+    appliedTitleView = nil
     actionButtons = []
     keyboardDismissItems = []
     appliedActionKey = nil
@@ -343,7 +353,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   private func registerContentScrollView() {
     guard window != nil, let controller = hostViewController() else { return }
-    if let existing = controller.contentScrollView(for: .top), existing.isDescendant(of: controller.view) {
+    if let existing = controller.contentScrollView(for: .top),
+      existing.isDescendant(of: controller.view),
+      Self.isVisibleInHierarchy(existing, upTo: controller.view)
+    {
       controller.setContentScrollView(ownsBottomSearchToolbar ? existing : nil, for: .bottom)
       applyScrollEdgeEffects(to: existing)
       return
@@ -361,10 +374,22 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     }
   }
 
+  /// Checks that neither `view` nor any ancestor up to `root` is hidden (e.g. React `<Activity mode="hidden">`).
+  private static func isVisibleInHierarchy(_ view: UIView, upTo root: UIView) -> Bool {
+    var cursor: UIView? = view
+    while let current = cursor {
+      if current.isHidden || current.alpha < 0.01 { return false }
+      if current === root { return true }
+      cursor = current.superview
+    }
+    return false
+  }
+
   private static func firstVerticalScrollView(in view: UIView) -> UIScrollView? {
     var queue: [UIView] = [view]
     while !queue.isEmpty {
       let next = queue.removeFirst()
+      if next !== view && (next.isHidden || next.alpha < 0.01) { continue }
       if let scrollView = next as? UIScrollView, !(scrollView is UITextView),
         scrollView.bounds.height > scrollView.bounds.width * 0.5
       {
@@ -549,6 +574,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
           || (filterInBottomToolbar && filterButton.map { controller.toolbarItems?.contains($0) != true } ?? false)
         if needsUpdate {
           controller.toolbarItems = desiredItems
+          appliedToolbarItems = desiredItems
           appliedBottomFilter = filterInBottomToolbar
         }
         ownsBottomSearchToolbar = true
@@ -677,9 +703,14 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
 
   private func clearBottomSearchToolbar(for controller: UIViewController) {
     if ownsBottomSearchToolbar {
+      let stillOwnsToolbar =
+        appliedToolbarItems == nil || controller.toolbarItems == appliedToolbarItems
       ownsBottomSearchToolbar = false
       appliedBottomFilter = false
-      controller.toolbarItems = nil
+      appliedToolbarItems = nil
+      if stillOwnsToolbar {
+        controller.toolbarItems = nil
+      }
     }
     syncToolbarVisibility(for: controller)
   }
@@ -809,13 +840,21 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       return
     }
     item.title = leadingTitle
-    if #available(iOS 26.0, *) { item.subtitle = leadingSubtitle }
+    if #available(iOS 26.0, *) {
+      item.subtitle = leadingSubtitle
+      appliedSubtitle = leadingSubtitle
+    }
     if leadingTitleBrand {
       if !(item.titleView is BrandTitleView) {
-        item.titleView = BrandTitleView(accessibilityTitle: leadingTitle)
+        let brand = BrandTitleView(accessibilityTitle: leadingTitle)
+        item.titleView = brand
+        appliedTitleView = brand
+      } else {
+        appliedTitleView = item.titleView
       }
     } else if item.titleView is BrandTitleView {
       item.titleView = nil
+      appliedTitleView = nil
     }
     let choices = titleMenu
     item.titleMenuProvider =
@@ -855,7 +894,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     if appearing {
       statusView.alpha = 0
       item.titleView = statusView
+      appliedTitleView = statusView
       UIView.animate(withDuration: 0.25) { statusView.alpha = 1 }
+    } else {
+      appliedTitleView = statusView
     }
   }
 

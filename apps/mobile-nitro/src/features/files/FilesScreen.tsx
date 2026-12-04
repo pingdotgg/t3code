@@ -176,13 +176,20 @@ export function ThreadFilesInspectorPane(props: {
   readonly selectedPath?: string | null;
   readonly onSelectFile: (path: string) => void;
 }) {
+  const inspectorPane = useInspectorPane();
   return (
     <ThreadFilesBrowser
       environmentId={props.environmentId}
       threadId={props.threadId}
       initialDirectory={props.initialDirectory ?? ""}
       selectedPath={props.selectedPath ?? null}
-      onOpenFile={props.onSelectFile}
+      onOpenFile={(path) => {
+        if (inspectorPane?.presentedInSheet) {
+          inspectorPane.closeAndRun(() => props.onSelectFile(path));
+        } else {
+          props.onSelectFile(path);
+        }
+      }}
     />
   );
 }

@@ -4,11 +4,16 @@ import { type SplitView, SplitViewContext, useRoute } from "nitro-ui-navigation"
 import type { SplitRole } from "./splitView.logic.ts";
 
 export {
+  autoRevealInspectorVisibility,
   clearTabSplitLayout,
+  closeInspectorVisibility,
+  EMPTY_INSPECTOR_VISIBILITY_STATE,
   EMPTY_MOUNTED_INSPECTOR_STATE,
   FILE_INSPECTOR_MIN_VIEWPORT_WIDTH,
   getTabSplitController,
   getTabSplitLayout,
+  openInspectorVisibility,
+  reconcileInspectorVisibility,
   reconcileMountedInspectorPanes,
   registerTabSplitController,
   reportTabSplitLayout,
@@ -18,6 +23,7 @@ export {
   subscribeTabSplitLayout,
   supportsInspectorColumn,
   unregisterTabSplitController,
+  type InspectorVisibilityState,
   type MountedInspectorState,
   type SplitRole,
   type TabSplitController,
@@ -58,6 +64,12 @@ export interface InspectorPaneHandle {
   readonly active: boolean;
   readonly presentedInSheet: boolean;
   readonly close: () => void;
+  /**
+   * When presented in a bottom sheet, closes the sheet first and runs `then` on the next frame so
+   * modal/card presentations never race sheet dismissal; when docked as a 3rd column, runs `then`
+   * immediately while keeping the inspector open.
+   */
+  readonly closeAndRun: (then: () => void) => void;
 }
 
 export const SplitRoleContext = createContext<SplitRole | null>(null);

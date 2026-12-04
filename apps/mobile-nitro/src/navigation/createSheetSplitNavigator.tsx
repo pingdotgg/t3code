@@ -47,11 +47,17 @@ import {
   useViewControllerSize,
 } from "./createSheetStackNavigator.tsx";
 import {
+  autoRevealInspectorVisibility,
   clearTabSplitLayout,
+  closeInspectorVisibility,
+  EMPTY_INSPECTOR_VISIBILITY_STATE,
   EMPTY_MOUNTED_INSPECTOR_STATE,
   InspectorColumnSupportedContext,
   InspectorPaneContext,
+  type InspectorVisibilityState,
   type MountedInspectorState,
+  openInspectorVisibility,
+  reconcileInspectorVisibility,
   reconcileMountedInspectorPanes,
   registerTabSplitController,
   reportTabSplitLayout,
@@ -175,8 +181,8 @@ function SheetSplitNavigator({
   sidebarWidth = 336,
   minimumSidebarWidth = 300,
   maximumSidebarWidth = 380,
-  inspectorWidth = 360,
-  minimumDetailWidth = 320,
+  inspectorWidth = 380,
+  minimumDetailWidth = 360,
   placeholder,
   ...props
 }: NavigatorProps) {
@@ -206,8 +212,12 @@ function SheetSplitNavigator({
     inspectorStore.getSnapshot,
     inspectorStore.getSnapshot,
   );
-  const [showsInspector, setShowsInspector] = useState(false);
-  const [inspectorRequest, setInspectorRequest] = useState<{ key: string } | undefined>(undefined);
+  const [inspectorVisibility, setInspectorVisibility] = useState<InspectorVisibilityState>(
+    EMPTY_INSPECTOR_VISIBILITY_STATE,
+  );
+  const [inspectorRequest, setInspectorRequest] = useState<
+    { readonly key: string; readonly rootDetailKey: string | null } | undefined
+  >(undefined);
   const [mountedInspector, setMountedInspector] = useState<MountedInspectorState>(
     EMPTY_MOUNTED_INSPECTOR_STATE,
   );
@@ -216,10 +226,12 @@ function SheetSplitNavigator({
     () => new Map(),
   );
   const latestRef = useRef({
+    rootDetailKey: null as string | null,
     focusedKey: undefined as string | undefined,
-    isCollapsed: splitLayout.isCollapsed,
-    displayMode: splitLayout.displayMode,
-    showsInspector: false,
+    isCollapsed: false,
+    displayMode: "sidebarBesideDetail" as Exclude<SplitDisplayMode, "automatic">,
+    inspectorColumnSupported: false,
+    inspectorSheetOpen: false,
     hasInspector: false,
     isInspectorVisible: false,
   });
@@ -260,7 +272,7 @@ function SheetSplitNavigator({
   useLayoutEffect(() => {
     const subscription = split.addOnInspectorHiddenListener(() => {
       setInspectorRequest(undefined);
-      setShowsInspector(false);
+      setInspectorVisibility(closeInspectorVisibility);
     });
     return () => {
       subscription.remove();
@@ -275,17 +287,24 @@ function SheetSplitNavigator({
   }
   const [base = [], ...presented] = groups;
 
+  const rootDetailKey = base[1]?.key ?? null;
   const focused = base[base.length - 1];
   const focusedKey = focused?.key;
   const focusedDescriptor = focusedKey === undefined ? undefined : descriptors[focusedKey];
+  const baseRouteKeys = new Set(base.map((route) => route.key));
 
-  // Selecting a different base detail route hides the previous route's inspector unless the new
-  // route auto-reveals its own (matching apps/mobile's handleSelectDetail).
-  const [lastFocusedKey, setLastFocusedKey] = useState<string | undefined>(focusedKey);
-  if (lastFocusedKey !== focusedKey) {
-    setLastFocusedKey(focusedKey);
-    if (showsInspector) setShowsInspector(false);
-    if (inspectorRequest !== undefined) setInspectorRequest(undefined);
+  // Selecting a different sidebar detail resets inspector visibility (matching apps/mobile's
+  // handleSelectDetail), while pushing/popping within the same detail preserves the 3rd column.
+  let effectiveVisibility = reconcileInspectorVisibility(inspectorVisibility, {
+    rootDetailKey,
+    baseRouteKeys,
+    inspectorColumnSupported,
+  });
+  if (effectiveVisibility !== inspectorVisibility) {
+    setInspectorVisibility(effectiveVisibility);
+    if (inspectorVisibility.rootDetailKey !== rootDetailKey && inspectorRequest !== undefined) {
+      setInspectorRequest(undefined);
+    }
   }
 
   const inspectorRegistry = useMemo<SplitInspectorRegistry>(
@@ -319,13 +338,16 @@ function SheetSplitNavigator({
       revealedByRoute: revealedInspectors,
     })
   ) {
-    const live = new Set(base.map((route) => route.key));
     const next = new Map(
-      [...revealedInspectors].filter(([key]) => live.has(key) || key === focusedKey),
+      [...revealedInspectors].filter(([key]) => baseRouteKeys.has(key) || key === focusedKey),
     );
     next.set(focusedKey, registeredInspector.revealKey!);
     setRevealedInspectors(next);
-    if (!showsInspector) setShowsInspector(true);
+    const revealed = autoRevealInspectorVisibility(effectiveVisibility, focusedKey);
+    if (revealed !== effectiveVisibility) {
+      effectiveVisibility = revealed;
+      setInspectorVisibility(revealed);
+    }
   }
 
   const requestedConfig =
@@ -333,9 +355,18 @@ function SheetSplitNavigator({
   const requestedDescriptor =
     inspectorRequest === undefined ? undefined : descriptors[inspectorRequest.key];
   const isRequestShown =
-    (requestedConfig !== undefined && requestedConfig.panes.length > 0) ||
-    (requestedDescriptor !== undefined && isInspector(requestedDescriptor.options.inspector));
-  const isInspectorVisible = (showsInspector || isRequestShown) && hasInspector;
+    inspectorRequest !== undefined &&
+    inspectorRequest.key === focusedKey &&
+    ((requestedConfig !== undefined && requestedConfig.panes.length > 0) ||
+      (requestedDescriptor !== undefined && isInspector(requestedDescriptor.options.inspector)));
+  const isInspectorColumnVisible =
+    inspectorColumnSupported && (effectiveVisibility.showsColumn || isRequestShown) && hasInspector;
+  const inspectorSheetOpen =
+    !inspectorColumnSupported &&
+    focusedKey !== undefined &&
+    (effectiveVisibility.sheetRouteKey === focusedKey || isRequestShown) &&
+    hasInspector;
+  const isInspectorVisible = isInspectorColumnVisible || inspectorSheetOpen;
 
   useLayoutEffect(() => {
     if (inspectorRequest === undefined) return;
@@ -349,7 +380,13 @@ function SheetSplitNavigator({
         (latestConfig !== undefined && latestConfig.panes.length > 0) ||
         isInspector(latestOption)
       ) {
-        setShowsInspector(true);
+        setInspectorVisibility((current) =>
+          openInspectorVisibility(current, {
+            rootDetailKey: inspectorRequest.rootDetailKey,
+            focusedKey: inspectorRequest.key,
+            inspectorColumnSupported: latestRef.current.inspectorColumnSupported,
+          }),
+        );
       }
     });
     return () => {
@@ -359,18 +396,22 @@ function SheetSplitNavigator({
 
   useLayoutEffect(() => {
     latestRef.current = {
+      rootDetailKey,
       focusedKey,
       isCollapsed: splitLayout.isCollapsed,
       displayMode: splitLayout.displayMode,
-      showsInspector,
+      inspectorColumnSupported,
+      inspectorSheetOpen,
       hasInspector,
       isInspectorVisible,
     };
   }, [
+    rootDetailKey,
     focusedKey,
     splitLayout.isCollapsed,
     splitLayout.displayMode,
-    showsInspector,
+    inspectorColumnSupported,
+    inspectorSheetOpen,
     hasInspector,
     isInspectorVisible,
   ]);
@@ -394,15 +435,26 @@ function SheetSplitNavigator({
   const showInspector = useCallback(() => {
     const key = latestRef.current.focusedKey;
     if (key !== undefined) {
-      setInspectorRequest({ key });
+      setInspectorRequest({ key, rootDetailKey: latestRef.current.rootDetailKey });
     }
   }, []);
   const hideInspector = useCallback(() => {
     setInspectorRequest(undefined);
-    setShowsInspector(false);
+    setInspectorVisibility(closeInspectorVisibility);
   }, []);
+  const closeAndRun = useCallback(
+    (then: () => void) => {
+      if (!latestRef.current.inspectorSheetOpen) {
+        then();
+        return;
+      }
+      hideInspector();
+      setTimeout(then, 0);
+    },
+    [hideInspector],
+  );
   const toggleInspector = useCallback(() => {
-    if (latestRef.current.showsInspector) {
+    if (latestRef.current.isInspectorVisible) {
       hideInspector();
     } else {
       showInspector();
@@ -531,7 +583,7 @@ function SheetSplitNavigator({
                 return (
                   <Activity key={pane.key} mode={active ? "visible" : "hidden"}>
                     <InspectorPaneContext.Provider
-                      value={{ active, presentedInSheet, close: hideInspector }}
+                      value={{ active, presentedInSheet, close: hideInspector, closeAndRun }}
                     >
                       <View layout={{ flex: 1 }}>{pane.render()}</View>
                     </InspectorPaneContext.Provider>
@@ -552,7 +604,7 @@ function SheetSplitNavigator({
         >
           <SplitRoleContext.Provider value="inspector">
             <InspectorPaneContext.Provider
-              value={{ active: true, presentedInSheet, close: hideInspector }}
+              value={{ active: true, presentedInSheet, close: hideInspector, closeAndRun }}
             >
               {optionInspector}
             </InspectorPaneContext.Provider>
@@ -563,7 +615,6 @@ function SheetSplitNavigator({
     return null;
   };
   const inspectorColumnContent = inspectorColumnSupported ? renderInspectorInner(false) : null;
-  const inspectorSheetOpen = !inspectorColumnSupported && isInspectorVisible;
   const inspectorSheetContent = inspectorSheetOpen ? renderInspectorInner(true) : null;
 
   const sheetStackOf = (routes: Route[]) => (
@@ -610,7 +661,7 @@ function SheetSplitNavigator({
             sidebarWidth={sidebarWidth}
             minimumSidebarWidth={minimumSidebarWidth}
             maximumSidebarWidth={maximumSidebarWidth}
-            inspectorVisible={inspectorColumnSupported && isInspectorVisible}
+            inspectorVisible={isInspectorColumnVisible}
             inspectorWidth={inspectorWidth}
             minimumDetailWidth={minimumDetailWidth}
             layout={{ flex: 1 }}

@@ -10,6 +10,7 @@ import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navi
 import { Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../../i18n/messages.ts";
+import { useInspectorPane } from "../../../navigation/splitView.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { GroupedRow, GroupedSection } from "../../../ui/Grouped.tsx";
 import { NavigationBar } from "../../../ui/NavigationBar.tsx";
@@ -45,7 +46,12 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
   const noWrite = m(msg("This connection cannot change source control."));
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const routeParams = useRoute().params as DetailRoutes["GitOverview"];
+  const inspectorPane = useInspectorPane();
   const inspector = props?.inspector;
+  const openFromInspector = (present: () => void) => {
+    if (inspectorPane?.presentedInSheet) inspectorPane.closeAndRun(present);
+    else present();
+  };
   const environmentId = inspector?.environmentId ?? routeParams.environmentId;
   const threadId = inspector?.threadId ?? routeParams.threadId;
   const [threadRef] = useState(() => ({
@@ -101,12 +107,12 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
   const press = (item: GitActionMenuItem) => {
     if (item.disabled || target === null) return;
     if (item.kind === "open_pr") {
-      openExistingPullRequest(navigation, target, status);
+      openFromInspector(() => openExistingPullRequest(navigation, target, status));
       return;
     }
     if (!git.canWrite) return;
     if (item.dialogAction === "commit") {
-      navigation.push("GitCommit", threadRef);
+      openFromInspector(() => navigation.push("GitCommit", threadRef));
       return;
     }
     const action = item.dialogAction === "push" ? "push" : "create_pr";
@@ -198,9 +204,9 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             chevron
             onPress={() => {
               if (inspector?.onReviewChanges !== undefined) {
-                inspector.onReviewChanges();
+                openFromInspector(inspector.onReviewChanges);
               } else if (inspector !== undefined) {
-                navigation.push("ThreadReview", threadRef);
+                openFromInspector(() => navigation.push("ThreadReview", threadRef));
               } else {
                 navigation.replace("ThreadReview", threadRef);
               }
@@ -216,7 +222,7 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
             }
             disabled={busy || !isRepo}
             chevron
-            onPress={() => navigation.push("GitBranches", threadRef)}
+            onPress={() => openFromInspector(() => navigation.push("GitBranches", threadRef))}
           />
         </GroupedSection>
         {worktreePath === null ? null : (

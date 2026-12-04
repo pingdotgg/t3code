@@ -1,11 +1,16 @@
 import { describe, expect, it, vi } from "@effect/vitest";
 
 import {
+  autoRevealInspectorVisibility,
   clearTabSplitLayout,
+  closeInspectorVisibility,
+  EMPTY_INSPECTOR_VISIBILITY_STATE,
   EMPTY_MOUNTED_INSPECTOR_STATE,
   FILE_INSPECTOR_MIN_VIEWPORT_WIDTH,
   getTabSplitController,
   getTabSplitLayout,
+  openInspectorVisibility,
+  reconcileInspectorVisibility,
   reconcileMountedInspectorPanes,
   registerTabSplitController,
   reportTabSplitLayout,
@@ -298,5 +303,172 @@ describe("supportsInspectorColumn", () => {
     expect(supportsInspectorColumn({ isCollapsed: false, containerWidth: 0, fallback: true })).toBe(
       true,
     );
+  });
+});
+
+describe("inspector visibility state machine", () => {
+  it("preserves inspector column across detail pushes and pops within the same root detail", () => {
+    const opened = openInspectorVisibility(EMPTY_INSPECTOR_VISIBILITY_STATE, {
+      rootDetailKey: "Thread-1",
+      focusedKey: "Thread-1",
+      inspectorColumnSupported: true,
+    });
+    expect(opened).toEqual({
+      rootDetailKey: "Thread-1",
+      showsColumn: true,
+      sheetRouteKey: null,
+      autoRevealedRouteKey: null,
+    });
+
+    // Push ThreadFile from Thread: root detail stays Thread-1 -> inspector column stays open.
+    const pushedFile = reconcileInspectorVisibility(opened, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1", "ThreadFile-1"]),
+      inspectorColumnSupported: true,
+    });
+    expect(pushedFile).toBe(opened);
+
+    // Push full-screen ThreadTerminal (no inspector) then pop back to Thread: still preserved.
+    const pushedTerminal = reconcileInspectorVisibility(opened, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1", "ThreadTerminal-1"]),
+      inspectorColumnSupported: true,
+    });
+    expect(pushedTerminal.showsColumn).toBe(true);
+
+    const poppedBack = reconcileInspectorVisibility(pushedTerminal, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1"]),
+      inspectorColumnSupported: true,
+    });
+    expect(poppedBack.showsColumn).toBe(true);
+  });
+
+  it("resets inspector visibility when switching root detail from the sidebar", () => {
+    const opened = openInspectorVisibility(EMPTY_INSPECTOR_VISIBILITY_STATE, {
+      rootDetailKey: "Thread-1",
+      focusedKey: "Thread-1",
+      inspectorColumnSupported: true,
+    });
+
+    const switchedThread = reconcileInspectorVisibility(opened, {
+      rootDetailKey: "Thread-2",
+      baseRouteKeys: new Set(["Chats", "Thread-2"]),
+      inspectorColumnSupported: true,
+    });
+    expect(switchedThread).toEqual({
+      rootDetailKey: "Thread-2",
+      showsColumn: false,
+      sheetRouteKey: null,
+      autoRevealedRouteKey: null,
+    });
+
+    // Returning to empty detail placeholder (rootDetailKey = null) also resets cleanly.
+    const openedAgain = openInspectorVisibility(switchedThread, {
+      rootDetailKey: "Thread-2",
+      focusedKey: "Thread-2",
+      inspectorColumnSupported: true,
+    });
+    const emptyDetail = reconcileInspectorVisibility(openedAgain, {
+      rootDetailKey: null,
+      baseRouteKeys: new Set(["Chats"]),
+      inspectorColumnSupported: true,
+    });
+    expect(emptyDetail).toEqual(EMPTY_INSPECTOR_VISIBILITY_STATE);
+  });
+
+  it("clears auto-revealed inspector on pop without clobbering user-opened parent inspectors", () => {
+    // Case A: Thread had NO inspector open -> push ThreadReview (auto-reveals) -> pop back closes.
+    const initial = reconcileInspectorVisibility(EMPTY_INSPECTOR_VISIBILITY_STATE, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1"]),
+      inspectorColumnSupported: true,
+    });
+    const autoOpened = autoRevealInspectorVisibility(initial, "ThreadReview-1");
+    expect(autoOpened).toEqual({
+      rootDetailKey: "Thread-1",
+      showsColumn: true,
+      sheetRouteKey: null,
+      autoRevealedRouteKey: "ThreadReview-1",
+    });
+
+    const whileOnReview = reconcileInspectorVisibility(autoOpened, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1", "ThreadReview-1"]),
+      inspectorColumnSupported: true,
+    });
+    expect(whileOnReview.showsColumn).toBe(true);
+
+    const afterPopReview = reconcileInspectorVisibility(whileOnReview, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1"]),
+      inspectorColumnSupported: true,
+    });
+    expect(afterPopReview.showsColumn).toBe(false);
+    expect(afterPopReview.autoRevealedRouteKey).toBeNull();
+
+    // Case B: Thread ALREADY had inspector open -> maximize ThreadReview -> pop back restores it.
+    const userOpened = openInspectorVisibility(initial, {
+      rootDetailKey: "Thread-1",
+      focusedKey: "Thread-1",
+      inspectorColumnSupported: true,
+    });
+    const reviewAutoNoop = autoRevealInspectorVisibility(userOpened, "ThreadReview-2");
+    expect(reviewAutoNoop).toBe(userOpened);
+    expect(reviewAutoNoop.autoRevealedRouteKey).toBeNull();
+
+    const afterPopMaximized = reconcileInspectorVisibility(reviewAutoNoop, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1"]),
+      inspectorColumnSupported: true,
+    });
+    expect(afterPopMaximized.showsColumn).toBe(true);
+  });
+
+  it("handles Duo Landscape <-> Portrait rotation and sheet -> column promotion cleanly", () => {
+    // 1. Open in Landscape column -> rotate to Portrait: no sheet opens, column preference stays true.
+    const landscapeOpen = openInspectorVisibility(EMPTY_INSPECTOR_VISIBILITY_STATE, {
+      rootDetailKey: "Thread-1",
+      focusedKey: "Thread-1",
+      inspectorColumnSupported: true,
+    });
+    const rotatedToPortrait = reconcileInspectorVisibility(landscapeOpen, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1"]),
+      inspectorColumnSupported: false,
+    });
+    expect(rotatedToPortrait.showsColumn).toBe(true);
+    expect(rotatedToPortrait.sheetRouteKey).toBeNull();
+
+    // Rotate back to Landscape -> column automatically returns.
+    const rotatedBackToLandscape = reconcileInspectorVisibility(rotatedToPortrait, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1"]),
+      inspectorColumnSupported: true,
+    });
+    expect(rotatedBackToLandscape.showsColumn).toBe(true);
+    expect(rotatedBackToLandscape.sheetRouteKey).toBeNull();
+
+    // 2. Open explicitly as a bottom sheet in Portrait -> rotate to Landscape: promotes into column.
+    const portraitSheet = openInspectorVisibility(EMPTY_INSPECTOR_VISIBILITY_STATE, {
+      rootDetailKey: "Thread-1",
+      focusedKey: "Thread-1",
+      inspectorColumnSupported: false,
+    });
+    expect(portraitSheet.showsColumn).toBe(true);
+    expect(portraitSheet.sheetRouteKey).toBe("Thread-1");
+
+    const promotedToColumn = reconcileInspectorVisibility(portraitSheet, {
+      rootDetailKey: "Thread-1",
+      baseRouteKeys: new Set(["Chats", "Thread-1"]),
+      inspectorColumnSupported: true,
+    });
+    expect(promotedToColumn.showsColumn).toBe(true);
+    expect(promotedToColumn.sheetRouteKey).toBeNull();
+
+    // Explicit close clears both column preference and sheet route.
+    const closed = closeInspectorVisibility(portraitSheet);
+    expect(closed.showsColumn).toBe(false);
+    expect(closed.sheetRouteKey).toBeNull();
   });
 });

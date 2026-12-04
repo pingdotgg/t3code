@@ -581,10 +581,9 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     <ThreadFilesInspectorPane
                       environmentId={environmentId}
                       threadId={threadId}
-                      onSelectFile={(path) => {
-                        if (!canUseInspectorColumn) split?.hideInspector();
-                        navigation.push("ThreadFile", { environmentId, threadId, path });
-                      }}
+                      onSelectFile={(path) =>
+                        navigation.push("ThreadFile", { environmentId, threadId, path })
+                      }
                     />
                   ),
                 },
@@ -601,7 +600,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     if (canUseInspectorColumn) {
                       openInspectorMode("review");
                     } else {
-                      split?.hideInspector();
                       navigation.push("ThreadReview", { environmentId, threadId });
                     }
                   },
@@ -618,7 +616,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   environmentId,
                   threadId,
                   onMaximize: () => {
-                    split?.hideInspector();
                     navigation.push("ThreadReview", { environmentId, threadId });
                   },
                 }}
@@ -636,7 +633,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   terminalId: inspectorTerminalId,
                   onSelectTerminalId: setInspectorTerminalId,
                   onMaximize: (activeTerminalId) => {
-                    split?.hideInspector();
                     navigation.push("ThreadTerminal", {
                       environmentId,
                       threadId,
@@ -668,7 +664,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   threadId,
                   onClose: () => split?.hideInspector(),
                   onMaximize: (tabId) => {
-                    split?.hideInspector();
                     navigation.push("ThreadBrowserPreview", {
                       environmentId,
                       threadId,
@@ -690,7 +685,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                   threadId,
                   onClose: () => split?.hideInspector(),
                   onMaximize: (deviceKey) => {
-                    split?.hideInspector();
                     navigation.push("ThreadDevicePreview", {
                       environmentId,
                       threadId,
@@ -721,7 +715,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                             url: previewTarget.url,
                             onClose: () => split?.hideInspector(),
                             onMaximize: (url) => {
-                              split?.hideInspector();
                               navigation.push("ThreadLocalPreview", {
                                 environmentId: previewTarget.environmentId,
                                 url,
@@ -744,7 +737,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                               ? {}
                               : { title: previewTarget.title }),
                             onMaximize: () => {
-                              split?.hideInspector();
                               navigation.push("LinkedThread", {
                                 viaEnvironmentId: previewTarget.viaEnvironmentId,
                                 environmentId: previewTarget.environmentId,
@@ -768,7 +760,6 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                           title: previewTarget.title,
                           subtitle: "",
                           onMaximize: () => {
-                            split?.hideInspector();
                             navigation.push("Thread", {
                               environmentId: previewTarget.environmentId,
                               threadId: previewTarget.threadId,
