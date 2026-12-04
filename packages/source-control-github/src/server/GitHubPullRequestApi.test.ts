@@ -3233,6 +3233,67 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("revalidates the action-required workflow runs read with its ETag", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockImplementation((call) => {
+        if (call.kind === "graphql") return Effect.succeed(output(encodeJson(heads([7]))));
+        if (call.ifNoneMatch === 'W/"runs-v1"') {
+          return Effect.succeed(output("", false, false, {}, 304));
+        }
+        return Effect.succeed(
+          output(encodeJson(workflowRuns([10])), false, false, { etag: 'W/"runs-v1"' }),
+        );
+      });
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const read = cli.listWorkflowRunsRequiringApproval({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        headSha: "abc123",
+        headBranch: "feat/page",
+        headRepositoryOwner: "octocat",
+        isCrossRepository: true,
+      });
+
+      yield* read;
+      const second = yield* read;
+
+      expect(second.map((run) => run.id)).toEqual([10]);
+      expect(restCallsTo("actions/runs?")[1]).toMatchObject({ ifNoneMatch: 'W/"runs-v1"' });
+    }),
+  );
+
+  it.effect("leaves an app credential unpinned so the policy can hand it to the gh login", () =>
+    Effect.gen(function* () {
+      mockedCredential.mockReturnValue(
+        Effect.succeed({ token: Redacted.make("app"), fingerprint: "app", source: "app" }),
+      );
+      const pins: Array<unknown> = [];
+      mockedExecute.mockImplementation((call) =>
+        Effect.gen(function* () {
+          if (call.kind === "graphql") return output(encodeJson(heads([7])));
+          pins.push(yield* GitHubRequestPolicy.PinnedGitHubCredential);
+          return output(encodeJson(workflowRuns([10])), false, false, { etag: 'W/"runs-v1"' });
+        }),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      yield* cli.listWorkflowRunsRequiringApproval({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        headSha: "abc123",
+        headBranch: "feat/page",
+        headRepositoryOwner: "octocat",
+        isCrossRepository: true,
+      });
+
+      expect(pins).toEqual([null]);
+    }),
+  );
+
   it.effect.each([true, false])(
     "refuses a stale workflow approval after the head changes (fork: %s)",
     (isCrossRepository) =>
