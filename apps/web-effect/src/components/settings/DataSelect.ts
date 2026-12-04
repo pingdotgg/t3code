@@ -22,6 +22,11 @@ const Choice = Schema.Struct({
   /** The list's own wording when it differs, as "Comfortable (default)" beside "Comfortable". */
   menuLabel: Schema.optional(Schema.String),
   description: Schema.optional(Schema.String),
+  /**
+   * What the trigger shows once this is picked, when it isn't `label`: text, then muted text, as
+   * apps/web's cloud destination "OpenAI" + " via {environment}".
+   */
+  trigger: Schema.optional(Schema.Struct({ text: Schema.String, muted: Schema.String })),
   /** Muted text at the item's end, as apps/web's viewport sizes. */
   detail: Schema.optional(Schema.String),
   /** The heading of the run of choices this one belongs to, as apps/web's `SelectGroupLabel`. */
@@ -176,9 +181,8 @@ export const DataSelectComponent = Html.component({
         : $.evolve({ open: false }).emit(DataSelectEvents.Picked({ value })),
   },
   view: (h, model) => {
-    const pickedRedaction = h.props.choices.find(
-      (choice) => choice.value === h.props.value,
-    )?.redaction;
+    const picked = h.props.choices.find((choice) => choice.value === h.props.value);
+    const pickedRedaction = picked?.redaction;
     return Select.Root(h, {
       props: {
         open: model.open,
@@ -219,9 +223,21 @@ export const DataSelectComponent = Html.component({
                   size: "sm",
                   width: h.props.width ?? "w-full sm:w-auto sm:min-w-40",
                   icon:
-                    h.props.iconSet !== undefined && h.props.value !== null
-                      ? triggerIcon(h, h.props.iconSet, h.props.value)
-                      : null,
+                    h.props.iconSet === undefined
+                      ? null
+                      : h.props.value !== null
+                        ? triggerIcon(h, h.props.iconSet, h.props.value)
+                        : // apps/web: an unset "Transcribe with" shows the mic-off icon too.
+                          h.props.iconSet === "voice-destination"
+                          ? triggerIcon(h, h.props.iconSet, "off")
+                          : null,
+                  value:
+                    picked?.trigger === undefined
+                      ? undefined
+                      : h.span.children(
+                          picked.trigger.text,
+                          h.span.class("text-muted-foreground").children(picked.trigger.muted),
+                        ),
                 })
                   .attr("aria-label", h.props.label)
                   .class(h.props.placeholderAsValue ? "[&_[data-placeholder]]:text-foreground" : "")
@@ -273,6 +289,13 @@ export const DataSelectComponent = Html.component({
                           value: choice.value,
                         })
                         .key(choice.value)
+                        // apps/web names a cloud item "OpenAI via {environment}" beside its short text.
+                        .attr(
+                          "aria-label",
+                          h.props.iconSet === "voice-destination" && choice.menuLabel !== undefined
+                            ? choice.label
+                            : undefined,
+                        )
                         .children(
                           choiceIcon(h, h.props.iconSet, choice.value),
                           select

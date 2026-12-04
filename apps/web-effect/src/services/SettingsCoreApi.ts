@@ -7,7 +7,6 @@ import {
   type ClientSettingsPatch,
   EDITORS,
   EditorId,
-  EnvironmentId,
   EnvironmentSpeechModels,
   EnvironmentSpeechStatus,
   CloudSpeechKeys,
@@ -39,6 +38,12 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { HttpClientRequest, HttpClientResponse } from "effect/http";
 
+import {
+  activeAudioChoice,
+  AudioChoice,
+  pendingAudioGrant,
+  voiceAudioGrantSavedKey,
+} from "@t3tools/client-runtime/voice-input";
 import { storedJson, storedString, type StoredValue } from "../lib/storage.ts";
 import {
   errorMessage,
@@ -311,9 +316,18 @@ function newGrantId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 }
 
-/** Reads apps/web's voice consent grants, including choices only apps/web can make (cloud, device). */
-const isCloudSpeechProvider = Schema.is(CloudSpeechProvider);
+const decodeAudioChoice = Schema.decodeUnknownOption(AudioChoice);
 
+/** A pending cloud choice's saved marker: null when absent, undefined when storage is blocked. */
+function readSaveMarker(id: string): string | null | undefined {
+  try {
+    return window.localStorage.getItem(voiceAudioGrantSavedKey(id));
+  } catch {
+    return undefined;
+  }
+}
+
+/** Reads apps/web's voice consent grants, including choices only apps/web can make (device). */
 function readVoicePreferences(): Pick<
   CoreDevicePreferences,
   | "voiceDestination"
@@ -322,35 +336,22 @@ function readVoicePreferences(): Pick<
   | "voiceCloudModel"
   | "voiceCleanupEnabled"
 > {
-  const choice = readUnknown(storedVoiceAudioGrant);
-  const grant =
-    isRecord(choice) && isRecord(choice.pending)
-      ? choice.pending
-      : isRecord(choice)
-        ? choice
-        : null;
-  const destination = grant && isRecord(grant.destination) ? grant.destination : null;
-  const kind = destination?.kind;
-  // apps/web's stored grant is untyped JSON; its environment id is trusted as written.
-  const environmentId =
-    destination && typeof destination.environmentId === "string"
-      ? EnvironmentId.make(destination.environmentId)
-      : null;
+  // apps/web's useAudioChoice: a value it can't decode is no choice, and a pending cloud choice
+  // applies only once its key was saved.
+  const stored = Option.getOrNull(decodeAudioChoice(readUnknown(storedVoiceAudioGrant)));
+  const pending = stored === null ? null : pendingAudioGrant(stored);
+  const choice = activeAudioChoice(stored, pending === null ? null : readSaveMarker(pending.id));
+  const destination = choice === null || choice === "off" ? null : choice.destination;
   const cleanup = readUnknown(storedVoiceCleanupGrant);
   return {
-    voiceDestination:
-      kind === "environment" || kind === "cloud" || kind === "device"
-        ? kind
-        : choice === null
-          ? "unset"
-          : "off",
-    voiceEnvironmentId: environmentId,
-    voiceCloudProvider:
-      kind === "cloud" && isCloudSpeechProvider(destination?.provider)
-        ? destination.provider
-        : null,
+    voiceDestination: destination?.kind ?? (choice === null ? "unset" : "off"),
+    voiceEnvironmentId:
+      destination === null || destination.kind === "device" ? null : destination.environmentId,
+    voiceCloudProvider: destination?.kind === "cloud" ? destination.provider : null,
     voiceCloudModel:
-      kind === "cloud" && typeof destination?.model === "string" ? destination.model : null,
+      destination?.kind === "cloud" && destination.provider === "openrouter"
+        ? destination.model
+        : null,
     voiceCleanupEnabled: typeof cleanup === "string" && cleanup.length > 0,
   };
 }

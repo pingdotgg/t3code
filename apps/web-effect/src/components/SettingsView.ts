@@ -247,6 +247,8 @@ export const SettingsModel = Schema.Struct({
 export type SettingsModel = typeof SettingsModel.Type;
 
 export const SettingsMessage = UiSchema.TaggedEnum({
+  /** apps/web's settings `#hash`: the setting a link names, revealed once, then the hash dropped. */
+  OpenedHashTarget: { targetId: Schema.String },
   ReceivedJump: {
     seq: Schema.Number,
     targetId: Schema.String,
@@ -724,6 +726,16 @@ const SettingsViewBase = SettingsDef.make({
         );
   },
   update: {
+    OpenedHashTarget: ($, { targetId }) =>
+      $.evolve({ scrollTarget: targetId }).run(
+        Router.replace(
+          AppRoute,
+          AppRoute.SettingsSection({
+            params: { section: $.props.section },
+            search: { project: $.props.projectScope ?? undefined },
+          }),
+        ).pipe(Command.asNoop),
+      ),
     OpenedAccessPicker: ($) => $.evolve({ accessPickerOpen: true }),
     ClosedAccessPicker: ($) => $.evolve({ accessPickerOpen: false }),
     SelectedEnvironment: ($, { environmentId }) =>
@@ -865,6 +877,14 @@ const SettingsViewBase = SettingsDef.make({
     FailedAction: ($, { message }) => $.evolve({ error: message }),
   },
   subscriptions: ($) => [
+    Subscription.make(
+      "settings-hash-target",
+      Stream.unwrap(Effect.map(Router.Router, (router) => router.changes)).pipe(
+        Stream.map((location) => location.hash.replace(/^#/, "")),
+        Stream.filter((targetId) => targetId !== ""),
+        Stream.map((targetId) => SettingsMessage.OpenedHashTarget({ targetId })),
+      ),
+    ),
     // apps/web's WSL backend row shows once the desktop reports WSL, or a failure to read it;
     // search offers it on the same terms.
     isElectron &&

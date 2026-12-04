@@ -1356,9 +1356,20 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
             msg`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`,
           ),
           menuLabel: CLOUD_SPEECH_LABELS[provider],
+          trigger: { text: CLOUD_SPEECH_LABELS[provider], muted: ` via ${environmentLabel}` },
           group: m(msg`Cloud via ${{ environment: environmentLabel }}`),
         }))
       : [];
+  // apps/web's trigger for a cloud choice it can't offer here: "OpenAI via unavailable environment".
+  const unavailableCloudTrigger =
+    cloudProvider === null
+      ? {}
+      : {
+          trigger: {
+            text: CLOUD_SPEECH_LABELS[cloudProvider],
+            muted: ` via ${m(msg("unavailable environment"))}`,
+          },
+        };
   const destinationOptions = [
     { value: "off", label: m(msg("Off")) },
     // apps/web's Apple Speech choice: dictation on this Mac, in the desktop app only.
@@ -1374,7 +1385,13 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       : []),
     ...cloudChoices,
     ...((destination === "environment" || cloudProvider !== null) && !chosenHere
-      ? [{ value: destinationValue, label: m(msg("Chosen environment (unavailable)")) }]
+      ? [
+          {
+            value: destinationValue,
+            label: m(msg("Chosen environment (unavailable)")),
+            ...unavailableCloudTrigger,
+          },
+        ]
       : []),
     ...(destinationValue === "other"
       ? [

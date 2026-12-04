@@ -766,6 +766,8 @@ export const ThreadMeta = Schema.Struct({
   extensionStatuses: Schema.Array(Schema.Struct({ key: Schema.String, text: Schema.String })),
   /** The thread's worktree is still being made, or failed before its first run started. */
   worktreePending: Schema.Boolean,
+  /** apps/web's activeRuntime status (deriveThreadStructureRuntime), null before the thread ran. */
+  runtimeStatus: Schema.NullOr(Schema.String),
 });
 export type ThreadMeta = typeof ThreadMeta.Type;
 
@@ -802,6 +804,7 @@ export const emptyThreadMeta: ThreadMeta = {
   pendingQuestions: [],
   extensionStatuses: [],
   worktreePending: false,
+  runtimeStatus: null,
 };
 
 const iso = (value: DateTime.Utc | null | undefined): string =>
@@ -3156,6 +3159,7 @@ export function projectThreadSnapshot(
         projection.thread.worktreePath,
         projection.runs,
       ),
+      runtimeStatus: runtime?.status ?? null,
     },
   };
 }

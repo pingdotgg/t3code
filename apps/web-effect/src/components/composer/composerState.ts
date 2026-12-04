@@ -949,6 +949,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   StartedVoice: {},
   NeededVoiceModel: { modelId: Schema.String, benchmarkTier: SpeechBenchmarkTier },
   UnavailableVoice: { reason: Schema.String },
+  /** No destination is chosen yet, so the mic opened Voice settings instead of recording. */
+  NeededVoiceDestination: {},
+  /** Voice input is off on this device, so nothing recorded. */
+  FoundVoiceOff: {},
   SucceededStopVoice: { text: Schema.String, cleanUp: Schema.Boolean },
   SucceededCleanUpVoice: { text: Schema.String },
   FailedCleanUpVoice: {},

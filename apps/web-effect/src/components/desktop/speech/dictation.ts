@@ -5,34 +5,108 @@ import {
   type SpeechTranscriptionOptions,
 } from "@t3tools/contracts";
 import { resolveSpeechVocabulary } from "@t3tools/shared/speech";
+import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
 import { desktopBridge } from "../../../lib/desktop.ts";
-import type * as ComposerApi from "../../../services/ComposerApi.ts";
+import * as ComposerApi from "../../../services/ComposerApi.ts";
 import type * as SettingsCoreApi from "../../../services/SettingsCoreApi.ts";
 import { microphoneOrder } from "../../../domain/composer/microphones.ts";
+import {
+  type CoreDevicePreferences,
+  DEFAULT_CORE_DEVICE_PREFERENCES,
+} from "../../../domain/settings/CoreSettingsDomain.ts";
 import { AppleSpeechError, appleSpeechBridge, transcribeWithAppleSpeech } from "./appleSpeech.ts";
+
+/**
+ * apps/web's useVoiceTranscriptionDestination: where this device's audio goes, from its consent
+ * grant. Nothing is inferred from the draft's environment for a cloud provider.
+ */
+export type VoiceDestination =
+  | { readonly _tag: "Unset" }
+  | { readonly _tag: "Off" }
+  | { readonly _tag: "Device" }
+  | { readonly _tag: "Environment" }
+  | { readonly _tag: "Cloud"; readonly target: ComposerApi.CloudVoiceTarget };
+
+type CloudPreferences = Pick<
+  CoreDevicePreferences,
+  "voiceDestination" | "voiceEnvironmentId" | "voiceCloudProvider" | "voiceCloudModel"
+>;
+
+const sameCloudChoice = (left: CloudPreferences, right: CloudPreferences) =>
+  left.voiceDestination === right.voiceDestination &&
+  left.voiceEnvironmentId === right.voiceEnvironmentId &&
+  left.voiceCloudProvider === right.voiceCloudProvider &&
+  left.voiceCloudModel === right.voiceCloudModel;
+
+const devicePreferences = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
+  Stream.runHead(core.devicePreferences).pipe(
+    Effect.map(Option.getOrElse(() => DEFAULT_CORE_DEVICE_PREFERENCES)),
+  );
+
+export const voiceDestination = Effect.fn("dictation.destination")(function* (
+  core: SettingsCoreApi.SettingsCoreApi["Service"],
+): Effect.fn.Return<VoiceDestination> {
+  const preferences = yield* devicePreferences(core);
+  switch (preferences.voiceDestination) {
+    case "unset":
+      return { _tag: "Unset" };
+    case "off":
+      return { _tag: "Off" };
+    // Apple Speech is in the macOS desktop app only; elsewhere the choice records nothing.
+    case "device":
+      return appleSpeechBridge ? { _tag: "Device" } : { _tag: "Off" };
+    case "environment":
+      return { _tag: "Environment" };
+    case "cloud": {
+      const { voiceEnvironmentId: environmentId, voiceCloudProvider: provider } = preferences;
+      if (environmentId === null || provider === null) return { _tag: "Off" };
+      return {
+        _tag: "Cloud",
+        target: {
+          environmentId,
+          provider,
+          model: provider === "openrouter" ? preferences.voiceCloudModel : null,
+          // apps/web's bindAudioGrant: the recording is bound to the choice that started it.
+          stillChosen: devicePreferences(core).pipe(
+            Effect.map((current) => sameCloudChoice(current, preferences)),
+          ),
+        },
+      };
+    }
+  }
+});
 
 /** Whether this device chose Apple Speech, which only the macOS desktop app offers. */
 export const dictatesOnDevice = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
-  appleSpeechBridge
-    ? Stream.runHead(core.devicePreferences).pipe(
-        Effect.map(
-          (preferences) =>
-            Option.isSome(preferences) && preferences.value.voiceDestination === "device",
-        ),
-      )
-    : Effect.succeed(false);
+  voiceDestination(core).pipe(Effect.map((destination) => destination._tag === "Device"));
 
-/** Whether dictation works here: Apple Speech on this Mac, or the environment's transcriber. */
+/**
+ * apps/web's `available`: Apple Speech on this Mac, the cloud provider's environment, or the
+ * environment's transcriber. Until a destination is chosen the mic opens Voice settings, which
+ * `offerSetup: false` hides instead, for editors whose draft wouldn't survive the navigation.
+ */
 export const dictationAvailable = Effect.fn("dictation.available")(function* (
   api: ComposerApi.ComposerApi["Service"],
   core: SettingsCoreApi.SettingsCoreApi["Service"],
+  options: { readonly offerSetup?: boolean } = {},
 ) {
-  // Apple Speech dictates on this Mac without the environment's transcriber.
-  return (yield* dictatesOnDevice(core)) || (yield* api.voice.available);
+  const destination = yield* voiceDestination(core);
+  switch (destination._tag) {
+    case "Unset":
+      return options.offerSetup !== false;
+    case "Off":
+      return false;
+    case "Device":
+      return true;
+    case "Cloud":
+      return yield* api.voice.cloudAvailable(destination.target.environmentId);
+    case "Environment":
+      return yield* api.voice.available;
+  }
 });
 
 const clientSettings = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
@@ -71,6 +145,10 @@ const transcriptionOptions = (
 
 export type DictationStart =
   | { readonly _tag: "Recording" }
+  /** No destination chosen yet: apps/web opens Settings → Voice at "Transcribe with". */
+  | { readonly _tag: "NeedsDestination" }
+  /** Voice input is off on this device; nothing records. */
+  | { readonly _tag: "Off" }
   /** The environment has no speech model yet: apps/web offers its setup instead of recording. */
   | {
       readonly _tag: "NeedsModel";
@@ -92,9 +170,38 @@ export const startDictation = Effect.fn("dictation.start")(function* (
 ): Effect.fn.Return<DictationStart, ComposerApi.VoiceCaptureError> {
   const settings = yield* clientSettings(core);
   const microphones = microphoneOrder(settings);
-  if (yield* dictatesOnDevice(core)) {
-    yield* api.voice.start(microphones);
-    return { _tag: "Recording" };
+  const destination = yield* voiceDestination(core);
+  switch (destination._tag) {
+    case "Unset":
+      return { _tag: "NeedsDestination" };
+    case "Off":
+      return { _tag: "Off" };
+    case "Device":
+      yield* api.voice.start(microphones);
+      return { _tag: "Recording" };
+    // apps/web records straight away: no status or model check, and no live stream.
+    case "Cloud": {
+      const { target } = destination;
+      if (target.provider === "openrouter" && target.model === null) {
+        return yield* new ComposerApi.VoiceCaptureError({
+          stage: "prepare",
+          cause: "missing-model",
+          reason: msg("Choose an OpenRouter model in Settings → Voice."),
+        });
+      }
+      yield* api.voice.requireCloudKey(target);
+      yield* api.voice.start(microphones, {
+        transcription: transcriptionOptions(
+          settings,
+          options.cleanup === false ? false : yield* cleanupEnabled(core),
+        ),
+        live: false,
+        cloud: target,
+      });
+      return { _tag: "Recording" };
+    }
+    case "Environment":
+      break;
   }
   const status = yield* api.voice.status;
   if (status !== null && !status.supported) {

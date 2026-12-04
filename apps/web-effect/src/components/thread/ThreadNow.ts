@@ -1,46 +1,116 @@
-import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   BACKGROUND_WORK_STOP_RETRY_AFTER_MS,
   isBackgroundWorkStopPending,
   presentPendingBackgroundWork,
+  presentProviderGoal,
 } from "@t3tools/client-runtime/state/thread-execution";
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { childThreadInputsTitle } from "@t3tools/client-runtime/state/threads";
+import { withVisibleControlCharacters } from "@t3tools/client-runtime/work-log/command-label";
+import { keyedLines, wordsOf } from "@t3tools/client-runtime/work-log/embedded-scripts";
+import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
+import {
+  TERMINAL_PALETTES,
+  terminalOutputSpans,
+  type TerminalSpanStyle,
+} from "@t3tools/shared/terminalOutput";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { msg, type M } from "gt-i18n";
-import { CircleAlert, CircleDashed, RefreshCw, Terminal } from "lucide";
+import { msg, plural, part, type M } from "gt-i18n";
+import {
+  CircleAlert,
+  CircleDashed,
+  CircleStop,
+  MessageCircle,
+  RefreshCw,
+  ShieldQuestionMark,
+  Target,
+  Terminal,
+  TriangleAlert,
+} from "lucide";
 
 import { labelIsCommand, type BackgroundWork } from "../../domain/thread/backgroundWork.ts";
+import type { RunStop } from "../../domain/thread/threadNow.ts";
+import { RuntimeModeValue } from "../../domain/composer/composerSchemas.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
+import { HighlightShellCommand, type ShellToken } from "../../queries/HighlightShellCommand.ts";
+import { ChildThreadInput } from "../../queries/LiveChildThreadInputs.ts";
 import { LiveBackgroundWork } from "../../queries/LiveBackgroundWork.ts";
+import { LiveCommandOutput } from "../../queries/LiveCommandOutput.ts";
+import { LiveRunStop } from "../../queries/LiveRunStop.ts";
+import { LiveThreadGoal } from "../../queries/LiveThreadGoal.ts";
 import { LiveThreadSyncPhase } from "../../queries/LiveThreadSyncPhase.ts";
 import { AppRoute } from "../../routes.ts";
 import { threadApiErrorText, ThreadApi } from "../../services/ThreadApi.ts";
-import { Button, Dialog, InlineButton } from "../../ui/index.ts";
+import { Button, Dialog, InlineButton, inlineButtonClass, Popover, Toast } from "../../ui/index.ts";
 import { LucideIcon } from "../../ui/Lucide.ts";
+import { FollowOutputEnd } from "./mounts.ts";
 
-// apps/web ThreadNow: lines of thread state at the end of the timeline. Ported: the background
-// work line (ThreadActivityBanners backgroundWorkNowItem + BackgroundWorkDetails) and the sync
-// label (ThreadSyncStatus).
+// apps/web ThreadNow: lines of thread state at the end of the timeline, in apps/web's order:
+// what needs you (a subagent's question, a Stop the agent ignored), the thread's work (background
+// work, or a Stop in progress), then the goal. Also the sync label (ThreadSyncStatus).
 
 /** apps/web ThreadNow lineClassName, so every line at the end of the timeline reads as one family. */
 const LINE_CLASS =
   "mx-auto flex w-full min-w-0 max-w-(--chat-content-max-width) items-center gap-1.5 px-1 pb-2 text-xs text-muted-foreground [&_svg]:size-3.5 [&_svg]:shrink-0 pointer-coarse:[&_[data-slot=inline-button]]:relative pointer-coarse:[&_[data-slot=inline-button]]:after:absolute pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-x-1.5 pointer-coarse:[&_[data-slot=inline-button]]:after:-inset-y-3.5 transition-opacity duration-150 ease-out starting:opacity-0 motion-reduce:transition-none";
 
+const Appearance = Schema.Literals(["dark", "light"]);
+
+/** apps/web ThreadNowLine: icon, title, detail, then actions. */
+function nowLine<Msg, R>(
+  h: Html.H<Msg>,
+  line: {
+    readonly key: string;
+    /** Announces the line when it appears; only for something that needs the user. */
+    readonly announce?: boolean;
+    readonly icon: View.Input<Msg, R>;
+    readonly title: View.Input<Msg, R>;
+    readonly description?: View.Input<Msg, R>;
+    readonly actions?: View.Input<Msg, R>;
+  },
+) {
+  return h.div
+    .key(line.key)
+    .attr("role", line.announce === true ? "alert" : undefined)
+    .attr("data-thread-now-line", "true")
+    .class(LINE_CLASS, "items-baseline")
+    .children(
+      h.span
+        .attr("aria-hidden", "true")
+        .class("flex size-3.5 shrink-0 self-center items-center justify-center")
+        .children(line.icon),
+      h.span
+        .class("min-w-0 truncate")
+        .children(
+          line.title,
+          line.description !== undefined &&
+            line.description !== null && [
+              " ",
+              h.span
+                .class("ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80")
+                .children(line.description),
+            ],
+        ),
+      line.actions !== undefined &&
+        h.span.class("ms-1.5 flex shrink-0 items-baseline gap-2.5").children(line.actions),
+    );
+}
+
 const ElapsedMessage = UiSchema.TaggedEnum({ Ticked: { now: Schema.Number } });
 
-/** How long the one task has run; its own component, so the tick repaints only this label. */
-const BackgroundWorkElapsed = Html.component({
-  name: "BackgroundWorkElapsed",
-  props: Schema.Struct({ startedAtMs: Schema.Number }),
+/** Time since `sinceMs`, as apps/web's tickTextContent; its own component, so the tick repaints only it. */
+const Elapsed = Html.component({
+  name: "ThreadNowElapsed",
+  props: Schema.Struct({ sinceMs: Schema.Number }),
   model: Schema.Struct({ now: Schema.NullOr(Schema.Number) }),
   message: ElapsedMessage,
   reads: { i18n: I18n },
@@ -48,7 +118,7 @@ const BackgroundWorkElapsed = Html.component({
   init: () => ({ now: null }),
   update: { Ticked: ($, { now }) => $.evolve({ now }) },
   subscriptions: ({ props }) => [
-    Subscription.make("tick", String(props.startedAtMs), () =>
+    Subscription.make("tick", String(props.sinceMs), () =>
       // The first tick is immediate, so the label reads a time from the start.
       Stream.tick("1 second").pipe(
         Stream.mapEffect(() => Clock.currentTimeMillis),
@@ -63,11 +133,159 @@ const BackgroundWorkElapsed = Html.component({
         model.now === null
           ? ""
           : formatDuration(
-              Math.max(1_000, model.now - h.props.startedAtMs),
+              Math.max(1_000, model.now - h.props.sinceMs),
               messagesFor(h.reads.i18n.locale),
             ),
       ),
 });
+
+// apps/web ShellCommandBlock's word class: a long word breaks anywhere instead of overflowing.
+const WORD_CLASS = "[overflow-wrap:anywhere]";
+
+function tokenStyle(token: ShellToken) {
+  const fontStyle = token.fontStyle ?? 0;
+  return {
+    ...(token.color ? { color: token.color } : {}),
+    ...(fontStyle & 1 ? { fontStyle: "italic" } : {}),
+    ...(fontStyle & 2 ? { fontWeight: "700" } : {}),
+    ...(fontStyle & 4 ? { textDecoration: "underline" } : {}),
+  };
+}
+
+/**
+ * apps/web ShellCommandBlock: a command coloured as shell (or PowerShell) with its embedded
+ * scripts coloured in their language; plain words, laid out the same, until the grammar loads.
+ */
+export const ShellCommandBlock = Html.component({
+  name: "ShellCommandBlock",
+  props: Schema.Struct({ command: Schema.String, appearance: Appearance }),
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({}),
+  queries: {
+    tokens: {
+      query: HighlightShellCommand,
+      args: ({ props }) => {
+        const code = withVisibleControlCharacters(props.command.trim());
+        return code === "" ? undefined : { appearance: props.appearance, code };
+      },
+      restore: false,
+    },
+  },
+})
+  .make({
+    init: () => ({}),
+    update: {},
+    view: (h) => {
+      const code = withVisibleControlCharacters(h.props.command.trim());
+      if (code === "") return h.div.class("contents");
+      const lines = Option.getOrNull(AsyncResult.value(h.queries.tokens));
+      return h.div.class("text-foreground/85").children(
+        lines === null
+          ? code
+              .split(/(\s+)/u)
+              .map((part, index) =>
+                index % 2 === 1 || part === "" ? part : h.span.class(WORD_CLASS).children(part),
+              )
+          : keyedLines(code, lines).map(({ key, tokens, ending }) =>
+              h.span.key(key).children(
+                wordsOf(tokens).map((word) =>
+                  typeof word === "string"
+                    ? word
+                    : h.span
+                        .key(word.key)
+                        .class(WORD_CLASS)
+                        .children(
+                          word.pieces.map((piece) =>
+                            h.span
+                              .key(piece.key)
+                              .style(tokenStyle(piece.token))
+                              .children(piece.text),
+                          ),
+                        ),
+                ),
+                ending,
+              ),
+            ),
+      );
+    },
+  })
+  .pipe(Component.provide(HighlightShellCommand.layer));
+
+/** A terminal span's style, written as the `.style` declarations take it. */
+const terminalSpanStyle = (style: TerminalSpanStyle) => ({
+  ...(style.color === undefined ? {} : { color: style.color }),
+  ...(style.backgroundColor === undefined ? {} : { backgroundColor: style.backgroundColor }),
+  ...(style.fontWeight === undefined ? {} : { fontWeight: style.fontWeight }),
+  ...(style.opacity === undefined ? {} : { opacity: String(style.opacity) }),
+  ...(style.fontStyle === undefined ? {} : { fontStyle: style.fontStyle }),
+  ...(style.textDecorationLine === undefined
+    ? {}
+    : { textDecorationLine: style.textDecorationLine }),
+});
+
+/**
+ * apps/web CommandOutputPanel: a running command's output, streamed while the panel shows and
+ * pinned to its end while the reader follows it.
+ */
+export const CommandOutputPanel = Html.component({
+  name: "CommandOutputPanel",
+  props: Schema.Struct({
+    environmentId: EnvironmentId,
+    threadId: ThreadId,
+    itemId: TurnItemId,
+    appearance: Appearance,
+  }),
+  model: Schema.Struct({}),
+  message: UiSchema.TaggedEnum({}),
+  reads: { i18n: I18n },
+  queries: {
+    output: {
+      query: LiveCommandOutput,
+      args: ({ props }) => ({
+        environmentId: props.environmentId,
+        threadId: props.threadId,
+        itemId: props.itemId,
+      }),
+      restore: false,
+    },
+  },
+})
+  .make({
+    init: () => ({}),
+    update: {},
+    view: (h) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const output = Option.getOrNull(AsyncResult.value(h.queries.output));
+      const error = Option.getOrNull(AsyncResult.error(h.queries.output));
+      const text = output?.text ?? "";
+      if (text.length === 0) {
+        if (error !== null) {
+          return h.div
+            .class("text-destructive")
+            .children(m(msg`Couldn't load output: ${{ error: threadApiErrorText(error) }}`));
+        }
+        if (output === null) {
+          return h.div.class("text-muted-foreground italic").children(m(msg("Loading output…")));
+        }
+        return output.running
+          ? h.div.class("contents")
+          : h.div.class("text-muted-foreground italic").children(m(msg("No output.")));
+      }
+      return h.div
+        .class("max-h-80 overflow-auto text-muted-foreground")
+        .onMount(FollowOutputEnd({}))
+        .children(
+          output?.truncated === true &&
+            h.div.class("italic").children(m(msg("Earlier output not shown"))),
+          terminalOutputSpans(text, TERMINAL_PALETTES[h.props.appearance]).map((span) =>
+            span.style === null
+              ? span.text
+              : h.span.style(terminalSpanStyle(span.style)).children(span.text),
+          ),
+        );
+    },
+  })
+  .pipe(Component.provide(LiveCommandOutput.layer));
 
 export const BackgroundWorkLineMessage = UiSchema.TaggedEnum({
   PressedStop: {},
@@ -91,6 +309,11 @@ const BackgroundWorkLineProps = Schema.Struct({
   threadId: ThreadId,
   /** A live run's Stop is the composer's; without operate access nothing stops. */
   stopDisabled: Schema.Boolean,
+  /** The server streams command output (`commandOutputStreaming`). */
+  streamsOutput: Schema.Boolean,
+  appearance: Appearance,
+  /** A Stop in progress shows in its place; the line stays mounted so its own Stop survives. */
+  hidden: Schema.Boolean,
 });
 
 /** apps/web's Stop on the work line: interrupts the thread, which ends its background work. */
@@ -157,74 +380,87 @@ function label(h: LineH, entry: Entry, text: string) {
   return labelIsCommand(entry.line, text) ? h.span.class("font-mono").children(text) : text;
 }
 
-/** apps/web BackgroundWorkDetails: one section per task, with its command and subagent link. */
-function details(h: LineH, m: M, work: BackgroundWork) {
-  return Dialog.Root(h, {
-    key: "background-work-details",
-    props: { open: true },
-    onEmit: Dialog.events(h, { onClose: () => BackgroundWorkLineMessage.ClosedDetails() }),
-    view: (dialog) =>
-      Dialog.Content(h, dialog, {
-        resolve: m,
-        children: [
-          Dialog.Header(h).children(Dialog.Title(h, dialog).children(m(msg("Background work")))),
-          Dialog.Panel(h).children(
-            h.div.class("space-y-5").children(
-              work.map(({ task, detail }) => {
-                const command = task.command ?? detail?.command ?? undefined;
-                const description = task.description?.trim();
-                const title =
-                  description && description !== command?.trim()
-                    ? description
-                    : command
-                      ? m(msg({ context: "title of a background shell command" })`Command`)
-                      : kindLabel(task.kind, m);
-                const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
-                const remoteChild = task.kind === "subagent" ? (detail?.remoteChild ?? null) : null;
-                return h.section
-                  .key(task.taskId)
-                  .class("space-y-2 text-sm")
-                  .children(
-                    h.div
-                      .class("flex items-baseline justify-between gap-3")
-                      .children(
-                        h.h3.class("font-medium").children(title),
-                        h.span
-                          .class("shrink-0 text-xs text-muted-foreground")
-                          .children(
-                            backgroundWorkHoldsCompletion([task])
-                              ? m(msg({ context: "status of background work" })`Waiting`)
-                              : m(msg({ context: "status of background work" })`Running`),
-                          ),
-                      ),
-                    command &&
-                      h.div
-                        .class(
-                          "rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words",
-                        )
-                        .children(command),
-                    childThreadId !== undefined
-                      ? Button(h, {
-                          size: "sm",
-                          variant: "outline",
-                          onPress: BackgroundWorkLineMessage.PressedOpenSubagent({
-                            threadId: childThreadId,
-                          }),
-                        }).children(m(msg("Open subagent")))
-                      : remoteChild !== null &&
-                          Button(h, {
-                            size: "sm",
-                            variant: "outline",
-                            onPress:
-                              BackgroundWorkLineMessage.PressedOpenRemoteSubagent(remoteChild),
-                          }).children(m(msg("Open subagent"))),
-                  );
+/**
+ * apps/web BackgroundWorkDetails: one section per task, with its highlighted command, the live
+ * output of a command still running, and its subagent link.
+ */
+function detailSections(
+  h: LineH,
+  m: M,
+  work: BackgroundWork,
+  props: typeof BackgroundWorkLineProps.Type,
+) {
+  return h.div.class("space-y-5").children(
+    work.map(({ task, detail }) => {
+      const command = task.command ?? detail?.command ?? undefined;
+      const description = task.description?.trim();
+      const title =
+        description && description !== command?.trim()
+          ? description
+          : command
+            ? m(msg({ context: "title of a background shell command" })`Command`)
+            : kindLabel(task.kind, m);
+      const itemId = task.itemId ?? detail?.commandItemId ?? null;
+      const childThreadId = task.kind === "subagent" ? task.childThreadId : undefined;
+      const remoteChild = task.kind === "subagent" ? (detail?.remoteChild ?? null) : null;
+      return h.section
+        .key(task.taskId)
+        .class("space-y-2 text-sm")
+        .children(
+          h.div
+            .class("flex items-baseline justify-between gap-3")
+            .children(
+              h.h3.class("font-medium").children(title),
+              h.span
+                .class("shrink-0 text-xs text-muted-foreground")
+                .children(
+                  backgroundWorkHoldsCompletion([task])
+                    ? m(msg({ context: "status of background work" })`Waiting`)
+                    : m(msg({ context: "status of background work" })`Running`),
+                ),
+            ),
+          command &&
+            h.div
+              .class(
+                "rounded-md border border-border bg-muted/20 p-3 font-mono text-xs whitespace-pre-wrap break-words",
+              )
+              .children(
+                ShellCommandBlock(h, {
+                  key: `command:${task.taskId}`,
+                  props: { command, appearance: props.appearance },
+                }),
+              ),
+          itemId !== null &&
+            props.streamsOutput &&
+            detail?.running === true &&
+            h.div.class("font-mono text-xs whitespace-pre-wrap break-words").children(
+              CommandOutputPanel(h, {
+                key: `output:${task.taskId}:${itemId}`,
+                props: {
+                  environmentId: props.environmentId,
+                  threadId: task.sourceThreadId ?? detail.threadId,
+                  itemId,
+                  appearance: props.appearance,
+                },
               }),
             ),
-          ),
-        ],
-      }),
-  });
+          childThreadId !== undefined
+            ? Button(h, {
+                size: "sm",
+                variant: "outline",
+                onPress: BackgroundWorkLineMessage.PressedOpenSubagent({
+                  threadId: childThreadId,
+                }),
+              }).children(m(msg("Open subagent")))
+            : remoteChild !== null &&
+                Button(h, {
+                  size: "sm",
+                  variant: "outline",
+                  onPress: BackgroundWorkLineMessage.PressedOpenRemoteSubagent(remoteChild),
+                }).children(m(msg("Open subagent"))),
+        );
+    }),
+  );
 }
 
 /**
@@ -271,7 +507,8 @@ export const BackgroundWorkLine = Html.component({
         $.evolve({ detailsOpen: false }).emit(
           BackgroundWorkLineEvents.RequestedOpenThread({ threadId }),
         ),
-      // App opens it in place when this client reaches that machine, else read-only over the link.
+      // apps/web's useLinkedThreadOpener: App opens it in place when this client reaches that
+      // machine, else read-only over this environment's link.
       PressedOpenRemoteSubagent: ($, { environmentId, threadId }) =>
         $.evolve({ detailsOpen: false }).run(
           Router.push(
@@ -302,11 +539,11 @@ export const BackgroundWorkLine = Html.component({
         work.map((entry) => entry.task),
         m,
       );
-      if (presentation === null) return h.div.class("contents");
-      const rows = presentation.items.map((item) => ({
-        item,
-        entry: work.find((entry) => entry.task.taskId === item.taskId)!,
-      }));
+      if (presentation === null || h.props.hidden) return h.div.class("contents");
+      const rows = presentation.items.flatMap((item) => {
+        const entry = work.find((candidate) => candidate.task.taskId === item.taskId);
+        return entry === undefined ? [] : [{ item, entry }];
+      });
       const [only] = rows.length === 1 ? rows : [];
       const newest = rows
         .filter((row) => row.entry.line?.activity)
@@ -327,8 +564,8 @@ export const BackgroundWorkLine = Html.component({
             : m(msg`Running · ${{ label: "\u0000" }}`)
           )
             .split("\u0000")
-            .flatMap((part, index) =>
-              index === 0 ? [part] : [label(h, only.entry, only.item.label), part],
+            .flatMap((piece, index) =>
+              index === 0 ? [piece] : [label(h, only.entry, only.item.label), piece],
             )
         : presentation.title;
       const description = only
@@ -341,52 +578,480 @@ export const BackgroundWorkLine = Html.component({
               index > 0 ? ", " : "",
               label(h, row.entry, row.item.label),
             ]);
-      return h.div
-        .attr("data-thread-now-line", "true")
-        .attr("data-background-work", "")
-        .class(LINE_CLASS, "items-baseline")
-        .children(
-          h.span
-            .attr("aria-hidden", "true")
-            .class("flex size-3.5 shrink-0 self-center items-center justify-center")
-            .children(
-              LucideIcon(
-                h,
-                rows.every((row) => row.item.kind !== "subagent") ? Terminal : CircleDashed,
-              ),
-            ),
-          h.span
-            .class("min-w-0 truncate")
-            .children(
-              title,
-              description !== null &&
-                (typeof description !== "object" || description.length > 0) && [
-                  " ",
-                  h.span
-                    .class("ms-0.5 text-muted-foreground/60 light:text-muted-foreground/80")
-                    .children(description),
-                ],
-            ),
-          h.span.class("ms-1.5 flex shrink-0 items-baseline gap-2.5").children(
-            startedAtMs !== null &&
-              BackgroundWorkElapsed(h, { key: String(startedAtMs), props: { startedAtMs } }),
-            InlineButton(h, { onPress: BackgroundWorkLineMessage.PressedDetails() }).children(
-              m(msg("Details")),
-            ),
-            InlineButton(h, {
-              disabled: h.props.stopDisabled || isStopping,
-              onPress: BackgroundWorkLineMessage.PressedStop(),
-            }).children(
-              isStopping
-                ? m(msg("Stopping..."))
-                : m(msg({ context: "verb, stops background work" })`Stop`),
-            ),
+      // The kit dialog gives focus back to its trigger, Details, when it closes.
+      const details = Dialog.Root(h, {
+        key: "background-work-details",
+        props: { open: model.detailsOpen },
+        onEmit: Dialog.events(h, {
+          onOpen: () => BackgroundWorkLineMessage.PressedDetails(),
+          onClose: () => BackgroundWorkLineMessage.ClosedDetails(),
+        }),
+        view: (dialog) =>
+          h.span.class("contents").children(
+            dialog
+              .trigger(h.button)
+              .attr("type", "button")
+              .attr("data-slot", "inline-button")
+              .class(inlineButtonClass())
+              .children(m(msg("Details"))),
+            Dialog.Content(h, dialog, {
+              resolve: m,
+              children: [
+                Dialog.Header(h).children(
+                  Dialog.Title(h, dialog).children(m(msg("Background work"))),
+                ),
+                Dialog.Panel(h).children(detailSections(h, m, work, h.props)),
+              ],
+            }),
           ),
-          model.detailsOpen && details(h, m, work),
+      });
+      return h.div
+        .attr("data-background-work", "")
+        .class("contents")
+        .children(
+          nowLine(h, {
+            key: "line",
+            icon: LucideIcon(
+              h,
+              rows.every((row) => row.item.kind !== "subagent") ? Terminal : CircleDashed,
+            ),
+            title,
+            description:
+              description !== null && (typeof description !== "object" || description.length > 0)
+                ? description
+                : undefined,
+            actions: [
+              startedAtMs !== null &&
+                Elapsed(h, { key: String(startedAtMs), props: { sinceMs: startedAtMs } }),
+              details,
+              InlineButton(h, {
+                disabled: h.props.stopDisabled || isStopping,
+                onPress: BackgroundWorkLineMessage.PressedStop(),
+              }).children(
+                isStopping
+                  ? m(msg("Stopping..."))
+                  : m(msg({ context: "verb, stops background work" })`Stop`),
+              ),
+            ],
+          }),
         );
     },
   })
   .pipe(Component.provide([LiveBackgroundWork.layer, StopBackgroundWork.layer]));
+
+const ForceStopToast = Schema.Struct({
+  variant: Schema.Literals(["error", "info"]),
+  title: Schema.String,
+  description: Schema.optional(Schema.String),
+});
+
+export const ThreadNowMessage = UiSchema.TaggedEnum({
+  PressedForceStop: { runId: RunId },
+  /** What Force stop did, or why it failed; null when there is nothing to say. */
+  CompletedForceStop: { toast: Schema.NullOr(ForceStopToast) },
+  PressedResumeGoal: {},
+  PressedClearGoal: {},
+  FailedGoalCommand: { message: Schema.String },
+  RequestedGoalOpen: {},
+  RequestedGoalClose: {},
+  PressedOpenChild: { environmentId: EnvironmentId, threadId: ThreadId },
+  RequestedOpenThread: { threadId: ThreadId },
+  FailedAction: { message: Schema.String },
+});
+type ThreadNowMessage = typeof ThreadNowMessage.Type;
+
+export const ThreadNowEvents = UiSchema.TaggedEnum({
+  /** A thread to open; a task delegated to a linked environment opens there. */
+  RequestedOpenThread: { environmentId: EnvironmentId, threadId: ThreadId },
+  FailedAction: { message: Schema.String },
+});
+
+/** apps/web useForceStopThread: Force stop, and the toast that says what it did. */
+export class ForceStopThread extends Command.Service<ForceStopThread>()(
+  "t3/thread/ForceStopThread",
+  { args: { threadId: ThreadId, runId: RunId, locale: Schema.String }, success: ThreadNowMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi;
+      return ({ threadId, runId, locale }) => {
+        const m = messagesFor(locale);
+        return api.forceStop({ threadId, runId }).pipe(
+          Effect.match({
+            onFailure: (error) =>
+              ThreadNowMessage.CompletedForceStop({
+                toast: {
+                  variant: "error",
+                  title: m(msg("Could not force stop the agent")),
+                  ...("cause" in error
+                    ? { description: thrownErrorMessage(error.cause, m) ?? undefined }
+                    : {}),
+                },
+              }),
+            onSuccess: (result) => {
+              const others = result.sharedWithThreadIds.length;
+              return ThreadNowMessage.CompletedForceStop({
+                toast:
+                  result.outcome === "releasing"
+                    ? {
+                        variant: "info",
+                        title: m(msg("Turn stopped; the agent is still shutting down")),
+                      }
+                    : result.outcome === "shared"
+                      ? {
+                          variant: "info",
+                          title: m(msg("Turn stopped; the agent process kept running")),
+                          description: m(
+                            msg`${plural(
+                              { others },
+                              {
+                                "=0": "It is shared with other working threads. Stop those to free it.",
+                                one: part`It is shared with ${{ others }} working thread. Stop that thread to free it.`,
+                                other: part`It is shared with ${{ others }} working threads. Stop those to free it.`,
+                              },
+                            )}`,
+                          ),
+                        }
+                      : null,
+              });
+            },
+          }),
+        );
+      };
+    }),
+  );
+}
+
+/** apps/web goalNowItem's Resume and Clear: `/goal resume` or `/goal clear` as its own turn. */
+export class SendGoalCommand extends Command.Service<SendGoalCommand>()(
+  "t3/thread/SendGoalCommand",
+  {
+    args: {
+      threadId: ThreadId,
+      command: Schema.Literals(["resume", "clear"]),
+      runtimeMode: RuntimeModeValue,
+      locale: Schema.String,
+    },
+    success: Schema.Union([ThreadNowMessage, Component.Noop]),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* ThreadApi;
+      return ({ threadId, command, runtimeMode, locale }) => {
+        const m = messagesFor(locale);
+        const failure =
+          command === "resume" ? m(msg("Failed to resume goal.")) : m(msg("Failed to clear goal."));
+        return api
+          .sendCommand({
+            threadId,
+            text: `/goal ${command}`,
+            runtimeMode,
+            operation: command === "resume" ? "resumeGoal" : "clearGoal",
+          })
+          .pipe(
+            Effect.match({
+              onSuccess: () => Component.noop,
+              onFailure: (error) =>
+                ThreadNowMessage.FailedGoalCommand({
+                  message:
+                    ("cause" in error ? thrownErrorMessage(error.cause, m) : null) ?? failure,
+                }),
+            }),
+          );
+      };
+    }),
+  );
+}
+
+const ThreadNowProps = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  /** apps/web runIsLive: a live run's Stop is the composer's, not the work line's. */
+  runIsLive: Schema.Boolean,
+  /** The thread does work now, so an active goal reads as pursued rather than set. */
+  working: Schema.Boolean,
+  canOperate: Schema.Boolean,
+  /** The server serves Force stop (`threadForceStop`) and the session may use it. */
+  canForceStop: Schema.Boolean,
+  streamsOutput: Schema.Boolean,
+  appearance: Appearance,
+  runtimeMode: RuntimeModeValue,
+  /** Subagents and side chats waiting on the user. */
+  childInputs: Schema.Array(ChildThreadInput),
+  /** The thread itself waits on the user, which its children's questions then wait behind. */
+  awaitingUser: Schema.Boolean,
+});
+
+type NowH = Html.H<ThreadNowMessage>;
+
+/** apps/web childInputNowItem: the subagents and side chats waiting on the user. */
+function childInputLine(h: NowH, m: M, children: ReadonlyArray<ChildThreadInput>) {
+  const first = children[0];
+  if (first === undefined) return null;
+  return nowLine(h, {
+    key: `child-input:${first.threadId}`,
+    announce: true,
+    // The only line at the end of the timeline that needs you gets the info color.
+    icon: LucideIcon(h, first.approval ? ShieldQuestionMark : MessageCircle).attr(
+      "class",
+      "text-info-foreground",
+    ),
+    title: childThreadInputsTitle(
+      children.map((child) => ({
+        hasPendingApprovals: child.approval,
+        lineage: { sideChat: child.sideChat },
+      })),
+      m,
+    ),
+    description: children.map((child, index) =>
+      h.span.key(`${child.environmentId}:${child.threadId}`).children(
+        index > 0 ? " " : null,
+        h.span.class("whitespace-nowrap").children(
+          InlineButton(h, {
+            tone: "muted",
+            onPress: ThreadNowMessage.PressedOpenChild({
+              environmentId: child.environmentId,
+              threadId: child.threadId,
+            }),
+          }).children(child.title),
+          index < children.length - 1 ? "," : null,
+        ),
+      ),
+    ),
+    actions: InlineButton(h, {
+      onPress: ThreadNowMessage.PressedOpenChild({
+        environmentId: first.environmentId,
+        threadId: first.threadId,
+      }),
+    }).children(first.approval ? m(msg("Open approval")) : m(msg("Open question"))),
+  });
+}
+
+/** apps/web runStopNowItem: a Stop the provider has not finished; Force stop once it stops answering. */
+function runStopLine(
+  h: NowH,
+  m: M,
+  stop: RunStop,
+  options: { readonly canForceStop: boolean; readonly forceStopping: boolean },
+) {
+  const unresponsive = stop.state === "unresponsive";
+  const requestedAtMs = Date.parse(stop.requestedAt);
+  return nowLine(h, {
+    key: `run-stop:${stop.runId}`,
+    announce: unresponsive,
+    icon: unresponsive
+      ? LucideIcon(h, TriangleAlert).attr("class", "text-warning-foreground")
+      : LucideIcon(h, CircleStop),
+    title: unresponsive
+      ? m(msg("Agent not responding to Stop"))
+      : m(msg({ context: "run status" })`Stopping`),
+    description: unresponsive
+      ? m(msg("It may be short on memory. Force stop kills its processes."))
+      : undefined,
+    actions: [
+      Elapsed(h, { key: `stop:${stop.requestedAt}`, props: { sinceMs: requestedAtMs } }),
+      unresponsive &&
+        options.canForceStop &&
+        InlineButton(h, {
+          disabled: options.forceStopping,
+          onPress: ThreadNowMessage.PressedForceStop({ runId: stop.runId }),
+        }).children(options.forceStopping ? m(msg("Force stopping...")) : m(msg("Force stop"))),
+    ],
+  });
+}
+
+/**
+ * apps/web ThreadNow with its lines as useThreadLifecycle builds them: what needs you (a Stop the
+ * agent ignored, else a child's question), the thread's work (a Stop in progress, else background
+ * work), then the goal.
+ */
+export const ThreadNow = Html.component({
+  name: "ThreadNow",
+  props: ThreadNowProps,
+  model: Schema.Struct({
+    forceStopping: Schema.Boolean,
+    goalOpen: Schema.Boolean,
+  }),
+  message: ThreadNowMessage,
+  events: ThreadNowEvents,
+  reads: { i18n: I18n },
+  queries: {
+    runStop: {
+      query: LiveRunStop,
+      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      restore: false,
+    },
+    goal: {
+      query: LiveThreadGoal,
+      args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      restore: false,
+    },
+  },
+  restore: (model) => ({ ...model, goalOpen: false }),
+})
+  .make({
+    init: () => ({ forceStopping: false, goalOpen: false }),
+    update: {
+      PressedForceStop: ($, { runId }) =>
+        !$.props.canForceStop || $.model.forceStopping
+          ? $
+          : $.evolve({ forceStopping: true }).run(
+              ForceStopThread.make({
+                threadId: $.props.threadId,
+                runId,
+                locale: $.reads.i18n.locale,
+              }),
+            ),
+      CompletedForceStop: ($, { toast }) => {
+        const next = $.evolve({ forceStopping: false });
+        return toast === null
+          ? next
+          : next.send(Toast.Owner, Toast.add({ id: "thread-force-stop", ...toast }));
+      },
+      PressedResumeGoal: ($) =>
+        !$.props.canOperate
+          ? $
+          : $.run(
+              SendGoalCommand.make({
+                threadId: $.props.threadId,
+                command: "resume",
+                runtimeMode: $.props.runtimeMode,
+                locale: $.reads.i18n.locale,
+              }),
+            ),
+      PressedClearGoal: ($) =>
+        !$.props.canOperate
+          ? $
+          : $.run(
+              SendGoalCommand.make({
+                threadId: $.props.threadId,
+                command: "clear",
+                runtimeMode: $.props.runtimeMode,
+                locale: $.reads.i18n.locale,
+              }),
+            ),
+      FailedGoalCommand: ($, { message }) => $.emit(ThreadNowEvents.FailedAction({ message })),
+      RequestedGoalOpen: ($) => $.evolve({ goalOpen: true }),
+      RequestedGoalClose: ($) => $.evolve({ goalOpen: false }),
+      PressedOpenChild: ($, { environmentId, threadId }) =>
+        $.emit(ThreadNowEvents.RequestedOpenThread({ environmentId, threadId })),
+      RequestedOpenThread: ($, { threadId }) =>
+        $.emit(
+          ThreadNowEvents.RequestedOpenThread({ environmentId: $.props.environmentId, threadId }),
+        ),
+      FailedAction: ($, { message }) => $.emit(ThreadNowEvents.FailedAction({ message })),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const stop = Option.getOrNull(AsyncResult.value(h.queries.runStop));
+      const goal = Option.getOrNull(AsyncResult.value(h.queries.goal));
+      const sendingGoal = h.isRunning(SendGoalCommand);
+      // apps/web: an unanswered Stop needs the user; one in progress is the thread's work.
+      const stopLine =
+        stop === null
+          ? null
+          : runStopLine(h, m, stop, {
+              canForceStop: h.props.canForceStop,
+              forceStopping: model.forceStopping,
+            });
+      const attention =
+        stop?.state === "unresponsive"
+          ? stopLine
+          : h.props.awaitingUser
+            ? null
+            : childInputLine(h, m, h.props.childInputs);
+      const goalLine =
+        goal === null
+          ? null
+          : (() => {
+              const presentation = presentProviderGoal(goal, h.props.working, m);
+              return nowLine(h, {
+                key: "goal",
+                icon: LucideIcon(h, Target),
+                title: Popover.Root(h, {
+                  key: "goal-objective",
+                  props: { open: model.goalOpen, side: "top" },
+                  onEmit: Popover.events(h, {
+                    onOpen: () => ThreadNowMessage.RequestedGoalOpen(),
+                    onClose: () => ThreadNowMessage.RequestedGoalClose(),
+                  }),
+                  view: (popover) =>
+                    h.span.class("contents").children(
+                      popover
+                        .trigger({ element: h.button, openOnHover: true })
+                        .attr("type", "button")
+                        .attr("data-slot", "inline-button")
+                        .class(inlineButtonClass())
+                        .children(
+                          presentation.title,
+                          presentation.usage === null ? null : ` · ${presentation.usage}`,
+                        ),
+                      Popover.Content(h, popover, {
+                        padding: "none",
+                        popupClass: "w-80 px-3 py-2",
+                        children: [
+                          h.p
+                            .class("whitespace-pre-wrap wrap-anywhere text-sm")
+                            .children(presentation.objective),
+                        ],
+                      }),
+                    ),
+                }),
+                description: presentation.objective,
+                // Clear stops goal work; Resume would stop unrelated work, so it waits.
+                actions: [
+                  ...(presentation.canResume && !h.props.working
+                    ? [
+                        InlineButton(h, {
+                          disabled: !h.props.canOperate || sendingGoal,
+                          onPress: ThreadNowMessage.PressedResumeGoal(),
+                        }).children(m(msg({ context: "verb, resumes the goal" })`Resume`)),
+                        h.span.attr("aria-hidden", "true").children("·"),
+                      ]
+                    : []),
+                  InlineButton(h, {
+                    tone: "muted",
+                    disabled: !h.props.canOperate || sendingGoal,
+                    onPress: ThreadNowMessage.PressedClearGoal(),
+                  }).children(m(msg({ context: "verb, clears the goal" })`Clear`)),
+                ],
+              });
+            })();
+      return h.div
+        .attr("data-thread-now", "")
+        .class("contents")
+        .children(
+          attention,
+          stop?.state === "stopping" && stopLine,
+          BackgroundWorkLine(h, {
+            key: "background-work",
+            props: {
+              environmentId: h.props.environmentId,
+              threadId: h.props.threadId,
+              // Interrupt stops the active run first, not this work; the composer owns that Stop.
+              stopDisabled: h.props.runIsLive || !h.props.canOperate,
+              streamsOutput: h.props.streamsOutput,
+              appearance: h.props.appearance,
+              hidden: stop?.state === "stopping",
+            },
+            onEmit: (event) =>
+              event._tag === "RequestedOpenThread"
+                ? ThreadNowMessage.RequestedOpenThread({ threadId: event.threadId })
+                : ThreadNowMessage.FailedAction({ message: event.message }),
+          }),
+          goalLine,
+        );
+    },
+  })
+  .pipe(
+    Component.provide([
+      LiveRunStop.layer,
+      LiveThreadGoal.layer,
+      ForceStopThread.layer,
+      SendGoalCommand.layer,
+    ]),
+  );
 
 /** apps/web threadSyncLabel. */
 function syncLabel(phase: "loading" | "syncing" | "failed", m: M): string {

@@ -1,9 +1,7 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { ThreadId } from "@t3tools/contracts";
-import { msg, plural, part } from "gt-i18n";
-import type { M } from "gt-i18n";
+import { msg } from "gt-i18n";
 import * as Effect from "effect/Effect";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
 import * as Layer from "effect/Layer";
@@ -12,28 +10,30 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { localeOf, messagesFor } from "../../i18n/messages.ts";
+import { messagesFor } from "../../i18n/messages.ts";
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
 import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
 import { Spinner } from "../../ui/index.ts";
 import {
-  PreviewFailure,
-  previewFailureText,
-  SurfaceFailure,
-  SurfaceLoading,
-  SurfaceNotice,
-} from "./previewShared.ts";
+  DelimitedTablePreview,
+  failureText,
+  metaText,
+  PREVIEW_PAGE_ROWS,
+  TextMeta,
+  type TextPreviewResult,
+} from "./DelimitedTablePreview.ts";
+import { PreviewFailure, SurfaceFailure, SurfaceLoading, SurfaceNotice } from "./previewShared.ts";
 
 // apps/web's LargeFilePreview: a file past the 1 MB read. Up to 64 MB its whole text downloads
-// and shows highlighted; tables, and files too large to hold or lay out, use apps/web's
-// worker-backed plain viewer (`largeText.worker.ts`), which indexes the file off the main thread.
+// and shows highlighted; files too large to hold or lay out use apps/web's worker-backed plain
+// viewer (`largeText.worker.ts`), which indexes the file off the main thread. Tables, of any
+// size, are DelimitedTablePreview's, as in apps/web.
 
 const FULL_TEXT_MAX_BYTES = 64 * 1024 * 1024;
 // Browsers stop laying out an element near 33.5M px; about 22 px per rendered line.
 const RENDERED_MAX_LINES = 1_200_000;
 // Pierre keeps every token of a highlighted file in memory (pierre's DEFAULT_TOKENIZE_MAX_LENGTH).
 const HIGHLIGHT_MAX_LINES = 100_000;
-const PREVIEW_PAGE_ROWS = 32;
 
 const LargeTextPreviewProps = Schema.Struct({
   url: Schema.String,
@@ -50,15 +50,6 @@ const LargeTextPreviewProps = Schema.Struct({
   /** The thread whose asset URLs load the Markdown's workspace images. */
   threadId: Schema.optional(ThreadId),
 });
-
-const TextMeta = Schema.Struct({
-  count: Schema.Number,
-  columns: Schema.Number,
-  columnsTruncated: Schema.Boolean,
-  complete: Schema.Boolean,
-  sizeBytes: Schema.optional(Schema.Number),
-});
-type TextMeta = typeof TextMeta.Type;
 
 const LargeTextPreviewModel = Schema.Struct({
   plain: Schema.Boolean,
@@ -154,19 +145,11 @@ const shownText = (model: { readonly text: string; readonly done: boolean }, pre
   return text.length >= preview.length ? text : preview;
 };
 
-type TextPreviewResult =
-  | ({ readonly type: "meta" } & TextMeta)
-  | { readonly type: "page"; readonly index: number; readonly rows: string[][] }
-  | { readonly type: "copy"; readonly text: string }
-  | ({ readonly type: "error"; readonly operation: "open" | "page" | "copy" } & PreviewFailure);
-
 type ViewerEvent =
   | { readonly _tag: "meta"; readonly meta: TextMeta }
   | { readonly _tag: "failed"; readonly failure: PreviewFailure };
 
 const LINE_HEIGHT = 20;
-const TABLE_ROW_HEIGHT = 28;
-const TABLE_COLUMN_WIDTH = 160;
 const GUTTER_WIDTH = 56;
 // Taller spacers stop laying out, so a longer file maps its rows onto this scroll range.
 const MAX_SCROLL_HEIGHT = 8_000_000;
@@ -174,7 +157,7 @@ const MAX_CACHED_PAGES = 12;
 
 /**
  * apps/web's large text worker behind a windowed list: the worker indexes the file and sends
- * 32-row pages as they scroll into view. The first row of a table is its sticky header.
+ * 32-line pages as they scroll into view. Tables are DelimitedTablePreview's.
  */
 const MountLargeTextWorker = Mount.makeStream(
   "LargeTextWorker",
@@ -183,7 +166,6 @@ const MountLargeTextWorker = Mount.makeStream(
       url: Schema.String,
       text: Schema.NullOr(Schema.String),
       sizeBytes: Schema.Number,
-      delimiter: Schema.NullOr(Schema.Literals([",", "\t"])),
       name: Schema.String,
     },
   },
@@ -191,8 +173,7 @@ const MountLargeTextWorker = Mount.makeStream(
     Stream.callback<ViewerEvent>((queue) =>
       Effect.gen(function* () {
         if (typeof Worker === "undefined") return;
-        const table = args.delimiter !== null;
-        const rowHeight = table ? TABLE_ROW_HEIGHT : LINE_HEIGHT;
+        const rowHeight = LINE_HEIGHT;
         const worker = new Worker(
           new URL("../../../../web/src/components/files/largeText.worker.ts", import.meta.url),
           { type: "module" },
@@ -202,15 +183,12 @@ const MountLargeTextWorker = Mount.makeStream(
         let meta: TextMeta | null = null;
         let frame = 0;
 
-        const header = document.createElement("div");
-        header.className =
-          "sticky top-0 z-10 flex w-max min-w-full border-b border-border bg-muted font-medium";
         const spacer = document.createElement("div");
         spacer.className = "relative w-max min-w-full";
         const layer = document.createElement("div");
         layer.className = "absolute left-0 w-max min-w-full";
         spacer.append(layer);
-        node.replaceChildren(...(table ? [header] : []), spacer);
+        node.replaceChildren(spacer);
         node.setAttribute("aria-label", args.name);
 
         const cell = (text: string, className: string, width?: number) => {
@@ -220,30 +198,18 @@ const MountLargeTextWorker = Mount.makeStream(
           element.textContent = text;
           return element;
         };
-        const row = (index: number, cells: ReadonlyArray<string> | undefined, columns: number) => {
+        const row = (index: number, cells: ReadonlyArray<string> | undefined) => {
           const element = document.createElement("div");
           element.className = "flex";
           element.style.height = `${rowHeight}px`;
           element.append(
             cell(
-              String(table ? index : index + 1),
+              String(index + 1),
               "sticky left-0 shrink-0 border-r border-border bg-background px-2 text-right text-muted-foreground tabular-nums select-none",
               GUTTER_WIDTH,
             ),
+            cell(cells?.[0] ?? "", "whitespace-pre px-3 text-foreground"),
           );
-          if (table) {
-            for (let column = 0; column < columns; column += 1) {
-              element.append(
-                cell(
-                  cells?.[column] ?? "",
-                  "shrink-0 truncate border-r border-b border-border/40 px-3 py-1",
-                  TABLE_COLUMN_WIDTH,
-                ),
-              );
-            }
-          } else {
-            element.append(cell(cells?.[0] ?? "", "whitespace-pre px-3 text-foreground"));
-          }
           return element;
         };
         const rowAt = (index: number) =>
@@ -257,12 +223,11 @@ const MountLargeTextWorker = Mount.makeStream(
         const draw = () => {
           frame = 0;
           if (meta === null) return;
-          const first = table ? 1 : 0;
-          const count = Math.max(0, meta.count - first);
+          const count = meta.count;
           const total = count * rowHeight;
           const height = Math.min(total, MAX_SCROLL_HEIGHT);
           spacer.style.height = `${height}px`;
-          const viewport = node.clientHeight - (table ? header.offsetHeight : 0);
+          const viewport = node.clientHeight;
           const range = height - viewport;
           const virtualTop =
             range > 0 ? (node.scrollTop / range) * Math.max(0, total - viewport) : 0;
@@ -271,26 +236,10 @@ const MountLargeTextWorker = Mount.makeStream(
           layer.style.top = `${node.scrollTop - (virtualTop % rowHeight)}px`;
           const rows: Array<HTMLDivElement> = [];
           for (let index = start; index < end; index += 1) {
-            const source = index + first;
-            request(Math.floor(source / PREVIEW_PAGE_ROWS));
-            rows.push(row(source, rowAt(source), meta.columns));
+            request(Math.floor(index / PREVIEW_PAGE_ROWS));
+            rows.push(row(index, rowAt(index)));
           }
           layer.replaceChildren(...rows);
-          if (table) {
-            const titles = rowAt(0);
-            if (titles !== undefined && header.childElementCount === 0) {
-              header.append(
-                cell("", "sticky left-0 shrink-0 border-r border-border bg-muted", GUTTER_WIDTH),
-                ...Array.from({ length: meta.columns }, (_, column) =>
-                  cell(
-                    titles[column] ?? "",
-                    "shrink-0 truncate border-r border-border/40 px-3 py-1.5 text-left",
-                    TABLE_COLUMN_WIDTH,
-                  ),
-                ),
-              );
-            }
-          }
         };
         const schedule = () => {
           if (frame === 0) frame = requestAnimationFrame(draw);
@@ -331,7 +280,7 @@ const MountLargeTextWorker = Mount.makeStream(
             type: "open",
             ...(args.text === null ? { src: args.url } : { text: args.text }),
             sizeBytes: args.sizeBytes,
-            delimiter: args.delimiter,
+            delimiter: null,
           },
           [],
         );
@@ -349,32 +298,6 @@ const MountLargeTextWorker = Mount.makeStream(
       }),
     ),
 );
-
-const failureText = (m: M, failure: PreviewFailure) =>
-  failure.code === "text-viewer-failed"
-    ? m(msg("Could not load the text viewer. Close the file and try again."))
-    : previewFailureText(m, failure);
-
-const countFormat = new Intl.NumberFormat();
-
-const metaText = (m: M, meta: TextMeta, table: boolean) => {
-  // Counts appear once indexing ends; the prefix count alone would understate the file.
-  if (!meta.complete) return "";
-  const rows = Math.max(0, meta.count - 1);
-  const columns = meta.count > 0 ? meta.columns : 0;
-  const counts = table
-    ? `${m(
-        msg`${plural({ count: rows }, { one: part`${{ formatted: countFormat.format(rows) }} row`, other: part`${{ formatted: countFormat.format(rows) }} rows` })}`,
-      )} · ${m(
-        msg`${plural({ count: columns }, { one: part`${{ formatted: countFormat.format(columns) }} column`, other: part`${{ formatted: countFormat.format(columns) }} columns` })}`,
-      )}`
-    : m(
-        msg`${plural({ count: meta.count }, { one: part`${{ formatted: countFormat.format(meta.count) }} line`, other: part`${{ formatted: countFormat.format(meta.count) }} lines` })}`,
-      );
-  return meta.sizeBytes === undefined
-    ? counts
-    : `${counts} · ${formatAttachmentSize(meta.sizeBytes, m, localeOf(m))}`;
-};
 
 const LargeTextPreviewNoDeps = Html.component({
   name: "LargeTextPreview",
@@ -404,6 +327,18 @@ const LargeTextPreviewNoDeps = Html.component({
   view: (h, model) => {
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
+    if (props.delimiter !== null) {
+      return DelimitedTablePreview(h, {
+        key: `table:${props.url}`,
+        props: {
+          name: props.name,
+          url: props.url,
+          text: props.text ?? null,
+          sizeBytes: props.sizeBytes,
+          delimiter: props.delimiter,
+        },
+      });
+    }
     if (!model.plain && props.markdownCwd !== null) {
       return h.div.class("min-h-0 flex-1 overflow-y-auto").children(
         ChatMarkdown(h, {
@@ -448,14 +383,13 @@ const LargeTextPreviewNoDeps = Html.component({
       );
     }
     const meta = model.meta;
-    const table = props.delimiter !== null;
     return h.div.class("relative flex min-h-0 flex-1 flex-col").children(
       h.div
         .attr("role", "status")
         .class(
           "flex min-h-10 shrink-0 flex-wrap items-center gap-x-1 border-b border-border/60 px-3 py-2 text-xs text-muted-foreground tabular-nums",
         )
-        .children(meta === null ? "" : metaText(m, meta, table)),
+        .children(meta === null ? "" : metaText(m, meta, false)),
       meta?.columnsTruncated === true
         ? SurfaceNotice(
             h,
@@ -474,7 +408,6 @@ const LargeTextPreviewNoDeps = Html.component({
               url: props.url,
               text: props.text ?? null,
               sizeBytes: props.sizeBytes,
-              delimiter: props.delimiter,
               name: props.name,
             }).pipe(
               Mount.map((event: ViewerEvent) =>

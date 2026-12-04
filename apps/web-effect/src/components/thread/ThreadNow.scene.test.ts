@@ -1,18 +1,28 @@
-import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { Component } from "effect/ui";
 
 import type { BackgroundWork } from "../../domain/thread/backgroundWork.ts";
 import { I18n } from "../../i18n/I18n.ts";
+import { Root as DialogRoot } from "../../ui/Dialog.ts";
 import {
   BackgroundWorkLine,
   BackgroundWorkLineEvents,
   BackgroundWorkLineMessage,
+  CommandOutputPanel,
+  ForceStopThread,
+  SendGoalCommand,
+  ShellCommandBlock,
   StopBackgroundWork,
+  ThreadNow,
+  ThreadNowEvents,
+  ThreadNowMessage,
   ThreadSyncStatus,
 } from "./ThreadNow.ts";
+import { FollowOutputEnd } from "./mounts.ts";
 
 const environmentId = EnvironmentId.make("env-1");
 const threadId = ThreadId.make("thread-1");
@@ -23,6 +33,9 @@ const shell: BackgroundWork = [
     task: { taskId: "shell-1", kind: "command", description: "pnpm dev" },
     line: {
       command: "pnpm dev",
+      commandItemId: null,
+      threadId,
+      running: true,
       startedAtMs: 1_000,
       activity: null,
       updatedAtMs: 0,
@@ -37,6 +50,9 @@ const subagents: BackgroundWork = [
     task: { taskId: "agent-1", kind: "subagent", description: "Audit tests", childThreadId },
     line: {
       command: null,
+      commandItemId: null,
+      threadId,
+      running: true,
       startedAtMs: 1_000,
       activity: "Reading files",
       updatedAtMs: 2_000,
@@ -60,6 +76,9 @@ describe("BackgroundWorkLine", () => {
         environmentId,
         threadId,
         stopDisabled: false,
+        streamsOutput: false,
+        appearance: "dark",
+        hidden: false,
       });
       s.shared(I18n, { locale: "en" })
         .loaded("work", shell)
@@ -79,6 +98,9 @@ describe("BackgroundWorkLine", () => {
         environmentId,
         threadId,
         stopDisabled: true,
+        streamsOutput: false,
+        appearance: "dark",
+        hidden: false,
       });
       s.shared(I18n, { locale: "en" })
         .loaded("work", subagents)
@@ -88,11 +110,33 @@ describe("BackgroundWorkLine", () => {
         .toExist()
         .expect(button("Stop"))
         .toHaveAttribute("disabled")
-        .click(button("Details"))
+        // The kit dialog owns its trigger, so it gives focus back to Details when it closes.
+        .expect(button("Details"))
+        .toHaveAttributes({ "aria-haspopup": "dialog", "aria-expanded": "false" })
+        .childEmit(DialogRoot, "background-work-details", {
+          _tag: "RequestedOpen",
+          triggerId: null,
+        })
+        .expect(button("Details"))
+        .toHaveAttribute("aria-expanded", "true")
         .expect(Locator.text("Background work"))
         .toExist()
         .click(button("Open subagent"))
         .emitted(BackgroundWorkLineEvents.RequestedOpenThread({ threadId: childThreadId }));
+    }),
+  );
+
+  it.effect("draws nothing while a Stop in progress shows in its place", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(BackgroundWorkLine, {
+        environmentId,
+        threadId,
+        stopDisabled: false,
+        streamsOutput: false,
+        appearance: "dark",
+        hidden: true,
+      });
+      s.shared(I18n, { locale: "en" }).loaded("work", shell).expect(button("Stop")).toBeAbsent();
     }),
   );
 
@@ -102,6 +146,9 @@ describe("BackgroundWorkLine", () => {
         environmentId,
         threadId,
         stopDisabled: false,
+        streamsOutput: false,
+        appearance: "dark",
+        hidden: false,
       });
       s.shared(I18n, { locale: "en" }).loaded("work", []).expect(button("Stop")).toBeAbsent();
     }),
@@ -134,6 +181,270 @@ describe("ThreadSyncStatus", () => {
         .loaded("phase", null)
         .expect(HtmlLocator.role("status"))
         .toBeAbsent();
+    }),
+  );
+});
+
+describe("BackgroundWorkLine details", () => {
+  it.effect("a running command shows its highlighted command and its live output", () =>
+    Effect.gen(function* () {
+      const itemId = TurnItemId.make("bash-1");
+      const s = yield* HtmlScene.make(BackgroundWorkLine, {
+        environmentId,
+        threadId,
+        stopDisabled: false,
+        streamsOutput: true,
+        appearance: "dark",
+        hidden: false,
+      });
+      s.shared(I18n, { locale: "en" })
+        .loaded("work", [
+          {
+            task: { taskId: "shell-1", kind: "command", description: "Audit", itemId },
+            line: null,
+            detail: {
+              command: "python3 audit.py -j 6",
+              commandItemId: itemId,
+              threadId,
+              running: true,
+              startedAtMs: 1_000,
+              activity: null,
+              updatedAtMs: 0,
+              remoteChild: null,
+            },
+          },
+        ])
+        .childEmit(DialogRoot, "background-work-details", {
+          _tag: "RequestedOpen",
+          triggerId: null,
+        })
+        .expect(HtmlLocator.role("heading", { name: "Audit" }))
+        .toExist()
+        .expect(Locator.text("Running"))
+        .toExist();
+    }),
+  );
+});
+
+describe("ShellCommandBlock", () => {
+  it.effect("draws the command plain, then in the highlighter's colours", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ShellCommandBlock, {
+        command: "git status",
+        appearance: "dark",
+      });
+      s.expect(Locator.text("git"))
+        .toExist()
+        .loaded("tokens", [
+          [
+            { content: "git", offset: 0, color: "#ff0000" },
+            { content: " status", offset: 3, color: "#00ff00", fontStyle: 1 },
+          ],
+        ])
+        .expect(Locator.text("git"))
+        .toHaveStyle({ color: "#ff0000" })
+        .expect(Locator.text("status"))
+        .toHaveStyle({ color: "#00ff00", fontStyle: "italic" });
+    }),
+  );
+});
+
+describe("CommandOutputPanel", () => {
+  const props = {
+    environmentId,
+    threadId,
+    itemId: TurnItemId.make("bash-1"),
+    appearance: "dark" as const,
+  };
+
+  it.effect("streams coloured output, and says when the start was cut", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CommandOutputPanel, props);
+      s.shared(I18n, { locale: "en" })
+        .expect(Locator.text("Loading output…"))
+        .toExist()
+        .loaded("output", {
+          text: "\u001b[31mfailed\u001b[0m done",
+          truncated: true,
+          running: true,
+        })
+        .expect(Locator.text("Earlier output not shown"))
+        .toExist()
+        .expect(Locator.text("failed"))
+        .toExist()
+        .expect(Locator.text("failed"))
+        .toHaveStyle({ color: "#f47067" })
+        .expectMount(FollowOutputEnd({}));
+    }),
+  );
+
+  it.effect("a finished command with nothing printed says so", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(CommandOutputPanel, props);
+      s.shared(I18n, { locale: "en" })
+        .loaded("output", { text: "", truncated: false, running: false })
+        .expect(Locator.text("No output."))
+        .toExist();
+    }),
+  );
+});
+
+const nowProps = {
+  environmentId,
+  threadId,
+  runIsLive: false,
+  working: false,
+  canOperate: true,
+  canForceStop: true,
+  streamsOutput: true,
+  appearance: "dark" as const,
+  runtimeMode: "full-access" as const,
+  childInputs: [],
+  awaitingUser: false,
+};
+const runId = RunId.make("run-1");
+const stop = (state: "stopping" | "unresponsive") => ({
+  state,
+  runId,
+  requestedAt: "2026-12-04T00:00:00.000Z",
+  background: false,
+});
+
+describe("ThreadNow", () => {
+  it.effect("a Stop in progress takes the work line's place", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadNow, nowProps);
+      s.shared(I18n, { locale: "en" })
+        .loaded("goal", null)
+        .loaded("runStop", stop("stopping"))
+        .expect(Locator.text("Stopping"))
+        .toExist()
+        .expect(HtmlLocator.role("alert"))
+        .toBeAbsent()
+        .expect(button("Force stop"))
+        .toBeAbsent()
+        .expect(Locator.text("Agent not responding to Stop"))
+        .toBeAbsent();
+    }),
+  );
+
+  it.effect("an agent that ignores Stop needs the user, and Force stop ends it", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(ThreadNow, {
+        ...nowProps,
+        childInputs: [
+          {
+            environmentId,
+            threadId: ThreadId.make("child-1"),
+            title: "Audit tests",
+            sideChat: false,
+            approval: false,
+          },
+        ],
+      });
+      s.shared(I18n, { locale: "en" })
+        .loaded("goal", null)
+        .loaded("runStop", stop("unresponsive"))
+        // The unanswered Stop takes the place of the child's question.
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText(
+          "Agent not responding to Stop It may be short on memory. Force stop kills its processes.Force stop",
+        )
+        .expect(Locator.text("Subagent needs input"))
+        .toBeAbsent()
+        .click(button("Force stop"))
+        .expectExact(ForceStopThread.make({ threadId, runId, locale: "en" }))
+        .expect(button("Force stopping..."))
+        .toBeDisabled()
+        .resolve(ForceStopThread, ThreadNowMessage.CompletedForceStop({ toast: null }))
+        .expect(button("Force stop"))
+        .toBeDisabled(false);
+    }),
+  );
+
+  it.effect("a subagent's question asks the user, and opens the subagent", () =>
+    Effect.gen(function* () {
+      const childId = ThreadId.make("child-1");
+      const remote = EnvironmentId.make("env-2");
+      const s = yield* HtmlScene.make(ThreadNow, {
+        ...nowProps,
+        childInputs: [
+          {
+            environmentId: remote,
+            threadId: childId,
+            title: "Audit tests",
+            sideChat: false,
+            approval: true,
+          },
+        ],
+      });
+      s.shared(I18n, { locale: "en" })
+        .loaded("goal", null)
+        .loaded("runStop", null)
+        .expect(HtmlLocator.role("alert"))
+        .toHaveText("Subagent needs approval Audit testsOpen approval")
+        .click(button("Open approval"))
+        .emitted(ThreadNowEvents.RequestedOpenThread({ environmentId: remote, threadId: childId }));
+
+      const waiting = yield* HtmlScene.make(ThreadNow, {
+        ...nowProps,
+        awaitingUser: true,
+        childInputs: [
+          {
+            environmentId,
+            threadId: childId,
+            title: "Audit tests",
+            sideChat: false,
+            approval: false,
+          },
+        ],
+      });
+      waiting
+        .shared(I18n, { locale: "en" })
+        .loaded("goal", null)
+        .loaded("runStop", null)
+        .expect(HtmlLocator.role("alert"))
+        .toBeAbsent();
+    }),
+  );
+
+  it.effect("the goal line offers Resume while idle and Clear always", () =>
+    Effect.gen(function* () {
+      const goal = {
+        objective: "Ship the release",
+        status: "paused" as const,
+        tokensUsed: 12_000,
+      };
+      const s = yield* HtmlScene.make(ThreadNow, nowProps);
+      s.shared(I18n, { locale: "en" })
+        .loaded("runStop", null)
+        .loaded("goal", goal)
+        .expect(button("Goal paused · 12k tokens"))
+        .toExist()
+        .expect(Locator.text("Ship the release"))
+        .toExist()
+        .click(button("Resume"))
+        .expectExact(
+          SendGoalCommand.make({
+            threadId,
+            command: "resume",
+            runtimeMode: "full-access",
+            locale: "en",
+          }),
+        )
+        .resolve(SendGoalCommand, Component.noop);
+
+      const working = yield* HtmlScene.make(ThreadNow, { ...nowProps, working: true });
+      working
+        .shared(I18n, { locale: "en" })
+        .loaded("runStop", null)
+        .loaded("goal", { objective: "Ship the release", status: "active" as const })
+        .expect(button("Pursuing goal"))
+        .toExist()
+        .expect(button("Resume"))
+        .toBeAbsent()
+        .expect(button("Clear"))
+        .toExist();
     }),
   );
 });

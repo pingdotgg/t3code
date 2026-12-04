@@ -11,6 +11,7 @@ import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/st
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
   ChatAttachmentId,
+  DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
   ORCHESTRATION_V2_WS_METHODS,
   ProviderInstanceId,
   ServerProvider,
@@ -30,6 +31,7 @@ import { RpcClientError } from "effect/rpc";
 import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
+import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import * as ComposerApi from "./ComposerApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
 import { memoryEnvironmentId } from "./T3Server.test-fixtures.ts";
@@ -350,5 +352,50 @@ it.effect("cancel drops a kept recording, so Retry has nothing left to transcrib
     const recording = yield* composer.voice.keepRecording(new Uint8Array(8));
     yield* composer.voice.cancel;
     expect(yield* composer.voice.takeRecording(recording)).toBeNull();
+  }),
+);
+
+it.effect("a cloud recording goes to the provider's transcribe route with the chosen model", () =>
+  Effect.gen(function* () {
+    const sent: Array<{ readonly url: string; readonly body: Uint8Array | null }> = [];
+    const http = HttpClient.make((request, url) =>
+      Effect.sync(() => {
+        sent.push({
+          url: `${url.pathname}${url.search}`,
+          body: request.body._tag === "Uint8Array" ? request.body.body : null,
+        });
+        return HttpClientResponse.fromWeb(
+          request,
+          sent.length === 1
+            ? new Response(JSON.stringify({ text: " hello world " }))
+            : new Response(
+                JSON.stringify({
+                  _tag: "CloudSpeechError",
+                  provider: "openrouter",
+                  reason: "rate-limit",
+                }),
+                { status: 422 },
+              ),
+        );
+      }),
+    ).pipe(HttpClient.mapRequest(HttpClientRequest.prependUrl("https://environment.example.test")));
+    const pcm = new Uint8Array(new Float32Array([0.1, 0.2]).buffer);
+    const request = ComposerApi.transcriptionRequest(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, {
+      provider: "openrouter",
+      model: "openai/whisper-large-v3",
+    });
+
+    expect(yield* ComposerApi.transcribeWith(http, request)).toBe("hello world");
+    expect(sent[0]?.url).toBe(
+      "/api/voice/cloud/openrouter/transcribe?model=openai%2Fwhisper-large-v3",
+    );
+    expect(sent[0]?.body).toEqual(
+      encodeSpeechPcmRequest(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
+    );
+    // The provider's refusal is what the error pill's tooltip shows, as apps/web's.
+    const refused = yield* Effect.flip(ComposerApi.transcribeWith(http, request));
+    expect(refused.message).toBe(
+      "OpenRouter reached a usage limit. Check the account's quota or try again later.",
+    );
   }),
 );

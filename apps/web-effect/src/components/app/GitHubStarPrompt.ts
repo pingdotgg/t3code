@@ -160,6 +160,33 @@ export class SaveDismissal extends Command.Service<SaveDismissal>()(
   );
 }
 
+/** apps/web's one burst out of the toast; the library loads only here and its canvas stops when done. */
+export class Celebrate extends Command.Service<Celebrate>()("t3/GitHubStarPrompt/Celebrate", {
+  args: {},
+  success: Component.Noop,
+}) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() =>
+      Effect.promise(() =>
+        import("canvas-confetti")
+          .then(({ default: confetti }) =>
+            confetti({
+              particleCount: 160,
+              spread: 360,
+              startVelocity: 38,
+              gravity: 1.6,
+              ticks: 140,
+              origin: { x: 0.83, y: 0.15 },
+              disableForReducedMotion: true,
+            }),
+          )
+          // A burst that can't load or draw is only decoration.
+          .catch(() => undefined),
+      ).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
 export class StarRepository extends Command.Service<StarRepository>()(
   "t3/GitHubStarPrompt/StarRepository",
   { args: { environmentId: EnvironmentId }, success: Msg },
@@ -382,7 +409,8 @@ export const GitHubStarPrompt = Html.component({
             description: m(msg("It really helps T3 Code grow.")),
             timeout: 5_000,
           })
-          .run(SaveDismissal.make({ servers: $.model.servers }));
+          .run(SaveDismissal.make({ servers: $.model.servers }))
+          .run(Celebrate.make({}));
       },
       CheckedClickActivation: ($, { canOpen }) => {
         if ($.model.phase !== "starring") return $;
@@ -474,6 +502,7 @@ export const GitHubStarPrompt = Html.component({
         CheckStarred.layer,
         SaveDismissal.layer,
         StarRepository.layer,
+        Celebrate.layer,
       ),
     ),
   );

@@ -74,6 +74,8 @@ export const Trigger = <M>(
     readonly width?: FieldWidth | undefined;
     readonly variant?: SelectVariant | undefined;
     readonly icon?: View.Content<M> | null | undefined;
+    /** Drawn in place of the selected label, for a label with a muted part. */
+    readonly value?: View.Content<M> | undefined;
   } = {},
 ) =>
   select
@@ -91,7 +93,11 @@ export const Trigger = <M>(
     )
     .children(
       options.icon ?? null,
-      select.value(h.span.class("min-w-0 flex-1 truncate data-placeholder:text-placeholder")),
+      options.value === undefined
+        ? select.value(h.span.class("min-w-0 flex-1 truncate data-placeholder:text-placeholder"))
+        : select
+            .value(h.span.class("min-w-0 flex-1 truncate data-placeholder:text-placeholder"))
+            .children(options.value),
       select
         .icon(h.span.attr("data-slot", "select-icon").class("inline-flex"))
         .children(

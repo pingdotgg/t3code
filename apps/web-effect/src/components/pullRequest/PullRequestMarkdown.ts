@@ -1,4 +1,4 @@
-import { Component, Query, UiSchema, type View } from "effect/ui";
+import { Command, Component, Query, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { markdownImageSourceFragment } from "@t3tools/client-runtime/markdown-images";
 import {
@@ -24,6 +24,7 @@ import { environmentRouter } from "../../queries/environment.ts";
 import { ThreadApi } from "../../services/ThreadApi.ts";
 import type { ImageLightbox } from "../../ui/ImageLightbox.ts";
 import { Icons } from "../Icons.ts";
+import { MediaVideoPlayer } from "../media/MediaVideoPlayer.ts";
 
 // apps/web PullRequestMarkdown: a change request body split by client-runtime, its standalone
 // media lifted out as players, and one `data-image-gallery` scope so the lightbox steps through
@@ -152,17 +153,26 @@ export class ResolvePullRequestMedia extends Query.Service<ResolvePullRequestMed
   ).pipe(Layer.provide(FetchHttpClient.layer));
 }
 
-const VIDEO_CLASS = "w-full rounded-lg border border-border/60 bg-black";
+/** apps/web's refreshAssetUrl: Retry on a failed video mints its URL again. */
+export class RefreshPullRequestMedia extends Command.Service<RefreshPullRequestMedia>()(
+  "pullRequest/RefreshMedia",
+  { args: ResolvePullRequestMedia.args, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed((args) =>
+      ResolvePullRequestMedia.invalidate(args).pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
 
-/** apps/web's MediaVideoPlayer, as the browser's own controls. */
-const Video = <Msg>(h: Html.H<Msg>, src: string, label: string) =>
-  h.video
-    .attr("src", src)
-    .attr("controls", "")
-    .attr("playsinline", "")
-    .attr("preload", "metadata")
-    .attr("aria-label", label)
-    .class(VIDEO_CLASS);
+/** apps/web's PR players: full width, framed like the body's images. */
+const playerProps = (src: string | null, url: string, label: string) => ({
+  src,
+  label,
+  originalUrl: url,
+  className: "w-full",
+  videoClassName: "rounded-lg border border-border/60",
+});
 
 /** apps/web PullRequestAttachmentLink: media that cannot show here, as a link to its host. */
 const AttachmentLink = <Msg>(h: Html.H<Msg>, m: M, url: string, label: string | null) => {
@@ -223,44 +233,49 @@ const PullRequestHostMediaProps = Schema.Struct({
   changeRequest: Schema.Struct({ provider: Schema.String, url: Schema.String }),
 });
 
+const PullRequestHostMediaMessage = UiSchema.TaggedEnum({ RetriedVideo: {} });
+
+const hostMediaArgs = (props: typeof PullRequestHostMediaProps.Type) => ({
+  environmentId: props.environmentId,
+  cwd: props.cwd,
+  fetchUrl: props.fetchUrl,
+  repository: props.repository,
+  probe: props.probe,
+});
+
 /** apps/web PullRequestHostMedia: a host's credentialed media, through a minted asset URL. */
 export const PullRequestHostMediaNoDeps = Html.component({
   name: "PullRequestHostMedia",
   props: PullRequestHostMediaProps,
   model: Schema.Struct({}),
-  message: UiSchema.TaggedEnum({}),
+  message: PullRequestHostMediaMessage,
   reads: { i18n: I18n },
   queries: {
     media: {
       query: ResolvePullRequestMedia,
-      args: ({ props }) => ({
-        environmentId: props.environmentId,
-        cwd: props.cwd,
-        fetchUrl: props.fetchUrl,
-        repository: props.repository,
-        probe: props.probe,
-      }),
+      args: ({ props }) => hostMediaArgs(props),
       restore: false,
     },
   },
   restore: false,
 }).make({
   init: () => ({}),
-  update: {},
+  update: {
+    RetriedVideo: ($) => $.run(RefreshPullRequestMedia.make(hostMediaArgs($.props))),
+  },
   view: (h) => {
     const props = h.props;
     const m = messagesFor(h.reads.i18n.locale);
     const resolved = Option.getOrNull(AsyncResult.value(h.queries.media));
     const fallback = AttachmentLink(h, m, props.url, props.label);
     const label = props.label ?? m(msg("Pull request video"));
-    if (resolved === null) {
-      return props.probe
-        ? fallback
-        : h.div
-            .attr("role", "status")
-            .attr("aria-label", label)
-            .class("aspect-video w-full rounded-lg border border-border/60 bg-muted/60");
-    }
+    const player = (src: string | null) =>
+      MediaVideoPlayer(h, {
+        key: "player",
+        props: { ...playerProps(src, props.url, label), retryable: true },
+        onEmit: () => PullRequestHostMediaMessage.RetriedVideo(),
+      });
+    if (resolved === null) return props.probe ? fallback : player(null);
     const src = resolved.src + markdownImageSourceFragment(props.url);
     if (props.probe && resolved.kind === null) return fallback;
     if (resolved.kind === "image") {
@@ -273,16 +288,17 @@ export const PullRequestHostMediaNoDeps = Html.component({
         props.changeRequest,
       );
     }
-    return Video(h, src, label);
+    return player(src);
   },
 });
 
 export const PullRequestHostMedia = PullRequestHostMediaNoDeps.pipe(
-  Component.provide(ResolvePullRequestMedia.layer),
+  Component.provide(Layer.mergeAll(ResolvePullRequestMedia.layer, RefreshPullRequestMedia.layer)),
 );
 
 type SegmentRequirements =
   | Component.Requirements<typeof PullRequestHostMedia>
+  | Component.Requirements<typeof MediaVideoPlayer>
   | ImageLightbox
   | Scope.Scope;
 
@@ -366,9 +382,10 @@ function SegmentView<Msg>(
         });
   }
   if (segment.media === "unknown") return AttachmentLink(h, context.m, segment.url, label).key(key);
-  return Video(h, segment.url, label ?? context.m(msg("Pull request video"))).key(
-    `${key}:${segment.url}`,
-  );
+  return MediaVideoPlayer(h, {
+    key: `${key}:${segment.url}`,
+    props: playerProps(segment.url, segment.url, label ?? context.m(msg("Pull request video"))),
+  });
 }
 
 /**

@@ -148,7 +148,7 @@ import {
   ThreadTimeline,
   type ThreadTimelineEvents,
 } from "./thread/ThreadTimeline.ts";
-import { BackgroundWorkLine, ThreadSyncStatus } from "./thread/ThreadNow.ts";
+import { ThreadNow, ThreadSyncStatus } from "./thread/ThreadNow.ts";
 import {
   closedFind,
   failedFindPatch,
@@ -1363,6 +1363,11 @@ const scrollToEnd = ({ nonce }: ScrollRequest): ScrollRequest => ({
   nonce: nonce + 1,
 });
 
+/** The thread itself waits on an approval or an answer from the user. */
+const threadAwaitsUser = (snapshot: ThreadSnapshot | null) =>
+  snapshot?.rows.some((row) => row._tag === "ApprovalRequest") === true ||
+  (snapshot?.meta.pendingQuestions.length ?? 0) > 0;
+
 /**
  * What "Scroll to end" names as waiting past the view, as apps/web's: subagents or side chats
  * waiting on the user, unless this thread itself waits on them, then queued messages.
@@ -1372,9 +1377,7 @@ function scrollToEndSummaryOf(
   snapshot: ThreadSnapshot | null,
   m: M,
 ): string | null {
-  const awaitingUser =
-    snapshot?.rows.some((row) => row._tag === "ApprovalRequest") === true ||
-    (snapshot?.meta.pendingQuestions.length ?? 0) > 0;
+  const awaitingUser = threadAwaitsUser(snapshot);
   const queued = snapshot?.meta.queued.length ?? 0;
   const parts = [
     childInputs.length === 0 || awaitingUser
@@ -2850,24 +2853,46 @@ const ThreadViewBase = Html.component({
       // apps/web's held send shows as the message it will be; a queued one stays in the queue.
       const heldSends = h.reads.pendingQueued.filter((entry) => entry.held === true);
       const queuedSends = h.reads.pendingQueued.filter((entry) => entry.held !== true);
-      // apps/web runIsLive: a live run's Stop is the composer's, not the work line's.
-      const runIsLive = isWorking && detail?.status !== "waiting";
+      // apps/web runIsLive: a live run's Stop is the composer's, not the work line's. A run still
+      // connecting (preparing, starting or queued) counts.
+      const runtimeStatus = meta?.runtimeStatus ?? null;
+      const runIsLive =
+        (isWorking && runtimeStatus !== "waiting") ||
+        runtimeStatus === "preparing" ||
+        runtimeStatus === "starting" ||
+        runtimeStatus === "queued";
+      const capabilities = Option.getOrNull(AsyncResult.value(h.queries.config))?.environment
+        .capabilities;
       const syncStatus = ThreadSyncStatus(h, {
         key: "thread-sync-status",
         props: { environmentId: h.props.environmentId, threadId: h.props.threadId },
       });
       const footer = [
-        BackgroundWorkLine(h, {
-          key: "background-work",
+        ThreadNow(h, {
+          key: "thread-now",
           props: {
             environmentId: h.props.environmentId,
             threadId: h.props.threadId,
-            stopDisabled: runIsLive || model.operateGranted === false,
+            runIsLive,
+            working: isWorking,
+            canOperate: model.operateGranted !== false,
+            canForceStop: model.operateGranted !== false && capabilities?.threadForceStop === true,
+            streamsOutput: capabilities?.commandOutputStreaming === true,
+            appearance: h.props.theme,
+            runtimeMode:
+              runtimeModeOf(detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode) ??
+              "full-access",
+            childInputs: Option.getOrElse(AsyncResult.value(h.queries.childInputs), () => []),
+            awaitingUser: threadAwaitsUser(snapshot),
           },
           onEmit: (event) =>
-            event._tag === "RequestedOpenThread"
-              ? ThreadViewMessage.PressedOpenThread({ threadId: event.threadId })
-              : ThreadViewMessage.FailedAction({ message: event.message }),
+            event._tag === "FailedAction"
+              ? ThreadViewMessage.FailedAction({ message: event.message })
+              : event.environmentId === h.props.environmentId
+                ? ThreadViewMessage.PressedOpenThread({ threadId: event.threadId })
+                : ThreadViewMessage.ForwardedOpenThread({
+                    thread: { environmentId: event.environmentId, threadId: event.threadId },
+                  }),
         }),
         ...heldSends.map((entry) => HeldMessage(h, entry)),
         meta !== null &&

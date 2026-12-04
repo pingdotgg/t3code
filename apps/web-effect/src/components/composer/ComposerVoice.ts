@@ -290,20 +290,27 @@ export const VoiceErrorPill = (
               .children(LucideIcon(h, X, { size: 16 })),
           ),
       }),
-      h.span
-        .attr("tabindex", "0")
-        .attr("role", "status")
-        .attr("aria-label", message)
-        .attr("title", message)
-        .class(
-          "flex min-w-0 items-center gap-1.5 rounded-sm text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
-        )
-        .children(
-          LucideIcon(h, CircleAlert, { size: 14 })
-            .attr("aria-hidden", "true")
-            .attr("class", "size-3.5 shrink-0"),
-          h.span.class("truncate").children(voiceErrorLabel(error.code, m)),
-        ),
+      // apps/web's focusable status span under SharedTooltipTrigger. The kit's tooltip trigger
+      // must be a button or link, so it's an inert button that keeps the status role.
+      Tooltip.Trigger(h, {
+        key: "tooltip-voice-error",
+        label: message,
+        render: (trigger) =>
+          trigger(
+            h.button
+              .attr("type", "button")
+              .attr("role", "status")
+              .attr("aria-label", message)
+              .class(
+                "flex min-w-0 cursor-default items-center gap-1.5 rounded-sm text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+              ),
+          ).children(
+            LucideIcon(h, CircleAlert, { size: 14 })
+              .attr("aria-hidden", "true")
+              .attr("class", "size-3.5 shrink-0"),
+            h.span.class("truncate").children(voiceErrorLabel(error.code, m)),
+          ),
+      }),
       Button(h, {
         variant: "outline",
         size: compact ? "xs-pill" : "sm-pill",

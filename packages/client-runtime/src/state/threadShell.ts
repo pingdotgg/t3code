@@ -286,7 +286,11 @@ const sameRequests = (
   [...right].every(([threadId, request]) => left.get(threadId) === request);
 
 export function childThreadInputsTitle(
-  children: ReadonlyArray<Pick<EnvironmentThreadShell, "hasPendingApprovals" | "lineage">>,
+  children: ReadonlyArray<
+    Pick<EnvironmentThreadShell, "hasPendingApprovals"> & {
+      readonly lineage: { readonly sideChat?: boolean | undefined };
+    }
+  >,
   resolve: M = mFallback,
 ): string {
   const approvals = children.filter((child) => child.hasPendingApprovals).length;

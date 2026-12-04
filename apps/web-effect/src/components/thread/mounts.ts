@@ -641,6 +641,39 @@ export const ForwardMinimapWheel = Mount.make(
     ).pipe(Effect.as(Component.noop)),
 );
 
+// apps/web CommandOutputPanel FOLLOW_SLACK_PX: this close to the bottom still counts as following.
+const FOLLOW_SLACK_PX = 8;
+
+/**
+ * apps/web CommandOutputPanel's follow: the output scroller stays pinned to its end as output
+ * arrives, until the reader scrolls up; scrolling back to the end follows again.
+ */
+export const FollowOutputEnd = Mount.make("FollowOutputEnd", { args: {} }, (node: HTMLElement) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      if (typeof MutationObserver === "undefined") return null;
+      let follow = true;
+      const pin = () => {
+        if (follow) node.scrollTop = node.scrollHeight;
+      };
+      const onScroll = () => {
+        follow = node.scrollHeight - node.scrollTop - node.clientHeight <= FOLLOW_SLACK_PX;
+      };
+      const observer = new MutationObserver(pin);
+      observer.observe(node, { childList: true, subtree: true, characterData: true });
+      node.addEventListener("scroll", onScroll, { passive: true });
+      pin();
+      return { observer, onScroll };
+    }),
+    (follow) =>
+      Effect.sync(() => {
+        if (follow === null) return;
+        follow.observer.disconnect();
+        node.removeEventListener("scroll", follow.onScroll);
+      }),
+  ).pipe(Effect.as(Component.noop)),
+);
+
 /**
  * apps/web's focus on entering a thread: the composer or terminal last focused in it, else the
  * open drawer's terminal, else the composer. A coarse pointer, a sidebar row being renamed, or

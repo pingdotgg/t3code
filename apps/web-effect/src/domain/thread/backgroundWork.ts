@@ -5,6 +5,7 @@ import {
   EnvironmentId,
   OrchestrationV2PendingBackgroundTask,
   ThreadId,
+  TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
@@ -14,6 +15,11 @@ import * as Schema from "effect/Schema";
 const BackgroundWorkItem = Schema.Struct({
   /** The command it ran, for a command item. */
   command: Schema.NullOr(Schema.String),
+  /** A command item's id, whose output the details stream while it runs. */
+  commandItemId: Schema.NullOr(TurnItemId),
+  /** The thread the item ran in, which holds its output. */
+  threadId: ThreadId,
+  running: Schema.Boolean,
   startedAtMs: Schema.NullOr(Schema.Number),
   /** A subagent's latest progress line, on one line. */
   activity: Schema.NullOr(Schema.String),
@@ -44,6 +50,9 @@ function presentItem(item: TurnItem | undefined): BackgroundWorkItem | null {
   const subagent = item.type === "subagent" ? item : undefined;
   return {
     command: item.type === "command_execution" ? item.input : null,
+    commandItemId: item.type === "command_execution" ? item.id : null,
+    threadId: item.threadId,
+    running: item.status === "running",
     startedAtMs: item.startedAt ? DateTime.toEpochMillis(item.startedAt) : null,
     activity: subagent?.progress?.replace(/\s+/gu, " ").trim() || null,
     updatedAtMs: subagent ? DateTime.toEpochMillis(subagent.updatedAt) : 0,
@@ -88,6 +97,9 @@ const sameItem = (left: BackgroundWorkItem | null, right: BackgroundWorkItem | n
   (left !== null &&
     right !== null &&
     left.command === right.command &&
+    left.commandItemId === right.commandItemId &&
+    left.threadId === right.threadId &&
+    left.running === right.running &&
     left.startedAtMs === right.startedAtMs &&
     left.activity === right.activity &&
     left.updatedAtMs === right.updatedAtMs &&

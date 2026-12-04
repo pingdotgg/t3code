@@ -1,5 +1,9 @@
 import {
+  AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
+  CloudSpeechError,
+  CloudSpeechKeys,
+  type CloudSpeechProvider,
   type ProviderConsumeResetCreditInput,
   type ProviderConsumeResetCreditResult,
   DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
@@ -80,7 +84,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { HttpClientRequest, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import {
   StashEntry,
@@ -161,20 +165,36 @@ const isComposerRequestError = Schema.is(ComposerRequestError);
 export class VoiceCaptureError extends Schema.TaggedError<VoiceCaptureError>()(
   "VoiceCaptureError",
   {
-    stage: Schema.Literals(["microphone", "record", "transcribe", "cleanup", "models", "download"]),
+    stage: Schema.Literals([
+      "prepare",
+      "microphone",
+      "record",
+      "transcribe",
+      "cleanup",
+      "models",
+      "download",
+    ]),
     cause: Schema.Defect(),
     /** The failed recording `voice.retry` can transcribe again, kept until the next one starts. */
     recording: Schema.optional(Schema.String),
+    /**
+     * What to show instead of the stage's message, as apps/web shows a cloud provider's own
+     * error (untranslated there too) or a destination that needs fixing in Settings.
+     */
+    reason: Schema.optional(Schema.String),
   },
 ) {
   override get message(): string {
+    if (this.reason !== undefined) return this.reason;
     switch (this.stage) {
+      case "prepare":
+        return msg("Could not prepare voice transcription.");
       case "microphone":
         return msg("Microphone access is required for voice input.");
       case "record":
         return msg("Could not start voice recording.");
       case "transcribe":
-        return msg("Could not transcribe this recording.");
+        return msg("Voice transcription failed. Check the destination in Settings → Voice.");
       case "cleanup":
         return msg("Transcript cleanup failed");
       case "models":
@@ -194,6 +214,66 @@ export interface VoiceActivity {
 }
 
 export const IDLE_ACTIVITY: VoiceActivity = { level: 0, preview: null };
+
+/** apps/web's cloud destination: a provider's API, reached through the environment that holds its key. */
+export interface CloudVoiceTarget {
+  readonly environmentId: EnvironmentId;
+  readonly provider: CloudSpeechProvider;
+  /** The exact OpenRouter model the grant names; null for the other providers. */
+  readonly model: string | null;
+  /** Whether this device still sends its audio there, asked again right before it is sent. */
+  readonly stillChosen: Effect.Effect<boolean>;
+}
+
+/**
+ * The transcription request apps/web's client-runtime sends: the environment's own model, or
+ * `transcribeCloud` with the provider (and OpenRouter's `?model=`). Same encoded PCM body.
+ */
+export const transcriptionRequest = (
+  pcm: Uint8Array,
+  options: SpeechTranscriptionOptions,
+  cloud: Pick<CloudVoiceTarget, "provider" | "model"> | null,
+) =>
+  HttpClientRequest.post(
+    cloud === null ? "/api/voice/transcribe" : `/api/voice/cloud/${cloud.provider}/transcribe`,
+  ).pipe(
+    (request) =>
+      cloud?.model == null ? request : HttpClientRequest.setUrlParam(request, "model", cloud.model),
+    HttpClientRequest.bodyUint8Array(
+      encodeSpeechPcmRequest(pcm, options),
+      "application/octet-stream",
+    ),
+  );
+
+const decodeCloudSpeechError = Schema.decodeUnknownOption(CloudSpeechError);
+
+/**
+ * Sends one recording to be transcribed. A provider's refusal (a missing or rejected key, a
+ * usage limit) shows the provider's own message, as apps/web's transcribeCloudPcm does.
+ */
+export const transcribeWith = Effect.fn("ComposerApi.transcribeWith")(function* (
+  http: HttpClient.HttpClient,
+  request: HttpClientRequest.HttpClientRequest,
+) {
+  return yield* HttpClient.filterStatusOk(http)
+    .execute(request)
+    .pipe(
+      Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechTranscriptionResult)),
+      Effect.map((result) => result.text.trim()),
+      Effect.catch((cause) =>
+        Effect.gen(function* () {
+          const response = cause._tag === "HttpClientError" ? cause.response : undefined;
+          const body = response === undefined ? Option.none() : yield* Effect.option(response.json);
+          const refusal = Option.flatMap(body, decodeCloudSpeechError);
+          return yield* new VoiceCaptureError({
+            stage: "transcribe",
+            cause,
+            ...(Option.isSome(refusal) ? { reason: refusal.value.message } : {}),
+          });
+        }),
+      ),
+    );
+});
 
 type ComposerError = ComposerRequestError | Environments.ClientError | AttachmentUploadError;
 
@@ -378,14 +458,25 @@ export class ComposerApi extends Context.Service<
       /** The environment's transcriber, or null when it cannot be read. */
       readonly status: Effect.Effect<EnvironmentSpeechStatus | null>;
       /**
+       * apps/web's cloud destination check: the environment the grant names transcribes in the
+       * cloud and this session may operate it. Otherwise voice input stays hidden.
+       */
+      readonly cloudAvailable: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
+      /** Fails with the provider's "Add your … API key" when the environment holds no key. */
+      readonly requireCloudKey: (
+        target: CloudVoiceTarget,
+      ) => Effect.Effect<void, VoiceCaptureError>;
+      /**
        * Records from the first connected microphone in the user's saved order. `live` also
-       * streams the audio to the environment, whose partial transcript `activity` reports.
+       * streams the audio to the environment, whose partial transcript `activity` reports;
+       * `cloud` transcribes the recording with that provider instead.
        */
       readonly start: (
         microphones: ReadonlyArray<VoiceMicrophoneEntry>,
         options?: {
           readonly transcription: SpeechTranscriptionOptions;
           readonly live: boolean;
+          readonly cloud?: CloudVoiceTarget | undefined;
         },
       ) => Effect.Effect<void, VoiceCaptureError>;
       /** The running recording's level and live transcript; idle values between recordings. */
@@ -818,6 +909,7 @@ interface VoiceCapture {
   readonly processor: ScriptProcessorNode;
   readonly chunks: Array<Float32Array>;
   readonly transcription: SpeechTranscriptionOptions;
+  readonly cloud: CloudVoiceTarget | null;
   /** Aborts the live stream when the recording is dropped rather than finished. */
   readonly abort: AbortController;
   live: ReturnType<typeof openSpeechStream> | null;
@@ -827,6 +919,7 @@ interface KeptRecording {
   readonly id: string;
   readonly pcm: Uint8Array;
   readonly transcription: SpeechTranscriptionOptions;
+  readonly cloud: CloudVoiceTarget | null;
 }
 
 const stopCapture = (capture: VoiceCapture) =>
@@ -1464,44 +1557,99 @@ const make = Effect.gen(function* () {
     }),
     Effect.ensuring(settleActivity),
   );
-  const transcribe = (pcm: Uint8Array, options: SpeechTranscriptionOptions) =>
-    rpc.http
-      .execute(
-        HttpClientRequest.post("/api/voice/transcribe").pipe(
-          HttpClientRequest.bodyUint8Array(
-            encodeSpeechPcmRequest(pcm, options),
-            "application/octet-stream",
-          ),
-        ),
-      )
-      .pipe(
-        Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechTranscriptionResult)),
-        Effect.map((result) => result.text.trim()),
-        Effect.mapError((cause) => new VoiceCaptureError({ stage: "transcribe", cause })),
-      );
-  const keep = (pcm: Uint8Array, transcription: SpeechTranscriptionOptions) =>
+  /** The environment's own model, or the cloud provider through the environment the grant names. */
+  const transcribe = (
+    pcm: Uint8Array,
+    options: SpeechTranscriptionOptions,
+    cloud: CloudVoiceTarget | null,
+  ) =>
+    transcribeWith(
+      cloud === null ? rpc.http : environments.rpc(cloud.environmentId).http,
+      transcriptionRequest(pcm, options, cloud),
+    );
+  const keep = (
+    pcm: Uint8Array,
+    transcription: SpeechTranscriptionOptions,
+    cloud: CloudVoiceTarget | null,
+  ) =>
     Effect.suspend(() => {
       keptCount += 1;
       const id = `voice-recording-${keptCount}`;
-      return Ref.set(keptRef, { id, pcm, transcription }).pipe(Effect.as(id));
+      return Ref.set(keptRef, { id, pcm, transcription, cloud }).pipe(Effect.as(id));
     });
   const take = (recording: string) =>
     Ref.modify(keptRef, (kept): [KeptRecording | null, KeptRecording | null] =>
       kept?.id === recording ? [kept, null] : [null, kept],
     );
-  /** Transcribes in one request; a failure keeps the audio so Retry needs no new recording. */
-  const transcribeKept = (pcm: Uint8Array, transcription: SpeechTranscriptionOptions) =>
-    transcribe(pcm, transcription).pipe(
-      Effect.catch((error) =>
-        keep(pcm, transcription).pipe(
-          Effect.flatMap((recording) =>
-            Effect.fail(
-              new VoiceCaptureError({ stage: "transcribe", cause: error.cause, recording }),
+  /**
+   * Transcribes in one request; a failure keeps the audio so Retry needs no new recording.
+   * Audio for a cloud provider is dropped once this device no longer chooses that provider.
+   */
+  const transcribeKept = Effect.fn("ComposerApi.voice.transcribeKept")(
+    function* (
+      pcm: Uint8Array,
+      transcription: SpeechTranscriptionOptions,
+      cloud: CloudVoiceTarget | null,
+    ) {
+      if (cloud !== null && !(yield* cloud.stillChosen)) {
+        return yield* new VoiceCaptureError({ stage: "transcribe", cause: "destination-changed" });
+      }
+      return yield* transcribe(pcm, transcription, cloud);
+    },
+    (effect, pcm, transcription, cloud) =>
+      effect.pipe(
+        Effect.catchIf(
+          (error) => error.cause !== "destination-changed",
+          (error) =>
+            keep(pcm, transcription, cloud).pipe(
+              Effect.flatMap((recording) =>
+                Effect.fail(
+                  new VoiceCaptureError({
+                    stage: "transcribe",
+                    cause: error.cause,
+                    recording,
+                    ...(error.reason === undefined ? {} : { reason: error.reason }),
+                  }),
+                ),
+              ),
             ),
-          ),
         ),
       ),
-    );
+  );
+  /** apps/web's useEnvironmentScope(operate) and `cloudVoiceTranscription` capability. */
+  const cloudAvailable = Effect.fn("ComposerApi.voice.cloudAvailable")(
+    function* (environmentId: EnvironmentId) {
+      const config = yield* Stream.runHead(
+        servers.config(environmentId).pipe(Stream.filter((value) => value !== null)),
+      );
+      if (Option.getOrNull(config)?.environment.capabilities.cloudVoiceTranscription !== true) {
+        return false;
+      }
+      const grants = yield* environments.sessionGrants(environmentId).pipe(Effect.option);
+      return Option.isSome(grants) && grants.value.authenticated
+        ? grants.value.scopes.includes(AuthOrchestrationOperateScope)
+        : false;
+    },
+    Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed(false) }),
+  );
+  /** apps/web's requireCloudSpeechKey, on the environment that holds the provider's key. */
+  const requireCloudKey = Effect.fn("ComposerApi.voice.requireCloudKey")(function* (
+    target: CloudVoiceTarget,
+  ) {
+    const keys = yield* environments
+      .rpc(target.environmentId)
+      .http.execute(HttpClientRequest.get("/api/voice/cloud/keys"))
+      .pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(CloudSpeechKeys)),
+        Effect.mapError((cause) => new VoiceCaptureError({ stage: "prepare", cause })),
+      );
+    if (keys[target.provider] === true) return;
+    return yield* new VoiceCaptureError({
+      stage: "prepare",
+      cause: "missing-key",
+      reason: new CloudSpeechError({ provider: target.provider, reason: "missing-key" }).message,
+    });
+  });
   const speechPost = <A, I>(
     path: string,
     body: unknown,
@@ -1523,6 +1671,8 @@ const make = Effect.gen(function* () {
     // status that cannot be read still offers it.
     available: status.pipe(Effect.map((current) => current?.supported !== false)),
     status,
+    cloudAvailable,
+    requireCloudKey,
     start: Effect.fn("ComposerApi.voice.start")(function* (microphones, options) {
       const stream = yield* Effect.tryPromise({
         try: async () => {
@@ -1551,6 +1701,7 @@ const make = Effect.gen(function* () {
             processor,
             chunks: [],
             transcription: options?.transcription ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            cloud: options?.cloud ?? null,
             abort: new AbortController(),
             live: null,
           };
@@ -1630,16 +1781,16 @@ const make = Effect.gen(function* () {
       capture.abort.abort();
       return capture.chunks.length === 0
         ? ""
-        : yield* transcribeKept(pcmBytes(capture.chunks), capture.transcription);
+        : yield* transcribeKept(pcmBytes(capture.chunks), capture.transcription, capture.cloud);
     }).pipe(Effect.ensuring(settleActivity)),
     retry: Effect.fn("ComposerApi.voice.retry")(function* (recording) {
       const kept = yield* take(recording);
       if (kept === null) {
         return yield* new VoiceCaptureError({ stage: "transcribe", cause: "recording-dropped" });
       }
-      return yield* transcribeKept(kept.pcm, kept.transcription);
+      return yield* transcribeKept(kept.pcm, kept.transcription, kept.cloud);
     }),
-    keepRecording: (pcm) => keep(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS),
+    keepRecording: (pcm) => keep(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, null),
     takeRecording: (recording) => take(recording).pipe(Effect.map((kept) => kept?.pcm ?? null)),
     cancel: Ref.set(keptRef, null).pipe(
       Effect.andThen(Ref.getAndSet(captureRef, null)),

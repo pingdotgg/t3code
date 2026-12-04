@@ -68,7 +68,7 @@ const PillHost = Html.component({
     return h.props.failed
       ? VoiceErrorPill(h, {
           error: {
-            message: "Could not transcribe this recording.",
+            message: "Voice transcription failed. Check the destination in Settings → Voice.",
             code: "transcription-failed",
             recording: "r1",
           },
@@ -108,7 +108,11 @@ it.effect("a compact error pill offers Retry for a failed transcription", () =>
     const play = yield* HtmlPlay.make(PillHost, { failed: true });
     yield* play.expect(pill).toHaveAttribute("data-size", "compact");
     yield* play
-      .expect(HtmlLocator.role("status", { name: "Could not transcribe this recording." }))
+      .expect(
+        HtmlLocator.role("status", {
+          name: "Voice transcription failed. Check the destination in Settings → Voice.",
+        }),
+      )
       .toHaveText("Transcription failed");
     yield* play
       .expect(
@@ -118,5 +122,17 @@ it.effect("a compact error pill offers Retry for a failed transcription", () =>
         ),
       )
       .toHaveText("Retry");
+  }).pipe(Effect.provide(Layer.merge(TestHost.layer(), ComposerApiFixtures.layerMemory))),
+);
+
+it.effect("the error pill's label shows the full error in apps/web's styled tooltip", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(PillHost, { failed: true });
+    const message = "Voice transcription failed. Check the destination in Settings → Voice.";
+    const status = HtmlLocator.role("status", { name: message });
+    // A styled tooltip, not the browser's `title`.
+    yield* play.expect(Locator.and(status, Locator.attr("title", message))).toBeAbsent();
+    yield* play.fire(status, "focus", { focusVisible: true });
+    yield* play.expect(Locator.attr("data-slot", "tooltip-popup")).toHaveText(message);
   }).pipe(Effect.provide(Layer.merge(TestHost.layer(), ComposerApiFixtures.layerMemory))),
 );

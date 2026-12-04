@@ -68,7 +68,8 @@ export const makeAnnotationVoice = Effect.gen(function* () {
         finishing: null as Fiber.Fiber<void> | null,
       };
       return Effect.gen(function* () {
-        const available = yield* dictationAvailable(api, core);
+        // apps/web's PreviewAnnotationSpeech: `offerSetup: false`, the annotation wouldn't survive Settings.
+        const available = yield* dictationAvailable(api, core, { offerSetup: false });
         const busy = () => session.phase !== "idle" && session.phase !== "error";
         const status = () => {
           switch (session.phase) {
@@ -180,6 +181,9 @@ export const makeAnnotationVoice = Effect.gen(function* () {
           switch (started._tag) {
             case "NeedsModel":
               return yield* fail(msg("Could not start voice input"));
+            case "NeedsDestination":
+            case "Off":
+              return yield* cancel;
             case "Unavailable":
               return yield* fail(started.reason);
             case "Recording":

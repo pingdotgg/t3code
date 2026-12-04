@@ -304,9 +304,18 @@ it.effect("Enter sends what the editor shows, even when its last edits arrive la
   }).pipe(Effect.provide(composerLayers({ onSend: (input) => sent.push(input) })));
 });
 
+/** This device sends its audio to the thread's environment, as Settings → Voice chooses. */
+const chooseEnvironmentVoice = Effect.flatMap(SettingsCoreApi.SettingsCoreApi, (core) =>
+  core.updateDevicePreferences({
+    voiceDestination: "environment",
+    voiceEnvironmentId: memoryEnvironmentId,
+  }),
+);
+
 it.effect("dictation shows the live transcript, and Skip inserts it without cleanup", () =>
   Effect.gen(function* () {
     const core = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* chooseEnvironmentVoice;
     yield* core.updateDevicePreferences({ voiceCleanupEnabled: true });
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
 
@@ -339,6 +348,7 @@ it.effect("a failed transcription offers Retry, which transcribes the kept recor
   const retried: Array<string> = [];
   let starts = 0;
   return Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
     yield* play.click(HtmlLocator.role("button", { name: "Finish voice input" }));
@@ -379,6 +389,7 @@ it.effect("a failed transcription offers Retry, which transcribes the kept recor
 it.effect("a microphone that failed to open offers Record again, which records anew", () => {
   let starts = 0;
   return Effect.gen(function* () {
+    yield* chooseEnvironmentVoice;
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
     yield* play.expect(Locator.text("Mic blocked")).toExist();
@@ -404,6 +415,100 @@ it.effect("a microphone that failed to open offers Record again, which records a
     ),
   );
 });
+
+it.effect("a cloud choice records at once and transcribes with that provider", () => {
+  const started: Array<ComposerApi.CloudVoiceTarget | null> = [];
+  const keyChecks: Array<string> = [];
+  let statusReads = 0;
+  return Effect.gen(function* () {
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* core.updateDevicePreferences({
+      voiceDestination: "cloud",
+      voiceEnvironmentId: memoryEnvironmentId,
+      voiceCloudProvider: "openai",
+    });
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* play.click(HtmlLocator.role("button", { name: "Finish voice input" }));
+    yield* expectDraft(play, "hello world");
+    // No status probe, so no "Set up voice input" model download.
+    yield* play.expect(Locator.text("Set up voice input")).toBeAbsent();
+    assert.strictEqual(statusReads, 0);
+    assert.deepStrictEqual(keyChecks, ["openai"]);
+    const target = started[0];
+    assert.exists(target);
+    assert.strictEqual(target.provider, "openai");
+    assert.strictEqual(target.environmentId, memoryEnvironmentId);
+    assert.isTrue(yield* target.stillChosen);
+    // Choosing another destination drops audio still meant for OpenAI.
+    yield* chooseEnvironmentVoice;
+    assert.isFalse(yield* target.stillChosen);
+  }).pipe(
+    Effect.provide(
+      composerLayers({
+        voice: {
+          cloudAvailable: () => Effect.succeed(true),
+          status: Effect.sync(() => {
+            statusReads++;
+            return null;
+          }),
+          requireCloudKey: (target) => Effect.sync(() => void keyChecks.push(target.provider)),
+          start: (_microphones, options) =>
+            Effect.sync(() => void started.push(options?.cloud ?? null)),
+          stop: Effect.succeed("hello world"),
+        },
+      }),
+    ),
+  );
+});
+
+it.effect("a cloud provider without its key shows the provider's message, not a model setup", () =>
+  Effect.gen(function* () {
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    yield* core.updateDevicePreferences({
+      voiceDestination: "cloud",
+      voiceEnvironmentId: memoryEnvironmentId,
+      voiceCloudProvider: "openai",
+    });
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    yield* play
+      .expect(HtmlLocator.role("status", { name: "Add your OpenAI API key in Settings → Voice." }))
+      .toHaveText("Voice input failed");
+    yield* play.expect(HtmlLocator.role("button", { name: "Record again" })).toExist();
+  }).pipe(
+    Effect.provide(
+      composerLayers({
+        voice: {
+          cloudAvailable: () => Effect.succeed(true),
+          requireCloudKey: () =>
+            Effect.fail(
+              new ComposerApi.VoiceCaptureError({
+                stage: "prepare",
+                cause: "missing-key",
+                reason: "Add your OpenAI API key in Settings → Voice.",
+              }),
+            ),
+        },
+      }),
+    ),
+  ),
+);
+
+it.effect("with no destination chosen yet, the mic opens Settings → Voice at Transcribe with", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.click(HtmlLocator.role("button", { name: "Start voice input" }));
+    const location = (yield* Router.Router).location();
+    assert.strictEqual(location.route._tag, "SettingsSection");
+    assert.strictEqual(location.hash, "#voice-transcription-destination");
+  }).pipe(
+    // The environment can't transcribe, which the unchosen destination doesn't ask about.
+    Effect.provide(composerLayers({ voice: { available: Effect.succeed(false) } })),
+  ),
+);
 
 it.effect("composer fits images to the provider's byte limit before uploading them", () =>
   Effect.gen(function* () {

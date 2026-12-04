@@ -920,6 +920,10 @@ class StartVoice extends Command.Service<StartVoice>()("t3/ComposerStartVoice", 
                   return ComposerMessage.NeededVoiceModel(started);
                 case "Unavailable":
                   return ComposerMessage.UnavailableVoice({ reason: started.reason });
+                case "NeedsDestination":
+                  return ComposerMessage.NeededVoiceDestination();
+                case "Off":
+                  return ComposerMessage.FoundVoiceOff();
               }
             },
             onFailure: (error) => ComposerMessage.FailedVoice({ error: voiceErrorOf(error) }),
@@ -948,6 +952,13 @@ const voiceErrorOf = (error: ComposerApi.VoiceCaptureError | AppleSpeechError): 
     };
   }
   switch (error.stage) {
+    // A destination to fix in Settings (a missing key or model) has no short label.
+    case "prepare":
+      return {
+        message: error.message,
+        code: error.reason === undefined ? "start-failed" : null,
+        recording,
+      };
     case "microphone":
       return { message: error.message, code: "microphone-blocked", recording };
     case "record":
@@ -5797,6 +5808,24 @@ const openVoiceSettings = Router.push(
   AppRoute.SettingsSection({ params: { section: "voice" } }),
 ).pipe(Command.asNoop);
 
+/** apps/web's first-run voice setup: Settings → Voice, at "Transcribe with". */
+class OpenVoiceDestinationSettings extends Command.Service<OpenVoiceDestinationSettings>()(
+  "t3/ComposerOpenVoiceDestinationSettings",
+  { args: {}, success: Component.Noop },
+) {
+  static readonly layer = this.toLayer(
+    Effect.map(
+      Router.Router,
+      (router) => () =>
+        router
+          .navigate(
+            `${AppRoute.print(AppRoute.SettingsSection({ params: { section: "voice" } }))}#voice-transcription-destination`,
+          )
+          .pipe(Effect.as(Component.noop)),
+    ),
+  );
+}
+
 /** Whether letting go of the dictation chord pressed at `pressedAt` finishes the recording. */
 const releaseFinishesVoice = ($: ComposerStep, pressedAt: number, at: number) => {
   const mode = viewOf($).settings.voiceShortcutMode;
@@ -7164,6 +7193,11 @@ export const ComposerNoDeps = ComposerDef.make({
         ...VOICE_IDLE,
         voiceSetup: { ...NEW_VOICE_SETUP, modelId, benchmarkTier },
       }).run(LoadVoiceSetup.make({ modelId, benchmarkTier })),
+    NeededVoiceDestination: ($) =>
+      $.model.voice === "starting"
+        ? $.evolve(VOICE_IDLE).run(OpenVoiceDestinationSettings.make({}))
+        : $.model,
+    FoundVoiceOff: ($) => $.evolve(VOICE_IDLE),
     UnavailableVoice: ($, { reason }) => {
       const m = messagesFor($.reads.i18n.locale);
       return $.evolve(VOICE_IDLE).send(
@@ -8437,6 +8471,7 @@ export const Composer = ComposerNoDeps.pipe(
       SendQueuedMessage.layer,
       StartSideChat.layer,
       StartVoice.layer,
+      OpenVoiceDestinationSettings.layer,
       StopVoice.layer,
       RetryVoice.layer,
       CancelVoice.layer,

@@ -89,10 +89,12 @@ export class LiveChildThreadInputs extends Query.StreamService<LiveChildThreadIn
                 threadId: thread.id,
                 title: thread.title,
                 sideChat: thread.lineage.sideChat === true,
+                // apps/web's hasPendingApprovals: a sign-in refresh is no approval.
                 approval:
                   thread.pendingRuntimeRequest !== undefined &&
                   thread.pendingRuntimeRequest !== null &&
-                  thread.pendingRuntimeRequest.kind !== "user_input",
+                  thread.pendingRuntimeRequest.kind !== "user_input" &&
+                  thread.pendingRuntimeRequest.kind !== "auth_refresh",
               }),
             ),
           ),

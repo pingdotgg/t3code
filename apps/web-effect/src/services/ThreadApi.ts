@@ -7,8 +7,13 @@ import {
 } from "@t3tools/client-runtime/state/assets";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
+  applyCommandOutputFrame,
+  EMPTY_COMMAND_OUTPUT,
+} from "@t3tools/client-runtime/state/command-output";
+import {
   EnvironmentThreads,
   type EnvironmentThreadState,
+  makeRunStopSelector,
   resolveThreadSyncPhase,
   selectThreadShell,
   ThreadCommandQueue,
@@ -47,6 +52,8 @@ import {
   type ProviderMcpSignInStartResult,
   type OrchestrationV2TurnItem,
   type OrchestrationV2Subagent,
+  type OrchestrationV2ForceStopThreadResult,
+  type OrchestrationV2ProviderGoal,
   type PeerLinkRequestAnswerInput,
   type SecretRequestAnswerInput,
   type ThreadHandoffOption,
@@ -65,6 +72,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { projectThreadSnapshot, type ThreadSnapshot } from "../domain/thread/timeline.ts";
+import type { CommandOutput, RunStop } from "../domain/thread/threadNow.ts";
 import {
   projectBackgroundWork,
   sameBackgroundWork,
@@ -220,6 +228,10 @@ const THREAD_API_FAILURES = {
   handoffOptions: "Load machines failed",
   startHandoff: "Move thread failed",
   stopBackgroundWork: "Failed to stop background work.",
+  resumeGoal: "Failed to resume goal.",
+  clearGoal: "Failed to clear goal.",
+  forceStop: "Could not force stop the agent",
+  commandOutput: "Couldn't load output",
 } as const;
 
 export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestError>()(
@@ -256,6 +268,10 @@ export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestEr
       "handoffOptions",
       "startHandoff",
       "stopBackgroundWork",
+      "resumeGoal",
+      "clearGoal",
+      "forceStop",
+      "commandOutput",
     ]),
     threadId: Schema.optional(ThreadId),
     cause: Schema.Defect(),
@@ -415,6 +431,37 @@ export class ThreadApi extends Context.Service<
     ) => Stream.Stream<BackgroundWork, Environments.ClientError>;
     /** apps/web's interrupt from the work line: stops the thread's background work. */
     readonly stopBackgroundWork: (threadId: ThreadId) => Effect.Effect<void, RequestError>;
+    /**
+     * apps/web's runStopAtom: a Stop the provider has not finished, and whether it stopped
+     * answering. A Stop of background work counts only while that work is still pending.
+     */
+    readonly runStop: (
+      threadId: ThreadId,
+    ) => Stream.Stream<RunStop | null, Environments.ClientError>;
+    /** Force stop for an agent that no longer answers Stop; `runId` is the run that ignored it. */
+    readonly forceStop: (input: {
+      readonly threadId: ThreadId;
+      readonly runId: RunId;
+    }) => Effect.Effect<OrchestrationV2ForceStopThreadResult, RequestError>;
+    /** The thread's provider goal, from its shell. */
+    readonly goal: (
+      threadId: ThreadId,
+    ) => Stream.Stream<OrchestrationV2ProviderGoal | null, Environments.ClientError>;
+    /**
+     * apps/web's sendStandaloneCommand: sends a slash command such as `/goal clear` as its own
+     * turn, outside the composer's draft.
+     */
+    readonly sendCommand: (input: {
+      readonly threadId: ThreadId;
+      readonly text: string;
+      readonly runtimeMode: RuntimeMode;
+      readonly operation: "resumeGoal" | "clearGoal";
+    }) => Effect.Effect<void, RequestError>;
+    /** A command item's output, live while it runs, then its final tail. */
+    readonly commandOutput: (input: {
+      readonly threadId: ThreadId;
+      readonly itemId: TurnItemId;
+    }) => Stream.Stream<CommandOutput, RequestError>;
     /** Whether the thread's messages load, sync or failed to (apps/web resolveThreadSyncPhase). */
     readonly syncPhase: (
       threadId: ThreadId,
@@ -857,9 +904,89 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  const runStop = (threadId: ThreadId) =>
+    Stream.unwrap(
+      Effect.map(refOf(threadId), (ref) => {
+        const select = makeRunStopSelector();
+        return Stream.zipLatest(
+          threads.changes(ref).pipe(Stream.map(select), Stream.changes),
+          backgroundWork(threadId).pipe(
+            Stream.map((work) => work.length > 0),
+            Stream.changes,
+          ),
+        ).pipe(
+          // A background Stop matters only while that work is still pending.
+          Stream.map(([stop, pending]): RunStop | null =>
+            stop === null || (stop.background && !pending) ? null : stop,
+          ),
+          Stream.changes,
+        );
+      }),
+    );
+
+  const goal = (threadId: ThreadId) =>
+    Stream.unwrap(
+      Effect.map(refOf(threadId), (ref) =>
+        shellOf(ref).pipe(
+          Stream.map((shell) => shell?.goal ?? null),
+          Stream.changesWith(
+            (left, right) =>
+              left === right ||
+              (left !== null && right !== null && JSON.stringify(left) === JSON.stringify(right)),
+          ),
+        ),
+      ),
+    );
+
+  const commandOutput = ({ threadId, itemId }: { threadId: ThreadId; itemId: TurnItemId }) =>
+    Stream.unwrap(
+      rpc.client.pipe(
+        Effect.map((client) =>
+          client[ORCHESTRATION_V2_WS_METHODS.subscribeCommandOutput]({ threadId, itemId }),
+        ),
+      ),
+    ).pipe(
+      Stream.mapError(request("commandOutput", threadId)),
+      Stream.scan(() => EMPTY_COMMAND_OUTPUT, applyCommandOutputFrame),
+      // `scan` emits its seed first; skipping it keeps the output "loading" until the first frame.
+      Stream.filter((view) => view !== EMPTY_COMMAND_OUTPUT),
+      Stream.map((view): CommandOutput => ({
+        text: view.output.text,
+        truncated: view.output.truncated,
+        running: view.running,
+      })),
+    );
+
   return {
     snapshots,
     backgroundWork,
+    runStop,
+    forceStop: ({ threadId, runId }) =>
+      rpcCall(
+        (client) => client[ORCHESTRATION_V2_WS_METHODS.forceStopThread]({ threadId, runId }),
+        request("forceStop", threadId),
+      ),
+    goal,
+    sendCommand: Effect.fn("ThreadApi.sendCommand")(function* ({
+      threadId,
+      text,
+      runtimeMode,
+      operation,
+    }) {
+      const messageId = yield* nextMessageId;
+      yield* command(
+        operation,
+        threadId,
+      )(
+        Operations.startThreadTurn({
+          threadId,
+          message: { messageId, role: "user", text, attachments: [] },
+          runtimeMode,
+          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
+        }),
+      );
+    }),
+    commandOutput,
     stopBackgroundWork: (threadId) =>
       command("stopBackgroundWork", threadId)(Operations.interruptThreadTurn({ threadId })),
     syncPhase,

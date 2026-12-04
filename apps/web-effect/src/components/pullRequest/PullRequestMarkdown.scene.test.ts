@@ -5,13 +5,15 @@ import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { UiSchema } from "effect/ui";
+import { Component, UiSchema } from "effect/ui";
 
 import { messagesFor } from "../../i18n/messages.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
+import { MediaVideoPlayer, MediaVideoPlayerEvents } from "../media/MediaVideoPlayer.ts";
 import {
   PullRequestHostMediaNoDeps,
+  RefreshPullRequestMedia,
   PullRequestMarkdown,
   pullRequestBodySegments,
 } from "./PullRequestMarkdown.ts";
@@ -88,8 +90,6 @@ it.effect("draws a body's segments in one image gallery, with its videos as play
     const s = yield* HtmlScene.make(Body, { markdown: body });
     s.expect(Locator.attr("data-image-gallery"))
       .toHaveCount(1)
-      .expect(HtmlLocator.label("Pull request video"))
-      .toExist()
       .expectMount(markdownMount("Before the demo."))
       .expectMount(markdownMount("![](https://example.com/shot.png)"))
       .expectMount(
@@ -104,6 +104,14 @@ it.effect("draws a body's segments in one image gallery, with its videos as play
             "end`.",
           ].join("\n"),
         ),
+      );
+    // The lifted video is apps/web's player (it mints nothing, so Retry only reloads it).
+    s.expect(Locator.tag("video"))
+      .toBeAbsent()
+      .childEmit(
+        MediaVideoPlayer,
+        "body:attachment:1:https://example.com/demo.mp4",
+        MediaVideoPlayerEvents.RequestedRetry(),
       );
   }),
 );
@@ -120,13 +128,24 @@ const hostProps = {
   changeRequest,
 } as const;
 
-it.effect("an upload the host says is a video plays from its minted URL", () =>
-  Effect.gen(function* () {
-    const s = yield* HtmlScene.make(PullRequestHostMediaNoDeps, hostProps);
-    s.loaded("media", { src: "https://env.test/asset/1", kind: "video" })
-      .expect(HtmlLocator.label("Pull request video"))
-      .toHaveAttribute("src", "https://env.test/asset/1");
-  }),
+it.effect(
+  "an upload the host says is a video plays from its minted URL, and Retry mints again",
+  () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(PullRequestHostMediaNoDeps, hostProps);
+      s.loaded("media", { src: "https://env.test/asset/1", kind: "video" })
+        .expect(Locator.tag("video"))
+        .toBeAbsent();
+      s.childEmit(MediaVideoPlayer, "player", MediaVideoPlayerEvents.RequestedRetry());
+      assert.deepStrictEqual(s.pending.at(-1)?.command.args, {
+        environmentId,
+        cwd: "/repo",
+        fetchUrl: attachment,
+        repository: "acme/app",
+        probe: true,
+      });
+      s.resolve(RefreshPullRequestMedia, Component.noop);
+    }),
 );
 
 it.effect("an upload that is neither image nor video links to its host", () =>

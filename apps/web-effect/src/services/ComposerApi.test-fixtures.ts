@@ -233,6 +233,8 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         voice: {
           available: Effect.succeed(false),
           status: Effect.succeed(null),
+          cloudAvailable: () => Effect.succeed(false),
+          requireCloudKey: () => Effect.void,
           start: () => Effect.void,
           activity: Stream.succeed(IDLE_ACTIVITY),
           stop: Effect.succeed(""),

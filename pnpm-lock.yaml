@@ -231,6 +231,9 @@ catalogs:
     '@pierre/trees':
       specifier: 1.0.0
       version: 1.0.0
+    '@types/canvas-confetti':
+      specifier: 1.9.0
+      version: 1.9.0
     '@types/culori':
       specifier: ^4.0.1
       version: 4.0.1
@@ -243,6 +246,9 @@ catalogs:
     '@types/react-dom':
       specifier: ~19.3.0
       version: 19.3.0
+    canvas-confetti:
+      specifier: 1.9.4
+      version: 1.9.4
     culori:
       specifier: ^4.0.2
       version: 4.0.2
@@ -1245,7 +1251,7 @@ importers:
         specifier: ^3.31.3
         version: 3.31.3
       canvas-confetti:
-        specifier: 1.9.4
+        specifier: 'catalog:'
         version: 1.9.4
       class-variance-authority:
         specifier: ^0.7.1
@@ -1345,7 +1351,7 @@ importers:
         specifier: ^1.161.0
         version: 1.168.13(@tanstack/react-router@1.170.10(react-dom@19.3.0(react@19.3.0))(react@19.3.0))(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0))(supports-color@8.1.1)
       '@types/canvas-confetti':
-        specifier: 1.9.0
+        specifier: 'catalog:'
         version: 1.9.0
       '@types/compression':
         specifier: ^1.8.1
@@ -1452,6 +1458,9 @@ importers:
       '@tiptap/starter-kit':
         specifier: ^3.31.3
         version: 3.31.3
+      canvas-confetti:
+        specifier: 'catalog:'
+        version: 1.9.4
       dompurify:
         specifier: ^3.4.17
         version: 3.4.17
@@ -1483,6 +1492,9 @@ importers:
       '@tailwindcss/vite':
         specifier: 4.3.3
         version: 4.3.3(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0))
+      '@types/canvas-confetti':
+        specifier: 'catalog:'
+        version: 1.9.0
       gt:
         specifier: 3.0.0-samsara.16
         version: 3.0.0-samsara.16(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)(typescript@6.0.3)
