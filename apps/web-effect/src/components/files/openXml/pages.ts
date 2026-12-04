@@ -81,6 +81,14 @@ function mountPages(
   let mounted = 0;
   let batch: ReturnType<typeof setTimeout> | undefined;
   let settle: ReturnType<typeof setTimeout> | undefined;
+  // A page laid out or mounted after the request takes the scroll when its row mounts, unless the reader moves first.
+  let pendingScroll: { readonly index: number; readonly y: number } | undefined;
+  const cancelPendingScroll = () => {
+    pendingScroll = undefined;
+  };
+  scroller.addEventListener("wheel", cancelPendingScroll, { passive: true });
+  scroller.addEventListener("pointerdown", cancelPendingScroll);
+  scroller.addEventListener("keydown", cancelPendingScroll);
 
   const scaleOf = (page: PageSize, at: number) => Math.min(1, Math.max(0, at - 48) / page.width);
   const rasterScale = (page: PageSize) => scaleOf(page, settledWidth || width);
@@ -133,6 +141,9 @@ function mountPages(
     row.row.style.height = `${row.page.height * scale}px`;
   };
 
+  const scrollToRow = (row: PageRow, y: number) =>
+    scroller.scrollTo({ top: row.wrapper.offsetTop + y * scaleOf(row.page, width) - 24 });
+
   const mountRow = (index: number) => {
     const page = pages[index];
     if (!page) return;
@@ -162,6 +173,9 @@ function mountPages(
     rows.push(item);
     layout(item);
     observer.observe(row);
+    if (pendingScroll?.index !== index) return;
+    scrollToRow(item, pendingScroll.y);
+    pendingScroll = undefined;
   };
 
   // Rows mount in batches so long documents do not block the window.
@@ -225,15 +239,15 @@ function mountPages(
     setPages: (next: ReadonlyArray<PageSize>) => {
       clear();
       pages = next;
+      // A later document never takes a scroll for a page it does not have.
+      if ((pendingScroll?.index ?? 0) >= pages.length) pendingScroll = undefined;
       width = scroller.clientWidth;
       mountMore(6);
     },
     scrollTo: (index: number, y = 0) => {
       const row = rows.find((item) => item.index === index);
-      const page = pages[index];
-      if (row && page) {
-        scroller.scrollTo({ top: row.wrapper.offsetTop + y * scaleOf(page, width) - 24 });
-      }
+      pendingScroll = row ? undefined : { index, y };
+      if (row) scrollToRow(row, y);
     },
     close: () => {
       clear();
@@ -304,6 +318,52 @@ const rasterizeAll = async (vectors: ReadonlyArray<VectorRequest>, signal: Abort
 const transfers = (bitmaps: ReadonlyArray<VectorBitmap>) =>
   bitmaps.flatMap((value) => (value.bitmap ? [value.bitmap] : []));
 
+type BookmarkTarget = { readonly index: number; readonly y: number };
+
+/**
+ * apps/web's WordDocument bookmark following: the latest followed bookmark wins, and one followed
+ * before layout reaches its page is retried once layout finishes.
+ */
+export function followBookmarks(options: {
+  readonly find: (name: string) => Promise<BookmarkTarget | undefined>;
+  readonly scrollTo: (index: number, y: number) => void;
+}) {
+  let request = 0;
+  let laidOut = false;
+  let pending: string | undefined;
+  return {
+    /** A new document is laying out; earlier follows are dropped. */
+    opened: (done: boolean) => {
+      request += 1;
+      laidOut = done;
+      pending = undefined;
+    },
+    laidOut: async () => {
+      laidOut = true;
+      const name = pending;
+      const current = request;
+      pending = undefined;
+      if (name === undefined) return;
+      const target = await options.find(name);
+      if (target && current === request) options.scrollTo(target.index, target.y);
+    },
+    follow: async (name: string) => {
+      const current = ++request;
+      pending = undefined;
+      const wasLaidOut = laidOut;
+      const found = await options.find(name);
+      if (current !== request) return;
+      if (!found && !laidOut) {
+        pending = name;
+        return;
+      }
+      // Layout finished while this lookup waited, so the destination may be laid out now.
+      const target = found ?? (wasLaidOut ? undefined : await options.find(name));
+      if (target && current === request) options.scrollTo(target.index, target.y);
+    },
+  };
+}
+
 const pageCount = (m: M, count: number) =>
   m(msg`${plural({ count }, { one: part`${{ count }} page`, other: part`${{ count }} pages` })}`);
 
@@ -352,17 +412,16 @@ export function mountWord(
     if (!signal.aborted) await paint(index, canvas, scale, signal, true);
   };
 
+  const bookmarks = followBookmarks({
+    find: (name) => engine.call("bookmark", { name }),
+    scrollTo: (index, y) => pages.scrollTo(index, y),
+  });
   const follow = (link: WordLink) => {
     if (link.kind === "external") {
       window.open(link.url, "_blank", "noopener,noreferrer");
       return;
     }
-    void engine
-      .call("bookmark", { name: link.bookmark })
-      .then((target) => {
-        if (target) pages.scrollTo(target.index, target.y);
-      })
-      .catch(fail);
+    bookmarks.follow(link.bookmark).catch(fail);
   };
 
   const textLayer = (index: number, row: HTMLElement) => {
@@ -435,6 +494,7 @@ export function mountWord(
           ? m(msg`${{ count: String(first.pages.length) }}+ pages`)
           : pageCount(m, first.pages.length),
       );
+      bookmarks.opened(!first.loading);
       if (!first.loading) return;
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       while (!controller.signal.aborted) {
@@ -443,6 +503,7 @@ export function mountWord(
         if (step.pages.length > 1000) throw new Error(m(msg("Preview limited to 1,000 pages.")));
         pages.setPages(step.pages);
         callbacks.details(pageCount(m, step.pages.length));
+        await bookmarks.laidOut();
         break;
       }
     })
