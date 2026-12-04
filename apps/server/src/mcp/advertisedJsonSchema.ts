@@ -1,4 +1,6 @@
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import { Tool } from "effect/ai";
 
 type Json = unknown;
@@ -124,6 +126,56 @@ const compact = (schema: Json, optional: boolean): Json => {
   return result;
 };
 
+// JSON Schema describes a transformed node by its encoded end, so a description written on the
+// decoded side (every `TrimmedString` field and entity id) would be dropped. Move it to that end.
+const describeEncodedEnds = (ast: SchemaAST.AST): SchemaAST.AST => {
+  if (ast.encoding !== undefined) {
+    const description = SchemaAST.resolveDescription(ast);
+    return description === undefined
+      ? ast
+      : Schema.annotateEncoded({ description })(Schema.make<Schema.Top>(ast)).ast;
+  }
+  if (SchemaAST.isObjects(ast)) {
+    return new SchemaAST.Objects(
+      ast.propertySignatures.map(
+        (field) => new SchemaAST.PropertySignature(field.name, describeEncodedEnds(field.type)),
+      ),
+      ast.indexSignatures.map(
+        (index) => new SchemaAST.IndexSignature(index.parameter, describeEncodedEnds(index.type)),
+      ),
+      ast.annotations,
+      ast.checks,
+      undefined,
+      ast.context,
+      ast.encodingChecks,
+    );
+  }
+  if (SchemaAST.isArrays(ast)) {
+    return new SchemaAST.Arrays(
+      ast.isMutable,
+      ast.elements.map(describeEncodedEnds),
+      ast.rest.map(describeEncodedEnds),
+      ast.annotations,
+      ast.checks,
+      undefined,
+      ast.context,
+      ast.encodingChecks,
+    );
+  }
+  if (SchemaAST.isUnion(ast)) {
+    return new SchemaAST.Union(
+      ast.types.map(describeEncodedEnds),
+      ast.options,
+      ast.annotations,
+      ast.checks,
+      undefined,
+      ast.context,
+      ast.encodingChecks,
+    );
+  }
+  return ast;
+};
+
 /**
  * The input schema T3 advertises for a tool. Drops JSON noise that every thread pays for:
  * `additionalProperties: true`, safe-integer bounds, nested `anyOf`, JSON-string fallbacks, and
@@ -131,4 +183,9 @@ const compact = (schema: Json, optional: boolean): Json => {
  * An array-or-object map union advertises only the object map. Decoding still uses the full schema.
  */
 export const advertisedJsonSchema = (tool: Tool.Any) =>
-  compact(Tool.getJsonSchema(tool), false) as ReturnType<typeof Tool.getJsonSchema>;
+  compact(
+    Tool.isDynamic(tool) && tool.jsonSchema !== undefined
+      ? tool.jsonSchema
+      : Tool.getJsonSchemaFromSchema(Schema.make(describeEncodedEnds(tool.parametersSchema.ast))),
+    false,
+  ) as ReturnType<typeof Tool.getJsonSchema>;
