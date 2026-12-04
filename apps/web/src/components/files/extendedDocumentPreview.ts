@@ -1071,6 +1071,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       // A footnote has no page of its own, so its \page is one of these breaks.
       else if (!hidden() && (word === "sect" || word === "column" || word === "page")) {
         if (html && !html.endsWith("<br>")) html += "<br>";
+        endParagraph();
       } else {
         const character = RTF_CHARACTERS.get(word!);
         if (character) emit(character);

@@ -269,7 +269,9 @@ describe("document preview contents", () => {
     expect(pages(String.raw`{\rtf1\pard A\par{\pagebb}B\par C\par}`)).toEqual(["ABC"]);
     // Once a paragraph has text, a group setting the property again moves nothing.
     expect(pages(String.raw`{\rtf1\pard X\par\pard\pagebb A{\pagebb}B\par}`)).toEqual(["X", "AB"]);
-    // A row has no \par, so its next paragraph still breaks.
+    // A row, section or column break has no \par, so its next paragraph still breaks.
+    expect(pages(String.raw`{\rtf1\pard A\sect\sectd\pard\pagebb B\par}`)).toEqual(["A", "B"]);
+    expect(pages(String.raw`{\rtf1\pard A\column\pard\pagebb B\par}`)).toEqual(["A", "B"]);
     expect(pages(String.raw`{\rtf1\pard\intbl A\cell\row\pard\pagebb B\par}`)).toEqual([
       "A\t",
       "B",
