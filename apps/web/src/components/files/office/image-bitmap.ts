@@ -1,10 +1,8 @@
-import {
-  IMAGE_DIMENSIONS_HEADER_BYTES,
-  readImageDimensions,
-} from "@t3tools/shared/imageDimensions";
+import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 
 export async function officeImageBitmap(blob: Blob) {
-  const bytes = new Uint8Array(await blob.slice(0, IMAGE_DIMENSIONS_HEADER_BYTES).arrayBuffer());
+  // Embedded media is already in memory, so read it whole: JPEG metadata can precede the frame header by any length.
+  const bytes = new Uint8Array(await blob.arrayBuffer());
   let size = readImageDimensions(bytes);
   if (!size && bytes.length >= 26 && bytes[0] === 0x42 && bytes[1] === 0x4d) {
     const view = new DataView(bytes.buffer);
