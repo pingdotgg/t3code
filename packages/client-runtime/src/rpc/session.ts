@@ -9,10 +9,9 @@ import {
 import {
   DEFAULT_SOCKET_ACK_WINDOW,
   joinSocketFrameParts,
-  SOCKET_ACK_BYTE_FLUSH_THRESHOLD,
   SOCKET_ACK_WINDOW_QUERY_PARAM,
+  SOCKET_BYTE_WINDOWED_STREAMS,
   SOCKET_FRAME_PARTS_QUERY_PARAM,
-  utf8ByteLength,
 } from "@t3tools/shared/socketFrameParts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -58,18 +57,6 @@ import { recordServerClock } from "../clock.ts";
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 const DEFAULT_PING_INTERVAL = Duration.seconds(5);
 const CLIENT_PING_FRAME = '{"_tag":"Ping"}';
-const TERMINAL_EVENT_OVERHEAD = 128;
-const TERMINAL_BYTE_WINDOWED_METHODS: ReadonlySet<string> = new Set([
-  WS_METHODS.terminalAttach,
-  WS_METHODS.terminalObserve,
-]);
-
-interface StreamAckState {
-  readonly byteWindowed: boolean;
-  readonly pendingChunkBytes: number[];
-  ackedChunks: number;
-  ackedBytes: number;
-}
 
 const minBigInt = (a: bigint, b: bigint) => (a < b ? a : b);
 const maxBigInt = (a: bigint, b: bigint) => (a > b ? a : b);
@@ -77,36 +64,6 @@ const maxBigInt = (a: bigint, b: bigint) => (a > b ? a : b);
 function resolveAckWindow(advertised: number | undefined): number {
   if (advertised === undefined) return 1;
   return Math.max(1, Math.min(Math.floor(advertised), DEFAULT_SOCKET_ACK_WINDOW));
-}
-
-function estimateTerminalEventBytes(event: unknown): number {
-  if (typeof event !== "object" || event === null) return TERMINAL_EVENT_OVERHEAD;
-  const record = event as Record<string, unknown>;
-  let bytes = TERMINAL_EVENT_OVERHEAD;
-  if (typeof record.threadId === "string") bytes += utf8ByteLength(record.threadId);
-  if (typeof record.terminalId === "string") bytes += utf8ByteLength(record.terminalId);
-  if (typeof record.data === "string") bytes += utf8ByteLength(record.data);
-  if (typeof record.message === "string") bytes += utf8ByteLength(record.message);
-  if (typeof record.label === "string") bytes += utf8ByteLength(record.label);
-  if (typeof record.pendingControlSequence === "string") {
-    bytes += utf8ByteLength(record.pendingControlSequence);
-  }
-  if (typeof record.snapshot === "object" && record.snapshot !== null) {
-    const snap = record.snapshot as Record<string, unknown>;
-    for (const field of ["threadId", "terminalId", "history", "cwd", "worktreePath", "label"]) {
-      const value = snap[field];
-      if (typeof value === "string") bytes += utf8ByteLength(value);
-    }
-  }
-  return bytes;
-}
-
-function estimateTerminalChunkBytes(values: ReadonlyArray<unknown>): number {
-  let total = TERMINAL_EVENT_OVERHEAD;
-  for (const value of values) {
-    total += estimateTerminalEventBytes(value);
-  }
-  return total;
 }
 
 function withIdleOnlyClientPings(
@@ -392,12 +349,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       mapSessionRpcError(error, via, socketFailure);
     let effectiveAckWindow = resolveAckWindow(connection.descriptor?.capabilities.wsAckWindow);
     const byteWindowedRequests = new Set<string>();
-    const ackState = new Map<string, StreamAckState>();
+    const ackedChunksByRequest = new Map<string, number>();
     const hooks = RpcClient.ConnectionHooks.of({
       onConnect: Deferred.succeed(connected, undefined).pipe(Effect.asVoid),
       onDisconnect: Effect.suspend(() => {
         byteWindowedRequests.clear();
-        ackState.clear();
+        ackedChunksByRequest.clear();
         return Deferred.fail(disconnected, socketFailure());
       }).pipe(Effect.asVoid),
     });
@@ -457,26 +414,16 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               Effect.suspend(() => {
                 if (message._tag === "Chunk") {
                   const id = String(message.requestId);
-                  let state = ackState.get(id);
-                  if (!state) {
-                    state = {
-                      byteWindowed: byteWindowedRequests.has(id),
-                      pendingChunkBytes: [],
-                      ackedChunks: 0,
-                      ackedBytes: 0,
-                    };
-                    ackState.set(id, state);
-                  }
-                  if (state.byteWindowed) {
-                    state.pendingChunkBytes.push(estimateTerminalChunkBytes(message.values));
+                  if (!byteWindowedRequests.has(id) && !ackedChunksByRequest.has(id)) {
+                    ackedChunksByRequest.set(id, 0);
                   }
                 } else if (message._tag === "Exit") {
                   const id = String(message.requestId);
                   byteWindowedRequests.delete(id);
-                  ackState.delete(id);
+                  ackedChunksByRequest.delete(id);
                 } else if (message._tag === "Defect" || message._tag === "ClientProtocolError") {
                   byteWindowedRequests.clear();
-                  ackState.clear();
+                  ackedChunksByRequest.clear();
                 }
                 return handle(message);
               }),
@@ -486,14 +433,14 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               if (request._tag === "Request") {
                 awaitingReply = true;
                 const id = String(request.id);
-                if (TERMINAL_BYTE_WINDOWED_METHODS.has(request.tag)) {
+                if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
                   byteWindowedRequests.add(id);
                 }
                 return protocol.send(clientId, request, transferables).pipe(
                   Effect.onError(() =>
                     Effect.sync(() => {
                       byteWindowedRequests.delete(id);
-                      ackState.delete(id);
+                      ackedChunksByRequest.delete(id);
                     }),
                   ),
                 );
@@ -501,36 +448,32 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               if (request._tag === "Interrupt") {
                 const id = String(request.requestId);
                 byteWindowedRequests.delete(id);
-                ackState.delete(id);
+                ackedChunksByRequest.delete(id);
               }
               if (Deferred.isDoneUnsafe(disconnected)) {
                 return Effect.void;
               }
               if (request._tag === "Ack") {
                 const id = String(request.requestId);
-                const state = ackState.get(id);
-                if (state?.byteWindowed) {
-                  state.ackedBytes += state.pendingChunkBytes.shift() ?? 0;
+                if (byteWindowedRequests.has(id)) {
+                  return protocol.send(clientId, request, transferables);
                 }
                 if (effectiveAckWindow <= 1) {
-                  if (state) {
-                    state.ackedChunks = 0;
-                    state.ackedBytes = 0;
+                  if (ackedChunksByRequest.has(id)) {
+                    ackedChunksByRequest.set(id, 0);
                   }
                   return protocol.send(clientId, request, transferables);
                 }
-                if (!state) {
+                const ackedChunks = ackedChunksByRequest.get(id);
+                if (ackedChunks === undefined) {
                   return Effect.void;
                 }
-                state.ackedChunks += 1;
-                if (
-                  state.ackedChunks < effectiveAckWindow &&
-                  (!state.byteWindowed || state.ackedBytes < SOCKET_ACK_BYTE_FLUSH_THRESHOLD)
-                ) {
+                const nextAckedChunks = ackedChunks + 1;
+                if (nextAckedChunks < effectiveAckWindow) {
+                  ackedChunksByRequest.set(id, nextAckedChunks);
                   return Effect.void;
                 }
-                state.ackedChunks = 0;
-                state.ackedBytes = 0;
+                ackedChunksByRequest.set(id, 0);
               }
               return protocol.send(clientId, request, transferables);
             }),

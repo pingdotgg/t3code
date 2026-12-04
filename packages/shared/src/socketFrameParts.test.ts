@@ -10,7 +10,6 @@ import {
   SOCKET_FRAME_PART_BYTES,
   splitLargeSocketFrames,
   splitSocketFrame,
-  utf8ByteLength,
 } from "./socketFrameParts.ts";
 
 const makeChunkSocket = (chunks: ReadonlyArray<Arr.NonEmptyReadonlyArray<string | Uint8Array>>) => {
@@ -39,11 +38,13 @@ const makeChunkSocket = (chunks: ReadonlyArray<Arr.NonEmptyReadonlyArray<string 
 };
 
 describe("socketFrameParts", () => {
-  it("keeps frames up to SOCKET_FRAME_PART_BYTES unsplit and splits larger multi-byte frames cleanly", () => {
-    const medium = "a".repeat(160 * 1024);
+  it("keeps liveness-safe 48 KiB part cap and splits larger multi-byte frames cleanly", () => {
+    expect(SOCKET_FRAME_PART_BYTES).toBe(48 * 1024);
+
+    const medium = "a".repeat(SOCKET_FRAME_PART_BYTES - 1);
     expect(splitSocketFrame(medium)).toEqual([medium]);
 
-    const large = "é€😀x".repeat(26 * 1024);
+    const large = "é€😀x".repeat(16 * 1024);
     const parts = splitSocketFrame(large);
     expect(parts.length).toBeGreaterThan(1);
     const encoder = new TextEncoder();
@@ -58,14 +59,14 @@ describe("socketFrameParts", () => {
   });
 
   it.effect(
-    "reassembles new, legacy 48 KiB, and mixed part sizes while passing binary through",
+    "reassembles default 48 KiB, larger, and mixed part sizes while passing binary through",
     () =>
       Effect.gen(function* () {
-        const large = "é€😀x".repeat(26 * 1024);
-        const newParts = splitSocketFrame(large);
-        const legacyParts = splitSocketFrame(large, 48 * 1024);
+        const large = "é€😀x".repeat(16 * 1024);
+        const defaultParts = splitSocketFrame(large);
+        const largerParts = splitSocketFrame(large, 96 * 1024);
         const prefix = large.slice(0, 60 * 1024);
-        const prefixParts = splitSocketFrame(prefix, 48 * 1024);
+        const prefixParts = splitSocketFrame(prefix, 24 * 1024);
         expect(prefixParts.length).toBeGreaterThan(1);
         const lastPrefixPart = prefixParts[prefixParts.length - 1] ?? "";
         const mixedParts = [
@@ -76,13 +77,18 @@ describe("socketFrameParts", () => {
         ] as const;
         const binary = new Uint8Array([1, 2, 3, 4]);
 
-        const { socket, written } = makeChunkSocket([newParts, legacyParts, mixedParts, [binary]]);
+        const { socket, written } = makeChunkSocket([
+          defaultParts,
+          largerParts,
+          mixedParts,
+          [binary],
+        ]);
 
         const writerSocket = splitLargeSocketFrames(socket);
         const writer = yield* writerSocket.writer;
         yield* writer.write(large);
         yield* writer.write(binary);
-        expect(written).toEqual([...newParts, binary]);
+        expect(written).toEqual([...defaultParts, binary]);
 
         const readerSocket = joinSocketFrameParts(socket);
         const reader = yield* readerSocket.reader;
@@ -92,11 +98,11 @@ describe("socketFrameParts", () => {
         const fourthBatch = yield* reader.pull;
 
         expect(firstBatch.slice(0, -1)).toEqual(
-          Array.from({ length: newParts.length - 1 }, () => '{"_tag":"Pong"}'),
+          Array.from({ length: defaultParts.length - 1 }, () => '{"_tag":"Pong"}'),
         );
         expect(firstBatch.at(-1)).toBe(large);
         expect(secondBatch.slice(0, -1)).toEqual(
-          Array.from({ length: legacyParts.length - 1 }, () => '{"_tag":"Pong"}'),
+          Array.from({ length: largerParts.length - 1 }, () => '{"_tag":"Pong"}'),
         );
         expect(secondBatch.at(-1)).toBe(large);
         expect(thirdBatch.at(-1)).toBe(large);
@@ -116,22 +122,5 @@ describe("socketFrameParts", () => {
     expect(parseSocketAckWindow("2")).toBe(2);
     expect(parseSocketAckWindow("4")).toBe(4);
     expect(parseSocketAckWindow("99")).toBe(MAX_SOCKET_ACK_WINDOW);
-  });
-
-  it("measures UTF-8 byte lengths matching TextEncoder", () => {
-    const encoder = new TextEncoder();
-    for (const sample of [
-      "",
-      "ascii-123",
-      "café",
-      "界",
-      "😀",
-      "\ud800",
-      "\ud800界",
-      "\udc00a",
-      "é€😀x".repeat(64),
-    ]) {
-      expect(utf8ByteLength(sample)).toBe(encoder.encode(sample).length);
-    }
   });
 });

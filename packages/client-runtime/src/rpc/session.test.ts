@@ -356,7 +356,7 @@ describe("RpcSessionFactory", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("connects while a large config snapshot downloads across split frame parts", () =>
+  it.effect("connects while a large config snapshot downloads at 4000 bytes per second", () =>
     Effect.gen(function* () {
       const { factory, sockets } = yield* makeFactory();
       const session = yield* factory.connect(PREPARED);
@@ -374,34 +374,6 @@ describe("RpcSessionFactory", () => {
       const parts = new URL(socket.url).searchParams.has("frameParts")
         ? splitSocketFrame(frame)
         : [frame];
-
-      // 16,000 raw UTF-8 B/s (~4,000 compressed wire B/s at 4:1 deflate) exceeds 15s unsplit.
-      for (const part of parts) {
-        const bytes = new TextEncoder().encode(part);
-        yield* TestClock.adjust((bytes.length / 16_000) * 1000);
-        socket.serverMessage(new TextDecoder().decode(bytes));
-      }
-      yield* Fiber.join(readyFiber);
-
-      expect(yield* session.initialConfig).toEqual(config);
-    }),
-  );
-
-  it.effect("reassembles legacy 48 KiB frame parts at 4000 bytes per second", () =>
-    Effect.gen(function* () {
-      const { factory, sockets } = yield* makeFactory();
-      const session = yield* factory.connect(PREPARED);
-      const readyFiber = yield* Effect.forkChild(session.ready);
-      const socket = yield* awaitSocket(sockets);
-      socket.open();
-      const request = yield* awaitRequest(socket);
-      const config = { ...SERVER_CONFIG, cwd: "/" + "é€😀x".repeat(16 * 1024) };
-      const frame = encodeJson({
-        _tag: "Chunk",
-        requestId: request.id,
-        values: [{ version: 1, type: "snapshot", config: encodeServerConfig(config) }],
-      });
-      const parts = splitSocketFrame(frame, 48 * 1024);
 
       for (const part of parts) {
         const bytes = new TextEncoder().encode(part);
@@ -1452,7 +1424,7 @@ describe("RpcSessionFactory", () => {
   );
 
   it.effect(
-    "coalesces stream Ack frames when wsAckWindow is advertised and flushes large terminal chunks",
+    "coalesces count-windowed stream Acks when wsAckWindow is advertised while keeping byte-windowed terminal streams 1-for-1",
     () =>
       Effect.gen(function* () {
         const ackWindowConfig = {
@@ -1501,51 +1473,44 @@ describe("RpcSessionFactory", () => {
         expect(sentAcks(socket, configRequest.id)).toHaveLength(4);
         yield* Fiber.interrupt(configFiber);
 
-        const receivedTerminal = yield* Queue.unbounded<unknown>();
-        const terminalFiber = yield* session.client[WS_METHODS.terminalAttach]({
-          threadId: "thread-1",
-          terminalId: "default",
-        }).pipe(
-          Stream.runForEach((event) => Queue.offer(receivedTerminal, event)),
-          Effect.forkChild,
-        );
-        const terminalRequest = yield* awaitRequest(socket, 2);
-        socket.serverMessage(
-          encodeJson({
-            _tag: "Chunk",
-            requestId: terminalRequest.id,
-            values: [
-              {
-                type: "output",
-                threadId: "thread-1",
-                terminalId: "default",
-                data: "hello",
-              },
-            ],
+        let requestIndex = 2;
+        for (const terminalStream of [
+          session.client[WS_METHODS.terminalAttach]({
+            threadId: "thread-1",
+            terminalId: "default",
           }),
-        );
-        yield* Queue.take(receivedTerminal);
-        yield* TestClock.adjust(0);
-        expect(sentAcks(socket, terminalRequest.id)).toHaveLength(0);
-
-        socket.serverMessage(
-          encodeJson({
-            _tag: "Chunk",
-            requestId: terminalRequest.id,
-            values: [
-              {
-                type: "output",
-                threadId: "thread-1",
-                terminalId: "default",
-                data: "x".repeat(40 * 1024),
-              },
-            ],
+          session.client[WS_METHODS.terminalObserve]({
+            threadId: "thread-1",
+            terminalId: "default",
           }),
-        );
-        yield* Queue.take(receivedTerminal);
-        yield* TestClock.adjust(0);
-        expect(sentAcks(socket, terminalRequest.id)).toHaveLength(1);
-        yield* Fiber.interrupt(terminalFiber);
+        ]) {
+          const receivedTerminal = yield* Queue.unbounded<unknown>();
+          const terminalFiber = yield* terminalStream.pipe(
+            Stream.runForEach((event) => Queue.offer(receivedTerminal, event)),
+            Effect.forkChild,
+          );
+          const terminalRequest = yield* awaitRequest(socket, requestIndex++);
+          for (const [index, data] of ["hello", "x".repeat(40 * 1024)].entries()) {
+            socket.serverMessage(
+              encodeJson({
+                _tag: "Chunk",
+                requestId: terminalRequest.id,
+                values: [
+                  {
+                    type: "output",
+                    threadId: "thread-1",
+                    terminalId: "default",
+                    data,
+                  },
+                ],
+              }),
+            );
+            yield* Queue.take(receivedTerminal);
+            yield* TestClock.adjust(0);
+            expect(sentAcks(socket, terminalRequest.id)).toHaveLength(index + 1);
+          }
+          yield* Fiber.interrupt(terminalFiber);
+        }
       }),
   );
 
