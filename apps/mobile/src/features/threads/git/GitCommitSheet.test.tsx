@@ -45,13 +45,18 @@ const state = vi.hoisted(() => ({
   buttons: [] as PressProps[],
   inputs: [] as InputProps[],
   texts: [] as Array<{ readonly accessibilityRole?: string; readonly children?: ReactNode }>,
+  loading: false,
+  headerSubtitle: undefined as string | undefined,
   ran: [] as object[],
   createdBranch: undefined as string | undefined,
   waitBeforeProgress: null as Promise<void> | null,
 }));
 
 vi.mock("react-native", () => ({
-  ActivityIndicator: () => null,
+  ActivityIndicator: () => {
+    state.loading = true;
+    return null;
+  },
   View: ({ children }: { children: ReactNode }) => children,
   Pressable: (props: PressProps & { children: ReactNode }) => {
     state.pressables.push(props);
@@ -59,9 +64,25 @@ vi.mock("react-native", () => ({
   },
 }));
 vi.mock("@react-navigation/native", () => ({ useNavigation: () => ({ goBack: () => {} }) }));
-vi.mock("../../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
+vi.mock("../../../components/ui/SheetHeader", () => ({
+  SheetHeader: ({ subtitle }: { readonly subtitle?: string }) => {
+    state.headerSubtitle = subtitle;
+    return null;
+  },
+}));
 vi.mock("../../../components/ui/FitSheet", () => ({
-  FitSheet: ({ children }: { children: ReactNode }) => children,
+  FitSheet: ({
+    header,
+    children,
+  }: {
+    readonly header?: ReactNode;
+    readonly children: ReactNode;
+  }) => (
+    <>
+      {header}
+      {children}
+    </>
+  ),
 }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../../components/ui/AppText", () => ({
@@ -163,6 +184,8 @@ function openSheet() {
     state.buttons = [];
     state.inputs = [];
     state.texts = [];
+    state.loading = false;
+    state.headerSubtitle = undefined;
     root.render(
       <GitCommitSheet route={{ params: { environmentId: "environment", threadId: "thread" } }} />,
     );
@@ -173,6 +196,10 @@ function openSheet() {
     state.buttons.findLast((b) => b.label === "Select all" || b.label === "Deselect all");
   return {
     isIncluded: (path: string) => row(path).accessibilityState?.checked,
+    hasFile: (path: string) => state.pressables.some((p) => p.accessibilityLabel === path),
+    isLoading: () => state.loading,
+    headerSubtitle: () => state.headerSubtitle,
+    isButtonDisabled: (label: string) => state.buttons.findLast((b) => b.label === label)?.disabled,
     toggle: (path: string) => act(() => row(path).onPress()),
     toggleAllLabel: () => toggleAllButton()?.label,
     toggleAll: () => act(() => toggleAllButton()!.onPress()),
@@ -505,39 +532,297 @@ it("shows full-file subscription errors with retry for initial and refresh failu
   }
 });
 
-it("passes expectedBranch from the full-file snapshot even when slim status advances to another branch", async () => {
+it("treats mismatched full-file status as pending and binds expectedBranch once full status matches", async () => {
   state.cwd = "/repo/snapshot-expected-branch";
   state.result = { commit: { status: "created" } };
   state.ran = [];
-  state.slimStatus = {
-    data: {
-      refName: "feature/next",
-      isDefaultRef: false,
-      workingTree: {
-        files: [],
-        filesOmitted: true,
-        fileCount: 1,
-      },
+  const featureSlim = {
+    refName: "feature/next",
+    isDefaultRef: false,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 1,
     },
   };
-  state.fullStatus = {
-    data: {
-      refName: "main",
-      isDefaultRef: true,
-      workingTree: {
-        files: [{ path: "keep.ts", insertions: 1, deletions: 0 }],
-      },
+  const mainFull = {
+    refName: "main",
+    isDefaultRef: true,
+    workingTree: {
+      files: [{ path: "keep.ts", insertions: 1, deletions: 0 }],
+    },
+  };
+  const featureFull = {
+    refName: "feature/next",
+    isDefaultRef: false,
+    workingTree: {
+      files: [{ path: "feature.ts", insertions: 1, deletions: 0 }],
+    },
+  };
+  const detachedSlim = {
+    refName: null,
+    isDefaultRef: false,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 1,
+    },
+  };
+  const detachedFull = {
+    refName: null,
+    isDefaultRef: false,
+    workingTree: {
+      files: [{ path: "detached.ts", insertions: 1, deletions: 0 }],
     },
   };
 
+  state.slimStatus = { data: featureSlim };
+  state.fullStatus = { data: mainFull };
+
   const sheet = openSheet();
   try {
+    expect(sheet.headerSubtitle()).toBe("feature/next");
+    expect(sheet.isLoading()).toBe(true);
+    expect(sheet.hasFile("keep.ts")).toBe(false);
+    expect(sheet.isButtonDisabled("Commit changes")).toBe(true);
+    expect(sheet.isButtonDisabled("Commit on a new branch")).toBe(true);
+
+    state.fullStatus = { data: featureFull };
+    sheet.refresh();
+    expect(sheet.isLoading()).toBe(false);
+    expect(sheet.hasFile("feature.ts")).toBe(true);
+    expect(sheet.isButtonDisabled("Commit changes")).toBe(false);
+
     await sheet.commit();
     expect(state.ran).toEqual([
       {
         action: "commit",
         featureBranch: false,
+        expectedBranch: "feature/next",
+      },
+    ]);
+
+    // Detached HEAD mismatch (slim refName === null vs named-branch cached full status) stays pending.
+    state.slimStatus = { data: detachedSlim };
+    state.fullStatus = { data: featureFull };
+    const detachedSheet = openSheet();
+    try {
+      expect(detachedSheet.headerSubtitle()).toBe("(detached HEAD)");
+      expect(detachedSheet.isLoading()).toBe(true);
+      expect(detachedSheet.hasFile("feature.ts")).toBe(false);
+      expect(detachedSheet.isButtonDisabled("Commit changes")).toBe(true);
+
+      state.fullStatus = { data: detachedFull };
+      detachedSheet.refresh();
+      expect(detachedSheet.isLoading()).toBe(false);
+      expect(detachedSheet.hasFile("detached.ts")).toBe(true);
+      expect(detachedSheet.isButtonDisabled("Commit changes")).toBe(false);
+
+      await detachedSheet.commit();
+      expect(state.ran.at(-1)).toEqual({
+        action: "commit",
+        featureBranch: false,
+      });
+    } finally {
+      detachedSheet.close();
+    }
+  } finally {
+    state.slimStatus = undefined;
+    state.fullStatus = undefined;
+  }
+});
+
+it("keeps excluded files when reopening after a failed feature-branch commit with stale cached full status", async () => {
+  state.cwd = "/repo/reopen-stale-full-status";
+  state.result = null;
+  state.ran = [];
+  state.createdBranch = "feature/retry";
+  const mainSlim = {
+    refName: "main",
+    isDefaultRef: true,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 2,
+    },
+  };
+  const mainFull = {
+    refName: "main",
+    isDefaultRef: true,
+    workingTree: {
+      files: [
+        { path: "include.ts", insertions: 1, deletions: 0 },
+        { path: "later.ts", insertions: 1, deletions: 0 },
+      ],
+    },
+  };
+  const featureSlim = {
+    refName: "feature/retry",
+    isDefaultRef: false,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 2,
+    },
+  };
+  const featureFull = {
+    refName: "feature/retry",
+    isDefaultRef: false,
+    workingTree: {
+      files: [
+        { path: "include.ts", insertions: 1, deletions: 0 },
+        { path: "later.ts", insertions: 1, deletions: 0 },
+      ],
+    },
+  };
+
+  state.slimStatus = { data: mainSlim };
+  state.fullStatus = { data: mainFull };
+  try {
+    const first = openSheet();
+    first.toggle("later.ts");
+    await first.commit("Commit on a new branch");
+    state.createdBranch = undefined;
+
+    // Slim status moved to the newly created branch while cached full status still holds main.
+    state.slimStatus = { data: featureSlim };
+    const retry = openSheet();
+    expect(retry.headerSubtitle()).toBe("feature/retry");
+    expect(retry.isLoading()).toBe(true);
+    expect(retry.hasFile("include.ts")).toBe(false);
+    expect(retry.isButtonDisabled("Commit changes")).toBe(true);
+    expect(retry.isButtonDisabled("Commit on a new branch")).toBe(true);
+
+    // Fresh full status arrives for the new branch: exclusions survive intact.
+    state.fullStatus = { data: featureFull };
+    retry.refresh();
+    expect(retry.isLoading()).toBe(false);
+    expect(retry.isIncluded("include.ts")).toBe(true);
+    expect(retry.isIncluded("later.ts")).toBe(false);
+
+    // A second failed commit followed by reopening with stale old-branch full status also keeps exclusions.
+    await retry.commit();
+    state.fullStatus = { data: mainFull };
+    const secondRetry = openSheet();
+    expect(secondRetry.isLoading()).toBe(true);
+    expect(secondRetry.isButtonDisabled("Commit changes")).toBe(true);
+
+    state.fullStatus = { data: featureFull };
+    secondRetry.refresh();
+    expect(secondRetry.isLoading()).toBe(false);
+    expect(secondRetry.isIncluded("include.ts")).toBe(true);
+    expect(secondRetry.isIncluded("later.ts")).toBe(false);
+
+    state.result = { commit: { status: "created" } };
+    await secondRetry.commit();
+    expect(state.ran).toEqual([
+      {
+        action: "commit",
+        featureBranch: true,
         expectedBranch: "main",
+        filePaths: ["include.ts"],
+      },
+      {
+        action: "commit",
+        featureBranch: false,
+        expectedBranch: "feature/retry",
+        filePaths: ["include.ts"],
+      },
+      {
+        action: "commit",
+        featureBranch: false,
+        expectedBranch: "feature/retry",
+        filePaths: ["include.ts"],
+      },
+    ]);
+  } finally {
+    state.slimStatus = undefined;
+    state.fullStatus = undefined;
+    state.createdBranch = undefined;
+  }
+});
+
+it("keeps exclusions from clearing prematurely when slim status advances before full status catches up", async () => {
+  state.cwd = "/repo/open-slim-ahead-of-full";
+  state.result = { commit: { status: "created" } };
+  state.ran = [];
+  const mainSlim = {
+    refName: "main",
+    isDefaultRef: true,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 2,
+    },
+  };
+  const mainFull = {
+    refName: "main",
+    isDefaultRef: true,
+    workingTree: {
+      files: [
+        { path: "include.ts", insertions: 1, deletions: 0 },
+        { path: "later.ts", insertions: 1, deletions: 0 },
+      ],
+    },
+  };
+  const featureSlim = {
+    refName: "feature/next",
+    isDefaultRef: false,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 2,
+    },
+  };
+  const featureFull = {
+    refName: "feature/next",
+    isDefaultRef: false,
+    workingTree: {
+      files: [
+        { path: "later.ts", insertions: 1, deletions: 0 },
+        { path: "feature.ts", insertions: 1, deletions: 0 },
+      ],
+    },
+  };
+
+  state.slimStatus = { data: mainSlim };
+  state.fullStatus = { data: mainFull };
+  const sheet = openSheet();
+  try {
+    sheet.toggle("later.ts");
+    expect(sheet.isIncluded("later.ts")).toBe(false);
+
+    // Slim status advances before full status catches up: treat stale full status as pending.
+    state.slimStatus = { data: featureSlim };
+    sheet.refresh();
+    expect(sheet.headerSubtitle()).toBe("feature/next");
+    expect(sheet.isLoading()).toBe(true);
+    expect(sheet.hasFile("include.ts")).toBe(false);
+    expect(sheet.isButtonDisabled("Commit changes")).toBe(true);
+
+    // Returning to main before full status moves proves exclusions were not cleared prematurely.
+    state.slimStatus = { data: mainSlim };
+    sheet.refresh();
+    expect(sheet.isLoading()).toBe(false);
+    expect(sheet.isIncluded("later.ts")).toBe(false);
+
+    // Once slim and full both advance to feature/next, branch, files, and exclusions update together.
+    state.slimStatus = { data: featureSlim };
+    sheet.refresh();
+    expect(sheet.isLoading()).toBe(true);
+    state.fullStatus = { data: featureFull };
+    sheet.refresh();
+    expect(sheet.isLoading()).toBe(false);
+    expect(sheet.hasFile("feature.ts")).toBe(true);
+    expect(sheet.isIncluded("later.ts")).toBe(true);
+    expect(sheet.isButtonDisabled("Commit changes")).toBe(false);
+
+    await sheet.commit();
+    expect(state.ran).toEqual([
+      {
+        action: "commit",
+        featureBranch: false,
+        expectedBranch: "feature/next",
       },
     ]);
   } finally {

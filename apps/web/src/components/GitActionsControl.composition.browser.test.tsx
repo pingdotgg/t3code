@@ -420,8 +420,10 @@ it("shows full-file subscription errors with retry for initial and refresh failu
   await expect.element(page.getByText("none", { exact: true })).toBeVisible();
 });
 
-it("keeps commit dialog branch, file list, and exclusions aligned with the full-file snapshot", async () => {
+it("treats mismatched full-file status as pending and keeps exclusions until matching branch status arrives", async () => {
   setup();
+  commit.run.mockReset();
+  commit.run.mockResolvedValue(AsyncResult.failure(Cause.fail(new Error("Commit rejected"))));
   const mainSlim: VcsStatusResult = {
     isRepo: true,
     hasPrimaryRemote: false,
@@ -499,15 +501,30 @@ it("keeps commit dialog branch, file list, and exclusions aligned with the full-
   commit.status = featureSlim;
   await screen.rerender(ui());
 
-  await expect.element(dialog.getByText("main", { exact: true })).toBeVisible();
-  await expect.element(dialog.getByText("Default branch", { exact: true })).toBeVisible();
-  expect(dialog.getByText("feature/next", { exact: true }).query()).toBeNull();
+  await expect.element(dialog.getByText("feature/next", { exact: true })).toBeVisible();
+  expect(dialog.getByText("main", { exact: true }).query()).toBeNull();
+  expect(dialog.getByText("Default branch", { exact: true }).query()).toBeNull();
+  await expect.element(dialog.getByRole("status", { name: "Loading" })).toBeVisible();
+  expect(dialog.getByText("none", { exact: true }).query()).toBeNull();
+  expect(dialog.getByRole("button", { name: "Open keep.txt in editor" }).query()).toBeNull();
+  expect(dialog.getByRole("button", { name: "Edit", exact: true }).query()).toBeNull();
+  await expect.element(dialog.getByRole("button", { name: "Commit", exact: true })).toBeDisabled();
   await expect
-    .element(dialog.getByRole("button", { name: "Open keep.txt in editor" }))
-    .toBeVisible();
+    .element(dialog.getByRole("button", { name: "Commit on new branch", exact: true }))
+    .toBeDisabled();
+
+  // Exclusions were not cleared prematurely while waiting for full status to match.
+  commit.status = mainSlim;
+  await screen.rerender(ui());
+
+  await expect.element(dialog.getByText("main", { exact: true })).toBeVisible();
   await expect
     .element(dialog.getByRole("checkbox", { name: "Include exclude.txt", exact: true }))
     .not.toBeChecked();
+
+  commit.status = featureSlim;
+  await screen.rerender(ui());
+  await expect.element(dialog.getByRole("status", { name: "Loading" })).toBeVisible();
 
   // Full-file status arrives for the new branch: branch, files, and exclusions update together.
   commit.fullStatusQuery = {
@@ -520,6 +537,7 @@ it("keeps commit dialog branch, file list, and exclusions aligned with the full-
 
   await expect.element(dialog.getByText("feature/next", { exact: true })).toBeVisible();
   expect(dialog.getByText("Default branch", { exact: true }).query()).toBeNull();
+  expect(dialog.getByRole("status", { name: "Loading" }).query()).toBeNull();
   expect(dialog.getByRole("button", { name: "Open keep.txt in editor" }).query()).toBeNull();
   await expect
     .element(dialog.getByRole("button", { name: "Open feature.txt in editor" }))
@@ -527,9 +545,203 @@ it("keeps commit dialog branch, file list, and exclusions aligned with the full-
   await expect
     .element(dialog.getByRole("checkbox", { name: "Include exclude.txt", exact: true }))
     .toBeChecked();
+  await expect.element(dialog.getByRole("button", { name: "Commit", exact: true })).toBeEnabled();
+
+  await act(() => {
+    dialog
+      .getByRole("button", { name: "Commit", exact: true })
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(commit.run).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      action: "commit",
+      expectedBranch: "feature/next",
+    }),
+  );
 });
 
-it("passes expectedBranch from the commit-files snapshot on commit and omits it on detached HEAD", async () => {
+it("keeps excluded files when reopening after a failed feature-branch commit with stale cached full status", async () => {
+  setup();
+  const refresh = vi.fn();
+  const mainSlim: VcsStatusResult = {
+    isRepo: true,
+    hasPrimaryRemote: false,
+    isDefaultRef: true,
+    refName: "main",
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 2,
+      insertions: 4,
+      deletions: 0,
+    },
+    hasUpstream: false,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+  };
+  const mainFull: VcsStatusResult = {
+    ...mainSlim,
+    workingTree: {
+      files: [
+        { path: "include.txt", insertions: 2, deletions: 0 },
+        { path: "later.txt", insertions: 2, deletions: 0 },
+      ],
+      insertions: 4,
+      deletions: 0,
+    },
+  };
+  const featureSlim: VcsStatusResult = {
+    ...mainSlim,
+    isDefaultRef: false,
+    refName: "feature/retry",
+  };
+  const featureFull: VcsStatusResult = {
+    ...featureSlim,
+    workingTree: {
+      files: [
+        { path: "include.txt", insertions: 2, deletions: 0 },
+        { path: "later.txt", insertions: 2, deletions: 0 },
+      ],
+      insertions: 4,
+      deletions: 0,
+    },
+  };
+
+  commit.status = mainSlim;
+  commit.fullStatusQuery = {
+    data: mainFull,
+    error: null,
+    isPending: false,
+    refresh,
+  };
+  commit.run.mockReset();
+  commit.run.mockImplementationOnce(async ({ actionId, onProgress }: RunVcsStackedActionInput) => {
+    onProgress?.({
+      actionId,
+      cwd: "/repo",
+      action: "commit",
+      kind: "action_failed",
+      phase: "commit",
+      message: "Commit rejected",
+      createdBranch: "feature/retry",
+    });
+    return AsyncResult.failure(Cause.fail(new Error("Commit rejected")));
+  });
+  commit.run.mockResolvedValueOnce(AsyncResult.failure(Cause.fail(new Error("Retry rejected"))));
+
+  const ui = () => (
+    <GitActionsControl
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+      target={{ key: "repo", cwd: "/repo", name: "Repo" }}
+      showChanges={false}
+    />
+  );
+  await using screen = await render(ui());
+  const openCommit = async () => {
+    await page.getByRole("button", { name: "Git action options" }).click();
+    await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+  };
+
+  await openCommit();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await dialog.getByRole("checkbox", { name: "Include later.txt", exact: true }).click();
+  await act(() => {
+    dialog
+      .getByRole("button", { name: "Commit on new branch", exact: true })
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(commit.run).toHaveBeenCalledWith(
+    expect.objectContaining({
+      action: "commit",
+      featureBranch: true,
+      expectedBranch: "main",
+      filePaths: ["include.txt"],
+    }),
+  );
+
+  // Slim status advances to the created feature branch while the dialog is closed,
+  // keeping exclusions. Cached full-file status still holds the previous branch within the idle TTL.
+  commit.status = featureSlim;
+  await screen.rerender(ui());
+
+  await openCommit();
+  await expect.element(dialog.getByText("feature/retry", { exact: true })).toBeVisible();
+  expect(dialog.getByText("main", { exact: true }).query()).toBeNull();
+  expect(dialog.getByText("Default branch", { exact: true }).query()).toBeNull();
+  await expect.element(dialog.getByRole("status", { name: "Loading" })).toBeVisible();
+  expect(dialog.getByText("none", { exact: true }).query()).toBeNull();
+  expect(dialog.getByRole("button", { name: "Open include.txt in editor" }).query()).toBeNull();
+  await expect.element(dialog.getByRole("button", { name: "Commit", exact: true })).toBeDisabled();
+  await expect
+    .element(dialog.getByRole("button", { name: "Commit on new branch", exact: true }))
+    .toBeDisabled();
+
+  // If the full-file refresh errors while still holding stale old-branch data, surface the error
+  // instead of spinning forever and keep exclusions intact.
+  commit.fullStatusQuery = {
+    data: mainFull,
+    error: "Failed to refresh working tree files.",
+    isPending: false,
+    refresh,
+  };
+  await screen.rerender(ui());
+  await expect
+    .element(
+      dialog.getByRole("alert").getByText("Failed to refresh working tree files.", { exact: true }),
+    )
+    .toBeVisible();
+  expect(dialog.getByRole("status", { name: "Loading" }).query()).toBeNull();
+  await expect.element(dialog.getByRole("button", { name: "Commit", exact: true })).toBeDisabled();
+
+  // Fresh full-file status for the new branch arrives: exclusions survive intact.
+  commit.fullStatusQuery = {
+    data: featureFull,
+    error: null,
+    isPending: false,
+    refresh,
+  };
+  await screen.rerender(ui());
+
+  expect(dialog.getByRole("alert").query()).toBeNull();
+  expect(dialog.getByRole("status", { name: "Loading" }).query()).toBeNull();
+  await expect
+    .element(dialog.getByRole("button", { name: "Open include.txt in editor" }))
+    .toBeVisible();
+  await expect.element(dialog.getByText("(1 of 2)", { exact: true })).toBeVisible();
+  await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+  await expect
+    .element(dialog.getByRole("checkbox", { name: "Include include.txt", exact: true }))
+    .toBeChecked();
+  await expect
+    .element(dialog.getByRole("checkbox", { name: "Include later.txt", exact: true }))
+    .not.toBeChecked();
+
+  await act(() => {
+    dialog
+      .getByRole("button", { name: "Commit", exact: true })
+      .element()
+      .dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  });
+  await expect.element(dialog).not.toBeInTheDocument();
+  expect(commit.run).toHaveBeenLastCalledWith(
+    expect.objectContaining({
+      action: "commit",
+      expectedBranch: "feature/retry",
+      filePaths: ["include.txt"],
+    }),
+  );
+  const retryCall = commit.run.mock.calls.at(-1)?.[0] as RunVcsStackedActionInput | undefined;
+  expect(retryCall?.featureBranch).toBeUndefined();
+});
+
+it("passes expectedBranch once commit-files match slim status and handles detached HEAD mismatches", async () => {
   setup();
   const mainSlim: VcsStatusResult = {
     isRepo: true,
@@ -562,10 +774,22 @@ it("passes expectedBranch from the commit-files snapshot on commit and omits it 
     isDefaultRef: false,
     refName: "feature/next",
   };
+  const featureFull: VcsStatusResult = {
+    ...featureSlim,
+    workingTree: {
+      files: [{ path: "feature.txt", insertions: 2, deletions: 0 }],
+      insertions: 2,
+      deletions: 0,
+    },
+  };
   const detachedFull: VcsStatusResult = {
     ...mainFull,
     isDefaultRef: false,
     refName: null,
+  };
+  const detachedSlim: VcsStatusResult = {
+    ...detachedFull,
+    workingTree: mainSlim.workingTree,
   };
 
   commit.run.mockReset();
@@ -602,18 +826,40 @@ it("passes expectedBranch from the commit-files snapshot on commit and omits it 
     await expect.element(dialog).not.toBeInTheDocument();
   };
 
-  // Slim status moved to feature/next, but the commit dialog displays main from the full snapshot.
+  // Slim status moved to feature/next while full status still holds main: wait before allowing commit.
   await openCommit();
+  const dialog = page.getByRole("dialog");
+  await expect.element(dialog.getByText("feature/next", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByRole("status", { name: "Loading" })).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Open keep.txt in editor" }).query()).toBeNull();
+  await expect.element(dialog.getByRole("button", { name: "Commit", exact: true })).toBeDisabled();
+
+  commit.fullStatusQuery = {
+    data: featureFull,
+    error: null,
+    isPending: false,
+    refresh: () => {},
+  };
+  await screen.rerender(ui());
+  await expect.element(dialog.getByRole("button", { name: "Commit", exact: true })).toBeEnabled();
   await clickDialogCommit();
   expect(commit.run).toHaveBeenLastCalledWith(
     expect.objectContaining({
       action: "commit",
-      expectedBranch: "main",
+      expectedBranch: "feature/next",
     }),
   );
 
-  // Detached HEAD must omit expectedBranch so detached commits keep working.
-  commit.status = { ...detachedFull, workingTree: mainSlim.workingTree };
+  // Detached HEAD mismatch (slim refName === null vs stale named-branch full status) stays pending.
+  commit.status = detachedSlim;
+  await screen.rerender(ui());
+  await openCommit();
+  await expect.element(dialog.getByText("(detached HEAD)", { exact: true })).toBeVisible();
+  await expect.element(dialog.getByRole("status", { name: "Loading" })).toBeVisible();
+  expect(dialog.getByRole("button", { name: "Open feature.txt in editor" }).query()).toBeNull();
+  await expect.element(dialog.getByRole("button", { name: "Commit", exact: true })).toBeDisabled();
+
+  // Detached HEAD must omit expectedBranch once full status matches detached HEAD.
   commit.fullStatusQuery = {
     data: detachedFull,
     error: null,
@@ -621,7 +867,7 @@ it("passes expectedBranch from the commit-files snapshot on commit and omits it 
     refresh: () => {},
   };
   await screen.rerender(ui());
-  await openCommit();
+  await expect.element(dialog.getByRole("button", { name: "Commit", exact: true })).toBeEnabled();
   await clickDialogCommit();
   expect(commit.run).toHaveBeenCalledTimes(2);
   const detachedCall = commit.run.mock.calls[1]?.[0] as RunVcsStackedActionInput | undefined;

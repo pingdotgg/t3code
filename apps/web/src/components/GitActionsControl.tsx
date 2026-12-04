@@ -1115,11 +1115,23 @@ function CheckoutGitActionsControl({
         })
       : null,
   );
-  const commitFilesStatus = commitFilesStatusQuery.data ?? gitStatusForActions;
+  const fullCommitFilesStatus = isCommitDialogOpen ? commitFilesStatusQuery.data : null;
+  // Retained full-file status can lag behind slim status across the idle TTL after a branch change.
+  const hasStaleBranchFullStatus =
+    fullCommitFilesStatus !== null &&
+    gitStatusForActions !== null &&
+    fullCommitFilesStatus.refName !== gitStatusForActions.refName;
+  const commitFilesStatus = hasStaleBranchFullStatus
+    ? gitStatusForActions
+    : (fullCommitFilesStatus ?? gitStatusForActions);
   const commitDialogIsDefaultRef = commitFilesStatus?.isDefaultRef ?? false;
+  const hasFullCommitFiles =
+    commitFilesStatus !== null && commitFilesStatus.workingTree.filesOmitted !== true;
+  const isAwaitingBranchCommitFiles = hasStaleBranchFullStatus && !hasFullCommitFiles;
   const [selectionBranch, setSelectionBranch] = useState(commitFilesStatus?.refName ?? null);
   // Status can announce the checkout before the commit action reports its outcome.
   if (
+    !isAwaitingBranchCommitFiles &&
     commitFilesStatus &&
     selectionBranch !== commitFilesStatus.refName &&
     featureCommitSelection?.createdBranch !== null
@@ -1130,15 +1142,14 @@ function CheckoutGitActionsControl({
       setExcludedFiles(new Set());
     }
   }
-  const hasFullCommitFiles =
-    commitFilesStatus !== null && commitFilesStatus.workingTree.filesOmitted !== true;
   const rawCommitFilesError = isCommitDialogOpen
     ? (commitFilesStatusQuery.error ?? (!hasFullCommitFiles ? gitStatusError : null) ?? null)
     : null;
   const isCommitFilesLoading =
     isCommitDialogOpen &&
-    Boolean(commitFilesStatusQuery.isPending) &&
-    (!hasFullCommitFiles || rawCommitFilesError !== null);
+    ((Boolean(commitFilesStatusQuery.isPending) &&
+      (!hasFullCommitFiles || rawCommitFilesError !== null)) ||
+      (isAwaitingBranchCommitFiles && rawCommitFilesError === null));
   const commitFilesError = isCommitFilesLoading ? null : rawCommitFilesError;
   const hasCurrentCommitFiles = hasFullCommitFiles && rawCommitFilesError === null;
   const allFiles = hasCurrentCommitFiles ? commitFilesStatus.workingTree.files : [];
@@ -1360,7 +1371,7 @@ function CheckoutGitActionsControl({
   };
 
   const runDialogAction = async (featureBranch: boolean) => {
-    if (!isCommitDialogOpen) return;
+    if (!isCommitDialogOpen || !hasCurrentCommitFiles || noneSelected) return;
     const commitMessage = dialogCommitMessage.trim();
 
     setIsCommitDialogOpen(false);

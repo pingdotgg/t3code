@@ -71,10 +71,20 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       : null,
   );
 
-  const commitStatus = gitStatus.data ?? slimGitStatus.data;
+  // Retained full-file status can lag behind slim status across the idle TTL after a branch change.
+  const hasStaleBranchFullStatus =
+    gitStatus.data !== null &&
+    slimGitStatus.data !== null &&
+    gitStatus.data.refName !== slimGitStatus.data.refName;
+  const commitStatus = hasStaleBranchFullStatus
+    ? slimGitStatus.data
+    : (gitStatus.data ?? slimGitStatus.data);
   const hasFullFiles = commitStatus !== null && commitStatus.workingTree.filesOmitted !== true;
+  const isAwaitingBranchFiles = hasStaleBranchFullStatus && !hasFullFiles;
   const rawFilesError = gitStatus.error ?? (!hasFullFiles ? slimGitStatus.error : null) ?? null;
-  const isFilesLoading = Boolean(gitStatus.isPending) && (!hasFullFiles || rawFilesError !== null);
+  const isFilesLoading =
+    (Boolean(gitStatus.isPending) && (!hasFullFiles || rawFilesError !== null)) ||
+    (isAwaitingBranchFiles && rawFilesError === null);
   const filesError = isFilesLoading ? null : rawFilesError;
   const hasCurrentFiles = hasFullFiles && rawFilesError === null;
   const isDefaultRef = commitStatus?.isDefaultRef ?? false;
@@ -113,7 +123,12 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
       ? retained.createdBranch
       : undefined;
   const busy = gitState.gitOperationLabel !== null || createdBranch === null;
-  if (commitStatus && selectionBranch !== commitStatus.refName && createdBranch !== null) {
+  if (
+    !isAwaitingBranchFiles &&
+    commitStatus &&
+    selectionBranch !== commitStatus.refName &&
+    createdBranch !== null
+  ) {
     setSelectionBranch(commitStatus.refName);
     setConsumedTransfer(retained);
     if (createdBranch !== commitStatus.refName) {
@@ -128,7 +143,14 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   const selectedDeletions = selectedFiles.reduce((sum, file) => sum + file.deletions, 0);
 
   const runCommitAction = async (featureBranch: boolean) => {
-    if (!canWriteSourceControl || (featureBranch && !canCreateFeatureBranch)) return;
+    if (
+      !canWriteSourceControl ||
+      (featureBranch && !canCreateFeatureBranch) ||
+      !hasCurrentFiles ||
+      noneSelected ||
+      busy
+    )
+      return;
     const commitMessage = dialogCommitMessage.trim();
     const submitted = {
       refName: selectionBranch,
