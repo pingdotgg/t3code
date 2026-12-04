@@ -1,3 +1,4 @@
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import {
   collectUsageAccountRows,
@@ -10,17 +11,20 @@ import { RedactedSensitiveText } from "../../components/settings/RedactedSensiti
 
 const PROVIDER_NAMES = { claudeAgent: "Claude", codex: "Codex", antigravity: "Gemini" };
 
+function ReadingAge({ checkedAt }: { readonly checkedAt: string }) {
+  const gt = useGT();
+  const minute = useNowMinute();
+  const minutes = Math.max(
+    0,
+    Math.floor((Date.parse(`${minute}:00Z`) - Date.parse(checkedAt)) / 60000),
+  );
+  return gt`Checked ${{ minutes }} min ago`;
+}
+
 function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now: number }) {
   const gt = useGT();
   const state = row.state;
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
-  const minutes = Math.max(
-    0,
-    Math.floor(
-      (now - Date.parse(row.account?.limits.checkedAt ?? state?.observedAt ?? row.checkedAt)) /
-        60000,
-    ),
-  );
   const plan = state?.plan ?? row.account?.plan;
   const windows = usageRowWindows(row);
   const failed = state?.status === "error" || state?.unavailable || !!state?.errorText;
@@ -51,7 +55,10 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
             <p className="text-xs text-muted-foreground">{gt`${{ balance: state.creditBalance }} credits`}</p>
           ) : null}
           <p className="text-xs text-muted-foreground">
-            {row.sourceLabel} · {gt`Checked ${{ minutes }} min ago`}
+            {row.sourceLabel} ·{" "}
+            <ReadingAge
+              checkedAt={row.account?.limits.checkedAt ?? state?.observedAt ?? row.checkedAt}
+            />
           </p>
         </div>
         {state && (state.success !== undefined || state.failed !== undefined) ? (

@@ -1,3 +1,4 @@
+import { useNowMinuteMs } from "../../lib/clock";
 import {
   collectUsageAccountRows,
   usageRowWindows,
@@ -11,18 +12,18 @@ import { WindowRow } from "../../features/usage/UsageLimitsSection";
 
 const PROVIDER_NAMES = { claudeAgent: "Claude", codex: "Codex", antigravity: "Gemini" };
 
+function ReadingAge({ checkedAt }: { readonly checkedAt: string }) {
+  const gt = useGT();
+  const now = useNowMinuteMs();
+  const minutes = Math.max(0, Math.floor((now - Date.parse(checkedAt)) / 60000));
+  return gt`Checked ${{ minutes }} min ago`;
+}
+
 function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now: number }) {
   const gt = useGT();
   const [revealed, setRevealed] = useState(false);
   const state = row.state;
   const email = row.driver === "antigravity" ? undefined : (state?.email ?? row.account?.email);
-  const minutes = Math.max(
-    0,
-    Math.floor(
-      (now - Date.parse(row.account?.limits.checkedAt ?? state?.observedAt ?? row.checkedAt)) /
-        60000,
-    ),
-  );
   const plan = state?.plan ?? row.account?.plan;
   const failed = state?.status === "error" || state?.unavailable || !!state?.errorText;
   return (
@@ -54,7 +55,10 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
         <Text className="text-xs tabular-nums text-foreground-muted">{gt`${{ requests: (state.success ?? 0) + (state.failed ?? 0) }} requests · ${{ failures: state.failed ?? 0 }} failed`}</Text>
       ) : null}
       <Text className="text-xs text-foreground-muted">
-        {row.sourceLabel} · {gt`Checked ${{ minutes }} min ago`}
+        {row.sourceLabel} ·{" "}
+        <ReadingAge
+          checkedAt={row.account?.limits.checkedAt ?? state?.observedAt ?? row.checkedAt}
+        />
       </Text>
       {state?.disabled ? (
         <Text className="text-xs text-foreground-muted">

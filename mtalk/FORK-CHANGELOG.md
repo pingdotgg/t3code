@@ -170,7 +170,8 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
 ### Full usage rows and local source discovery
 
 - **What it does:** Usage → Limits shows Claude and Codex hub status, request counts, priority order,
-  credits, per-model readings and complete provider error messages. Web, desktop and mobile can add
+  credits, per-model readings and complete provider error messages. Reading age advances on the
+  shared minute clock; the existing hidden-provider filter also applies to own-agy sources. Web, desktop and mobile can add
   detected loopback hubs without exposing their keys. Mobile adds manual sources and removal.
   Each Mac can opt into reading the owner's existing agy sign-in for Gemini limits.
 - **Upstream files touched:**

@@ -403,6 +403,7 @@ export function UsageLimitsSection({
               ...config,
               providers: config.providers.filter((provider) => isVisible(provider.driver)),
               usageLimitSources: config.usageLimitSources?.flatMap((source) => {
+                if (source.kind === "agy" && !isVisible("antigravity")) return [];
                 const accounts = source.accounts.filter((account) => isVisible(account.driver));
                 const hubAccountStates = source.hubAccountStates?.filter((account) =>
                   isVisible(account.driver),
