@@ -3726,13 +3726,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // A launch without a message prepares its worktree with no run to queue behind. A message
-  // waits for it, outside the thread lock the bind needs, rather than start in the checkout
-  // or in a bound worktree whose blocking setup script is still running.
+  // waits for it, outside the thread lock the bind needs, rather than start in the checkout.
   const awaitLaunchWorktree = Effect.fn("Orchestrator.awaitLaunchWorktree")(
     function* (threadId: ThreadId) {
       if (!(yield* worktreeSetupTracker.workspaceIsHeld(threadId))) return;
-      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
-      if (runs.some(isActiveRun)) return;
+      const { thread, runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"]);
+      if (thread.worktreePath !== null || runs.some(isActiveRun)) return;
       yield* worktreeSetupTracker.awaitWorkspaceRelease(threadId);
     },
     (effect) => Effect.ignore(effect),
@@ -8459,12 +8458,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? latestRun
         : undefined;
     // A launch without a message prepares its worktree with no run to queue behind; a message
-    // now would start in the project checkout and lose its turn when the worktree is bound.
+    // now would start in the project checkout and lose its turn when the worktree is bound, or
+    // start in the bound worktree before its blocking setup script finishes.
     if (
       activeRun === undefined &&
       worktreeMissingRun === undefined &&
       (dispatchMode.type === "queue_after_active" || dispatchMode.type === "start_immediately") &&
-      projection.thread.worktreePath === null &&
       (yield* worktreeSetupTracker.workspaceIsHeld(command.threadId))
     ) {
       return yield* new OrchestratorDispatchError({
