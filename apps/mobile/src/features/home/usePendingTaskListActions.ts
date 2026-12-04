@@ -4,7 +4,7 @@ import { useMessages, msg } from "gt-react-native";
 import { useCallback } from "react";
 
 import { removeThreadOutboxMessage } from "../../state/thread-outbox-removal";
-import { clearComposerDraftContent } from "../../state/use-composer-drafts";
+import { discardNewTaskDraft } from "../../state/use-composer-drafts";
 import type { PendingNewTask } from "../../state/use-pending-new-tasks";
 import { appAtomRegistry } from "../../state/atom-registry";
 import {
@@ -58,11 +58,7 @@ export function usePendingTaskListActions(
               onPress: () => {
                 void withThreadDismissal(
                   pendingTask.key,
-                  async () =>
-                    clearComposerDraftContent(pendingTask.draftKey, {
-                      clearModelSelection: true,
-                      clearWorkspaceSelection: true,
-                    }),
+                  async () => discardNewTaskDraft(pendingTask.draftKey),
                   () => true,
                 );
               },
