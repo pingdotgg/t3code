@@ -181,6 +181,12 @@ const shortTitle = (value: string) =>
     .slice(0, 120)
     .replace(/[\uD800-\uDBFF]$/, "") || undefined;
 
+function navLabelText(node: XmlNode): string {
+  if (node.name === "img")
+    return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
+  return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
+}
+
 async function readXmlText(archive: JSZip, path: string) {
   const bytes = await archive.file(path)?.async("uint8array");
   if (!bytes || bytes.length > 8 * 1024 * 1024) throw new PreviewError({ code: "xml-invalid" });
@@ -410,8 +416,12 @@ export async function openEpub(archive: JSZip) {
   const contents = new Map<string, EpubLocation & { title: string }>();
   function addContents(base: string, href: string | undefined, label: XmlNode | undefined) {
     const location = href && resolve(base, href);
-    const title = label && shortTitle(text(label));
-    if (!location || !title) return;
+    if (!location || !label) return;
+    const title =
+      label.name === "a"
+        ? (shortTitle(navLabelText(label)) ?? shortTitle(label.attrs.title ?? ""))
+        : shortTitle(text(label));
+    if (!title) return;
     const key = `${location.index}:${location.anchor ?? ""}`;
     if (contents.size < 4096 && !contents.has(key)) contents.set(key, { ...location, title });
     chapterTitles[location.index] ??= title;
