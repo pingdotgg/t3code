@@ -367,12 +367,16 @@ export function WorkflowInbox({
             names(row, picked.runId) || (picked.ask !== null && row.ask?.key === picked.ask.key),
         ) ??
         null);
+  // Opening the picked question's run names that run; the question stays the one picked, even
+  // while a filter hides it from the list.
   const selected: WorkflowInboxRow | null =
-    named !== null
-      ? namedRow === null
-        ? null
-        : (queueByKey.get(namedRow.key) ?? namedRow)
-      : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
+    named !== null && picked !== null && picked.runId === named
+      ? (queueByKey.get(picked.key) ?? picked)
+      : named !== null
+        ? namedRow === null
+          ? null
+          : (queueByKey.get(namedRow.key) ?? namedRow)
+        : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
   /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
   // What shows is kept as picked, so the list reordering under it, an answer closing its question
