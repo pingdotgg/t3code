@@ -9186,23 +9186,6 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
               }
-              // Native subagent threads stay loaded, with their own MCP servers, until unsubscribed.
-              for (const [childThreadId, subagent] of yield* Ref.get(subagentThreads)) {
-                const parent = subagent.parentContext;
-                if (
-                  parent.providerThread.id === unloadInput.providerThread.id ||
-                  isSubagentOfProviderThread(parent, unloadInput.providerThread.id)
-                ) {
-                  yield* unsubscribeNativeThread(childThreadId).pipe(
-                    Effect.catch((cause) =>
-                      Effect.logWarning("orchestration-v2.codex-subagent-unsubscribe-failed", {
-                        childThreadId,
-                        cause,
-                      }),
-                    ),
-                  );
-                }
-              }
               // No turn/completed arrives for an unloaded thread, so a Stop Codex never
               // confirmed would otherwise keep its turn open for the life of the session.
               const interrupting = yield* Ref.get(interruptingNativeTurns);
