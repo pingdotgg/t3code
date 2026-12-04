@@ -22151,9 +22151,6 @@
   "03e5beb5c9f04c32": "Plain HTTP to another machine; T3 Code won't send it a sign-in.",
   "473f599abfbde3ca": "Signed in. Turn on Labs → MCP gateway for agents to use it.",
   "541922f7002fad01": "Turn on Labs → MCP gateway to sign in here.",
-  "e6074ffae6366a86": "Signed in. Claude and Codex reach it through T3 Code.",
-  "b5815e1321cba1cb": "Not signed in. Agents use their own sign-in, if any.",
-  "c028176336250719": "Offers no sign-in T3 Code can use.",
   "6d094f19f872ffda": "Tools",
   "e9527838e38b52d1": "Turned off in settings. T3 Code still holds its sign-in.",
   "3c68f10b11e4853c": "Turned off in settings.",
@@ -22216,5 +22213,11 @@
   "4002187b09b9de57": "None of Claude, Codex, Grok Build, Kiro, Antigravity or fx names one in its config.",
   "11d647aba8edc375": "Add to T3 Code",
   "d0a704131bf21945": "tools mcp server add edit remove sign in sign out oauth gateway connector token revoke",
-  "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config"
+  "152ac21fae301582": "import mcp servers claude codex grok cursor kiro antigravity config",
+  "ca1bdac0c5379462": ["Check ", ["server"], " again"],
+  "3813b5c58b2276b0": "Signed in. Every agent reaches it through T3 Code.",
+  "b693502ec1a40dde": "Signs in with OAuth. Sign in once and every agent can use it.",
+  "42c76af5160f47ba": "Couldn't reach it to check for a sign-in.",
+  "eda816c2b93ad4bc": "Uses the headers set here. Every agent gets it.",
+  "881e38e7ede78c94": "Needs no sign-in. Every agent gets it."
 }

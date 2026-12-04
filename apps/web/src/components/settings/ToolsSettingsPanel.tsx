@@ -10,7 +10,7 @@ import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { T, useGT, useMessages } from "gt-react";
 import { EllipsisIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
@@ -65,7 +65,15 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   );
   const configs = settings?.mcpServers ?? {};
   const names = new Set(Object.keys(configs));
-  const servers = useMcpServerDialog({ environmentId, names });
+  // A server just added at an address signs in as soon as its row shows it offers one.
+  const [signInNext, setSignInNext] = useState<string | null>(null);
+  const servers = useMcpServerDialog({
+    environmentId,
+    names,
+    onAdded: (name, config) => {
+      if (config.transport.type === "http") setSignInNext(name);
+    },
+  });
   const canWriteSettings = useEnvironmentScope(environmentId, AuthSettingsWriteScope);
   // Servers are environment-wide, like the other settings a project scope can't change.
   const canEdit =
@@ -95,6 +103,8 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
           canManage={canManage}
           canEdit={canEdit}
           onEdit={servers.edit}
+          signInNext={signInNext}
+          onSignInNextHandled={() => setSignInNext(null)}
         />
       </SettingsSection>
       {canManage ? (
@@ -121,12 +131,16 @@ function McpServerRows({
   canManage,
   canEdit,
   onEdit,
+  signInNext,
+  onSignInNextHandled,
 }: {
   readonly environmentId: EnvironmentId;
   readonly configs: Readonly<Record<string, McpServerConfig>>;
   readonly canManage: boolean;
   readonly canEdit: boolean;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
+  readonly signInNext: string | null;
+  readonly onSignInNextHandled: () => void;
 }) {
   const query = useEnvironmentQuery(
     serverEnvironment.mcpGatewayServers({ environmentId, input: {} }),
@@ -169,6 +183,9 @@ function McpServerRows({
       canManage={canManage}
       canEdit={canEdit}
       onEdit={onEdit}
+      signInNext={signInNext === server.name}
+      onSignInNextHandled={onSignInNextHandled}
+      onRecheck={() => query.refresh()}
     />
   ));
 }
@@ -180,6 +197,9 @@ function McpGatewayServerRow({
   canManage,
   canEdit,
   onEdit,
+  signInNext,
+  onSignInNextHandled,
+  onRecheck,
 }: {
   readonly environmentId: EnvironmentId;
   readonly server: McpGatewayServer;
@@ -188,6 +208,10 @@ function McpGatewayServerRow({
   /** Changing the server also needs settings:write, and the environment selected. */
   readonly canEdit: boolean;
   readonly onEdit: (name: string, config: McpServerConfig) => void;
+  /** It was just added: start its sign-in if it offers one. */
+  readonly signInNext: boolean;
+  readonly onSignInNextHandled: () => void;
+  readonly onRecheck: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -253,6 +277,14 @@ function McpGatewayServerRow({
     );
   };
 
+  const offersSignIn = server.signIn === "signed-out" && server.unavailable === undefined;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the sign-in a save asked for starts once the environment reports the new server's status
+  useEffect(() => {
+    if (!signInNext) return;
+    onSignInNextHandled();
+    if (offersSignIn && canManage) void begin();
+  }, [signInNext, offersSignIn, canManage, begin, onSignInNextHandled]);
+
   const signInControl =
     server.signIn === "signed-in" ? (
       <Button
@@ -265,13 +297,22 @@ function McpGatewayServerRow({
       >
         {signingOut ? <T>Signing out…</T> : <T>Sign out</T>}
       </Button>
-    ) : server.signIn === "signed-out" && server.unavailable === undefined ? (
+    ) : offersSignIn ? (
       <Button
         size="sm"
         aria-label={gt`Sign in to ${{ server: server.name }}`}
         onClick={() => void begin()}
       >
         <T>Sign in</T>
+      </Button>
+    ) : server.signIn === "unreachable" ? (
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label={gt`Check ${{ server: server.name }} again`}
+        onClick={onRecheck}
+      >
+        <T>Check again</T>
       </Button>
     ) : null;
   const control = !canManage ? null : (
@@ -309,7 +350,7 @@ function McpGatewayServerRow({
       <SettingsRow
         title={server.name}
         description={server.summary}
-        status={<McpGatewayServerStatus server={server} />}
+        status={<McpGatewayServerStatus server={server} config={config} />}
         control={control}
       />
       {dialog}
@@ -352,8 +393,20 @@ function McpGatewayServerRow({
   );
 }
 
-function McpGatewayServerStatus({ server }: { readonly server: McpGatewayServer }) {
-  switch (server.unavailable) {
+function McpGatewayServerStatus({
+  server,
+  config,
+}: {
+  readonly server: McpGatewayServer;
+  readonly config: McpServerConfig | undefined;
+}) {
+  // Without an OAuth sign-in, the Labs switch changes nothing for the server.
+  const unavailable =
+    server.unavailable === "labs-off" &&
+    (server.signIn === "no-sign-in" || server.signIn === "unreachable")
+      ? undefined
+      : server.unavailable;
+  switch (unavailable) {
     case "turned-off":
       return server.signIn === "signed-in" ? (
         <T>Turned off in settings. T3 Code still holds its sign-in.</T>
@@ -371,13 +424,20 @@ function McpGatewayServerStatus({ server }: { readonly server: McpGatewayServer 
         <T>Turn on Labs → MCP gateway to sign in here.</T>
       );
     case undefined:
-      return server.signIn === "signed-in" ? (
-        <T>Signed in. Claude and Codex reach it through T3 Code.</T>
-      ) : server.signIn === "signed-out" ? (
-        <T>Not signed in. Agents use their own sign-in, if any.</T>
-      ) : (
-        <T>Offers no sign-in T3 Code can use.</T>
-      );
+      switch (server.signIn) {
+        case "signed-in":
+          return <T>Signed in. Every agent reaches it through T3 Code.</T>;
+        case "signed-out":
+          return <T>Signs in with OAuth. Sign in once and every agent can use it.</T>;
+        case "unreachable":
+          return <T>Couldn't reach it to check for a sign-in.</T>;
+        case "no-sign-in":
+          return config?.transport.type === "http" && config.transport.headers.length > 0 ? (
+            <T>Uses the headers set here. Every agent gets it.</T>
+          ) : (
+            <T>Needs no sign-in. Every agent gets it.</T>
+          );
+      }
   }
 }
 

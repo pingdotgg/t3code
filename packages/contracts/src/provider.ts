@@ -106,10 +106,10 @@ export const McpGatewayServer = Schema.Struct({
   /** Absent when Claude and Codex reach it through the gateway once T3 signs it in. */
   unavailable: Schema.optionalKey(McpGatewayUnavailableReason),
   /**
-   * T3's own sign-in: `no-sign-in` when the server offers no OAuth sign-in T3 can use, or it
-   * couldn't be reached.
+   * T3's own sign-in: `no-sign-in` when the server answers but offers no OAuth sign-in (or runs as
+   * a command), `unreachable` when nothing answered to tell.
    */
-  signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in"]),
+  signIn: Schema.Literals(["signed-in", "signed-out", "no-sign-in", "unreachable"]),
 });
 export type McpGatewayServer = typeof McpGatewayServer.Type;
 

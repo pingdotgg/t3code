@@ -22510,9 +22510,6 @@
   "03e5beb5c9f04c32": "Unverschlüsseltes HTTP zu einem anderen Rechner; T3 Code sendet keine Anmeldung dorthin.",
   "473f599abfbde3ca": "Angemeldet. Aktiviere Labs → MCP-Gateway, damit Agenten ihn nutzen.",
   "541922f7002fad01": "Aktiviere Labs → MCP-Gateway, um dich hier anzumelden.",
-  "e6074ffae6366a86": "Angemeldet. Claude und Codex erreichen ihn über T3 Code.",
-  "b5815e1321cba1cb": "Nicht angemeldet. Agenten nutzen ihre eigene Anmeldung, falls vorhanden.",
-  "c028176336250719": "Bietet keine Anmeldung, die T3 Code nutzen kann.",
   "6d094f19f872ffda": "Tools",
   "e9527838e38b52d1": "In den Einstellungen deaktiviert. T3 Code ist weiterhin angemeldet.",
   "3c68f10b11e4853c": "In den Einstellungen deaktiviert.",
@@ -22575,5 +22572,11 @@
   "4002187b09b9de57": "Weder Claude, Codex, Grok Build, Kiro, Antigravity noch fx nennt einen in seiner Konfiguration.",
   "11d647aba8edc375": "Zu T3 Code hinzufügen",
   "d0a704131bf21945": "werkzeuge tools mcp server hinzufügen bearbeiten entfernen anmelden abmelden oauth gateway connector token widerrufen",
-  "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration"
+  "152ac21fae301582": "importieren übernehmen mcp server claude codex grok cursor kiro antigravity konfiguration",
+  "ca1bdac0c5379462": [["server"], " erneut prüfen"],
+  "3813b5c58b2276b0": "Angemeldet. Jeder Agent erreicht ihn über T3 Code.",
+  "b693502ec1a40dde": "Meldet sich per OAuth an. Einmal anmelden, dann kann ihn jeder Agent nutzen.",
+  "42c76af5160f47ba": "Konnte ihn nicht erreichen, um eine Anmeldung zu prüfen.",
+  "eda816c2b93ad4bc": "Nutzt die hier gesetzten Header. Jeder Agent erhält ihn.",
+  "881e38e7ede78c94": "Braucht keine Anmeldung. Jeder Agent erhält ihn."
 }

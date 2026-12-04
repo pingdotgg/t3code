@@ -43,6 +43,8 @@ export function useMcpServerDialog(options: {
   readonly environmentId: EnvironmentId;
   /** The environment's server names. */
   readonly names: ReadonlySet<string>;
+  /** After a server is added, by hand or from an agent's config. */
+  readonly onAdded?: (name: string, config: McpServerConfig) => void;
 }) {
   const [session, setSession] = useState<{ readonly mode: Mode; readonly id: number } | null>(null);
   // Never reset, so a save that finishes late can't match a dialog opened after it.
@@ -62,6 +64,7 @@ export function useMcpServerDialog(options: {
             mode={session.mode}
             environmentId={options.environmentId}
             names={options.names}
+            {...(options.onAdded === undefined ? {} : { onAdded: options.onAdded })}
             // A save that finishes after this dialog was replaced leaves the new one open.
             onClose={() => setSession((current) => (current?.id === session.id ? null : current))}
           />
@@ -92,11 +95,13 @@ function McpServerForm({
   mode,
   environmentId,
   names,
+  onAdded,
   onClose,
 }: {
   readonly mode: Mode;
   readonly environmentId: EnvironmentId;
   readonly names: ReadonlySet<string>;
+  readonly onAdded?: (name: string, config: McpServerConfig) => void;
   readonly onClose: () => void;
 }) {
   const gt = useGT();
@@ -136,6 +141,7 @@ function McpServerForm({
       return;
     }
     onClose();
+    if (mode.kind !== "edit") onAdded?.(name, config);
     toastManager.add({
       type: "success",
       title: mode.kind === "edit" ? gt`Saved ${{ server: name }}` : gt`Added ${{ server: name }}`,

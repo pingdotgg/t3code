@@ -22443,9 +22443,6 @@
   "03e5beb5c9f04c32": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión.",
   "473f599abfbde3ca": "Sesión iniciada. Activa Labs → Pasarela MCP para que los agentes lo usen.",
   "541922f7002fad01": "Activa Labs → Pasarela MCP para iniciar sesión aquí.",
-  "e6074ffae6366a86": "Sesión iniciada. Claude y Codex acceden a él a través de T3 Code.",
-  "b5815e1321cba1cb": "Sin sesión. Los agentes usan su propio inicio de sesión, si lo tienen.",
-  "c028176336250719": "No ofrece un inicio de sesión que T3 Code pueda usar.",
   "6d094f19f872ffda": "Herramientas",
   "e9527838e38b52d1": "Desactivado en la configuración. T3 Code mantiene su inicio de sesión.",
   "3c68f10b11e4853c": "Desactivado en la configuración.",
@@ -22508,5 +22505,11 @@
   "4002187b09b9de57": "Ni Claude, Codex, Grok Build, Kiro, Antigravity ni fx nombran ninguno en su configuración.",
   "11d647aba8edc375": "Añadir a T3 Code",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
-  "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración"
+  "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",
+  "ca1bdac0c5379462": ["Volver a comprobar ", ["server"]],
+  "3813b5c58b2276b0": "Sesión iniciada. Todos los agentes lo alcanzan a través de T3 Code.",
+  "b693502ec1a40dde": "Inicia sesión con OAuth. Inicia sesión una vez y todos los agentes podrán usarlo.",
+  "42c76af5160f47ba": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
+  "eda816c2b93ad4bc": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
+  "881e38e7ede78c94": "No necesita iniciar sesión. Todos los agentes lo reciben."
 }

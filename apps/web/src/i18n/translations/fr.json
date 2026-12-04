@@ -22554,9 +22554,6 @@
   "03e5beb5c9f04c32": "HTTP non chiffré vers une autre machine ; T3 Code n'y enverra pas de connexion.",
   "473f599abfbde3ca": "Connecté. Activez Labs → Passerelle MCP pour que les agents l'utilisent.",
   "541922f7002fad01": "Activez Labs → Passerelle MCP pour vous connecter ici.",
-  "e6074ffae6366a86": "Connecté. Claude et Codex y accèdent via T3 Code.",
-  "b5815e1321cba1cb": "Non connecté. Les agents utilisent leur propre connexion, s'il y en a une.",
-  "c028176336250719": "N'offre aucune connexion utilisable par T3 Code.",
   "6d094f19f872ffda": "Outils",
   "e9527838e38b52d1": "Désactivé dans les paramètres. T3 Code conserve sa connexion.",
   "3c68f10b11e4853c": "Désactivé dans les paramètres.",
@@ -22619,5 +22616,11 @@
   "4002187b09b9de57": "Ni Claude, ni Codex, ni Grok Build, ni Kiro, ni Antigravity, ni fx n’en nomme dans sa configuration.",
   "11d647aba8edc375": "Ajouter à T3 Code",
   "d0a704131bf21945": "outils tools mcp serveur ajouter modifier retirer connexion déconnexion oauth passerelle connecteur jeton révoquer",
-  "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration"
+  "152ac21fae301582": "importer mcp serveurs claude codex grok cursor kiro antigravity configuration",
+  "ca1bdac0c5379462": ["Revérifier ", ["server"]],
+  "3813b5c58b2276b0": "Connecté. Chaque agent y accède via T3 Code.",
+  "b693502ec1a40dde": "Se connecte avec OAuth. Connectez-vous une fois et chaque agent pourra l’utiliser.",
+  "42c76af5160f47ba": "Impossible de le joindre pour vérifier s’il demande une connexion.",
+  "eda816c2b93ad4bc": "Utilise les en-têtes définis ici. Chaque agent le reçoit.",
+  "881e38e7ede78c94": "Aucune connexion requise. Chaque agent le reçoit."
 }

@@ -22459,9 +22459,6 @@
   "03e5beb5c9f04c32": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele.",
   "473f599abfbde3ca": "Conectado. Ative Labs → Gateway MCP para os agentes usarem.",
   "541922f7002fad01": "Ative Labs → Gateway MCP para entrar aqui.",
-  "e6074ffae6366a86": "Conectado. Claude e Codex o acessam pelo T3 Code.",
-  "b5815e1321cba1cb": "Não conectado. Os agentes usam o próprio login, se tiverem.",
-  "c028176336250719": "Não oferece um login que o T3 Code possa usar.",
   "6d094f19f872ffda": "Ferramentas",
   "e9527838e38b52d1": "Desativado nas configurações. O T3 Code ainda mantém o login.",
   "3c68f10b11e4853c": "Desativado nas configurações.",
@@ -22524,5 +22521,11 @@
   "4002187b09b9de57": "Nem Claude, Codex, Grok Build, Kiro, Antigravity nem fx citam algum na configuração.",
   "11d647aba8edc375": "Adicionar ao T3 Code",
   "d0a704131bf21945": "ferramentas tools mcp servidor adicionar editar remover entrar sair oauth gateway conector token revogar",
-  "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuração"
+  "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuração",
+  "ca1bdac0c5379462": ["Verificar ", ["server"], " de novo"],
+  "3813b5c58b2276b0": "Login feito. Todo agente o acessa pelo T3 Code.",
+  "b693502ec1a40dde": "Faz login com OAuth. Faça login uma vez e todo agente poderá usá-lo.",
+  "42c76af5160f47ba": "Não foi possível acessá-lo para verificar se pede login.",
+  "eda816c2b93ad4bc": "Usa os cabeçalhos definidos aqui. Todo agente o recebe.",
+  "881e38e7ede78c94": "Não precisa de login. Todo agente o recebe."
 }

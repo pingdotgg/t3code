@@ -20919,9 +20919,6 @@
   "03e5beb5c9f04c32": "通往其他机器的未加密 HTTP，T3 Code 不会向其发送登录信息。",
   "473f599abfbde3ca": "已登录。开启 Labs → MCP 网关后代理才能使用。",
   "541922f7002fad01": "开启 Labs → MCP 网关后才能在此登录。",
-  "e6074ffae6366a86": "已登录。Claude 和 Codex 通过 T3 Code 访问它。",
-  "b5815e1321cba1cb": "未登录。代理会使用自己的登录（如有）。",
-  "c028176336250719": "未提供 T3 Code 可用的登录方式。",
   "6d094f19f872ffda": "工具",
   "e9527838e38b52d1": "已在设置中关闭。T3 Code 仍保留其登录信息。",
   "3c68f10b11e4853c": "已在设置中关闭。",
@@ -20984,5 +20981,11 @@
   "4002187b09b9de57": "Claude、Codex、Grok Build、Kiro、Antigravity 和 fx 的配置中都没有服务器。",
   "11d647aba8edc375": "添加到 T3 Code",
   "d0a704131bf21945": "工具 tools mcp 服务器 添加 编辑 移除 登录 退出 oauth 网关 连接器 令牌 撤销",
-  "152ac21fae301582": "导入 mcp 服务器 claude codex grok cursor kiro antigravity 配置"
+  "152ac21fae301582": "导入 mcp 服务器 claude codex grok cursor kiro antigravity 配置",
+  "ca1bdac0c5379462": ["重新检查 ", ["server"]],
+  "3813b5c58b2276b0": "已登录。每个代理都通过 T3 Code 访问它。",
+  "b693502ec1a40dde": "使用 OAuth 登录。登录一次后，每个代理都能使用它。",
+  "42c76af5160f47ba": "无法连接到它以检查是否需要登录。",
+  "eda816c2b93ad4bc": "使用此处设置的标头。每个代理都会获取它。",
+  "881e38e7ede78c94": "无需登录。每个代理都会获取它。"
 }

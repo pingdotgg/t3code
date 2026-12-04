@@ -366,12 +366,11 @@ const make = Effect.gen(function* () {
                 unavailable === "runs-locally" ||
                 unavailable === "insecure-address"
               ? undefined
-              : yield* oauth.value
-                  .status(server)
-                  .pipe(
-                    Effect.timeoutOption(GATEWAY_STATUS_WAIT),
-                    Effect.map(Option.getOrUndefined),
-                  );
+              : yield* oauth.value.status(server).pipe(
+                  Effect.timeoutOption(GATEWAY_STATUS_WAIT),
+                  // Too slow to answer reads the same as no answer.
+                  Effect.map(Option.getOrElse(() => "unreachable" as const)),
+                );
           return {
             name: server.name,
             summary: mcpServerTransportSummary(server.transport),
@@ -381,7 +380,9 @@ const make = Effect.gen(function* () {
                 ? ("signed-in" as const)
                 : signIn === "signedOut"
                   ? ("signed-out" as const)
-                  : ("no-sign-in" as const),
+                  : signIn === "unreachable"
+                    ? ("unreachable" as const)
+                    : ("no-sign-in" as const),
           };
         }),
       { concurrency: 4 },

@@ -247,10 +247,13 @@ export class McpClientOAuth extends Context.Service<
       server: ResolvedMcpServer,
       callbackUrl: string,
     ) => Effect.Effect<void, McpClientOAuthError>;
-    /** Undefined: the server takes no OAuth sign-in, or it couldn't be reached. */
+    /**
+     * `noSignIn`: it answers but offers no OAuth sign-in; `unreachable`: nothing answered.
+     * Undefined for a server with no address, which runs as a command.
+     */
     readonly status: (
       server: ResolvedMcpServer,
-    ) => Effect.Effect<"signedIn" | "signedOut" | undefined>;
+    ) => Effect.Effect<"signedIn" | "signedOut" | "noSignIn" | "unreachable" | undefined>;
     /** A fresh access token; undefined when T3 holds no usable sign-in for the server's URL. */
     readonly accessToken: (
       server: ResolvedMcpServer,
@@ -721,11 +724,26 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** Whether anything answers at the server's address, whatever the status. */
+  const answers = (url: string) =>
+    http.execute(HttpClientRequest.get(url)).pipe(
+      Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }),
+      Effect.provideService(HttpClient.TracerPropagationEnabled, false),
+      Effect.provideService(HttpClient.TracerDisabledWhen, () => true),
+      Effect.timeout(REQUEST_TIMEOUT),
+      Effect.as(true),
+      Effect.orElseSucceed(() => false),
+    );
+
   const status = Effect.fn("McpClientOAuth.status")(function* (server: ResolvedMcpServer) {
     const url = urlOf(server);
     if (url === undefined) return undefined;
     if ((yield* freshToken(server)) !== undefined) return "signedIn" as const;
-    return (yield* discover(url)) === null ? undefined : ("signedOut" as const);
+    if ((yield* discover(url)) !== null) return "signedOut" as const;
+    if (yield* answers(url)) return "noSignIn" as const;
+    // Asked again next time, rather than reporting a server that's back as having no sign-in.
+    discovered.delete(url);
+    return "unreachable" as const;
   });
 
   /** A token a request can carry now; one the upstream just refused is refreshed first. */

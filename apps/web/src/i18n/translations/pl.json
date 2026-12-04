@@ -24060,9 +24060,6 @@
   "03e5beb5c9f04c32": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
   "473f599abfbde3ca": "Zalogowano. Włącz Labs → Brama MCP, aby agenci mogli z niego korzystać.",
   "541922f7002fad01": "Włącz Labs → Brama MCP, aby zalogować się tutaj.",
-  "e6074ffae6366a86": "Zalogowano. Claude i Codex łączą się z nim przez T3 Code.",
-  "b5815e1321cba1cb": "Niezalogowano. Agenci używają własnego logowania, jeśli je mają.",
-  "c028176336250719": "Nie oferuje logowania, z którego T3 Code może skorzystać.",
   "6d094f19f872ffda": "Narzędzia",
   "e9527838e38b52d1": "Wyłączony w ustawieniach. T3 Code nadal przechowuje logowanie.",
   "3c68f10b11e4853c": "Wyłączony w ustawieniach.",
@@ -24125,5 +24122,11 @@
   "4002187b09b9de57": "Żaden z Claude, Codex, Grok Build, Kiro, Antigravity ani fx nie wymienia serwera w swojej konfiguracji.",
   "11d647aba8edc375": "Dodaj do T3 Code",
   "d0a704131bf21945": "narzędzia tools mcp serwer dodaj edytuj usuń zaloguj wyloguj oauth brama konektor token unieważnij",
-  "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja"
+  "152ac21fae301582": "importuj mcp serwery claude codex grok cursor kiro antigravity konfiguracja",
+  "ca1bdac0c5379462": ["Sprawdź ponownie ", ["server"]],
+  "3813b5c58b2276b0": "Zalogowano. Każdy agent łączy się z nim przez T3 Code.",
+  "b693502ec1a40dde": "Loguje się przez OAuth. Zaloguj się raz, a każdy agent będzie mógł z niego korzystać.",
+  "42c76af5160f47ba": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
+  "eda816c2b93ad4bc": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
+  "881e38e7ede78c94": "Nie wymaga logowania. Każdy agent go dostaje."
 }
