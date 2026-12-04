@@ -5,7 +5,7 @@ import type { M } from "gt-i18n";
 /** Why a row has its outcome, and the one thing to do next. A Ready row has no next step. */
 const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly next?: string }> = {
   pull_request_merged: {
-    why: msg("The linked pull request merged after your last message."),
+    why: msg("Every linked pull request merged after the last request."),
   },
   approval: {
     why: msg("The agent waits for your approval."),

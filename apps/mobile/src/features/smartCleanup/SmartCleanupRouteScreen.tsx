@@ -67,6 +67,7 @@ export function SmartCleanupRouteScreen() {
   const [pages, setPages] = useState<Partial<Record<Bucket, number>>>({});
   // The first scan and a scan from a button do not show the pull indicator.
   const [pulled, setPulled] = useState(false);
+  const [wasScanning, setWasScanning] = useState(false);
   // Kept here too: a check can move its row to another section, which mounts the row again.
   const [checks, setChecks] = useState<SmartCleanupCheckStates>(new Map());
   const checkTurns = useRef(0);
@@ -92,6 +93,11 @@ export function SmartCleanupRouteScreen() {
     projects.map((entry) => [`${entry.environmentId}:${entry.id}`, entry.title]),
   );
   const scanning = view.scanning;
+  // A scan that ends takes the pull indicator with it, so a later scan does not show it again.
+  if (wasScanning !== scanning) {
+    setWasScanning(scanning);
+    if (!scanning) setPulled(false);
+  }
   const anyScanned = view.environments.some((environment) => environment.status === "scanned");
   // An offline machine still has the feature on: it is named and not counted.
   const anyScan = view.environments.some((environment) => environment.status !== "off");
@@ -106,7 +112,10 @@ export function SmartCleanupRouteScreen() {
   const refresh = () => scan(false);
   // The header button is not on every platform, and the "Scan again" line shows only for a
   // report that is out of date. A pull also retries a scan that failed.
-  const pullToScan = () => scan(true);
+  const pullToScan = () => {
+    // A second scan on top of one in progress would mark unchanged rows as changed.
+    if (!scanning) scan(true);
+  };
   return (
     <SettingsScreen
       title={gt`Smart cleanup`}

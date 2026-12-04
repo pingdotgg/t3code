@@ -74,7 +74,7 @@ Enable **Settings → Labs → Smart cleanup** for each machine, then open it fr
 
 | Section             | What puts a thread there                                                                                            |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| **Ready to settle** | Every linked pull request merged after your last message.                                                           |
+| **Ready to settle** | Every linked pull request merged after the last request.                                                            |
 | **Needs you**       | A question, approval, plan, failed or stopped run, or a pull request that is closed, blocked, a draft, or approved. |
 | **Not proven**      | The run ended, but no recorded result proves the request is done.                                                   |
 | **Waiting**         | Running or background work, pull request watches, open pull requests, and snoozes.                                  |
