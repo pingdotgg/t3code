@@ -1588,23 +1588,35 @@ function FilePreviewPanelContent({
       : NO_FILE_REVISION_ATOM,
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the deepest and current crumbs are in view after commit and resize
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- scrolls the breadcrumb DOM so the deepest and current crumbs are in view after commit and when it narrows
   useEffect(() => {
     const breadcrumbs = breadcrumbRef.current;
     if (!breadcrumbs) return;
-    const reveal = () => {
-      const crumbs = breadcrumbs.querySelectorAll<HTMLElement>("[data-file-crumb]");
-      // Show the deepest crumb when it fits, but never at the cost of the current one.
-      crumbs[crumbs.length - 1]?.scrollIntoView({ block: "nearest", inline: "end" });
-      breadcrumbs
-        .querySelector<HTMLElement>("[data-current-file-crumb='true']")
-        ?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    };
-    reveal();
-    // Toolbar actions that appear once the file loads narrow the breadcrumbs.
-    return observeResize(breadcrumbs, reveal);
-    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, so the current one scrolls back into view.
-  }, [breadcrumbPath, breadcrumbTrail]);
+    const current = () =>
+      breadcrumbs.querySelector<HTMLElement>("[data-current-file-crumb='true']");
+    const crumbs = breadcrumbs.querySelectorAll<HTMLElement>("[data-file-crumb]");
+    // Show the deepest crumb when it fits, but never at the cost of the current one.
+    crumbs[crumbs.length - 1]?.scrollIntoView({ block: "nearest", inline: "end" });
+    current()?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Toolbar actions that appear once the file loads narrow the breadcrumbs; only a shrink
+    // that clips a current crumb the user could see scrolls, so widening keeps their place.
+    let width = breadcrumbs.getBoundingClientRect().width;
+    return observeResize(breadcrumbs, () => {
+      const bounds = breadcrumbs.getBoundingClientRect();
+      const crumb = current()?.getBoundingClientRect();
+      if (
+        crumb &&
+        bounds.width < width &&
+        crumb.left >= bounds.left - 1 &&
+        crumb.right <= bounds.left + width + 1 &&
+        crumb.right > bounds.right + 1
+      ) {
+        current()?.scrollIntoView({ block: "nearest", inline: "nearest" });
+      }
+      width = bounds.width;
+    });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- A new path or trail re-renders the crumbs, and read access mounts them, so the current one scrolls back into view.
+  }, [breadcrumbPath, breadcrumbTrail, canReadFiles]);
 
   const toggleExplorer = () => {
     setExplorerOpen((current) => {
