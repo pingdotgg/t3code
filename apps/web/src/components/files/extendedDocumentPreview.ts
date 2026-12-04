@@ -615,12 +615,12 @@ export function openNotebook(bytes: ArrayBuffer): OfficeWorkerResult {
   const explicitLanguage = [record(metadata.language_info).name, kernelspec.language].find(
     (value): value is string => typeof value === "string" && value !== "",
   );
+  const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
+  // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
   const language =
     (
       explicitLanguage ??
-      (typeof kernelspec.name === "string" && kernelspec.name.toLowerCase() === "python3"
-        ? "python"
-        : "")
+      (kernelName === "python3" ? "python" : /^julia(?:-|$)/.test(kernelName) ? "julia" : "")
     )
       .replaceAll(/[^a-z\d+#-]/gi, "")
       .slice(0, 40) || "text";
@@ -772,15 +772,16 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   let nestedRowEnd = -1;
   let run = "";
   let fallback = 0;
-  // \pagebb lasts until \pard, so a paragraph that inherits it starts a page before its first output.
+  // \pagebb lasts until \pard or the end of its group, so a paragraph that still has it when its
+  // first output arrives starts a page.
   let pageBreakDue = false;
   const startParagraph = () => {
     if (!pageBreakDue || noteDepth !== undefined) return;
     pageBreakDue = false;
-    if (html) finishPage();
+    if (html && state.pageBreakBefore) finishPage();
   };
   const endParagraph = () => {
-    if (noteDepth === undefined) pageBreakDue = state.pageBreakBefore;
+    if (noteDepth === undefined) pageBreakDue = true;
   };
   const hidden = () => state.skip || state.deleted || state.hiddenText;
   // A table cell's lines share its column, so the row stays on one line.
@@ -1012,10 +1013,7 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
       else if (word === "intbl" || word === "pard") {
         state.inTable = word === "intbl";
-        if (word === "pard") {
-          state.pageBreakBefore = false;
-          if (noteDepth === undefined) pageBreakDue = false;
-        }
+        if (word === "pard") state.pageBreakBefore = false;
       } else if (word === "plain")
         state = {
           ...state,
@@ -1053,7 +1051,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
       // and inside a footnote html holds the note, not the page.
       else if (word === "pagebb" && noteDepth === undefined) {
         state.pageBreakBefore = arg !== 0;
-        pageBreakDue = false;
         if (!hidden() && arg !== 0 && html) finishPage();
       } else if (word === "cell" || word === "nestcell") emit("\t", state.skip);
       else if (word === "nestrow" && (!state.skip || state.nestedTableProperties)) {

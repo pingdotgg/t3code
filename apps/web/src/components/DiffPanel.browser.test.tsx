@@ -180,7 +180,10 @@ function setup(failedBaseRef: string | null) {
       branchBaseRefByThreadKey: {},
       gitRepositoryPathByThreadKey: {},
     });
-    useDiffPanelSessionStore.setState({ collapsedFileKeysByScopeKey: {} });
+    useDiffPanelSessionStore.setState({
+      collapsedFileKeysByScopeKey: {},
+      knownFileKeysByScopeKey: {},
+    });
     useRightPanelStore.setState({ byThreadKey: {}, threadPanelVisibilityByThreadKey: {} });
     useComposerDraftStore.setState({
       draftsByThreadKey: {},
@@ -515,6 +518,48 @@ it.each([false, true])(
     await expect.element(toggle).toHaveAttribute("aria-expanded", "false");
   },
 );
+
+it("keeps a file that appears later collapsed after another one was expanded", async () => {
+  using context = setup("origin/orphan");
+  state.diffFilesCollapsed = true;
+  const metadata = preview();
+  const stat = (path: string) => ({ path, previousPath: null, additions: 1, deletions: 1 });
+  const diff = (path: string) =>
+    `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-before\n+after\n`;
+  const source = { ...metadata.sources[0]!, files: [stat("first.txt")], diff: diff("first.txt") };
+  const previewAtom = Atom.make(
+    AsyncResult.success({ ...metadata, sources: [{ ...source, patchesDeferred: false }] }),
+  );
+  state.previews.set("main", previewAtom);
+  useDiffPanelStore.getState().selectBranchBaseRef(context.threadRef, "main");
+  await using screen = await render(
+    <RegistryContext.Provider value={context.registry}>
+      <div style={{ height: 600, display: "flex", flexDirection: "column" }}>
+        <DiffPanel composerDraftTarget={context.threadRef} workspaceMutationId={null} visible />
+      </div>
+    </RegistryContext.Provider>,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Expand first.txt", exact: true }));
+  await act(() =>
+    context.registry.set(
+      previewAtom,
+      AsyncResult.success({
+        ...metadata,
+        sources: [
+          {
+            ...source,
+            patchesDeferred: false,
+            files: [stat("first.txt"), stat("second.txt")],
+            diff: diff("first.txt") + diff("second.txt"),
+          },
+        ],
+      }),
+    ),
+  );
+  await expect
+    .element(screen.getByRole("button", { name: "Expand second.txt", exact: true }))
+    .toHaveAttribute("aria-expanded", "false");
+});
 
 it.each([
   { label: "an existing thread", draft: false, path: "changed.png" },

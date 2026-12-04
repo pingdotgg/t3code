@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+  UploadChatImageAttachment,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 import type { ResolvedSharePayload, SharePayload } from "expo-sharing";
 
 import {
@@ -13,6 +15,8 @@ import {
   selectIncomingShareAttachments,
   selectIncomingShareAttachmentsForServer,
 } from "./incoming-share-model";
+
+const decodeUploadChatImageAttachment = Schema.decodeUnknownSync(UploadChatImageAttachment);
 
 const nativeImage = vi.hoisted(() => ({
   resize: vi.fn(),
@@ -211,6 +215,22 @@ describe("incoming native shares", () => {
     expect(readBase64).not.toHaveBeenCalled();
     expect(removeOwnedFile).toHaveBeenCalledWith(image.value);
     expect(hasIncomingShareContent(result)).toBe(false);
+  });
+
+  it("reports an empty shared image without calling it oversized", async () => {
+    const removeOwnedFile = vi.fn(async (_uri: string) => undefined);
+
+    const result = await buildIncomingShareDraft({
+      id: "share-empty-img",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [{ shareType: "image", value: "file:///shared/empty.png", mimeType: "image/png" }],
+      resolvedPayloads: [],
+      fileReader: { readBase64: async () => "", removeOwnedFile },
+    });
+
+    expect(result.attachments).toEqual([]);
+    expect(result.warnings).toEqual(["'empty.png' is empty or could not be read."]);
+    expect(removeOwnedFile).toHaveBeenCalledWith("file:///shared/empty.png");
   });
 
   it("keeps a shared PDF on disk without converting its contents to base64", async () => {
@@ -481,6 +501,46 @@ describe("incoming native shares", () => {
       "notes.pdf",
     ]);
     expect(persistFile.mock.calls.map(([, name]) => name)).toEqual(["vacation.png", "notes.pdf"]);
+  });
+
+  it("gives a resolved Android image with blank names a sendable filename", async () => {
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGD4DwABBAEAX+XDSwAAAABJRU5ErkJggg==";
+    const payload: SharePayload = {
+      value: "content://example/photo/1",
+      shareType: "image",
+      mimeType: "image/png",
+      originalName: null,
+    };
+    const result = await buildIncomingShareDraft({
+      id: "share-blank-name",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [payload],
+      resolvedPayloads: [
+        {
+          ...payload,
+          originalName: " ",
+          contentUri: "file:///cache/%20",
+          contentType: "image",
+          contentMimeType: "image/png",
+          contentSize: 70,
+        },
+      ],
+      fileReader: {
+        readBase64: async () => pngBase64,
+        persistFile: async (_uri, name) => `file:///documents/${encodeURIComponent(name)}`,
+        readSize: async () => 70,
+        removeOwnedFile: () => {},
+      },
+    });
+
+    expect(result.warnings).toEqual([]);
+    expect(result.attachments).toHaveLength(1);
+    const upload = decodeUploadChatImageAttachment({
+      ...result.attachments[0],
+      dataUrl: `data:image/png;base64,${pngBase64}`,
+    });
+    expect(upload.name).toBe("shared-image-1.png");
   });
 
   it("uses current server support and limits when selecting a reserved share", () => {

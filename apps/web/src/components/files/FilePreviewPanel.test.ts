@@ -260,6 +260,11 @@ describe("document preview contents", () => {
       "1BN",
     ]);
     expect(pages(String.raw`{\rtf1\pard\pagebb A\par\pagebb0 B\par}`)).toEqual(["AB"]);
+    // A group scopes the property, so the paragraph after the group keeps its page.
+    expect(pages(String.raw`{\rtf1\pard A\par{\pagebb B\par}C\par}`)).toEqual(["A", "BC"]);
+    expect(pages(String.raw`{\rtf1\pard\pagebb A\par{\pard B\par}C\par}`)).toEqual(["AB", "C"]);
+    // A reset inside a group that closes before the paragraph's text does not cancel its break.
+    expect(pages(String.raw`{\rtf1\pard\pagebb A\par{\pard}B\par}`)).toEqual(["A", "B"]);
     const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
     if (footnote.type !== "document") throw new Error("Expected document");
     expect(footnote.pages.map((page) => page.html)).toEqual([
@@ -400,6 +405,109 @@ O, then {\up0 level} again.}
     const book = await openEpub(archive);
     expect(book.chapters).toHaveLength(30);
     expect((await book.page(29)).html).toBe("<figcaption></figcaption>".repeat(30_000));
+  });
+
+  it.each([
+    '<a href="a.xhtml#target"><img src="dot.svg" alt="Opening scene"/></a>',
+    '<a href="a.xhtml#target" title="Opening scene"><img src="dot.svg" alt=""/></a>',
+    '<a href="a.xhtml#target"><span><img src="dot.svg" alt=" " title="Opening"/></span> scene</a>',
+  ])("keeps image-labeled EPUB contents: %s", async (link) => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
+          <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
+          <item id="dot" href="dot.svg" media-type="image/svg+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li>${link}</li>
+          <li><a href="b.xhtml" title="Not the label">Next scene</a></li>
+          <li><a href="a.xhtml#start"><img src="dot.svg" alt=""/></a></li>
+        </ol></nav></body></html>`,
+      )
+      .file(
+        "a.xhtml",
+        '<html><body><p id="start">Start.</p><p id="target">First.</p></body></html>',
+      )
+      .file("b.xhtml", "<html><body><p>Second.</p></body></html>")
+      .file(
+        "dot.svg",
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><rect width="1" height="1"/></svg>',
+      );
+    const book = await openEpub(
+      await JSZip.loadAsync(await archive.generateAsync({ type: "uint8array" })),
+    );
+    expect(book.contents).toEqual([
+      { index: 0, anchor: "target", title: "Opening scene" },
+      { index: 1, title: "Next scene" },
+    ]);
+  });
+
+  it("links EPUB hrefs to a spine item rendered through its manifest fallback", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+          <item id="intro" href="intro.xhtml" media-type="application/xhtml+xml"/>
+          <item id="chapter" href="chapter.txt" media-type="text/plain" fallback="fallback"/>
+          <item id="fallback" href="fallback.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="intro"/><itemref idref="chapter"/></spine></package>`,
+      )
+      .file(
+        "nav.xhtml",
+        `<html xmlns:epub="http://www.idpf.org/2007/ops"><body><nav epub:type="toc"><ol>
+          <li><a href="intro.xhtml">Intro</a></li>
+          <li><a href="chapter.txt">Reference</a></li>
+        </ol></nav></body></html>`,
+      )
+      .file("intro.xhtml", '<html><body><a href="chapter.txt">Read Reference</a></body></html>')
+      .file("chapter.txt", "Reference details")
+      .file("fallback.xhtml", "<html><body><p>Reference details</p></body></html>");
+    const book = await openEpub(archive);
+    expect(book.contents).toEqual([
+      { index: 0, title: "Intro" },
+      { index: 1, title: "Reference" },
+    ]);
+    expect((await book.page(0)).html).toBe('<a href="#" data-epub-index="1">Read Reference</a>');
+    expect((await book.page(1)).html).toBe("<p>Reference details</p>");
+  });
+
+  it("keeps same-page EPUB links and prefers the explicit spine entry", async () => {
+    const archive = new JSZip()
+      .file(
+        "META-INF/container.xml",
+        '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+      )
+      .file(
+        "book.opf",
+        `<package><manifest>
+          <item id="foreign" href="foreign.txt" media-type="text/plain" fallback="shared"/>
+          <item id="shared" href="shared.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="foreign"/><itemref idref="shared"/></spine></package>`,
+      )
+      .file("foreign.txt", "Foreign")
+      .file(
+        "shared.xhtml",
+        '<html><body><p id="note">Note</p><a href="#note">here</a><a href="shared.xhtml">shared</a></body></html>',
+      );
+    const book = await openEpub(archive);
+    expect((await book.page(0)).html).toContain(
+      '<a href="#" data-epub-index="0" data-epub-anchor="note">here</a><a href="#" data-epub-index="1">shared</a>',
+    );
   });
 
   it("links EPUB anchors with a query and no path to the current chapter", async () => {
@@ -805,6 +913,10 @@ Third}`;
       [{ language_info: { name: "" }, kernelspec }, "python"],
       [{ language_info: { name: "python" }, kernelspec: { language: "r" } }, "python"],
       [{ kernelspec: { name: "Python3" } }, "python"],
+      [{ kernelspec: { name: "julia-1.11", display_name: "Julia 1.11" } }, "julia"],
+      [{ kernelspec: { name: "Julia" } }, "julia"],
+      [{ language_info: { name: "python" }, kernelspec: { name: "julia-1.11" } }, "python"],
+      [{ kernelspec: { name: "juliaish-1.0" } }, "text"],
       [{ kernelspec: { name: { toString: null } } }, "text"],
       [{ language_info: { name: { toString: null } }, kernelspec: { language: "r" } }, "r"],
     ] as const) {
