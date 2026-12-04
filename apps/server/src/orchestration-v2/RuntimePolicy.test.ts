@@ -303,7 +303,22 @@ it.layer(
             }),
           fetchPrompt: () => Effect.die("unused"),
           warm: () => Effect.void,
-          status: () => Effect.die("unused"),
+          status: () =>
+            Effect.succeed({
+              configured: true,
+              apiKeyConfigured: true,
+              apiUrl: "https://api-eu.braintrust.dev",
+              project: "plana-development",
+              environment: undefined,
+              cacheTtlMs: 300_000,
+              slugs: {
+                defaultSlug: "t3-plana",
+                portfolioSlug: undefined,
+                propertySlug: undefined,
+                usingPlaceholderDefault: false,
+              },
+              cached: [],
+            }),
         }),
       ),
     ),
@@ -327,17 +342,22 @@ it.layer(
   );
 });
 
+let failingProjectReads = 0;
 it.layer(
   layerWithPolicy(
     undefined,
     layerWorkspaceFoldersTest,
     Layer.mock(ProjectStore.ProjectStoreV2)({
-      get: () =>
-        Effect.fail(new ProjectStore.ProjectStoreV2Error({ operation: "get", cause: "locked" })),
+      get: () => {
+        failingProjectReads += 1;
+        return Effect.fail(
+          new ProjectStore.ProjectStoreV2Error({ operation: "get", cause: "locked" }),
+        );
+      },
     }),
   ),
 )("RuntimePolicyV2 when the project store fails", (it) => {
-  it.effect("still runs a worktree turn, and fails a turn that needs the project root", () =>
+  it.effect("runs a worktree turn without reading the project when no prompt is configured", () =>
     Effect.gen(function* () {
       const policy = yield* RuntimePolicy.RuntimePolicyV2;
       const now = yield* DateTime.now;
@@ -346,6 +366,7 @@ it.layer(
         modelSelection,
       });
       assert.equal(worktreeTurn.cwd, "/work");
+      assert.equal(failingProjectReads, 0);
 
       const error = yield* Effect.flip(
         policy.resolve({ thread: makeThread({ now, worktreePath: null }), modelSelection }),

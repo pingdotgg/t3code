@@ -148,6 +148,10 @@ export const layerFromProjectStore: Layer.Layer<
     const braintrustPromptsOption = yield* Effect.serviceOption(
       BraintrustPrompts.BraintrustPrompts,
     );
+    // Fixed for the server's life: with no prompt to load, a turn reads nothing extra.
+    const promptsConfigured =
+      Option.isSome(braintrustPromptsOption) &&
+      (yield* braintrustPromptsOption.value.status()).configured;
     const serverConfigOption = yield* Effect.serviceOption(ServerConfig);
     const pathOption = yield* Effect.serviceOption(Path.Path);
     // The same ceiling the orchestrator enforces, fixed for the server's life.
@@ -167,20 +171,25 @@ export const layerFromProjectStore: Layer.Layer<
           instance === undefined
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
-        const project = yield* projects.get(input.thread.projectId).pipe(
-          Effect.catch((cause) =>
-            // A worktree turn has its cwd already; it reads the project only for the prompt.
-            input.thread.worktreePath
-              ? Effect.succeedNone
-              : Effect.fail(
-                  new RuntimePolicyResolveError({
-                    projectId: input.thread.projectId,
-                    providerInstanceId: input.modelSelection.instanceId,
-                    cause,
-                  }),
+        const loadsPrompt =
+          promptsConfigured && input.thread.lineage.relationshipToParent !== "subagent";
+        // A worktree turn has its cwd already; it reads the project only for the prompt.
+        const project =
+          input.thread.worktreePath && !loadsPrompt
+            ? Option.none()
+            : yield* projects.get(input.thread.projectId).pipe(
+                Effect.catch((cause) =>
+                  input.thread.worktreePath
+                    ? Effect.succeedNone
+                    : Effect.fail(
+                        new RuntimePolicyResolveError({
+                          projectId: input.thread.projectId,
+                          providerInstanceId: input.modelSelection.instanceId,
+                          cause,
+                        }),
+                      ),
                 ),
-          ),
-        );
+              );
         const cwd =
           input.thread.worktreePath ??
           (yield* Option.match(project, {
@@ -213,8 +222,7 @@ export const layerFromProjectStore: Layer.Layer<
           resolvedProject !== undefined &&
           normalizePath(resolvedProject.workspaceRoot) === normalizePath(scratchDir);
         const extraSystemPrompt =
-          Option.isSome(braintrustPromptsOption) &&
-          input.thread.lineage.relationshipToParent !== "subagent"
+          Option.isSome(braintrustPromptsOption) && loadsPrompt
             ? (yield* braintrustPromptsOption.value.resolveForThread({
                 scope: isScratchProject ? "portfolio" : "property",
                 propertyName: isScratchProject ? undefined : resolvedProject?.title,
