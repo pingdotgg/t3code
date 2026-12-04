@@ -250,6 +250,23 @@ it.effect("appearance follows the system, imports a theme file and uses it for o
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("voice tells an unchosen destination apart from a saved Off", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));
+    const destination = HtmlLocator.label("Transcribe with");
+
+    yield* play.expect(destination).toHaveText(/Not set/);
+    yield* play.click(destination);
+    yield* play.click(
+      Locator.inside(
+        Locator.attr("data-slot", "select-popup"),
+        Locator.text("Off", { exact: true }),
+      ),
+    );
+    yield* play.expect(destination).toHaveText(/Off/);
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("voice loads the environment's models and downloads one", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));

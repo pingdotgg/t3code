@@ -33,7 +33,14 @@ export const CoreServerState = Schema.Struct({
 });
 export type CoreServerState = typeof CoreServerState.Type;
 
-export const CoreVoiceDestination = Schema.Literals(["off", "environment", "cloud", "device"]);
+/** `unset` is no choice yet, which apps/web's Voice settings tell apart from a saved Off. */
+export const CoreVoiceDestination = Schema.Literals([
+  "unset",
+  "off",
+  "environment",
+  "cloud",
+  "device",
+]);
 export type CoreVoiceDestination = typeof CoreVoiceDestination.Type;
 
 /** Device-local preferences that apps/web keeps outside client settings. */
@@ -60,7 +67,7 @@ export type CoreDevicePreferencesPatch = typeof CoreDevicePreferencesPatch.Type;
 
 export const DEFAULT_CORE_DEVICE_PREFERENCES: CoreDevicePreferences = {
   typographyAdvanced: false,
-  voiceDestination: "off",
+  voiceDestination: "unset",
   voiceEnvironmentId: null,
   voiceCloudProvider: null,
   voiceCloudModel: null,

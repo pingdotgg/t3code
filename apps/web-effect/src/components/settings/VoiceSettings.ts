@@ -1342,9 +1342,11 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
         ? `cloud:${cloudProvider}`
         : destination === "off"
           ? "off"
-          : destination === "device" && appleSpeechBridge
-            ? "device"
-            : "other";
+          : destination === "unset"
+            ? "unset"
+            : destination === "device" && appleSpeechBridge
+              ? "device"
+              : "other";
   const environmentLabel = server?.environmentLabel ?? m(msg("This environment"));
   const cloudChoices =
     server?.cloudVoiceTranscription === true
@@ -1477,7 +1479,9 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                   key: "voice-transcription-destination",
                   props: {
                     label: m(msg("Transcribe with")),
-                    value: destinationValue,
+                    value: destinationValue === "unset" ? null : destinationValue,
+                    placeholder: m(msg("Not set")),
+                    placeholderAsValue: true,
                     choices: destinationOptions,
                     iconSet: "voice-destination",
                     width:

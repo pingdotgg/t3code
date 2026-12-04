@@ -336,7 +336,11 @@ function readVoicePreferences(): Pick<
   const cleanup = readUnknown(storedVoiceCleanupGrant);
   return {
     voiceDestination:
-      kind === "environment" || kind === "cloud" || kind === "device" ? kind : "off",
+      kind === "environment" || kind === "cloud" || kind === "device"
+        ? kind
+        : choice === null
+          ? "unset"
+          : "off",
     voiceEnvironmentId: environmentId,
     voiceCloudProvider:
       kind === "cloud" && isCloudSpeechProvider(destination?.provider)
