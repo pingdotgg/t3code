@@ -10,6 +10,7 @@ import {
   SCRIPT_RUN_COMMAND_PATTERN,
   type ThreadEnvMode,
 } from "@t3tools/contracts";
+import { countProjectMonogramGraphemes } from "@t3tools/shared/projectMonogram";
 import * as DateTime from "effect/DateTime";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -181,7 +182,7 @@ export function planProjectCommand(input: {
       if (project === undefined) return missingProject();
       if (
         command.projectIcon?.kind === "monogram" &&
-        Array.from(monogramSegmenter.segment(command.projectIcon.text)).length > 2
+        countProjectMonogramGraphemes(command.projectIcon.text, monogramSegmenter) > 2
       ) {
         return invariant("Project monograms must contain at most two characters.");
       }

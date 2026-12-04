@@ -569,3 +569,55 @@ it("Shift+Click on a hyperlinked cell does not follow the link", async () => {
   await clickLink(false);
   expect(open).toHaveBeenCalledWith("https://example.com/", "_blank", "noopener,noreferrer");
 });
+
+it("leaves modified arrow keys on sheet tabs to the browser", async () => {
+  const archive = new JSZip();
+  archive.file(
+    "xl/workbook.xml",
+    '<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Summary" sheetId="1" r:id="rId1"/><sheet name="Details" sheetId="2" r:id="rId2"/></sheets></workbook>',
+  );
+  archive.file(
+    "xl/_rels/workbook.xml.rels",
+    '<Relationships><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>',
+  );
+  for (const sheet of [1, 2])
+    archive.file(
+      `xl/worksheets/sheet${sheet}.xml`,
+      '<worksheet><sheetData><row r="1"><c r="A1"><v>42</v></c></row></sheetData></worksheet>',
+    );
+  const container = document.createElement("div");
+  Object.assign(container.style, { display: "flex", width: "500px", height: "300px" });
+  await using screen = await render(
+    createElement(Spreadsheet, {
+      bytes: await archive.generateAsync({ type: "arraybuffer" }),
+      view: { digitWidth: 7, themeFonts: { major: "Calibri Light", minor: "Calibri" } },
+      onDetails: vi.fn(),
+      onError: vi.fn(),
+    }),
+    { container },
+  );
+  const summaryTab = screen.getByRole("tab", { name: "Summary" });
+  const detailsTab = screen.getByRole("tab", { name: "Details" });
+  await expect.element(summaryTab).toHaveAttribute("aria-selected", "true");
+  await userEvent.click(summaryTab);
+  await expect.element(summaryTab).toHaveFocus();
+
+  const observed: boolean[] = [];
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key === "ArrowRight") observed.push(event.defaultPrevented);
+  };
+  container.addEventListener("keydown", onKeyDown);
+  for (const modifier of ["Alt", "Control", "Meta", "Shift"])
+    await userEvent.keyboard(`{${modifier}>}{ArrowRight}{/${modifier}}`);
+  container.removeEventListener("keydown", onKeyDown);
+  expect(observed).toEqual([false, false, false, false]);
+
+  await expect.element(summaryTab).toHaveFocus();
+  await expect.element(summaryTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("grid", { name: "Summary" })).toBeVisible();
+
+  await userEvent.keyboard("{ArrowRight}");
+  await expect.element(detailsTab).toHaveFocus();
+  await expect.element(detailsTab).toHaveAttribute("aria-selected", "true");
+  await expect.element(screen.getByRole("grid", { name: "Details" })).toBeVisible();
+});
