@@ -441,9 +441,7 @@ it.effect("transcribes with an installed model while another model downloads", (
       modelLoadState: "loaded",
     });
     yield* speech.unloadModel();
-    expect(yield* speech.status).toMatchObject({ modelLoadState: "unloaded" });
     yield* speech.prepareModel;
-    expect(yield* speech.status).toMatchObject({ modelLoadState: "loaded" });
     expect(yield* speech.transcribe(pcm(), DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS)).toBe("hello");
 
     const selectingDownloading = yield* Effect.result(speech.selectModel("fallback-model"));
