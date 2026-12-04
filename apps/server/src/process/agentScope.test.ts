@@ -443,7 +443,7 @@ describe("AgentScope service", () => {
             "app-t3code.slice",
             "CPUWeight=10",
             "IOWeight=10",
-            "TasksMax=25%",
+            expect.stringMatching(/^TasksMax=\d+$/),
           ],
         ]);
       }),

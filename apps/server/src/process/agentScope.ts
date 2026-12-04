@@ -18,6 +18,7 @@ import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import { prepareAgentParentSliceProperties } from "../fork/agentScopeTasksMax.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
 
@@ -248,7 +249,16 @@ export const make = Effect.gen(function* () {
         }),
       );
       yield* applyMemoryLimits;
-      yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
+      yield* setProperties(
+        AGENTS_PARENT_SLICE,
+        yield* prepareAgentParentSliceProperties({
+          fileSystem,
+          path,
+          runtimeDir,
+          slice: AGENTS_PARENT_SLICE,
+          properties: AGENTS_PARENT_PROPERTIES,
+        }),
+      );
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
         ...agentSliceMemoryLimits(NodeOS.totalmem(), yield* readHasSwap),
