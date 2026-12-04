@@ -24,6 +24,7 @@ import * as Latch from "effect/Latch";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import { RpcClientError } from "effect/rpc";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -512,6 +513,7 @@ function session(client: WsRpcProtocolClient): RpcSession {
     ready: Effect.void,
     probe: Effect.void,
     inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
     closed: Effect.never,
   };
 }
@@ -1011,6 +1013,43 @@ it.effect("keeps concurrent diff file reads on different hosts separate", () =>
   }),
 );
 
+it.effect("resends a diff file read after its connection was lost", () =>
+  Effect.gen(function* () {
+    let calls = 0;
+    const client = {
+      [WS_METHODS.pullRequestsDiffFileContents]: () =>
+        Effect.gen(function* () {
+          calls += 1;
+          if (calls > 1) return { oldContents: "", newContents: "file" };
+          // The replacement session can arrive before the read fails, while still connected.
+          yield* SubscriptionRef.set(supervisor.session, Option.some(session(client)));
+          return yield* new RpcClientError.RpcClientError({
+            reason: new RpcClientError.RpcClientDefect({
+              message: "socket closed",
+              cause: new Error("socket closed"),
+            }),
+          });
+        }),
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry, supervisor } = yield* makeTestRuntime(client);
+
+    const result = yield* atoms.diffFileContents.run(registry, {
+      environmentId: TARGET.environmentId,
+      input: {
+        projectId: ProjectId.make("project-1"),
+        repository: "acme/web",
+        number: 1,
+        changeType: "change",
+        oldPath: "src/app.ts",
+        newPath: "src/app.ts",
+      },
+    });
+
+    expect(result).toEqual({ oldContents: "", newContents: "file" });
+    expect(calls).toBe(2);
+  }),
+);
+
 it.effect.each(["closed", "draft", "permission", "stack", "method"] as const)(
   "rejects an unsafe quick merge with %s and keeps later actions running",
   (reason) =>
@@ -1184,6 +1223,60 @@ function actionReplyClient(overrides: Record<string, unknown> = {}) {
     ...overrides,
   } as unknown as WsRpcProtocolClient;
 }
+
+it.effect("waits for a fresh check status before clearing a workflow approval", () =>
+  Effect.gen(function* () {
+    const afterApproval = yield* Deferred.make<void>();
+    const checksStarted = yield* Deferred.make<void>();
+    const staleReadStarted = yield* Deferred.make<void>();
+    const approvalStarted = yield* Deferred.make<void>();
+    const commitApproval = yield* Deferred.make<void>();
+    let reads = 0;
+    let approved = false;
+    const client = actionReplyClient({
+      [WS_METHODS.pullRequestsRunAction]: () =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(approvalStarted, undefined);
+          yield* Deferred.await(commitApproval);
+          approved = true;
+        }),
+      [WS_METHODS.pullRequestsChecks]: () =>
+        Effect.gen(function* () {
+          if (++reads === 1) return { state: "open", checks: [], workflowApprovalsRequired: 1 };
+          if (!approved) {
+            yield* Deferred.succeed(staleReadStarted, undefined);
+            return yield* Effect.never;
+          }
+          yield* Deferred.succeed(checksStarted, undefined);
+          yield* Deferred.await(afterApproval);
+          return { state: "open", checks: [], workflowApprovalsRequired: 0 };
+        }),
+    });
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const target = { environmentId: TARGET.environmentId, input: actionReference };
+    const checks = atoms.checks(target);
+    yield* AtomRegistry.mount(registry, checks);
+    yield* AtomRegistry.getResult(registry, checks);
+    const action = yield* atoms.runAction
+      .run(registry, { ...target, input: { ...actionReference, action: "approve-workflows" } })
+      .pipe(Effect.forkChild);
+    yield* Deferred.await(approvalStarted);
+    registry.refresh(checks);
+    yield* Deferred.await(staleReadStarted);
+    yield* Deferred.succeed(commitApproval, undefined);
+    yield* Effect.raceFirst(
+      Deferred.await(checksStarted),
+      Fiber.join(action).pipe(
+        Effect.andThen(Effect.die("Approval finished before refreshing the checks")),
+      ),
+    );
+    yield* Deferred.succeed(afterApproval, undefined);
+    yield* Fiber.join(action);
+    expect(Option.getOrThrow(AsyncResult.value(registry.get(checks)))).toMatchObject({
+      workflowApprovalsRequired: 0,
+    });
+  }),
+);
 
 it.effect("shows an action's reply in loaded readers and moves list rows without reads", () =>
   Effect.gen(function* () {
@@ -2122,6 +2215,7 @@ it.effect("updates cached labels after successful edits without rereading the ho
     let candidateReads = 0;
     let refuse = false;
     let failDetail = false;
+    const applied = new Set(["existing"]);
     const existing = { name: "existing", color: "111111" };
     const addedLabel = { name: "new", color: "abcdef" };
     const detailRefreshStarted = yield* Latch.make();
@@ -2143,14 +2237,24 @@ it.effect("updates cached labels after successful edits without rereading the ho
           candidateReads++;
           return {
             candidates: [
-              { ...existing, description: null, isApplied: true },
-              { ...addedLabel, description: "description", isApplied: false },
+              { ...existing, description: null, isApplied: applied.has("existing") },
+              { ...addedLabel, description: "description", isApplied: applied.has("new") },
             ],
             truncated: false,
           };
         }),
-      [WS_METHODS.pullRequestsSetLabels]: () =>
-        refuse ? Effect.fail(new MutationRefused()) : Effect.void,
+      [WS_METHODS.pullRequestsSetLabels]: (input: {
+        readonly labels: ReadonlyArray<string>;
+        readonly applied: boolean;
+      }) =>
+        Effect.suspend(() => {
+          if (refuse) return Effect.fail(new MutationRefused());
+          for (const name of input.labels) {
+            if (input.applied) applied.add(name);
+            else applied.delete(name);
+          }
+          return Effect.void;
+        }),
     } as unknown as WsRpcProtocolClient;
     const { atoms, registry } = yield* makeTestRuntime(client);
     const target = {
@@ -2211,7 +2315,8 @@ it.effect("updates cached labels after successful edits without rereading the ho
       ]);
     }
     expect(detailReads).toBe(1);
-    expect(candidateReads).toBe(1);
+    // A refused change may have been applied partway, so only it rereads the candidates.
+    expect(candidateReads).toBe(2);
 
     failDetail = true;
     registry.refresh(detail);

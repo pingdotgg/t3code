@@ -145,11 +145,21 @@ describe("verifyPersistedAttachmentUpload", () => {
 
 describe("formatAttachmentSize", () => {
   it.each([
+    [0, "0 bytes"],
+    [1, "1 KB"],
     [1_047_552, "1023 KB"],
     [1_047_553, "1.0 MB"],
     [1_048_575, "1.0 MB"],
     [1_048_576, "1.0 MB"],
   ])("formats %d bytes as %s", (sizeBytes, label) => {
-    expect(formatAttachmentSize(sizeBytes)).toBe(label);
+    expect(formatAttachmentSize(sizeBytes, undefined, "en-US")).toBe(label);
+  });
+
+  it.each([
+    ["en-US", 1_572_864, "1.5 MB"],
+    ["de", 1_572_864, "1,5 MB"],
+    ["de", 2_147_483_648, "2048,0 MB"],
+  ])("formats sizes in %s: %d bytes as %s", (locale, sizeBytes, label) => {
+    expect(formatAttachmentSize(sizeBytes, undefined, locale)).toBe(label);
   });
 });

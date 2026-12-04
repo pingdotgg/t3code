@@ -131,6 +131,10 @@ function stdoutSpawner(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(exitCodeOf(args))),
+        exitStatus: Effect.succeed({
+          _tag: "Exited",
+          code: ChildProcessSpawner.ExitCode(exitCodeOf(args)),
+        }),
         isRunning: Effect.succeed(false),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -192,6 +196,9 @@ function miseSpawner(
       ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
         exitCode: hang ? Effect.never : Effect.succeed(ChildProcessSpawner.ExitCode(exitCode)),
+        exitStatus: hang
+          ? Effect.never
+          : Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(exitCode) }),
         isRunning: Effect.succeed(hang),
         kill: () => Effect.void,
         unref: Effect.succeed(Effect.void),
@@ -436,6 +443,86 @@ it.layer(
     { skip: !symlinksSupported || windowsHost },
   );
 
+  // A killed `npm view` leaves its partial packument in npm's cache tmp dir.
+  it.effect.skipIf(!symlinksSupported || windowsHost)(
+    "neither a refresh nor the probe timeout kills a slow npm version check or starts another download",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-interrupted-npm-view");
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        writeExecutable(NodePath.join(npmBinDir, "npm"));
+        const binaryPath = NodePath.join(tempDir, ".local/bin/native-package-tool");
+        writeExecutable(binaryPath);
+        const spawned = yield* Deferred.make<void>();
+        const download = yield* Deferred.make<void>();
+        let spawns = 0;
+        let downloaded = false;
+        let killedMidDownload = 0;
+        const slowNpmView = ChildProcessSpawner.make(() =>
+          Effect.sync(() => {
+            spawns++;
+            Deferred.doneUnsafe(spawned, Effect.void);
+            return ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(spawns),
+              exitCode: Deferred.await(download).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+              exitStatus: Deferred.await(download).pipe(
+                Effect.as({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(0) }),
+              ),
+              isRunning: Effect.succeed(true),
+              kill: () =>
+                Effect.sync(() => {
+                  if (!downloaded) killedMidDownload++;
+                }),
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.fromEffect(Deferred.await(download)).pipe(
+                Stream.as('"1.2.0"'),
+                Stream.encodeText,
+              ),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            });
+          }),
+        );
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          nativePackageToolUpdate,
+          { binaryPath, env: { PATH: "" } },
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: npmBinDir }),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, slowNpmView),
+        );
+        const check = enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+        );
+
+        const first = yield* Effect.forkChild(check);
+        yield* Deferred.await(spawned);
+        // A provider refresh interrupts the enrichment still in flight.
+        yield* Fiber.interrupt(first);
+        const second = yield* Effect.forkChild(check);
+        yield* Effect.yieldNow;
+        // A slow registry outlasts the probe timeout.
+        yield* TestClock.adjust("1 minute");
+        downloaded = true;
+        yield* Deferred.succeed(download, undefined);
+        const snapshot = yield* Fiber.join(second);
+
+        expect(snapshot.versionAdvisory?.latestVersion).toBe("1.2.0");
+        expect({ spawns, killedMidDownload }).toEqual({ spawns: 1, killedMidDownload: 0 });
+      }).pipe(
+        Effect.provide(ProviderLatestVersions.layer),
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make(() =>
+            Effect.die("a configured npm lookup must not fall back to public npm"),
+          ),
+        ),
+      ),
+  );
+
   it.effect.skipIf(windowsHost)(
     "does not offer a Vite+ update npm's release-age policy will not install",
     () =>
@@ -502,6 +589,72 @@ it.layer(
           ),
         ),
       ),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "gives npm view T3's own lasting npm cache and drops its partial download on interrupt",
+    () =>
+      Effect.gen(function* () {
+        const tempDir = yield* makeTempDir("t3-npm-view-cache");
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(tempDir, { recursive: true, force: true })),
+        );
+        const npmBinDir = NodePath.join(tempDir, "npm-bin");
+        writeExecutable(NodePath.join(npmBinDir, "npm"));
+        const binaryPath = NodePath.join(tempDir, ".local/bin/native-package-tool");
+        writeExecutable(binaryPath);
+        const npmCacheDir = NodePath.join(tempDir, "t3-caches", "npm");
+        const cacheDirs: Array<unknown> = [];
+        const viewStarted = yield* Deferred.make<void>();
+        const spawner = ChildProcessSpawner.make((command) => {
+          const { options } = command as unknown as {
+            readonly options: { readonly env: Record<string, unknown> };
+          };
+          const cacheDir = options.env.npm_config_cache;
+          cacheDirs.push(cacheDir);
+          if (typeof cacheDir === "string") {
+            NodeFS.mkdirSync(NodePath.join(cacheDir, "_cacache", "tmp"), { recursive: true });
+            NodeFS.writeFileSync(NodePath.join(cacheDir, "_cacache", "index"), "");
+            NodeFS.writeFileSync(
+              NodePath.join(cacheDir, "_cacache", "tmp", "partial-packument"),
+              '{"name":"@example/native-package-tool"',
+            );
+          }
+          return Effect.succeed(
+            ChildProcessSpawner.makeHandle({
+              pid: ChildProcessSpawner.ProcessId(1),
+              exitCode: Effect.never,
+              exitStatus: Effect.never,
+              isRunning: Effect.succeed(true),
+              kill: () => Effect.void,
+              unref: Effect.succeed(Effect.void),
+              stdin: Sink.drain,
+              stdout: Stream.fromEffect(Deferred.succeed(viewStarted, undefined)).pipe(
+                Stream.flatMap(() => Stream.never),
+              ),
+              stderr: Stream.empty,
+              all: Stream.empty,
+              getInputFd: () => Sink.drain,
+              getOutputFd: () => Stream.empty,
+            }),
+          );
+        });
+        const capabilities = yield* resolveProviderMaintenanceCapabilitiesEffect(
+          nativePackageToolUpdate,
+          { binaryPath, env: { PATH: "" }, npmCacheDir },
+        ).pipe(
+          Effect.provideService(HostProcess.Environment, { PATH: npmBinDir }),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        );
+        const fiber = yield* Effect.forkChild(capabilities.lookupLatestVersion!);
+        yield* Deferred.await(viewStarted);
+        yield* Fiber.interrupt(fiber);
+        expect(cacheDirs).toHaveLength(1);
+        const cacheDir = cacheDirs[0] as string;
+        expect(cacheDir.startsWith(npmCacheDir)).toBe(true);
+        expect(NodeFS.existsSync(NodePath.join(cacheDir, "_cacache", "tmp"))).toBe(false);
+        expect(NodeFS.existsSync(NodePath.join(cacheDir, "_cacache", "index"))).toBe(true);
+      }),
   );
 
   it.effect.skipIf(!symlinksSupported || windowsHost)(
@@ -1315,6 +1468,48 @@ it.layer(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, noSpawn),
       );
       expect(posix.update).toBeNull();
+    }),
+  );
+
+  it.effect("offers npm updates for a Windows native binary inside npm's platform package", () =>
+    Effect.gen(function* () {
+      const prefix = yield* makeTempDir("t3-npm-windows-native");
+      const packageDir = NodePath.join(prefix, "node_modules", "@example", "package-tool");
+      NodeFS.mkdirSync(packageDir, { recursive: true });
+      NodeFS.writeFileSync(NodePath.join(packageDir, "package.json"), "{}");
+      const nativeBinary = NodePath.join(
+        packageDir,
+        "node_modules",
+        "@example",
+        "package-tool-win32-x64",
+        "vendor",
+        "x86_64-pc-windows-msvc",
+        "package-tool",
+        "package-tool.exe",
+      );
+      NodeFS.mkdirSync(NodePath.dirname(nativeBinary), { recursive: true });
+      NodeFS.writeFileSync(nativeBinary, "");
+      const resolveNative = () =>
+        resolveInstall({
+          definition: {
+            provider: driver("packageTool"),
+            npmPackageName: "@example/package-tool",
+            nativeUpdate: null,
+          },
+          resolved: nativeBinary,
+          real: nativeBinary,
+        });
+
+      // Without npm's root shim this is a project dependency, not a global install.
+      expect((yield* resolveNative()).update).toBeNull();
+
+      NodeFS.writeFileSync(NodePath.join(prefix, "package-tool.cmd"), "@echo off\r\n");
+      const capabilities = yield* resolveNative();
+
+      expect(capabilities.update).toMatchObject({
+        executable: "npm",
+        args: ["install", "-g", "--prefix", prefix, expect.any(String), expect.any(String)],
+      });
     }),
   );
 
@@ -2581,6 +2776,148 @@ it.layer(
         ),
       ),
     { skip: !symlinksSupported || windowsHost },
+  );
+
+  it.effect("keeps the last known version advisory when a refreshed lookup fails transiently", () =>
+    Effect.gen(function* () {
+      let lookupCount = 0;
+      const capabilities = makeProviderMaintenanceCapabilities({
+        provider: driver("packageTool"),
+        packageName: "@example/package-tool",
+        updateExecutable: "/opt/homebrew/bin/brew",
+        updateArgs: ["upgrade", "package-tool"],
+        updateLockKey: "homebrew",
+        latestVersion: null,
+        lookupLatestVersion: Effect.sync(() => (++lookupCount === 1 ? "2.0.0" : null)),
+      });
+
+      const initial = yield* enrichProviderSnapshotWithVersionAdvisory(
+        installedPackageToolProvider,
+        capabilities,
+        { enableProviderUpdateChecks: true },
+      );
+      expect(initial.versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        latestVersion: "2.0.0",
+        canUpdate: true,
+      });
+
+      yield* invalidateLatestProviderVersion(capabilities);
+
+      // Enrichment keeps the last known version across a transient lookup failure.
+      const afterFailure = yield* enrichProviderSnapshotWithVersionAdvisory(
+        installedPackageToolProvider,
+        capabilities,
+        { enableProviderUpdateChecks: true },
+      );
+      expect(afterFailure.versionAdvisory).toMatchObject({
+        status: "behind_latest",
+        latestVersion: "2.0.0",
+        canUpdate: true,
+      });
+
+      // Direct resolution and explicit non-stale enrichment stay fresh so update verification
+      // cannot mistake a stale cache entry for live proof.
+      expect(yield* resolveLatestProviderVersion(capabilities)).toBeNull();
+      const withoutStale = yield* enrichProviderSnapshotWithVersionAdvisory(
+        installedPackageToolProvider,
+        capabilities,
+        { enableProviderUpdateChecks: true, fallbackToStale: false },
+      );
+      expect(withoutStale.versionAdvisory).toMatchObject({
+        status: "unknown",
+        latestVersion: null,
+      });
+
+      // Disabling update checks still clears the advisory.
+      const disabled = yield* enrichProviderSnapshotWithVersionAdvisory(
+        afterFailure,
+        capabilities,
+        { enableProviderUpdateChecks: false },
+      );
+      expect(disabled.versionAdvisory).toMatchObject({
+        status: "unknown",
+        latestVersion: null,
+      });
+    }).pipe(
+      Effect.provide(ProviderLatestVersions.layer),
+      Effect.provideService(
+        HttpClient.HttpClient,
+        HttpClient.make(() => Effect.die("Homebrew's latest should not come from npm")),
+      ),
+    ),
+  );
+
+  it.effect(
+    "preserves the last known installer version over stale npm history on dual failure, while preferring a live npm fallback",
+    () =>
+      Effect.gen(function* () {
+        const installerResponses: Array<string | null> = [null, "2.0.0", null, null];
+        let installerLookupCount = 0;
+        let npmResponse: Response = Response.json({ version: "1.0.0" });
+        const capabilities = makeProviderMaintenanceCapabilities({
+          provider: driver("packageTool"),
+          packageName: "@example/package-tool",
+          updateExecutable: "bun",
+          updateArgs: ["add", "-g", "@example/package-tool@latest"],
+          updateLockKey: "bun-global",
+          lookupLatestVersion: Effect.sync(
+            () => installerResponses[installerLookupCount++] ?? null,
+          ),
+        });
+
+        const httpClient = HttpClient.make((request) =>
+          Effect.sync(() => HttpClientResponse.fromWeb(request, npmResponse.clone())),
+        );
+
+        // Prior npm fallback caches 1.0.0 before the installer later observes 2.0.0.
+        const fromInitialNpm = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: true },
+        ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+        expect(fromInitialNpm.versionAdvisory).toMatchObject({
+          status: "current",
+          latestVersion: "1.0.0",
+        });
+
+        yield* invalidateLatestProviderVersion(capabilities);
+        const fromInstaller = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: true },
+        ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+        expect(fromInstaller.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          latestVersion: "2.0.0",
+        });
+
+        // Both installer lookup and npm fallback fail -> prefer installer history (2.0.0) over stale npm (1.0.0).
+        npmResponse = new Response("registry unavailable", { status: 503 });
+        yield* invalidateLatestProviderVersion(capabilities);
+        const afterDualFailure = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: true },
+        ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+        expect(afterDualFailure.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          latestVersion: "2.0.0",
+        });
+
+        // Installer lookup fails while live npm succeeds -> prefer the live npm version.
+        npmResponse = Response.json({ version: "2.1.0" });
+        yield* invalidateLatestProviderVersion(capabilities);
+        const afterLiveNpm = yield* enrichProviderSnapshotWithVersionAdvisory(
+          installedPackageToolProvider,
+          capabilities,
+          { enableProviderUpdateChecks: true },
+        ).pipe(Effect.provideService(HttpClient.HttpClient, httpClient));
+        expect(afterLiveNpm.versionAdvisory).toMatchObject({
+          status: "behind_latest",
+          latestVersion: "2.1.0",
+        });
+      }).pipe(Effect.provide(ProviderLatestVersions.layer)),
   );
 
   it.effect.skipIf(!symlinksSupported)("updates Yarn global installs with yarn", () =>
