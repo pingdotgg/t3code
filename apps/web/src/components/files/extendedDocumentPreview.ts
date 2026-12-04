@@ -1,5 +1,4 @@
 import { pipe } from "effect/Function";
-import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
 import { decodeHTMLAttribute } from "entities";
 import type JSZip from "jszip";
@@ -33,12 +32,8 @@ function base64ImageFits(base64: string) {
     /^[a-z\d+/]*={0,2}$/i.test(base64) &&
     base64.length % 4 !== 1 &&
     (!base64.endsWith("=") || base64.length % 4 === 0) &&
-    imageFits(
-      Uint8Array.from(
-        atob(base64.slice(0, 4 * Math.ceil(IMAGE_DIMENSIONS_HEADER_BYTES / 3))),
-        (char) => char.charCodeAt(0),
-      ),
-    )
+    // The frame header can follow any amount of JPEG metadata, so read the whole image.
+    imageFits(Uint8Array.from(atob(base64), (char) => char.charCodeAt(0)))
   );
 }
 function htmlImagesFit(html: string) {
