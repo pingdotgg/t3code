@@ -454,11 +454,13 @@ layer("BitbucketPullRequestApi.layer", (it) => {
 
   const permissionFailure = (status: number) =>
     Effect.fail(
-      new BitbucketApi.BitbucketResponseError({
-        operation: "request",
-        status,
-        responseBodyLength: 0,
-      }),
+      status === 401 || status === 403
+        ? new BitbucketApi.BitbucketAuthenticationError({ operation: "request", status })
+        : new BitbucketApi.BitbucketResponseError({
+            operation: "request",
+            status,
+            responseBodyLength: 0,
+          }),
     );
 
   it.effect.each([403, 404, 410])(
@@ -478,10 +480,10 @@ layer("BitbucketPullRequestApi.layer", (it) => {
       const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
 
       const error = yield* Effect.flip(api.getRepositoryPermission({ repository: "acme/web" }));
-      assert.strictEqual(error._tag, "BitbucketResponseError");
-      if (error._tag === "BitbucketResponseError") {
-        assert.strictEqual(error.status, status);
-      }
+      expect(error).toMatchObject({
+        _tag: status === 401 ? "BitbucketAuthenticationError" : "BitbucketResponseError",
+        status,
+      });
     }),
   );
 

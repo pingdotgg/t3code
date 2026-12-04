@@ -96,19 +96,24 @@ for (const operation of [
                 listCommits: () => Effect.succeed([]),
                 [operation]: () =>
                   Effect.fail(
-                    variant === "response"
-                      ? new BitbucketApi.BitbucketResponseError({
+                    status === 403
+                      ? new BitbucketApi.BitbucketAuthenticationError({
                           operation: "request",
                           status,
-                          responseBodyLength: 0,
-                          retryAt: 120_000,
                         })
-                      : new BitbucketApi.BitbucketResponseBodyReadError({
-                          operation: "request",
-                          status,
-                          cause: new Error("response stream failed"),
-                          retryAt: 120_000,
-                        }),
+                      : variant === "response"
+                        ? new BitbucketApi.BitbucketResponseError({
+                            operation: "request",
+                            status,
+                            responseBodyLength: 0,
+                            retryAt: 120_000,
+                          })
+                        : new BitbucketApi.BitbucketResponseBodyReadError({
+                            operation: "request",
+                            status,
+                            cause: new Error("response stream failed"),
+                            retryAt: 120_000,
+                          }),
                   ),
               }),
             ),
@@ -242,17 +247,14 @@ it.effect("serves only Bitbucket Cloud hosts unless an API base url is configure
 );
 
 describe("bitbucketProviderFailure", () => {
-  it("treats only an HTTP 401 as unusable credentials", () => {
-    const responseError = (status: number) =>
-      new BitbucketApi.BitbucketResponseError({
-        operation: "request",
-        status,
-        responseBodyLength: 0,
-      });
+  it.each([401, 403, 429] as const)(
+    "maps a typed HTTP %s auth failure to unauthenticated",
+    (status) => {
+      const error = new BitbucketApi.BitbucketAuthenticationError({ operation: "request", status });
 
-    expect(bitbucketProviderFailure(responseError(401)).reason).toBe("unauthenticated");
-    expect(bitbucketProviderFailure(responseError(403)).reason).toBe("failed");
-  });
+      expect(bitbucketProviderFailure(error)).toEqual({ reason: "unauthenticated" });
+    },
+  );
 
   it("reports a request held back by the host-wide pause as rate limited until it ends", () => {
     const paused = new SourceControlRateLimit.SourceControlRateLimitPausedError({

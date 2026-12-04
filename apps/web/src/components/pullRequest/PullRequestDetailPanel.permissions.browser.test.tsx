@@ -4,9 +4,11 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
+  PullRequestUnavailableError,
   SourceControlProviderKind,
   ThreadId,
   type PullRequestDetailView,
+  type PullRequestRef,
 } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -24,7 +26,10 @@ const { command, newThread, permissions, prepareThread, reads, shown } = vi.hois
   permissions: { checkout: true, operate: true },
   prepareThread: vi.fn(),
   reads: { diff: [] as unknown[] },
-  shown: { detail: null as PullRequestDetailView | null },
+  shown: {
+    detail: null as PullRequestDetailView | null,
+    failure: null as PullRequestUnavailableError | null,
+  },
 }));
 
 vi.mock(import("~/hooks/useHandleNewThread"), () => ({
@@ -49,7 +54,12 @@ vi.mock(import("./usePullRequestDetail"), async (original) => ({
   ...(await original()),
   usePullRequestDetail: (() => ({
     canWriteSourceControl: permissions.checkout,
-    detailQuery: { isPending: false, refresh: vi.fn() },
+    detailQuery: {
+      isPending: false,
+      refresh: vi.fn(),
+      failure: shown.failure,
+      error: shown.failure?.message ?? null,
+    },
     activityQuery: { isPending: false, refresh: vi.fn(), error: null },
     activity: null,
     sharedSummary: shown.detail,
@@ -144,7 +154,12 @@ const detail: PullRequestDetailView = {
 
 const environmentId = EnvironmentId.make("environment");
 const draftId = DraftId.make("conflicts-draft");
-const panel = (attach = false, reference = detail, shortcutsEnabled = false, tabOnPage = false) => (
+const panel = (
+  attach = false,
+  reference: PullRequestRef = detail,
+  shortcutsEnabled = false,
+  tabOnPage = false,
+) => (
   <PullRequestDetailPanel
     environmentId={environmentId}
     reference={reference}
@@ -168,12 +183,29 @@ function setup() {
   permissions.operate = true;
   reads.diff = [];
   shown.detail = detail;
+  shown.failure = null;
   command.mockReset();
   newThread.mockReset();
   prepareThread.mockReset();
   useComposerDraftStore.setState({ draftsByThreadKey: {} });
   useGuideRunStore.setState(useGuideRunStore.getInitialState());
 }
+
+it("links to the current machine's settings when Bitbucket authentication is required", async () => {
+  setup();
+  shown.detail = null;
+  shown.failure = new PullRequestUnavailableError({
+    reason: "cli-unauthenticated",
+    provider: SourceControlProviderKind.make("bitbucket"),
+    requirement:
+      "Bitbucket isn't connected or your token lacks access. Add or update your Bitbucket token in Settings → Source control & issues.",
+  });
+  await using screen = await render(panel(false, { ...detail, host: "bitbucket.org" }));
+  await expect.element(screen.getByText(/Bitbucket isn't connected/)).toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Open settings" }))
+    .toHaveAttribute("href", "/settings/source-control?machine=environment");
+});
 
 it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(
   "disables conflict checkout when the connection loses %s",

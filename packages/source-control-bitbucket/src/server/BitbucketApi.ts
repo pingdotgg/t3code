@@ -117,6 +117,31 @@ export class BitbucketRequestError extends Schema.TaggedError<BitbucketRequestEr
   }
 }
 
+export class BitbucketAuthenticationError extends Schema.TaggedError<
+  BitbucketAuthenticationError,
+  { readonly brand: unique symbol }
+>()("BitbucketAuthenticationError", {
+  operation: BitbucketApiOperation,
+  status: Schema.Literals([401, 403, 429]),
+}) {
+  static readonly detail =
+    "Bitbucket isn't connected or your token lacks access. Add or update your Bitbucket token in Settings → Source control & issues.";
+
+  get detail(): string {
+    return BitbucketAuthenticationError.detail;
+  }
+
+  override get message(): string {
+    return `Bitbucket API failed in ${this.operation}: ${this.detail}`;
+  }
+}
+
+function responseDetail(status: number): string {
+  return status === 429
+    ? "Bitbucket's rate limit was reached. Try again later."
+    : `Bitbucket returned HTTP ${status}.`;
+}
+
 export class BitbucketResponseError extends Schema.TaggedError<BitbucketResponseError>()(
   "BitbucketResponseError",
   {
@@ -128,7 +153,7 @@ export class BitbucketResponseError extends Schema.TaggedError<BitbucketResponse
   },
 ) {
   get detail(): string {
-    return `Bitbucket returned HTTP ${this.status}.`;
+    return responseDetail(this.status);
   }
 
   override get message(): string {
@@ -146,7 +171,7 @@ export class BitbucketResponseBodyReadError extends Schema.TaggedError<Bitbucket
   },
 ) {
   get detail(): string {
-    return `Bitbucket returned HTTP ${this.status}.`;
+    return responseDetail(this.status);
   }
 
   override get message(): string {
@@ -273,6 +298,7 @@ export const BitbucketApiError = Schema.Union([
   BitbucketUntrustedUrlError,
   BitbucketRepositoryLocatorError,
   BitbucketRequestError,
+  BitbucketAuthenticationError,
   BitbucketResponseError,
   BitbucketResponseBodyReadError,
   BitbucketResponseDecodeError,
@@ -629,6 +655,14 @@ const responseError = Effect.fn("BitbucketApi.responseError")(function* (
   operation: BitbucketApiOperation,
   response: HttpClientResponse.HttpClientResponse,
 ): Effect.fn.Return<never, BitbucketApiError> {
+  const status = response.status;
+  if (
+    status === 401 ||
+    status === 403 ||
+    (status === 429 && response.request.headers.authorization === undefined)
+  ) {
+    return yield* new BitbucketAuthenticationError({ operation, status });
+  }
   const now = yield* Clock.currentTimeMillis;
   const retryAt = SourceControlRateLimit.retryAtFromHeader(response.headers["retry-after"], now);
   const collected = yield* collectUint8StreamText({

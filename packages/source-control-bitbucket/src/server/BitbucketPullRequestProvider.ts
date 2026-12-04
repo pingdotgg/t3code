@@ -41,8 +41,7 @@ const CAPABILITIES: PullRequestCapabilities = {
 const UNAVAILABLE_REQUIREMENT = {
   missing:
     "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.",
-  unauthenticated:
-    "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.",
+  unauthenticated: BitbucketApi.BitbucketAuthenticationError.detail,
 };
 
 /**
@@ -66,7 +65,7 @@ export function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
   if (
-    (error._tag === "BitbucketResponseError" && error.status === 401) ||
+    error._tag === "BitbucketAuthenticationError" ||
     error._tag === "SettingsSecretUnresolvedError"
   ) {
     return { reason: "unauthenticated" };
@@ -152,6 +151,7 @@ export const make = Effect.gen(function* () {
   ) => {
     const recover = () => Effect.succeed(fallback);
     return Effect.catchTags(read, {
+      BitbucketAuthenticationError: recover,
       BitbucketResponseError: (error) => (error.status === 429 ? Effect.fail(error) : recover()),
       BitbucketUntrustedUrlError: recover,
       BitbucketRepositoryLocatorError: recover,

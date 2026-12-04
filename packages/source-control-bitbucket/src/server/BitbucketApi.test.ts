@@ -812,7 +812,7 @@ it.effect.each([404, 403])("exposes repository lookup details only for HTTP 404 
 it.effect("keeps Bitbucket response bodies out of checkout diagnostics", () => {
   const responseBody = '{"error":{"message":"credential=secret-value"}}';
   const { layer } = makeLayer({
-    response: () => new Response(responseBody, { status: 403 }),
+    response: () => new Response(responseBody, { status: 500 }),
   });
 
   return Effect.gen(function* () {
@@ -823,12 +823,12 @@ it.effect("keeps Bitbucket response bodies out of checkout diagnostics", () => {
 
     assert.instanceOf(error, BitbucketApi.BitbucketResponseError);
     assert.strictEqual(error.operation, "getPullRequest");
-    assert.strictEqual(error.status, 403);
+    assert.strictEqual(error.status, 500);
     assert.strictEqual(error.responseBodyLength, responseBody.length);
     assert.notProperty(error, "responseBody");
     assert.strictEqual(
       error.message,
-      "Bitbucket API failed in getPullRequest: Bitbucket returned HTTP 403.",
+      "Bitbucket API failed in getPullRequest: Bitbucket returned HTTP 500.",
     );
     assert.notInclude(error.message, "secret-value");
   }).pipe(Effect.provide(layer));
@@ -996,7 +996,41 @@ it.effect("cuts a response short rather than reading an unbounded diff into memo
   ),
 );
 
-it.effect("pauses background reads after a 429 until Bitbucket's retry-after passes", () => {
+it.effect.each([401, 403, 429] as const)(
+  "reports anonymous HTTP %s as authentication required without pausing public reads",
+  (status) => {
+    const { execute, layer } = makeLayer({
+      env: { T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0" },
+      response: (request) =>
+        request.url.endsWith("/public")
+          ? Response.json({ id: 42 })
+          : new Response(null, { status, headers: { "retry-after": "60" } }),
+    });
+
+    return Effect.gen(function* () {
+      const bitbucket = yield* BitbucketApi.BitbucketApi;
+      const error = yield* Effect.flip(bitbucket.request({ method: "GET", url: "/private" }));
+      assert.deepInclude(error, { _tag: "BitbucketAuthenticationError", status });
+      assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
+      assert.deepStrictEqual(yield* bitbucket.request({ method: "GET", url: "/public" }), {
+        body: '{"id":42}',
+        truncated: false,
+      });
+    }).pipe(Effect.provide(layer));
+  },
+);
+
+it.effect.each([401, 403] as const)(
+  "reports authenticated HTTP %s as authentication required",
+  (status) =>
+    Effect.gen(function* () {
+      const bitbucket = yield* BitbucketApi.BitbucketApi;
+      const error = yield* Effect.flip(bitbucket.request({ method: "GET", url: "/private" }));
+      assert.deepInclude(error, { _tag: "BitbucketAuthenticationError", status });
+    }).pipe(Effect.provide(makeLayer({ response: () => new Response(null, { status }) }).layer)),
+);
+
+it.effect("pauses background reads after an authenticated 429 until retry-after passes", () => {
   let answered = 0;
   const { execute, layer } = makeLayer({
     response: () => {
@@ -1015,7 +1049,13 @@ it.effect("pauses background reads after a 429 until Bitbucket's retry-after pas
       state: "all",
     });
 
-    yield* Effect.flip(lookup);
+    assert.deepInclude(yield* Effect.flip(lookup), {
+      _tag: "BitbucketResponseError",
+      status: 429,
+      retryAt: 60_000,
+      detail: "Bitbucket's rate limit was reached. Try again later.",
+    });
+    assert.isString(execute.mock.calls[0]?.[0].headers.authorization);
     const paused = yield* Effect.flip(lookup);
     // Keyed by the repository host, where PullRequestService records its own backoff.
     assert.deepInclude(paused, {
