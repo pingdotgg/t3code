@@ -6395,7 +6395,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           }
           const status =
             stoppedStatus ??
-            (flavor.isCancelledToolCall === undefined
+            (flavor.isCancelledToolCall === undefined && !context.finalized
               ? stoppedToolStatus(context, toolCall)
               : undefined) ??
             toolStatus(toolCall.status);
@@ -10321,9 +10321,18 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
 
         const terminalizeOpenRunOwnedItems = Effect.fnUntraced(function* (
           context: ActiveAcpTurn,
-          options: { readonly terminalizeSubagents: boolean },
+          options: {
+            readonly terminalizeSubagents: boolean;
+            readonly skipUnawaitedTools?: boolean;
+          },
         ) {
           for (const tool of context.tools.values()) {
+            if (
+              options.skipUnawaitedTools === true &&
+              context.unawaitedToolCallIds.has(tool.toolCallId)
+            ) {
+              continue;
+            }
             const status = toolStatus(tool.status);
             if (status === "pending" || status === "running" || status === "waiting") {
               yield* emitTool(context, tool, "interrupted");
@@ -10451,6 +10460,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           failure?: OrchestrationV2ProviderFailure,
           options?: {
             readonly childTurnsContinue?: boolean;
+            readonly releasedToolsContinue?: boolean;
             readonly threadDisposition?: "reusable" | "broken";
           },
         ): Effect.fn.Return<void> {
@@ -10484,6 +10494,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           } else if (settledStatus === "interrupted") {
             yield* terminalizeOpenRunOwnedItems(context, {
               terminalizeSubagents: directStopQuarantine,
+              skipUnawaitedTools: options?.releasedToolsContinue === true,
             });
           }
           if (directStopQuarantine) {
@@ -12822,6 +12833,20 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                       if (hardRestart || turnInput.requestRuntimeRestart === true) {
                         yield* quarantineStoppedRun();
                       }
+                      // A settled soft interrupt skips session/cancel, so outliving commands keep running.
+                      if (settledSoftInterrupt && flavor.toolOutlivesPrompt !== undefined) {
+                        for (const tool of context.tools.values()) {
+                          if (
+                            toolStatus(tool.status) === "running" &&
+                            flavor.toolOutlivesPrompt(tool)
+                          ) {
+                            context.unawaitedToolCallIds.add(tool.toolCallId);
+                          }
+                        }
+                        if (context.unawaitedToolCallIds.size > 0) {
+                          yield* detachBackgroundCommands(context);
+                        }
+                      }
                       // A settled soft interrupt keeps background subagents, and with them their MCP calls.
                       yield* cancelPendingRuntimeRequests({ stopMcpCalls: !settledSoftInterrupt });
                       // Finalize before killing so projection catches up and concurrent interrupts see activeTurn cleared.
@@ -12829,7 +12854,9 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                         (hardRestart || context.promptSettled || settledSoftInterrupt) &&
                         !context.finalized
                       ) {
-                        yield* finalizeTurn(context, "interrupted");
+                        yield* finalizeTurn(context, "interrupted", undefined, {
+                          releasedToolsContinue: settledSoftInterrupt,
+                        });
                       }
                       if (hardRestart) {
                         if (runtime.terminateProcessGroup === undefined) {
