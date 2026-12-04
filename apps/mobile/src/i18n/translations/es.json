@@ -12118,7 +12118,7 @@
   "79eeb28b12199fd3": "Por tipo",
   "3c3cbf29e6cffcaa": "Por velocidad",
   "482bf515e244b65c": [["cost"], " de recargo"],
-  "6c9aa89730dc32f3": "Por modelo",
+  "0f80253bfc75844a": "Breakdown",
   "fa9f7f538b97854d": [["share"], " de los tokens · sin tarifas conocidas"],
   "cf2ff8847f78cd79": [
     "sin tarifas conocidas · ",
@@ -12134,6 +12134,8 @@
     ]
   ],
   "2f3938b87c64406c": "Sin precio",
+  "30c0fc7e1f70e5d2": ["ID ", ["id"]],
+  "b610a6012d85d224": "Some unpriced",
   "6ae2efb2b48d3ff6": [
     "Contado una sola vez entre los entornos que comparten un directorio de transcripciones:",
     " ",

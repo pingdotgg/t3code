@@ -12152,7 +12152,7 @@
   "79eeb28b12199fd3": "Nach Typ",
   "3c3cbf29e6cffcaa": "Nach Geschwindigkeit",
   "482bf515e244b65c": [["cost"], " Aufpreis"],
-  "6c9aa89730dc32f3": "Nach Modell",
+  "0f80253bfc75844a": "Breakdown",
   "fa9f7f538b97854d": [["share"], " der Tokens · keine bekannten Preise"],
   "cf2ff8847f78cd79": [
     "keine bekannten Preise · ",
@@ -12168,6 +12168,8 @@
     ]
   ],
   "2f3938b87c64406c": "Ohne Preis",
+  "30c0fc7e1f70e5d2": ["ID ", ["id"]],
+  "b610a6012d85d224": "Some unpriced",
   "6ae2efb2b48d3ff6": [
     "Einmal gezählt über Umgebungen mit gemeinsamem Transkriptverzeichnis:",
     " ",

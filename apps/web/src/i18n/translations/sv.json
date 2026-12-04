@@ -21472,6 +21472,7 @@
   "d31a081b889a9bd7": "Användningsfördelning",
   "867635f7b1a0258b": "Timme",
   "1a0bf0162853daed": "Dag",
+  "30c0fc7e1f70e5d2": ["ID ", ["id"]],
   "0aa37dcd9bafb7d8": "Användningsfördelning över tid",
   "59e2cb8caa77614c": ["Räknas en gång för miljöer som delar en transkriptkatalog: ", ["sources"]],
   "5758f87ffa26c1a3": [
@@ -21517,6 +21518,7 @@
   "b4ae29a86f8a6ade": "Token",
   "49c4cd88ca4d260a": "Ingen aktivitet i det här fönstret.",
   "0a492183a4c7bb3d": "Utan pris",
+  "fb51d827c2b9bcc5": "Some unpriced",
   "7853bd9e23f25bb6": "Totalt",
   "873ae13250e5bc5c": "Alla miljöer",
   "e051bdc6c63a0b4b": "Inga miljöer anslutna.",

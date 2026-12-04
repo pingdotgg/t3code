@@ -11914,7 +11914,7 @@
   "79eeb28b12199fd3": "By type",
   "3c3cbf29e6cffcaa": "By speed",
   "482bf515e244b65c": [["cost"], " premium"],
-  "6c9aa89730dc32f3": "By model",
+  "0f80253bfc75844a": "Breakdown",
   "fa9f7f538b97854d": [["share"], " of tokens · no known rates"],
   "cf2ff8847f78cd79": [
     "no known rates · ",
@@ -11930,6 +11930,8 @@
     ]
   ],
   "2f3938b87c64406c": "Unpriced",
+  "30c0fc7e1f70e5d2": ["ID ", ["id"]],
+  "b610a6012d85d224": "Some unpriced",
   "6ae2efb2b48d3ff6": [
     "Counted once across environments sharing a transcript directory:",
     " ",

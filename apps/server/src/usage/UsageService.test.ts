@@ -15,6 +15,7 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
+  ProjectId,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
@@ -43,6 +44,7 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as CodexUsageHistory from "./CodexUsageHistory.ts";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
@@ -255,7 +257,11 @@ const layerService = (input: {
     Layer.provideMerge(AntigravityUsage.layer),
     Layer.provideMerge(MuseUsageHome.layer),
     Layer.provideMerge(ProviderHostLive.layer),
-    Layer.provideMerge(CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
+    Layer.provideMerge(
+      Layer.merge(CodexUsageHistory.layer, ProjectStore.layer).pipe(
+        Layer.provideMerge(Sqlite.layerMemory),
+      ),
+    ),
     Layer.provideMerge(Layer.mock(BackgroundPolicy.BackgroundPolicy)({})),
     Layer.provideMerge(
       Layer.mock(ServerSecretStore.ServerSecretStore)({
@@ -1169,7 +1175,23 @@ describe("UsageService", () => {
           );
         });
         yield* Effect.gen(function* () {
-          const service = yield* UsageService.make;
+          const makeAttributed = UsageService.make.pipe(
+            Effect.provide(
+              Layer.mock(ProjectStore.ProjectStoreV2)({
+                listProviderSessionProjects: () =>
+                  Effect.succeed(
+                    ["parent.jsonl", "fork.jsonl"].map((name) => ({
+                      driver: "pi",
+                      nativeId: NodePath.join(dir, name),
+                      projectId: ProjectId.make("pi-project"),
+                      title: "Pi project",
+                      workspaceRoot: dir,
+                    })),
+                  ),
+              }),
+            ),
+          );
+          const service = yield* makeAttributed;
           const first = yield* service.readSummary(WINDOW);
           const pi = first.buckets.filter((bucket) => bucket.provider === "pi");
           assert.strictEqual(
@@ -1232,9 +1254,45 @@ describe("UsageService", () => {
               .reduce((total, bucket) => total + bucket.costUsd, 0),
             45,
           );
+          assert.ok(grown.projectTotals?.every((row) => row.projectId === "pi-project"));
+          assert.deepStrictEqual(grown.projects, [
+            { projectId: ProjectId.make("pi-project"), title: "Pi project" },
+          ]);
+          yield* Effect.promise(async () => {
+            for (const name of ["parent.jsonl", "fork.jsonl"]) {
+              const file = NodePath.join(dir, name);
+              await NodeFSP.writeFile(
+                file + ".zst",
+                NodeZlib.zstdCompressSync(await NodeFSP.readFile(file)),
+              );
+              await NodeFSP.unlink(file);
+            }
+          });
+          const archived = yield* service.readSummary(WINDOW);
+          assert.deepStrictEqual(archived.projectTotals, grown.projectTotals);
           yield* service.awaitPersisted;
-          const restarted = yield* UsageService.make;
-          assert.deepStrictEqual((yield* restarted.readSummary(WINDOW)).buckets, grown.buckets);
+          const restarted = yield* makeAttributed;
+          const restored = yield* restarted.readSummary(WINDOW);
+          assert.deepStrictEqual(restored.buckets, grown.buckets);
+          assert.deepStrictEqual(restored.projectTotals, grown.projectTotals);
+          // Project-read failures omit the project breakdown while preserving summary totals.
+          const failingProjects = yield* UsageService.make.pipe(
+            Effect.provide(
+              Layer.mock(ProjectStore.ProjectStoreV2)({
+                listProviderSessionProjects: () =>
+                  Effect.fail(
+                    new ProjectStore.ProjectStoreV2Error({
+                      operation: "listProviderSessionProjects",
+                      cause: new Error("unavailable"),
+                    }),
+                  ),
+              }),
+            ),
+          );
+          const degraded = yield* failingProjects.readSummary(WINDOW);
+          assert.deepStrictEqual(degraded.buckets, grown.buckets);
+          assert.strictEqual(degraded.projectTotals, undefined);
+          assert.strictEqual(degraded.projects, undefined);
         }).pipe(
           Effect.scoped,
           Effect.provide(
@@ -2825,51 +2883,73 @@ describe("UsageService", () => {
       });
       const service = yield* UsageService.make.pipe(
         Effect.provide(
-          layerService({
-            prefix: "usage-service-accounts-test",
-            home,
-            settings: {
-              ...settings,
-              providerInstances: {
-                ...settings.providerInstances,
-                [ProviderInstanceId.make("claude-work")]: {
-                  driver: ProviderDriverKind.make("claudeAgent"),
-                  enabled: false,
-                  environment: [{ name: "CLAUDE_CONFIG_DIR", value: claudeHome, sensitive: false }],
-                },
-                [ProviderInstanceId.make("codex-work")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { shadowHomePath: NodePath.join(home, "work-shadow") },
-                  environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
-                },
-                [ProviderInstanceId.make("codex-alias")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { homePath: alias },
-                },
-                [ProviderInstanceId.make("codex-shadow")]: {
-                  driver: ProviderDriverKind.make("codex"),
-                  config: { homePath: codexHome, shadowHomePath: NodePath.join(home, "shadow") },
-                  environment: [
-                    {
-                      name: "CODEX_HOME",
-                      value: NodePath.join(home, "ignored"),
-                      sensitive: false,
-                    },
-                  ],
-                },
-                [ProviderInstanceId.make("grok-work")]: {
-                  driver: ProviderDriverKind.make("grok"),
-                  config: { customModels: "not-a-list" },
-                  environment: [{ name: "GROK_HOME", value: grokHome, sensitive: false }],
+          Layer.merge(
+            layerService({
+              prefix: "usage-service-accounts-test",
+              home,
+              settings: {
+                ...settings,
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("claude-work")]: {
+                    driver: ProviderDriverKind.make("claudeAgent"),
+                    enabled: false,
+                    environment: [
+                      { name: "CLAUDE_CONFIG_DIR", value: claudeHome, sensitive: false },
+                    ],
+                  },
+                  [ProviderInstanceId.make("codex-work")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { shadowHomePath: NodePath.join(home, "work-shadow") },
+                    environment: [{ name: "CODEX_HOME", value: codexHome, sensitive: false }],
+                  },
+                  [ProviderInstanceId.make("codex-alias")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: alias },
+                  },
+                  [ProviderInstanceId.make("codex-shadow")]: {
+                    driver: ProviderDriverKind.make("codex"),
+                    config: { homePath: codexHome, shadowHomePath: NodePath.join(home, "shadow") },
+                    environment: [
+                      {
+                        name: "CODEX_HOME",
+                        value: NodePath.join(home, "ignored"),
+                        sensitive: false,
+                      },
+                    ],
+                  },
+                  [ProviderInstanceId.make("grok-work")]: {
+                    driver: ProviderDriverKind.make("grok"),
+                    config: { customModels: "not-a-list" },
+                    environment: [{ name: "GROK_HOME", value: grokHome, sensitive: false }],
+                  },
                 },
               },
-            },
-          }),
+            }),
+            Layer.mock(ProjectStore.ProjectStoreV2)({
+              listProviderSessionProjects: () =>
+                Effect.succeed([
+                  {
+                    driver: "grok",
+                    nativeId: "grok-account-session",
+                    projectId: ProjectId.make("grok-project"),
+                    title: "Grok project",
+                    workspaceRoot: home,
+                  },
+                ]),
+            }),
+          ),
         ),
       );
       const summary = yield* service.readSummary(WINDOW);
       // claude-work is disabled, so its 7 tokens are neither read nor offered for access.
       assert.strictEqual(totalOutputTokens(summary), 52);
+      assert.deepStrictEqual(
+        summary.projectTotals
+          ?.filter((row) => row.provider === "grok")
+          .map((row) => [row.projectId, row.totals.outputTokens]),
+        [[ProjectId.make("grok-project"), 13]],
+      );
       assert.isFalse(
         summary.sources.some(
           (source) => source.fingerprint.resolvedHomePath === NodePath.join(claudeHome, "projects"),

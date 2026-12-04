@@ -13142,7 +13142,7 @@
   "79eeb28b12199fd3": "Wg typu",
   "3c3cbf29e6cffcaa": "Wg prędkości",
   "482bf515e244b65c": [["cost"], " dopłaty"],
-  "6c9aa89730dc32f3": "Wg modelu",
+  "0f80253bfc75844a": "Breakdown",
   "fa9f7f538b97854d": [["share"], " tokenów · brak znanych stawek"],
   "cf2ff8847f78cd79": [
     "brak znanych stawek · ",
@@ -13160,6 +13160,8 @@
     ]
   ],
   "2f3938b87c64406c": "Niewycenione",
+  "30c0fc7e1f70e5d2": ["ID ", ["id"]],
+  "b610a6012d85d224": "Some unpriced",
   "6ae2efb2b48d3ff6": [
     "Liczone raz w środowiskach współdzielących katalog transkrypcji:",
     " ",
