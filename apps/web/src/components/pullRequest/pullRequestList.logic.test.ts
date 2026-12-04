@@ -5,6 +5,7 @@ import type {
   PullRequestAction,
   PullRequestListEntry,
   PullRequestSummary,
+  ThreadPullRequestSnapshot,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -15,6 +16,8 @@ import {
   filterPullRequestsByInvolvement,
   findProjectForRepository,
   findScopedProject,
+  linkedPullRequestRowDetails,
+  UNDATED_PULL_REQUEST_UPDATED_AT,
   matchesPullRequestFilters,
   matchesPullRequestQuery,
   mergePullRequestLists,
@@ -912,6 +915,86 @@ describe("pull request list override settlement", () => {
   });
 });
 
+describe("linked pull request row details", () => {
+  const alice = { login: "alice", name: null, avatarUrl: null };
+  const bob = { login: "bob", name: null, avatarUrl: null };
+  const snapshot: ThreadPullRequestSnapshot = {
+    state: "open",
+    title: "Saved",
+    headBranch: "feat",
+    baseBranch: "main",
+    isDraft: false,
+    updatedAt: "2026-07-01T00:00:00Z",
+    syncedAt: "2026-07-01T00:00:00Z",
+    author: alice,
+    additions: 1,
+    deletions: 2,
+    checksState: "pending",
+    reviewDecision: "review-required",
+  };
+  const live = (overrides: Partial<PullRequestSummary>): PullRequestSummary => ({
+    provider: SourceControlProviderKind.make("github"),
+    projectId: "project-1" as ProjectId,
+    repository: "pingdotgg/t3code",
+    number: 1,
+    url: "https://github.com/pingdotgg/t3code/pull/1",
+    title: "Live",
+    headBranch: "feat",
+    baseBranch: "main",
+    state: "open",
+    updatedAt: "2026-07-02T00:00:00Z",
+    ...overrides,
+  });
+
+  it("prefers the live summary, honours its explicit clears, and falls back to the snapshot", () => {
+    expect(
+      linkedPullRequestRowDetails(
+        live({
+          author: bob,
+          additions: 10,
+          deletions: 20,
+          checksState: "passing",
+          reviewDecision: "approved",
+        }),
+        snapshot,
+      ),
+    ).toEqual({
+      checksState: "passing",
+      reviewDecision: "approved",
+      author: bob,
+      additions: 10,
+      deletions: 20,
+      updatedAt: "2026-07-02T00:00:00Z",
+    });
+    expect(
+      linkedPullRequestRowDetails(
+        live({ author: null, additions: 0, deletions: 0, checksState: null, reviewDecision: null }),
+        snapshot,
+      ),
+    ).toEqual({
+      checksState: null,
+      reviewDecision: null,
+      author: null,
+      additions: 0,
+      deletions: 0,
+      updatedAt: "2026-07-02T00:00:00Z",
+    });
+    expect(
+      linkedPullRequestRowDetails(live({ updatedAt: UNDATED_PULL_REQUEST_UPDATED_AT }), {
+        ...snapshot,
+        updatedAt: null,
+      }),
+    ).toEqual({
+      checksState: "pending",
+      reviewDecision: "review-required",
+      author: alice,
+      additions: 1,
+      deletions: 2,
+      updatedAt: null,
+    });
+  });
+});
+
 describe("pull request quick actions", () => {
   const summary = (host: string, kind: string, actions?: ReadonlyArray<PullRequestAction>) => ({
     host,
@@ -1108,6 +1191,20 @@ describe("filter picker choices", () => {
       { name: "size:XL", color: "d93f0b", count: 7 },
       { name: "bug", color: null, count: 0 },
     ]);
+  });
+
+  it("matches loaded authors and labels when the search types accents as combining marks", () => {
+    const authors = [{ actor: actor("renee", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
+    const labels = [{ name: "am\u00e9lioration", color: null, count: 1 }];
+
+    expect(pullRequestAuthorChoices(authors, [], "Rene\u0301e")).toEqual(authors);
+    expect(pullRequestLabelChoices(labels, [], "ame\u0301lioration")).toEqual(labels);
+  });
+
+  it("keeps matching a decomposed loaded label by the letters before its combining mark", () => {
+    const labels = [{ name: "cafe\u0301", color: null, count: 1 }];
+
+    expect(pullRequestLabelChoices(labels, [], "cafe")).toEqual(labels);
   });
 
   it("restores a selected label's color and count from loaded facets or host labels", () => {
