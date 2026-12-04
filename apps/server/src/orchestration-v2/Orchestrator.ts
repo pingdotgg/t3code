@@ -3914,16 +3914,47 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ),
   );
 
-  // A run that ended during a quiet-restart lease had its queued start refused; retry on release.
+  // A run that ended during a quiet-restart lease had its steer requeue and queued start refused;
+  // on release, redo both as its run-end reaction would, so its failure holds still apply.
   if (restartAdmission !== undefined) {
     yield* restartAdmission.onLeaseReleased(
-      resumeQueuedRuns.pipe(
+      Effect.gen(function* () {
+        const threadIds = new Set([
+          ...(yield* projectionStore.getRecoveryThreadIds("unread-steers")),
+          ...(yield* projectionStore.getRecoveryThreadIds("queued-runs")),
+        ]);
+        yield* Effect.forEach(
+          threadIds,
+          (threadId) =>
+            threadDispatch
+              .withLock(
+                threadId,
+                requeueUnreadSteers(threadId).pipe(
+                  Effect.catchCause((cause) =>
+                    Effect.logWarning("Failed to requeue unread steers after quiet restart", {
+                      threadId,
+                      cause,
+                    }),
+                  ),
+                  Effect.andThen(startNextQueuedRun(threadId, { latestRunEnded: true })),
+                ),
+              )
+              .pipe(
+                Effect.catchCause((cause) =>
+                  Effect.logWarning("Failed to resume a queued V2 run after quiet restart", {
+                    threadId,
+                    cause,
+                  }),
+                ),
+              ),
+          { discard: true },
+        );
+      }).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Failed to resume queued V2 runs after quiet restart release", {
             cause,
           }),
         ),
-        Effect.asVoid,
       ),
     );
   }
