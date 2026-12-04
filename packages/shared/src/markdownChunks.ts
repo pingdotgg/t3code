@@ -476,7 +476,7 @@ function readContainedLinks(lines: readonly string[], start: number) {
   return found;
 }
 
-const TABLE_URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*>/y;
+const URI_AUTOLINK = /<[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20\x7f<>]*>/y;
 const TABLE_EMAIL_AUTOLINK =
   /<[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*>/y;
 const TABLE_HTML_OPEN_TAG =
@@ -705,7 +705,7 @@ function findTableRowLiteralRanges(text: string): ReadonlyArray<readonly [number
           else unclosedCdata = true;
         }
       } else {
-        end = matchStickyAt(TABLE_URI_AUTOLINK, text, i);
+        end = matchStickyAt(URI_AUTOLINK, text, i);
         if (end === -1) end = matchStickyAt(TABLE_EMAIL_AUTOLINK, text, i);
         if (end === -1) end = matchStickyAt(TABLE_HTML_OPEN_TAG, text, i);
         if (end === -1) end = matchStickyAt(TABLE_HTML_CLOSE_TAG, text, i);
@@ -788,7 +788,7 @@ function splitTableCells(line: string): string[] {
   return cells.slice(cells[0] === "" ? 1 : 0, cells.at(-1) === "" ? -1 : cells.length);
 }
 
-/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, and link destinations. */
+/** Finds matching footnote references in body prose, skipping escapes, code spans, inline math, HTML tags and comments, link destinations, and URI autolinks. */
 function extractFootnoteRefs(
   text: string,
   definedKeys: ReadonlySet<string>,
@@ -868,9 +868,10 @@ function extractFootnoteRefs(
       }
     }
     if (ch === "<") {
-      INLINE_HTML_TAG.lastIndex = i;
-      if (INLINE_HTML_TAG.test(text)) {
-        i = INLINE_HTML_TAG.lastIndex - 1;
+      let end = matchStickyAt(URI_AUTOLINK, text, i);
+      if (end === -1) end = matchStickyAt(INLINE_HTML_TAG, text, i);
+      if (end !== -1) {
+        i = end - 1;
         continue;
       }
       if (!commentUnclosed && text.startsWith("<!--", i)) {
