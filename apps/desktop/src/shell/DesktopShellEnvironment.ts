@@ -916,10 +916,9 @@ export const make = Effect.gen(function* () {
           Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
         );
         if (!cache.value.fromFallback) {
-          // Linux falls back to bash whenever the login shell fails, so an older unmarked cache
-          // there may hold a fallback's PATH, which a later fallback answer must be able to replace.
-          const pathTrusted =
-            Boolean(cache.value.fromUserShell) || environment.platform !== "linux";
+          // An older unmarked cache may hold a fallback shell's PATH, which a later fallback
+          // answer must be able to replace.
+          const pathTrusted = Boolean(cache.value.fromUserShell);
           yield* Ref.set(trusted, Option.some({ patch: restored, pathTrusted }));
         }
         yield* publish(restored);

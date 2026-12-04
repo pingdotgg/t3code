@@ -529,21 +529,26 @@ describe("DesktopShellEnvironment", () => {
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect.each(["current", "pre-upgrade"] as const)(
-    "lets a later fallback answer replace a %s cache that only a fallback wrote",
-    (cacheAge) =>
+  it.effect.each([
+    { cacheAge: "current", platform: "linux" },
+    { cacheAge: "pre-upgrade", platform: "linux" },
+    { cacheAge: "pre-upgrade", platform: "darwin" },
+  ] as const)(
+    "lets a later fallback answer replace a $cacheAge $platform cache that only a fallback wrote",
+    ({ cacheAge, platform }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const stateDir = yield* fs.makeTempDirectoryScoped();
         const cachePath = `${stateDir}/shell-environment-cache.json`;
+        const fallbackShell = platform === "darwin" ? "/bin/zsh" : "/bin/bash";
         const launch = (fallbackPath: string) => {
           const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
           return runShellEnvironment({
             env,
             stateDir,
-            platform: "linux",
+            platform,
             handler: (command) =>
-              command._tag === "StandardCommand" && command.command === "/bin/bash"
+              command._tag === "StandardCommand" && command.command === fallbackShell
                 ? envOutput({ PATH: fallbackPath })
                 : { output: "", exitCode: 7 },
           }).pipe(Effect.as(env), Effect.provide(Logger.layer([])));
@@ -554,23 +559,23 @@ describe("DesktopShellEnvironment", () => {
         );
 
         if (cacheAge === "pre-upgrade") {
-          // Older releases wrote no provenance marker, even when only the bash fallback answered.
+          // Older releases wrote no provenance marker, even when only the fallback shell answered.
           yield* fs.writeFileString(
             cachePath,
             encodeCache({
               version: 1,
-              key: '["linux","/test-home","/usr/bin/fish",""]',
-              environment: { PATH: "/bash/bin:/usr/bin", DO_NOT_TRACK: "1" },
+              key: `["${platform}","/test-home","/usr/bin/fish",""]`,
+              environment: { PATH: "/fallback/bin:/usr/bin", DO_NOT_TRACK: "1" },
             }),
           );
         } else {
-          yield* launch("/bash/bin");
+          yield* launch("/fallback/bin");
         }
-        assert.equal(yield* cachedPath, "/bash/bin:/usr/bin");
-        const env = yield* launch("/bash2/bin");
-        assert.equal(env.PATH, "/bash2/bin:/usr/bin");
+        assert.equal(yield* cachedPath, "/fallback/bin:/usr/bin");
+        const env = yield* launch("/fallback2/bin");
+        assert.equal(env.PATH, "/fallback2/bin:/usr/bin");
         assert.equal(env.DO_NOT_TRACK, cacheAge === "pre-upgrade" ? "1" : undefined);
-        assert.equal(yield* cachedPath, "/bash2/bin:/usr/bin");
+        assert.equal(yield* cachedPath, "/fallback2/bin:/usr/bin");
       }).pipe(Effect.provide(NodeServices.layer)),
   );
 
