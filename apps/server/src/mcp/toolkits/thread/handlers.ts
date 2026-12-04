@@ -308,6 +308,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
         .submitRunOutput({
           threadId: scope.thread.threadId,
           commandId: yield* newCommandId(),
+          ...(input.turn === undefined ? {} : { turn: input.turn }),
           json: input.json,
         })
         .pipe(

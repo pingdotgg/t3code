@@ -46,11 +46,14 @@ export const outputRequestProblem = (
     ? "A command cannot be asked for a result. Ask for it in a message."
     : outputSchemaProblem(schema);
 
-/** Appended to the turn's prompt: the agent learns the shape and how to hand the result back. */
-export const outputInstructions = (schema: OutputSchema): string =>
+/**
+ * Appended to the turn's prompt: the agent learns the shape and how to hand the result back.
+ * The agent's MCP token outlives the turn, so the call itself says which turn it answers.
+ */
+export const outputInstructions = (schema: OutputSchema, turn: number): string =>
   [
     "A program reads the result of this turn, not a person.",
-    "When the work is done, call the `t3_submit_output` tool once with `json` set to JSON text matching this JSON Schema:",
+    `When the work is done, call the \`t3_submit_output\` tool once with \`turn\` set to ${turn} and \`json\` set to JSON text matching this JSON Schema:`,
     JSON.stringify(schema),
     "If you could not finish, still submit, with the fields that say so. A rejected submission names what did not fit: correct it and submit again.",
   ].join("\n");

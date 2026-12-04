@@ -13538,11 +13538,12 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
           ],
         });
       });
-      const submit = (key: string, json = '{"head":"abc"}') =>
+      const submit = (key: string, turn?: number) =>
         threadManagement.submitRunOutput({
           threadId,
           commandId: CommandId.make(`runtime-layer-owed-output-submit-${key}`),
-          json,
+          ...(turn === undefined ? {} : { turn }),
+          json: '{"head":"abc"}',
         });
       const refused = Effect.fn(function* (key: string) {
         const rejected = yield* submit(key).pipe(Effect.flip);
@@ -13569,7 +13570,9 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
       // A correction gave the result `next` owed, so a later plain turn owes nothing.
       yield* complete("next");
       yield* send("correction", { type: "object" });
-      yield* submit("correction");
+      // Two turns were asked for a result before this one, so the call has to say which it is for.
+      assert.include((yield* submit("unnumbered").pipe(Effect.flip)).message, "Set `turn`");
+      yield* submit("correction", (yield* runOf("correction")).ordinal);
       yield* complete("correction");
       yield* send("plain");
       yield* refused("plain");
@@ -13580,6 +13583,99 @@ it.layer(layerSharedApplicationDataPlaneTest)("run output after a stop", (it) =>
       yield* complete("before-fresh");
       yield* send("fresh", undefined, true);
       yield* refused("fresh");
+    }),
+  );
+
+  it.effect("turns down a stopped turn's late result once the next turn runs", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const projectId = ProjectId.make("runtime-layer-late-output-project");
+      const threadId = ThreadId.make("runtime-layer-late-output-thread");
+      yield* projects.create({
+        commandId: CommandId.make("runtime-layer-late-output-project-create"),
+        projectId,
+        title: "Late output project",
+        workspaceRoot: "/tmp/runtime-layer-late-output-project",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("runtime-layer-late-output-create"),
+        threadId,
+        projectId,
+        title: "Late output",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const ask = Effect.fn(function* (key: string) {
+        const messageId = MessageId.make(`runtime-layer-late-output-${key}`);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make(`runtime-layer-late-output-${key}`),
+          threadId,
+          messageId,
+          text: key,
+          attachments: [],
+          modelSelection,
+          outputSchema: { type: "object" },
+          dispatchMode: { type: "start_immediately" },
+        });
+        const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        return runs.find((run) => run.userMessageId === messageId)!;
+      });
+      const update = (run: OrchestrationV2Run, key: string, change: Partial<OrchestrationV2Run>) =>
+        eventSink.write({
+          events: [
+            {
+              id: EventId.make(`${threadId}-${key}`),
+              type: "run.updated",
+              threadId,
+              runId: run.id,
+              occurredAt: run.requestedAt,
+              payload: { ...run, ...change },
+            },
+          ],
+        });
+      const submit = (key: string, turn?: number) =>
+        threadManagement.submitRunOutput({
+          threadId,
+          commandId: CommandId.make(`runtime-layer-late-output-submit-${key}`),
+          ...(turn === undefined ? {} : { turn }),
+          json: `{"from":"${key}"}`,
+        });
+      const outputOf = Effect.fn(function* (run: OrchestrationV2Run) {
+        const runs = (yield* orchestrator.getThreadProjection(threadId)).runs;
+        return runs.find((candidate) => candidate.id === run.id)?.output?.value;
+      });
+
+      const stopped = yield* ask("stopped");
+      yield* update(stopped, "stopped-settled", {
+        status: "interrupted",
+        completedAt: stopped.requestedAt,
+      });
+      const next = yield* ask("next");
+
+      // The stopped turn's call arrives now: with its own number, or from an agent that gave none.
+      const late = yield* submit("stopped", stopped.ordinal).pipe(Effect.flip);
+      assert.include(late.message, "takes none now");
+      assert.include((yield* submit("unnumbered").pipe(Effect.flip)).message, "Set `turn`");
+      assert.isUndefined(yield* outputOf(next));
+
+      // A turn that continues one cut short takes the result that one was asked for.
+      yield* update(next, "next-settled", { status: "interrupted", completedAt: next.requestedAt });
+      const continuation = yield* ask("continuation");
+      yield* update(continuation, "continues-next", { restartContinuationOfRunId: next.id });
+      assert.equal((yield* submit("next", next.ordinal)).runId, continuation.id);
+      assert.deepEqual(yield* outputOf(continuation), { from: "next" });
     }),
   );
 

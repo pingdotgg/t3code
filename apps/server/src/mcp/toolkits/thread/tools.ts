@@ -246,9 +246,12 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
 const SubmitOutputTool = Tool.make("t3_submit_output", {
   ...commandTool,
   description:
-    "Return this turn's result as data, when the message asked for one. `json`: JSON text matching the schema it gave. A rejection says what did not fit; fix it and call again.",
-  // Stored on the run, which every client of the thread holds.
-  parameters: Schema.Struct({ json: Schema.String.check(Schema.isMaxLength(200000)) }),
+    "Return this turn's result as data when asked, with the message's `turn` and `json`. A rejection says what did not fit; fix it and call again.",
+  parameters: Schema.Struct({
+    turn: Schema.optional(Schema.Int),
+    // Stored on the run, which every client of the thread holds.
+    json: Schema.String.check(Schema.isMaxLength(200000)),
+  }),
   success: Schema.Struct({ runId: RunId }),
 })
   // It writes only the caller's own run, so a read-only or plan-mode agent can still answer.

@@ -501,6 +501,8 @@ export interface ThreadManagementServiceShape {
   readonly submitRunOutput: (input: {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
+    /** The ordinal of the run whose instructions the agent answers. */
+    readonly turn?: number;
     readonly json: string;
   }) => Effect.Effect<{ readonly runId: RunId }, ThreadManagementFailure>;
   readonly assertProviderInstanceEnabled: (input: {
@@ -604,6 +606,11 @@ function latestRun(
 ): OrchestrationV2Run | undefined {
   return projection.runs.toSorted((left, right) => right.ordinal - left.ordinal)[0];
 }
+
+const continuedRunId = (run: OrchestrationV2Run) =>
+  run.restartContinuationOfRunId ??
+  run.usageLimitContinuationOfRunId ??
+  run.manualContinuationOfRunId;
 
 export function latestActiveRun(
   projection: Pick<OrchestrationV2ThreadProjection, "runs">,
@@ -1078,6 +1085,40 @@ const make = Effect.gen(function* () {
       return yield* new ThreadManagementRunOutputRejectedError({
         threadId: input.threadId,
         problem: "This turn was not asked for a result. Reply in your message instead.",
+      });
+    }
+    // The agent's MCP token names the thread, not the turn, so a call made in a turn that was
+    // stopped can arrive once the next one runs. The number its instructions gave tells them
+    // apart. A run that continues one cut short answers for that run too.
+    const answersFor = new Set([run.id]);
+    for (let continued = continuedRunId(run); continued !== undefined;) {
+      if (answersFor.has(continued)) break;
+      answersFor.add(continued);
+      const earlier = records.runs.find((candidate) => candidate.id === continued);
+      continued = earlier === undefined ? undefined : continuedRunId(earlier);
+    }
+    const stale =
+      input.turn === undefined
+        ? // Instructions written before turns were numbered. Only an earlier turn asked for a
+          // result could have a call still on its way, so without one there is nothing to mistake.
+          records.runs.some(
+            (candidate) =>
+              !answersFor.has(candidate.id) &&
+              candidate.outputSchema !== undefined &&
+              candidate.ordinal < run.ordinal &&
+              candidate.status !== "queued" &&
+              !cancelledBeforeStart(candidate),
+          )
+        : !records.runs.some(
+            (candidate) => candidate.ordinal === input.turn && answersFor.has(candidate.id),
+          );
+    if (stale) {
+      return yield* new ThreadManagementRunOutputRejectedError({
+        threadId: input.threadId,
+        problem:
+          input.turn === undefined
+            ? "Set `turn` to the number given by the message that asked for this result."
+            : "This result is for a turn that takes none now. Submit only for the turn you are in, with the `turn` number its message gave.",
       });
     }
     const checked = yield* checkOutput(run.outputSchema, input.json);
