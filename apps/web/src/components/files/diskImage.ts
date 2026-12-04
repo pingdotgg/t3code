@@ -555,12 +555,15 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
   const partitions = parsePartitions(plist, u64(trailerView, 24));
   let apfs = false;
   for (const partition of partitions) {
-    if (/Apple_APFS/i.test(partition.name)) {
+    // UDIF names end in "(<type> : <index>)"; inspect the type so volume labels are not skipped.
+    const partitionType = /\(([^():]+):\s*-?\d+\)\s*$/.exec(partition.name)?.[1] ?? partition.name;
+    if (/Apple_APFS/i.test(partitionType)) {
       apfs = true;
       continue;
     }
     // Partition maps, free space and the GPT copies cannot hold a volume.
-    if (/MBR|GPT|Apple_Free|Apple_partition_map|Driver|Patches/i.test(partition.name)) continue;
+    if (/\b(?:MBR|GPT|DDM)\b|Apple_Free|Apple_partition_map|Driver|Patches/i.test(partitionType))
+      continue;
     const disk = new PartitionReader(source, partition);
     if (disk.size < 1536) continue;
     const opened = await HfsVolume.open(disk);

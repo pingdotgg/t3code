@@ -655,7 +655,13 @@ export function selectedMessageContextFragment(input: {
   const selectedIds = new Set(
     collectComposerContextReferences(input.markdown).map((occurrence) => occurrence.contextId),
   );
-  const records = input.records.filter((record) => selectedIds.has(record.contextId));
+  const retainedIds = new Set(selectedIds);
+  for (const record of input.records) {
+    const known = asKnownContextRecord(record);
+    if (known?.kind !== "preview-annotation" || !known.screenshotContextId) continue;
+    if (selectedIds.has(known.contextId)) retainedIds.add(known.screenshotContextId);
+  }
+  const records = input.records.filter((record) => retainedIds.has(record.contextId));
   if (records.length === 0) return null;
   return encodeComposerContextFragment({
     version: 1,
