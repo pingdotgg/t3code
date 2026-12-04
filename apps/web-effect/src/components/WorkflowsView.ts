@@ -99,7 +99,7 @@ const FilterRef = Html.ref("WorkflowInboxFilter", "input");
 const ReasonRef = Html.ref("WorkflowInboxReason", "textarea");
 const focusList = HtmlCommand.focus(ListRef, () => Component.noop);
 
-const rowId = (key: string) => `workflow-inbox-${key.replace(/[^\w-]/g, "_")}`;
+const rowId = (key: string) => `workflow-inbox-${encodeURIComponent(key)}`;
 
 /**
  * What the address keeps of the page: the open run and the linked item over it (apps/web's `pane`

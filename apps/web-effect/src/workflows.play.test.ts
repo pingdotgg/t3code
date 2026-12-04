@@ -147,6 +147,43 @@ it.effect("opening a run keeps the question picked, not the run's first one", ()
   ),
 );
 
+it.effect("questions whose names differ only by punctuation are distinct focus targets", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const questions = HtmlLocator.role("listbox", { name: "Questions" });
+    const id = (name: string) =>
+      `workflow-inbox-${encodeURIComponent(JSON.stringify(["wf-2", name]))}`;
+
+    yield* play.expect(Locator.inside(questions, Locator.attr("id", id("check.a")))).toExist();
+    yield* play.focus(questions);
+    yield* play.press("ArrowDown");
+    yield* play.expect(questions).toHaveAttribute("aria-activedescendant", id("check/a"));
+    yield* play
+      .expect(Locator.inside(questions, Locator.attr("id", id("check/a"))))
+      .toHaveAttribute("aria-selected", "true");
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/workflows?view=queue" },
+        (() => {
+          const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+          if (releaseQuestion === undefined) throw new Error("no release question");
+          return WorkflowsApiFixtures.makeMemory({
+            ...state,
+            snapshot: {
+              ...state.snapshot,
+              questions: [
+                { ...releaseQuestion, name: "check.a" },
+                { ...releaseQuestion, name: "check/a", askedAt: "2026-11-26T01:03:00.000Z" },
+              ],
+            },
+          });
+        })(),
+      ),
+    ),
+  ),
+);
+
 it.effect("an answer keeps its run picked when the scope changes to All runs before it lands", () =>
   Effect.gen(function* () {
     const replied = yield* Deferred.make<void>();
