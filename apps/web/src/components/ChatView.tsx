@@ -157,6 +157,8 @@ import { WorkspaceMutationIdContext } from "./chat/ChatMarkdownMedia";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import {
   assistantCitationFromLocation,
+  selectAssistantCitationHref,
+  selectAssistantCitationKey,
   useSideChatCitationReveal,
 } from "../lib/assistantCitationNavigation";
 import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
@@ -722,15 +724,13 @@ export default function ChatView(props: ChatViewProps) {
   const clientSettingsHydrated = useClientSettingsHydrated();
   const timestampFormat = settings.timestampFormat;
   const navigate = useNavigate();
-  // Selects primitives: an object here is new on every router store update, which
-  // re-renders ChatView on unrelated navigation state changes.
-  const citationHref = useLocation({ select: (location) => location.href });
-  const citationKey = useLocation({
-    select: (location) => location.state.assistantCitationActivation ?? location.state.__TSR_key,
-  });
-  const citationLocation = { href: citationHref, key: citationKey };
-  const locationCitation = assistantCitationFromLocation(citationLocation.href);
-  const citationActivation = citationLocation.key ?? citationLocation.href;
+  // Selects a quote link's location only: any other navigation would render the outgoing
+  // thread once more before the route's params change.
+  const citationHref = useLocation({ select: selectAssistantCitationHref });
+  const citationKey = useLocation({ select: selectAssistantCitationKey });
+  const locationCitation =
+    citationHref === null ? null : assistantCitationFromLocation(citationHref);
+  const citationActivation = citationKey ?? citationHref ?? "";
   const citationRequest = (
     locationCitation &&
     locationCitation.environmentId === environmentId &&
