@@ -352,6 +352,7 @@ describe("PullRequestsPage shortcuts", () => {
     await act(() => {
       for (const init of [
         { key: "b", ctrlKey: true, altKey: true },
+        { key: "e", ctrlKey: true, altKey: true },
         { key: "w", ctrlKey: true },
       ]) {
         document.body.dispatchEvent(
@@ -361,6 +362,9 @@ describe("PullRequestsPage shortcuts", () => {
     });
 
     await expect.element(menu).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Maximize panel", exact: true }))
+      .toBeInTheDocument();
     await vi.waitFor(() => {
       const panel = panelState();
       expect(panel.isOpen).toBe(true);
