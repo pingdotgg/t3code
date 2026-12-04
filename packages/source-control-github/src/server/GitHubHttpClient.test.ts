@@ -28,20 +28,36 @@ const listen = (server: NodeNet.Server) =>
 /** Accepts one no-auth CONNECT per socket, records its target and connects it to `port`. */
 function socks5Server(port: () => number, targets: Array<string>) {
   return NodeNet.createServer((socket) => {
-    socket.once("data", () => {
-      socket.write(Buffer.from([5, 0]));
-      socket.once("data", (request) => {
-        const length = request[4]!;
-        const host = request.subarray(5, 5 + length).toString();
-        targets.push(`${host}:${request.readUInt16BE(5 + length)}`);
-        const upstream = NodeNet.connect(port(), "127.0.0.1", () => {
-          socket.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]));
-          socket.pipe(upstream);
-          upstream.pipe(socket);
-        });
-        upstream.on("error", () => socket.destroy());
+    // A `data` event is a stream chunk, so wait until each frame is complete before parsing it.
+    let buffered = Buffer.alloc(0);
+    let greeted = false;
+    const onData = (chunk: Buffer) => {
+      buffered = Buffer.concat([buffered, chunk]);
+      if (!greeted) {
+        // VER NMETHODS METHODS...
+        if (buffered.length < 2 || buffered.length < 2 + buffered[1]!) return;
+        buffered = buffered.subarray(2 + buffered[1]!);
+        greeted = true;
+        socket.write(Buffer.from([5, 0]));
+      }
+      // VER CMD RSV ATYP=domain LEN HOST PORT
+      if (buffered.length < 5 || buffered.length < 7 + buffered[4]!) return;
+      socket.off("data", onData);
+      socket.pause();
+      const length = buffered[4]!;
+      targets.push(
+        `${buffered.subarray(5, 5 + length).toString()}:${buffered.readUInt16BE(5 + length)}`,
+      );
+      const rest = buffered.subarray(7 + length);
+      const upstream = NodeNet.connect(port(), "127.0.0.1", () => {
+        if (rest.length > 0) upstream.write(rest);
+        socket.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 0]));
+        socket.pipe(upstream);
+        upstream.pipe(socket);
       });
-    });
+      upstream.on("error", () => socket.destroy());
+    };
+    socket.on("data", onData);
     socket.on("error", () => undefined);
   });
 }
