@@ -453,15 +453,15 @@ describe("DesktopShellEnvironment", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect(
-    "retains the last successful cache on refresh failure and ignores session values in the cache",
-    () =>
+  it.effect.each([false, true])(
+    "retains the last successful cache when the user shell fails (fallback answered: %s)",
+    (fallbackAnswered) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const stateDir = yield* fs.makeTempDirectoryScoped();
         const contents = encodeCache({
           version: 1,
-          key: '["darwin","/test-home","/bin/zsh",""]',
+          key: '["darwin","/test-home","/opt/homebrew/bin/fish",""]',
           environment: {
             PATH: "/cached/bin",
             __MISE_DIFF: "cached-mise",
@@ -478,7 +478,7 @@ describe("DesktopShellEnvironment", () => {
         const cachePath = `${stateDir}/shell-environment-cache.json`;
         yield* fs.writeFileString(cachePath, contents);
         const env: NodeJS.ProcessEnv = {
-          SHELL: "/bin/zsh",
+          SHELL: "/opt/homebrew/bin/fish",
           PATH: "/usr/bin",
           __MISE_DIFF: "launcher-mise",
           JAVA_HOME: "/launcher/java",
@@ -490,7 +490,10 @@ describe("DesktopShellEnvironment", () => {
           env,
           stateDir,
           platform: "darwin",
-          handler: () => "",
+          handler: (command) =>
+            fallbackAnswered && command._tag === "StandardCommand" && command.command === "/bin/zsh"
+              ? envOutput({ PATH: "/fallback/bin", DO_NOT_TRACK: "1" })
+              : { output: "", exitCode: 7 },
           use: (service) =>
             Effect.gen(function* () {
               yield* service.installIntoProcess;
@@ -503,8 +506,13 @@ describe("DesktopShellEnvironment", () => {
               return yield* service.awaitDiscovery;
             }),
         });
-        assert.isFalse(prepared);
-        assert.equal(env.PATH, "/cached/bin:/usr/bin");
+        if (!fallbackAnswered) assert.isFalse(prepared);
+        if (fallbackAnswered) assert.include(env.PATH?.split(":") ?? [], "/cached/bin");
+        else assert.equal(env.PATH, "/cached/bin:/usr/bin");
+        assert.equal(prepared, fallbackAnswered);
+        // The fallback adds its folders and an opt-out the cache lacks.
+        if (fallbackAnswered) assert.equal(env.PATH, "/cached/bin:/usr/bin:/fallback/bin");
+        assert.equal(env.DO_NOT_TRACK, fallbackAnswered ? "1" : undefined);
         assert.equal(env.__MISE_DIFF, "cached-mise");
         assert.equal(env.JAVA_HOME, "/launcher/java");
         assert.equal(env.PNPM_HOME, "/cached/pnpm");
