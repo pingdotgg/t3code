@@ -1046,7 +1046,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     action: Schema.Literals(["cancel", "retry"]),
     message: Schema.String,
   },
-  SucceededDisconnectServer: {},
+  /** `stayed`: the page is still the one the disconnect started from. */
+  SucceededDisconnectServer: { stayed: Schema.Boolean },
   FailedDisconnectServer: { message: Schema.String },
   PressedUseDefaultModel: {},
   DismissedModelFallback: { key: Schema.String },

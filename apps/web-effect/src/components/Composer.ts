@@ -1405,22 +1405,31 @@ class RunProjectCloneAction extends Command.Service<RunProjectCloneAction>()(
   );
 }
 
-class DisconnectServer extends Command.Service<DisconnectServer>()("t3/ComposerDisconnectServer", {
-  args: { environmentId: EnvironmentId },
-  success: ComposerMessage,
-  mode: "switch",
-}) {
+export class DisconnectServer extends Command.Service<DisconnectServer>()(
+  "t3/ComposerDisconnectServer",
+  {
+    args: { environmentId: EnvironmentId },
+    success: ComposerMessage,
+    mode: "switch",
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
+      const router = yield* Router.Router;
+      const pathname = () => router.location().url.split(/[?#]/)[0];
       return ({ environmentId }) =>
-        api.disconnect(environmentId).pipe(
-          Effect.match({
-            onSuccess: () => ComposerMessage.SucceededDisconnectServer(),
-            onFailure: (error) =>
-              ComposerMessage.FailedDisconnectServer({ message: error.message }),
-          }),
-        );
+        Effect.suspend(() => {
+          const from = pathname();
+          return api.disconnect(environmentId).pipe(
+            Effect.match({
+              onSuccess: () =>
+                ComposerMessage.SucceededDisconnectServer({ stayed: pathname() === from }),
+              onFailure: (error) =>
+                ComposerMessage.FailedDisconnectServer({ message: error.message }),
+            }),
+          );
+        });
     }),
   );
 }
@@ -7616,8 +7625,9 @@ export const ComposerNoDeps = ComposerDef.make({
       $.evolve({ disconnectOfferedFor: environmentId }),
     PressedDisconnectServer: ($, { environmentId }) =>
       $.run(DisconnectServer.make({ environmentId })),
-    SucceededDisconnectServer: ($) =>
-      $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)),
+    // The disconnect can outlast the user's stay on this thread; leave wherever they went since.
+    SucceededDisconnectServer: ($, { stayed }) =>
+      stayed ? $.run(Router.replace(AppRoute, AppRoute.Home()).pipe(Command.asNoop)) : $.model,
     ReceivedReplaceRequest: ($, { seq, id, text: sentText, attachments: existing, previews }) => {
       const text = restoreTrailingTokenSpace(
         stripAttachmentOnlyBootstrapPrompt(sentText),

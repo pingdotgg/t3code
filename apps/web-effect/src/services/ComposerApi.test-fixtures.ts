@@ -106,6 +106,7 @@ export interface ComposerApiMemoryOptions {
   /** The banner stack's environment state, so a test can drive offline and update notices. */
   readonly notices?: Stream.Stream<ComposerEnvironmentNotices>;
   readonly onRetryConnection?: (environmentId: EnvironmentId) => void;
+  readonly onDisconnect?: (environmentId: EnvironmentId) => Effect.Effect<void>;
   readonly refs?: ReadonlyArray<DraftRef>;
   readonly tracksFolders?: boolean;
   /** Codex `/feedback`: whether the thread has a provider session, and what the upload answers. */
@@ -228,7 +229,7 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         notices: () => options?.notices ?? Stream.succeed(NO_NOTICES),
         retryConnection: (environmentId) =>
           Effect.sync(() => options?.onRetryConnection?.(environmentId)),
-        disconnect: () => Effect.void,
+        disconnect: (environmentId) => options?.onDisconnect?.(environmentId) ?? Effect.void,
         voice: {
           status: () => Effect.succeed(null),
           requireCloudKey: () => Effect.void,

@@ -4,12 +4,21 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import { AtomRegistry } from "effect/reactivity";
+import { Router } from "effect/ui";
 
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
 import * as SettingsCoreApiFixtures from "../services/SettingsCoreApi.test-fixtures.ts";
 import * as ComposerApiFixtures from "../services/ComposerApi.test-fixtures.ts";
 import { ComposerRequestError } from "../services/ComposerApi.ts";
-import { SendPrompt, StartSideChat, ToggleFavorite, UploadCodexFeedback } from "./Composer.ts";
+import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { AppRoute } from "../routes.ts";
+import {
+  DisconnectServer,
+  SendPrompt,
+  StartSideChat,
+  ToggleFavorite,
+  UploadCodexFeedback,
+} from "./Composer.ts";
 import { PendingQueuedSends } from "./composer/pendingQueuedSends.ts";
 import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
 
@@ -205,6 +214,34 @@ layer(
       assert.deepInclude(result, { _tag: "FailedSendCommand" });
       assert.deepStrictEqual(commandRows, [[true]]);
       assert.deepStrictEqual(commandRegistry.get(PendingQueuedSends.family(queuedKey)), []);
+    }),
+  );
+});
+
+let duringDisconnect: Effect.Effect<void> = Effect.void;
+layer(
+  DisconnectServer.layer.pipe(
+    Layer.provideMerge(
+      Layer.merge(
+        ComposerApiFixtures.makeMemory({ onDisconnect: () => duringDisconnect }),
+        Router.memory({ routes: AppRoute, history: Router.memoryHistory("/local/thread-1") }),
+      ),
+    ),
+  ),
+)("DisconnectServer", (it) => {
+  it.effect("says whether the page is still the one the disconnect started from", () =>
+    Effect.gen(function* () {
+      const router = yield* Router.Router;
+      const disconnect = DisconnectServer.make({ environmentId: memoryEnvironmentId }).effect;
+      assert.deepStrictEqual(yield* disconnect, {
+        _tag: "SucceededDisconnectServer",
+        stayed: true,
+      });
+      duringDisconnect = router.navigate("/local/thread-2").pipe(Effect.asVoid);
+      assert.deepStrictEqual(yield* disconnect, {
+        _tag: "SucceededDisconnectServer",
+        stayed: false,
+      });
     }),
   );
 });
