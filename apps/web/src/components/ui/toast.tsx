@@ -30,6 +30,7 @@ import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import {
   buildVisibleToastLayout,
   hasVisibleToastAction,
+  isLongErrorToastDescription,
   shouldHideCollapsedToastContent,
   shouldRenderThreadScopedToast,
 } from "./toast.logic";
@@ -116,15 +117,8 @@ const TOAST_ICONS = {
   warning: TriangleAlertIcon,
 } as const;
 
-const ERROR_DESCRIPTION_CLAMP_MIN_CHARS = 180;
 function errorDescriptionClampClass(type: unknown, description: unknown): string | undefined {
-  if (type !== "error" || typeof description !== "string") {
-    return undefined;
-  }
-  if (description.length < ERROR_DESCRIPTION_CLAMP_MIN_CHARS) {
-    return undefined;
-  }
-  return "line-clamp-4";
+  return isLongErrorToastDescription(type, description) ? "line-clamp-4" : undefined;
 }
 
 const toastCornerDismissClass = "absolute z-20 -top-1.5 -right-1.5";
@@ -175,6 +169,34 @@ function CopyErrorButton({ text }: { text: string }) {
 const toastExpandablePanelClassName =
   "mt-2 max-h-40 min-h-0 overflow-y-auto overscroll-contain pr-0.5 select-text";
 
+function ToastExpandToggle({
+  open,
+  onToggle,
+  expandLabel,
+  collapseLabel,
+}: {
+  open: boolean;
+  onToggle: () => void;
+  expandLabel: string;
+  collapseLabel: string;
+}) {
+  return (
+    <button
+      aria-expanded={open}
+      className="inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
+      onClick={onToggle}
+      type="button"
+    >
+      {open ? (
+        <ChevronUpIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
+      ) : (
+        <ChevronDownIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
+      )}
+      {open ? collapseLabel : expandLabel}
+    </button>
+  );
+}
+
 function ToastExpandableSection({
   children,
   labels,
@@ -189,20 +211,36 @@ function ToastExpandableSection({
 
   return (
     <div className="min-w-0">
-      <button
-        aria-expanded={open}
-        className="inline-flex cursor-pointer items-center gap-1 rounded-md py-0.5 text-left text-xs font-medium text-muted-foreground transition-colors hover:text-foreground"
-        onClick={() => setOpen((prev) => !prev)}
-        type="button"
-      >
-        {open ? (
-          <ChevronUpIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
-        ) : (
-          <ChevronDownIcon className="size-3.5 shrink-0 opacity-80" strokeWidth={2.25} />
-        )}
-        {open ? collapseLabel : expandLabel}
-      </button>
+      <ToastExpandToggle
+        collapseLabel={collapseLabel}
+        expandLabel={expandLabel}
+        onToggle={() => setOpen((prev) => !prev)}
+        open={open}
+      />
       {open ? <div className={toastExpandablePanelClassName}>{children}</div> : null}
+    </div>
+  );
+}
+
+function ToastLongErrorDescription() {
+  const [open, setOpen] = useState(false);
+  const gt = useGT();
+
+  return (
+    <div className="min-w-0">
+      <Toast.Description
+        className={cn(
+          "min-w-0 select-text wrap-break-word text-muted-foreground",
+          open ? "max-h-48 overflow-y-auto overscroll-contain pr-0.5" : "line-clamp-4",
+        )}
+        data-slot="toast-description"
+      />
+      <ToastExpandToggle
+        collapseLabel={gt`Show less`}
+        expandLabel={gt`Show more`}
+        onToggle={() => setOpen((prev) => !prev)}
+        open={open}
+      />
     </div>
   );
 }
@@ -227,6 +265,9 @@ function ToastDescriptionAndExpandable({
   const [open, setOpen] = useState(false);
 
   if (!expandableContent) {
+    if (isLongErrorToastDescription(toastType, toastDescription)) {
+      return <ToastLongErrorDescription />;
+    }
     return <Toast.Description className={descriptionClassName} data-slot="toast-description" />;
   }
 
