@@ -693,6 +693,8 @@ const ShellEnvironmentCache = Schema.fromJsonString(
     version: Schema.Literal(1),
     key: Schema.String,
     environment: ShellEnvironmentPatch,
+    // Written while only a fallback shell answered, so a later fallback answer may replace it.
+    fromFallback: Schema.optionalKey(Schema.Literal(true)),
   }),
 );
 const encodeCacheKey = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -750,6 +752,8 @@ export const make = Effect.gen(function* () {
   const latest = yield* Ref.make<Option.Option<DesktopShellEnvironmentSnapshot>>(Option.none());
   const discovered = yield* Deferred.make<ShellDiscovery>();
   const settledDiscovery = yield* Deferred.make<void>();
+  // The last environment from the user's own shell (or a cache of it), which a fallback must not erase.
+  const trusted = yield* Ref.make<Option.Option<ShellEnvironmentPatch>>(Option.none());
   const publish = Effect.fn("desktop.shellEnvironment.publish")(function* (
     patch: ShellEnvironmentPatch,
     discovered = false,
@@ -779,19 +783,41 @@ export const make = Effect.gen(function* () {
         budget,
       });
       const { prepared } = discovery;
-      // A fallback answer must not replace or overwrite the user shell's last working result.
       const final = settled(discovery);
       stripAppImagePaths(fresh);
-      const patch = Object.fromEntries(
+      const patch: ShellEnvironmentPatch = Object.fromEntries(
         Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, fresh[name] ?? null]),
       );
-      if (final || Option.isNone(yield* Ref.get(latest))) yield* publish(patch, prepared);
-      if (final) {
+      const kept = final ? Option.none() : yield* Ref.get(trusted);
+      if (final) yield* Ref.set(trusted, Option.some(patch));
+      if (Option.isSome(kept) && prepared) {
+        // A fallback only adds to the trusted result: its PATH folders and values that one lacks.
+        const path = mergePaths(environment.platform, [
+          nonEmptyPath(kept.value.PATH),
+          nonEmptyPath(patch.PATH),
+        ]);
+        yield* publish(
+          {
+            ...patch,
+            ...Object.fromEntries(Object.entries(kept.value).filter(([, value]) => value != null)),
+            ...(Option.isSome(path) ? { PATH: path.value } : {}),
+          },
+          prepared,
+        );
+      } else if (prepared || Option.isNone(yield* Ref.get(latest))) {
+        yield* publish(patch, prepared);
+      }
+      if (prepared && Option.isNone(kept)) {
         const cached = Object.fromEntries(
           CACHED_ENV_NAMES.flatMap((name) => (fresh[name] ? [[name, fresh[name]]] : [])),
         );
         const persist = Effect.gen(function* () {
-          const encoded = yield* encodeCache({ version: 1, key, environment: cached });
+          const encoded = yield* encodeCache({
+            version: 1,
+            key,
+            environment: cached,
+            ...(final ? {} : { fromFallback: true as const }),
+          });
           yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
           yield* fileSystem.writeFileString(cachePath + ".tmp", encoded, { mode: 0o600 });
           yield* fileSystem.rename(cachePath + ".tmp", cachePath);
@@ -849,11 +875,11 @@ export const make = Effect.gen(function* () {
           );
         }
         applyShellEnvironment(baseline, cached, environment.platform);
-        yield* publish(
-          Object.fromEntries(
-            Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
-          ),
+        const restored: ShellEnvironmentPatch = Object.fromEntries(
+          Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
         );
+        if (!cache.value.fromFallback) yield* Ref.set(trusted, Option.some(restored));
+        yield* publish(restored);
       }
       yield* Effect.forkIn(refresh, scope);
       return true;
