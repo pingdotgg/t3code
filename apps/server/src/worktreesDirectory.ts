@@ -44,8 +44,8 @@ export function managedWorktreesDirectories(
   return [...directories];
 }
 
-// Client paths/branches are untrusted; recreate only real paths matching managed-folder/repo/branch.
-export const makeIsManagedWorktreePath = Effect.gen(function* () {
+// Real path segments below the managed worktree folder holding `worktreePath`, or null outside them.
+const makeManagedWorktreeSegments = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const serverConfig = yield* ServerConfig.ServerConfig;
@@ -62,11 +62,11 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       }),
     );
 
-  return Effect.fn("worktreesDirectory.isManagedWorktreePath")(function* (worktreePath: string) {
+  return Effect.fn("worktreesDirectory.managedWorktreeSegments")(function* (worktreePath: string) {
     // git resolves a relative path against the project, not the server cwd.
-    if (!path.isAbsolute(worktreePath)) return false;
+    if (!path.isAbsolute(worktreePath)) return null;
     // Require normalized paths; Git and realPath disagree on .. after symlink traversal.
-    if (path.resolve(worktreePath) !== worktreePath) return false;
+    if (path.resolve(worktreePath) !== worktreePath) return null;
     const settings = yield* serverSettings.getSettings.pipe(
       Effect.orElseSucceed(() => ({
         worktreesDirectory: "",
@@ -83,15 +83,37 @@ export const makeIsManagedWorktreePath = Effect.gen(function* () {
       realLocation,
     );
     const candidate = yield* realLocation(worktreePath);
-    return roots.some((root) => {
-      if (isFilesystemRoot(root, path)) return false;
+    for (const root of roots) {
+      if (isFilesystemRoot(root, path)) continue;
       const relative = path.relative(root, candidate);
       const segments = relative.split(path.sep);
-      return (
+      if (
         !path.isAbsolute(relative) &&
-        segments.length === 2 &&
         segments.every((segment) => segment !== "" && segment !== "..")
-      );
-    });
+      )
+        return segments;
+    }
+    return null;
   });
+});
+
+// Client paths/branches are untrusted; recreate only real paths matching managed-folder/repo/branch.
+export const makeIsManagedWorktreePath = Effect.map(
+  makeManagedWorktreeSegments,
+  (segments) => (worktreePath: string) =>
+    Effect.map(segments(worktreePath), (found) => found?.length === 2),
+);
+
+/** Whether T3 Code made this checkout: anywhere inside a managed worktree folder, task folders included. */
+export const makeIsInsideManagedWorktreesDirectory = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const segments = yield* makeManagedWorktreeSegments;
+  // Threads can store a worktree with a trailing separator.
+  return (worktreePath: string) =>
+    Effect.map(
+      segments(
+        isFilesystemRoot(worktreePath, path) ? worktreePath : worktreePath.replace(/[\\/]+$/, ""),
+      ),
+      (found) => found !== null,
+    );
 });
