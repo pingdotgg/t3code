@@ -369,7 +369,11 @@ function linkDestinationEnd(text: string, start: number): number {
 
 // Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
 function footnoteLabelKey(label: string): string {
-  return label.toLowerCase().toUpperCase();
+  return label
+    .replace(/[\t\n\r ]+/g, " ")
+    .replace(/^ | $/g, "")
+    .toLowerCase()
+    .toUpperCase();
 }
 
 /** Last lines of the footnote definitions inside quotes and lists, by first line. */
