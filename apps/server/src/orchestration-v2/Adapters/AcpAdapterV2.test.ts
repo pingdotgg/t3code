@@ -9752,6 +9752,101 @@ describe("AcpAdapterV2", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live(
+    "asks a form with no fields as an approval, not as a question with nothing to answer",
+    () =>
+      Effect.gen(function* () {
+        const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mockAgentPath = yield* bundledMockAgentPath;
+        const directory = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-acp-consent-elicitation-",
+        });
+        const responseLog = path.join(directory, "responses.jsonl");
+        const instanceId = ProviderInstanceId.make("acp-test-form-consent");
+        const adapter = yield* makeAcpAdapterV2({
+          instanceId,
+          flavor: {
+            driver: ACP_TEST_DRIVER,
+            capabilities: AcpProviderCapabilitiesV2,
+            makeRuntime: makeMockRuntime({
+              childProcessSpawner,
+              mockAgentPath,
+              environment: {
+                T3_ACP_EMIT_ELICITATION: "1",
+                // `McpClientInput.askApproval`'s consent form, as `pull_request_create` sends it.
+                T3_ACP_ELICITATION_SCHEMA: JSON.stringify({ type: "object", properties: {} }),
+                T3_ACP_ELICITATION_RESPONSE_LOG_PATH: responseLog,
+              },
+            }),
+          },
+          selfInvocation: yield* resolveSelfInvocation(),
+        });
+        const threadId = ThreadId.make("thread-acp-form-consent");
+        const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          cwd: process.cwd(),
+        });
+        const modelSelection = { instanceId, model: "default" } as const;
+        const runtime = yield* adapter.openSession({
+          threadId,
+          providerSessionId: ProviderSessionId.make("provider-session-acp-form-consent"),
+          modelSelection,
+          runtimePolicy,
+        });
+        const providerThread = yield* runtime.ensureThread({
+          threadId,
+          modelSelection,
+          runtimePolicy,
+        });
+        yield* runtime.startTurn(
+          makeTurnInput({
+            threadId,
+            providerThread,
+            instanceId,
+            runtimePolicy,
+            now: yield* DateTime.now,
+          }),
+        );
+        const first = Option.getOrThrow(
+          yield* runtime.events.pipe(
+            Stream.filter(
+              (event) =>
+                event.type === "turn.terminal" ||
+                (event.type === "turn_item.updated" &&
+                  (event.turnItem.type === "user_input_request" ||
+                    event.turnItem.type === "approval_request")),
+            ),
+            Stream.runHead,
+          ),
+        );
+        if (first.type === "turn_item.updated" && first.turnItem.type === "user_input_request") {
+          assert.isNotEmpty(
+            first.turnItem.questions,
+            "a form with no fields was shown as a question card with no questions",
+          );
+        }
+        if (first.type !== "turn_item.updated" || first.turnItem.type !== "approval_request") {
+          return assert.fail(`expected an approval request, got ${first.type}`);
+        }
+        yield* runtime.respondToRuntimeRequest({
+          requestId: first.turnItem.requestId,
+          decision: "accept",
+        });
+        yield* runtime.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+        );
+        const responses = (yield* fileSystem.readFileString(responseLog))
+          .split("\n")
+          .filter((line) => line.length > 0)
+          .map((line) => Option.getOrThrow(decodeUnknownJson(line)));
+        assert.deepStrictEqual(responses, [{ action: "accept", content: {} }]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live("auto-approves tagged MCP elicitations under full-access policy", () =>
     Effect.gen(function* () {
       const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
