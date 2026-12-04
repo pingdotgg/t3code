@@ -8,6 +8,7 @@ const { Children, harness } = vi.hoisted(() => ({
   harness: {
     // The app-wide error slot other features (composer sends, branch refreshes) write to.
     pendingConnectionError: null as string | null,
+    cloudConfigured: false,
     connectPress: vi.fn(),
     isFocused: true,
     navigation: {
@@ -18,6 +19,8 @@ const { Children, harness } = vi.hoisted(() => ({
     },
     leaveSettingsPage: vi.fn(),
     haptics: vi.fn(async () => {}),
+    alert: vi.fn(),
+    lastBarcodeScan: null as ((result: { readonly data: string }) => void) | null,
   },
 }));
 
@@ -44,15 +47,24 @@ vi.mock("@react-navigation/native", () => ({
 vi.mock("@effect/atom-react", () => ({ useAtomValue: () => null }));
 vi.mock("@clerk/expo", () => ({ useAuth: () => ({ isLoaded: false, isSignedIn: false }) }));
 vi.mock("expo-camera", () => ({
-  CameraView: () => null,
-  useCameraPermissions: () => [null, vi.fn()],
+  CameraView: ({ onBarcodeScanned }: { onBarcodeScanned?: (result: { data: string }) => void }) => {
+    harness.lastBarcodeScan = onBarcodeScanned ?? null;
+    return null;
+  },
+  useCameraPermissions: () => [{ granted: true, canAskAgain: true }, vi.fn()],
 }));
 vi.mock("expo-haptics", () => ({
   notificationAsync: harness.haptics,
   NotificationFeedbackType: { Success: "success", Error: "error" },
 }));
-vi.mock("../../components/ui/ListRow", () => ({ ListRow: () => null }));
-vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
+vi.mock("../../components/ui/Button", () => ({
+  Button: ({ label, onPress }: { label: string; onPress?: () => void }) => (
+    <button type="button" onClick={onPress}>
+      {label}
+    </button>
+  ),
+}));
+vi.mock("../../components/ui/Dialog", () => ({ alert: harness.alert }));
 vi.mock("../../components/ui/ScreenScrollView", () => ({ ScreenScrollView: Children }));
 vi.mock("../../components/ui/AppText", () => ({
   AppText: ({ children }: { children?: ReactNode }) => <span>{children}</span>,
@@ -103,10 +115,16 @@ vi.mock("../settings/settings-navigation", () => ({
 vi.mock("../layout/workspace/workspace-selection-store", () => ({
   workspaceHasColumns: () => false,
 }));
-vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => false }));
-vi.mock("./CloudEnvironmentRows", () => ({ CloudEnvironmentRows: () => null }));
-vi.mock("./environmentSections", () => ({
-  splitEnvironmentSections: () => ({ connectedCloudEnvironments: [] }),
+vi.mock("../cloud/publicConfig", () => ({ hasCloudPublicConfig: () => harness.cloudConfigured }));
+vi.mock("./T3ConnectComputerPicker", () => ({
+  T3ConnectComputerPicker: ({ onAdvanced }: { onAdvanced: () => void }) => (
+    <div>
+      <span>T3 Connect First</span>
+      <button type="button" onClick={onAdvanced}>
+        Advanced
+      </button>
+    </div>
+  ),
 }));
 vi.mock("./devAutoConnect", () => ({
   autoConnectReport: () => ({ connecting: false, error: null }),
@@ -249,5 +267,95 @@ it("keeps a reopened or unfocused form open when an earlier pairing succeeds", a
   } finally {
     first.unmount();
     second?.unmount();
+  }
+});
+
+it("leads with T3 Connect when cloud is configured and switches to direct pairing on Advanced", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.cloudConfigured = true;
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  try {
+    act(() => root.render(<ConnectionsNewRouteScreen route={{ params: undefined }} />));
+    expect(el.textContent).toContain("T3 Connect First");
+    expect(el.querySelector('input[aria-label="Address"]')).toBeNull();
+
+    const advancedBtn = [...el.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === "Advanced",
+    )!;
+    act(() => advancedBtn.click());
+    expect(el.querySelector('input[aria-label="Address"]')).not.toBeNull();
+
+    // Scanning the store download QR must warn and leave the address unchanged.
+    const address = el.querySelector<HTMLInputElement>('input[aria-label="Address"]')!;
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(
+        address,
+        "192.168.1.50:3773",
+      );
+      address.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    harness.alert.mockClear();
+    harness.haptics.mockClear();
+    vi.useFakeTimers();
+    try {
+      act(() => {
+        harness.lastBarcodeScan?.({ data: "https://t3.codes/mobile" });
+      });
+      expect(address.value).toBe("192.168.1.50:3773");
+      expect(harness.alert).toHaveBeenCalledWith(
+        "You already have the app",
+        "You already have the app. Sign in to T3 Connect or scan a pairing QR.",
+        expect.any(Array),
+        expect.objectContaining({ cancelable: true, onDismiss: expect.any(Function) }),
+      );
+
+      // Holding the camera on the QR while the warning is open must not trigger repeated alerts or haptics.
+      vi.advanceTimersByTime(5_000);
+      act(() => {
+        harness.lastBarcodeScan?.({ data: "https://t3.codes/mobile" });
+      });
+      expect(harness.alert).toHaveBeenCalledTimes(1);
+      expect(harness.haptics).toHaveBeenCalledTimes(1);
+
+      // Choosing Keep scanning unlocks the scanner for subsequent scans.
+      const buttons = harness.alert.mock.calls[0]?.[2] as ReadonlyArray<{
+        readonly text?: string;
+        readonly onPress?: () => void;
+      }>;
+      const keepScanning = buttons.find((item) => item.text === "Keep scanning");
+      expect(keepScanning?.onPress).toBeDefined();
+      act(() => {
+        keepScanning!.onPress!();
+      });
+      act(() => {
+        harness.lastBarcodeScan?.({ data: "https://t3.codes/mobile" });
+      });
+      expect(harness.alert).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  } finally {
+    harness.cloudConfigured = false;
+    act(() => root.unmount());
+  }
+});
+
+it("goes straight to direct pairing for Add route even when cloud is configured", () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  vi.stubGlobal("__DEV__", false);
+  harness.cloudConfigured = true;
+  const el = document.createElement("div");
+  const root = createRoot(el);
+  try {
+    act(() =>
+      root.render(<ConnectionsNewRouteScreen route={{ params: { routeFor: "env-1" as never } }} />),
+    );
+    expect(el.textContent).not.toContain("T3 Connect First");
+    expect(el.querySelector('input[aria-label="Address"]')).not.toBeNull();
+  } finally {
+    harness.cloudConfigured = false;
+    act(() => root.unmount());
   }
 });

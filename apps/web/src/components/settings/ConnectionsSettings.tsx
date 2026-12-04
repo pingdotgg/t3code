@@ -3,7 +3,7 @@ import { m as resolveMessage } from "~/i18n/messages";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { SessionPermissions } from "./SessionPermissions";
 import { useSearch } from "@tanstack/react-router";
-import { ChevronRightIcon, EllipsisIcon } from "lucide-react";
+import { ChevronRightIcon, EllipsisIcon, SmartphoneIcon } from "lucide-react";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { type ReactNode, useState } from "react";
 import { T, useGT, useMessages, Var, plural, part } from "gt-react";
@@ -96,6 +96,7 @@ import {
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
+import { openConnectPhone } from "~/cloud/phoneConnectFlow";
 import { RemoveT3ConnectEnvironmentDialog } from "../clerk/RemoveT3ConnectEnvironmentDialog";
 import { authEnvironment } from "~/state/auth";
 import { environmentCatalog } from "~/connection/catalog";
@@ -1289,6 +1290,24 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
       {accessEnvironmentPicker}
       {accessEnvironmentId !== null ? (
         <>
+          <SettingsSection
+            {...searchableSetting("connect-phone")}
+            icon={<SmartphoneIcon aria-hidden className="size-4" />}
+          >
+            <SettingsRow
+              title={gt`Connect your phone`}
+              description={gt`Reach this computer from iPhone, iPad, or Android with T3 Connect or direct pairing.`}
+              control={
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => openConnectPhone(accessEnvironmentId)}
+                >
+                  <T>Set up</T>
+                </Button>
+              }
+            />
+          </SettingsSection>
           <SettingsSection
             {...searchableSetting("connections-environment")}
             title={

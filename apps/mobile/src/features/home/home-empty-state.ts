@@ -3,7 +3,10 @@ import { msg } from "gt-react-native";
 import { m, type MessageResolver } from "../../i18n/messages";
 import { isWorkspaceCatalogPending, type WorkspaceState } from "../../state/workspaceModel";
 
+export type HomeEmptyStateKind = "loading" | "first-run" | "recovery" | "empty";
+
 export interface HomeEmptyState {
+  readonly kind: HomeEmptyStateKind;
   readonly title: string;
   readonly detail: string;
   readonly loading: boolean;
@@ -29,6 +32,7 @@ function deriveEmptyState(
 ): Omit<HomeEmptyState, "showsAddEnvironment"> {
   if (catalogState.isLoadingConnections) {
     return {
+      kind: "loading",
       title: resolve(msg("Loading environments")),
       detail: resolve(msg("Checking saved environments on this device.")),
       loading: true,
@@ -37,6 +41,7 @@ function deriveEmptyState(
 
   if (!catalogState.hasConnections) {
     return {
+      kind: "first-run",
       title: resolve(msg("No environments connected")),
       detail: resolve(msg("Add an environment to load projects and start coding sessions.")),
       loading: false,
@@ -51,6 +56,7 @@ function deriveEmptyState(
     !catalogState.hasLoadedShellSnapshot
   ) {
     return {
+      kind: "recovery",
       title:
         catalogState.connectionState === "unsupported"
           ? resolve(msg("Client not supported"))
@@ -68,6 +74,7 @@ function deriveEmptyState(
 
   if (isWorkspaceCatalogPending(catalogState)) {
     return {
+      kind: "loading",
       title: catalogState.hasReadyEnvironment
         ? resolve(msg("Loading threads"))
         : resolve(msg("Connecting to environment")),
@@ -78,6 +85,7 @@ function deriveEmptyState(
 
   if (projectCount === 0 && catalogState.hasLoadedShellSnapshot) {
     return {
+      kind: "empty",
       title: resolve(msg("No projects found")),
       detail: resolve(msg("The connected environment did not report any projects.")),
       loading: false,
@@ -85,6 +93,7 @@ function deriveEmptyState(
   }
 
   return {
+    kind: "empty",
     title: resolve(msg("No threads yet")),
     detail: resolve(
       msg("Create a task to start a new coding runtime in one of your connected projects."),

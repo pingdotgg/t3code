@@ -663,6 +663,102 @@ describe("RelayEnvironmentDiscovery", () => {
     }),
   );
 
+  it.effect(
+    "checks status only for newly arrived registrations while keeping existing hosts intact",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Ref.set(harness.listedEnvironments, [environments[0]!]);
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          const requests = yield* Ref.get(harness.statusRequests);
+          yield* Deferred.succeed(
+            requests.get(environments[0]!.environmentId)!,
+            status(environments[0]!, "online"),
+          );
+          yield* Effect.yieldNow;
+          yield* discovery.refresh;
+          expect(yield* Ref.get(harness.statusCalls)).toBe(1);
+
+          yield* Ref.set(harness.listedEnvironments, environments);
+          const checkFiber = yield* Effect.forkChild(discovery.checkRegistrations);
+          const incremental = yield* SubscriptionRef.changes(discovery.state).pipe(
+            Stream.filter((state) => state.environments.size === 2),
+            Stream.runHead,
+            Effect.map(Option.getOrThrow),
+          );
+          // The existing environment stays online without being cleared or re-probed.
+          expect(incremental.environments.get(environments[0]!.environmentId)?.availability).toBe(
+            "online",
+          );
+          expect(incremental.environments.get(environments[1]!.environmentId)?.availability).toBe(
+            "checking",
+          );
+
+          yield* Deferred.succeed(
+            requests.get(environments[1]!.environmentId)!,
+            status(environments[1]!, "online"),
+          );
+          yield* Fiber.join(checkFiber);
+
+          expect(yield* Ref.get(harness.statusCalls)).toBe(2);
+          const after = yield* SubscriptionRef.get(discovery.state);
+          expect(after.environments.get(environments[1]!.environmentId)?.availability).toBe(
+            "online",
+          );
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
+  it.effect(
+    "rechecks offline hosts on registration polls without re-probing already online hosts",
+    () =>
+      Effect.gen(function* () {
+        const harness = yield* makeHarness();
+        yield* Effect.gen(function* () {
+          const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+          const requests = yield* Ref.get(harness.statusRequests);
+          yield* Deferred.succeed(
+            requests.get(environments[0]!.environmentId)!,
+            status(environments[0]!, "online"),
+          );
+          yield* Deferred.succeed(
+            requests.get(environments[1]!.environmentId)!,
+            status(environments[1]!, "offline"),
+          );
+          yield* Effect.yieldNow;
+          yield* discovery.refresh;
+          expect(yield* Ref.get(harness.statusCalls)).toBe(2);
+          expect(
+            (yield* SubscriptionRef.get(discovery.state)).environments.get(
+              environments[1]!.environmentId,
+            )?.availability,
+          ).toBe("offline");
+
+          // Prepare a fresh status response for env1 coming online; env0 stays healthy.
+          const nextEnv1 = yield* Deferred.make<
+            RelayEnvironmentStatusResponse,
+            ManagedRelay.ManagedRelayClientError
+          >();
+          yield* Deferred.succeed(nextEnv1, status(environments[1]!, "online"));
+          yield* Ref.update(harness.statusRequests, (current) =>
+            new Map(current).set(environments[1]!.environmentId, nextEnv1),
+          );
+
+          yield* discovery.checkRegistrations;
+          // Only the offline host was re-probed (2 -> 3, not 4).
+          expect(yield* Ref.get(harness.statusCalls)).toBe(3);
+          const after = yield* SubscriptionRef.get(discovery.state);
+          expect(after.environments.get(environments[0]!.environmentId)?.availability).toBe(
+            "online",
+          );
+          expect(after.environments.get(environments[1]!.environmentId)?.availability).toBe(
+            "online",
+          );
+        }).pipe(Effect.provide(harness.layer), Effect.scoped);
+      }),
+  );
+
   it.effect("settles to a clean empty state when refreshed while signed out", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness();

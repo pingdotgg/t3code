@@ -41,10 +41,20 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
       ),
   });
 
+  const checkRegistrations = createRuntimeCommand(runtime, {
+    label: "relay-environment-discovery:check-registrations",
+    concurrency: { mode: "singleFlight", key: () => "check-registrations" },
+    execute: (_input: void) =>
+      RelayEnvironmentDiscovery.RelayEnvironmentDiscovery.pipe(
+        Effect.flatMap((discovery) => discovery.checkRegistrations),
+      ),
+  });
+
   return {
     stateAtom,
     stateValueAtom,
     refresh,
     refreshAfterMutation,
+    checkRegistrations,
   };
 }

@@ -3,6 +3,7 @@ import {
   RelayConnectionRegistration,
   RelayConnectionTarget,
 } from "@t3tools/client-runtime/connection";
+import { disambiguateRelayEnvironmentLabels } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type {
   RelayClientEnvironmentRecord,
@@ -49,6 +50,9 @@ export function useConnectionController() {
     relayEnvironmentDiscovery.refresh,
     "relay environment refresh",
   );
+  const checkRelayRegistrations = useAtomCommand(relayEnvironmentDiscovery.checkRegistrations, {
+    reportFailure: false,
+  });
 
   const registeredIds = useMemo(
     () => relayManagedEnvironmentIds(connectedEnvironments),
@@ -64,6 +68,10 @@ export function useConnectionController() {
         traceId: Option.getOrNull(entry.error)?.traceId ?? null,
       })),
     [discovery.environments, messages],
+  );
+  const relayEnvironmentLabels = useMemo(
+    () => disambiguateRelayEnvironmentLabels(relayEnvironments.map((entry) => entry.environment)),
+    [relayEnvironments],
   );
   const availableRelayEnvironments = useMemo(
     () => relayEnvironments.filter((entry) => !registeredIds.has(entry.environment.environmentId)),
@@ -100,9 +108,12 @@ export function useConnectionController() {
 
   return {
     connectedEnvironments,
+    relayManagedIds: registeredIds,
     relayEnvironments,
+    relayEnvironmentLabels,
     availableRelayEnvironments,
     relayDiscovery: {
+      isListed: discovery.listed,
       isRefreshing: discovery.refreshing,
       isOffline: discovery.offline,
       error: errorDisplayMessage(Option.getOrNull(discovery.error), messages),
@@ -114,5 +125,6 @@ export function useConnectionController() {
     setEnvironmentEnabled,
     updateEnvironment,
     refreshRelayEnvironments,
+    checkRelayRegistrations,
   };
 }

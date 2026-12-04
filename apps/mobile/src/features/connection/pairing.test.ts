@@ -1,7 +1,12 @@
 import { resolveRemotePairingTarget } from "@t3tools/shared/remote";
 import { describe, expect, it } from "vite-plus/test";
 
-import { buildPairingUrl, extractPairingUrlFromQrPayload, parsePairingUrl } from "./pairing";
+import {
+  buildPairingUrl,
+  extractPairingUrlFromQrPayload,
+  PairingQrAppDownloadUrlError,
+  parsePairingUrl,
+} from "./pairing";
 
 describe("buildPairingUrl", () => {
   it("uses HTTP for a schemeless IP address", () => {
@@ -44,6 +49,15 @@ describe("extractPairingUrlFromQrPayload", () => {
         "t3code://pair?pairingUrl=https%3A%2F%2Fremote.example.com%2Fpair%23token%3Dpairing-token",
       ),
     ).toBe("https://remote.example.com/pair#token=pairing-token");
+  });
+
+  it.each([
+    "https://t3.codes/mobile",
+    "https://t3.codes/download",
+    "https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824",
+    "https://play.google.com/store/apps/details?id=com.t3tools.t3code",
+  ])("rejects app download store URL %s with a clear recovery error", (url) => {
+    expect(() => extractPairingUrlFromQrPayload(url)).toThrow(PairingQrAppDownloadUrlError);
   });
 });
 

@@ -83,6 +83,7 @@ import {
   PinIcon,
   PinOffIcon,
   PlugIcon,
+  SmartphoneIcon,
   SquarePenIcon,
   TextSearchIcon,
   UserPlusIcon,
@@ -280,6 +281,7 @@ import { ProjectFilePicker } from "./files/ProjectFilePicker";
 import { openLinkPullRequestDialog } from "./pullRequest/LinkPullRequestDialog";
 import { canShareWithGuestAtom } from "./chat/guestShareAvailability";
 import { openGuestShareDialog } from "./chat/guestShareDialogState";
+import { openConnectPhone } from "~/cloud/phoneConnectFlow";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
@@ -1847,6 +1849,33 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:connect-phone",
+    searchTerms: [
+      "phone",
+      "mobile",
+      "iphone",
+      "ipad",
+      "ios",
+      "android",
+      "pair",
+      "qr",
+      "t3 connect",
+      "app",
+    ],
+    title: gt`Connect your phone`,
+    icon: <SmartphoneIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      openConnectPhone(
+        currentProjectEnvironmentId ??
+          (paletteRouteTarget?.kind === "server"
+            ? paletteRouteTarget.threadRef.environmentId
+            : null),
+      );
+    },
+  });
 
   actionItems.push({
     kind: "action",

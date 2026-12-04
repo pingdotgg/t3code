@@ -239,7 +239,7 @@ describe("codexCardProvider", () => {
 });
 
 describe("welcomeOffersPhone", () => {
-  it("offers the phone only through T3 Connect on the primary computer, and only when allowed", () => {
+  it("offers the phone on the primary computer when T3 Connect or direct pairing is allowed", () => {
     const policy = (limits: ManagedPolicySummary["limits"]): ManagedPolicySummary => ({
       organization: "Acme",
       lockedSettings: [],
@@ -250,16 +250,20 @@ describe("welcomeOffersPhone", () => {
         isPrimary: true,
         cloud: true,
         canShare: true,
+        canDirectPair: false,
         policy: undefined,
         ...input,
       });
 
     expect(offers({})).toBe(true);
-    // There is no pairing-code fallback; without T3 Connect the page leaves the phone out.
+    // Without T3 Connect or direct pairing permission, the page leaves the phone out.
     expect(offers({ cloud: false })).toBe(false);
     expect(offers({ canShare: false })).toBe(false);
     expect(offers({ policy: policy({ connect: false }) })).toBe(false);
-    expect(offers({ policy: policy({ clients: ["desktop"] }) })).toBe(false);
-    expect(offers({ isPrimary: false })).toBe(false);
+    // When direct pairing is allowed, Welcome keeps the Phone entry point for the Advanced flow.
+    expect(offers({ cloud: false, canDirectPair: true })).toBe(true);
+    expect(offers({ policy: policy({ connect: false }), canDirectPair: true })).toBe(true);
+    expect(offers({ policy: policy({ clients: ["desktop"] }), canDirectPair: true })).toBe(false);
+    expect(offers({ isPrimary: false, canDirectPair: true })).toBe(false);
   });
 });

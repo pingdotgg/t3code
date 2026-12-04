@@ -1,4 +1,7 @@
-import type { EnvironmentCloudLinkStateResult } from "@t3tools/contracts";
+import type {
+  EnvironmentCloudLinkStateResult,
+  EnvironmentConnectReachability,
+} from "@t3tools/contracts";
 import type {
   RelayManagedEndpoint,
   RelayManagedEndpointProviderKind,
@@ -68,6 +71,73 @@ export type T3ConnectTurnOn =
  * Settings and the MCP wizard share this, so a Turn on control shows only where linking works.
  * `linkableHere` is the environment's own answer for this session (its link state).
  */
+export type CloudLinkOwnershipState =
+  | { readonly kind: "loading" }
+  | { readonly kind: "error"; readonly message: string }
+  | { readonly kind: "unlinked" }
+  | { readonly kind: "revoked" }
+  | { readonly kind: "other-account"; readonly linkedUserId: string }
+  | { readonly kind: "unknown-owner" }
+  | { readonly kind: "activity-only" }
+  | { readonly kind: "checking-reachability" }
+  | {
+      readonly kind: "unreachable";
+      readonly reachability: Extract<
+        EnvironmentConnectReachability,
+        { readonly status: "unreachable" }
+      >;
+    }
+  | {
+      readonly kind: "ready";
+      readonly reachability: Extract<
+        EnvironmentConnectReachability,
+        { readonly status: "reachable" }
+      >;
+    };
+
+/**
+ * Compares the host's linked account ID against the signed-in T3 account before reporting it
+ * ready. Shared by Connect your phone, Welcome, and Settings so every surface agrees.
+ */
+export function resolveCloudLinkOwnership(input: {
+  readonly linkData: EnvironmentCloudLinkStateResult | null;
+  readonly signedInUserId: string | null | undefined;
+  readonly relayProviderKind: RelayManagedEndpointProviderKind | undefined;
+  readonly error: string | null;
+}): CloudLinkOwnershipState {
+  if (input.error !== null) {
+    return { kind: "error", message: input.error };
+  }
+  const { linkData } = input;
+  if (linkData === null) {
+    return { kind: "loading" };
+  }
+  if (linkData.linkRevoked === true) {
+    return { kind: "revoked" };
+  }
+  if (!linkData.linked) {
+    return { kind: "unlinked" };
+  }
+  if (input.signedInUserId) {
+    if (linkData.cloudUserId === null) {
+      return { kind: "unknown-owner" };
+    }
+    if (linkData.cloudUserId !== input.signedInUserId) {
+      return { kind: "other-account", linkedUserId: linkData.cloudUserId };
+    }
+  }
+  if (!isManagedTunnelActive(linkData, input.relayProviderKind)) {
+    return { kind: "activity-only" };
+  }
+  if (linkData.reachability?.status === "reachable") {
+    return { kind: "ready", reachability: linkData.reachability };
+  }
+  if (linkData.reachability?.status === "unreachable") {
+    return { kind: "unreachable", reachability: linkData.reachability };
+  }
+  return { kind: "checking-reachability" };
+}
+
 export function resolveT3ConnectTurnOn(input: {
   readonly linkableHere: boolean;
   readonly cloudConfigured: boolean;

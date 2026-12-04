@@ -1,5 +1,6 @@
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 
+import { openConnectPhone } from "~/cloud/phoneConnectFlow";
 import { AndroidIcon, AppleIcon } from "../Icons";
 import { Button } from "../ui/button";
 import { Popover, PopoverPopup, PopoverTitle, PopoverTrigger } from "../ui/popover";
@@ -31,7 +32,10 @@ export function MobileAppSettingsRow() {
       {...searchableSetting("mobile-app")}
       description={gt`Connect to your server from your phone or tablet.`}
       control={
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <Button size="sm" variant="default" onClick={() => openConnectPhone(null)}>
+            <T>Set up</T>
+          </Button>
           {stores.map(({ label, store, url, Icon }) => (
             <Popover key={store}>
               <PopoverTrigger render={<Button size="sm" variant="outline" />}>

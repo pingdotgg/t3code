@@ -32,7 +32,11 @@ import {
 } from "./linkEnvironmentAtoms";
 import { readCachedCloudLinkState, useCloudLinkState } from "./cloudLinkState";
 import { resolveRelayClerkTokenOptions } from "./publicConfig";
-import { cloudChangeReplacesLink, isManagedTunnelActive } from "./t3ConnectState";
+import {
+  cloudChangeReplacesLink,
+  isManagedTunnelActive,
+  resolveCloudLinkOwnership,
+} from "./t3ConnectState";
 
 export interface CloudLinkDesiredState {
   readonly managedTunnel: boolean;
@@ -54,7 +58,7 @@ function tunnelLimitFromLinkFailure(cause: unknown): number | null {
 }
 
 export function useCloudLinkController(environmentId: EnvironmentId | null) {
-  const { getToken, isSignedIn } = useAuth();
+  const { getToken, isSignedIn, userId } = useAuth();
   const refreshRelayEnvironments = useAtomCommand(relayEnvironmentDiscovery.refresh, {
     reportFailure: false,
   });
@@ -249,9 +253,18 @@ export function useCloudLinkController(environmentId: EnvironmentId | null) {
     return true;
   };
 
+  const ownership = resolveCloudLinkOwnership({
+    linkData,
+    signedInUserId: userId,
+    relayProviderKind,
+    error: cloudLinkState.error,
+  });
+
   return {
     isSignedIn,
+    userId,
     linkState: cloudLinkState,
+    ownership,
     linked,
     linkRevoked,
     managedTunnelActive,

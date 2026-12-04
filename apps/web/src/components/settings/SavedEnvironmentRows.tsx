@@ -639,6 +639,7 @@ function ConfiguredCloudLinkRow({
   const {
     isSignedIn,
     linkState: cloudLinkState,
+    ownership,
     linkRevoked,
     managedTunnelActive,
     managedTunnelOutOfSync,
@@ -792,17 +793,21 @@ function ConfiguredCloudLinkRow({
               ? connectDenial
               : signedOut
                 ? gt`Sign in to make this environment available to your other devices through T3 Connect.`
-                : linkRevoked
-                  ? gt`This environment was removed from T3 Connect. Turn it on to link it again.`
-                  : managedTunnelActive
-                    ? reachability?.status === "unreachable"
-                      ? gt`T3 Connect is on, but other devices cannot reach this environment.`
-                      : reachability?.status === "reachable"
-                        ? gt`This environment is available to your other devices through T3 Connect.`
-                        : gt`T3 Connect is on. Reachability has not been checked yet.`
-                    : managedTunnelOutOfSync
-                      ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
-                      : gt`Make this environment available to your other devices through T3 Connect.`
+                : ownership.kind === "other-account"
+                  ? gt`This environment is linked to another T3 account. Turn T3 Connect off to unlink it before switching accounts.`
+                  : ownership.kind === "unknown-owner"
+                    ? gt`T3 Connect is linked, but the owning T3 account could not be verified.`
+                    : linkRevoked
+                      ? gt`This environment was removed from T3 Connect. Turn it on to link it again.`
+                      : managedTunnelActive
+                        ? reachability?.status === "unreachable"
+                          ? gt`T3 Connect is on, but other devices cannot reach this environment.`
+                          : reachability?.status === "reachable"
+                            ? gt`This environment is available to your other devices through T3 Connect.`
+                            : gt`T3 Connect is on. Reachability has not been checked yet.`
+                        : managedTunnelOutOfSync
+                          ? gt`T3 Connect is out of sync. This environment is linked only to publish agent activity, so other devices cannot connect. Turn T3 Connect on to repair it.`
+                          : gt`Make this environment available to your other devices through T3 Connect.`
           }
           status={operationError ?? cloudLinkState.error ?? reachabilityStatus}
           managed={managedTunnelActive ? undefined : connectDenial}

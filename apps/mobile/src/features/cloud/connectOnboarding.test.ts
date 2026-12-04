@@ -17,9 +17,15 @@ vi.mock("./connectOnboardingOptOut", () => ({
     Promise.resolve(optOut.optedOut.has(accountId)),
 }));
 
-import { clearConnectOnboardingRequest, requestConnectOnboarding } from "./connectOnboarding";
+import {
+  beginPhoneSetupAuth,
+  clearConnectOnboardingRequest,
+  endPhoneSetupAuth,
+  requestConnectOnboarding,
+} from "./connectOnboarding";
 
 afterEach(() => {
+  endPhoneSetupAuth();
   clearConnectOnboardingRequest();
   optOut.optedOut.clear();
   navigation.navigate.mockReset();
@@ -70,5 +76,26 @@ describe("requestConnectOnboarding", () => {
     clearConnectOnboardingRequest();
     for (const navigate of navigation.queue.splice(0)) navigate();
     expect(navigation.navigate).not.toHaveBeenCalled();
+  });
+
+  it("skips the general sheet once when phone setup owns sign-in, then resumes normal behavior", async () => {
+    vi.useFakeTimers();
+    beginPhoneSetupAuth();
+    requestConnectOnboarding("account-1");
+    await vi.runAllTimersAsync();
+    expect(navigation.navigate).not.toHaveBeenCalled();
+
+    requestConnectOnboarding("account-2");
+    await vi.runAllTimersAsync();
+    expect(navigation.navigate).toHaveBeenCalledExactlyOnceWith("ConnectOnboarding");
+  });
+
+  it("restores normal onboarding when phone setup sign-in is cancelled", async () => {
+    vi.useFakeTimers();
+    beginPhoneSetupAuth();
+    endPhoneSetupAuth();
+    requestConnectOnboarding("account-1");
+    await vi.runAllTimersAsync();
+    expect(navigation.navigate).toHaveBeenCalledExactlyOnceWith("ConnectOnboarding");
   });
 });

@@ -1019,7 +1019,7 @@ export const SETTINGS_SEARCH_ITEMS = [
     id: "mobile-app",
     title: msg("Mobile app"),
     to: "/settings/about",
-    searchTerms: [msg("phone tablet iPhone iPad iOS Android App Store Google Play QR")],
+    searchTerms: [msg("tablet iPhone iPad iOS Android App Store Google Play download QR")],
   },
   {
     id: "welcome-page",
@@ -1450,6 +1450,12 @@ export const SETTINGS_SEARCH_ITEMS = [
     windowsOnly: true,
     localBackendManagementOnly: true,
     wslAvailableOnly: true,
+  },
+  {
+    id: "connect-phone",
+    title: msg("Phone"),
+    to: "/settings/access",
+    searchTerms: [msg("connect your phone mobile iphone ipad ios android pair qr t3 connect")],
   },
   {
     id: "t3-connect",

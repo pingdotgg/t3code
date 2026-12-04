@@ -12750,10 +12750,7 @@
   ],
   "7f07dbeb56cf7789": ["Kunde inte kontrollera projekten igen. ", ["error"]],
   "37594e7aadec2c39": "Telefon",
-  "a561dea696a57dbd": "T3 Code-appen för iPhone och Android",
   "d555ef79e7e50037": "Kontrollera T3 Connect",
-  "13cf23e550bff7c3": "T3 Connect är på, men appen kan inte nå den här datorn.",
-  "2a87380f9cfca8b4": "Inloggad. Dela den här datorn så att appen kan nå den.",
   "1f756cddcf5cbbd2": "Kunde inte spara Codex-konfigurationen",
   "cbd74fb932556cd7": "Granska kommandot och tryck sedan på Enter för att köra det.",
   "e0d076c5eb27f9e9": "Kunde inte öppna konfigurationsterminalen.",
@@ -12877,11 +12874,6 @@
     "-historik"
   ],
   "0070a15f6b693068": "Använd T3 Code på telefonen",
-  "37c66042ce1906da": "Skanna med telefonen för att skaffa appen.",
-  "1b4364ef89b07f35": "Kunde inte kontrollera T3 Connect.",
-  "7b10d40dd15938e5": "Din telefon kan nå den här datorn. Logga in i appen med samma konto.",
-  "8330812e7b81f020": "T3 Connect är på för den här datorn. Logga in i appen med samma konto.",
-  "b625d6ba3be34a56": "Logga in på T3 Connect här och sedan i appen med samma konto.",
   "2eb756ce7da7d95d": "Redo",
   "fc05a3512bf05489": "Kontrollerar…",
   "8ea6b18a95b11d41": [
@@ -15110,14 +15102,28 @@
     "+ resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3a11ba8042e776cd": [
     ["results"],
     " resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
@@ -20597,7 +20603,6 @@
   "57e546f4a6e5972e": "Kommandot t3",
   "53950e7deed2d40e": "cli terminal skal sökväg installera kommandorad",
   "91b2507cf21becbe": "Mobilapp",
-  "9fd00997254ee3c0": "telefon surfplatta iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Välkomstsida",
   "52cc0414cbdbfbcf": "introduktion konfiguration första start kom igång agenter importera projekt",
   "c3bdc69d53bbc007": "Integritetspolicy",
@@ -22274,5 +22279,179 @@
         "other": [["count"], " till väntar utanför det här filtret."]
       }
     ]
-  ]
+  ],
+  "5f906399845f916b": "E-post",
+  "39dcaae5aaba67af": "Passkey",
+  "cd543cbb21822d68": "Anslut din telefon",
+  "aff55ca50ed15d79": "Ladda ner T3 Code från t3.codes/mobile",
+  "c56b210629aa3cd9": ["Senast använt här · ", ["method"]],
+  "56d96d5f5b2a0751": "T3 Connect-konto",
+  "f029589317fc9d5d": "Logga ut från T3 Connect på den här enheten?\nOm du loggar ut tas det här kontots T3 Connect-rutter bort från den här klienten.",
+  "017c4a5cf3e52d94": [
+    "Använd T3 Connect för att nå ",
+    ["environment"],
+    " varifrån som helst. Dina agenter fortsätter köra här."
+  ],
+  "b81405fc5258d1d9": [
+    "Den här anslutningen kan inte kontrollera T3 Connect-inställningarna på ",
+    ["environment"],
+    "."
+  ],
+  "5f6873f8765bbb5a": [
+    ["device"],
+    " är ansluten till ",
+    ["environment"],
+    ". Håll den här datorn vaken och T3 Code igång."
+  ],
+  "ea28e8a9532f98b5": [["environment"], " är kopplad till ett annat T3-konto."],
+  "11fceb07dae7ebf4": ["Kunde inte verifiera vilket T3-konto som äger ", ["environment"], "."],
+  "8dc163085a7d0a05": [
+    ["environment"],
+    " publicerar bara agentaktivitet just nu. Dela den så att enheter på det här T3 Connect-kontot kan öppna trådar."
+  ],
+  "e9eee68b96d26232": [
+    ["environment"],
+    " togs bort från T3 Connect. Dela den igen så att enheter på det här T3 Connect-kontot kan nå den."
+  ],
+  "28f41d7fd286fbbc": [
+    "Andra enheter som är inloggade på det här T3 Connect-kontot kan komma åt ",
+    ["environment"],
+    "."
+  ],
+  "d182cb86df96b0e5": ["Dela ", ["environment"]],
+  "f3801b3fa2799b45": ["Kontrollerar anslutningen till ", ["environment"], "…"],
+  "81ff820787f36418": ["T3 Connect är på, men din telefon kan inte nå ", ["environment"], "."],
+  "25d43dc466f385f5": [["environment"], " är redo"],
+  "cbe4e6087cd7a76c": ["Dela ", ["environment"], "?"],
+  "c74caa9b2dfeaade": "Logga in på T3 Code på din telefon med det här kontot.",
+  "120914d9f8fe4a62": "Kunde inte aktivera nätverksåtkomst.",
+  "22c058dcfd883ee0": "Kunde inte skapa parkopplingslänk.",
+  "0282582794a379cd": "Kunde inte återkalla parkopplingslänk.",
+  "bbeaf7830d38bb92": "Aktivera och starta om",
+  "a714725a38e66dd4": [
+    "Din telefon behöver ett sätt att nå ",
+    ["environment"],
+    ". Använd samma lokala nätverk eller Tailscale."
+  ],
+  "14f6374b0cb851f5": "Bara den här datorn kan ansluta just nu. Starta T3 Code med en icke-loopback-värd (t.ex. t3 serve --lan eller t3 pair) eller aktivera Tailscale.",
+  "07a93a13a1f59eb9": [
+    "Den här anslutningen kan inte skapa parkopplingslänkar för ",
+    ["environment"],
+    "."
+  ],
+  "bed82fc550d17cdd": "Skapa ny parkopplings-QR",
+  "5575be23ab056e9b": "Skapa ny parkopplingskod",
+  "85a52700c61c0ced": "Adress",
+  "3bced00ccb0cbce9": "Engångs-QR-kod för parkoppling",
+  "532e5cd68a9b0d41": "Återkalla länk",
+  "5477ac2e2f842270": [
+    "Använd ",
+    ["route"],
+    " på ditt lokala nätverk eller Tailscale. Välj Avancerat i T3 Code på din telefon."
+  ],
+  "43ab2d64328f7d1c": "Skapa en engångskod för parkoppling med Standard-åtkomst. Välj Avancerat i T3 Code på din telefon.",
+  "e9abb10688932a4e": "Skapa parkopplings-QR",
+  "cc475aee78fde0c9": "Skapa parkopplingskod",
+  "fcc02c5a9493db9e": ["Parkoppla med ", ["environment"]],
+  "67dfee7b282a4005": "Parkoppla över ditt nätverk",
+  "dec8a9bdf3bcd653": "Anslut din telefon",
+  "09a6a15c4f3cc83f": "Starta T3 Code på en dator först och anslut sedan din telefon till samma konto.",
+  "ec03d1e08baa2049": "Anslut en miljö först för att parkoppla din telefon med den.",
+  "c2e5b30b120b454e": "Den valda datorn är inte längre tillgänglig. Välj en dator för att fortsätta.",
+  "f7adcfd3c0e5d66f": "Välj vilken dator du vill nå från din telefon.",
+  "38795118e10818d4": "Skaffa T3 Code-appen",
+  "7ed4970bfaf45323": "Skanna med telefonens kameraapp för att öppna nedladdningssidan.",
+  "383f3ae71f4af33f": "Endast nedladdning",
+  "4364880ba17f7ae2": "Redan installerad? Öppna T3 Code på telefonen och logga in på T3 Connect.",
+  "32eaf7461056a4c6": "Tillbaka till konfigurationen",
+  "4941e2f0833d151b": "Byt",
+  "78bad7a7fdcb1449": "Skaffa appen",
+  "029e00e61146edd6": "Rekommenderat · T3 Connect",
+  "d2a4457ad79352c6": [
+    "Aktivera T3 Connect direkt på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ", eller använd Avancerat för att parkoppla över ditt nätverk."
+  ],
+  "708acb9b2b0b1b98": "Är det här din telefon?",
+  "0577fb5bae5ae108": "Jämför med koden på din telefon. Godkänn bara om båda koderna matchar.",
+  "714148a6f009fcba": "Hantera enheter i Delning och åtkomst",
+  "1f2ec8bf8f428612": "En telefon anslöt",
+  "33abf679ed42adcc": "Mobilsession aktiv",
+  "99a19d8657d5a9e1": "Anslut en annan telefon",
+  "3de4d089bb0d7247": "Hantera enheter",
+  "1c3206dbbd1eb85e": "Koppla bort den i Delning och åtkomst innan du byter konto, eller logga in med det ursprungliga T3-kontot.",
+  "58867713dfd19e47": "Granska i Delning och åtkomst",
+  "b99366cdb01e933a": "Logga in med ett annat konto",
+  "febebc84cf5efb6a": [
+    "Kontrollera kopplingen i Delning och åtkomst eller uppdatera T3 Code på",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "841619d4e7c83c85": [
+    "Aktivera T3 Connect direkt på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ":"
+  ],
+  "61ed6a6b897b16e8": [
+    "Starta sedan om T3 Code på ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "ae5855f2ba30a42b": "Delar…",
+  "997278a56e30dbec": "Öppna Delning och åtkomst",
+  "abb83086d8b616db": [
+    "On your phone, tap",
+    " ",
+    {
+      "t": "strong",
+      "i": 1,
+      "c": [
+        "Open ",
+        {
+          "i": 2,
+          "v": "v"
+        }
+      ]
+    },
+    "."
+  ],
+  "d63daeac599bc28e": "I en äldre mobilapp trycker du på Lägg till miljö → Logga in på T3 Connect.",
+  "5f666bfc5bb3a0c0": "Andra enheter i det här nätverket kan nå T3 Code. Endast parkopplade enheter får åtkomst. T3 Code startas om.",
+  "775a1726d1022f4a": "Nätverksåtkomst",
+  "eaad3e8fd18c717a": "Granska nätverksåtkomst",
+  "8aeeb7991a54e165": "Den här parkopplingslänken är stängd. Skapa en ny engångslänk för att försöka igen.",
+  "92a189ecfc301409": "Skanna i T3 Code",
+  "847204bebb93e340": "I T3 Code på telefonen trycker du på Avancerat och sedan Skanna parkopplings-QR.",
+  "69e0cfbd004ca903": "Ange adress och kod",
+  "1026c05b7ed8a0cf": "I T3 Code på telefonen trycker du på Avancerat och anger datorns nåbara adress tillsammans med den här engångskoden.",
+  "9e109c35640ebb99": "Standard-åtkomst",
+  "0c2bdc57fa382a25": "Anpassade behörigheter i Delning och åtkomst",
+  "e6b12f50c7cdad66": "Tillbaka till T3 Connect",
+  "ed86487a9a0208d1": "Anslut med T3 Connect eller parkoppla över ditt nätverk.",
+  "14eedcccbbeb2846": "Kontrollerar T3 Connect…",
+  "90148e203d21782d": "Din telefon kan nå den här datorn.",
+  "3c710dd50c344b61": "Kopplad till ett annat T3-konto.",
+  "bf1e95ef4467a699": "Kunde inte verifiera vilket T3-konto som äger den här datorn.",
+  "2bab5fde8917c776": "T3 Connect är på, men din telefon kan inte nå den här datorn.",
+  "c89ae922b6c3c381": "Inloggad. Dela den här datorn så att din telefon kan nå den.",
+  "d3577877f7b7f9fc": "Öppna",
+  "4e3a1d8cc71f7460": "Parkoppla över ditt lokala nätverk eller Tailscale.",
+  "8afb757287877df3": "Nå den här datorn från iPhone, iPad eller Android med T3 Connect eller direkt parkoppling.",
+  "734a63677b98045e": "Den här miljön är kopplad till ett annat T3-konto. Stäng av T3 Connect för att koppla bort den innan du byter konto.",
+  "ceaaf2b911e27d7b": "T3 Connect är kopplat, men ägarkontot kunde inte verifieras.",
+  "77e1dc6f127a829e": "surfplatta iPhone iPad iOS Android App Store Google Play ladda ner QR",
+  "7178e15e020e826d": "anslut telefon mobil iphone ipad ios android parkoppla qr t3 connect"
 }
