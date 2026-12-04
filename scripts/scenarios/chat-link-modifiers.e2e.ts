@@ -1,3 +1,4 @@
+// @effect-diagnostics nodeBuiltinImport:off -- The scenario rewrites a dev Replay recording.
 /// <reference lib="dom" />
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -64,6 +65,7 @@ test(
           "t3code:client-settings:v1",
           JSON.stringify({ browserLinkTarget: "app" }),
         );
+        return null;
       });
       const results = [];
       for (const modifier of ["Shift", "Alt", "plain"] as const) {
@@ -82,6 +84,7 @@ test(
             (event) => {
               if (!(event.target instanceof Element) || !event.target.closest(`a[href="${href}"]`))
                 return;
+              // @effect-diagnostics-next-line globalTimers:off - This callback runs inside the browser.
               setTimeout(() => {
                 document.documentElement.setAttribute(
                   "data-link-prevented",
@@ -91,6 +94,7 @@ test(
             },
             { once: true, capture: true },
           );
+          return null;
         }, url);
         if (modifier !== "plain") await browser.keyboard.down(modifier);
         try {
