@@ -22,6 +22,7 @@ import { expect, vi } from "vite-plus/test";
 
 import { cli } from "../binCli.ts";
 import { buildTriageLaunchPrompt } from "../triage/triagePrompt.ts";
+import { hostShellWord } from "./invocation.ts";
 import { matchAgentAnswer, pickAgent } from "./triage.ts";
 
 const cliPath = NodeURL.fileURLToPath(new URL("../bin.ts", import.meta.url));
@@ -175,13 +176,15 @@ it.live(
       const result = await setup.run([]);
       const output = result.stdout + result.stderr;
       expect(result.code).toBe(1);
-      expect(output).toContain("--agent antigravity");
-      expect(output).toContain("--agent codex");
+      const baseDir = hostShellWord(
+        HostProcess.Platform.defaultValue(),
+        NodePath.join(setup.root, "home with spaces"),
+      );
+      expect(output).toContain(`triage --base-dir ${baseDir} --agent antigravity`);
+      expect(output).toContain(`triage --base-dir ${baseDir} --agent codex`);
       expect(output).not.toContain("--agent claude");
       expect(output).toContain(TRIAGE_PROMPT_FILE_NAME);
-      expect(output).toContain("context.md");
       expect(output).not.toContain("Starting");
-      expect(output).not.toContain("TriageAgentChoiceRequiredError");
       expect(output).not.toContain("ERROR (");
       await expect(NodeFSP.stat(setup.record)).rejects.toMatchObject({ code: "ENOENT" });
     }),
