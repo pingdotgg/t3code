@@ -61,9 +61,8 @@ export function SmartCleanupRouteScreen() {
     projects.map((entry) => [`${entry.environmentId}:${entry.id}`, entry.title]),
   );
   const scanning = view.environments.some((environment) => environment.status === "scanning");
-  const anyScan = view.environments.some(
-    (environment) => environment.status !== "off" && environment.status !== "offline",
-  );
+  // An offline machine still has the feature on: it is named and not counted.
+  const anyScan = view.environments.some((environment) => environment.status !== "off");
   const refresh = () => {
     for (const environmentId of appAtomRegistry.get(smartCleanup.scannedEnvironmentIdsAtom)) {
       appAtomRegistry.refresh(smartCleanup.reportAtom(environmentId));
@@ -207,7 +206,11 @@ export function SmartCleanupRouteScreen() {
               );
             })}
 
-            {view.total === 0 ? (
+            {view.total === 0 &&
+            view.environments.some(
+              (environment) =>
+                environment.status === "scanning" || environment.status === "scanned",
+            ) ? (
               <Text className="text-sm text-foreground-muted">
                 {scanning ? gt`Scanning threads.` : gt`No unsettled threads.`}
               </Text>

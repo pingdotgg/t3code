@@ -243,6 +243,20 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           },
           "question",
         ],
+        [
+          "a question snoozed after it was asked stays snoozed",
+          {
+            ...merged,
+            snoozedAt: now,
+            snoozedUntil: DateTime.add(now, { days: 1 }),
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("question"),
+              kind: "user_input",
+              createdAt: hoursAgo(1),
+            },
+          },
+          "snoozed",
+        ],
         ["a failed run needs a repair", { ...merged, status: "failed" }, "failed"],
         [
           "an undelivered result holds the child",
@@ -273,6 +287,16 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             ],
           },
           "checks_failing",
+        ],
+        [
+          "a closed change is not hidden behind an open one",
+          {
+            pullRequests: [
+              link("open"),
+              { ...link("closed"), number: 9, url: "https://github.com/acme/app/pull/9" },
+            ],
+          },
+          "pull_request_closed",
         ],
         ["an open change is a wait", { pullRequests: [link("open")] }, "pull_request_open"],
         ["a change never read is a gap", { pullRequests: [link(null)] }, "pull_request_unverified"],

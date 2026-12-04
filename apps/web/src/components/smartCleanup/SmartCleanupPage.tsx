@@ -47,8 +47,8 @@ export function SmartCleanupPage() {
   const view = useAtomValue(smartCleanup.viewAtom);
   const hosts = useAtomValue(environmentSummaries.identitiesAtom);
   const projects = useAtomValue(environmentProjects.projectsAtom);
-  const [host, setHost] = useState(ALL);
-  const [project, setProject] = useState(ALL);
+  const [selectedHost, setHost] = useState(ALL);
+  const [selectedProject, setProject] = useState(ALL);
   // Waits are the long tail; decisions stay open.
   const [closed, setClosed] = useState<ReadonlySet<Bucket>>(new Set(["waiting"]));
   // Kept here so a row keeps its evidence open when a check moves it to another section.
@@ -70,15 +70,22 @@ export function SmartCleanupPage() {
   const listedProjects = [...new Set(view.entries.map(projectKey))].filter((key) =>
     projectTitles.has(key),
   );
+  // A choice whose selector is gone no longer filters, or its rows could not be brought back.
+  const host =
+    scannedHosts.length > 1 &&
+    scannedHosts.some((environment) => environment.environmentId === selectedHost)
+      ? selectedHost
+      : ALL;
+  const project =
+    listedProjects.length > 1 && listedProjects.includes(selectedProject) ? selectedProject : ALL;
   const shown = view.entries.filter(
     (entry) =>
       (host === ALL || entry.environmentId === host) &&
       (project === ALL || projectKey(entry) === project),
   );
   const scanning = view.environments.some((environment) => environment.status === "scanning");
-  const anyScan = view.environments.some(
-    (environment) => environment.status !== "off" && environment.status !== "offline",
-  );
+  // An offline machine still has the feature on: it is named and not counted.
+  const anyScan = view.environments.some((environment) => environment.status !== "off");
 
   const refresh = () => {
     for (const environmentId of appAtomRegistry.get(smartCleanup.scannedEnvironmentIdsAtom)) {
@@ -280,7 +287,7 @@ export function SmartCleanupPage() {
                   );
                 })}
 
-                {view.total === 0 ? (
+                {view.total === 0 && (scanning || scannedHosts.length > 0) ? (
                   <p className="text-sm text-muted-foreground">
                     {scanning ? <T>Scanning threads.</T> : <T>No unsettled threads.</T>}
                   </p>

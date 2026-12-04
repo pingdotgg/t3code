@@ -99,6 +99,8 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     if (thread.handoff?.state === "departed") return { reason: "moved" };
     const request = thread.pendingRuntimeRequest;
     if (request !== null) {
+      // A snooze that outlasts a question means the user chose to answer it later.
+      if (isSnoozed(thread, nowMs)) return { reason: "snoozed", at: thread.snoozedUntil };
       return {
         reason: request.kind === "user_input" ? "question" : "approval",
         at: request.createdAt,
@@ -149,10 +151,8 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       if (open.some((facts) => facts.mergeability === "conflicting")) {
         return { reason: "conflicts" };
       }
-      const approved = (facts: PullRequestFacts) =>
-        facts.reviewDecision === "approved" && facts.checksState !== "pending";
-      return { reason: open.every(approved) ? "approved" : "pull_request_open" };
     }
+    // Checked before a plain wait, so a closed change is not hidden behind an open one.
     const closed = links.find((link) => link.facts?.state === "closed");
     if (closed !== undefined) {
       const closedAtMs = parseMs(closed.view.endedAt);
@@ -160,6 +160,12 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
         reason: "pull_request_closed",
         at: closedAtMs === null ? null : DateTime.makeUnsafe(closedAtMs),
       };
+    }
+    if (open.length > 0) {
+      const approved = open.some(
+        (facts) => facts.reviewDecision === "approved" && facts.checksState !== "pending",
+      );
+      return { reason: approved ? "approved" : "pull_request_open" };
     }
     // Every link merged. A merge with no recorded time proves nothing about its order.
     const mergedAtMs = links.map((link) => parseMs(link.view.endedAt));

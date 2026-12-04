@@ -225,19 +225,29 @@ export function createSmartCleanupAtoms<R, E>(
     Atom.keepAlive,
     Atom.withLabel("smart-cleanup:inspected"),
   );
+  const latestInspect = new Map<string, number>();
   const inspect = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:smart-cleanup:inspect",
     tag: WS_METHODS.smartCleanupInspect,
-    // Stamped when it starts: an answer that outlives its report says nothing about the next one.
-    onStart: ({ environmentId }, registry) =>
-      generatedAtMs(registry.get(reportAtom(environmentId))),
-    onSuccess: ({ environmentId, input }, registry, result, stamp) =>
+    // Stamped when it starts: an answer that outlives its report says nothing about the next one,
+    // and a slow answer must not replace the one a later inspect of the same thread already gave.
+    onStart: ({ environmentId, input }, registry) => {
+      const key = threadKey({ environmentId, threadId: input.threadId });
+      const turn = (latestInspect.get(key) ?? 0) + 1;
+      latestInspect.set(key, turn);
+      return { stamp: generatedAtMs(registry.get(reportAtom(environmentId))), turn };
+    },
+    onSuccess: ({ environmentId, input }, registry, result, started) =>
       Effect.sync(() => {
-        // Written only for the report still shown, so a late answer cannot replace a newer one.
-        if (stamp == null || stamp !== generatedAtMs(registry.get(reportAtom(environmentId)))) {
+        const ref = { environmentId, threadId: input.threadId };
+        const stamp = started?.stamp ?? null;
+        if (
+          stamp === null ||
+          stamp !== generatedAtMs(registry.get(reportAtom(environmentId))) ||
+          started?.turn !== latestInspect.get(threadKey(ref))
+        ) {
           return;
         }
-        const ref = { environmentId, threadId: input.threadId };
         registry.set(
           inspectedAtom,
           new Map(registry.get(inspectedAtom)).set(threadKey(ref), {
