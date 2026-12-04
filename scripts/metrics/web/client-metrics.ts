@@ -642,7 +642,10 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
 ) {
   const loads: Load[] = [];
   if (pages.length === 0) return loads;
-  const cdp = yield* browserPromise("CDP session", () => page.context().newCDPSession(page));
+  const cdp = yield* Effect.acquireRelease(
+    browserPromise("CDP session", () => page.context().newCDPSession(page)),
+    (session) => Effect.promise(() => session.detach()).pipe(Effect.ignore),
+  );
   // Counted from the network events, not Resource Timing, whose buffer stops at 250 entries.
   const requests = new Map<string, { script: boolean; bytes: number; done: boolean }>();
   let scriptFailure: string | undefined;
@@ -672,6 +675,11 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
     await cdp.send("Profiler.enable");
     return cdp.send("Page.addScriptToEvaluateOnNewDocument", { source: LOAD_PROBE });
   });
+  yield* Effect.addFinalizer(() =>
+    Effect.promise(() =>
+      cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: probe.identifier }),
+    ).pipe(Effect.ignore),
+  );
   const open = (name: LoadPage, cold: boolean) =>
     browserPromise(`load ${name}`, async () => {
       await page.goto("about:blank");
@@ -681,11 +689,13 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
       await page.goto(`${seeded.origin}${LOAD_TARGETS[name].path(seeded)}`, {
         waitUntil: "commit",
       });
-      await page.waitForFunction(
-        `window.__clientMetricsLoad?.ready[${JSON.stringify(name)}] !== undefined`,
-        undefined,
-        { timeout: 90_000 },
-      );
+      const deadline = Date.now() + 90_000;
+      while (!(await page.locator(LOAD_TARGETS[name].ready).count())) {
+        if (scriptFailure !== undefined)
+          throw new Error(`Script download failed: ${scriptFailure}`);
+        if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${name} content`);
+        await page.waitForTimeout(100);
+      }
       // Chunks a page asks for after its content shows still count. Settled is a second with no
       // new request and no script in flight; a stream that never ends must not hold the load open.
       let started = requests.size;
@@ -746,12 +756,8 @@ export const measureLoads = Effect.fn("clientMetrics.measureLoads")(function* (
       }
     }
   }
-  yield* browserPromise("load probe", async () => {
-    await cdp.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: probe.identifier });
-    await cdp.detach();
-  });
   return loads;
-});
+}, Effect.scoped);
 
 const memoryAfterGc = Effect.fn("clientMetrics.memory")(function* (page: Page, cdp: CDPSession) {
   yield* browserPromise("collect garbage", async () => {
