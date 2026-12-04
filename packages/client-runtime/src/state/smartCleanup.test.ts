@@ -12,7 +12,7 @@ import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import { threadKey } from "./entities.ts";
 import {
@@ -548,7 +548,8 @@ describe("createSmartCleanupViewAtoms", () => {
   const perEnvironment = <A>(initial: A) => {
     const atoms = new Map<EnvironmentId, Atom.Writable<A>>();
     return (environmentId: EnvironmentId) => {
-      const atom = atoms.get(environmentId) ?? Atom.make(initial);
+      // Kept alive, as a client's sources are: closing the report must not reset them.
+      const atom = atoms.get(environmentId) ?? Atom.make(initial).pipe(Atom.keepAlive);
       atoms.set(environmentId, atom);
       return atom;
     };
@@ -586,9 +587,11 @@ describe("createSmartCleanupViewAtoms", () => {
     });
     const registry = AtomRegistry.make();
     // As a screen does: the view is read from the moment the report opens.
-    registry.mount(atoms.viewAtom);
+    const close = registry.mount(atoms.viewAtom);
     return {
+      close,
       registry,
+      viewAtom: atoms.viewAtom,
       view: () => registry.get(atoms.viewAtom),
       report: reportAtom(desk),
       threads: liveThreadsAtom(desk),
@@ -648,5 +651,29 @@ describe("createSmartCleanupViewAtoms", () => {
     reload();
     expect(view().outdated).toBe(1);
     registry.dispose();
+  });
+
+  it("starts without marks when the report is closed during a scan and opened again", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const { close, registry, viewAtom, view, report, threads, listOf, reload } = mountReport();
+    const ready = ThreadId.make("ready");
+    registry.set(listOf(desk), "live");
+    registry.set(listOf(laptop), "live");
+    registry.set(threads, new Map([[ready, thread({ id: ready })]]));
+    // The scan is under way when the report closes. Its mark must not outlive it.
+    expect(view().scanning).toBe(true);
+    close();
+    // The registry drops an atom that nothing reads on a later task.
+    await vi.advanceTimersByTimeAsync(1);
+    reload();
+
+    registry.mount(viewAtom);
+    registry.set(
+      report,
+      AsyncResult.success({ ...emptyReport, rows: [row("ready", "pull_request_merged")] }),
+    );
+    expect(view().counts).toMatchObject({ ready: 1, changed: 0 });
+    registry.dispose();
+    vi.useRealTimers();
   });
 });

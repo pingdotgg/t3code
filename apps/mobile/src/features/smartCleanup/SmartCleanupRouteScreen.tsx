@@ -21,6 +21,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { RefreshControl } from "../../components/ui/RefreshControl";
 import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { useEnvironments } from "../../state/environments";
@@ -64,6 +65,8 @@ export function SmartCleanupRouteScreen() {
   // Kept here so a row keeps its evidence open when a check moves it to another section.
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
   const [pages, setPages] = useState<Partial<Record<Bucket, number>>>({});
+  // The first scan and a scan from a button do not show the pull indicator.
+  const [pulled, setPulled] = useState(false);
   // Kept here too: a check can move its row to another section, which mounts the row again.
   const [checks, setChecks] = useState<SmartCleanupCheckStates>(new Map());
   const checkTurns = useRef(0);
@@ -92,13 +95,18 @@ export function SmartCleanupRouteScreen() {
   const anyScanned = view.environments.some((environment) => environment.status === "scanned");
   // An offline machine still has the feature on: it is named and not counted.
   const anyScan = view.environments.some((environment) => environment.status !== "off");
-  const refresh = () => {
+  const scan = (byPull: boolean) => {
+    setPulled(byPull);
     setExpanded(new Set());
     setChecks(new Map());
     for (const environmentId of scannable) {
       appAtomRegistry.refresh(smartCleanup.reportAtom(environmentId));
     }
   };
+  const refresh = () => scan(false);
+  // The header button is not on every platform, and the "Scan again" line shows only for a
+  // report that is out of date. A pull also retries a scan that failed.
+  const pullToScan = () => scan(true);
   return (
     <SettingsScreen
       title={gt`Smart cleanup`}
@@ -114,6 +122,11 @@ export function SmartCleanupRouteScreen() {
         className="flex-1"
         contentContainerClassName="gap-5 px-5 pt-4"
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
+        refreshControl={
+          scannable.length > 0 ? (
+            <RefreshControl refreshing={pulled && scanning} onRefresh={pullToScan} />
+          ) : undefined
+        }
       >
         {!anyScan ? (
           <Text className="text-sm text-foreground-muted">

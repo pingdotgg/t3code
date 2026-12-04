@@ -535,25 +535,33 @@ export function createSmartCleanupViewAtoms<E>(
     }),
   );
 
-  // True once the thread list reloaded whole after the scan behind the shown report started.
-  // The mark is taken when a scan starts, not when its answer is first shown: a reload in
-  // between can already have dropped a thread the answer counts on. A rescan has a mark of
-  // its own, so the report on screen stays out of date until its replacement arrives.
-  const reloadedAtom = Atom.family((environmentId: EnvironmentId) => {
-    let shown: number | null = null;
-    let pending: number | null = null;
-    return Atom.make((get) => {
+  // The list generation a scan started against: one mark for the shown report, one for a scan
+  // under way. Taken at the start, because a reload before the answer shows can already have
+  // dropped a thread it counts on. A rescan's own mark keeps the shown report out of date until
+  // its replacement arrives. Atom values, so a report that is opened again starts without marks.
+  interface ScanMarks {
+    readonly shown: number | null;
+    readonly pending: number | null;
+  }
+  const scanMarksAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get): ScanMarks => {
+      const previous = Option.getOrNull(get.self<ScanMarks>()) ?? { shown: null, pending: null };
       const result = get(reportAtom(environmentId));
       const generation = get(options.threadListGenerationAtom(environmentId));
-      if (result._tag === "Initial" || result.waiting) {
-        pending ??= generation;
-      } else {
-        shown = pending ?? shown ?? generation;
-        pending = null;
-      }
-      return shown !== null && shown !== generation;
-    });
-  });
+      const next =
+        result._tag === "Initial" || result.waiting
+          ? { shown: previous.shown, pending: previous.pending ?? generation }
+          : { shown: previous.pending ?? previous.shown ?? generation, pending: null };
+      return next.shown === previous.shown && next.pending === previous.pending ? previous : next;
+    }),
+  );
+  // True once the thread list reloaded whole after the scan behind the shown report started.
+  const reloadedAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const { shown } = get(scanMarksAtom(environmentId));
+      return shown !== null && shown !== get(options.threadListGenerationAtom(environmentId));
+    }),
+  );
 
   // The live list changes on every streaming tick; the delta only when a row's standing does.
   const liveDeltaAtom = Atom.family((environmentId: EnvironmentId) => {
@@ -711,14 +719,19 @@ export function createSmartCleanupAtoms<R, E>(
   });
   // The newest inspect under way per thread, by a number no two inspects share.
   const latestInspect = new Map<string, number>();
+  // The turn of each inspect under way, by its call, so that it can leave `latestInspect` when
+  // it ends in any way.
+  const turnOf = new WeakMap<object, number>();
   let inspectTurns = 0;
   const inspect = createEnvironmentRpcCommand(runtime, {
     label: "environment-data:smart-cleanup:inspect",
     tag: WS_METHODS.smartCleanupInspect,
     // Stamped when it starts: an answer that outlives its report says nothing about the next one,
     // and a slow answer must not replace the one a later inspect of the same thread already gave.
-    onStart: ({ environmentId, input }) => {
+    onStart: (target) => {
+      const { environmentId, input } = target;
       inspectTurns += 1;
+      turnOf.set(target, inspectTurns);
       latestInspect.set(threadKey({ environmentId, threadId: input.threadId }), inspectTurns);
       return { stamp: shownStamps.get(environmentId), turn: inspectTurns };
     },
@@ -741,8 +754,16 @@ export function createSmartCleanupAtoms<R, E>(
           inspectedAtom,
           new Map(kept).set(threadKey(ref), { ...ref, generatedAtMs: stamp, result }),
         );
-        // Turns are never reused, so an older inspect still under way finds no match and is dropped.
-        latestInspect.delete(threadKey(ref));
+      }),
+    // Turns are never reused, so an older inspect still under way finds no match and is dropped.
+    // A failed inspect, and one whose answer a rescan made void, leave the map too.
+    onSettled: (target) =>
+      Effect.sync(() => {
+        const key = threadKey({
+          environmentId: target.environmentId,
+          threadId: target.input.threadId,
+        });
+        if (latestInspect.get(key) === turnOf.get(target)) latestInspect.delete(key);
       }),
   });
 
