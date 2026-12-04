@@ -33,7 +33,7 @@ export default function WordDocument(props: {
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
   const view = useRef<HTMLDivElement>(null);
   // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes,
-  // unless the reader has scrolled away from where they followed it (`top`).
+  // unless the reader scrolls, clicks or types first, or has otherwise moved from where they followed it (`top`).
   const following = useRef<{
     request: number;
     laidOut: boolean;
@@ -170,12 +170,20 @@ export default function WordDocument(props: {
       })
       .catch(onError);
   };
+  // Capture runs before a link's own handlers, so following a link still starts a new request.
+  const cancelFollowing = () => {
+    following.current.request++;
+    following.current.pending = undefined;
+  };
   return (
     <div
       ref={view}
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
       onKeyDown={selectRenderedContentOnSelectAll}
+      onWheelCapture={cancelFollowing}
+      onPointerDownCapture={cancelFollowing}
+      onKeyDownCapture={cancelFollowing}
     >
       <OfficePages
         pages={opened.pages}
