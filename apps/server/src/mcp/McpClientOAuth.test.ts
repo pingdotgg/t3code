@@ -90,7 +90,7 @@ const oauthServer = (
                   issuer,
                   authorization_endpoint: `${base}/authorize`,
                   token_endpoint: `${options.tokenEndpointBase ?? base}/token`,
-                  registration_endpoint: `${base}/register`,
+                  registration_endpoint: `${options.tokenEndpointBase ?? base}/register`,
                   ...(options.basicOnly
                     ? { token_endpoint_auth_methods_supported: ["client_secret_basic"] }
                     : {}),
@@ -330,6 +330,23 @@ it.effect("refuses a token endpoint off the trusted issuer's origin unless setti
     // Unpinned again, the grant is retired before a refresh could send the secret there.
     assert.isUndefined(yield* oauth.accessToken(server()));
     assert.deepStrictEqual(elsewhere.grants, ["authorization_code"]);
+    assert.deepStrictEqual(mock.grants, []);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("signs a registered client in where the issuer's metadata puts its endpoints", () =>
+  Effect.gen(function* () {
+    // As PlanetScale does: registration and tokens on another host than the issuer.
+    const elsewhere = yield* oauthServer();
+    const mock = yield* oauthServer({ tokenEndpointBase: elsewhere.base });
+    const server: ResolvedMcpServer = {
+      name: "split",
+      transport: { type: "http", url: mock.url, headers: [] },
+    };
+    const oauth = yield* signedIn(server);
+    // The first token is near expiry, so it's refreshed, also at the issuer's token endpoint.
+    assert.strictEqual(yield* oauth.accessToken(server), "second");
+    assert.deepStrictEqual(elsewhere.grants, ["authorization_code", "refresh_token"]);
     assert.deepStrictEqual(mock.grants, []);
   }).pipe(Effect.scoped, Effect.provide(layer)),
 );
