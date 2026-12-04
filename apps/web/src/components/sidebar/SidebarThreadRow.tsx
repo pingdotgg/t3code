@@ -665,6 +665,7 @@ type SidebarThreadRowProps = {
   snoozeSupported: boolean;
   pinningSupported: boolean;
   isPinned: boolean;
+  workingGroupEdge?: "middle" | "last" | undefined;
   sortable?: SortableThreadRowBag | undefined;
   dropVerb: SidebarDropVerb | null;
   dragOverPinned: boolean;
@@ -1969,6 +1970,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       // that have not rendered yet, so a hint off by a pixel lands it a pixel short per row above.
       className={cn(
         "list-none py-0.5 [content-visibility:auto]",
+        props.workingGroupEdge !== undefined &&
+          "mx-0.5 border-x border-sidebar-border/70 bg-sidebar-control-surface/40 px-1",
+        props.workingGroupEdge === "last" && "mb-2.5 rounded-b-lg border-b pb-1.5",
         sortable?.isDragging && "relative z-20",
       )}
       style={{ ...sortableRootProps.style, containIntrinsicSize: `auto ${cardHeight}` }}

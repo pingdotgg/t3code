@@ -3609,6 +3609,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                         : isCard
                           ? "card"
                           : "slim";
+                      const lastVisibleWorkingKey =
+                        visibleWorkingThreads.length > 0
+                          ? scopedThreadKey(
+                              scopeThreadRef(
+                                visibleWorkingThreads[visibleWorkingThreads.length - 1]!
+                                  .environmentId,
+                                visibleWorkingThreads[visibleWorkingThreads.length - 1]!.id,
+                              ),
+                            )
+                          : null;
                       return (
                         <SortableThreadRow
                           key={threadKey}
@@ -3622,6 +3632,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                           thread={thread}
                           variant={rowVariant}
                           layout={rowLayout}
+                          workingGroupEdge={
+                            section === "working"
+                              ? threadKey === lastVisibleWorkingKey
+                                ? "last"
+                                : "middle"
+                              : undefined
+                          }
                           navigationParent={
                             folderRow ??
                             (section === "working" || section === "snoozed" || section === "settled"
@@ -3822,6 +3839,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="working-shelf-header"
                               marker="working-header"
+                              className={cn(
+                                "border-x border-t border-sidebar-border/70 bg-sidebar-control-surface/40 px-1",
+                                visibleWorkingThreads.length > 0
+                                  ? "rounded-t-lg"
+                                  : "mb-2.5 rounded-lg border-b",
+                              )}
                               label={gt({ context: "sidebar section" })`Working`}
                               count={workingThreads.length}
                               toggle={{

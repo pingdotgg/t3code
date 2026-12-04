@@ -554,6 +554,7 @@ export function HomeScreen(props: HomeScreenProps) {
         hasQueuedMessages={item.hasQueuedMessages}
         snoozed={item.item.snoozed}
         pinned={item.item.pinned}
+        workingGroupEdge={item.item.workingGroupEdge}
         wokeAt={item.item.wokeAt}
         snoozePresetMinute={item.snoozePresetMinute}
         resolvedSnoozePresets={

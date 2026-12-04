@@ -892,6 +892,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly hasQueuedMessages?: boolean;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
+  readonly workingGroupEdge?: "middle" | "last";
   readonly wokeAt: string | null;
   readonly snoozeWakeLabelText?: string;
   readonly timeLabel: string;
@@ -1713,11 +1714,18 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
         style={rowAppearance.cardStyle}
       >
         {sidebarPane ? (
-          fadedCardContent
+          <View className={props.workingGroupEdge ? "bg-border-subtle/20" : undefined}>
+            {fadedCardContent}
+            {props.workingGroupEdge === "last" ? (
+              <View className="mx-2 mt-1.5 mb-2 h-px bg-drawer-border" />
+            ) : null}
+          </View>
         ) : (
-          <View>
+          <View className={props.workingGroupEdge ? "bg-border-subtle/20" : undefined}>
             <View className={THREAD_LIST_V2_ROW_CONTENT_CLASS_NAME}>{fadedCardContent}</View>
-            {THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
+            {props.workingGroupEdge === "last" ? (
+              <View className="mx-4 mt-1.5 mb-2 h-px bg-border" />
+            ) : THREAD_LIST_V2_ROW_DIVIDERS && props.showTrailingDivider !== false ? (
               <View className="ml-5 h-px bg-border-subtle" />
             ) : null}
           </View>

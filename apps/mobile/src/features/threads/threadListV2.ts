@@ -461,6 +461,7 @@ export interface ThreadListV2Item {
   readonly variant: "card" | "slim";
   readonly snoozed: boolean;
   readonly pinned: boolean;
+  readonly workingGroupEdge?: "middle" | "last";
   readonly wokeAt: string | null;
   readonly isLast: boolean;
 }
@@ -563,6 +564,7 @@ export function threadListV2ListItemsAreEqual(
         previous.item.variant === item.item.variant &&
         previous.item.snoozed === item.item.snoozed &&
         previous.item.pinned === item.item.pinned &&
+        previous.item.workingGroupEdge === item.item.workingGroupEdge &&
         previous.item.wokeAt === item.item.wokeAt &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
@@ -968,12 +970,13 @@ export function buildThreadListV2Items(input: {
 
   const items: ThreadListV2Item[] = [];
   const workingShelfHeaderIndex = orderedWorking.length > 0 ? items.length : null;
-  for (const thread of visibleWorking) {
+  for (const [index, thread] of visibleWorking.entries()) {
     items.push({
       thread,
       variant: "card",
       snoozed: false,
       pinned: false,
+      workingGroupEdge: index === visibleWorking.length - 1 ? "last" : "middle",
       wokeAt: resolveThreadListV2WokeAt(thread, { now }),
       isLast: false,
     });
