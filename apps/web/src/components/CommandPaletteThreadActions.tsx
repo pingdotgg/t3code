@@ -50,7 +50,13 @@ const ICONS: Record<string, LucideIcon> = {
 };
 
 // The palette has its own rows for these, and no inline title editor for rename.
-const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set(["rename", "project-settings"]);
+const SKIPPED: ReadonlySet<ThreadActionMenuId> = new Set([
+  "rename",
+  "project-settings",
+  // fork: bots. Search lists submenu children bare, so a bot's name read like a jump to that
+  // bot's thread and instead set the open thread's bot.
+  "bot",
+]);
 
 const SHORTCUTS: Partial<Record<ThreadActionMenuId, KeybindingCommand>> = {
   settle: "thread.settle",
