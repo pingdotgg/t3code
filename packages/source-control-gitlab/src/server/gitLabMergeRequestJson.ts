@@ -567,7 +567,9 @@ function toDetail(raw: Schema.Schema.Type<typeof RawMergeRequestSchema>): GitLab
     closedAt: trimmed(raw.closed_at),
     reviewers: (raw.reviewers ?? []).flatMap((reviewer) => {
       const actor = toActor(reviewer);
-      return actor === null ? [] : [actor];
+      return actor === null
+        ? []
+        : [reviewer.id === undefined ? actor : { ...actor, id: String(reviewer.id) }];
     }),
     checks: toChecks(raw),
     viewerCanMerge: raw.user?.can_merge !== false,

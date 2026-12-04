@@ -2299,6 +2299,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
 
       expect(detail.reviewers).toHaveLength(101);
       expect(detail.reviewers?.every((reviewer) => reviewer.isRequested === true)).toBe(true);
+      expect(detail.reviewers?.[100]?.id).toBe("101");
     }),
   );
 
