@@ -34,8 +34,8 @@ export function gitHubReferenceAutolinks(
         kind: "reference",
       });
     } else if (sha) {
-      // A run of digits is a number far more often than a SHA.
-      if (!/[a-f]/iu.test(sha)) continue;
+      // An unqualified run of digits is a number far more often than a SHA.
+      if (!commitRepo && !/[a-f]/iu.test(sha)) continue;
       links.push({
         index: match.index,
         text: matched,
