@@ -706,6 +706,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./mtalk/usage/*": {
+      "types": "./src/mtalk/usage/*.ts",
+      "default": "./src/mtalk/usage/*.ts"
     }
   },
   "scripts": {

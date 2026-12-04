@@ -22429,5 +22429,19 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "0e36da0aa64af528": [["balance"], " créditos"],
+  "e34b7ad850be1d0b": ["Comprobado hace ", ["minutes"], " min"],
+  "cdbc2b213394df54": [["requests"], " solicitudes · ", ["failures"], " fallidas"],
+  "d33ab425ff18035f": ["En espera hasta ", ["time"]],
+  "6fe98493d2697fb2": "Error completo",
+  "376623eb0aa062f3": "Detectado en este Mac",
+  "3bccd13defab6f9a": "No se encontraron hubs en este Mac",
+  "bd9a1823751150c8": "Buscar en otro puerto",
+  "73be143d5107a033": "No se encontró un hub con una clave de gestión en una ubicación estándar en ese puerto.",
+  "2c85087e081fedbe": "Puerto de loopback",
+  "4495541457033308": "Usar el inicio de sesión de agy propio de este Mac",
+  "494386ba4a7a1ff4": "agy no está instalado en este Mac.",
+  "19d4b890532a5103": "Añadido",
+  "f985e24dcc1875f3": "Buscar"
 }

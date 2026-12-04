@@ -81,3 +81,5 @@ export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
 export * from "./mtalk/fleet.ts";
 export * from "./mtalk/remote.ts";
+
+export * from "./mtalk/usage/contracts.ts";

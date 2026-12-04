@@ -588,7 +588,11 @@ describe("CLIProxyAPI built-in management API", () => {
     Effect.gen(function* () {
       const test = fixture({ accounts: [{ ...accounts[0]!, disabled: true }] });
       const api = yield* test.api;
-      expect(yield* api.readAccounts(config)).toEqual({ accounts: [], unreadProviders: [] });
+      expect(yield* api.readAccounts(config)).toMatchObject({
+        accounts: [],
+        unreadProviders: [],
+        hubAccountStates: [expect.objectContaining({ disabled: true })],
+      });
       expect((yield* api.consume(config, "first.json", "credit").pipe(Effect.result))._tag).toBe(
         "Failure",
       );
@@ -610,6 +614,7 @@ describe("CLIProxyAPI built-in management API", () => {
       expect(yield* api.readAccounts(config)).toEqual({
         accounts: [],
         unreadProviders: ["antigravity", "kimi-ai"],
+        hubAccountStates: [],
       });
       expect(test.requests.every((request) => request.path.endsWith("/auth-files"))).toBe(true);
     }),

@@ -22540,5 +22540,19 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "0e36da0aa64af528": [["balance"], " crédits"],
+  "e34b7ad850be1d0b": ["Vérifié il y a ", ["minutes"], " min"],
+  "cdbc2b213394df54": [["requests"], " requêtes · ", ["failures"], " échecs"],
+  "d33ab425ff18035f": ["En attente jusqu’à ", ["time"]],
+  "6fe98493d2697fb2": "Erreur complète",
+  "376623eb0aa062f3": "Détecté sur ce Mac",
+  "3bccd13defab6f9a": "Aucun hub trouvé sur ce Mac",
+  "bd9a1823751150c8": "Chercher sur un autre port",
+  "73be143d5107a033": "Aucun hub avec une clé de gestion dans un emplacement standard n’a été trouvé sur ce port.",
+  "2c85087e081fedbe": "Port de boucle locale",
+  "4495541457033308": "Utiliser la connexion agy propre à ce Mac",
+  "494386ba4a7a1ff4": "agy n’est pas installé sur ce Mac.",
+  "19d4b890532a5103": "Ajouté",
+  "f985e24dcc1875f3": "Chercher"
 }

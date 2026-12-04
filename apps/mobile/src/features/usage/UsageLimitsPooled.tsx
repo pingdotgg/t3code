@@ -1,3 +1,4 @@
+import { UsageAccountRows } from "../../mtalk/usage/AccountRows";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -470,11 +471,15 @@ export function UsageLimitsSection({
   const gt = useGT();
   return (
     <View className="gap-6">
+      <UsageAccountRows presentations={selected} now={now} />
       {pools.length === 0 &&
       notices.length === 0 &&
       failedLabels.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      quotaSources.length === 0 &&
+      ![...selected.values()].some((entry) =>
+        entry.serverConfig?.usageLimitSources?.some((source) => source.hubAccountStates?.length),
+      ) ? (
         <Text className="py-12 text-center text-base text-foreground-muted">
           {selected.size === 0
             ? gt`Select an environment to see limits.`

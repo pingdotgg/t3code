@@ -22133,5 +22133,19 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "0e36da0aa64af528": [["balance"], " credits"],
+  "e34b7ad850be1d0b": ["Checked ", ["minutes"], " min ago"],
+  "cdbc2b213394df54": [["requests"], " requests · ", ["failures"], " failed"],
+  "d33ab425ff18035f": ["Cooling down until ", ["time"]],
+  "6fe98493d2697fb2": "Full error",
+  "376623eb0aa062f3": "Detected on this Mac",
+  "3bccd13defab6f9a": "No hubs found on this Mac",
+  "bd9a1823751150c8": "Look on another port",
+  "73be143d5107a033": "No hub with a standard management key was found on that port.",
+  "2c85087e081fedbe": "Loopback port",
+  "4495541457033308": "Use this Mac's own agy sign-in",
+  "494386ba4a7a1ff4": "agy is not installed on this Mac.",
+  "19d4b890532a5103": "Added",
+  "f985e24dcc1875f3": "Look"
 }

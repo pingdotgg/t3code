@@ -113,6 +113,7 @@ function antigravityUsageOutputToLimits(
 
 export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(function* (input: {
   readonly profileDirectory: string;
+  readonly useOwnSignIn?: Effect.Effect<boolean>;
   readonly authMethod: AntigravitySettings["authMethod"];
   readonly environment: NodeJS.ProcessEnv;
   /** The executable sessions use, held for the duration of the read. */
@@ -122,6 +123,8 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
     Scope.Scope
   >;
 }) {
+  const ownHome = yield* HostProcess.HomeDirectory;
+  const ownEnvironment = yield* HostProcess.Environment;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -140,12 +143,22 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
 
   const read = Effect.gen(function* () {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
+    const ownSignIn = input.useOwnSignIn ? yield* input.useOwnSignIn : false;
+    const probeHome = ownSignIn ? ownHome : usageHome;
+    const probeEnvironment = ownSignIn ? ownEnvironment : input.environment;
     // API-key and Agent Platform sign-ins have no account quota.
-    if (input.authMethod !== "oauth-personal" && input.authMethod !== "oauth-business") {
+    if (
+      !ownSignIn &&
+      input.authMethod !== "oauth-personal" &&
+      input.authMethod !== "oauth-business"
+    ) {
       return makeUnavailableUsageLimits({ checkedAt, reason: "unsupported" });
     }
-    if (!(yield* fs.exists(tokenPath))) {
-      yield* fs.remove(usageTokenPath, { force: true });
+    const probeToken = ownSignIn
+      ? path.join(ownHome, ".gemini", "antigravity-cli", "antigravity-oauth-token")
+      : tokenPath;
+    if (!(yield* fs.exists(probeToken))) {
+      if (!ownSignIn) yield* fs.remove(usageTokenPath, { force: true });
       return makeUnavailableUsageLimits({
         checkedAt,
         reason: "unsupported",
@@ -164,13 +177,15 @@ export const makeAntigravityUsageProbe = Effect.fn("makeAntigravityUsageProbe")(
       });
     }
     // Copy each time so the read follows the instance's current sign-in, not an older account.
-    yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
-    yield* fs.copyFile(tokenPath, usageTokenPath);
-    yield* fs.chmod(usageTokenPath, 0o600);
+    if (!ownSignIn) {
+      yield* fs.makeDirectory(path.dirname(usageTokenPath), { recursive: true, mode: 0o700 });
+      yield* fs.copyFile(tokenPath, usageTokenPath);
+      yield* fs.chmod(usageTokenPath, 0o600);
+    }
     const child = yield* spawner.spawn(
       ChildProcess.make(executable.executablePath, ["usage", "--json"], {
-        cwd: usageHome,
-        env: antigravityUsageEnvironment(input.environment, usageHome, caBundlePath),
+        cwd: probeHome,
+        env: antigravityUsageEnvironment(probeEnvironment, probeHome, caBundlePath),
         extendEnv: false,
         shell: false,
         stdin: "ignore",

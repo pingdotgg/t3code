@@ -1,4 +1,5 @@
 import {
+  ProviderDriverKind,
   type EnvironmentId,
   type ModelSelection,
   type ServerSettings,
@@ -416,6 +417,11 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
   for (const [environmentId, presentation] of presentations) {
     const label = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
+      if (
+        provider.driver === "antigravity" &&
+        presentation.serverConfig?.usageLimitSources?.some((source) => source.kind === "agy")
+      )
+        continue;
       if (!provider.usageLimits || limitsNotice(provider.usageLimits) !== null) continue;
       merge(nativeRowKey(resolveKey, environmentId, provider), {
         key: `${environmentId}:${provider.instanceId}`,
@@ -437,6 +443,24 @@ export function collectLimitAccounts(presentations: LimitPresentations): readonl
       const sourceLabel = labelEnvironment
         ? `${presentation.entry.target.label} · ${source.label}`
         : source.label;
+      if (
+        source.kind === "agy" &&
+        source.ownAgyUsage &&
+        limitsNotice(source.ownAgyUsage) === null
+      ) {
+        merge(`${environmentId}:mtalk-own-agy`, {
+          key: `${environmentId}:mtalk-own-agy`,
+          driver: ProviderDriverKind.make("antigravity"),
+          displayName: presentation.entry.target.label,
+          email: undefined,
+          plan: undefined,
+          accentColor: undefined,
+          environments: [{ environmentId, label: presentation.entry.target.label }],
+          sourceLabel,
+          redeem: null,
+          limits: source.ownAgyUsage,
+        });
+      }
       for (const account of source.accounts) {
         if (limitsNotice(account.usageLimits) !== null) continue;
         const resolved = resolveKey(account);

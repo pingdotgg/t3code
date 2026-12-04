@@ -1,3 +1,4 @@
+import { DetectedUsageSources } from "../../mtalk/usage/DetectedSources";
 import type { EnvironmentId, UnifiedSettings } from "@t3tools/contracts";
 import { T, useGT, Var } from "gt-react";
 import { PlusIcon } from "lucide-react";
@@ -56,6 +57,7 @@ export function UsageProviderSettings({
           ) : null
         }
       >
+        <DetectedUsageSources environmentId={environmentId} readOnly={readOnly} />
         {entries.length === 0 ? (
           <SettingsRow title={gt`No usage sources configured.`} />
         ) : (

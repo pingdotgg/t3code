@@ -1,4 +1,5 @@
 import * as Schema from "effect/Schema";
+import { UsageHubAccountState } from "./mtalk/usage/contracts.ts";
 
 import {
   ForwardCompatibleArray,
@@ -108,7 +109,7 @@ export const HttpQuotaResponse = Schema.Struct({
 
 export const UsageLimitSourceSnapshot = Schema.Struct({
   id: UsageLimitSourceId,
-  kind: Schema.Literals(["cliproxy", "http"]),
+  kind: Schema.Literals(["cliproxy", "http", "agy"]),
   label: TrimmedNonEmptyString,
   /** Origin of the hub, which also serves the agents sent through it. */
   origin: Schema.optional(TrimmedNonEmptyString),
@@ -116,6 +117,8 @@ export const UsageLimitSourceSnapshot = Schema.Struct({
   endpoint: Schema.optional(TrimmedNonEmptyString),
   checkedAt: IsoDateTime,
   accounts: ForwardCompatibleArray(UsageLimitSourceAccount),
+  hubAccountStates: Schema.optional(ForwardCompatibleArray(UsageHubAccountState)),
+  ownAgyUsage: Schema.optional(ServerProviderUsageLimits),
   quotaAccounts: Schema.optional(ForwardCompatibleArray(HttpQuotaAccount)),
   /** Hub provider names of enabled accounts that mTalk cannot read. */
   unreadProviders: Schema.optional(Schema.Array(TrimmedNonEmptyString)),

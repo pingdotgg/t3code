@@ -1,3 +1,4 @@
+import { makeUsageDetection } from "./mtalk/usage/usageDetection.ts";
 import {
   AgentToolsListError,
   FleetError,
@@ -1584,6 +1585,7 @@ export const layerWsRpc = (
             );
       const usage = yield* UsageService.UsageService;
       const usageLimitSources = yield* UsageLimitSources.UsageLimitSources;
+      const usageDetection = yield* makeUsageDetection;
       const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       const projectCloneTracker = yield* ProjectCloneTracker.ProjectCloneTracker;
       const repositoryIdentityResolver =
@@ -2076,6 +2078,7 @@ export const layerWsRpc = (
           secretProviderSettings: true,
           secretReferences: true,
           secretRequestReferences: true,
+          mtalkUsageDetection: true,
           featureFlags: {
             secretProviders: featureFlags.secretProviders,
             tanstackSource: featureFlags.tanstackSource,
@@ -2986,6 +2989,8 @@ export const layerWsRpc = (
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
             Effect.andThen(peerLinkRequests.answer(input)),
           ),
+        [WS_METHODS.mtalkUsageDetect]: (input) => usageDetection.detect(input),
+        [WS_METHODS.mtalkUsageAddDetected]: (input) => usageDetection.addDetected(input),
         [WS_METHODS.mtalkFleetSearch]: (input) => withFleet((fleet) => fleet.search(input)),
         [WS_METHODS.mtalkFleetStatus]: () => withFleet((fleet) => fleet.status()),
         [WS_METHODS.mtalkFleetUpdateConfig]: (input) =>

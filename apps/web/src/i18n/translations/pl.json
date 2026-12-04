@@ -24046,5 +24046,19 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "0e36da0aa64af528": [["balance"], " kredytów"],
+  "e34b7ad850be1d0b": ["Sprawdzono ", ["minutes"], " min temu"],
+  "cdbc2b213394df54": [["requests"], " żądań · ", ["failures"], " nieudanych"],
+  "d33ab425ff18035f": ["Przerwa do ", ["time"]],
+  "6fe98493d2697fb2": "Pełny błąd",
+  "376623eb0aa062f3": "Wykryto na tym Macu",
+  "3bccd13defab6f9a": "Nie znaleziono hubów na tym Macu",
+  "bd9a1823751150c8": "Sprawdź inny port",
+  "73be143d5107a033": "Na tym porcie nie znaleziono huba z kluczem zarządzania w standardowej lokalizacji.",
+  "2c85087e081fedbe": "Port pętli zwrotnej",
+  "4495541457033308": "Użyj własnego logowania agy tego Maca",
+  "494386ba4a7a1ff4": "agy nie jest zainstalowane na tym Macu.",
+  "19d4b890532a5103": "Dodano",
+  "f985e24dcc1875f3": "Szukaj"
 }

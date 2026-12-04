@@ -22496,5 +22496,19 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "0e36da0aa64af528": [["balance"], " Credits"],
+  "e34b7ad850be1d0b": ["Vor ", ["minutes"], " Min. geprüft"],
+  "cdbc2b213394df54": [["requests"], " Anfragen · ", ["failures"], " fehlgeschlagen"],
+  "d33ab425ff18035f": ["Abkühlphase bis ", ["time"]],
+  "6fe98493d2697fb2": "Vollständiger Fehler",
+  "376623eb0aa062f3": "Auf diesem Mac erkannt",
+  "3bccd13defab6f9a": "Keine Hubs auf diesem Mac gefunden",
+  "bd9a1823751150c8": "Anderen Port prüfen",
+  "73be143d5107a033": "Auf diesem Port wurde kein Hub mit einem standardmäßig gespeicherten Verwaltungsschlüssel gefunden.",
+  "2c85087e081fedbe": "Loopback-Port",
+  "4495541457033308": "Eigene agy-Anmeldung dieses Macs verwenden",
+  "494386ba4a7a1ff4": "agy ist auf diesem Mac nicht installiert.",
+  "19d4b890532a5103": "Hinzugefügt",
+  "f985e24dcc1875f3": "Suchen"
 }

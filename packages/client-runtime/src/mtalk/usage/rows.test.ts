@@ -1,0 +1,193 @@
+import { collectLimitNotices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  UsageLimitSourceId,
+  type ServerProvider,
+  type UsageLimitSourceSnapshot,
+} from "@t3tools/contracts";
+import {
+  collectLimitAccounts,
+  collectLimitPools,
+  sameUsageLimitCommandCoverage,
+  type LimitPresentations,
+} from "@t3tools/shared/usageLimits";
+import { expect, it } from "vite-plus/test";
+import { collectUsageAccountRows, usageRowWindows } from "./rows.ts";
+
+const source: UsageLimitSourceSnapshot = {
+  id: UsageLimitSourceId.make("hub"),
+  kind: "cliproxy",
+  label: "Hub",
+  endpoint: "http://127.0.0.1:8317",
+  checkedAt: "2026-12-04T12:00:00.000Z",
+  accounts: [
+    {
+      id: "account.json",
+      driver: ProviderDriverKind.make("codex"),
+      email: "account@example.com",
+      usageLimits: {
+        checkedAt: "2026-12-04T12:00:00.000Z",
+        windows: [{ id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 25 }],
+      },
+    },
+  ],
+};
+const presentations = (snapshot: UsageLimitSourceSnapshot): LimitPresentations =>
+  new Map([
+    [
+      EnvironmentId.make("mac"),
+      {
+        entry: { target: { label: "Mac" } },
+        serverConfig: { providers: [], usageLimitSources: [snapshot] },
+      },
+    ],
+  ]);
+it("leaves existing readings and pools unchanged when full hub state is present, while showing off and errored accounts", () => {
+  const before = presentations(source);
+  const after = presentations({
+    ...source,
+    hubAccountStates: [
+      {
+        id: "account.json",
+        driver: "codex",
+        email: "account@example.com",
+        disabled: false,
+        unavailable: false,
+        priority: 100,
+        windows: [],
+      },
+      {
+        id: "off.json",
+        driver: "codex",
+        email: "off@example.com",
+        disabled: true,
+        unavailable: false,
+        priority: 80,
+        windows: [{ id: "stale", label: "Weekly", kind: "weekly", usedPercent: 25 }],
+      },
+      {
+        id: "error.json",
+        driver: "claudeAgent",
+        email: "error@example.com",
+        disabled: false,
+        unavailable: true,
+        priority: 90,
+        windows: [],
+        status: "error",
+        statusMessage: "invalid grant (retrying)",
+        errorText: "Full underlying error",
+      },
+    ],
+  });
+  expect(collectLimitAccounts(after)).toEqual(collectLimitAccounts(before));
+  expect(collectLimitPools(collectLimitAccounts(after), 0)).toEqual(
+    collectLimitPools(collectLimitAccounts(before), 0),
+  );
+  const rows = collectUsageAccountRows(after);
+  expect(rows).toHaveLength(3);
+  expect(rows.map((row) => row.name)).toEqual([
+    "error@example.com",
+    "account@example.com",
+    "off@example.com",
+  ]);
+  expect(usageRowWindows(rows[2]!)).toEqual([]);
+  expect(collectUsageAccountRows(before)).toHaveLength(1);
+});
+
+it("keeps Gemini readings from two Macs separate and names their Macs", () => {
+  const provider = {
+    instanceId: ProviderInstanceId.make("agy"),
+    driver: ProviderDriverKind.make("antigravity"),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated", email: "private-profile@example.com" },
+    checkedAt: source.checkedAt,
+    models: [],
+    skills: [],
+    slashCommands: [],
+    usageLimits: source.accounts[0]!.usageLimits,
+  } satisfies ServerProvider;
+  const selected: LimitPresentations = new Map(
+    ["One", "Two"].map((label) => [
+      EnvironmentId.make(label),
+      {
+        entry: { target: { label } },
+        serverConfig: {
+          providers: [provider],
+          usageLimitSources: [
+            { ...source, kind: "agy", accounts: [], ownAgyUsage: source.accounts[0]!.usageLimits },
+          ],
+        },
+      },
+    ]),
+  );
+  expect(collectUsageAccountRows(selected).map((row) => row.name)).toEqual(["One", "Two"]);
+  expect(collectLimitAccounts(selected)).toHaveLength(2);
+  expect(collectLimitAccounts(selected).every((account) => account.email === undefined)).toBe(true);
+});
+
+it.each([false, true])(
+  "own agy works with provider enabled=%s and switching off restores its current behavior",
+  (enabled) => {
+    const provider = {
+      instanceId: ProviderInstanceId.make("agy"),
+      driver: ProviderDriverKind.make("antigravity"),
+      enabled,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: source.checkedAt,
+      models: [],
+      skills: [],
+      slashCommands: [],
+      usageLimits: source.accounts[0]!.usageLimits,
+    } satisfies ServerProvider;
+    const own: UsageLimitSourceSnapshot = {
+      ...source,
+      kind: "agy",
+      accounts: [],
+      ownAgyUsage: {
+        ...source.accounts[0]!.usageLimits,
+        windows: [{ id: "gemini", kind: "weekly", label: "Gemini", usedPercent: 75 }],
+      },
+    };
+    const selected = (on: boolean, snapshot: ServerProvider = provider): LimitPresentations =>
+      new Map([
+        [
+          EnvironmentId.make("mac"),
+          {
+            entry: { target: { label: "Mac" } },
+            serverConfig: { providers: [snapshot], usageLimitSources: on ? [own] : [] },
+          },
+        ],
+      ]);
+    expect(collectLimitAccounts(selected(true))).toHaveLength(1);
+    expect(collectLimitAccounts(selected(true))[0]?.limits.windows[0]?.usedPercent).toBe(75);
+    expect(collectLimitAccounts(selected(false))).toHaveLength(enabled ? 1 : 0);
+    expect(collectLimitAccounts(selected(false))[0]?.limits.windows[0]?.usedPercent).toBe(
+      enabled ? 25 : undefined,
+    );
+    expect(provider.enabled).toBe(enabled);
+    expect(sameUsageLimitCommandCoverage([], [own])).toBe(true);
+    expect(
+      collectLimitNotices(
+        selected(true, {
+          ...provider,
+          usageLimits: {
+            ...source.accounts[0]!.usageLimits,
+            windows: [],
+            unavailable: {
+              reason: "unsupported",
+              message: "Sign in with Google to see Antigravity limits.",
+            },
+          },
+        }),
+      ),
+    ).toEqual([]);
+  },
+);

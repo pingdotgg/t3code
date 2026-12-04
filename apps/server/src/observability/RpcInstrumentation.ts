@@ -232,6 +232,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.subscribeWorktreeSetup]: "vcs",
   [WS_METHODS.worktreeSetupCancel]: "vcs",
   [WS_METHODS.subscribeResourceTelemetry]: "server",
+  [WS_METHODS.mtalkUsageDetect]: "usage",
+  [WS_METHODS.mtalkUsageAddDetected]: "usage",
   [WS_METHODS.mtalkFleetSearch]: "fleet",
   [WS_METHODS.mtalkFleetStatus]: "fleet",
   [WS_METHODS.mtalkFleetUpdateConfig]: "fleet",

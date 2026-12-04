@@ -1,3 +1,4 @@
+import { UsageSources } from "../../mtalk/usage/UsageSources";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
@@ -71,10 +72,13 @@ export function SettingsProviderAccountsRouteScreen() {
                   </Text>
                 </View>
               ) : (
-                <EnvironmentProviders
-                  environment={environment}
-                  providers={managedProviders(environment, providersByEnvironment)}
-                />
+                <>
+                  <EnvironmentProviders
+                    environment={environment}
+                    providers={managedProviders(environment, providersByEnvironment)}
+                  />
+                  <UsageSources environmentId={environment.environmentId} />
+                </>
               )}
             </SettingsSection>
           ))

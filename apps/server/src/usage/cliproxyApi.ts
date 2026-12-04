@@ -1,9 +1,15 @@
 import {
+  hubAuthFileFields,
+  hubAccountState,
+  providerErrorText,
+} from "../mtalk/usage/hubAccountState.ts";
+import {
   ProviderDriverKind,
   UsageLimitSourceError,
   type ProviderConsumeResetCreditResult,
   type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
+  type UsageHubAccountState,
   type UsageLimitSourceConfig,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -31,6 +37,7 @@ export interface CliproxyHub {
 }
 
 const AuthFile = Schema.Struct({
+  ...hubAuthFileFields,
   id: Schema.String,
   auth_index: Schema.String,
   provider: Schema.String,
@@ -482,6 +489,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     header: Record<string, string>,
     url: string,
     data?: unknown,
+    onError?: (text: string) => void,
   ) {
     const raw = yield* management(hub, "api-call", {
       auth_index: account.auth_index,
@@ -492,6 +500,8 @@ export const makeCliproxyApi = Effect.gen(function* () {
     });
     const response = yield* decodeApiResponse(raw);
     if (response.status_code < 200 || response.status_code >= 300) {
+      const text = providerErrorText(response.body);
+      if (text) onError?.(`HTTP ${response.status_code}\n${text}`);
       return yield* new UsageLimitSourceError({
         detail: `The provider refused the hub request (HTTP ${response.status_code}).`,
       });
@@ -505,7 +515,11 @@ export const makeCliproxyApi = Effect.gen(function* () {
     provider: HubProvider,
   ) {
     const checkedAt = DateTime.formatIso(yield* DateTime.now);
-    const call: HubCall = (url, data) => apiCall(hub, account, provider.header(account), url, data);
+    let errorText: string | undefined;
+    const call: HubCall = (url, data) =>
+      apiCall(hub, account, provider.header(account), url, data, (text) => {
+        if (url !== CREDIT_URL) errorText = text;
+      });
     const reading = yield* provider.read({ account, call, checkedAt }).pipe(
       Effect.catch((error) =>
         Effect.succeed({
@@ -521,7 +535,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
         }),
       ),
     );
-    return { id: account.id, driver: provider.driver, ...reading };
+    return { reading: { id: account.id, driver: provider.driver, ...reading }, errorText };
   });
 
   const readAccounts = Effect.fn("CliproxyApi.readAccounts")(function* (
@@ -530,6 +544,7 @@ export const makeCliproxyApi = Effect.gen(function* () {
     {
       readonly accounts: ReadonlyArray<UsageLimitSourceAccount>;
       readonly unreadProviders: ReadonlyArray<string>;
+      readonly hubAccountStates: ReadonlyArray<UsageHubAccountState>;
     },
     UsageLimitSourceError
   > {
@@ -573,7 +588,13 @@ export const makeCliproxyApi = Effect.gen(function* () {
       { concurrency: 2 },
     );
     return {
-      accounts: readings.map((reading, index) => {
+      hubAccountStates: accounts.flatMap((account) => {
+        const state = hubAccountState(account);
+        if (!state) return [];
+        const read = readings.find((entry) => entry.reading.id === account.id);
+        return [{ ...state, ...(read?.errorText ? { errorText: read.errorText } : {}) }];
+      }),
+      accounts: readings.map(({ reading }, index) => {
         const listed = models[index];
         return listed && Option.isSome(listed) ? { ...reading, models: listed.value } : reading;
       }),

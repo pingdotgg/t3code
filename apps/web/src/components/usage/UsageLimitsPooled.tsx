@@ -1,3 +1,4 @@
+import { UsageAccountRows } from "../../mtalk/usage/AccountRows";
 import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
@@ -698,10 +699,14 @@ export function UsageLimitsPooled({
   const externalLinks = collectExternalUsageLinks(presentations, m);
   return (
     <div className="flex flex-col gap-8">
+      <UsageAccountRows presentations={presentations} now={now} />
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
-      quotaSources.length === 0 ? (
+      quotaSources.length === 0 &&
+      ![...presentations.values()].some((entry) =>
+        entry.serverConfig?.usageLimitSources?.some((source) => source.hubAccountStates?.length),
+      ) ? (
         <p className="text-sm text-muted-foreground">
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>

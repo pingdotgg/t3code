@@ -166,3 +166,36 @@ Last synced with upstream: `a542d25f85` (2026-12-04).
 - `vp run migrate:t3`: read-only import of live threads from `~/.t3`.
 - `vp run check:mtalk`, `vp run sync:upstream`: invariant guard and merge runner.
 - `.github/workflows/mtalk-ci.yml`: the fork's own CI, kept when upstream workflows are stripped.
+
+### Full usage rows and local source discovery
+
+- **What it does:** Usage → Limits shows Claude and Codex hub status, request counts, priority order,
+  credits, per-model readings and complete provider error messages. Web, desktop and mobile can add
+  detected loopback hubs without exposing their keys. Mobile adds manual sources and removal.
+  Each Mac can opt into reading the owner's existing agy sign-in for Gemini limits.
+- **Upstream files touched:**
+  - Contracts: `packages/contracts/src/providerUsageLimits.ts` (optional sibling account states),
+    `settings.ts` (default-off agy setting and scopes), `server.ts` (detection capability),
+    `rpc.ts`, `clientRpcPermissions.ts`, `index.ts` (RPC registration and authorization).
+  - Reader and registration: `apps/server/src/usage/cliproxyApi.ts`, `cliproxyApi.test.ts`,
+    `UsageLimitSources.ts`, `apps/server/src/ws.ts`,
+    `apps/server/src/observability/RpcInstrumentation.ts` (method classification).
+  - Antigravity: `apps/server/src/provider/antigravityUsageLimits.ts` (optional own-HOME input).
+    The fork-only source reader polls independently of whether the agent provider is enabled.
+  - Shared merge: `packages/shared/src/usageLimits.ts`, `usageLimitsCopy.ts` (one own-agy reading
+    per Mac, suppressing its private provider reading while the switch is on).
+  - Client package exports: `packages/client-runtime/package.json`.
+  - Web: `apps/web/src/components/settings/UsageProviderSettings.tsx`,
+    `AddUsageLimitSourceDialog.logic.ts`, `components/usage/UsageLimits.tsx`,
+    `UsageLimitsPooled.tsx`, `apps/web/src/i18n/translations/*.json`.
+  - Mobile: `apps/mobile/src/features/settings/SettingsProviderAccountsRouteScreen.tsx`,
+    `features/usage/UsageLimitsPooled.tsx`, `UsageLimitsSection.tsx`,
+    `apps/mobile/src/i18n/translations/*.json`.
+  - Fork-only implementations and tests: `*/src/mtalk/usage/`.
+- **On conflict:** keep upstream's readings, merge, pooled totals and thread usage behavior. Reapply
+  only the optional account-state field and display mounts, detection RPC and default-off agy
+  hooks. Detection takes a port only and reads fixed server-side key locations; never add a
+  client-supplied key-file path or expose a discovered key in responses.
+- **Still works when:** the fork's usage tests pass, off/error states leave existing readings and
+  pools unchanged, adding/removing a detected hub works on both clients, and switching agy off
+  restores the instance's private sign-in.
