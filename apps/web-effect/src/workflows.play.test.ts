@@ -106,6 +106,47 @@ it.effect("Needs you answers with a number and Enter, then moves to the next que
   ),
 );
 
+it.effect("opening a run keeps the question picked, not the run's first one", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const questions = HtmlLocator.role("listbox", { name: "Questions" });
+    const later = HtmlLocator.role("heading", { name: "Ship the build?" });
+
+    yield* play.click(Locator.inside(questions, Locator.attr("id", /package/)));
+    yield* play.expect(later).toExist();
+    yield* play.press("o");
+    yield* play.expect(HtmlLocator.role("button", { name: /Back to decision/ })).toExist();
+    yield* play.press("Escape");
+    yield* play.expect(HtmlLocator.role("button", { name: /Back to decision/ })).toBeAbsent();
+    yield* play.expect(later).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/workflows?view=queue" },
+        (() => {
+          const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+          if (releaseQuestion === undefined) throw new Error("no release question");
+          return WorkflowsApiFixtures.makeMemory({
+            ...state,
+            snapshot: {
+              ...state.snapshot,
+              questions: [
+                releaseQuestion,
+                {
+                  ...releaseQuestion,
+                  name: "package",
+                  request: { title: "Ship the build?", choices: ["Ship", "Hold"] },
+                  askedAt: "2026-11-26T01:03:00.000Z",
+                },
+              ],
+            },
+          });
+        })(),
+      ),
+    ),
+  ),
+);
+
 it.effect("an answer keeps its run picked when the scope changes to All runs before it lands", () =>
   Effect.gen(function* () {
     const replied = yield* Deferred.make<void>();
