@@ -391,6 +391,21 @@ it.effect("counts what waits on a person, and finds the run's latest agent threa
   ),
 );
 
+it.effect("a list's progress counts steps of a body whose names look like bookkeeping", () =>
+  withStore(
+    Effect.gen(function* () {
+      const store = yield* WorkflowStore.WorkflowStore;
+      for (const name of ["title/0", "tags/0", "checkout", "tags/verify", "subject/check"]) {
+        yield* store.stepStarted("r1", name, "step");
+        yield* store.stepEnded("r1", name, "completed", null);
+      }
+      const progress = (yield* store.progress(["r1"])).get("r1");
+      assert.strictEqual(progress?.done, 3);
+      assert.strictEqual(progress?.step?.name, "subject/check");
+    }),
+  ),
+);
+
 it.effect("a long step result is cut without leaving half an emoji", () =>
   withStore(
     Effect.gen(function* () {
