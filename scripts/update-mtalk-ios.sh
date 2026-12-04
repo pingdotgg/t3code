@@ -169,7 +169,7 @@ APP_VARIANT=production xcodebuild \
   -workspace "$MOBILE_DIR/ios/mTalk.xcworkspace" \
   -scheme mTalk \
   -configuration Release \
-  -destination "id=$DEVICE_UDID" \
+  -destination "generic/platform=iOS" \
   -derivedDataPath "$MOBILE_DIR/ios/build" \
   -allowProvisioningUpdates \
   build
@@ -185,7 +185,9 @@ xcrun devicectl device install app --device "$DEVICE_UDID" "$BUILT_APP"
 
 if [ "${MTALK_RELAUNCH:-1}" = "1" ]; then
   echo "==> Launching mTalk on $DEVICE_NAME..."
-  xcrun devicectl device process launch --device "$DEVICE_UDID" "$BUNDLE_ID"
+  if ! xcrun devicectl device process launch --device "$DEVICE_UDID" "$BUNDLE_ID"; then
+    echo "==> Installed cleanly; unlock $DEVICE_NAME and open mTalk."
+  fi
 fi
 
 echo "==> Updated mTalk on $DEVICE_NAME successfully."
