@@ -35,8 +35,9 @@ latest seldom meets an edit of ours.
 4. **The phone app's identity, when its copy is built.** `fork/mobile/prepare.mjs` makes upstream's
    `apps/mobile/app.config.ts` end in `withFork(config)` (`fork/mobile/config.ts`: ids, name, version, icon, no Clerk,
    relay, Expo updates or project, associated domains, app links or traces) and its Metro config take the wording and
-   stand-ins for T3's account, updates, observation and push packages (`fork/mobile/metro.cjs`, `stubs/`). Upstream's
-   files and its own tests of them stay as they are.
+   stand-ins for T3's account, updates, observation and push packages (`fork/mobile/metro.cjs`, `stubs/`); its Android
+   build links no Expo observation either (`expo-observe`, whose manager throws with no Expo project, before the app is
+   registered). Upstream's files and its own tests of them stay as they are.
 5. **Off**: usage data (sent only if asked for, and a built server has no host to send to), releases and self-update
    (no npm package, GitHub repository or desktop update feed is reachable; no release lookup is offered), T3 Connect and
    the cloud relay (no Clerk key or relay address is ever set; their hosts are `unset.invalid`), store links, triage,

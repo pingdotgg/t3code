@@ -9,7 +9,7 @@ import * as NodeTest from "node:test";
 
 import { ANDROID_PACKAGE, IOS_BUNDLE_ID, IOS_SCHEME, MOBILE_VERSION, SCHEME } from "../ids.ts";
 import { buildNumber, versionCode, withFork } from "./config.ts";
-import { EDITS, prepared } from "./prepare.mjs";
+import { EDITS, prepared, preparedFiles } from "./prepare.mjs";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../..");
 const require = NodeModule.createRequire(import.meta.url);
@@ -129,6 +129,53 @@ NodeTest.test("upstream's config and Metro config end where the fork's are put, 
     NodeAssert.throws(() => prepared(out.replace(edit.to, ""), edit), /is there 0 times/);
   }
 });
+
+NodeTest.test(
+  "the Android app links no Expo observation, which stops its start with no Expo project",
+  () => {
+    // expo-image asks for ExpoObserve whenever it is linked; on Android its manager then throws for want of a project ID,
+    // before the app is registered.
+    const file = "apps/mobile/package.json";
+    const text = NodeFS.readFileSync(NodePath.join(ROOT, file), "utf8");
+    const out = EDITS.filter((edit) => edit.file === file).reduce(
+      (now, edit) => prepared(now, edit),
+      text,
+    );
+    const autolinking = JSON.parse(out).expo.autolinking;
+    NodeAssert.ok(autolinking.android?.exclude?.includes("expo-observe"));
+    NodeAssert.deepEqual(
+      { ...autolinking, android: undefined },
+      { ...JSON.parse(text).expo.autolinking, android: undefined },
+    );
+    NodeAssert.ok(
+      NodeFS.readFileSync(
+        NodePath.join(ROOT, "fork/mobile/stubs", STAND_INS["expo-observe"]),
+        "utf8",
+      ).includes("export const Observe"),
+    );
+  },
+);
+
+NodeTest.test(
+  "a copy is prepared whole or not at all: every edit is checked before a file is written",
+  () => {
+    const read = (file: string) => NodeFS.readFileSync(NodePath.join(ROOT, file), "utf8");
+    const files = preparedFiles(read);
+    NodeAssert.deepEqual(
+      [...files.keys()].sort(),
+      [...new Set(EDITS.map((edit) => edit.file))].sort(),
+    );
+    // The last edit's file without its line: nothing comes back to write, the earlier files neither.
+    const last = EDITS.at(-1)!;
+    NodeAssert.throws(
+      () =>
+        preparedFiles((file) =>
+          file === last.file ? read(file).replace(last.from, "") : read(file),
+        ),
+      /is there 0 times/,
+    );
+  },
+);
 
 NodeTest.test("the phone says the fork's name and port, and no T3 host", () => {
   for (const [from, to] of [
