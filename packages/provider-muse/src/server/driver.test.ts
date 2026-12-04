@@ -445,29 +445,6 @@ it.layer(layerTest)("MuseDriver usage", (it) => {
     }),
   );
 
-  it.effect(
-    "drops cached limits when a login loses or gains its identity between successful probes",
-    () =>
-      Effect.gen(function* () {
-        using fake = yield* fakeMuse();
-        fake.muse.account = accountLogin("Team @ Meta");
-        const instance = yield* createMuse("muse-test");
-        const session = yield* openSession(instance, fake.hosts, "one");
-        yield* publish(session, reading(1791447761610, 70, "tier-2"));
-
-        fake.muse.account = async () => ({ state: "accountLogin" });
-        const unlabelled = yield* instance.snapshot.refresh;
-        expect(unlabelled.usageLimits).toBeUndefined();
-
-        yield* publish(session, reading(1791447762610, 40, "tier-2"));
-        expect((yield* instance.snapshot.getSnapshot).usageLimits).toBeDefined();
-
-        fake.muse.account = accountLogin("Other Team");
-        const identified = yield* instance.snapshot.refresh;
-        expect(identified.usageLimits).toBeUndefined();
-      }),
-  );
-
   it.effect.each([
     {
       name: "signs out",

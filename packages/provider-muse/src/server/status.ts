@@ -82,7 +82,7 @@ export const makePendingMuseProvider = Effect.fn("makePendingMuseProvider")(func
   });
 });
 
-export const checkMuseProviderProbe = Effect.fn("checkMuseProviderProbe")(function* (
+export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(function* (
   settings: MuseSettings,
   environment?: NodeJS.ProcessEnv,
   cwd?: string,
@@ -222,13 +222,4 @@ export const checkMuseProviderProbe = Effect.fn("checkMuseProviderProbe")(functi
     ),
     account,
   };
-});
-
-export const checkMuseProviderStatus = Effect.fn("checkMuseProviderStatus")(function* (
-  settings: MuseSettings,
-  environment?: NodeJS.ProcessEnv,
-  cwd?: string,
-  createHost: typeof createMuseSdkHost = createMuseSdkHost,
-) {
-  return (yield* checkMuseProviderProbe(settings, environment, cwd, createHost)).provider;
 });

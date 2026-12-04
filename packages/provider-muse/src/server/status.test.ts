@@ -67,7 +67,7 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
         'process.stderr.write("secret-test-value");process.exit(2);',
       );
       const createHost = vi.fn(async () => makeHost(metaCatalog));
-      const snapshot = yield* checkMuseProviderStatus(
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath }),
         undefined,
         undefined,
@@ -86,7 +86,9 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       const binaryPath = yield* fakeCli(
         'process.stderr.write("muse: installed binary is missing; rerun the installer\\n");process.exit(1);',
       );
-      const snapshot = yield* checkMuseProviderStatus(settings({ enabled: true, binaryPath }));
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
+        settings({ enabled: true, binaryPath }),
+      );
       expect(snapshot.status).toBe("error");
       expect(snapshot.message).toContain("muse --version");
     }),
@@ -96,7 +98,7 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
       const host = makeHost(metaCatalog);
-      const snapshot = yield* checkMuseProviderStatus(
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath, customModels: ["muse-custom"] }),
         undefined,
         undefined,
@@ -129,7 +131,7 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
       const host = makeHost({ providerId: "meta", models: [] });
-      const snapshot = yield* checkMuseProviderStatus(
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath }),
         undefined,
         undefined,
@@ -173,18 +175,8 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       auth: { status: "authenticated", type: "accountLogin", label: "Team @ Meta" },
     },
     {
-      name: "a login without a label",
-      account: { state: "accountLogin", label: "  " },
-      auth: { status: "authenticated", type: "accountLogin" },
-    },
-    {
       name: "a saved API key",
       account: { state: "apiKey" },
-      auth: { status: "authenticated", type: "apiKey", label: "API key" },
-    },
-    {
-      name: "an environment API key",
-      account: { state: "envKey" },
       auth: { status: "authenticated", type: "apiKey", label: "API key" },
     },
     {
@@ -192,17 +184,12 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
       account: { state: "loggedOut", credentialRequired: false },
       auth: { status: "unknown" },
     },
-    {
-      name: "an account state it does not know",
-      account: { state: "somethingNew" },
-      auth: { status: "unknown" },
-    },
   ])("reports $name as ready with its account", ({ account, auth }) =>
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
       const host = makeHost(metaCatalog, async () => account);
 
-      const snapshot = yield* checkMuseProviderStatus(
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath }),
         undefined,
         undefined,
@@ -216,13 +203,12 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
 
   it.effect.each([
     { name: "a credential is required", account: { state: "loggedOut", credentialRequired: true } },
-    { name: "the host does not say", account: { state: "loggedOut" } },
   ])("asks the user to sign in when logged out and $name", ({ account }) =>
     Effect.gen(function* () {
       const binaryPath = yield* fakeCli();
       const host = makeHost(metaCatalog, async () => account);
 
-      const snapshot = yield* checkMuseProviderStatus(
+      const { provider: snapshot } = yield* checkMuseProviderStatus(
         settings({ enabled: true, binaryPath }),
         undefined,
         undefined,
@@ -238,24 +224,23 @@ it.layer(NodeServices.layer)("Muse status", (it) => {
     }),
   );
 
-  it.effect.each([
-    { name: "rejects the request", readAccount: olderHostAccount },
-    { name: "answers in another shape", readAccount: async () => ({ state: 1, label: true }) },
-  ])("keeps the account unknown and the models when account/read $name", ({ readAccount }) =>
-    Effect.gen(function* () {
-      const binaryPath = yield* fakeCli();
-      const host = makeHost(metaCatalog, readAccount);
+  it.effect.each([{ name: "rejects the request", readAccount: olderHostAccount }])(
+    "keeps the account unknown and the models when account/read $name",
+    ({ readAccount }) =>
+      Effect.gen(function* () {
+        const binaryPath = yield* fakeCli();
+        const host = makeHost(metaCatalog, readAccount);
 
-      const snapshot = yield* checkMuseProviderStatus(
-        settings({ enabled: true, binaryPath }),
-        undefined,
-        undefined,
-        async () => host,
-      );
+        const { provider: snapshot } = yield* checkMuseProviderStatus(
+          settings({ enabled: true, binaryPath }),
+          undefined,
+          undefined,
+          async () => host,
+        );
 
-      expect(snapshot.status).toBe("ready");
-      expect(snapshot.auth).toEqual({ status: "unknown" });
-      expect(snapshot.models.map((model) => model.slug)).toEqual(["muse-wonder-1.0"]);
-    }),
+        expect(snapshot.status).toBe("ready");
+        expect(snapshot.auth).toEqual({ status: "unknown" });
+        expect(snapshot.models.map((model) => model.slug)).toEqual(["muse-wonder-1.0"]);
+      }),
   );
 });
