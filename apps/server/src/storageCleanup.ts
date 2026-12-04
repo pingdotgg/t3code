@@ -526,11 +526,6 @@ const make = Effect.gen(function* () {
       SELECT DISTINCT json_extract(payload_json, '$.worktreePath') AS "worktreePath"
       FROM orchestration_v2_projection_threads
       WHERE json_extract(payload_json, '$.worktreePath') IS NOT NULL
-      UNION
-      SELECT json_extract(linked.value, '$.worktreePath') AS "worktreePath"
-      FROM orchestration_v2_projection_threads,
-        json_each(orchestration_v2_projection_threads.payload_json, '$.linkedWorktrees') AS linked
-      WHERE json_extract(linked.value, '$.worktreePath') IS NOT NULL
     `.pipe(NodeSqliteClient.readOnly);
     const referenced = new Set<string>();
     for (const row of rows) {
@@ -1641,34 +1636,6 @@ const make = Effect.gen(function* () {
               execute: git.execute,
               run: (args) => cleanupGit(repository, [...args], "git worktree remove"),
             });
-            // Linked worktrees go with it while clean; their branches stay for a later restore.
-            for (const linked of thread.linkedWorktrees ?? []) {
-              yield* Effect.gen(function* () {
-                if (!(yield* fs.exists(linked.worktreePath))) return;
-                const linkedChanges = yield* localChangesReason(linked.worktreePath, {
-                  ...settings,
-                  worktreeKeepWhen: "uncommitted-changes",
-                });
-                if (linkedChanges !== null) return;
-                const linkedRepository = yield* worktreeRepository(linked.worktreePath);
-                yield* removeLinkedWorktree({
-                  operation: "StorageCleanup.cleanupGit",
-                  cwd: linkedRepository,
-                  worktreePath: linked.worktreePath,
-                  force: false,
-                  execute: git.execute,
-                  run: (args) => cleanupGit(linkedRepository, [...args], "git worktree remove"),
-                });
-              }).pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("storage cleanup kept a linked worktree", {
-                    threadId: thread.id,
-                    worktreePath: linked.worktreePath,
-                    error,
-                  }),
-                ),
-              );
-            }
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
             // Preserve branch/path so ProviderTurnStartService can recreate the checkout on resume.
