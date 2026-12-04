@@ -681,27 +681,20 @@ describe("connection onboarding", () => {
     ),
   );
 
-  it.effect.each([
-    {
-      name: "the device key is unavailable",
-      failure: Effect.fail(
-        new ManagedRelay.ManagedRelayDpopProofCreationError({
-          method: "POST",
-          url: "https://remote.example.test/oauth/token",
-          cause: new Error("Device key unavailable"),
-        }),
-      ),
-    },
-    {
-      name: "Web Crypto raises an operation error",
-      failure: Effect.die(new DOMException("Signing failed", "OperationError")),
-    },
-  ])("keeps the pairing code for retry when $name", ({ failure }) =>
+  it.effect("keeps the pairing code for retry when the device proof cannot be created", () =>
     Effect.gen(function* () {
       const calls: Array<{ readonly url: string; readonly init: RequestInit }> = [];
       let canSign = false;
       const signer = Layer.mock(ManagedRelay.ManagedRelayDpopSigner)({
-        createProof: () => (canSign ? Effect.succeed("device-proof") : failure),
+        createProof: (input) =>
+          canSign
+            ? Effect.succeed("device-proof")
+            : Effect.fail(
+                new ManagedRelay.ManagedRelayDpopProofCreationError({
+                  ...input,
+                  cause: new Error("Device key unavailable"),
+                }),
+              ),
       });
       const pair = preparePairingRegistration(PAIRING_INPUT).pipe(
         Effect.provide(

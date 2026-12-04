@@ -169,12 +169,6 @@ export const preparePairingRegistration = Effect.fn(
         url: environmentEndpointUrl(target.httpBaseUrl, "/oauth/token"),
       })
       .pipe(
-        // Web Crypto can reject signing with a DOMException outside the signer's typed errors.
-        Effect.catchDefect((error) =>
-          typeof DOMException !== "undefined" && error instanceof DOMException
-            ? Effect.fail(error)
-            : Effect.die(error),
-        ),
         Effect.mapError(
           () =>
             new ConnectionBlockedError({
