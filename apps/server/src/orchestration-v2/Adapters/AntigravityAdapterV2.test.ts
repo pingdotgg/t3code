@@ -25,6 +25,7 @@ import {
   sentMessageFromToolItem,
   toolOutputImages,
 } from "@t3tools/shared/toolOutput";
+import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -1733,6 +1734,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
       readonly release: Deferred.Deferred<void>;
       readonly reconcileChecked: Deferred.Deferred<void>;
     };
+    readonly onExtractContextUsage?: (notification: EffectAcpSchema.SessionNotification) => void;
   },
 ) {
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -1863,6 +1865,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   };
   const finalizeGate = options?.finalizeGate;
   const trailingTranscriptGate = options?.trailingTranscriptGate;
+  const onExtractContextUsage = options?.onExtractContextUsage;
   const baseFlavor =
     options === undefined
       ? undefined
@@ -1931,6 +1934,14 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
                             ),
                           ),
                       }),
+                }),
+            ...(onExtractContextUsage === undefined
+              ? {}
+              : {
+                  extractContextUsage: (notification) => {
+                    onExtractContextUsage(notification);
+                    return baseFlavor.extractContextUsage?.(notification);
+                  },
                 }),
           },
           selfInvocation,
@@ -6575,6 +6586,118 @@ describe("AntigravityAdapterV2 child-session tool interleaving", () => {
         assert.deepEqual(
           assistants.map((item) => item.text),
           ["First reply **part two**.", "Second buffered reply.", "Third live reply."],
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "serializes continuation wake-buffer replay with live updates so a replayed usage_update close cannot drop live text",
+    () =>
+      Effect.gen(function* () {
+        let inTurn2 = false;
+        let armClockPause = false;
+        const closeReached = yield* Deferred.make<void>();
+        const releaseClose = yield* Deferred.make<void>();
+        const { command, usage, offers, send, startTurn, throughTerminal } =
+          yield* openSessionWithRunningCommand(
+            { IsDaemon: true, WaitMsBeforeAsync: 500 },
+            undefined,
+            undefined,
+            {
+              onExtractContextUsage: (notification) => {
+                if (
+                  inTurn2 &&
+                  notification.update.sessionUpdate === "agent_thought_chunk" &&
+                  notification.update.content.type === "text" &&
+                  notification.update.content.text === "."
+                ) {
+                  armClockPause = true;
+                }
+              },
+            },
+          );
+        yield* startTurn(1, false);
+        const turn1 = (yield* throughTerminal).at(-1);
+        assert.equal(turn1?.type === "turn.terminal" && turn1.status, "completed");
+
+        // Buffer two chunks so segment.emitted is true on "." (zero clock reads before usage_update closes).
+        yield* send({
+          sessionUpdate: "tool_call_update",
+          ...command,
+          status: "completed",
+          rawOutput: { output: "Command exited with code 0.", exit_code: 0 },
+        });
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "Buffered thought" },
+        });
+        yield* send({
+          sessionUpdate: "agent_thought_chunk",
+          content: { type: "text", text: "." },
+        });
+        yield* send(usage);
+        assert.lengthOf(offers, 1);
+
+        yield* offers[0]!.dispatchIfCurrent!(Effect.void);
+        inTurn2 = true;
+        const baseClock = yield* Clock.Clock;
+        const gatedClock: Clock.Clock = Object.defineProperty(
+          Object.create(baseClock) as Clock.Clock,
+          "currentTimeMillis",
+          {
+            value: Effect.suspend(() =>
+              armClockPause
+                ? Effect.sync(() => {
+                    armClockPause = false;
+                  }).pipe(
+                    Effect.andThen(Deferred.succeed(closeReached, undefined)),
+                    Effect.andThen(Deferred.await(releaseClose)),
+                    Effect.andThen(baseClock.currentTimeMillis),
+                  )
+                : baseClock.currentTimeMillis,
+            ),
+          },
+        );
+        const startTurn2 = yield* startTurn(2, true).pipe(
+          Effect.provideService(Clock.Clock, gatedClock),
+          Effect.forkChild,
+        );
+        yield* Deferred.await(closeReached);
+
+        // Live reasoning arrives while the replayed usage_update is mid-close after capturing text.
+        const liveThought = yield* Effect.forkChild(
+          send({
+            sessionUpdate: "agent_thought_chunk",
+            content: { type: "text", text: "Live thought." },
+          }),
+        );
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(releaseClose, undefined);
+        yield* Fiber.join(startTurn2);
+        yield* Fiber.join(liveThought);
+
+        yield* send(usage);
+        yield* TestClock.adjust("3 seconds");
+        const events = yield* throughTerminal;
+
+        const latestById = new Map<
+          string,
+          Extract<ProviderAdapter.ProviderAdapterV2Event, { type: "turn_item.updated" }>["turnItem"]
+        >();
+        for (const event of events) {
+          if (
+            event.type === "turn_item.updated" &&
+            event.turnItem.runId === RunId.make("run-antigravity-wake-2")
+          ) {
+            latestById.set(String(event.turnItem.id), event.turnItem);
+          }
+        }
+        const reasonings = [...latestById.values()]
+          .filter((item) => item.type === "reasoning")
+          .toSorted((a, b) => a.ordinal - b.ordinal);
+        assert.deepEqual(
+          reasonings.map((item) => item.text),
+          ["Buffered thought.", "Live thought."],
         );
       }).pipe(Effect.provide(layerSession)),
   );

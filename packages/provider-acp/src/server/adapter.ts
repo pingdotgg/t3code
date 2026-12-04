@@ -11811,25 +11811,29 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 );
                 return;
               }
-              const drainedWakeCount = yield* takeWakeBuffer.pipe(
-                Effect.tap(replayWakeBuffer),
-                Effect.map((drained) => drained.length),
+              const drainedWakeCount = yield* runtimeCallbackPermit.withPermit(
+                Effect.gen(function* () {
+                  const drained = yield* takeWakeBuffer;
+                  yield* replayWakeBuffer(drained);
+                  // A root woken after foreground idle ends on its next idle report.
+                  if (drained.length > 0 && rootForegroundWork !== undefined) {
+                    if (rootForegroundWork === "idle") {
+                      yield* finalizeTurn(context, "completed");
+                    } else {
+                      context.workAccepted = true;
+                    }
+                    return null;
+                  }
+                  context.promptSettled = true;
+                  context.promptSettledStatus = "completed";
+                  // The replayed reply ended before the prompt counted as settled.
+                  yield* reconcileOutlivingSubagents(context);
+                  return drained.length;
+                }),
               );
-              // A root woken after foreground idle ends on its next idle report.
-              if (drainedWakeCount > 0 && rootForegroundWork !== undefined) {
-                yield* runtimeCallbackPermit.withPermit(
-                  Effect.suspend(() => {
-                    if (rootForegroundWork === "idle") return finalizeTurn(context, "completed");
-                    context.workAccepted = true;
-                    return Effect.void;
-                  }),
-                );
+              if (drainedWakeCount === null) {
                 return;
               }
-              context.promptSettled = true;
-              context.promptSettledStatus = "completed";
-              // The replayed reply ended before the prompt counted as settled.
-              yield* runtimeCallbackPermit.withPermit(reconcileOutlivingSubagents(context));
               if (drainedWakeCount === 0) {
                 if (continuationWasRequested && defersFinalizeForBackgroundWork) {
                   if (hasDeferredBackgroundWork(context)) {
