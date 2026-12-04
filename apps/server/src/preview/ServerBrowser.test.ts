@@ -4802,6 +4802,55 @@ it.effect("failed session and browser launches release capacity, as does closing
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("a popup on a full server takes back an idle agent tab's slot like an open does", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const now = vi.spyOn(Date, "now").mockReturnValue(0);
+      yield* Effect.addFinalizer(() => Effect.sync(() => now.mockRestore()));
+      const { broker, browser, tabId } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      for (let index = 1; index < 32; index++) {
+        yield* broker.invoke<PreviewAutomationStatus>({
+          scope: asSession(`other-${Math.floor(index / 8)}`),
+          operation: "open",
+          input: { reuseExistingTab: false, show: false },
+        });
+      }
+
+      now.mockReturnValue(31 * 60 * 1000);
+      yield* broker.invoke({ scope, tabId, operation: "status", input: {} });
+      const popup = makeContext();
+      const settingUp = Promise.withResolvers<void>();
+      const setViewportSize = popup.page.setViewportSize;
+      popup.page.setViewportSize = vi.fn(async (size) => {
+        settingUp.resolve();
+        await setViewportSize(size);
+      });
+      const close = popup.page.close;
+      popup.page.close = vi.fn(async (options) => {
+        settingUp.resolve();
+        await close(options);
+      });
+      contexts[0]!.page.emit("popup", popup.page);
+      yield* Effect.promise(() => settingUp.promise);
+      expect(popup.page.isClosed()).toBe(false);
+      const { sessions } = yield* manager.list({ threadId: scope.thread.threadId });
+      const popupTabId = sessions.at(-1)!.tabId;
+      yield* browser.attachViewer(viewerInput(popupTabId, false));
+      expect(sessions).toHaveLength(32);
+      const status = yield* broker.invoke<PreviewAutomationStatus>({
+        scope,
+        tabId,
+        operation: "status",
+        input: {},
+      });
+      expect(status.tabs).toContainEqual(
+        expect.objectContaining({ tabId: popupTabId, openerTabId: tabId }),
+      );
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("a full server takes back the slot of the longest idle agent tab nobody views", () =>
   Effect.scoped(
     Effect.gen(function* () {
