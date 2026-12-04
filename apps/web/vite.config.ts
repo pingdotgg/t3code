@@ -519,7 +519,16 @@ export default defineConfig(({ command, mode }) => {
       ...(builtDev ? { watch: { exclude: rolldownWatchExclude } } : {}),
       rolldownOptions: {
         input: ["index.html", "epub-preview.html"],
+        preserveEntrySignatures: false,
         output: {
+          // Without this, shared modules split into hundreds of small chunks and a cold thread load
+          // fetched 200+ files. Copies share one runtime, so each module still evaluates once.
+          codeSplitting: {
+            experimentalInlineCommonChunks: {
+              maxSize: 64 * 1024,
+              exclude: /\.css(?:$|\?)/,
+            },
+          },
           // PDF.js resolves decoder modules and ICC data relative to wasmUrl.
           assetFileNames: (asset) =>
             asset.originalFileNames.some((path) => /[/\\]pdfjs-dist[/\\]wasm[/\\]/.test(path))
