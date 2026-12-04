@@ -1049,6 +1049,49 @@ describe("DesktopRemoteUpdates", () => {
     );
   });
 
+  it.effect("prepares the replacement for a release that did not apply before restart", () => {
+    let published = "1.2.4";
+    const harness = makeHarness({
+      installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
+      downloadUpdate: Effect.sync(() => harness.emit("update-downloaded", { version: published })),
+    });
+
+    return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        const checked = yield* updates.check("poll");
+        assert.equal(checked.state.notAppliedVersion, "1.2.4");
+        assert.equal(checked.state.availableVersion, "1.2.4");
+
+        published = "1.2.5";
+        yield* Queue.offer(requests, request("req-retry-after-failed-install"));
+        yield* TestClock.adjust(Duration.seconds(1));
+        const retry = yield* takeTerminalReport;
+        assert.isUndefined(retry.reason);
+        assert.equal(retry.outcome, "ready-to-install");
+        assert.equal(retry.state.downloadedVersion, "1.2.5");
+      }),
+    );
+  });
+
+  it.effect("refuses a remote retry while the feed still offers the failed release", () => {
+    const harness = makeHarness({
+      installRecord: JSON.stringify({ fromVersion: "1.2.3", targetVersion: "1.2.4" }),
+      checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: "1.2.4" })),
+    });
+    return runRemoteUpdatesTest(harness, ({ takeTerminalReport, requests }) =>
+      Effect.gen(function* () {
+        yield* (yield* DesktopUpdates.DesktopUpdates).check("poll");
+        yield* Queue.offer(requests, request("req-retry-same-release"));
+        yield* TestClock.adjust(Duration.seconds(1));
+        const retry = yield* takeTerminalReport;
+        assert.deepEqual([retry.outcome, harness.downloadCount()], ["failed", 0]);
+        assert.include(retry.reason ?? "", "1.2.4 did not apply");
+      }),
+    );
+  });
+
   it.effect("reports up-to-date without installing when there is no update", () => {
     const harness = makeHarness();
 
