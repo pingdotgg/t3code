@@ -2192,6 +2192,99 @@ describe("MessagesTimeline messages", () => {
     expect(shortfalls).toEqual(shortfalls.map(() => 0));
   });
 
+  it("keeps a running turn at its end when its older history lands", async () => {
+    setup();
+    const props = baseProps();
+    const reply = (id: string, paragraphs: number) =>
+      message(`Reply ${id}.\n\n`.repeat(paragraphs), { role: "assistant" }, id);
+    // The first window can start inside the running turn, below its prompt.
+    const latest = [reply("running", 4)];
+    const older = Array.from({ length: 9 }, (_, index) => [
+      message(`Prompt ${index}`, {}, `prompt-${index}`),
+      reply(`reply-${index}`, 30),
+    ]).flat();
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} isWorking timelineEntries={latest} />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const distanceFromEnd = () =>
+      viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop;
+    await vi.waitFor(() => expect(distanceFromEnd()).toBeLessThan(2));
+
+    await screen.rerender(
+      <MessagesTimeline {...props} isWorking timelineEntries={[...older, ...latest]} />,
+    );
+    await vi.waitFor(
+      () => {
+        expect(screen.text()).toContain("Prompt 8");
+        expect(distanceFromEnd()).toBeLessThan(2);
+      },
+      { timeout: 3000 },
+    );
+  });
+
+  it("keeps a running turn's rows in place in the frames after its older history lands", async () => {
+    setup();
+    const props = baseProps();
+    const reply = (id: string, paragraphs: number) =>
+      message(`Reply ${id}.\n\n`.repeat(paragraphs), { role: "assistant" }, id);
+    const latest = [message("Prompt latest", {}, "prompt-latest"), reply("running", 30)];
+    const older = Array.from({ length: 9 }, (_, index) => [
+      message(`Prompt ${index}`, {}, `prompt-${index}`),
+      reply(`reply-${index}`, 30),
+    ]).flat();
+    // Settled at the end, then a turn starts.
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={latest} />,
+    );
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    await vi.waitFor(() => {
+      expect(viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop).toBeLessThan(2);
+      expect(props.listRef.current!.getState().isFollowingEnd).toBe(true);
+    });
+    await screen.rerender(<MessagesTimeline {...props} isWorking timelineEntries={latest} />);
+    // An animated follow still in flight when rows land is left to the list (it skips its anchor).
+    let lastScrollTop = -1;
+    let stillChecks = 0;
+    await vi.waitFor(() => {
+      stillChecks = viewport.scrollTop === lastScrollTop ? stillChecks + 1 : 0;
+      lastScrollTop = viewport.scrollTop;
+      expect(stillChecks).toBeGreaterThanOrEqual(8);
+    });
+    const runningBottom = () => {
+      const row = screen.container.querySelector('[data-message-id="running"]');
+      return row ? row.getBoundingClientRect().bottom - viewport.getBoundingClientRect().top : null;
+    };
+    const before = runningBottom();
+    expect(before).not.toBeNull();
+    const rowsBefore = props.listRef.current!.getState().data.length;
+
+    // An animated end-follow would start from the offset the older rows pushed down and scroll
+    // through them, so the reply moves with every scroll event until it is back.
+    const moves: number[] = [];
+    const recordMove = () =>
+      moves.push(Math.round(Math.abs((runningBottom() ?? Infinity) - before!)));
+    viewport.addEventListener("scroll", recordMove);
+    using _listening = {
+      [Symbol.dispose]: () => viewport.removeEventListener("scroll", recordMove),
+    };
+    await screen.rerender(
+      <MessagesTimeline {...props} isWorking timelineEntries={[...older, ...latest]} />,
+    );
+    recordMove();
+    stillChecks = 0;
+    await vi.waitFor(
+      () => {
+        stillChecks = viewport.scrollTop === lastScrollTop ? stillChecks + 1 : 0;
+        lastScrollTop = viewport.scrollTop;
+        expect(stillChecks).toBeGreaterThanOrEqual(8);
+      },
+      { timeout: 3000 },
+    );
+    expect(props.listRef.current!.getState().data.length).toBeGreaterThan(rowsBefore);
+    expect(moves).toEqual(moves.map(() => 0));
+  });
+
   it("has a prompt that arrived while the window was hidden at the top before the first frame back", async () => {
     setup();
     const props = baseProps();

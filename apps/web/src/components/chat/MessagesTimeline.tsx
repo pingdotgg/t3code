@@ -1149,12 +1149,58 @@ const ConversationTimeline = memo(function ConversationTimeline({
     anchoredEndSpace !== undefined ||
     !liveFollowEnabled ||
     fullscreenAppRowId !== null;
+  // While the list follows its end with animation it skips its content anchor, so rows growing
+  // above the view (older history landing, then being measured) leave the offset behind and the
+  // compositor scrolls through rows that are not mounted. The follow has no animation from the
+  // history request (so none is in flight when rows land) until the list stops resizing.
+  const firstRowId = rows[0]?.id;
+  const [observedFirstRow, setObservedFirstRow] = useState({
+    id: firstRowId,
+    historyLandedIn: null as typeof rows | null,
+  });
+  if (observedFirstRow.id !== firstRowId) {
+    const previousFirstIndex = rows.findIndex((row) => row.id === observedFirstRow.id);
+    setObservedFirstRow({
+      id: firstRowId,
+      historyLandedIn: previousFirstIndex > 0 ? rows : null,
+    });
+  }
+  const historyLandedIn = observedFirstRow.historyLandedIn;
+  const [historySettledIn, setHistorySettledIn] = useState<typeof rows | null>(null);
+  const historySettling = historyLandedIn !== null && historySettledIn !== historyLandedIn;
   const maintainScrollAtEnd =
     followHeldOff || workingHistoryMoving
       ? false
-      : isWorking && !syncing && !prefersReducedMotion && settlingListIdentity === null
+      : isWorking &&
+          !syncing &&
+          !prefersReducedMotion &&
+          settlingListIdentity === null &&
+          !historyControls?.loading &&
+          !historySettling
         ? TIMELINE_MAINTAIN_SCROLL_AT_END_SMOOTH
         : TIMELINE_MAINTAIN_SCROLL_AT_END;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- waits for the list's size to stop changing after older history lands
+  useEffect(() => {
+    const state = listRef.current?.getState();
+    if (!historyLandedIn || !state) return;
+    let quietFrames = 0;
+    let frames = 0;
+    let frame = 0;
+    const stopListening = state.listen("totalSize", () => {
+      quietFrames = 0;
+    });
+    const check = () => {
+      frames += 1;
+      quietFrames += 1;
+      if (quietFrames >= 2 || frames >= 60) setHistorySettledIn(historyLandedIn);
+      else frame = requestAnimationFrame(check);
+    };
+    frame = requestAnimationFrame(check);
+    return () => {
+      stopListening();
+      cancelAnimationFrame(frame);
+    };
+  }, [historyLandedIn, listRef]);
   const settleWorkingHistoryFollow = useStableCallback(() => {
     const list = listRef.current;
     const node = list?.getScrollableNode();
@@ -1577,14 +1623,31 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const lastUserRowId = timelineEntries.findLast(
     (row) => row.kind === "message" && row.message.role === "user",
   )?.id;
+  const lastEntryId = timelineEntries.at(-1)?.id;
   const revealNewUserMessage = useStableCallback(
-    (previous: { identity: string; rowId: string | undefined }, list: LegendListRef) => {
+    (
+      previous: { identity: string; rowId: string | undefined; lastEntryId: string | undefined },
+      list: LegendListRef,
+    ) => {
       if (previous.identity !== listIdentityKey || !liveFollowEnabled) {
         previous.identity = listIdentityKey;
         previous.rowId = lastUserRowId;
+        previous.lastEntryId = lastEntryId;
         return;
       }
-      if (previous.rowId === lastUserRowId || !lastUserRowId) return;
+      if (previous.rowId === lastUserRowId || !lastUserRowId) {
+        previous.lastEntryId = lastEntryId;
+        return;
+      }
+      // A prompt above the entry that was last came with older history, not from a send.
+      const shownLastIndex = timelineEntries.findIndex(
+        (entry) => entry.id === previous.lastEntryId,
+      );
+      if (shownLastIndex > timelineEntries.findIndex((entry) => entry.id === lastUserRowId)) {
+        previous.rowId = lastUserRowId;
+        previous.lastEntryId = lastEntryId;
+        return;
+      }
       // A hidden window fires no scroll events and runs no frames, so the list would not hear
       // the move; the window's return reveals it before its first frame.
       if (document.visibilityState !== "visible") return;
@@ -1595,6 +1658,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       const element = list.getScrollableNode();
       if (!row || !element || row.getBoundingClientRect().height === 0) return;
       previous.rowId = lastUserRowId;
+      previous.lastEntryId = lastEntryId;
       const end = Math.max(0, element.scrollHeight - element.clientHeight);
       const offset = anchoredEndSpace
         ? Math.max(
@@ -1650,7 +1714,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
       : undefined;
     const detachViewport = viewport ? onViewportAttach?.(viewport) : undefined;
     const stopRememberingRelease = viewport?.onFollowReleased(rememberReleasedPosition);
-    const previousUserMessage = { identity: listIdentityKey, rowId: lastUserRowId };
+    const previousUserMessage = { identity: listIdentityKey, rowId: lastUserRowId, lastEntryId };
     let contentSizeFrame: number | null = null;
     // LegendList lays rows out from layout effects; the next frame sees them settled.
     let scheduledData: unknown = null;
