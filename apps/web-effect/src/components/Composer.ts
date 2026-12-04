@@ -108,7 +108,7 @@ import {
   resolveShortcutCommand,
   shortcutLabelForCommand,
 } from "../lib/keybindings.ts";
-import { asText, messagesFor, storedMessages } from "../i18n/messages.ts";
+import { asText, localeOf, messagesFor, storedMessages } from "../i18n/messages.ts";
 import { isHeicImageFile, prepareImageForAttachment } from "../lib/imageCompression.ts";
 import type { UploadedAttachment } from "../model.ts";
 import { AppRoute } from "../routes.ts";
@@ -1691,7 +1691,7 @@ export const promptEditorRecords = (
       model.previews[record.attachmentId] ??
       model.replacing?.existingPreviews[record.attachmentId] ??
       null,
-    size: formatAttachmentSize(record.sizeBytes, messagesFor(locale)),
+    size: formatAttachmentSize(record.sizeBytes, messagesFor(locale), locale),
     video: videoMimeType(record) !== null,
   })),
   ...model.pending.flatMap((entry) =>
@@ -1699,7 +1699,7 @@ export const promptEditorRecords = (
       contextId,
       title: entry.file.name,
       previewUrl: entry.previewUrl,
-      size: formatAttachmentSize(entry.file.size, messagesFor(locale)),
+      size: formatAttachmentSize(entry.file.size, messagesFor(locale), locale),
       video: videoMimeType({ name: entry.file.name, mimeType: entry.file.type }) !== null,
       upload: entry.status,
       uploadError: entry.error,
@@ -1713,14 +1713,14 @@ export const promptEditorRecords = (
             contextId,
             title: file.name,
             previewUrl: null,
-            size: formatAttachmentSize(file.sizeBytes, messagesFor(locale)),
+            size: formatAttachmentSize(file.sizeBytes, messagesFor(locale), locale),
             reattach: true,
           }
         : {
             contextId,
             title: file.name,
             previewUrl: file.dataUrl,
-            size: formatAttachmentSize(file.sizeBytes, messagesFor(locale)),
+            size: formatAttachmentSize(file.sizeBytes, messagesFor(locale), locale),
             upload: "uploading" as const,
             uploadError: null,
           },
@@ -2737,7 +2737,7 @@ function AttachmentRow(
           .children(name),
         h.span
           .class("shrink-0 text-muted-foreground tabular-nums")
-          .children(sizeText ?? formatAttachmentSize(sizeBytes, m)),
+          .children(sizeText ?? formatAttachmentSize(sizeBytes, m, localeOf(m))),
         ...status,
         removeButton,
       );
@@ -3078,7 +3078,7 @@ function QuestionAttachmentRow(
         h.span.class("min-w-0 truncate").children(name),
         h.span
           .class("shrink-0 text-muted-foreground tabular-nums")
-          .children(formatAttachmentSize(entry.file.size, m)),
+          .children(formatAttachmentSize(entry.file.size, m, localeOf(m))),
         status,
         remove,
       );
@@ -4698,7 +4698,7 @@ const flushPending = (
       variant: "info",
       title: m(msg`Large paste attached as ${{ name: pasted.attachment.name }}`),
       description: m(
-        msg`${{ size: formatAttachmentSize(pasted.attachment.sizeBytes, m) }} · Use ${{ shortcut: MOD_LABEL === "⌘" ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
+        msg`${{ size: formatAttachmentSize(pasted.attachment.sizeBytes, m, localeOf(m)) }} · Use ${{ shortcut: MOD_LABEL === "⌘" ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
       ),
     }),
   );

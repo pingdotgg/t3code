@@ -534,7 +534,7 @@ export const OfficePreviewNoDeps = Html.component({
         .children(icon(node));
     const sizeDetails =
       model.sizeBytes !== null
-        ? ` · ${model.sizeBytes === 0 ? m(msg("0 bytes")) : formatAttachmentSize(model.sizeBytes, m)}`
+        ? ` · ${model.sizeBytes === 0 ? m(msg("0 bytes")) : formatAttachmentSize(model.sizeBytes, m, locale)}`
         : "";
     const zoomBar = (details: string) =>
       h.div
@@ -648,7 +648,7 @@ export const OfficePreviewNoDeps = Html.component({
         zoomBar(
           `${m(
             msg`Chapter ${{ page: String(index + 1) }} of ${{ count: String(book.chapters.length) }}`,
-          )}${model.sizeBytes ? ` · ${formatAttachmentSize(model.sizeBytes, m)}` : ""}`,
+          )}${model.sizeBytes ? ` · ${formatAttachmentSize(model.sizeBytes, m, locale)}` : ""}`,
         ),
         chapter?.page && chapter.page.narration.length > 0
           ? h.div

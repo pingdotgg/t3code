@@ -984,7 +984,7 @@ function renderUserMessage(
     const attachmentId = chip.attachmentId;
     if (chip.kind === "image" && attachmentId !== null) {
       const image = images.find((candidate) => candidate.attachmentId === attachmentId);
-      const size = formatAttachmentSize(image?.sizeBytes ?? 0, m);
+      const size = formatAttachmentSize(image?.sizeBytes ?? 0, m, locale);
       // apps/web ImageChipButton: the image's thumbnail once its tile has minted a URL.
       const thumbnail = model.imageUrls[attachmentId];
       return {
@@ -1003,7 +1003,7 @@ function renderUserMessage(
     if (file?.media === "audio") return { ...plain, hidden: true };
     if (file !== undefined) {
       const name = fileLabel(file, m);
-      const size = formatAttachmentSize(file.sizeBytes, m);
+      const size = formatAttachmentSize(file.sizeBytes, m, locale);
       const video = file.media === "video";
       return {
         ...plain,

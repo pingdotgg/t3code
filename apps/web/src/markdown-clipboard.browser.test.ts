@@ -194,6 +194,37 @@ describe("copying rendered Markdown links", () => {
   });
 });
 
+describe("copying rendered inline code boundaries", () => {
+  it.each([
+    { edge: "before", nativeText: "before " },
+    { edge: "after", nativeText: " after" },
+  ])("copies prose $edge inline code without stray backticks", ({ edge, nativeText }) => {
+    const container = document.createElement("div");
+    container.innerHTML = "<p>before <code>middle</code> after</p>";
+    const paragraph = container.querySelector("p")!;
+    const code = paragraph.querySelector("code")!.firstChild!;
+    const range = document.createRange();
+    if (edge === "before") {
+      range.setStart(paragraph.firstChild!, 0);
+      range.setEnd(code, 0);
+    } else {
+      range.setStart(code, 6);
+      range.setEnd(paragraph.lastChild!, 6);
+    }
+    const selection = window.getSelection()!;
+    document.body.append(container);
+    try {
+      selection.removeAllRanges();
+      selection.addRange(range);
+      expect(selection.toString()).toBe(nativeText);
+      expect(chatMarkdownClipboardPayload(selection)?.text).toBe(edge);
+    } finally {
+      selection.removeAllRanges();
+      container.remove();
+    }
+  });
+});
+
 describe("copying rendered Markdown tables", () => {
   it("copies footer rows last, as the table draws them, when tfoot precedes tbody", () => {
     const table = document.createElement("table");

@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 import { ChevronRight, Code2, Copy, Download, Eye, Table2, TextWrap, Trash2, X } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
 import { MountWordsMarkdown } from "../../lib/wordsMarkdown.ts";
 import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
@@ -619,7 +619,7 @@ export const AttachmentPreviewNoDeps = Html.component({
             attachment.sizeBytes > 0
               ? h.span
                   .class("ml-2 shrink-0 text-muted-foreground")
-                  .children(formatAttachmentSize(attachment.sizeBytes, m))
+                  .children(formatAttachmentSize(attachment.sizeBytes, m, localeOf(m)))
               : null,
           ),
         mode !== null

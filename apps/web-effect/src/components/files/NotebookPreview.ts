@@ -200,7 +200,7 @@ export const NotebookPreview = Html.component({
         .children(
           `${m(
             msg`${plural({ count }, { one: part`${{ formatted: format.format(count) }} cell`, other: part`${{ formatted: format.format(count) }} cells` })}`,
-          )} · ${notebook.language} · ${props.sizeBytes === 0 ? m(msg("0 bytes")) : formatAttachmentSize(props.sizeBytes, m)}`,
+          )} · ${notebook.language} · ${props.sizeBytes === 0 ? m(msg("0 bytes")) : formatAttachmentSize(props.sizeBytes, m, locale)}`,
         ),
       SurfaceNotice(h, m(msg("Saved outputs only. Code is never executed."))),
       h.div.class("min-h-0 flex-1 overflow-auto").children(

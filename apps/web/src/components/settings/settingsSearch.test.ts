@@ -8,6 +8,7 @@ import { UNKNOWN_SOURCE_CONTROL_CLIENT } from "@t3tools/client-runtime/source-co
 import * as Schema from "effect/Schema";
 import { mFallback, type Msg } from "gt-react";
 
+import fr from "../../i18n/translations/fr.json";
 import ja from "../../i18n/translations/ja.json";
 
 import {
@@ -318,6 +319,22 @@ describe("searchSettings", () => {
     }
   });
 
+  it("finds voice cleanup by its displayed French heading", () => {
+    const french: Record<string, string> = {
+      Cleanup: fr["9672487a555c8e95"],
+      "Clean up transcripts": fr["745975a3581da25c"],
+      "speech transcription polish clean provider prompt post-processing": fr["f9c66e42006b8ced"],
+    };
+
+    expect(
+      searchSettings(
+        "Nettoyage",
+        SETTINGS_SEARCH_ITEMS,
+        (message) => french[mFallback(message)] ?? mFallback(message),
+      ).map((item) => item.id),
+    ).toContain("speech-post-processing");
+  });
+
   it("finds the shared dictionary by its displayed Japanese heading", () => {
     const japanese: Record<string, string> = {
       "Shared dictionary": ja["4cc78a4b83d91915"],
@@ -333,6 +350,23 @@ describe("searchSettings", () => {
       ).map((item) => item.id),
     ).toContain("speech-project-dictionary");
   });
+
+  it.each(["バージョン管理", "サーバー環境"])(
+    "finds source control by the Japanese heading %s",
+    (query) => {
+      const japanese: Record<string, string> = {
+        "Version Control": ja["6cfcdea92cfd773f"],
+        "Server environment": ja["92a25b63cc3bf98d"],
+      };
+
+      const results = searchSettings(
+        query,
+        SETTINGS_SEARCH_ITEMS,
+        (message) => japanese[mFallback(message)] ?? mFallback(message),
+      );
+      expect(results.map((item) => item.id)).toContain("source-control");
+    },
+  );
 
   it("finds the project page for its Pin switch", () => {
     for (const query of ["pin", "pin project", "pinned projects"]) {

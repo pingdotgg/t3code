@@ -522,7 +522,7 @@ export const BinaryPreviewNoDeps = Html.component({
         msg`${plural({ count: value }, { one: part`${{ formatted: numbers.format(value) }} row`, other: part`${{ formatted: numbers.format(value) }} rows` })}`,
       );
     const sizeDetails =
-      model.sizeBytes !== null ? ` · ${formatAttachmentSize(model.sizeBytes, m)}` : "";
+      model.sizeBytes !== null ? ` · ${formatAttachmentSize(model.sizeBytes, m, locale)}` : "";
     const navButton = (
       label: string,
       disabled: boolean,
@@ -738,7 +738,7 @@ export const BinaryPreviewNoDeps = Html.component({
                         .class(
                           "w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums",
                         )
-                        .children(formatAttachmentSize(item.size, m)),
+                        .children(formatAttachmentSize(item.size, m, locale)),
                       h.td
                         .class(
                           "w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground",

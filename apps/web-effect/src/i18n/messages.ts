@@ -100,9 +100,15 @@ export function messagesFor(locale: string | undefined): M {
   if (resolver === undefined) {
     resolver = readingStored(createMessages({ getLocale: () => active }));
     resolvers.set(active, resolver);
+    resolverLocales.set(resolver, active);
   }
   return resolver;
 }
+
+const resolverLocales = new WeakMap<M, string>();
+
+/** The locale a `messagesFor` resolver reads, for formatting numbers alongside its copy. */
+export const localeOf = (m: M): string | undefined => resolverLocales.get(m);
 
 /** The locale whose catalog GT last switched to: English until `loadLocale` loads another. */
 export const currentLocale = (): string => {

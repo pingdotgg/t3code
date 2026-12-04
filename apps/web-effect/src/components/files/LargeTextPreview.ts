@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { messagesFor } from "../../i18n/messages.ts";
+import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
 import { ChatMarkdown } from "../../lib/wordsMarkdown.ts";
 import { Spinner } from "../../ui/index.ts";
@@ -373,7 +373,7 @@ const metaText = (m: M, meta: TextMeta, table: boolean) => {
       );
   return meta.sizeBytes === undefined
     ? counts
-    : `${counts} · ${formatAttachmentSize(meta.sizeBytes, m)}`;
+    : `${counts} · ${formatAttachmentSize(meta.sizeBytes, m, localeOf(m))}`;
 };
 
 const LargeTextPreviewNoDeps = Html.component({
