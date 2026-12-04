@@ -40,7 +40,7 @@ import { openFloatingLayer } from "./composer/promptEditor/typeToFocus.ts";
 import { unsentDraftSummary } from "./sidebar/draftPreview.ts";
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
-import { AppRoute } from "../routes.ts";
+import { AppRoute, threadRoute } from "../routes.ts";
 import { draftIdOfComposerKey, listDraftSessions } from "./sidebar/draftSessions.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import * as ProjectFavicons from "../services/ProjectFavicons.ts";
@@ -401,6 +401,13 @@ export class AttachDroppedFiles extends Command.Service<AttachDroppedFiles>()(
     }),
   );
 }
+
+const attachDroppedFiles = (thread: ScopedThreadRef, files: ReadonlyArray<File>) =>
+  SidebarDef.update(($) =>
+    $.evolve({
+      attaching: (refs) => (includesThread(refs, thread) ? refs : [...refs, thread]),
+    }).run(AttachDroppedFiles.make({ thread, files, locale: $.reads.i18n.locale })),
+  );
 
 /**
  * Reads which threads, which projects' new threads and which new-thread draft sessions have an
@@ -1034,9 +1041,20 @@ export const SidebarNoDeps = SidebarDef.make({
     DroppedFilesOnThread: ($, { thread, files }) =>
       files.length === 0
         ? $.model
-        : $.evolve({
-            attaching: (refs) => (includesThread(refs, thread) ? refs : [...refs, thread]),
-          }).run(AttachDroppedFiles.make({ thread, files, locale: $.reads.i18n.locale })),
+        : sameThreadRef($.props.selectedThread, thread)
+          ? $.combine(attachDroppedFiles(thread, files))
+          : // As apps/web: the files go to the composer only once the thread opens, so a drop whose
+            // navigation an unsaved-changes prompt stopped stays cancelled.
+            $.run(
+              Router.push(AppRoute, threadRoute(thread)).pipe(
+                Command.map((outcome) =>
+                  outcome === "navigated"
+                    ? SidebarMessage.ArrivedForFileDrop({ thread, files })
+                    : Component.noop,
+                ),
+              ),
+            ),
+    ArrivedForFileDrop: ($, { thread, files }) => $.combine(attachDroppedFiles(thread, files)),
     SucceededAttachFiles: ($, { thread }) =>
       $.evolve({ attaching: (refs) => refs.filter((ref) => !sameThreadRef(ref, thread)) }).emit(
         SidebarEvents.SelectedThread({ thread }),

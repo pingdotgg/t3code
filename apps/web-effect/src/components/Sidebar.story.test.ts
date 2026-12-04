@@ -1,6 +1,6 @@
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { EnvironmentId, ProjectId, ProviderInstanceId, ThreadId } from "@t3tools/contracts";
-import { Component } from "effect/ui";
+import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
@@ -11,7 +11,8 @@ import type { ProjectItem, ThreadItem } from "../model.ts";
 import { SidebarRequestError } from "../services/SidebarApi.ts";
 import { serverConfig } from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
-import { SidebarEvents, SidebarMessage, SidebarNoDeps } from "./Sidebar.ts";
+import { AttachDroppedFiles, SidebarEvents, SidebarMessage, SidebarNoDeps } from "./Sidebar.ts";
+import { threadRoute } from "../routes.ts";
 import { SidebarOperation, type SidebarSettings } from "./sidebar/sidebarSchema.ts";
 import { SidebarClock } from "./sidebar/sidebarClock.ts";
 import {
@@ -119,6 +120,22 @@ const searchArgs = (cursor: ReturnType<typeof story>) =>
     []) as ReadonlyArray<SearchArgs>;
 
 describe("Sidebar", () => {
+  it("attaches files dropped on another row only once its thread opens, as apps/web", () => {
+    const file = new File(["notes"], "notes.txt", { type: "text/plain" });
+    const route = Router.Push.make({ route: threadRoute(second!.ref) });
+    // An unsaved-changes prompt stopped the navigation, so the drop is cancelled.
+    const blocked = story()
+      .send(SidebarMessage.DroppedFilesOnThread({ thread: second!.ref, files: [file] }))
+      .expectExact(route)
+      .resolve(Router.Push, "blocked");
+    assert.deepStrictEqual(blocked.current.pending, []);
+    story()
+      .send(SidebarMessage.DroppedFilesOnThread({ thread: second!.ref, files: [file] }))
+      .resolve(Router.Push, "navigated")
+      .expectExact(AttachDroppedFiles)
+      .resolve(AttachDroppedFiles, SidebarMessage.SucceededAttachFiles({ thread: second!.ref }));
+  });
+
   it("opens the thread on its running terminal from the row's terminal badge", () => {
     story()
       .send(SidebarMessage.PressedTerminalBadge({ thread: second!.ref, terminalId: "term-2" }))

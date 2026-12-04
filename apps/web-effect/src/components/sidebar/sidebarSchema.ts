@@ -445,6 +445,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ClosedSnoozeMenu: {},
   PickedSnoozePreset: { thread: ScopedThreadRef, presetId: Schema.String },
   DroppedFilesOnThread: { thread: ScopedThreadRef, files: Schema.Array(Schema.instanceOf(File)) },
+  ArrivedForFileDrop: { thread: ScopedThreadRef, files: Schema.Array(Schema.instanceOf(File)) },
   EnteredFolderDropZone: {},
   LeftFolderDropZone: {},
   DroppedOnThreadList: { files: Schema.Array(Schema.instanceOf(File)) },
