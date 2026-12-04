@@ -276,6 +276,13 @@ export function groupIssues(
       const group =
         (host ? byTracker.get(`${kind} ${host.toLowerCase()}`) : undefined) ??
         [...byTracker.values()][0];
+      // Environments holding the same repository fail the same way; the first one keeps the line.
+      if (
+        group?.errors.some(
+          (kept) => kept.projectTitle === error.projectTitle && kept.message === error.message,
+        )
+      )
+        continue;
       group?.errors.push({ ...error, environmentId });
     }
   }

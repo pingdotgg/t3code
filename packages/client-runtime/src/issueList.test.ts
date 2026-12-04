@@ -316,7 +316,7 @@ describe("issueFilterScopes", () => {
 });
 
 describe("groupIssues", () => {
-  it("lists an issue once when two environments hold the same repository", () => {
+  it("lists an issue and a project's error once when two environments hold the same repository", () => {
     const github = {
       tracker: "github",
       host: "github.com",
@@ -328,6 +328,7 @@ describe("groupIssues", () => {
     const page = answer({
       trackers: [github],
       entries: [entry({ key: "1" }), entry({ key: "2" })],
+      errors: [{ projectId: "web" as ProjectId, projectTitle: "web", message: "boom" }],
     });
     const held = holdIssuePages(
       [
@@ -337,6 +338,7 @@ describe("groupIssues", () => {
           answer({
             ...page,
             entries: page.entries.map((row) => ({ ...row, projectId: "other" as ProjectId })),
+            errors: page.errors.map((error) => ({ ...error, projectId: "other-web" as ProjectId })),
           }),
         ],
       ],
@@ -344,6 +346,9 @@ describe("groupIssues", () => {
     );
     const [group] = groupIssues(held, "", []);
     expect(group!.rows.map((row) => row.displayKey)).toEqual(["#1", "#2"]);
+    expect(group!.errors.map((error) => `${error.projectTitle}: ${error.message}`)).toEqual([
+      "web: boom",
+    ]);
   });
 
   it("keeps same-keyed issues from two Linear workspaces apart", () => {
