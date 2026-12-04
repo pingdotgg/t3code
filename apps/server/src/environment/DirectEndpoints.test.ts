@@ -256,14 +256,25 @@ describe("resolveBoundEndpoints", () => {
   });
 
   it("reports an explicit bind to Tailscale's IPv6 address as the tailnet route", () => {
-    expect(
-      resolveBoundEndpoints({
-        platform: "linux",
-        host: "fd7a:115c:a1e0::1",
-        port: 3773,
-        interfaces: INTERFACES,
-      }),
-    ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://[fd7a:115c:a1e0::1]:3773/" }]);
+    for (const host of ["fd7a:115c:a1e0::1", "FD7A:115C:A1E0::1", "fd7a:115c:a1e0:0:0:0:0:1"]) {
+      expect(
+        resolveBoundEndpoints({
+          platform: "linux",
+          host,
+          port: 3773,
+          interfaces: INTERFACES,
+        }),
+      ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://[fd7a:115c:a1e0::1]:3773/" }]);
+      expect(
+        resolveBoundEndpoints({
+          platform: "linux",
+          host,
+          port: 3773,
+          interfaces: INTERFACES,
+          onCloudVm: true,
+        }),
+      ).toEqual([{ kind: "tailnet", httpBaseUrl: "http://[fd7a:115c:a1e0::1]:3773/" }]);
+    }
   });
 
   it("never reports an IPv4-mapped host, which can name the client's own loopback", () => {

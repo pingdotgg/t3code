@@ -50,6 +50,9 @@ export class DirectEndpoints extends Context.Service<
 const isAdvertisableAddress = (address: string): boolean =>
   NodeNet.isIPv4(address) && !address.startsWith("127.") && isPrivateNetworkAddress(address);
 
+const canonicalizeAddress = (address: string): string =>
+  NodeNet.isIPv6(address) ? new URL(`http://[${address}]/`).hostname.slice(1, -1) : address;
+
 // macOS utun names need Tailscale's IPv6 range to identify them; WARP shares its IPv4 range.
 const isTailscaleInterface = (
   name: string,
@@ -70,7 +73,9 @@ export function resolveBoundEndpoints(input: {
   if (isLoopbackHost(input.host)) return [];
   const tailscaleAddresses = new Set(
     Object.entries(input.interfaces).flatMap(([name, entries = []]) =>
-      isTailscaleInterface(name, entries) ? entries.map((entry) => entry.address) : [],
+      isTailscaleInterface(name, entries)
+        ? entries.map((entry) => canonicalizeAddress(entry.address))
+        : [],
     ),
   );
   const addresses = isWildcardHost(input.host)
@@ -88,10 +93,12 @@ export function resolveBoundEndpoints(input: {
             !(input.platform === "win32" && WINDOWS_HOST_ADAPTER_MAC.test(entry.mac)),
         )
         .map((entry) => entry.address)
-    : [input.host!].filter(
-        (address) =>
-          isAdvertisableAddress(address) || (NodeNet.isIPv6(address) && isTailnetHost(address)),
-      );
+    : [input.host!]
+        .filter(
+          (address) =>
+            isAdvertisableAddress(address) || (NodeNet.isIPv6(address) && isTailnetHost(address)),
+        )
+        .map(canonicalizeAddress);
   return [...new Set(addresses)]
     .filter((address) => !input.onCloudVm || tailscaleAddresses.has(address))
     .map((address) => ({
