@@ -4307,11 +4307,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       id: command.threadId,
       projectId: command.projectId,
       title: command.title,
-      // A title copied from a `/compact` or `/logout` launch message was not chosen.
-      ...(command.titleRenamed === true &&
-      !isNativeMaintenanceCommand({ text: command.title, attachments: [] })
-        ? { titleRenamed: true }
-        : {}),
+      ...(command.titleRenamed === true ? { titleRenamed: true } : {}),
       providerInstanceId: command.modelSelection.instanceId,
       modelSelection: command.modelSelection,
       runtimeMode: command.runtimeMode,
