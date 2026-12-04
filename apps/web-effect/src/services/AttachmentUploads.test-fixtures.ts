@@ -40,6 +40,7 @@ export const makeMemory = (overrides: Partial<AttachmentUploadQueueEnvironment> 
       });
       return service;
     }),
-  ).pipe(Layer.provide(AtomRegistry.layer));
+  );
 
-export const layerMemory = makeMemory();
+/** The memory queue on its own registry, for a test that builds one service by hand. */
+export const layerMemory = makeMemory().pipe(Layer.provide(AtomRegistry.layer));

@@ -867,6 +867,10 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     draft: Schema.NullOr(StoredDraft),
     stash: Schema.Array(StashEntry),
     voiceAvailable: Schema.Boolean,
+    /** The draft's files the page's queue still holds, which come back as live tiles. */
+    held: Schema.optional(
+      Schema.Array(Schema.Struct({ id: Schema.String, file: Schema.instanceOf(File) })),
+    ),
   },
   PressedVoice: {},
   /** The citation comment editor's own dictation (apps/web's TextFieldSpeechControls). */

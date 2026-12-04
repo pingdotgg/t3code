@@ -101,6 +101,7 @@ export const makeMemory = (
     UpdateTracks.layerUnavailable,
     UpdateEverything.layerFor(UpdateFleet.layerEmpty, DesktopHost.layerUnavailable),
     T3RpcFixtures.layerUnavailable,
+    AttachmentUploadsFixtures.makeMemory(),
   ).pipe(
     Layer.provideMerge(RelayClientInstall.layer),
     // The app's one registry: services and components share it.
@@ -132,7 +133,6 @@ const testHost = Layer.merge(TestHost.layer(), TestHtmlHost.layer());
 const appServices = (options: AppTestOptions) =>
   makeMemory(options.environments, options.seeds, options.sidebarApi).pipe(
     Layer.provideMerge(T3ServerFixtures.makeMemory(options.server)),
-    Layer.merge(AttachmentUploadsFixtures.layerMemory),
     Layer.merge(
       Router.memory({
         routes: AppRoute,
