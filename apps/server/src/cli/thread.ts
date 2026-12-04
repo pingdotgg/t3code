@@ -35,7 +35,6 @@ import { mcpToolSession, type McpToolSession } from "../mcp/AcpMcpStdioBridge.ts
 import { expandHomePath } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { readLiveServerRuntimeState } from "../serverRuntimeState.ts";
-import { idleWakeCommand } from "../fork/idleWake/idleWakeCommand.ts";
 import {
   threadSendDeliveryText,
   threadSendForkArgs,
@@ -949,13 +948,11 @@ export const readOutputSchema = Effect.fn("cli.thread.readOutputSchema")(functio
 const messageArgument = Argument.String("message").pipe(
   Argument.withDescription("Message for the agent, or - to read it from stdin."),
 );
-export const threadArgument = Argument.String("thread").pipe(
-  Argument.withDescription("Thread id."),
-);
+const threadArgument = Argument.String("thread").pipe(Argument.withDescription("Thread id."));
 
 const decodeThreadIdValue = Schema.decodeUnknownEffect(ThreadId);
 const decodeTitle = Schema.decodeUnknownEffect(TrimmedNonEmptyString);
-export const decodeThreadId = (value: string) =>
+const decodeThreadId = (value: string) =>
   decodeThreadIdValue(value.trim()).pipe(
     Effect.mapError(() => new ThreadUsageError({ detail: `'${value}' is not a thread id.` })),
   );
@@ -1198,6 +1195,5 @@ export const threadCommand = Command.make("thread").pipe(
     threadStartCommand,
     threadSendCommand,
     threadShowCommand,
-    idleWakeCommand({ decodeThreadId, reportThreadErrors, threadArgument, withThreadTools }),
   ]),
 );

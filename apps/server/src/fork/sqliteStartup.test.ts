@@ -19,26 +19,31 @@ const makeLayer = () => {
 };
 
 describe("fork/sqliteStartup", () => {
-  it.effect(
-    "#446/#452/#447: runForkSqliteStartup drops both retired fork tables idempotently",
-    () =>
-      Effect.gen(function* () {
-        const sql = yield* SqlClient.SqlClient;
-        yield* sql`CREATE TABLE fork_display_mode_told (id TEXT PRIMARY KEY)`;
-        yield* sql`CREATE TABLE fork_thread_dashboard (id TEXT PRIMARY KEY)`;
+  it.effect("#446/#452/#447: runForkSqliteStartup drops retired fork tables idempotently", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* sql`CREATE TABLE fork_display_mode_told (id TEXT PRIMARY KEY)`;
+      yield* sql`CREATE TABLE fork_thread_dashboard (id TEXT PRIMARY KEY)`;
+      yield* sql`CREATE TABLE fork_idle_wakes (wake_id TEXT PRIMARY KEY)`;
+      yield* sql`CREATE TABLE fork_idle_wake_inflight (run_id TEXT PRIMARY KEY)`;
 
-        yield* runForkSqliteStartup();
+      yield* runForkSqliteStartup();
 
-        const remaining = yield* sql<{ readonly name: string }>`
-          SELECT name FROM sqlite_schema
-          WHERE type = 'table'
-            AND name IN ('fork_display_mode_told', 'fork_thread_dashboard')
-        `;
-        assert.deepEqual(remaining, []);
+      const remaining = yield* sql<{ readonly name: string }>`
+        SELECT name FROM sqlite_schema
+        WHERE type = 'table'
+          AND name IN (
+            'fork_display_mode_told',
+            'fork_thread_dashboard',
+            'fork_idle_wakes',
+            'fork_idle_wake_inflight'
+          )
+      `;
+      assert.deepEqual(remaining, []);
 
-        // Second invocation with neither table present succeeds cleanly.
-        yield* runForkSqliteStartup();
-      }).pipe(Effect.provide(makeLayer())),
+      // Second invocation with none of the tables present succeeds cleanly.
+      yield* runForkSqliteStartup();
+    }).pipe(Effect.provide(makeLayer())),
   );
 
   it.effect(

@@ -60,5 +60,7 @@ export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function*
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DROP TABLE IF EXISTS fork_display_mode_told;`;
   yield* sql`DROP TABLE IF EXISTS fork_thread_dashboard;`;
+  yield* sql`DROP TABLE IF EXISTS fork_idle_wakes;`;
+  yield* sql`DROP TABLE IF EXISTS fork_idle_wake_inflight;`;
   yield* syncChatMessageSearchTriggers(sql);
 });

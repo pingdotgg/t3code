@@ -29,42 +29,6 @@ const createFyiItemIndex = (sql: SqlClient.SqlClient) =>
     ),
   );
 
-/**
- * Joins `latest`, the thread row `t`'s latest executed run, and `failure`, that run's root
- * provider failure while `t` still uses its provider instance. Mirrors the orchestrator's wake gate.
- */
-export const LATEST_ROOT_FAILURE_JOINS_SQL = `LEFT JOIN orchestration_v2_projection_runs latest ON latest.run_id = (
-      SELECT executed.run_id FROM orchestration_v2_projection_runs executed
-      WHERE executed.thread_id = t.thread_id
-        AND executed.status <> 'queued'
-        AND NOT (
-          executed.status = 'cancelled'
-          AND json_extract(executed.payload_json, '$.startedAt') IS NULL
-        )
-      -- latestExecutedRun: the run that ended last (runRanAfter).
-      ORDER BY executed.completed_at IS NULL DESC, executed.completed_at DESC,
-        executed.ordinal DESC, executed.run_id DESC
-      LIMIT 1
-    )
-    -- latestRootProviderFailure of that run, which is null unless it failed, and only while the
-    -- thread still uses that run's provider instance.
-    LEFT JOIN orchestration_v2_projection_turn_items failure
-      ON latest.status = 'failed'
-      AND latest.provider_instance_id = t.provider_instance_id
-      AND failure.turn_item_id = (
-        SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
-        WHERE error.thread_id = t.thread_id AND error.run_id = latest.run_id
-          AND error.type = 'error' AND error.status = 'failed'
-          AND error.node_id IS json_extract(latest.payload_json, '$.rootNodeId')
-        ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
-        LIMIT 1
-      )`;
-
-/** The reset of `failure` when it is a usage limit; needs `LATEST_ROOT_FAILURE_JOINS_SQL`. */
-export const LIMIT_RESET_AT_SQL = `CASE WHEN json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
-  THEN json_extract(failure.payload_json, '$.failure.resetAt')
-END`;
-
 interface WakeCandidate {
   readonly thread_id: ThreadId;
   readonly project_id: string;
@@ -93,7 +57,9 @@ const readCandidates = (sql: SqlClient.SqlClient) =>
         FROM orchestration_v2_projection_runs run
         WHERE run.thread_id = t.thread_id
       ) AS last_activity,
-      ${sql.literal(LIMIT_RESET_AT_SQL)} AS limit_reset_at
+      CASE WHEN json_extract(failure.payload_json, '$.failure.class') = 'usage_limit'
+        THEN json_extract(failure.payload_json, '$.failure.resetAt')
+      END AS limit_reset_at
     FROM (
       SELECT item.thread_id
       FROM orchestration_v2_projection_turn_items item
@@ -102,7 +68,32 @@ const readCandidates = (sql: SqlClient.SqlClient) =>
       GROUP BY item.thread_id
     ) waiting
     JOIN orchestration_v2_projection_threads t ON t.thread_id = waiting.thread_id
-    ${sql.literal(LATEST_ROOT_FAILURE_JOINS_SQL)}
+    LEFT JOIN orchestration_v2_projection_runs latest ON latest.run_id = (
+      SELECT executed.run_id FROM orchestration_v2_projection_runs executed
+      WHERE executed.thread_id = t.thread_id
+        AND executed.status <> 'queued'
+        AND NOT (
+          executed.status = 'cancelled'
+          AND json_extract(executed.payload_json, '$.startedAt') IS NULL
+        )
+      -- latestExecutedRun: the run that ended last (runRanAfter).
+      ORDER BY executed.completed_at IS NULL DESC, executed.completed_at DESC,
+        executed.ordinal DESC, executed.run_id DESC
+      LIMIT 1
+    )
+    -- latestRootProviderFailure of that run, which is null unless it failed, and only while the
+    -- thread still uses that run's provider instance.
+    LEFT JOIN orchestration_v2_projection_turn_items failure
+      ON latest.status = 'failed'
+      AND latest.provider_instance_id = t.provider_instance_id
+      AND failure.turn_item_id = (
+        SELECT error.turn_item_id FROM orchestration_v2_projection_turn_items error
+        WHERE error.thread_id = t.thread_id AND error.run_id = latest.run_id
+          AND error.type = 'error' AND error.status = 'failed'
+          AND error.node_id IS json_extract(latest.payload_json, '$.rootNodeId')
+        ORDER BY error.updated_at DESC, error.ordinal DESC, error.turn_item_id DESC
+        LIMIT 1
+      )
     WHERE t.deleted_at IS NULL
       AND json_extract(t.payload_json, '$.archivedAt') IS NULL
       AND json_extract(t.payload_json, '$.settledOverride') IS NOT 'settled'

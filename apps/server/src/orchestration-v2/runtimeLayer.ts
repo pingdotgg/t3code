@@ -68,7 +68,6 @@ import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
 import * as FyiWakeWorker from "../fork/fyi/FyiWakeWorker.ts";
-import * as IdleWake from "../fork/idleWake/IdleWake.ts";
 import * as TransientFailureRecoveryWorker from "../fork/transientFailureRecovery/TransientFailureRecoveryWorker.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -473,7 +472,6 @@ export const layerProduction = Layer.mergeAll(
     ),
   ),
   FyiWakeWorker.layer.pipe(Layer.provide(layerThreadManagementProvided)),
-  IdleWake.layerWorker.pipe(Layer.provide(layerThreadManagementProvided)),
   TransientFailureRecoveryWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
@@ -493,6 +491,5 @@ export const layerProduction = Layer.mergeAll(
   Layer.provide(ResourceCleanupService.layer.pipe(Layer.provide(layerScheduledTaskProvided))),
   Layer.provideMerge(layerProjectService),
   Layer.provide(Scheduler.layer),
-  Layer.provideMerge(IdleWake.layer),
   Layer.provideMerge(layerEventInfrastructure),
 );

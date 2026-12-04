@@ -212,7 +212,6 @@ import {
 } from "./ProjectionStore.ts";
 import { ProviderAdapterRegistryV2 } from "./ProviderAdapterRegistry.ts";
 import { fyiAlreadyPosted, fyiPostRefusal, fyiWakeGate, waitingFyi } from "../fork/fyi/Fyi.ts";
-import { idleWakeDispatchRefusal } from "../fork/idleWake/idleWakeGate.ts";
 import {
   assertIdleOnlyCommandUnderLock,
   IDLE_ONLY_PROJECTION_FILTER,
@@ -374,16 +373,6 @@ export class OrchestratorFyiWakeNotDueError extends Schema.TaggedError<Orchestra
   }
 }
 
-/** Recorded as no receipt, so a pending idle wake rechecks its guard after the active turn ends. */
-export class OrchestratorIdleWakeNotIdleError extends Schema.TaggedError<OrchestratorIdleWakeNotIdleError>()(
-  "OrchestratorIdleWakeNotIdleError",
-  { commandId: CommandId, threadId: ThreadId, reason: Schema.String },
-) {
-  override get message(): string {
-    return `Thread ${this.threadId} is not idle for wake now (${this.reason}).`;
-  }
-}
-
 export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<OrchestratorProviderSelectionBusyError>()(
   "OrchestratorProviderSelectionBusyError",
   { commandId: CommandId, threadId: ThreadId },
@@ -461,7 +450,6 @@ export const OrchestratorV2Error = Schema.Union([
   OrchestratorProviderSelectionBusyError,
   OrchestratorRuntimeModeAboveCeilingError,
   OrchestratorFyiWakeNotDueError,
-  OrchestratorIdleWakeNotIdleError,
   OrchestratorIdleOnlySkippedError,
 ]);
 export type OrchestratorV2Error = typeof OrchestratorV2Error.Type;
@@ -7873,18 +7861,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason: decision.reason,
         });
       }
-    }
-    const idleWakeRefusal = idleWakeDispatchRefusal(
-      command,
-      projection,
-      DateTime.toEpochMillis(yield* DateTime.now),
-    );
-    if (idleWakeRefusal !== undefined) {
-      return yield* new OrchestratorIdleWakeNotIdleError({
-        commandId: command.commandId,
-        threadId: command.threadId,
-        reason: idleWakeRefusal,
-      });
     }
     const activeProviderInstanceId = projection.providerThreads.find(
       (candidate) => candidate.id === projection.thread.activeProviderThreadId,
@@ -17697,7 +17673,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
             cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
-            cause._tag === "OrchestratorIdleWakeNotIdleError" ||
             cause._tag === "OrchestratorIdleOnlySkippedError" ||
             (command.type === "message.dispatch" && command.fyiWake === true)
           ) {

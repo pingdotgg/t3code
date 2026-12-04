@@ -120,7 +120,6 @@ import * as HtmlHandlers from "./toolkits/html/handlers.ts";
 import { MessageToolkit } from "./toolkits/message/tools.ts";
 import * as MessageHandlers from "./toolkits/message/handlers.ts";
 import { HtmlPreviewTool, HtmlPreviewToolkit, HtmlRenderToolkit } from "./toolkits/html/tools.ts";
-import * as IdleWakeTools from "../fork/idleWake/IdleWakeTools.ts";
 import * as ChatReplyTools from "../fork/chatMode/ChatReplyTools.ts";
 import { resolveChatThreadForMcpAuth } from "../fork/chatMode/ChatMcpAccess.ts";
 import { MCP_HTTP_PATH } from "../httpCors.ts";
@@ -1665,7 +1664,6 @@ export const layerTools = Layer.mergeAll(
   layerHtmlToolkit,
   layerMessageToolkit,
   layerChatReplyToolkit,
-  toolkitRegistration(IdleWakeTools.IdleWakeToolkit, IdleWakeTools.layerHandlers),
 );
 
 const enabledWhenFallbackClient = {
