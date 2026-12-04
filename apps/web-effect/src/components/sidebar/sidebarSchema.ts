@@ -105,6 +105,8 @@ export const SidebarSettings = Schema.Struct({
   /** The `sidebarRowLayout` client setting, as stored: what thread cards show, and where. */
   rowLayout: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   projectSortOrder: SidebarProjectSortOrder,
+  /** The `fontSizeInterface` client setting: rem-sized rows need a wider minimum at larger sizes. */
+  interfaceFontSize: Schema.Number,
 });
 export type SidebarSettings = typeof SidebarSettings.Type;
 

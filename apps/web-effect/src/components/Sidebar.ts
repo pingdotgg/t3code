@@ -523,6 +523,7 @@ const settingsOf = (settings: ClientSettings): SidebarSettings => ({
   identificationMode: settings.environmentIdentificationMode,
   rowLayout: settings.sidebarRowLayout,
   projectSortOrder: settings.sidebarProjectSortOrder,
+  interfaceFontSize: settings.fontSizeInterface,
 });
 
 /** apps/web's SIDEBAR_COLLAPSE_DRAG_RATIO: let go below a quarter of the minimum, it closes. */
@@ -907,13 +908,18 @@ export const SidebarNoDeps = SidebarDef.make({
     DroppedOnSection: ($, { section, dragged }) => $.combine(droppedOnSection(section, dragged)),
     ResizedSidebar: ($, { width }) =>
       $.evolve({
-        resizingWidth: clampWidth(width, minWidthOf($.model.titleWidth)),
+        resizingWidth: clampWidth(
+          width,
+          minWidthOf($.model.titleWidth, $.model.settings.interfaceFontSize),
+        ),
         collapsePreview: false,
       }),
     DraggedSidebarPastCollapse: ($) => $.evolve({ collapsePreview: true }),
     ReleasedSidebarResize: ($, { width }) =>
       $.evolve({ resizingWidth: null, collapsePreview: false }).run(
-        StoredSidebarWidth.set(clampWidth(width, minWidthOf($.model.titleWidth))),
+        StoredSidebarWidth.set(
+          clampWidth(width, minWidthOf($.model.titleWidth, $.model.settings.interfaceFontSize)),
+        ),
       ),
     ReleasedSidebarCollapse: ($) =>
       $.evolve({ resizingWidth: null, collapsePreview: false }).emit(
@@ -1311,7 +1317,7 @@ export const SidebarNoDeps = SidebarDef.make({
   view: (h, model) => {
     const ctx = ctxOf(h.props, model, h);
     const width = sidebarWidthOf(model, h.reads);
-    const shownWidth = `min(${width}px, 85vw, max(${minWidthOf(model.titleWidth)}px, 100vw - ${MAIN_COLUMN_MIN_WIDTH}px))`;
+    const shownWidth = `min(${width}px, 85vw, max(${minWidthOf(model.titleWidth, model.settings.interfaceFontSize)}px, 100vw - ${MAIN_COLUMN_MIN_WIDTH}px))`;
     const { derived, m } = ctx;
     const rows: RowContext = {
       props: ctx.props,
@@ -1916,7 +1922,9 @@ export const SidebarNoDeps = SidebarDef.make({
             )
             .on("dblclick", SidebarMessage.DoubleClickedResizeRail())
             .onMount(
-              TrackSidebarResize({ minWidth: minWidthOf(model.titleWidth) }).pipe(
+              TrackSidebarResize({
+                minWidth: minWidthOf(model.titleWidth, model.settings.interfaceFontSize),
+              }).pipe(
                 Mount.map((drag) =>
                   drag._tag === "Collapsed"
                     ? SidebarMessage.ReleasedSidebarCollapse()

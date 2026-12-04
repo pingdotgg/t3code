@@ -1575,9 +1575,11 @@ export const toggledShelf = (shelf: "settled" | "snoozed" | "working") =>
 
 /** The width the sidebar is drawn at: the dragged one, or the saved one. */
 export const sidebarWidthOf = (
-  model: Pick<SidebarModel, "resizingWidth" | "titleWidth">,
+  model: Pick<SidebarModel, "resizingWidth" | "titleWidth" | "settings">,
   reads: { readonly storedWidth: number },
-) => model.resizingWidth ?? storedWidthOf(reads.storedWidth, minWidthOf(model.titleWidth));
+) =>
+  model.resizingWidth ??
+  storedWidthOf(reads.storedWidth, minWidthOf(model.titleWidth, model.settings.interfaceFontSize));
 
 /** Moves focus between rows, or opens and closes a header, as apps/web's sidebar tree. */
 export const pressedTreeKey = (row: string, key: string) =>
@@ -1658,7 +1660,10 @@ export const resizeByKey = (key: string) =>
     if (delta === 0) return $.model;
     return $.run(
       StoredSidebarWidth.set(
-        clampWidth(sidebarWidthOf($.model, $.reads) + delta, minWidthOf($.model.titleWidth)),
+        clampWidth(
+          sidebarWidthOf($.model, $.reads) + delta,
+          minWidthOf($.model.titleWidth, $.model.settings.interfaceFontSize),
+        ),
       ),
     );
   });

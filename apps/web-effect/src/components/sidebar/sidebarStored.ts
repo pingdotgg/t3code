@@ -41,9 +41,12 @@ export const StoredCollapsedFolders = storedJson(
   Schema.Array(ScopedProjectRef),
 );
 
-/** apps/web's `resolveThreadSidebarMinimumWidth`: never narrower than the header's title. */
-export const minWidthOf = (titleWidth: number) =>
-  Math.max(SIDEBAR_MIN_WIDTH, Math.ceil(titleWidth));
+/**
+ * apps/web's `resolveThreadSidebarMinimumWidth`: never narrower than the header's title, and wider
+ * at a larger interface font, since the rows and footer are sized in rem.
+ */
+export const minWidthOf = (titleWidth: number, interfaceFontSize: number) =>
+  Math.max(SIDEBAR_MIN_WIDTH, (SIDEBAR_MIN_WIDTH / 16) * interfaceFontSize, Math.ceil(titleWidth));
 
 /** The widest the sidebar may be, as apps/web leaves the main column its own minimum. */
 export const maxWidthOf = (minWidth: number, viewportWidth: number) =>
