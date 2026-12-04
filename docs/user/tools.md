@@ -39,9 +39,10 @@ line as it is to keep the key. Keys are stored under the server's name, so after
 ask an agent to set its keys again. T3 Code never changes a value you write: a key typed into the
 file stays there in plain text and reaches the server as written.
 
-Most servers that sign in with OAuth need nothing more: the first agent session that uses one shows
-a notice with a **Sign in** button. Some, such as Google's, only accept a client you registered with
-them yourself. Give that client's ID and secret under `oauth`, the secret as a `${NAME}` variable or
+Most servers that sign in with OAuth need nothing more: in Claude and Codex threads, the first agent
+session that uses one shows a notice with a **Sign in** button. Grok Build can't sign a server in
+from T3 Code, so when its agent asks to, the thread says the server needs a sign-in. Some, such as
+Google's, only accept a client you registered with them yourself. Give that client's ID and secret under `oauth`, the secret as a `${NAME}` variable or
 saved by an agent like any other key:
 
 ```json

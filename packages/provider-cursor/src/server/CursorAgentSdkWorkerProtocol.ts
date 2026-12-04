@@ -85,6 +85,7 @@ export type CursorWorkerRequest =
       readonly summarize?: boolean;
       readonly resume?: boolean;
       readonly listenBackgroundShells?: boolean;
+      readonly listenMcpSignIns?: boolean;
     }
   | {
       readonly id: number;
@@ -177,6 +178,11 @@ export type CursorWorkerMessage =
       readonly type: "startupPhase";
       readonly sendId: number;
       readonly phase: string;
+    }
+  | {
+      readonly type: "mcpSignInNeeded";
+      readonly sendId: number;
+      readonly server: string;
     }
   | {
       readonly type: "runDone";

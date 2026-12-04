@@ -3121,6 +3121,15 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
             const pendingUpdates: Array<InteractionUpdate> = [];
             let context: ActiveCursorTurn | null = null;
             let starting = true;
+            const signInNoticeServers = new Set<string>();
+            const onMcpSignInNeeded = (server: string) => {
+              if (context === null || signInNoticeServers.has(server)) return Effect.void;
+              signInNoticeServers.add(server);
+              return emitNotice(
+                context,
+                `The ${server} MCP server needs a sign-in, which Grok Build can't do from T3 Code, so Grok Build runs without it.`,
+              );
+            };
             // The message depends on which servers run, so a retry without blocked servers rebuilds it.
             const sendWithout = Effect.fnUntraced(function* (blocked: ReadonlySet<string>) {
               const mcpServers = blocked.has(T3_MCP_SERVER)
@@ -3186,6 +3195,7 @@ export const makeCursorAdapterV2 = Effect.fn("makeCursorAdapterV2")(function* (
                   },
                   onBackgroundShell: (shell) => onBackgroundShell(turnInput, shell),
                   onStartupPhase: (phase) => (starting ? emitStartupPhase(phase) : Effect.void),
+                  onMcpSignInNeeded,
                 })
                 .pipe(Effect.mapError(classifyCursorModelRejection(turnInput.modelSelection)));
               return {
