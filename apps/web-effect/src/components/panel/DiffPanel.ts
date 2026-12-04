@@ -3290,6 +3290,12 @@ const commentDraftView = (
     .class(
       "px-3 py-2 font-sans text-foreground caret-foreground selection:bg-primary selection:text-primary-foreground",
     )
+    // Escape from its buttons too cancels the comment, rather than closing the panel's sheet.
+    .on(
+      "keydown",
+      ({ key }) => (key === "Escape" ? DiffPanelMessage.PressedCancelComment() : undefined),
+      { preventDefault: true },
+    )
     .children(
       Textarea(h, { size: "sm" })
         .onMount(FocusCommentField({}))
@@ -3305,11 +3311,7 @@ const commentDraftView = (
         .on(
           "keydown",
           ({ key, meta, ctrl }) =>
-            key === "Enter" && (meta || ctrl)
-              ? DiffPanelMessage.SubmittedComment()
-              : key === "Escape"
-                ? DiffPanelMessage.PressedCancelComment()
-                : undefined,
+            key === "Enter" && (meta || ctrl) ? DiffPanelMessage.SubmittedComment() : undefined,
           { preventDefault: true },
         ),
       h.div.class("mt-1.5 flex flex-wrap items-center gap-1").children(

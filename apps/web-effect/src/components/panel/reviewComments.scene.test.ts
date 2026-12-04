@@ -6,7 +6,7 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import { I18n } from "../../i18n/I18n.ts";
-import { RenderCommentableReviewDiff } from "../../lib/pierreDiff.ts";
+import { COMMENT_ANNOTATION_ATTRIBUTE, RenderCommentableReviewDiff } from "../../lib/pierreDiff.ts";
 import {
   AddReviewComment,
   DraftReviewComments,
@@ -130,7 +130,10 @@ it.effect("Escape cancels a draft without asking the composer for anything", () 
       .subscription("diffSettings", DiffPanelMessage.ChangedDiffSettings(openFiles));
     s.mounted(RenderCommentableReviewDiff, comment("draft-2", 2, "")).mounted(FocusCommentField);
     const field = HtmlLocator.label("Comment on lines +2");
-    s.type(field, "Never mind").keydown(field, "Escape");
+    // The annotation hears Escape from its field and its buttons alike, so pressing it on the
+    // Comment button cancels too, rather than closing the panel's sheet underneath.
+    const annotation = Locator.inside(slot(2), Locator.attr(COMMENT_ANNOTATION_ATTRIBUTE, ""));
+    s.type(field, "Never mind").keydown(annotation, "Escape");
     s.expect(field).toBeAbsent();
     assert.isUndefined(argsOf(s, AddReviewComment.name));
   }),
