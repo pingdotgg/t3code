@@ -1,3 +1,4 @@
+import * as Schema from "effect/Schema";
 import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
@@ -20,6 +21,7 @@ import {
   ThreadId,
   type WorkflowRunReference,
   type WorkflowRunSubject,
+  WorkflowRequestError,
   type WorkflowStep,
 } from "@t3tools/contracts";
 import { part, plural, T, useGT, Var } from "gt-react";
@@ -79,6 +81,8 @@ import {
   type WorkflowInboxLinks,
   type WorkflowInboxRow,
 } from "./workflowInbox.logic";
+
+const isWorkflowRequestError = Schema.is(WorkflowRequestError);
 
 const EVERY_KIND = "*";
 const EVERY_WORKFLOW = "";
@@ -283,14 +287,17 @@ export function WorkflowInbox({
     setNamed(selectedRunId);
     if (selectedRunId !== null) setReading(true);
   }
-  // A run the list leaves out is read on its own: the list holds only the newest runs.
+  // A run the list leaves out is read on its own: the list holds only the newest runs. Picking it
+  // after a link named it keeps it, though the pick lets go of the link.
+  const wanted = named ?? picked?.runId ?? null;
   const lookUp =
-    named !== null && live.data !== null && !live.data.runs.some((run) => run.runId === named);
+    wanted !== null && live.data !== null && !live.data.runs.some((run) => run.runId === wanted);
   const unlisted = useEnvironmentQuery(
-    lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId: named } }) : null,
+    lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId: wanted } }) : null,
   );
   const snapshot =
-    live.data === null || (lookUp && unlisted.data === null && unlisted.error === null)
+    live.data === null ||
+    (named !== null && lookUp && unlisted.data === null && unlisted.error === null)
       ? undefined
       : withWorkflowRun(live.data, unlisted.data);
   const allRuns = scope === "all";
@@ -949,23 +956,38 @@ export function WorkflowInbox({
         onBack={closeLinked}
       />
     );
+  const leaveNamed = () => {
+    setNamed(null);
+    setReading(false);
+  };
   const notHere = (
     <WorkflowsEmpty
       title={gt`This run is not here`}
       description={
-        <T>
-          This environment has no run with that link.{" "}
-          <button
-            type="button"
-            className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-            onClick={() => {
-              setNamed(null);
-              setReading(false);
-            }}
-          >
-            Back to the runs
-          </button>
-        </T>
+        // Only the server's answer says there is no such run; a dropped connection says why.
+        unlisted.error === null || isWorkflowRequestError(unlisted.failure) ? (
+          <T>
+            This environment has no run with that link.{" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={leaveNamed}
+            >
+              Back to the runs
+            </button>
+          </T>
+        ) : (
+          <>
+            {unlisted.error}{" "}
+            <button
+              type="button"
+              className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+              onClick={leaveNamed}
+            >
+              <T>Back to the list</T>
+            </button>
+          </>
+        )
       }
     />
   );

@@ -100,9 +100,13 @@ const WATCH_SETTLE = Duration.millis(100);
 const LISTED_RESULT_BYTES = 2_000;
 const LISTED_LINE_KEPT = 300;
 const listedLine = (text: string, kept = LISTED_LINE_KEPT) => {
-  const line = text.trim().split("\n", 1)[0]!.trim();
+  const line = text
+    .trim()
+    .split(/\r\n|\r|\n/, 1)[0]!
+    .trim();
   if (line.length <= kept) return line;
-  const end = splitsSurrogatePair(line, kept) ? kept - 1 : kept;
+  // One short of `kept`, so the ellipsis keeps it within.
+  const end = splitsSurrogatePair(line, kept - 1) ? kept - 2 : kept - 1;
   return `${line.slice(0, end)}…`;
 };
 const listedResult = (result: Schema.Json, json: string | null): Schema.Json => {
@@ -116,7 +120,7 @@ const listedResult = (result: Schema.Json, json: string | null): Schema.Json => 
   const text = typeof value === "string" ? value : JSON.stringify(value);
   // A list reads it as `label: value`; a label too long for that line is sent as the line alone.
   const room = LISTED_LINE_KEPT - label.length - 2;
-  return label.includes("\n") || room <= 0
+  return /[\r\n]/.test(label) || room <= 0
     ? listedLine(`${label}: ${text}`)
     : { [label]: listedLine(text, room) };
 };
