@@ -153,6 +153,19 @@ it.effect("asks to list again when the rest of a large page expired or names ano
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );
 
+it.effect("asks to list again when another page store issued the cursor", () =>
+  Effect.gen(function* () {
+    const agent = makeAgent({ "": agentPage(range(1, 257), null) });
+    const first = yield* (yield* makeAcpRegistrySessionPages).list({ cwd }, agent.fetch);
+    const rebuilt = yield* makeAcpRegistrySessionPages;
+    const rest = yield* rebuilt
+      .list({ cwd, cursor: first.nextCursor ?? "" }, agent.fetch)
+      .pipe(Effect.flip);
+    assert.strictEqual(rest.message, "The ACP session list expired. List sessions again.");
+    assert.deepStrictEqual(agent.requested, [undefined]);
+  }).pipe(Effect.provide(NodeCrypto.layer)),
+);
+
 it.effect.each([15, 16])(
   "serves the rest of a large page after $0 newer lists only while it is kept",
   (newerLists) =>
