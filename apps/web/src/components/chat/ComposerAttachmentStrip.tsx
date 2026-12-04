@@ -186,7 +186,6 @@ export function ComposerAttachmentMediaRow({
   readonly canOperateThread: boolean;
   /** Absent where a SnapShot cannot be copied as composer context (the side-chat composer). */
   readonly onCopySnapshot?: ((imageId: string) => Promise<void>) | undefined;
-  /** Absent where images cannot be edited in place (the side-chat composer). */
   readonly onSaveImageEdit?:
     | ((imageId: string, file: File) => Promise<EditedImage | null>)
     | undefined;

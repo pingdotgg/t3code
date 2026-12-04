@@ -34,8 +34,10 @@ has 4 slots (`DEFAULT_EFFECT_WORKER_CONCURRENCY` in
 [EffectWorker](../../apps/server/src/orchestration-v2/EffectWorker.ts)), so summaries cannot stall turn
 starts. Neither effect fails: errors are recorded on the side chat as `failed`, since a failed outbox
 row pins the lesson's worktree. Text uses the lesson provider's text model, its small default or the
-global setting ([`resolveSideChatTextModel`](../../packages/shared/src/serverSettings.ts)), in an empty
-temp directory so the project's `AGENTS.md` and `CLAUDE.md` cannot leak into summaries.
+global setting ([`resolveSideChatTextModel`](../../packages/shared/src/serverSettings.ts)), in one empty
+folder under the server's caches, so the project's `AGENTS.md` and `CLAUDE.md` cannot leak into
+summaries and Claude Code keeps one `~/.claude/projects` entry for them instead of one per call. A
+base folder inside a repo (a dev server's `<worktree>/.t3`) still lets that repo's files reach them.
 Side chats opened from the same conversation state with the same text model share one summary,
 including while one is still being written. That state is the anchor thread's visible messages plus,
 for a nested side chat, the parent side chat's summary. A new or changed message produces a fresh
@@ -60,9 +62,9 @@ provider receives the opening: the lesson summary, the highlight and the text ar
 lesson is answering while the opening is built, it also receives that turn's latest items, capped at
 4,000 characters. Summaries and notes still use the lesson's text model described above. Skills are
 appended as `$name` after the user text, in provider text only, on the turn that delivers the opening (the first turn or a later
-fresh native thread), when the run's provider lists them in its cached catalog (the run's cwd snapshot
-if a client warmed it, otherwise the machine list, which is empty for Claude and Grok Build: they list
-skills only per workspace); nothing is scanned at turn start. A
+fresh native thread), when the run's provider lists them in its catalog for the run's cwd. Claude and Grok Build list
+skills only per workspace, so a turn start with skills configured scans a cwd no client has scanned
+yet, for at most 15 seconds, before falling back to the machine list. A
 first message that is a slash command, `/goal` or `/compact` gets none. After any slash command,
 Claude's opening and skills wait for the next turn, while Codex injects the opening during the command
 turn. Grok Build rewrites each `$name` to `/name`; Claude expands one skill natively per

@@ -303,6 +303,8 @@ export function layerWithRegistry<Error>(
     /** The model behind every side-chat summary and note; it writes nothing by default. */
     readonly sideChatTextGeneration?: TextGeneration.TextGeneration["Service"]["generateSideChatText"];
     readonly providers?: ReadonlyArray<import("@t3tools/contracts").ServerProvider>;
+    /** What a workspace scan returns; `providers` by default. */
+    readonly scannedProviders?: ReadonlyArray<import("@t3tools/contracts").ServerProvider>;
     readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
     readonly wrapThreadManagementDispatch?: (
       dispatch: ThreadManagementService.ThreadManagementService["Service"]["dispatch"],
@@ -508,6 +510,8 @@ export function layerWithRegistry<Error>(
         layerServerSettings,
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(options.providers ?? []),
+          refreshWorkspaceSnapshot: () =>
+            Effect.succeed(options.scannedProviders ?? options.providers ?? []),
         }),
         Layer.mock(ThreadWorktreeRestore)({
           markSetupPending: () => Effect.void,
@@ -616,6 +620,7 @@ export function layerWithRegistry<Error>(
       : Layer.empty;
   const layerSideChatTextDependencies = Layer.mergeAll(
     layerThreadManagementProvided,
+    layerServerConfig,
     layerServerSettings,
     Layer.mock(TextGeneration.TextGeneration)({
       generateSideChatText:

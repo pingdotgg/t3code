@@ -21,6 +21,7 @@ import {
   type OrchestrationV2SideChatOpening,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
+  type ServerProvider,
   type ServerProviderSkill,
   type ServerSettings as ServerSettingsType,
   isDeliveredProviderTurn,
@@ -229,6 +230,8 @@ export const findBaselineSourceOrdinal = Effect.fn("findBaselineSourceOrdinal")(
 });
 
 const CUT_TURN_SETTLED = "cut-turn-settled";
+// A side chat whose skills need a workspace scan starts without them rather than wait longer.
+const SIDE_CHAT_SKILL_SCAN_TIMEOUT = "15 seconds";
 
 /**
  * The latest cancelled or interrupted turn when no adapter said whether it kept the request. Later
@@ -2419,15 +2422,20 @@ export const layer: Layer.Layer<
           ),
         );
         if (settings.sideChatSkills.length > 0) {
-          const provider = (yield* providerRegistry.getProviders).find(
-            (candidate) => candidate.instanceId === run.providerInstanceId,
-          );
-          providerWorkspaceSkills =
-            provider?.workspaceSnapshots?.find(
-              (snapshot) => snapshot.cwd === resolvedRuntimePolicy.cwd,
-            )?.skills ??
-            provider?.skills ??
-            [];
+          const cwd = resolvedRuntimePolicy.cwd;
+          const providerOf = (providers: ReadonlyArray<ServerProvider>) =>
+            providers.find((candidate) => candidate.instanceId === run.providerInstanceId);
+          const workspaceOf = (provider: ServerProvider | undefined) =>
+            provider?.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
+          let provider = providerOf(yield* providerRegistry.getProviders);
+          // Claude and Grok Build list skills only per workspace, so scan one no client has yet.
+          if (provider !== undefined && cwd !== null && workspaceOf(provider) === undefined) {
+            const scanned = yield* providerRegistry
+              .refreshWorkspaceSnapshot({ instanceId: run.providerInstanceId, cwd })
+              .pipe(Effect.timeoutOption(SIDE_CHAT_SKILL_SCAN_TIMEOUT));
+            if (Option.isSome(scanned)) provider = providerOf(scanned.value);
+          }
+          providerWorkspaceSkills = workspaceOf(provider)?.skills ?? provider?.skills ?? [];
         }
         return settings;
       });

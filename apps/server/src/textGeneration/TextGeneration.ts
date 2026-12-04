@@ -1,6 +1,7 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Layer from "effect/Layer";
 import type { ModelSelection, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import {
@@ -11,6 +12,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import { fallbackTextGenerationModelSelection } from "@t3tools/shared/serverSettings";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import type {
   ProviderTextGeneration,
@@ -264,12 +266,17 @@ export const layer = Layer.effect(TextGeneration, make).pipe(
 );
 
 // Providers honour `cwd` and Codex/Claude load AGENTS.md or CLAUDE.md from it, so side-chat text never runs in the project.
+// One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
 export const generateIsolatedSideChatText = Effect.fn(
   "TextGeneration.generateIsolatedSideChatText",
 )(function* (input: Omit<SideChatTextGenerationInput, "cwd">) {
   const fileSystem = yield* FileSystem.FileSystem;
   const textGeneration = yield* TextGeneration;
-  const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-side-chat-" }).pipe(
+  const cwd = (yield* Path.Path).join(
+    (yield* ServerConfig.ServerConfig).providerStatusCacheDir,
+    "side-chat-text",
+  );
+  yield* fileSystem.makeDirectory(cwd, { recursive: true }).pipe(
     Effect.mapError(
       (cause) =>
         new TextGenerationError({
@@ -280,4 +287,4 @@ export const generateIsolatedSideChatText = Effect.fn(
     ),
   );
   return yield* textGeneration.generateSideChatText({ ...input, cwd });
-}, Effect.scoped);
+});

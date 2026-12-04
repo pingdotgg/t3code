@@ -1606,6 +1606,7 @@ function makeLocalCommandHarness(input: {
       Layer.mergeAll(
         Layer.mock(ProviderRegistry.ProviderRegistry)({
           getProviders: Effect.succeed(input.providers ?? []),
+          refreshWorkspaceSnapshot: () => Effect.succeed(input.providers ?? []),
         }),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
