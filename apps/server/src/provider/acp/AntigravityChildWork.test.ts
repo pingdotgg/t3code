@@ -13,6 +13,7 @@ import {
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
+  readAntigravityDetachedChildrenAtWork,
   readAntigravityPendingReply,
   readAntigravitySubagentTranscript,
   transcriptToSubagentEntries,
@@ -590,6 +591,73 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           toolCallIds: ["call_idle"],
         }),
       ).toEqual([]);
+    }),
+  );
+
+  it.effect("counts a reported child the parent messaged again as at work under its launch", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-revived-" });
+      const done = "0a591388-d9d9-439d-a2a0-90932fd25b39";
+      const writeJson = (segments: ReadonlyArray<string>, value: unknown) => {
+        const file = path.join(profile, "antigravity-acp", "brain", ...segments);
+        return fs
+          .makeDirectory(path.dirname(file), { recursive: true })
+          .pipe(Effect.andThen(fs.writeFileString(file, JSON.stringify(value))));
+      };
+      const fromParent = (child: string, name: string, toolName: string, timestamp: string) =>
+        writeJson([child, ".system_generated", "messages", `${name}.json`], {
+          sender: ROOT,
+          timestamp,
+          content: LAUNCH.prompt,
+          sourceMetadata: {
+            tool: {
+              conversationId: ROOT,
+              toolCall: {
+                id: `call_${name}_${child.slice(0, 4)}`,
+                name: toolName,
+                argumentsJson: JSON.stringify({
+                  TypeName: "self",
+                  Role: LAUNCH.role,
+                  Prompt: LAUNCH.prompt,
+                }),
+              },
+            },
+          },
+        });
+      // Shapes as agy 1.5.24 writes them: both children reported, then `send_message` woke one.
+      for (const child of [CHILD, done]) {
+        yield* writeJson([ROOT, ".system_generated", "subagents", `${child}.json`], {
+          conversationId: child,
+          subagentDescriptor: { typeName: "self", role: LAUNCH.role },
+          state: "SUBAGENT_STATE_ALIVE",
+        });
+        yield* fromParent(child, "launch", "invoke_subagent", "2026-12-04T16:17:25.315055262Z");
+        yield* writeJson([ROOT, ".system_generated", "messages", `report-${child}.json`], {
+          sender: child,
+          timestamp: "2026-12-04T16:20:41.556634806Z",
+          content: "37",
+        });
+      }
+      yield* fromParent(CHILD, "wake", "send_message", "2026-12-04T16:21:22.949806116Z");
+
+      const callId = `call_launch_${CHILD.slice(0, 4)}`;
+      expect(
+        yield* readAntigravityChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+          toolCallIds: [callId, `call_launch_${done.slice(0, 4)}`],
+        }),
+      ).toEqual([callId]);
+      expect(
+        yield* readAntigravityDetachedChildrenAtWork({
+          profileDirectory: profile,
+          rootSessionId: ROOT,
+        }),
+      ).toEqual([
+        { nativeTaskId: callId, childSessionId: CHILD, title: LAUNCH.role, prompt: LAUNCH.prompt },
+      ]);
     }),
   );
 
