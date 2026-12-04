@@ -232,7 +232,7 @@ export class TerminalManager extends Context.Service<
     ) => Effect.Effect<() => void, TerminalError>;
 
     /**
-     * Attached viewers share one reply owner per PTY until it detaches. Marked replies
+     * Attached viewers share one reply owner per PTY until it detaches or falls behind. Marked replies
      * from other or detached viewer IDs are dropped; identity-free writes do not claim ownership.
      */
     readonly write: (
@@ -2282,13 +2282,15 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     const viewer = viewers?.get(viewerId);
     if (!viewers || !viewer) return false;
     viewer.streams -= 1;
+    // An overflowed attach stream ends before its resync, so the viewer may miss queries.
+    viewer.answersQueries = false;
     if (viewer.streams > 0) return false;
     viewers.delete(viewerId);
     if (viewers.size === 0) terminalViewers.delete(sessionKey);
     return true;
   };
 
-  // The first attached viewer to answer a query keeps answering until it detaches.
+  // The first attached viewer to answer a query keeps answering until one of its streams ends.
   const acceptsQueryReply = (sessionKey: string, viewerId: string | undefined) => {
     const viewers = terminalViewers.get(sessionKey);
     const viewer = viewerId === undefined ? undefined : viewers?.get(viewerId);
