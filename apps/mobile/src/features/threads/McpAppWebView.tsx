@@ -549,7 +549,7 @@ export function ThreadMcpApp(props: {
   return (
     <View
       style={fullscreen ? { flex: 1 } : { height: framedHeight, marginBottom: ROW_BOTTOM_MARGIN }}
-      className={framed ? "overflow-hidden rounded-lg border border-border bg-card" : undefined}
+      className={framed ? "overflow-hidden rounded-lg border border-border" : undefined}
     >
       {bridgeMissing ? (
         // Only a server that binds the app to its document gets a bridge; without one the app cannot run.

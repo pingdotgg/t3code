@@ -467,7 +467,7 @@ export function McpAppFrame(props: {
       // Content-box keeps the iframe at the height the app reported.
       className={
         app.prefersBorder === true
-          ? "box-content overflow-hidden rounded-lg border border-border bg-card"
+          ? "box-content overflow-hidden rounded-lg border border-border"
           : undefined
       }
       style={{ height }}
