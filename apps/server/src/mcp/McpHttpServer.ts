@@ -1637,21 +1637,25 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
     registrations,
   }).pipe(Layer.provide(layerMcpAuthMiddleware));
 
-/** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
+/**
+ * Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set.
+ * Core project/thread lifecycle tools come first so MCP clients that truncate long tool lists
+ * still surface `t3_thread_launch`, `t3_project_list`, and thread controls.
+ */
 export const layerTools = Layer.mergeAll(
-  layerPreviewToolkit,
+  layerProjectRegistration,
   layerOrchestratorToolkit,
   layerThreadToolkit,
-  layerWorkflowToolkit,
-  layerAttachmentToolkit,
-  layerProjectRegistration,
-  layerFeedbackToolkit,
   layerEnvironmentToolkit,
-  layerThemeToolkit,
-  layerPreviewControlsRegistration,
-  layerWorktreeToolkitRegistration,
   layerPullRequestsToolkit,
   layerIssuesToolkit,
+  layerWorktreeToolkitRegistration,
+  layerAttachmentToolkit,
+  layerWorkflowToolkit,
+  layerThemeToolkit,
+  layerFeedbackToolkit,
+  layerPreviewToolkit,
+  layerPreviewControlsRegistration,
   layerDeviceToolkit,
   layerHtmlToolkit,
   layerMessageToolkit,

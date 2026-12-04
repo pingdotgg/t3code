@@ -160,6 +160,41 @@ it.effect(
     }).pipe(Effect.provide(layerAdvertisedTools)),
 );
 
+it.effect(
+  "lists thread launch, project discovery, and core thread controls ahead of secondary tools",
+  () =>
+    Effect.gen(function* () {
+      const mcp = yield* McpServer.McpServer;
+      const names = mcp.tools.map(({ tool }) => tool.name);
+      const indexOf = (name: string) => {
+        const index = names.indexOf(name);
+        expect(index, `${name} should be registered`).toBeGreaterThanOrEqual(0);
+        return index;
+      };
+      const firstSecondary = Math.min(
+        indexOf("schedule_task"),
+        indexOf("t3_workflow"),
+        indexOf("t3_attachment_prepare_upload"),
+        indexOf("t3_thread_transfer"),
+      );
+      for (const coreTool of [
+        "t3_thread_launch",
+        "t3_project_list",
+        "orchestrator_capabilities",
+        "t3_thread_list",
+        "t3_thread_read",
+        "t3_thread_send",
+        "t3_thread_wait",
+        "t3_thread_interrupt",
+        "t3_environment_links",
+      ]) {
+        expect(indexOf(coreTool), `${coreTool} should precede secondary tools`).toBeLessThan(
+          firstSecondary,
+        );
+      }
+    }).pipe(Effect.provide(layerAdvertisedTools)),
+);
+
 // CI rejects a PR that raises any value above main's agentContextBudget.json, so growth
 // needs the agent-context-increase label. Lower the values when the text shrinks.
 it.effect("agent context matches the committed budget", () =>
