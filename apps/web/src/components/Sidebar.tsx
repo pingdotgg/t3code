@@ -1310,6 +1310,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     setProjectGroupPinned,
     toggleProjectGroupPin,
   } = useProjectPin();
+  const toggleProjectFolderPin = useStableCallback(toggleProjectGroupPin);
   const handleProjectSettings = useStableCallback(
     (
       event: ReactMouseEvent<HTMLElement> | ReactKeyboardEvent<HTMLInputElement>,
@@ -3772,6 +3773,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               hiddenThreads={folder.hiddenThreads}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
+                              onTogglePin={
+                                canPinProject(folder.group) ? toggleProjectFolderPin : undefined
+                              }
                               onContextMenu={handleProjectFolderContextMenu}
                             />,
                           );
