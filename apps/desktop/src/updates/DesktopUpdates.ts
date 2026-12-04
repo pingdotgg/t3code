@@ -675,6 +675,7 @@ export const make = Effect.gen(function* () {
   // Install refreshes before downloading, and a second check could pick a stale, older release.
   const downloadAvailableUpdate = Effect.fn("desktop.updates.downloadAvailableUpdate")(function* (
     refresh: boolean,
+    minimumVersion?: string,
   ) {
     const admission = yield* Effect.scoped(
       admitAfterCheck(
@@ -720,6 +721,18 @@ export const make = Effect.gen(function* () {
       }
       state = yield* Ref.get(updateStateRef);
       if (state.status !== "available") {
+        return { accepted: true, completed: false };
+      }
+      if (
+        minimumVersion !== undefined &&
+        (state.availableVersion === null ||
+          compareSemverVersions(state.availableVersion, minimumVersion) < 0)
+      ) {
+        const message = `The update feed no longer offers ${minimumVersion}.`;
+        yield* updateState((current) =>
+          reduceDesktopUpdateStateOnDownloadFailure(current, message),
+        );
+        yield* logUpdaterWarning(message, { offeredVersion: state.availableVersion });
         return { accepted: true, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
@@ -1050,7 +1063,7 @@ export const make = Effect.gen(function* () {
         version: retainedVersion,
       });
       yield* updateState(reduceDesktopUpdateStateOnDownloadLost);
-      const download = yield* downloadAvailableUpdate(true);
+      const download = yield* downloadAvailableUpdate(true, retainedVersion);
       if (!download.completed) {
         return {
           accepted: download.accepted,
