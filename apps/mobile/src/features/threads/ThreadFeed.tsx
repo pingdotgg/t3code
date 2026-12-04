@@ -2995,6 +2995,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         skills={props.skills}
         models={models}
         textStyle={props.markdownStyles.nativeTextStyle}
+        userMessage
         preserveSoftBreaks
         {...props.linkHandlers}
         renderImage={props.renderImage}
@@ -3028,6 +3029,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
             skills={props.skills}
             models={models}
             textStyle={props.markdownStyles.nativeTextStyle}
+            userMessage
             preserveSoftBreaks
             {...props.linkHandlers}
             renderImage={props.renderImage}

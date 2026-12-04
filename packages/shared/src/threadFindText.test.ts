@@ -309,3 +309,25 @@ it("projects carriage-return soft line breaks to a space outside code blocks", (
   expect(assistantSegments("First\rsecond")).toEqual(["First second"]);
   expect(assistantSegments("```text\nFirst\rsecond\n```")).toEqual(["First\rsecond\n"]);
 });
+
+it("indexes backticked single-token skill mentions by display name only in assistant messages", () => {
+  const skills = [{ name: "battle-plan", displayName: "Battle Plan" }];
+  expect(
+    searchableMessageSegments(
+      {
+        role: "assistant",
+        text: "Put together a `$battle-plan`? Not `echo $battle-plan`.\n\n```bash\n$battle-plan\n```",
+        streaming: false,
+      },
+      undefined,
+      skills,
+    ),
+  ).toEqual(["Put together a Battle Plan? Not echo $battle-plan.", "$battle-plan\n"]);
+  expect(
+    searchableMessageSegments(
+      { role: "user", text: "Why didn't `$battle-plan` run?", streaming: false },
+      undefined,
+      skills,
+    ),
+  ).toEqual(["Why didn't $battle-plan run?"]);
+});

@@ -780,6 +780,64 @@ describe("ChatMarkdown skill chips", () => {
     await expect.element(page.getByText("Reviews the current branch.")).not.toBeInTheDocument();
   });
 
+  it("renders backticked single-token skill mentions as chips in assistant messages, not in code snippets or user messages", async () => {
+    setup();
+    const threadRef = {
+      environmentId: EnvironmentId.make("workspace"),
+      threadId: ThreadId.make("thread"),
+    };
+    const skills = [
+      {
+        name: "battle-plan",
+        displayName: "Battle Plan",
+        description: "Plans before building.",
+        path: "/skills/battle-plan/SKILL.md",
+        enabled: true,
+      },
+    ];
+    await using assistantScreen = await renderText(
+      [
+        "Want me to put together a `$battle-plan` for Round 3? Or `$battle-plan`, then `echo $battle-plan` and [`$battle-plan`](https://example.com).",
+        "",
+        "Same paragraph: $battle-plan and `$battle-plan`.",
+        "",
+        "```bash",
+        "$battle-plan",
+        "```",
+      ].join("\n"),
+      { threadRef, skills },
+    );
+    using openFile = vi
+      .spyOn(useRightPanelStore.getState(), "openFile")
+      .mockImplementation(() => {});
+
+    const skillButtons = buttonsLabelled(
+      assistantScreen.container,
+      "Skill Battle Plan. Show details",
+    );
+    expect(skillButtons).toHaveLength(4);
+    expect(skillButtons[0]?.getAttribute("data-markdown-copy")).toBe("`$battle-plan`");
+    expect(skillButtons[2]?.getAttribute("data-markdown-copy")).toBe("$battle-plan");
+    expect(skillButtons[3]?.getAttribute("data-markdown-copy")).toBe("`$battle-plan`");
+    expect(assistantScreen.container.querySelector("pre code")?.textContent).toContain(
+      "$battle-plan",
+    );
+    expect(assistantScreen.container.querySelector("a code")?.textContent).toBe("$battle-plan");
+
+    await userEvent.click(skillButtons[0]!);
+    await expect.element(page.getByText("Plans before building.")).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "View instructions" }));
+    expect(openFile).toHaveBeenCalledExactlyOnceWith(threadRef, "/skills/battle-plan/SKILL.md");
+
+    await using userScreen = await renderText("Why didn't `$battle-plan` run?", {
+      threadRef,
+      skills,
+      extensions: { userMessage: true },
+    });
+    expect(buttonsLabelled(userScreen.container, "Skill Battle Plan. Show details")).toEqual([]);
+    expect(userScreen.container.querySelector("code")?.textContent).toBe("$battle-plan");
+  });
+
   it("names a mentioned model as its provider does, without a thread", async () => {
     setup();
     await using screen = await renderText("Ask (model:codex/gpt-6.1), not model:openai/gpt-4o.", {
