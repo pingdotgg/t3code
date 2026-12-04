@@ -22,6 +22,7 @@ import { CitedContextRecord, ThreadMention } from "../../domain/composer/compose
 import { ResponseSubagent } from "../../domain/thread/timeline.ts";
 import { QuestionAnswers, QuestionAttachments, UploadedAttachment } from "../../model.ts";
 import { RestoredFile } from "../composer/composerState.ts";
+import { LinkResolution } from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
@@ -158,8 +159,10 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     ask: Schema.NullOr(PanelAsk),
     external: Schema.Boolean,
   },
-  /** A followed link resolved to a pull request or issue the panel opens. */
-  ResolvedChangeRequestLink: { ask: PanelAsk },
+  /** A followed link resolved: a pull request or issue the panel opens, or a commit to look up. */
+  ResolvedChangeRequestLink: { resolution: LinkResolution },
+  /** A commit link's workspace lookup answered; null when a newer link open replaced it. */
+  LookedUpCommitLink: { token: Schema.String, found: Schema.NullOr(Schema.Boolean) },
   /** The right panel or the composer acted on the ask with this `seq`. */
   HandledPanelRequest: { seq: Schema.Number },
   /** The cited quote was scrolled to and highlighted. */

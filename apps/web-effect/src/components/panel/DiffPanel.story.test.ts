@@ -275,3 +275,28 @@ it("a plain folder holding tracked repositories shows only its turns", () => {
     ignoreWhitespace: DEFAULT_CLIENT_SETTINGS.diffIgnoreWhitespace,
   });
 });
+
+it("a commit opened from a link is the tab's remembered selection, as apps/web selectCommit", () => {
+  const sha = "0123456789abcdef0123456789abcdef01234567";
+  const s = start(props);
+  s.loaded("gitDiff", preview()).send(
+    DiffPanelMessage.RequestedRevealFile({ path: "", scope: `commit:${sha}` }),
+  );
+  assert.strictEqual(s.model.scope, `commit:${sha}`);
+  assert.strictEqual(s.model.revealPending, false);
+  assert.deepInclude(
+    s.current.pending.map(({ command }) => ({ name: command.name, args: command.args })),
+    {
+      name: "PersistStoredValue",
+      args: {
+        key: `t3code.effect.diffPanel.selection.${props.threadId}`,
+        value: JSON.stringify({
+          scope: `commit:${sha}`,
+          baseRef: "",
+          repository: "",
+          gitRepository: null,
+        }),
+      },
+    },
+  );
+});

@@ -1418,11 +1418,12 @@ export const DiffPanelNoDeps = Html.component({
     ObservedRepositories: ($) => $.evolve(withTurnOnlyScope($, $.model)),
     ActedOnReveal: ($, { seq }) => $.emit(DiffPanelEvents.HandledReveal({ seq })),
     RequestedRevealFile: ($, { path, scope }) => {
+      // An empty path selects the scope alone, as a commit link does.
       const requested = {
         ...$.model,
-        requestedPath: path,
-        revealPending: true,
-        treeSelected: path,
+        requestedPath: path === "" ? null : path,
+        revealPending: path !== "",
+        treeSelected: path === "" ? null : path,
       };
       const next =
         scope === $.model.scope
@@ -1438,6 +1439,10 @@ export const DiffPanelNoDeps = Html.component({
               repository: "",
               patchLimit: INITIAL_PATCH_COUNT,
             };
+      // apps/web selectCommit: a commit opened from a link is the tab's remembered selection.
+      if (scope !== $.model.scope && scope.startsWith("commit:")) {
+        return $.evolve(next).run(persistSelection($.props, next));
+      }
       // Another read's diff reveals the file once it loads; a tool call's is held, so it does now.
       if (scope !== $.model.scope && !isToolCallScope(scope)) return $.evolve(next);
       const { model, commands } = revealRequested($.props, next, diffOf({ ...$, model: next }));

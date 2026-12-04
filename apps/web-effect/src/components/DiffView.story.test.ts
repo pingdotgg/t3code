@@ -91,3 +91,27 @@ it("diff.toggle shows the Diff tab, and closes the panel when the Diff tab is in
   s.send(DiffViewMessage.ReceivedPreviewFind());
   assert.isNull(s.current.model.previewFind);
 });
+
+it("a commit link opens its commit in the Diff tab unless a panel action came first (#48573)", () => {
+  const scope = "commit:0123456789abcdef0123456789abcdef01234567";
+  const sha = scope.slice(7);
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.MarkedLinkOpen({ token: "t:1" }))
+    .send(DiffViewMessage.ReceivedCommitLink({ sha, token: "t:1" }));
+  assert.strictEqual(s.current.model.activeId, "diff");
+  assert.strictEqual(s.current.model.diffReveal?.scope, scope);
+  // A tab opened while the next lookup ran cancels it.
+  s.resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.HandledDiffReveal({ seq: 1 }))
+    .send(DiffViewMessage.MarkedLinkOpen({ token: "t:2" }))
+    .send(DiffViewMessage.PickedAddSurface({ kind: "files" }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ReceivedCommitLink({ sha, token: "t:2" }));
+  assert.strictEqual(s.current.model.activeId, "files");
+  assert.isNull(s.current.model.diffReveal);
+});

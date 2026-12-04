@@ -17,7 +17,11 @@ import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { Toast } from "../../ui/index.ts";
 import { ComposerAsk } from "../composer/composerState.ts";
-import { ResolveChangeRequestLink } from "../panel/openChangeRequest.ts";
+import {
+  LinkResolution,
+  LookupCommitLink,
+  ResolveChangeRequestLink,
+} from "../panel/openChangeRequest.ts";
 import { PanelAsk } from "../panel/panelRequest.ts";
 import { entryIdOf } from "../thread/threadFind.ts";
 import {
@@ -301,11 +305,9 @@ it.effect("leaves the find shortcut to the browser where the server does not sea
 
 it.effect("opens a commit link pressed in the side chat in its parent's Diff tab", () =>
   Effect.gen(function* () {
-    const url = "https://github.com/acme/api/commit/0123456789abcdef0123456789abcdef01234567";
-    const ask = PanelAsk.RevealDiff({
-      path: "",
-      scope: "commit:0123456789abcdef0123456789abcdef01234567",
-    });
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    const url = `https://github.com/acme/api/commit/${sha}`;
+    const token = `${threadId}:1`;
     const s = yield* Story.make(SideChatPane, props);
     s.keepPending("config")
       .keepPending("client")
@@ -320,10 +322,29 @@ it.effect("opens a commit link pressed in the side chat in its parent's Diff tab
           threadId,
           pullRequestsInApp: true,
           issuesSupported: false,
-          locale: "en",
         }),
       )
-      .resolve(ResolveChangeRequestLink, ask)
-      .emitted(SideChatPaneEvents.RequestedPanelAsk({ ask }));
+      .resolve(
+        ResolveChangeRequestLink,
+        LinkResolution.Commit({ sha, url, cwd: "/workspace/parent", fallback: null }),
+      )
+      // The parent's panel notes what it shows before the lookup runs.
+      .emitted(SideChatPaneEvents.RequestedPanelAsk({ ask: PanelAsk.MarkLinkOpen({ token }) }))
+      .expectExact(LookupCommitLink.make({ cwd: "/workspace/parent", sha }))
+      .resolve(LookupCommitLink, true)
+      .emitted(SideChatPaneEvents.RequestedPanelAsk({ ask: PanelAsk.RevealCommit({ sha, token }) }))
+      // A lookup a newer link open replaced does nothing.
+      .send(SideChatPaneMessage.PressedChangeRequestLink({ url }))
+      .resolve(
+        ResolveChangeRequestLink,
+        LinkResolution.Commit({ sha, url, cwd: "/workspace/parent", fallback: null }),
+      )
+      .emitted(
+        SideChatPaneEvents.RequestedPanelAsk({
+          ask: PanelAsk.MarkLinkOpen({ token: `${threadId}:2` }),
+        }),
+      )
+      .resolve(LookupCommitLink, null)
+      .expectNone();
   }),
 );

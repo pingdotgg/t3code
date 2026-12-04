@@ -23,6 +23,13 @@ export const PanelAsk = UiSchema.TaggedEnum({
   },
   /** apps/web's chat diff link: the Diff tab, showing `path` in `scope`. */
   RevealDiff: { path: Schema.String, scope: Schema.String },
+  /**
+   * A followed commit link's lookup began: the panel notes what it shows, so a panel action
+   * before `RevealCommit` with this token cancels it (apps/web markUserAction).
+   */
+  MarkLinkOpen: { token: Schema.String },
+  /** apps/web selectCommit: the Diff tab on the commit, kept as its selection. */
+  RevealCommit: { sha: Schema.String, token: Schema.String },
   /** apps/web's openAttachment: a sent file in its own tab. */
   OpenAttachment: { attachment: AttachmentTarget },
   OpenSideChat: { threadId: ThreadId },

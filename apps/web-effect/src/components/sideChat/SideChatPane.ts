@@ -48,7 +48,14 @@ import { ComposerAsk, ComposerRequest } from "../composer/composerState.ts";
 import { FileDropOverlay } from "../composer/FileDropOverlay.ts";
 import { closedTooltip, IconButton, OpenTooltip, type Tips, WithTooltip } from "../panel/chrome.ts";
 import { OpenExternal } from "../pullRequest/listShared.ts";
-import { ResolveChangeRequestLink } from "../panel/openChangeRequest.ts";
+import {
+  commitLinkAsk,
+  LinkResolution,
+  LookupCommitLink,
+  OpenUnavailableCommitLink,
+  PendingCommitLink,
+  ResolveChangeRequestLink,
+} from "../panel/openChangeRequest.ts";
 import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
 import { DeliverCitation } from "../preview/PreviewComposerInbox.ts";
 import { CiteSelectionToolbar, HighlightFindMatches } from "../thread/mounts.ts";
@@ -119,6 +126,8 @@ const SideChatPaneModel = Schema.Struct({
    */
   composerRequest: Schema.NullOr(ComposerRequest),
   requestSeq: Schema.Number,
+  /** A followed commit link waiting on its workspace lookup. */
+  pendingCommitLink: Schema.optional(Schema.NullOr(PendingCommitLink)),
   /** The environment's thread list has named this side chat, so leaving it means a delete. */
   listed: Schema.Boolean,
   /**
@@ -179,7 +188,8 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   PressedAttachment: { attachment: AttachmentTarget },
   /** A pull request, issue or commit link pressed in a message. */
   PressedChangeRequestLink: { url: Schema.String },
-  ResolvedChangeRequestLink: { ask: PanelAsk },
+  ResolvedChangeRequestLink: { resolution: LinkResolution },
+  LookedUpCommitLink: { token: Schema.String, found: Schema.NullOr(Schema.Boolean) },
   /** The find shortcut pressed inside the side chat, which finds in it instead of the thread. */
   PressedFindShortcut: {},
   UpdatedFindQuery: { value: Schema.String },
@@ -649,17 +659,47 @@ const SideChatPaneBase = Html.component({
                 AsyncResult.value($.queries.config),
                 (config) => config.environment.capabilities.issues === true,
               ),
-              locale: $.reads.i18n.locale,
             }).pipe(
-              Command.map((ask) =>
-                ask === null
-                  ? Component.noop
-                  : SideChatPaneMessage.ResolvedChangeRequestLink({ ask }),
+              Command.map((resolution) =>
+                SideChatPaneMessage.ResolvedChangeRequestLink({ resolution }),
               ),
             ),
           ),
-    ResolvedChangeRequestLink: ($, { ask }) =>
-      $.emit(SideChatPaneEvents.RequestedPanelAsk({ ask })),
+    ResolvedChangeRequestLink: ($, { resolution }) => {
+      switch (resolution._tag) {
+        case "Done":
+          return $.model;
+        case "Ask":
+          return $.emit(SideChatPaneEvents.RequestedPanelAsk({ ask: resolution.ask }));
+        case "Commit": {
+          // The parent's panel notes what it shows; a panel action before the answer cancels.
+          const seq = $.model.requestSeq + 1;
+          const token = `${$.props.threadId}:${seq}`;
+          return $.evolve({
+            requestSeq: seq,
+            pendingCommitLink: { ...resolution, token, panelOpen: true },
+          })
+            .emit(SideChatPaneEvents.RequestedPanelAsk({ ask: PanelAsk.MarkLinkOpen({ token }) }))
+            .run(
+              LookupCommitLink.make({ cwd: resolution.cwd, sha: resolution.sha }).pipe(
+                Command.map((found) => SideChatPaneMessage.LookedUpCommitLink({ token, found })),
+              ),
+            );
+        }
+      }
+    },
+    LookedUpCommitLink: ($, { token, found }) => {
+      const pending = $.model.pendingCommitLink ?? null;
+      if (pending === null || pending.token !== token) return $.model;
+      const cleared = $.evolve({ pendingCommitLink: null });
+      if (found === null) return cleared;
+      const ask = commitLinkAsk(pending, found);
+      return ask === null
+        ? cleared.run(
+            OpenUnavailableCommitLink.make({ url: pending.url, locale: $.reads.i18n.locale }),
+          )
+        : cleared.emit(SideChatPaneEvents.RequestedPanelAsk({ ask }));
+    },
     FailedAction: ($, { message }) => $.evolve({ actionError: message }),
     // apps/web openThreadFind: the field takes focus with its text selected; asked again while
     // open with a query, find searches again from the first turn on screen.
@@ -1158,7 +1198,11 @@ export const SideChatPane = SideChatPaneBase.pipe(
   Component.provide(Configure.layer),
   Component.provide(DeleteSideChat.layer),
   Component.provide(UpdateQueuedRun.layer),
-  Component.provide(ResolveChangeRequestLink.layer),
+  Component.provide([
+    ResolveChangeRequestLink.layer,
+    LookupCommitLink.layer,
+    OpenUnavailableCommitLink.layer,
+  ]),
   Component.provide([
     LiveThreadSnapshot.layer,
     LiveServerConfig.layer,

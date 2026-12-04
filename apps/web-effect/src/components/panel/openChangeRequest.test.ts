@@ -78,6 +78,53 @@ describe("changeRequestLinkAsk", () => {
   });
 });
 
+describe("tracker issue links", () => {
+  it("opens a Linear link through the project bound to its team, as apps/web", () => {
+    const trackers = {
+      trackers: [
+        {
+          tracker: IssueTrackerKind.make("linear"),
+          displayName: "Linear",
+          host: "linear.app",
+          scopeNoun: "team",
+          credential: { label: "Personal API key", helpUrl: null },
+          connected: true,
+          account: "julius",
+          detail: null,
+          workspace: "acme",
+          scopes: [],
+        },
+      ],
+      bindings: {
+        [ProjectId.make("web")]: { tracker: IssueTrackerKind.make("linear"), scope: "WEB" },
+      },
+    } as never;
+    const url = "https://linear.app/acme/issue/WEB-17/fix-it";
+    assert.isTrue(mayOpenInPanel(url));
+    const ask = (withTrackers: boolean) =>
+      changeRequestLinkAsk({
+        url,
+        environmentId: memoryEnvironmentId,
+        projectId: ProjectId.make("api"),
+        projects,
+        pullRequestsInApp: true,
+        issuesSupported: true,
+        ...(withTrackers ? { trackers } : {}),
+      });
+    assert.deepStrictEqual(
+      ask(true),
+      PanelAsk.OpenIssue({
+        projectId: ProjectId.make("web"),
+        tracker: IssueTrackerKind.make("linear"),
+        host: "linear.app",
+        scope: "WEB",
+        key: "WEB-17",
+      }),
+    );
+    assert.isNull(ask(false));
+  });
+});
+
 describe("commit links (#48573)", () => {
   const sha = "0123456789abcdef0123456789abcdef01234567";
   it("names a commit in the project's own repository only", () => {

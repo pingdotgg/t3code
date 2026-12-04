@@ -253,6 +253,10 @@ export const DiffViewModel = Schema.Struct({
   linkDialogOpen: Schema.Boolean,
   /** The folder the Files tab reveals, from a folder link; empty reveals nothing. */
   filesReveal: Schema.String,
+  /** What the panel showed when a commit link's lookup began; see `PanelAsk.MarkLinkOpen`. */
+  linkMark: Schema.optional(
+    Schema.NullOr(Schema.Struct({ token: Schema.String, shown: Schema.String })),
+  ),
   /** Whether the folder is a git repository; apps/web offers Diff only there. True until known. */
   gitRepository: Schema.Boolean,
   /** The tab whose context menu is open: in-page on the web, the OS menu in the desktop app. */
@@ -340,6 +344,8 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   ReceivedOpenPreviewTab: { tabId: Schema.String },
   PressedEscapeInTabs: {},
   ReceivedDiffReveal: { path: Schema.String, scope: Schema.String },
+  MarkedLinkOpen: { token: Schema.String },
+  ReceivedCommitLink: { sha: Schema.String, token: Schema.String },
   HandledDiffReveal: { seq: Schema.Number },
   ActedOnRequest: { seq: Schema.Number },
   /** The active tab had no control to focus yet; it is tried again after a paint. */
@@ -931,6 +937,10 @@ const addableKinds = (props: DiffViewProps, model: DiffViewModel): ReadonlyArray
 const launcherKinds = (props: DiffViewProps, model: DiffViewModel): ReadonlyArray<SurfaceKind> =>
   shownSurfaces(props, model).length > 0 ? [] : addableKinds(props, model);
 
+/** The panel's tabs and the one in front, which a commit link's lookup must find unchanged. */
+const shownTabs = (model: Pick<DiffViewModel, "surfaces" | "activeId" | "maximized">) =>
+  JSON.stringify([model.activeId, model.maximized, model.surfaces.map((surface) => surface.id)]);
+
 /** The message that acts on the thread's pending ask. */
 const requestMessage = (ask: PanelAsk): DiffViewMessage =>
   PanelAsk.match(ask, {
@@ -939,6 +949,8 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
         ? DiffViewMessage.RequestedRevealFolder({ path })
         : DiffViewMessage.RequestedOpenFileFromPanel({ path, line }),
     RevealDiff: ({ path, scope }) => DiffViewMessage.ReceivedDiffReveal({ path, scope }),
+    MarkLinkOpen: ({ token }) => DiffViewMessage.MarkedLinkOpen({ token }),
+    RevealCommit: ({ sha, token }) => DiffViewMessage.ReceivedCommitLink({ sha, token }),
     OpenAttachment: ({ attachment }) => DiffViewMessage.RequestedOpenAttachment({ attachment }),
     OpenSideChat: ({ threadId }) => DiffViewMessage.RequestedOpenSideChat({ threadId }),
     OpenChanges: () => DiffViewMessage.ReceivedOpenChanges(),
@@ -1222,6 +1234,18 @@ export const DiffViewNoDeps = Html.component({
       openSurface($, DIFF_SURFACE).evolve({
         diffReveal: { seq: ($.model.diffReveal?.seq ?? 0) + 1, path, scope },
       }),
+    MarkedLinkOpen: ($, { token }) => $.evolve({ linkMark: { token, shown: shownTabs($.model) } }),
+    // apps/web: opening, closing or switching tabs while the lookup ran cancels the commit link.
+    ReceivedCommitLink: ($, { sha, token }) => {
+      const mark = $.model.linkMark ?? null;
+      if (mark !== null && mark.token === token && mark.shown !== shownTabs($.model)) {
+        return $.evolve({ linkMark: null });
+      }
+      return openSurface($, DIFF_SURFACE).evolve({
+        linkMark: null,
+        diffReveal: { seq: ($.model.diffReveal?.seq ?? 0) + 1, path: "", scope: `commit:${sha}` },
+      });
+    },
     HandledDiffReveal: ($, { seq }) =>
       $.model.diffReveal?.seq === seq ? $.evolve({ diffReveal: null }) : $,
     ActedOnRequest: ($, { seq }) => $.emit(DiffViewEvents.HandledRequest({ seq })),

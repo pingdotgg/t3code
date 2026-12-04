@@ -102,7 +102,13 @@ import { FileDropOverlay } from "./composer/FileDropOverlay.ts";
 import { PreviewMiniPlayer } from "./preview/PreviewMiniPlayer.ts";
 import type { DiffFileEntry } from "./DiffView.ts";
 import { PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
-import { ResolveChangeRequestLink } from "./panel/openChangeRequest.ts";
+import {
+  commitLinkAsk,
+  LookupCommitLink,
+  OpenUnavailableCommitLink,
+  PendingCommitLink,
+  ResolveChangeRequestLink,
+} from "./panel/openChangeRequest.ts";
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { Icons } from "./Icons.ts";
 import { ThreadAsk, ThreadRequest, ThreadViewMessage } from "./thread/messages.ts";
@@ -372,6 +378,8 @@ export const ThreadViewModel = Schema.Struct({
   panelRequest: Schema.NullOr(PanelRequest),
   /** The last `seq` given to a composer or panel ask. */
   requestSeq: Schema.Number,
+  /** A followed commit link waiting on its workspace lookup. */
+  pendingCommitLink: Schema.optional(Schema.NullOr(PendingCommitLink)),
   editingQueuedRunId: Schema.NullOr(RunId),
   /** A rewind waiting on the composer's room for its message's attachments. */
   pendingRewind: Schema.NullOr(
@@ -1627,6 +1635,7 @@ const ThreadViewBase = Html.component({
     ...model,
     composerRequest: null,
     panelRequest: null,
+    pendingCommitLink: null,
     confirmingDelete: null,
     fileDragActive: false,
     confirmingArchive: null,
@@ -2413,12 +2422,9 @@ const ThreadViewBase = Html.component({
               threadId: $.props.threadId,
               pullRequestsInApp,
               issuesSupported,
-              locale: $.reads.i18n.locale,
             }).pipe(
-              Command.map((resolved) =>
-                resolved === null
-                  ? Component.noop
-                  : ThreadViewMessage.ResolvedChangeRequestLink({ ask: resolved }),
+              Command.map((resolution) =>
+                ThreadViewMessage.ResolvedChangeRequestLink({ resolution }),
               ),
             ),
           );
@@ -2426,7 +2432,44 @@ const ThreadViewBase = Html.component({
         const inApp = ask._tag === "OpenIssue" ? issuesSupported : pullRequestsInApp;
         return inApp ? askPanel($, ask, $.props.diffPanelOpen) : $.run(OpenExternal.make({ url }));
       },
-      ResolvedChangeRequestLink: ($, { ask }) => askPanel($, ask, $.props.diffPanelOpen),
+      ResolvedChangeRequestLink: ($, { resolution }) => {
+        switch (resolution._tag) {
+          case "Done":
+            return $.model;
+          case "Ask":
+            return askPanel($, resolution.ask, $.props.diffPanelOpen);
+          case "Commit": {
+            // The panel stays as it is until the lookup answers; a panel action meanwhile cancels.
+            const seq = $.model.requestSeq + 1;
+            const token = `${$.props.threadId}:${seq}`;
+            const panelOpen = $.props.diffPanelOpen;
+            return $.evolve({
+              requestSeq: seq,
+              pendingCommitLink: { ...resolution, token, panelOpen },
+              ...(panelOpen
+                ? { panelRequest: { seq, ask: PanelAsk.MarkLinkOpen({ token }) } }
+                : {}),
+            }).run(
+              LookupCommitLink.make({ cwd: resolution.cwd, sha: resolution.sha }).pipe(
+                Command.map((found) => ThreadViewMessage.LookedUpCommitLink({ token, found })),
+              ),
+            );
+          }
+        }
+      },
+      LookedUpCommitLink: ($, { token, found }) => {
+        const pending = $.model.pendingCommitLink ?? null;
+        if (pending === null || pending.token !== token) return $.model;
+        const cleared = $.evolve({ pendingCommitLink: null });
+        // Opening or closing the panel while the lookup ran cancels the link, as apps/web's.
+        if (found === null || pending.panelOpen !== $.props.diffPanelOpen) return cleared;
+        const ask = commitLinkAsk(pending, found);
+        return ask === null
+          ? cleared.run(
+              OpenUnavailableCommitLink.make({ url: pending.url, locale: $.reads.i18n.locale }),
+            )
+          : askPanel(cleared, ask, $.props.diffPanelOpen);
+      },
       PressedSideChat: ($, { threadId }) =>
         askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen),
       StartedSideChat: ($, { threadId }) =>
@@ -3553,6 +3596,8 @@ const ThreadViewBase = Html.component({
       RunThreadMenuOp.layer,
       ShowNativeMenu.layer,
       ResolveChangeRequestLink.layer,
+      LookupCommitLink.layer,
+      OpenUnavailableCommitLink.layer,
     ]),
   );
 
