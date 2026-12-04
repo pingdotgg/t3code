@@ -325,12 +325,14 @@ const releaseLine = (id: string) =>
     .toLowerCase()
     .split(/[-_]/)
     .map((token) => (/^\d+(\.\d+)?[bm]$/.test(token) ? token : token.replace(/[\d.]+/g, "")))
-    .join("");
+    .filter((token) => token !== "")
+    .join("-");
 
 /**
- * One OpenCode family can hold several model sizes, such as Gemini 4 Carbon and Hydrogen.
  * A release is legacy when deprecated, or when its family in the same sub-provider has a
- * newer active release whose id differs only in version or that is sold at the same price.
+ * newer active release whose id differs only in version, or that is sold at the same price
+ * and is no variant of another line (`gpt-astra-healthcare` extends `gpt-astra`). One
+ * family can hold several sizes, such as Gemini 4 Carbon and Hydrogen.
  */
 function markOpenCodeLegacy(
   entries: ReadonlyArray<{
@@ -354,6 +356,16 @@ function markOpenCodeLegacy(
       price: release.price,
     });
     active.set(key, releases);
+  }
+  for (const [key, releases] of active) {
+    active.set(
+      key,
+      releases.map((release) =>
+        releases.some((other) => release.line.startsWith(`${other.line}-`))
+          ? { ...release, price: undefined }
+          : release,
+      ),
+    );
   }
   return entries.map(({ model, release }) => {
     const key = familyKey(release);
