@@ -1889,7 +1889,10 @@ it.effect(
           // Left for whichever wait on the channel reads it, another version's perhaps.
           assert.equal((yield* kept!.mailNext([key]))?.signalId, "bad");
           // The sender retries the signal that was already delivered from the mail.
-          assert.equal(yield* workflows.signal(key, { merge: true }, { id: "good" }), "delivered");
+          assert.equal(
+            yield* workflows.signal(key, { merge: true }, { id: "good" }),
+            "already_delivered",
+          );
 
           const second = yield* workflows.start(
             "review",
@@ -2780,6 +2783,15 @@ it.effect("a daily schedule written another way after a restart keeps its next t
     // A crash between the start and moving on left the time it had started: not started again.
     yield* db((sql) => sql`UPDATE workflow_triggers SET next_at = ${first!.next_at}`);
     assert.deepStrictEqual(yield* boot(swept, standup(" 9:00", { weekdays: [] })), [key]);
+    // Down across the next time and back five minutes into the one after: that one still starts.
+    const dayAfter = DateTime.formatIso(
+      DateTime.add(DateTime.makeUnsafe(first!.next_at), { days: 2 }),
+    );
+    yield* TestClock.setTime(Date.parse(dayAfter) + 5 * 60_000);
+    assert.sameMembers(yield* boot(swept, standup("09:00")), [
+      key,
+      `trigger:standup/daily:9:00:all:${dayAfter}`,
+    ]);
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
