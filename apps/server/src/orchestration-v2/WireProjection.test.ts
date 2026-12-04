@@ -613,7 +613,7 @@ describe("live body deduper", () => {
       chunk: "!",
       occurredAt: at,
     };
-    const fallbackReply = reply(3, "Hel!");
+    const fallbackReply = reply(3, "Hel");
     const delivered = [message(1, "Hel"), mismatched, fallbackReply].map(dedupe);
 
     expect(delivered[2]).toBe(fallbackReply);
