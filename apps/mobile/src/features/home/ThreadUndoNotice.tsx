@@ -24,10 +24,15 @@ import {
   useThreadUndoNotice,
 } from "./thread-undo-notice";
 
-/** The bottom notice slot: an undo while one is offered, otherwise the machine load pill. */
+/**
+ * The bottom notice slot: an undo while one is offered, otherwise the machine load pill.
+ * `onClearanceChange` reports how far above the bottom a list must end to stay clear of the
+ * pill. The brief undo notice keeps what was reserved, so the list does not jump around it.
+ */
 export function ThreadUndoNotice(props: {
   readonly visible: boolean;
   readonly onOpenThread: OpenThread;
+  readonly onClearanceChange: (clearance: number) => void;
 }) {
   const gt = useGT();
   const floatingTabsEnabled = useAndroidFloatingTabs();
@@ -93,9 +98,15 @@ export function ThreadUndoNotice(props: {
       className="absolute z-[100]"
       style={{ bottom, ...horizontalInsets }}
       pointerEvents="box-none"
+      onLayout={(event) => {
+        if (event.nativeEvent.layout.height === 0) props.onClearanceChange(0);
+      }}
     >
       {notice === null ? (
-        <HostPressurePill onOpenThread={props.onOpenThread} />
+        <HostPressurePill
+          onOpenThread={props.onOpenThread}
+          onCollapsedHeightChange={(height) => props.onClearanceChange(bottom + height + 8)}
+        />
       ) : (
         <Toast
           message={
