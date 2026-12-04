@@ -29,9 +29,35 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
       try: work,
       catch: (cause) => (cause instanceof Error ? cause.message : "Read failed; no post was sent."),
     });
+  const observedAt = (key: string) =>
+    store.entry(`${PREFIX}observed/${key}`, Schema.Array(Schema.String));
+  const linkedKeys = Effect.fn("FrameX.linkedKeys")(function* (initial: ReadonlyArray<string>) {
+    const found = new Set(initial);
+    const pending = [...initial];
+    while (pending.length > 0) {
+      const key = pending.pop()!;
+      for (const alias of Option.getOrElse(yield* observedAt(key).get, () => [])) {
+        if (!found.has(alias)) {
+          found.add(alias);
+          pending.push(alias);
+        }
+      }
+    }
+    return [...found];
+  });
   const rememberPerson = Effect.fn("FrameX.rememberPerson")(function* (post: Post) {
     let matched: typeof S.Person.Type | null = null;
-    const keys = personKeys(post.authorId, post.handle);
+    const direct = personKeys(post.authorId, post.handle);
+    if (post.authorId !== null)
+      for (const key of direct) {
+        yield* observedAt(key).update((prior) => [
+          ...new Set([
+            ...Option.getOrElse(prior, () => []),
+            ...direct.filter((other) => other !== key),
+          ]),
+        ]);
+      }
+    const keys = yield* linkedKeys(direct);
     for (const key of keys) {
       const person = yield* personAt(key).get;
       if (
@@ -193,28 +219,52 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         );
         return yield* stop(reason ?? "claim verification failed");
       }
-      const reserved = yield* step(
+      const deadline = yield* step(
         "reserve-person-and-draft",
-        { returns: Schema.Boolean },
+        { returns: Schema.NullOr(Schema.String) },
         store.transaction(
           Effect.gen(function* () {
             const current = yield* leadAt(id).get;
-            if (Option.isNone(current)) return false;
+            if (Option.isNone(current)) return null;
             if (
               (current.value.reviewRunId !== null && current.value.reviewRunId !== run.id) ||
               current.value.post.lane !== post.lane ||
               (current.value.status === "imported" && recheck !== true)
             )
-              return false;
+              return null;
+            if (recheck !== true && Option.isSome(yield* seenAt(id).get)) return null;
+            if (current.value.reviewRunId === run.id && current.value.expiresAt !== null)
+              return current.value.expiresAt;
             const known = yield* rememberPerson(post);
             if (known !== null && known.leadId !== id) {
               yield* update((lead) => ({ ...lead, status: "skipped", reason: known.reason }));
-              return false;
+              return null;
+            }
+            const reservedAt = reader.now();
+            const remaining = Math.min(
+              24 * 60 * 60 * 1000,
+              Date.parse(post.createdAt) + 72 * 60 * 60 * 1000 - Date.parse(reservedAt),
+            );
+            if (remaining <= 0) {
+              yield* update((lead) => ({
+                ...lead,
+                status: "expired",
+                reason: "source expired before reservation",
+              }));
+              return null;
+            }
+            if (Date.parse(reservedAt) - Date.parse(sources.fetchedAt) >= 24 * 60 * 60 * 1000) {
+              yield* update((lead) => ({
+                ...lead,
+                status: "blocked",
+                reason: "Evidence expired; start a fresh recheck",
+              }));
+              return null;
             }
             for (const key of personKeys(post.authorId, post.handle)) {
               yield* personAt(key).set({ leadId: id, reason: "already in an earlier batch" });
             }
-            const expiresAt = isoAfter(post.createdAt, 72 * 60 * 60 * 1000);
+            const expiresAt = isoAfter(reservedAt, remaining);
             yield* update((lead) => ({
               ...lead,
               post,
@@ -224,22 +274,30 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
               reviewRunId: run.id,
               expiresAt,
             }));
-            return true;
+            return expiresAt;
           }),
         ),
       );
-      if (!reserved) return yield* stop("already offered or contacted");
+      if (deadline === null)
+        return yield* stop("already handled, expired or in need of a fresh recheck");
       yield* title(`Review @${post.handle} — posting disabled`);
-      const lead = {
-        ...saved,
-        post,
-        draft: candidate,
-        expiresAt: isoAfter(post.createdAt, 72 * 60 * 60 * 1000),
-      };
-      const remaining = Math.min(
-        24 * 60 * 60 * 1000,
-        Date.parse(post.createdAt) + 72 * 60 * 60 * 1000 - Date.parse(now),
-      );
+      const lead = { ...saved, post, draft: candidate, expiresAt: deadline };
+      // Reevaluate the absolute deadline on replay, including a restart before the question opens.
+      const remaining = Date.parse(deadline) - Date.parse(reader.now());
+      if (remaining <= 0) {
+        yield* step(
+          "expire-before-question",
+          { returns: Schema.Void },
+          Effect.asVoid(
+            update((lead) => ({
+              ...lead,
+              status: "expired",
+              reason: "review deadline elapsed before question opened",
+            })),
+          ),
+        );
+        return yield* stop("review expired before question");
+      }
       const answer = yield* ask("review-v1", {
         kind: "x_reply",
         title: `@${post.handle}: ${candidate.feature} — posting disabled`,
@@ -256,7 +314,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         { returns: Schema.Void },
         store.transaction(
           Effect.gen(function* () {
-            let contacted = false;
+            let contacted = recheck !== true && Option.isSome(yield* seenAt(id).get);
             for (const key of personKeys(post.authorId, post.handle)) {
               const person = yield* personAt(key).get;
               if (Option.isSome(person) && person.value.leadId !== id) contacted = true;
@@ -341,6 +399,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                 nextToken: page.nextToken,
                 newestId: page.nextToken === null ? null : newest,
                 startedAt: null,
+                completedAt: page.nextToken === null ? reader.now() : before.completedAt,
               };
               yield* historyAt.set(next);
               yield* receiptAt.set(next);
@@ -368,7 +427,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
           `${PREFIX}cursor/${lane}/${encodeURIComponent(query)}`,
           S.Cursor,
         );
-        const Window = Schema.Struct({ cursor: S.Cursor, reset: Schema.Boolean });
+        const Window = Schema.Struct({ cursor: S.Cursor, gap: Schema.Boolean });
         const window = yield* step(
           `cursor-${stream}`,
           { returns: Window },
@@ -383,21 +442,32 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                 lane === "outreach" &&
                 current.startedAt !== null &&
                 Date.parse(now) - Date.parse(current.startedAt) >= RECENT_RETENTION_MS;
-              if (reset) {
+              const windowStart = isoAfter(now, -72 * 60 * 60 * 1000);
+              const uncovered =
+                current.startedAt === null &&
+                current.completedAt !== null &&
+                Date.parse(windowStart) > Date.parse(current.completedAt);
+              const gap = reset || uncovered;
+              if (gap) {
                 yield* store
                   .entry(
                     `${PREFIX}gap/${run.id}/${stream}`,
                     Schema.Struct({
                       previous: S.Cursor,
                       restartedAt: Schema.String,
+                      from: Schema.String,
+                      to: Schema.String,
                       reason: Schema.String,
                     }),
                   )
                   .set({
                     previous: current,
                     restartedAt: now,
-                    reason:
-                      "Recent-search continuation exceeded retention; unobserved interval requires manual archive backfill",
+                    from: current.completedAt ?? current.startedAt!,
+                    to: windowStart,
+                    reason: reset
+                      ? "Recent-search continuation exceeded retention; manual archive backfill needed"
+                      : "Downtime exceeded discovery overlap; manual archive backfill needed",
                   });
               }
               const cursor = reset
@@ -410,7 +480,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                 : current.startedAt === null
                   ? { ...current, startedAt: isoAfter(now, -72 * 60 * 60 * 1000) }
                   : current;
-              const result = { cursor, reset };
+              const result = { cursor, gap };
               yield* cursorAt.set(cursor);
               yield* receiptAt.set(result);
               return result;
@@ -418,7 +488,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
           ),
         );
         let cursor = window.cursor;
-        if (window.reset) {
+        if (window.gap) {
           coverageGaps++;
           yield* tags(["frame-x", "posting-disabled", "coverage-gap"]);
           yield* title(`Frame Control ${lane} inbox — coverage gap recorded; posting disabled`);
@@ -459,6 +529,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                   else if (
                     Option.isSome(existing) &&
                     existing.value.reviewRunId === null &&
+                    Option.isNone(seen) &&
                     existing.value.post.lane === "outreach" &&
                     post.lane === "mentions" &&
                     (existing.value.status === "blocked" || existing.value.status === "discovered")
@@ -477,6 +548,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                   nextToken: page.nextToken,
                   newestId: page.nextToken === null ? null : newest,
                   startedAt: page.nextToken === null ? null : before.startedAt,
+                  completedAt: page.nextToken === null ? reader.now() : before.completedAt,
                 };
                 yield* cursorAt.set(next);
                 yield* receiptAt.set(next);
@@ -499,7 +571,8 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
           const rows = yield* store.entries(`${PREFIX}lead/`, S.Lead);
           let started = 0;
           for (const { value: lead } of rows) {
-            if (lead.status !== "discovered") continue;
+            if (lead.status !== "discovered" || Option.isSome(yield* seenAt(lead.post.id).get))
+              continue;
             yield* start(
               review,
               { id: lead.post.id },
@@ -526,14 +599,25 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         store.transaction(
           Effect.gen(function* () {
             for (const contact of input.contacts) {
-              for (const key of personKeys(contact.id, contact.handle)) {
+              for (const key of yield* linkedKeys(personKeys(contact.id, contact.handle))) {
                 yield* personAt(key).set({
                   leadId: null,
                   reason: `${contact.reason} (${input.source})`,
                 });
               }
             }
-            for (const id of input.seenPostIds) yield* seenAt(id).set(true);
+            for (const id of input.seenPostIds) {
+              yield* seenAt(id).set(true);
+              const existing = yield* leadAt(id).get;
+              if (Option.isSome(existing) && existing.value.reviewRunId === null) {
+                yield* leadAt(id).set({
+                  ...existing.value,
+                  status: "imported",
+                  reason: "Seen in prior response script; explicit recheck required",
+                  importedStatus: existing.value.importedStatus ?? "seen",
+                });
+              }
+            }
             for (const old of input.leads) {
               yield* rememberPerson(old.post);
               const existing = yield* leadAt(old.post.id).get;
@@ -548,7 +632,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                   importedStatus: firstImport ? old.status : lead.importedStatus,
                 });
               }
-              for (const key of personKeys(old.post.authorId, old.post.handle)) {
+              for (const key of yield* linkedKeys(personKeys(old.post.authorId, old.post.handle))) {
                 if (Option.isNone(yield* personAt(key).get))
                   yield* personAt(key).set({
                     leadId: old.post.id,

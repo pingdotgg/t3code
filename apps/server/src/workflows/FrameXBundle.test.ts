@@ -354,6 +354,7 @@ it("reads only GET endpoints and rejects incomplete, unavailable or unpublished 
       nextToken: null,
       newestId: null,
       startedAt: null,
+      completedAt: null,
     }),
   ).rejects.toThrow("coverage is incomplete");
   await expect(reader.sources()).rejects.toThrow("not published stable evidence");
@@ -525,6 +526,7 @@ it("reads reply recipients and pagination without treating recent history as arc
     nextToken: "continue",
     newestId: null,
     startedAt: null,
+    completedAt: null,
   });
   assert.deepStrictEqual(page, {
     replies: [{ postId: "123", targetId: "501" }],
@@ -899,76 +901,78 @@ it.effect("remembers the stable identity learned from a live handle-only exclusi
 
 it.effect("parks a late legacy import before an in-flight automatic review can reserve it", () =>
   Effect.gen(function* () {
-    const original = post("9801");
-    const sourceStarted = Promise.withResolvers<void>();
-    const sourceReady = Promise.withResolvers<Sources>();
-    let repaired = false;
-    const reader: Reader = {
-      ...readerOf([original]),
-      sources: () => {
-        sourceStarted.resolve();
-        return sourceReady.promise;
-      },
-      page: async (_lane, _query, cursor) => {
-        if (cursor.nextToken === null) return { posts: [original], nextToken: "second" };
-        if (!repaired) throw new Error("pause after discovery");
-        return { posts: [], nextToken: null };
-      },
-    };
-    const { boot } = yield* harness(reader);
-    yield* boot(
-      Effect.gen(function* () {
-        const wf = yield* Workflows.Workflows;
-        const scan = yield* wf.start(
-          "frame-x-scan",
-          { lane: "outreach" },
-          { idempotencyKey: "park-race" },
-        );
-        yield* wf.waitFor(scan.runId, (run) => run.status === "paused");
-        const automatic = yield* wf.start(
-          "frame-x-lead",
-          { id: original.id },
-          { idempotencyKey: `42151893/${original.id}/outreach` },
-        );
-        yield* Effect.promise(() => sourceStarted.promise);
-        const imported = yield* wf.start(
-          "frame-x-import",
-          {
-            source: "old approved queue",
-            contacts: [],
-            seenPostIds: [],
-            leads: [{ post: original, text: "legacy text", status: "approved" }],
-          },
-          { idempotencyKey: "late-import" },
-        );
-        yield* wf.waitFor(imported.runId, complete);
-        sourceReady.resolve(source);
-        yield* wf.waitFor(automatic.runId, stopped);
-        repaired = true;
-        yield* wf.resume(scan.runId);
-        yield* wf.waitFor(scan.runId, complete);
-        const parked = yield* lead(wf, original.id);
-        assert.equal(parked.status, "imported");
-        assert.equal(parked.importedText, "legacy text");
-        assert.equal(parked.importedStatus, "approved");
-        assert.equal((yield* wf.questions).length, 0);
-        const implicit = yield* wf.start(
-          "frame-x-lead",
-          { id: original.id },
-          { idempotencyKey: "implicit-recheck" },
-        );
-        yield* wf.waitFor(implicit.runId, stopped);
-        assert.equal((yield* wf.questions).length, 0);
-        const explicit = yield* wf.start(
-          "frame-x-lead",
-          { id: original.id, recheck: true },
-          { idempotencyKey: "explicit-recheck" },
-        );
-        yield* wf.waitFor(explicit.runId, waiting);
-        assert.equal((yield* wf.questions).length, 1);
-        assert.notEqual((yield* lead(wf, original.id)).draft?.text, "legacy text");
-      }),
-    );
+    for (const seenOnly of [false, true]) {
+      const original = post("9801");
+      const sourceStarted = Promise.withResolvers<void>();
+      const sourceReady = Promise.withResolvers<Sources>();
+      let repaired = false;
+      const reader: Reader = {
+        ...readerOf([original]),
+        sources: () => {
+          sourceStarted.resolve();
+          return sourceReady.promise;
+        },
+        page: async (_lane, _query, cursor) => {
+          if (cursor.nextToken === null) return { posts: [original], nextToken: "second" };
+          if (!repaired) throw new Error("pause after discovery");
+          return { posts: [], nextToken: null };
+        },
+      };
+      const { boot } = yield* harness(reader);
+      yield* boot(
+        Effect.gen(function* () {
+          const wf = yield* Workflows.Workflows;
+          const scan = yield* wf.start(
+            "frame-x-scan",
+            { lane: "outreach" },
+            { idempotencyKey: "park-race" },
+          );
+          yield* wf.waitFor(scan.runId, (run) => run.status === "paused");
+          const automatic = yield* wf.start(
+            "frame-x-lead",
+            { id: original.id },
+            { idempotencyKey: `42151893/${original.id}/outreach` },
+          );
+          yield* Effect.promise(() => sourceStarted.promise);
+          const imported = yield* wf.start(
+            "frame-x-import",
+            {
+              source: seenOnly ? "old seen window" : "old approved queue",
+              contacts: [],
+              seenPostIds: seenOnly ? [original.id] : [],
+              leads: seenOnly ? [] : [{ post: original, text: "legacy text", status: "approved" }],
+            },
+            { idempotencyKey: "late-import" },
+          );
+          yield* wf.waitFor(imported.runId, complete);
+          sourceReady.resolve(source);
+          yield* wf.waitFor(automatic.runId, stopped);
+          repaired = true;
+          yield* wf.resume(scan.runId);
+          yield* wf.waitFor(scan.runId, complete);
+          const parked = yield* lead(wf, original.id);
+          assert.equal(parked.status, "imported");
+          assert.equal(parked.importedText, seenOnly ? null : "legacy text");
+          assert.equal(parked.importedStatus, seenOnly ? "seen" : "approved");
+          assert.equal((yield* wf.questions).length, 0);
+          const implicit = yield* wf.start(
+            "frame-x-lead",
+            { id: original.id },
+            { idempotencyKey: "implicit-recheck" },
+          );
+          yield* wf.waitFor(implicit.runId, stopped);
+          assert.equal((yield* wf.questions).length, 0);
+          const explicit = yield* wf.start(
+            "frame-x-lead",
+            { id: original.id, recheck: true },
+            { idempotencyKey: "explicit-recheck" },
+          );
+          yield* wf.waitFor(explicit.runId, waiting);
+          assert.equal((yield* wf.questions).length, 1);
+          assert.notEqual((yield* lead(wf, original.id)).draft?.text, "legacy text");
+        }),
+      );
+    }
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
@@ -1038,6 +1042,10 @@ it("requires screenshot direction, positive ownership and an explicitly supporte
       lane: "mentions",
     }),
     post("10006", { language: null }),
+    post("10009", {
+      text: "Steam Frameを購入する予定です。APKをインストールできますか？",
+      language: "ja",
+    }),
   ])
     assert.isString(draftFor(item, evidence), item.text);
   for (const text of [
@@ -1072,8 +1080,169 @@ it("blocks same-tag source edits and refuses an expired API request before HTTP"
       nextToken: "old-token",
       newestId: null,
       startedAt: "2020-01-01T00:00:00Z",
+      completedAt: null,
     }),
   ).rejects.toThrow("continuation expired");
   assert.isFalse(requested);
   assert.equal(draftFor(post("10008", { language: "fr" }), source), "language needs manual review");
 });
+
+it.effect(
+  "applies a late handle exclusion to an identity observed before any exclusion existed",
+  () =>
+    Effect.gen(function* () {
+      const old = post("11001", { text: "My Steam Frame: how can I uninstall an APK?" });
+      const renamed = post("11002", { handle: "new_owner_name" });
+      let pass = 0;
+      const reader: Reader = {
+        ...readerOf([old, renamed]),
+        page: async () => ({ posts: [pass++ === 0 ? old : renamed], nextToken: null }),
+      };
+      const { boot } = yield* harness(reader);
+      yield* boot(
+        Effect.gen(function* () {
+          const wf = yield* Workflows.Workflows;
+          const first = yield* wf.start(
+            "frame-x-scan",
+            { lane: "outreach" },
+            { idempotencyKey: "observe-first" },
+          );
+          yield* wf.waitFor(first.runId, complete);
+          const oldReview = yield* wf.start(
+            "frame-x-lead",
+            { id: old.id },
+            { idempotencyKey: `42151893/${old.id}/outreach` },
+          );
+          yield* wf.waitFor(oldReview.runId, stopped);
+          assert.equal((yield* lead(wf, old.id)).status, "blocked");
+          const exclusion = yield* wf.start(
+            "frame-x-import",
+            {
+              source: "late manual exclusion",
+              contacts: [{ id: null, handle: "owner", reason: "earlier batch", source: "chat" }],
+              leads: [],
+              seenPostIds: [],
+            },
+            { idempotencyKey: "late-handle" },
+          );
+          yield* wf.waitFor(exclusion.runId, complete);
+          const second = yield* wf.start(
+            "frame-x-scan",
+            { lane: "outreach" },
+            { idempotencyKey: "renamed-later" },
+          );
+          yield* wf.waitFor(second.runId, complete);
+          const newReview = yield* wf.start(
+            "frame-x-lead",
+            { id: renamed.id },
+            { idempotencyKey: `42151893/${renamed.id}/outreach` },
+          );
+          yield* wf.waitFor(newReview.runId, stopped);
+          assert.equal((yield* lead(wf, renamed.id)).status, "skipped");
+          assert.equal((yield* wf.questions).length, 0);
+        }),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("does not open an expired question after a crash following reservation", () =>
+  Effect.gen(function* () {
+    const original = post("11101");
+    let now = NOW;
+    let crash = true;
+    const api: typeof Api = {
+      ...Api,
+      store: {
+        ...Api.store,
+        transaction: (effect) =>
+          Api.store.transaction(effect).pipe(
+            Effect.tap(() =>
+              Effect.gen(function* () {
+                const leads = yield* Api.store.entries(`${PREFIX}lead/`, S.Lead).pipe(Effect.orDie);
+                if (crash && leads.some((row) => row.value.status === "awaiting_review")) {
+                  crash = false;
+                  return yield* Effect.die(new Error("crash after reservation, before question"));
+                }
+              }),
+            ),
+          ),
+      },
+    };
+    const reader: Reader = { ...readerOf([original]), now: () => now };
+    const { boot } = yield* harness(reader, api);
+    const runId = yield* boot(
+      Effect.gen(function* () {
+        const wf = yield* Workflows.Workflows;
+        const imported = yield* wf.start(
+          "frame-x-import",
+          {
+            source: "old queue",
+            contacts: [],
+            seenPostIds: [],
+            leads: [{ post: original, text: null, status: "draft" }],
+          },
+          { idempotencyKey: "queue" },
+        );
+        yield* wf.waitFor(imported.runId, complete);
+        const run = yield* wf.start(
+          "frame-x-lead",
+          { id: original.id, recheck: true },
+          { idempotencyKey: "expiry-crash" },
+        );
+        yield* wf.waitFor(run.runId, (run) => run.status === "paused");
+        assert.equal((yield* lead(wf, original.id)).expiresAt, "2026-12-04T00:00:00.000Z");
+        assert.equal((yield* wf.questions).length, 0);
+        return run.runId;
+      }),
+    );
+    now = "2026-12-05T00:00:00.000Z";
+    yield* boot(
+      Effect.gen(function* () {
+        const wf = yield* Workflows.Workflows;
+        yield* wf.resume(runId);
+        yield* wf.waitFor(runId, stopped);
+        assert.equal((yield* lead(wf, original.id)).status, "expired");
+        assert.equal((yield* lead(wf, original.id)).expiresAt, "2026-12-04T00:00:00.000Z");
+        assert.equal((yield* wf.questions).length, 0);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect("reports uncovered downtime even after the previous scan completed", () =>
+  Effect.gen(function* () {
+    let now = NOW;
+    const reader: Reader = { ...readerOf([]), now: () => now };
+    const { boot } = yield* harness(reader);
+    yield* boot(
+      Effect.gen(function* () {
+        const wf = yield* Workflows.Workflows;
+        const first = yield* wf.start(
+          "frame-x-scan",
+          { lane: "outreach" },
+          { idempotencyKey: "success-before-downtime" },
+        );
+        yield* wf.waitFor(first.runId, complete);
+        now = "2026-12-13T00:00:00.000Z";
+        const second = yield* wf.start(
+          "frame-x-scan",
+          { lane: "outreach" },
+          { idempotencyKey: "success-after-downtime" },
+        );
+        const result = yield* wf.waitFor(second.runId, complete);
+        assert.include(result.tags ?? [], "coverage-gap");
+        const gaps = yield* wf.stored(`${PREFIX}gap/`);
+        assert.equal(gaps.length, 1);
+        const gap = yield* Api.Schema.decodeUnknownEffect(
+          Api.Schema.Struct({ from: Api.Schema.String, to: Api.Schema.String }),
+        )(gaps[0]?.value);
+        assert.equal(gap.from, NOW);
+        assert.equal(gap.to, "2026-12-10T00:00:00.000Z");
+        const cursor = yield* Api.Schema.decodeUnknownEffect(S.Cursor)(
+          (yield* wf.stored(`${PREFIX}cursor/outreach/`))[0]?.value,
+        );
+        assert.equal(cursor.completedAt, now);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

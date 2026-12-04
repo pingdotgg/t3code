@@ -39,6 +39,7 @@ export function schemas(Schema: typeof SchemaModule.Schema) {
     nextToken: Schema.NullOr(Schema.String),
     newestId: Schema.NullOr(Id),
     startedAt: Schema.NullOr(Schema.String),
+    completedAt: Schema.NullOr(Schema.String),
   });
   const HistoryPage = Schema.Struct({
     replies: Schema.Array(Schema.Struct({ postId: Id, targetId: Id })),
@@ -116,6 +117,7 @@ export const emptyCursor = (): Cursor => ({
   nextToken: null,
   newestId: null,
   startedAt: null,
+  completedAt: null,
 });
 export const leadOf = (post: Post): Lead => ({
   post,
@@ -272,7 +274,7 @@ export function draftFor(post: Post, sources: Sources): Draft | string {
     return "ownership or purchase explicitly negated or prospective";
   if (
     post.lane === "outreach" &&
-    !/\bmy (?:steam )?frame\b|\b(?:bought|own|got|ordered) (?:a |the |my )?(?:steam )?frame\b|Steam\s*Frame.{0,12}(買|購入|持|届)/iu.test(
+    !/\bmy (?:steam )?frame\b|\b(?:bought|own|got|ordered) (?:a |the |my )?(?:steam )?frame\b|Steam\s*Frame.{0,12}(買った|買いました|購入した|購入しました|注文した|注文しました|持っている|持っています|届いた|届きました)(?!い|ら|なら|場合)/iu.test(
       post.text,
     )
   ) {
@@ -312,7 +314,7 @@ export function reviewBody(lead: Lead, sources: Sources) {
     "**Suggested reply**",
     lead.draft?.text ?? "No verified draft.",
     `Evidence: ${lead.draft?.evidence ?? "none"}`,
-    `Original expires: ${lead.expiresAt ?? "unknown"} · sources fetched: ${sources.fetchedAt}`,
+    `Review expires: ${lead.expiresAt ?? "unknown"} · sources fetched: ${sources.fetchedAt}`,
     `Website: https://framecontrol.fun/ · Release checked: ${sources.releaseUrl}`,
     "Hardware/worn-headset behavior is not established by these sources.",
     ...(lead.importedText === null
