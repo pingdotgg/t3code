@@ -1393,7 +1393,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
             .join("\n") + "\n",
         );
 
-        const detached = yield* readAntigravitySubagentTranscript({
+        const { entries: detached } = yield* readAntigravitySubagentTranscript({
           profileDirectory: profile,
           rootSessionId: ROOT,
           nativeTaskId: "call_sub_1",
@@ -1411,7 +1411,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         expect(detached.every((entry) => entry.itemId.startsWith(`${CHILD}:`))).toBe(true);
 
         // Direct childSessionId fallback works even when no subagents/ inbox record exists (e.g. swarm worker).
-        const direct = yield* readAntigravitySubagentTranscript({
+        const { entries: direct } = yield* readAntigravitySubagentTranscript({
           profileDirectory: profile,
           rootSessionId: ROOT,
           nativeTaskId: "call_swarm_unknown",
