@@ -60,6 +60,9 @@ const state = vi.hoisted(() => ({
   answer: vi.fn(),
   feedback: vi.fn(),
   updateSettings: vi.fn(),
+  takeComposerPhoto: vi.fn(),
+  removePersistedAttachment: vi.fn(async () => undefined),
+  openSettings: vi.fn(),
   question: {
     id: "language",
     header: "Language",
@@ -146,7 +149,10 @@ vi.mock("./preferences", async () => {
   const { Atom, AsyncResult } = await import("effect/reactivity");
   return { mobilePreferencesAtom: Atom.make(AsyncResult.success({})) };
 });
-vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
+vi.mock("react-native", () => ({
+  Alert: { alert: vi.fn() },
+  Linking: { openSettings: state.openSettings },
+}));
 vi.mock("@effect/atom-react", async () => {
   const { appAtomRegistry } = await import("./atom-registry");
   return { useAtomValue: <A>(atom: Atom.Atom<A>) => appAtomRegistry.get(atom) };
@@ -221,6 +227,8 @@ vi.mock("./use-composer-drafts", async () => {
     scheduleUnusedComposerAttachmentCleanup: () => {},
     appendComposerDraftAttachments: state.appendAttachments,
     appendComposerDraftText: vi.fn(),
+    captureComposerDraftInsertion: () => ({ text: state.draft.text, start: 0, end: 0 }),
+    countComposerDraftAttachmentsAfterSelection: () => state.draft.attachments.length,
     mergeComposerDraftContent: state.mergeDraft,
     removeComposerDraftAttachment: vi.fn(),
     useComposerDraft: () => state.draft,
@@ -234,6 +242,8 @@ vi.mock("../lib/composerImages", () => ({
   convertPastedImagesToAttachments: vi.fn(),
   pickComposerFiles: vi.fn(),
   pickComposerMedia: vi.fn(),
+  takeComposerPhoto: state.takeComposerPhoto,
+  removePersistedComposerAttachmentFile: state.removePersistedAttachment,
 }));
 vi.mock("../lib/commandMetadata", () => ({
   makeQueuedMessageMetadata: () => ({
@@ -246,6 +256,7 @@ vi.mock("../lib/copyTextWithHaptic", () => ({ copyTextWithHaptic: vi.fn() }));
 vi.mock("./use-remote-environment-registry", () => ({ setPendingConnectionError: vi.fn() }));
 
 import { Alert } from "react-native";
+import { useComposerAttachmentActions } from "./use-composer-attachment-actions";
 import { useThreadComposerState } from "./use-thread-composer-state";
 import { useSelectedThreadRequests } from "./use-selected-thread-requests";
 import { questionAttachmentDraftKey } from "./question-attachments";
@@ -813,5 +824,73 @@ describe("mobile handoff preview and submission", () => {
       }),
     );
     expect(state.clearDraft).toHaveBeenCalledTimes(1);
+  });
+
+  it("handles camera attachment, permissionDenied Settings alert, and aborted cleanup in useComposerAttachmentActions", async () => {
+    const alertSpy = vi.mocked(Alert.alert);
+    alertSpy.mockClear();
+    state.appendAttachments.mockReset().mockReturnValue(0);
+    state.takeComposerPhoto.mockReset();
+    state.removePersistedAttachment.mockReset().mockResolvedValue(undefined);
+    state.openSettings.mockReset();
+
+    const photo: DraftComposerImageAttachment = {
+      id: "cam-1",
+      type: "image",
+      name: "photo.jpg",
+      mimeType: "image/jpeg",
+      sizeBytes: 123,
+      fileUri: "file:///documents/t3-composer-attachments/cam-1-photo.jpg",
+      previewUri: "file:///documents/t3-composer-attachments/cam-1-photo.jpg",
+    };
+
+    const actions = useComposerAttachmentActions({
+      draftKey: "secondary:thread",
+      serverConfig: null,
+    });
+
+    state.takeComposerPhoto.mockResolvedValueOnce({ attachments: [photo], error: null });
+    await actions.onTakeDraftPhoto();
+    expect(state.appendAttachments).toHaveBeenCalledWith(
+      "secondary:thread",
+      [photo],
+      expect.any(Object),
+    );
+    expect(alertSpy).not.toHaveBeenCalled();
+
+    state.takeComposerPhoto.mockResolvedValueOnce({
+      attachments: [],
+      error: null,
+      permissionDenied: true,
+    });
+    await actions.onTakeDraftPhoto();
+    expect(alertSpy).toHaveBeenCalledWith(
+      "Camera access needed",
+      "Camera access was denied for this app. Open Settings to enable it.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Open Settings", onPress: expect.any(Function) },
+      ],
+    );
+    const buttons = alertSpy.mock.calls[0]?.[2];
+    buttons?.[1]?.onPress?.();
+    expect(state.openSettings).toHaveBeenCalledOnce();
+
+    alertSpy.mockClear();
+    state.appendAttachments.mockClear();
+    const pending = Promise.withResolvers<{
+      attachments: DraftComposerImageAttachment[];
+      error: string | null;
+    }>();
+    state.takeComposerPhoto.mockImplementationOnce(() => pending.promise);
+
+    const running = actions.onTakeDraftPhoto();
+    abortComposerDraftOperations("secondary:thread");
+    pending.resolve({ attachments: [photo], error: "Camera error" });
+    await running;
+
+    expect(state.appendAttachments).not.toHaveBeenCalled();
+    expect(state.removePersistedAttachment).toHaveBeenCalledWith(photo.fileUri);
+    expect(alertSpy).not.toHaveBeenCalled();
   });
 });

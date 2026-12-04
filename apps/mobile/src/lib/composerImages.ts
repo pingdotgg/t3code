@@ -407,11 +407,44 @@ export async function pickComposerFiles(input: {
   return { files: attachments, error };
 }
 
-async function loadImagePicker() {
+let cameraHandoffActive = false;
+
+async function loadImagePicker(unavailableMessage: string) {
   try {
     return await import("expo-image-picker");
   } catch (error) {
-    throw new Error(m(msg("The photo library is unavailable right now.")), { cause: error });
+    throw new Error(unavailableMessage, { cause: error });
+  }
+}
+
+function isCameraUnavailableError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : String(error ?? "");
+  return /simulator|is not available|unavailable|resolve (?:the )?(?:camera )?activity|no camera/i.test(
+    message,
+  );
+}
+
+async function isIosSimulator(): Promise<boolean> {
+  try {
+    const device = await import("expo-device");
+    return device.isDevice === false && (device.osName === "iOS" || device.osName === "iPadOS");
+  } catch {
+    return false;
+  }
+}
+
+async function deleteTemporaryComposerFile(uri: string): Promise<void> {
+  if (!uri.startsWith("file:")) {
+    return;
+  }
+  try {
+    const { File } = await import("expo-file-system");
+    const file = new File(uri);
+    if (file.exists) {
+      file.delete();
+    }
+  } catch (error) {
+    console.warn("Failed to remove temporary composer image", uri, error);
   }
 }
 
@@ -446,7 +479,7 @@ export async function pickComposerMedia(input: {
 
   let imagePicker: Awaited<ReturnType<typeof loadImagePicker>>;
   try {
-    imagePicker = await loadImagePicker();
+    imagePicker = await loadImagePicker(m(msg("The photo library is unavailable right now.")));
   } catch (error) {
     return {
       attachments: [],
@@ -596,6 +629,168 @@ export async function pickComposerMedia(input: {
     attachments,
     error,
   };
+}
+
+export async function takeComposerPhoto(input: {
+  readonly existingCount: number;
+  readonly acceptSelection?: () => boolean;
+}): Promise<{
+  readonly attachments: ReadonlyArray<DraftComposerAttachment>;
+  readonly error: string | null;
+  readonly permissionDenied?: boolean;
+}> {
+  const remainingSlots = PROVIDER_SEND_TURN_MAX_ATTACHMENTS - input.existingCount;
+  if (remainingSlots <= 0) {
+    return {
+      attachments: [],
+      error: m(
+        msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} attachments per message.`,
+      ),
+    };
+  }
+
+  if (cameraHandoffActive) {
+    return { attachments: [], error: null };
+  }
+
+  cameraHandoffActive = true;
+  // Android permission prompts and camera intents report background state; hold handoff across both.
+  const endHandoff = beginForegroundHandoff();
+  let result: Awaited<
+    ReturnType<Awaited<ReturnType<typeof loadImagePicker>>["launchCameraAsync"]>
+  > | null = null;
+  try {
+    // expo-image-picker sets UIImagePickerController.sourceType = .camera without checking availability on iOS Simulator.
+    if (await isIosSimulator()) {
+      return {
+        attachments: [],
+        error: m(msg("Camera is unavailable on this device.")),
+      };
+    }
+
+    const cameraUnavailableMessage = m(msg("Camera is unavailable on this device."));
+    let imagePicker: Awaited<ReturnType<typeof loadImagePicker>>;
+    try {
+      imagePicker = await loadImagePicker(cameraUnavailableMessage);
+    } catch {
+      return {
+        attachments: [],
+        error: cameraUnavailableMessage,
+      };
+    }
+
+    let currentPermission: Awaited<ReturnType<typeof imagePicker.getCameraPermissionsAsync>>;
+    try {
+      currentPermission = await imagePicker.getCameraPermissionsAsync();
+    } catch {
+      return {
+        attachments: [],
+        error: m(msg("Could not open the camera.")),
+      };
+    }
+
+    if (!currentPermission.granted) {
+      if (!currentPermission.canAskAgain) {
+        return {
+          attachments: [],
+          error: null,
+          permissionDenied: true,
+        };
+      }
+      let requestedPermission: Awaited<
+        ReturnType<typeof imagePicker.requestCameraPermissionsAsync>
+      >;
+      try {
+        requestedPermission = await imagePicker.requestCameraPermissionsAsync();
+      } catch {
+        return {
+          attachments: [],
+          error: m(msg("Could not open the camera.")),
+        };
+      }
+      if (!requestedPermission.granted) {
+        return { attachments: [], error: null };
+      }
+    }
+
+    try {
+      result = await imagePicker.launchCameraAsync({
+        mediaTypes: ["images"],
+        base64: false,
+        quality: 1,
+      });
+    } catch (error) {
+      return {
+        attachments: [],
+        error: isCameraUnavailableError(error)
+          ? m(msg("Camera is unavailable on this device."))
+          : m(msg("Could not open the camera.")),
+      };
+    }
+  } finally {
+    endHandoff();
+    cameraHandoffActive = false;
+  }
+
+  const asset = result.canceled ? undefined : result.assets?.[0];
+  if (!asset || input.acceptSelection?.() === false) {
+    if (asset?.uri) {
+      await deleteTemporaryComposerFile(asset.uri);
+    }
+    return { attachments: [], error: null };
+  }
+
+  const rawName = asset.fileName?.trim() || "photo.jpg";
+  const name = /\.jpe?g$/i.test(rawName) ? rawName : `${rawName.replace(/\.[^.]+$/, "")}.jpg`;
+  const temporaryUris = [asset.uri];
+
+  try {
+    let rendered: { base64: string; uri: string };
+    try {
+      rendered = await renderPhoto(asset.uri);
+      temporaryUris.push(rendered.uri);
+    } catch {
+      return {
+        attachments: [],
+        error: m(msg`Could not read '${{ name }}'.`),
+      };
+    }
+
+    const sizeBytes = estimateBase64ByteSize(rendered.base64);
+    if (sizeBytes <= 0) {
+      return {
+        attachments: [],
+        error: m(msg`Could not read '${{ name }}'.`),
+      };
+    }
+    if (sizeBytes > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES) {
+      return {
+        attachments: [],
+        error: m(msg`'${{ name }}' exceeds the 10 MB attachment limit.`),
+      };
+    }
+
+    try {
+      const fileUri = await persistComposerAttachmentFile(
+        rendered.uri,
+        name,
+        PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
+      );
+      return {
+        attachments: [
+          await ownedComposerImageAttachment({ fileUri, name, mimeType: "image/jpeg" }),
+        ],
+        error: null,
+      };
+    } catch (cause) {
+      return {
+        attachments: [],
+        error: errorDisplayMessage(cause, m) ?? m(msg`Could not read '${{ name }}'.`),
+      };
+    }
+  } finally {
+    await Promise.all(temporaryUris.map((uri) => deleteTemporaryComposerFile(uri)));
+  }
 }
 
 function mimeTypeFromUri(uri: string): string {

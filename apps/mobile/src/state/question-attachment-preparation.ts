@@ -1,6 +1,7 @@
 import {
   pickComposerFiles,
   pickComposerMedia,
+  takeComposerPhoto,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
 import { startComposerDraftOperation } from "./composerDraftOperations";
@@ -34,7 +35,11 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
     },
     destination: currentDestination,
     complete: async (
-      result: { attachments: ReadonlyArray<DraftComposerAttachment>; error: string | null },
+      result: {
+        attachments: ReadonlyArray<DraftComposerAttachment>;
+        error: string | null;
+        permissionDenied?: boolean;
+      },
       scope: QuestionAttachmentScope,
     ) => {
       const target = currentDestination();
@@ -46,7 +51,9 @@ export function startQuestionImagePreparation(key: string, waitingForSelection =
         target === key
           ? scope.append(result.attachments)
           : appendUnsentQuestionAttachments(target, result.attachments);
-      return { error: result.error, rejected };
+      return result.permissionDenied
+        ? { error: result.error, rejected, permissionDenied: true }
+        : { error: result.error, rejected };
     },
     finish: () => {
       threadOperation?.finish();
@@ -83,13 +90,15 @@ interface QuestionAttachmentScope {
 export async function pickQuestionAttachments(
   input: QuestionAttachmentScope & {
     readonly key: string;
-    readonly kind: "media" | "files";
+    readonly kind: "media" | "camera" | "files";
+    readonly existingCount?: number;
     readonly maxUploadBytes?: number | undefined;
   },
-): Promise<{ error: string | null; rejected: number }> {
+): Promise<{ error: string | null; rejected: number; permissionDenied?: boolean }> {
   const preparation = startQuestionImagePreparation(input.key, true);
   try {
-    const existingCount = getComposerDraftSnapshot(input.key).attachments.length;
+    const existingCount =
+      input.existingCount ?? getComposerDraftSnapshot(input.key).attachments.length;
     const acceptSelection = () => input.isActive() && preparation.acceptSelection();
     const result =
       input.kind === "files"
@@ -98,13 +107,26 @@ export async function pickQuestionAttachments(
             maxBytes: input.maxUploadBytes,
             acceptSelection,
           })
-        : await pickComposerMedia({
-            existingCount,
-            maxVideoBytes: input.maxUploadBytes,
-            acceptSelection,
-          });
+        : input.kind === "camera"
+          ? await takeComposerPhoto({
+              existingCount,
+              acceptSelection,
+            })
+          : await pickComposerMedia({
+              existingCount,
+              maxVideoBytes: input.maxUploadBytes,
+              acceptSelection,
+            });
     const attachments = "files" in result ? result.files : result.attachments;
-    return await preparation.complete({ attachments, error: result.error }, input);
+    const permissionDenied = "permissionDenied" in result && result.permissionDenied === true;
+    return await preparation.complete(
+      {
+        attachments,
+        error: result.error,
+        ...(permissionDenied ? { permissionDenied: true } : {}),
+      },
+      input,
+    );
   } finally {
     preparation.finish();
   }

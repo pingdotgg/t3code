@@ -2,6 +2,7 @@ import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg } from "gt-react-native";
 import { useRef } from "react";
+import { Linking } from "react-native";
 import { m } from "../i18n/messages";
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ServerConfig } from "@t3tools/contracts";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
@@ -13,6 +14,7 @@ import {
   pickComposerFiles,
   pickComposerMedia,
   removePersistedComposerAttachmentFile,
+  takeComposerPhoto,
   type DraftComposerAttachment,
 } from "../lib/composerImages";
 import {
@@ -83,6 +85,31 @@ export function useComposerAttachmentActions(props: {
         result.error,
         await append(key, signal, result.attachments, insertion),
       );
+    });
+  };
+  const onTakeDraftPhoto = async () => {
+    const key = props.draftKey;
+    if (!key || props.locked) return;
+    const insertion = captureComposerDraftInsertion(key);
+    await withDraftOperation(key, async (signal) => {
+      const result = await takeComposerPhoto({
+        existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
+        acceptSelection: () => !signal.aborted,
+      });
+      const rejected = await append(key, signal, result.attachments, insertion);
+      if (signal.aborted) return;
+      if (result.permissionDenied) {
+        Dialog.alert(
+          m(msg("Camera access needed")),
+          m(msg("Camera access was denied for this app. Open Settings to enable it.")),
+          [
+            { text: m(msg("Cancel")), style: "cancel" },
+            { text: m(msg("Open Settings")), onPress: () => void Linking.openSettings() },
+          ],
+        );
+        return;
+      }
+      report(m(msg("Could not take photo")), result.error, rejected);
     });
   };
   const onPickDraftFiles = async () => {
@@ -162,5 +189,11 @@ export function useComposerAttachmentActions(props: {
       }
     });
   };
-  return { onPickDraftMedia, onPickDraftFiles, onNativePasteImages, onNativePasteText };
+  return {
+    onPickDraftMedia,
+    onTakeDraftPhoto,
+    onPickDraftFiles,
+    onNativePasteImages,
+    onNativePasteText,
+  };
 }

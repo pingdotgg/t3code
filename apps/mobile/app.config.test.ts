@@ -45,3 +45,24 @@ it.each([
   ]);
   expect(assetLinks.map((link) => link.target.package_name)).toContain(identifier);
 });
+
+it("shares one combined camera permission string across expo-camera and expo-image-picker", async () => {
+  const config = await loadConfig("production");
+  const plugins = config.plugins ?? [];
+  const findPluginOptions = (name: string): Record<string, unknown> | undefined => {
+    const entry = plugins.find((plugin) => Array.isArray(plugin) && plugin[0] === name);
+    return Array.isArray(entry) && typeof entry[1] === "object" && entry[1] !== null
+      ? (entry[1] as Record<string, unknown>)
+      : undefined;
+  };
+
+  const camera = findPluginOptions("expo-camera");
+  const imagePicker = findPluginOptions("expo-image-picker");
+
+  expect(typeof camera?.cameraPermission).toBe("string");
+  expect(camera?.cameraPermission).toContain("QR");
+  expect(camera?.cameraPermission).toContain("photos");
+  expect(imagePicker?.cameraPermission).toBe(camera?.cameraPermission);
+  expect(imagePicker?.photosPermission).toBe(false);
+  expect(imagePicker?.microphonePermission).toEqual(expect.stringMatching(/\S/));
+});
