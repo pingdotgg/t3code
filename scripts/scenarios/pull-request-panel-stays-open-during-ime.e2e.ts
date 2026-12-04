@@ -30,37 +30,39 @@ test(
         if (!project) throw new Error("The scenario project is missing");
         const restore =
           original === null
-            ? fs.remove(keybindingsPath)
+            ? fs.remove(keybindingsPath, { force: true })
             : fs.writeFileString(keybindingsPath, original);
         return [project.id, restore] as const;
       }).pipe(Effect.scoped),
     );
 
-    await t3.open(
-      `/pull-requests?selectedProjectId=${projectId}&repository=example/demo&number=42`,
-    );
-    const tab = browser.locator('[data-active-tab="true"]');
-    await tab.waitFor();
-    const search = screen.getByRole("searchbox", "Search pull requests");
-    await search.tap();
-
-    await browser.evaluate(() => {
-      // Chromium on Linux reports the physical key while the IME is composing.
-      document.activeElement?.dispatchEvent(
-        new KeyboardEvent("keydown", {
-          key: "Process",
-          code: "KeyK",
-          keyCode: 229,
-          isComposing: true,
-          bubbles: true,
-          cancelable: true,
-        }),
+    try {
+      await t3.open(
+        `/pull-requests?selectedProjectId=${projectId}&repository=example/demo&number=42`,
       );
-      return null;
-    });
+      const tab = browser.locator('[data-active-tab="true"]');
+      await tab.waitFor();
+      await screen.getByRole("searchbox", "Search pull requests").tap();
 
-    await runPromise(restore);
-    await app.screenshot("pull-request-panel-after-composing-key");
-    await expect(tab).toBeVisible();
+      await browser.evaluate(() => {
+        // Chromium on Linux reports the physical key while the IME is composing.
+        document.activeElement?.dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Process",
+            code: "KeyK",
+            keyCode: 229,
+            isComposing: true,
+            bubbles: true,
+            cancelable: true,
+          }),
+        );
+        return null;
+      });
+
+      await app.screenshot("pull-request-panel-after-composing-key");
+      await expect(tab).toBeVisible();
+    } finally {
+      await runPromise(restore);
+    }
   },
 );
