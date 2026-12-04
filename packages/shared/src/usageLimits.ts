@@ -851,7 +851,10 @@ function projectRunOut(
   elapsed: number | null,
   windowDurationMins: number | undefined,
 ): number | null {
-  if (elapsed === null || windowDurationMins === undefined || usedPercent >= 100) return null;
+  // No elapsed time means no spending rate to project from.
+  if (elapsed === null || elapsed <= 0 || windowDurationMins === undefined || usedPercent >= 100) {
+    return null;
+  }
   if (paceOfShares(usedPercent, elapsed) !== "ahead") return null;
   return Math.max(0, ((100 * elapsed) / usedPercent - elapsed) * windowDurationMins * MINUTE);
 }

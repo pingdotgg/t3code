@@ -229,6 +229,11 @@ describe("pace", () => {
     expect(runsOutIn(80)).toBeCloseTo(45 * 60_000);
     expect(runsOutIn(62)).toBeNull();
     expect(runsOutIn(100)).toBeNull();
+    // A window that just started has no rate yet, however much was spent.
+    expect(
+      limitOutlook({ ...window, usedPercent: 10, resetsAt: "2026-09-03T17:00:00.000Z" }, now)
+        .runsOutIn,
+    ).toBeNull();
   });
 
   it("says in one sentence whether the window lasts until it resets", () => {
