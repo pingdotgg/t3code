@@ -7,7 +7,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as DateTime from "effect/DateTime";
 import { ChildProcessSpawner } from "effect/process";
 
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -230,21 +229,7 @@ it.effect("keeps the login host's casing when configuration fails after provider
     const services = GitLabCli.layer.pipe(
       Layer.provideMerge(
         TestSourceControlHost.layer({
-          git: {
-            remotes: () =>
-              Effect.succeed(
-                Effect.succeed({
-                  remotes: [
-                    { name: "origin", url: remoteUrl, pushUrl: Option.none(), isPrimary: true },
-                  ],
-                  freshness: {
-                    source: "live-local",
-                    observedAt: DateTime.makeUnsafe(0),
-                    expiresAt: Option.none(),
-                  },
-                }),
-              ),
-          },
+          git: { remotes: TestSourceControlHost.gitRemotes([remoteUrl]) },
           process: {
             run: (input) => {
               if (input.args[0] !== "config") {

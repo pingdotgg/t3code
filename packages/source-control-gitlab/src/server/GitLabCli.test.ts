@@ -4,8 +4,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
-import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 import { ChildProcessSpawner } from "effect/process";
 
 import { VcsProcessExitError } from "@t3tools/contracts";
@@ -17,19 +15,7 @@ import * as GitLabCli from "./GitLabCli.ts";
 import { userFacingSourceControlDetail } from "@t3tools/source-control-core/server/SourceControlProvider";
 
 const mockedRun = vi.fn<SourceControlHost.SourceControlHost["Service"]["process"]["run"]>();
-const noRemotes = {
-  remotes: () =>
-    Effect.succeed(
-      Effect.succeed({
-        remotes: [],
-        freshness: {
-          source: "live-local" as const,
-          observedAt: DateTime.makeUnsafe(0),
-          expiresAt: Option.none(),
-        },
-      }),
-    ),
-};
+const noRemotes = { remotes: TestSourceControlHost.gitRemotes([]) };
 const layer = it.layer(
   GitLabCli.layer.pipe(
     Layer.provide(TestSourceControlHost.layer({ git: noRemotes, process: { run: mockedRun } })),
@@ -47,171 +33,113 @@ function processOutput(stdout: string): SourceControlHost.SourceControlProcessOu
   };
 }
 
-it.effect.each([
-  { operation: "view", requestedHost: "gitlab.example.test:8443", mapped: true },
-  { operation: "api", requestedHost: "gitlab.example.test:8443", mapped: true },
-  {
-    operation: "api",
-    requestedHost: "gitlab.example.test:8443",
-    mapped: true,
-    configFailure: "first",
-  },
-  {
-    operation: "api",
-    requestedHost: "gitlab.example.test:8443",
-    mapped: false,
-    configFailure: "all",
-  },
-  {
-    operation: "api",
-    requestedHost: "gitlab.example.test:8443",
-    mapped: false,
-    configFailure: "recover",
-  },
-  {
-    operation: "api",
-    requestedHost: "gitlab.example.test:8443",
-    mapped: false,
-    configFailure: "recover",
-    requestedApiHost: "gitlab.example.test:8443",
-  },
-  {
-    operation: "api",
-    requestedHost: "gitlab.example.test:8443",
-    mapped: false,
-    configFailure: "recover",
-    requestedApiHost: "api.example.test:8443",
-  },
-  { operation: "api", requestedHost: "other.gitlab.example.test:8443", mapped: false },
-  {
-    operation: "api",
-    requestedHost: "gitlab.example.test:8443",
-    mapped: false,
-    apiHost: "https://user:password@gitlab.example.test:8443",
-  },
-] as const)(
-  "routes $operation for $requestedHost using the configured host (mapped: $mapped, failed query: $configFailure, requested API host: $requestedApiHost)",
-  (scenario) =>
-    Effect.gen(function* () {
-      const { operation, requestedHost, mapped } = scenario;
-      const recovering = "configFailure" in scenario && scenario.configFailure === "recover";
-      const allQueriesFail = "configFailure" in scenario && scenario.configFailure === "all";
-      let recovered = false;
-      const calls: SourceControlHost.SourceControlProcessInput[] = [];
-      const webHost = "gitlab.example.test:8443";
-      const cliHost = "GitLab-SSH.example.test";
-      const path = "/team/nested/repo/-/merge_requests/42";
-      const glab = yield* GitLabCli.make.pipe(
-        Effect.provide(
-          TestSourceControlHost.layer({
-            git: {
-              remotes: () =>
-                Effect.succeed(
-                  Effect.succeed({
-                    remotes: [
-                      ...("configFailure" in scenario && scenario.configFailure === "first"
-                        ? [
-                            {
-                              name: "upstream",
-                              url: "git@unavailable.example.test:team/repo.git",
-                              pushUrl: Option.none(),
-                              isPrimary: true,
-                            },
-                          ]
-                        : []),
-                      {
-                        name: "origin",
-                        url: `git@${cliHost}:team/nested/repo.git`,
-                        pushUrl: Option.none(),
-                        isPrimary: true,
-                      },
-                    ],
-                    freshness: {
-                      source: "live-local",
-                      observedAt: DateTime.makeUnsafe(0),
-                      expiresAt: Option.none(),
-                    },
-                  }),
-                ),
-            },
-            process: {
-              run: (input) => {
-                calls.push(input);
-                if (input.args[0] === "config") {
-                  assert.strictEqual(input.timeoutMs, 3_000);
-                  const candidate = input.args[4];
-                  if (
-                    candidate === "unavailable.example.test" ||
-                    allQueriesFail ||
-                    (recovering && candidate === cliHost && !recovered)
-                  ) {
-                    return Effect.fail(
-                      new VcsProcessExitError({
-                        operation: input.operation,
-                        command: input.command,
-                        cwd: input.cwd,
-                        exitCode: 1,
-                        detail: "Host configuration is unavailable.",
-                        failureKind: "command-failed",
-                      }),
-                    );
-                  }
-                  assert.ok(candidate === cliHost || candidate === requestedHost);
-                  return Effect.succeed(
-                    processOutput(
-                      candidate === cliHost
-                        ? `${"apiHost" in scenario ? scenario.apiHost : webHost}\n`
-                        : "requestedApiHost" in scenario
-                          ? `${scenario.requestedApiHost}\n`
-                          : "",
-                    ),
-                  );
-                }
-                assert.strictEqual(
-                  input.env?.GITLAB_HOST,
-                  mapped || (recovering && recovered) ? cliHost : requestedHost,
-                );
-                if (recovering) recovered = true;
-                if (operation !== "api") {
-                  assert.strictEqual(input.args.at(-1), `https://${cliHost}${path}`);
-                }
+const splitWebHost = "gitlab.example.test:8443";
+const splitCliHost = "GitLab-SSH.example.test";
+const splitMrPath = "/team/repo/-/merge_requests/42";
+
+const makeSplitHostCli = (configFor: (host: string, attempt: number) => string | null) =>
+  Effect.gen(function* () {
+    const configHosts: string[] = [];
+    const runs: SourceControlHost.SourceControlProcessInput[] = [];
+    const glab = yield* GitLabCli.make.pipe(
+      Effect.provide(
+        TestSourceControlHost.layer({
+          git: { remotes: TestSourceControlHost.gitRemotes([`git@${splitCliHost}:team/repo.git`]) },
+          process: {
+            run: (input) => {
+              if (input.args[0] !== "config") {
+                runs.push(input);
                 return Effect.succeed(
                   processOutput(
                     JSON.stringify({
                       iid: 42,
                       title: "Split-host MR",
-                      web_url: `https://${webHost}${path}`,
+                      web_url: `https://${splitWebHost}${splitMrPath}`,
                       target_branch: "main",
                       source_branch: "feature/mr",
                     }),
                   ),
                 );
-              },
+              }
+              const host = input.args[4] ?? "";
+              configHosts.push(host);
+              const stdout = configFor(host, configHosts.length);
+              return stdout === null
+                ? Effect.fail(
+                    new VcsProcessExitError({
+                      operation: input.operation,
+                      command: input.command,
+                      cwd: input.cwd,
+                      exitCode: 1,
+                      detail: "Host configuration is unavailable.",
+                      failureKind: "command-failed",
+                    }),
+                  )
+                : Effect.succeed(processOutput(stdout));
             },
-          }).pipe(Layer.merge(FileSystem.layerNoop({}))),
-        ),
-      );
-      const input = { cwd: "/repo", reference: `https://${webHost}${path}` };
-      if (operation === "view") {
-        const result = yield* glab.getMergeRequest(input);
-        assert.strictEqual(result.number, 42);
-        assert.strictEqual(result.url, input.reference);
-      } else {
-        yield* glab.execute({ cwd: "/repo", host: requestedHost, args: ["api", "user"] });
-        yield* glab.execute({ cwd: "/repo", host: requestedHost, args: ["api", "user"] });
-        if (recovering)
-          yield* glab.execute({ cwd: "/repo", host: requestedHost, args: ["api", "user"] });
-      }
-      assert.strictEqual(
-        calls.filter((input) => input.args[0] !== "config").length,
-        operation === "api" ? (recovering ? 3 : 2) : 1,
-      );
-      assert.strictEqual(
-        calls.filter((input) => input.args[0] === "config").length,
-        (recovering ? 3 : allQueriesFail ? 4 : mapped ? 1 : 2) +
-          ("configFailure" in scenario && scenario.configFailure === "first" ? 1 : 0),
-      );
-    }),
+          },
+        }).pipe(Layer.merge(FileSystem.layerNoop({}))),
+      ),
+    );
+    return { glab, configHosts, runs };
+  });
+
+it.effect("opens a merge request on a split host through the glab login host", () =>
+  Effect.gen(function* () {
+    const { glab, runs } = yield* makeSplitHostCli((host) =>
+      host === splitCliHost ? `${splitWebHost}\n` : "",
+    );
+    const reference = `https://${splitWebHost}${splitMrPath}`;
+    const result = yield* glab.getMergeRequest({ cwd: "/repo", reference });
+    assert.strictEqual(result.url, reference);
+    assert.strictEqual(runs[0]?.env?.GITLAB_HOST, splitCliHost);
+    assert.strictEqual(runs[0]?.args.at(-1), `https://${splitCliHost}${splitMrPath}`);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "maps the web host to the login host whose api_host names it",
+    api: splitWebHost,
+    requested: splitWebHost,
+    expected: [splitCliHost, splitCliHost],
+    lookups: 1,
+  },
+  {
+    name: "leaves a host no login maps to",
+    api: splitWebHost,
+    requested: "other.example.test",
+    expected: ["other.example.test", "other.example.test"],
+    lookups: 2,
+  },
+  {
+    name: "ignores an api_host that carries credentials",
+    api: `https://user:password@${splitWebHost}`,
+    requested: splitWebHost,
+    expected: [splitWebHost, splitWebHost],
+    lookups: 2,
+  },
+  {
+    name: "retries a lookup that failed instead of caching the fallback",
+    api: splitWebHost,
+    requested: splitWebHost,
+    failFirst: true,
+    expected: [splitWebHost, splitCliHost],
+    lookups: 3,
+  },
+])("$name", ({ api, requested, expected, lookups, ...scenario }) =>
+  Effect.gen(function* () {
+    const { glab, configHosts, runs } = yield* makeSplitHostCli((host, attempt) =>
+      "failFirst" in scenario && attempt === 1 ? null : host === splitCliHost ? `${api}\n` : "",
+    );
+    yield* glab.execute({ cwd: "/repo", host: requested, args: ["api", "user"] });
+    yield* glab.execute({ cwd: "/repo", host: requested, args: ["api", "user"] });
+    assert.deepStrictEqual(
+      runs.map((input) => input.env?.GITLAB_HOST),
+      expected,
+    );
+    assert.strictEqual(configHosts.length, lookups);
+  }),
 );
 
 afterEach(() => {

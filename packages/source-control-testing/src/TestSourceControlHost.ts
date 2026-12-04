@@ -10,8 +10,10 @@ import {
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as SourceControlHost from "@t3tools/source-control-core/server/SourceControlHost";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Ref from "effect/Ref";
@@ -73,6 +75,26 @@ export const layer = (
       );
     }),
   );
+
+/** A checkout whose remotes are `urls`, the first primary. */
+export const gitRemotes =
+  (urls: ReadonlyArray<string>): Git["remotes"] =>
+  () =>
+    Effect.succeed(
+      Effect.succeed({
+        remotes: urls.map((url, index) => ({
+          name: index === 0 ? "origin" : `remote${index}`,
+          url,
+          pushUrl: Option.none(),
+          isPrimary: index === 0,
+        })),
+        freshness: {
+          source: "live-local" as const,
+          observedAt: DateTime.makeUnsafe(0),
+          expiresAt: Option.none(),
+        },
+      }),
+    );
 
 export const processOutput = (
   stdout: string,

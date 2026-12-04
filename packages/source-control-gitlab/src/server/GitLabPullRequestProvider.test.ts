@@ -3,8 +3,6 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
-import * as DateTime from "effect/DateTime";
-import * as Option from "effect/Option";
 
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
@@ -24,30 +22,10 @@ it.effect.each(["merge", "disable-auto-merge"] as const)(
         Effect.provide(
           TestSourceControlHost.layer({
             git: {
-              remotes: () =>
-                Effect.succeed(
-                  Effect.succeed({
-                    remotes: [
-                      {
-                        name: "origin",
-                        url: `git@${selectedHost}:acme/web.git`,
-                        pushUrl: Option.none(),
-                        isPrimary: true,
-                      },
-                      {
-                        name: "gitlab",
-                        url: `git@${otherHost}:acme/web.git`,
-                        pushUrl: Option.none(),
-                        isPrimary: false,
-                      },
-                    ],
-                    freshness: {
-                      source: "live-local",
-                      observedAt: DateTime.makeUnsafe(0),
-                      expiresAt: Option.none(),
-                    },
-                  }),
-                ),
+              remotes: TestSourceControlHost.gitRemotes([
+                `git@${selectedHost}:acme/web.git`,
+                `git@${otherHost}:acme/web.git`,
+              ]),
             },
             process: {
               run: (input) => {
