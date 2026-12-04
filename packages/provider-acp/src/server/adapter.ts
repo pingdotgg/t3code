@@ -8231,6 +8231,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* stopSubagentTranscriptFollower(subagent);
             yield* drainSubagentTranscript(subagent, true);
             yield* startSubagentTrailingTranscriptDrain(subagent, status);
+            yield* terminalizeSubagentTools(subagent);
           }
           yield* flushSubagentAssistant(subagent);
           yield* mutateCarryoverSubagentStatus(subagent, status, resultOverride);
