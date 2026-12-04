@@ -588,12 +588,15 @@ describe("splitMarkdown", () => {
         "[code]: /inside-a-fence-after-a-comment",
         "```",
         "",
-        "<!-- Links",
-        "[hidden]: /inside-a-comment",
-        "-->",
+        `${indent}<!-- Links`,
+        `${indent}[hidden]: /inside-a-comment`,
+        `${indent}-->`,
         "[html]: /after-an-html-block",
         "",
-        "<pre></pre>",
+        `${indent}<!-- Links -->`,
+        "[one-line]: /after-a-one-line-comment",
+        "",
+        `${indent}<pre></pre>`,
         "[pre]: /after-a-one-line-html-block",
         "",
         "- ```md",
@@ -603,7 +606,7 @@ describe("splitMarkdown", () => {
         "  ```",
       ].join("\n");
       expect(splitMarkdown(text).definitions).toBe(
-        "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment\n[html]: /after-an-html-block\n[pre]: /after-a-one-line-html-block",
+        "[site]: https://example.com\n[b]: https://example.com/badge.svg 'Badge'\n[h]: /after-heading\n[t]: /after-break\n[fence]: /after-fence\n[comment]: /after-a-closed-comment\n[html]: /after-an-html-block\n[one-line]: /after-a-one-line-comment\n[pre]: /after-a-one-line-html-block",
       );
       const frontmatter = ["---", "title: x", "...", "[fm]: /after-frontmatter", "", "# A"];
       expect(splitMarkdown(frontmatter.join("\n")).definitions).toBe("[fm]: /after-frontmatter");
@@ -868,6 +871,26 @@ describe("chunked Markdown footnotes", () => {
     expect(findFootnoteRefChunkIndex(footnotes!, 1, 2)).toBe(secondRefChunk);
     expect(findFootnoteRefChunkIndex(footnotes!, 1, 3)).toBeNull();
   });
+
+  it.each([
+    { firstLabel: "ς", secondLabel: "Σ", definitionLabel: "σ" },
+    { firstLabel: "ß", secondLabel: "ẞ", definitionLabel: "ss" },
+    { firstLabel: "ı", secondLabel: "I", definitionLabel: "i" },
+  ])(
+    "matches footnote citations $firstLabel and $secondLabel to $definitionLabel across chunks",
+    ({ firstLabel, secondLabel, definitionLabel }) => {
+      const definition = `[^${definitionLabel}]: Shared note`;
+      const source = `First[^${firstLabel}] ${"lead ".repeat(900).trimEnd()}\n\n# Second\n\nAgain[^${secondLabel}].\n\n${definition}\n\n[^${secondLabel}]: Duplicate ignored.`;
+      const { chunks, definitions, footnotes } = splitMarkdown(source);
+      expect(chunks).toHaveLength(2);
+      expect(footnotes?.stubs).toBe(`[^${definitionLabel}]: .`);
+      expect(buildMarkdownFootnotesSection(definitions, footnotes)?.text).toBe(
+        `[^${firstLabel}] [^${secondLabel}]\n\n${definition}`,
+      );
+      expect(findFootnoteRefChunkIndex(footnotes!, 1, 1)).toBe(0);
+      expect(findFootnoteRefChunkIndex(footnotes!, 1, 2)).toBe(1);
+    },
+  );
 
   it.each([" \t", "  \t", "   \t"])(
     "keeps a footnote paragraph indented with %j as a continuation",
