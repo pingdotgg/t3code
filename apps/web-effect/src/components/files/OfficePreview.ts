@@ -191,7 +191,7 @@ const OfficePreviewModel = Schema.Struct({
 });
 type OfficePreviewModel = typeof OfficePreviewModel.Type;
 
-const OfficePreviewMessage = UiSchema.TaggedEnum({
+export const OfficePreviewMessage = UiSchema.TaggedEnum({
   LoadedFile: { sizeBytes: Schema.Number },
   Failed: { failure: PreviewFailure },
   RequestedPassword: { incorrect: Schema.Boolean },
@@ -338,7 +338,7 @@ const opens = (result: WorkerResult) =>
   result.type === "ods";
 
 /** Downloads the file into a fresh worker and reports what it holds; 30 s, as apps/web's. */
-class OpenOffice extends Command.Service<OpenOffice>()("t3/files/OpenOffice", {
+export class OpenOffice extends Command.Service<OpenOffice>()("t3/files/OpenOffice", {
   args: { url: Schema.String, kind: OfficeKind },
   success: Schema.Union([OfficePreviewMessage, Component.Noop]),
   stream: true,
@@ -931,7 +931,11 @@ export const OfficePreviewNoDeps = Html.component({
                       h.p
                         .key("sheet-empty")
                         .class("p-6 text-xs text-muted-foreground")
-                        .children(m(msg("This sheet is empty."))),
+                        .children(
+                          sheet.truncated
+                            ? m(msg("This sheet has values beyond the previewed columns."))
+                            : m(msg("This sheet is empty.")),
+                        ),
                     ]
                   : sheetTable(sheet)),
               ]
