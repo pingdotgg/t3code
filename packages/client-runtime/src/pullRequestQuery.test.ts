@@ -134,6 +134,12 @@ describe("reading qualifiers out of a typed query", () => {
       ),
     ).toEqual({ text: "fix", filters: { author: "octocat" } });
     expect(
+      ["-status:pending fix", "status:pending fix", "STATUS:Pending fix"].map((query) =>
+        parsePullRequestQuery(query),
+      ),
+    ).toEqual(Array.from({ length: 3 }, () => ({ text: "fix", filters: {} })));
+    expect(parsePullRequestQuery("checks:pending fix").text).toBe("checks:pending fix");
+    expect(
       parsePullRequestQuery("-review:constructor -checks:__proto__ -status:maybe -author: fix"),
     ).toEqual({
       text: "-review:constructor -checks:__proto__ -status:maybe -author: fix",
