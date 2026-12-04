@@ -56,6 +56,9 @@ public final class T3NativeControlsModule: Module {
     View(T3WindowStateView.self) {
       ViewName("WindowState")
       Events("onWindowStateChange")
+      Prop("restorationPath") { (view: T3WindowStateView, value: String?) in
+        view.restorationPath = value
+      }
     }
 
     View(T3ScrollEdgeBleedView.self) {
@@ -243,6 +246,21 @@ public final class T3NativeControlsModule: Module {
     for launchScreen in launchScreens where !launchScreen.isHidden {
       launchScreen.removeFromSuperview()
     }
+  }
+
+  @JS
+  @MainActor
+  func canOpenWindows() async -> Bool {
+    UIApplication.shared.supportsMultipleScenes
+  }
+
+  @JS
+  @MainActor
+  func openWindow(path: String) async -> String {
+    let requestingScene = UIApplication.shared.connectedScenes.first {
+      $0.activationState == .foregroundActive && ($0 as? UIWindowScene)?.keyWindow != nil
+    }
+    return MtalkAppWindows.open(path: path, from: requestingScene)
   }
 
   @JS

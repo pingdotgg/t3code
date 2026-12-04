@@ -21,7 +21,6 @@ import {
   type NavigationContainerRef,
 } from "@react-navigation/native";
 import { pipe } from "effect/Function";
-import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
 
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { ProjectChipIconRasterizer } from "./native/ProjectChipIconImages";
@@ -50,6 +49,12 @@ import {
   useAppearancePreferences,
 } from "./features/settings/appearance/AppearancePreferencesProvider";
 import { RootStack, rootPathnameFromState, workspaceLocationFromState } from "./Stack";
+import {
+  forgetAppWindowPath,
+  recordAppWindowPath,
+  useAppWindowPath,
+  type AppWindowLaunch,
+} from "./mtalk/windows/appWindowRoutes";
 import { I18nProvider } from "./i18n/I18nProvider";
 import { DEFAULT_LOCALE } from "./i18n/locales";
 import { appAtomRegistry } from "./state/atom-registry";
@@ -114,6 +119,7 @@ import {
 import {
   attachRootNavigation,
   flushRootNavigationQueue,
+  rootNavigationForWindow,
   rootNavigationWindowStatus,
   rootNavigationWindowId,
   linkToRootPath,
@@ -160,21 +166,24 @@ function getAppStateFromPath(
 // app remembers; Android's replacement activity still reads the link that started it.
 let launchLinkTaken = false;
 
-async function initialWindowURL(windowId: AppWindowId) {
+// mTalk: a window opened on a route starts there; one restored after relaunch starts on its own
+// route unless a link launched the app.
+async function initialWindowURL(windowId: AppWindowId, launch: AppWindowLaunch) {
+  const windowURL = launch.windowPath
+    ? `${Linking.createURL("/")}${launch.windowPath.replace(/^\//, "")}`
+    : null;
+  if (windowURL && launch.windowPathSource === "open") return windowURL;
   const readsLaunchLink = !launchLinkTaken || Platform.OS !== "ios";
   launchLinkTaken = true;
   return (
-    (readsLaunchLink ? await Linking.getInitialURL() : null) ?? (await launchWorkspaceURL(windowId))
+    (readsLaunchLink ? await Linking.getInitialURL() : null) ??
+    windowURL ??
+    (await launchWorkspaceURL(windowId))
   );
 }
 
 const appLinking = {
-  prefixes: [
-    Linking.createURL("/"),
-    "mtalk://",
-    "mtalk-dev://",
-    "mtalk-preview://",
-  ],
+  prefixes: [Linking.createURL("/"), "mtalk://", "mtalk-dev://", "mtalk-preview://"],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
   getActionFromState: (
@@ -204,10 +213,10 @@ function linkToAppPath(href: string): void {
 }
 
 /** Every window's container hears an opened link; it belongs to the window in use. */
-function windowLinking(windowId: AppWindowId) {
+function windowLinking(windowId: AppWindowId, launch: AppWindowLaunch) {
   return {
     ...appLinking,
-    getInitialURL: () => initialWindowURL(windowId),
+    getInitialURL: () => initialWindowURL(windowId, launch),
     getStateFromPath: (path: string, options: Parameters<typeof getStateFromPath>[1]) =>
       getAppStateFromPath(path, options, windowId),
     subscribe: (listener: (url: string) => void) => {
@@ -248,6 +257,13 @@ function handleNavigationStateChange(): void {
 function handleNavigationReady(): void {
   handleNavigationStateChange();
   flushRootNavigationQueue();
+}
+
+/** mTalk: keeps the window's route on its scene, for restore and "Open in New Window". */
+function recordWindowRoute(windowId: AppWindowId): void {
+  const navigation = rootNavigationForWindow(windowId);
+  const state = navigation?.isReady() ? navigation.getRootState() : undefined;
+  if (state) recordAppWindowPath(windowId, workspaceLocationFromState(state).pathname);
 }
 
 const nativeControls = requireOptionalNativeModule<{
@@ -324,6 +340,19 @@ function SplashScreenCoordinator() {
   return null;
 }
 
+/** Reports the window's use and close, and keeps its route on its scene (restore, Open in New Window). */
+function WindowObserver(props: { readonly windowId: AppWindowId }) {
+  const { windowId } = props;
+  return (
+    <NativeWindowObserver
+      restorationPath={useAppWindowPath(windowId)}
+      onChange={(state) =>
+        state === "active" ? activateAppWindow(windowId) : closeAppWindow(windowId)
+      }
+    />
+  );
+}
+
 function QuickActionsLanguage() {
   const locale = useLocale();
   // Shortcuts published before the catalog loaded are English.
@@ -338,15 +367,19 @@ function QuickActionsLanguage() {
 }
 
 // iOS mounts this once per window, on one JS runtime: see lib/appWindows.
-export default function App() {
+export default function App(props: AppWindowLaunch) {
   const [windowId] = useState(allocateAppWindowId);
+  const [launch] = useState<AppWindowLaunch>(() => ({
+    windowPath: props.windowPath,
+    windowPathSource: props.windowPathSource,
+  }));
   return (
     <AppWindowContext value={windowId}>
       <RegistryContext.Provider value={appAtomRegistry}>
         <CloudAuthProvider>
           <AppearancePreferencesProvider>
             <I18nProvider>
-              <AppContent />
+              <AppContent launch={launch} />
             </I18nProvider>
           </AppearancePreferencesProvider>
         </CloudAuthProvider>
@@ -355,11 +388,19 @@ export default function App() {
   );
 }
 
-function AppContent() {
+function AppContent(props: { readonly launch: AppWindowLaunch }) {
   const windowId = useAppWindowId();
   const { themeAppearance } = useAppearancePreferences();
   const navigationTheme = useMobileNavigationTheme();
-  const linking = useMemo(() => windowLinking(windowId), [windowId]);
+  const linking = useMemo(() => windowLinking(windowId, props.launch), [windowId, props.launch]);
+  const handleWindowReady = useCallback(() => {
+    recordWindowRoute(windowId);
+    handleNavigationReady();
+  }, [windowId]);
+  const handleWindowStateChange = useCallback(() => {
+    recordWindowRoute(windowId);
+    handleNavigationStateChange();
+  }, [windowId]);
   const attachNavigation = useCallback(
     (navigation: NavigationContainerRef<ReactNavigation.RootParamList> | null) =>
       attachRootNavigation(windowId, navigation),
@@ -369,7 +410,10 @@ function AppContent() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- registers this root's window with the store the app's services read outside React; a new window opens in use
   useEffect(() => {
     activateAppWindow(windowId);
-    return () => closeAppWindow(windowId);
+    return () => {
+      closeAppWindow(windowId);
+      forgetAppWindowPath(windowId);
+    };
   }, [windowId]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- matches the Android navigation bar to the app theme, as StatusBar does for the status bar
@@ -383,11 +427,7 @@ function AppContent() {
   return (
     <>
       <SplashScreenCoordinator />
-      <NativeWindowObserver
-        onChange={(state) =>
-          state === "active" ? activateAppWindow(windowId) : closeAppWindow(windowId)
-        }
-      />
+      <WindowObserver windowId={windowId} />
       <QuickActionsLanguage />
       <SubscriptionUsageCoordinator />
       <ConnectDeviceApprovalCoordinator />
@@ -408,9 +448,9 @@ function AppContent() {
                   <Navigation
                     ref={attachNavigation}
                     linking={linking}
-                    onReady={handleNavigationReady}
+                    onReady={handleWindowReady}
                     theme={navigationTheme}
-                    onStateChange={handleNavigationStateChange}
+                    onStateChange={handleWindowStateChange}
                   />
                 </NavigationIndependentTree>
                 <Dialog.Host />

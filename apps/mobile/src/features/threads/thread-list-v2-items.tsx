@@ -49,6 +49,11 @@ import type { ThreadListProvider } from "../../state/thread-list-environments";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Menu } from "../../components/ui/Menu";
+import {
+  openAppWindow,
+  threadWindowPath,
+  useCanOpenAppWindows,
+} from "../../mtalk/windows/appWindowRoutes";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { ProjectFavicon } from "../../components/ProjectFavicon";
 import {
@@ -1254,6 +1259,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       isRegeneratingTitle,
     ],
   );
+  const canOpenWindows = useCanOpenAppWindows();
   const menuActions = useMemo<MenuAction[]>(() => {
     const nested = Platform.OS === "ios";
     const localized = (action: UnresolvedMenuAction): MenuAction => ({
@@ -1261,6 +1267,15 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       title: m(action.title),
     });
     const direct: MenuAction[] = [
+      ...(canOpenWindows
+        ? [
+            {
+              id: "open-in-new-window",
+              title: gt`Open in New Window`,
+              image: "macwindow.badge.plus",
+            },
+          ]
+        : []),
       ...(thread.branch
         ? [
             {
@@ -1375,6 +1390,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
     );
   }, [
     autoSettleMenuItems,
+    canOpenWindows,
     canShareWithGuest,
     canContinueElsewhere,
     canMoveWorkspace,
@@ -1394,6 +1410,9 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const windowId = useAppWindowId();
   const handleMenuAction = useCallback(
     ({ nativeEvent }: { readonly nativeEvent: { readonly event: string } }) => {
+      if (nativeEvent.event === "open-in-new-window") {
+        openAppWindow(threadWindowPath(thread.environmentId, thread.id));
+      }
       if (nativeEvent.event === "new-thread-on-branch") onNewThreadOnBranch(thread);
       if (nativeEvent.event === "settle") handleSettle();
       if (nativeEvent.event === "unsettle") handleUnsettle();

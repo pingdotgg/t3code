@@ -4,6 +4,7 @@ import type { NativeSyntheticEvent, ViewProps } from "react-native";
 type WindowState = "active" | "closed";
 
 interface ObserverProps extends ViewProps {
+  readonly restorationPath?: string;
   readonly onWindowStateChange: (
     event: NativeSyntheticEvent<{ readonly state: WindowState }>,
   ) => void;
@@ -24,10 +25,14 @@ function resolveObserver() {
 const Observer = resolveObserver();
 
 /** Reports when the window of the React root it is mounted in becomes the one in use, or closes. */
-export function NativeWindowObserver(props: { readonly onChange: (state: WindowState) => void }) {
+export function NativeWindowObserver(props: {
+  readonly onChange: (state: WindowState) => void;
+  readonly restorationPath?: string;
+}) {
   return Observer ? (
     <Observer
       pointerEvents="none"
+      restorationPath={props.restorationPath}
       onWindowStateChange={(event) => props.onChange(event.nativeEvent.state)}
       style={{ position: "absolute", width: 0, height: 0 }}
     />

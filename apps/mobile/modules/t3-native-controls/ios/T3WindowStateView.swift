@@ -9,6 +9,10 @@ final class T3WindowStateView: ExpoView {
   private var touchObserver: T3WindowTouchObserver?
   // Touches arrive constantly; only a change of window is news.
   private static weak var lastActive: T3WindowStateView?
+  /// mTalk: the route this window shows, kept on its scene for restore and "Open in New Window".
+  var restorationPath: String? {
+    didSet { MtalkAppWindows.record(path: restorationPath, in: window?.windowScene) }
+  }
 
   required init(appContext: AppContext? = nil) {
     super.init(appContext: appContext)
@@ -34,6 +38,7 @@ final class T3WindowStateView: ExpoView {
       return
     }
     observedWindow = window
+    MtalkAppWindows.record(path: restorationPath, in: scene)
     center.addObserver(self, selector: #selector(windowDidBecomeActive), name: UIWindow.didBecomeKeyNotification, object: window)
     center.addObserver(self, selector: #selector(windowDidBecomeActive), name: UIScene.didActivateNotification, object: scene)
     center.addObserver(self, selector: #selector(sceneDidDisconnect), name: UIScene.didDisconnectNotification, object: scene)

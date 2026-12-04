@@ -446,9 +446,11 @@ const config: ExpoConfig = {
     ],
     "./plugins/withIosCocoaPodsUuidCache.cjs",
     // Capture builds stay full screen with one window, so every shot is of the same scene.
-    ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1"
+    // mTalk: the dev client's launcher window crashes a second scene
+    // (UIViewControllerHierarchyInconsistency), so dev builds keep one window.
+    ...(process.env.T3_SHOWCASE_CAPTURE_BUILD === "1" || APP_VARIANT === "development"
       ? []
-      : ["./plugins/withIosMultipleWindows.cjs"]),
+      : ["./plugins/withIosMultipleWindows.cjs", "./plugins/withMtalkSceneDelegate.cjs"]),
     // Compile out the unused pedometer to avoid an iOS motion purpose string.
     ["expo-sensors", { motionPermission: false }],
     // Mods run in reverse order; expo-widgets must create and wipe the target before assets are added.

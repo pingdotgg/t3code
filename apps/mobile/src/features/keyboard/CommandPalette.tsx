@@ -83,6 +83,11 @@ import { openSettings } from "../settings/settings-navigation";
 import { useSelectWorkspaceTab } from "../layout/workspace/useSelectWorkspaceTab";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import { useProjectsInSidebarOrder } from "../home/projects-in-sidebar-order";
+import {
+  openAppWindow,
+  threadWindowPath,
+  useCanOpenAppWindows,
+} from "../../mtalk/windows/appWindowRoutes";
 
 const PALETTE_COMMANDS: ReadonlyArray<HardwareKeyboardCommand> = [
   "commandPalette",
@@ -300,6 +305,7 @@ export function CommandPalette(props: {
   const canShareWithGuest = useCanShareWithGuest(activeThreadRef?.environmentId ?? null);
   const canMoveThreads = useCanMoveThreads(activeThreadRef?.environmentId ?? null);
   const canMoveWorkspace = useCanMoveThreadWorkspace(activeThreadRef?.environmentId ?? null);
+  const canOpenWindows = useCanOpenAppWindows();
   const contentMatchByKey = new Map(
     search.matches
       .filter((match) => match.source === "user" || match.source === "assistant")
@@ -421,6 +427,18 @@ export function CommandPalette(props: {
           run: () => runCommand(command),
         })),
       );
+      if (canOpenWindows) {
+        actions.push({
+          key: "openInNewWindow",
+          kind: "action",
+          title: gt`Open in New Window`,
+          searchTerms: ["window", "split", "multitasking", "side by side"],
+          run: () =>
+            openAppWindow(
+              threadWindowPath(activeThreadRef.environmentId, activeThreadRef.threadId),
+            ),
+        });
+      }
       if (canShareWithGuest) {
         actions.push({
           key: "shareWithGuest",
@@ -530,6 +548,7 @@ export function CommandPalette(props: {
     selectTab,
     activeThread,
     activeThreadRef,
+    canOpenWindows,
     environments.length,
     canTriage,
     canShareWithGuest,
