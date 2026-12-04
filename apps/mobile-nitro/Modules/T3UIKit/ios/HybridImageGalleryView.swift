@@ -56,17 +56,23 @@ final class ImageGalleryHostView: UIView, UIScrollViewDelegate {
   }
 
   func configure(urls: [String], initialIndex: Int) {
+    let clamped = urls.isEmpty ? 0 : max(0, min(urls.count - 1, initialIndex))
+    if urls.count == pages.count && !pages.isEmpty {
+      for (index, url) in urls.enumerated() {
+        pages[index].loadIfChanged(urlString: url)
+      }
+      return
+    }
     for page in pages {
       page.cancelLoad()
       page.removeFromSuperview()
     }
     pages = urls.map { url in
       let page = ZoomableImagePage()
-      page.load(urlString: url)
+      page.loadIfChanged(urlString: url)
       pager.addSubview(page)
       return page
     }
-    let clamped = urls.isEmpty ? 0 : max(0, min(urls.count - 1, initialIndex))
     currentPage = clamped
     pendingInitialPage = clamped
     setNeedsLayout()
@@ -121,6 +127,7 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
   private let imageView = UIImageView()
   private let spinner = UIActivityIndicatorView(style: .medium)
   private var task: URLSessionDataTask?
+  private var currentURLString: String?
 
   override init(frame: CGRect) {
     super.init(frame: frame)
@@ -185,13 +192,39 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
     task = nil
   }
 
+  func loadIfChanged(urlString: String) {
+    if currentURLString == urlString && (imageView.image != nil || task != nil || urlString.isEmpty) {
+      return
+    }
+    load(urlString: urlString)
+  }
+
+  private static func decodeImage(from data: Data, urlString: String) -> UIImage? {
+    if let image = UIImage(data: data) {
+      return image
+    }
+    let isSvg =
+      urlString.lowercased().hasPrefix("data:image/svg+xml") ||
+      urlString.lowercased().contains(".svg") ||
+      (String(data: data.prefix(256), encoding: .utf8)?.contains("<svg") == true)
+    if isSvg, let png = try? SvgRasterizer.png(data, pixelSize: 1600) {
+      return UIImage(data: png)
+    }
+    return nil
+  }
+
   func load(urlString: String) {
     cancelLoad()
+    currentURLString = urlString
     imageView.image = nil
     resetZoom()
 
-    guard !urlString.isEmpty else { return }
+    guard !urlString.isEmpty else {
+      spinner.stopAnimating()
+      return
+    }
     if let cached = Self.cache.object(forKey: urlString as NSString) {
+      spinner.stopAnimating()
       imageView.image = cached
       return
     }
@@ -200,9 +233,9 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
     if url.isFileURL || url.scheme == "data" {
       spinner.startAnimating()
       DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-        let image = (try? Data(contentsOf: url)).flatMap(UIImage.init(data:))
+        let image = (try? Data(contentsOf: url)).flatMap { Self.decodeImage(from: $0, urlString: urlString) }
         DispatchQueue.main.async {
-          guard let self else { return }
+          guard let self, self.currentURLString == urlString else { return }
           self.spinner.stopAnimating()
           if let image {
             Self.cache.setObject(image, forKey: urlString as NSString)
@@ -215,9 +248,9 @@ private final class ZoomableImagePage: UIScrollView, UIScrollViewDelegate {
 
     spinner.startAnimating()
     let dataTask = URLSession.shared.dataTask(with: url) { [weak self] data, _, _ in
-      let image = data.flatMap(UIImage.init(data:))
+      let image = data.flatMap { Self.decodeImage(from: $0, urlString: urlString) }
       DispatchQueue.main.async {
-        guard let self else { return }
+        guard let self, self.currentURLString == urlString else { return }
         self.spinner.stopAnimating()
         if let image {
           Self.cache.setObject(image, forKey: urlString as NSString)

@@ -369,7 +369,17 @@ private constructor(
         val bytes = when {
           url.startsWith("data:image/", ignoreCase = true) -> {
             val comma = url.indexOf(',')
-            if (comma < 0) null else Base64.decode(url.substring(comma + 1), Base64.DEFAULT)
+            if (comma < 0) {
+              null
+            } else {
+              val meta = url.substring(5, comma)
+              val payload = url.substring(comma + 1).substringBefore('#')
+              if (meta.contains(";base64", ignoreCase = true)) {
+                Base64.decode(Uri.decode(payload), Base64.DEFAULT)
+              } else {
+                null
+              }
+            }
           }
           url.startsWith("file://") -> {
             val path = Uri.parse(url).path
@@ -405,7 +415,7 @@ private constructor(
 
     private val INLINE_RE = Regex(
       "`([^`]+)`" +
-        "|!\\[([^\\]]*)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)" +
+        "|!\\[([^\\]]*)\\]\\((?:<([^>\\n]+)>|([^)\\s]+))(?:\\s+\"[^\"]*\")?\\)" +
         "|\\[([^\\]]+)\\]\\(([^)\\s]+)(?:\\s+\"[^\"]*\")?\\)" +
         "|\\*\\*([^*]+)\\*\\*" +
         "|__([^_]+)__" +
@@ -694,15 +704,15 @@ private constructor(
         }
         val codeText = match.groups[1]?.value
         val imgAlt = match.groups[2]?.value
-        val imgUrl = match.groups[3]?.value
-        val linkLabel = match.groups[4]?.value
-        val linkUrl = match.groups[5]?.value
-        val boldA = match.groups[6]?.value
-        val boldB = match.groups[7]?.value
-        val strike = match.groups[8]?.value
-        val italicA = match.groups[9]?.value
-        val italicB = match.groups[10]?.value
-        val bareUrl = match.groups[11]?.value
+        val imgUrl = match.groups[3]?.value ?: match.groups[4]?.value
+        val linkLabel = match.groups[5]?.value
+        val linkUrl = match.groups[6]?.value
+        val boldA = match.groups[7]?.value
+        val boldB = match.groups[8]?.value
+        val strike = match.groups[9]?.value
+        val italicA = match.groups[10]?.value
+        val italicB = match.groups[11]?.value
+        val bareUrl = match.groups[12]?.value
 
         val start = sb.length
         when {

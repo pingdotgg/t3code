@@ -34,8 +34,7 @@ import { useSafeArea } from "../../ui/safeArea.ts";
 import { preferencesAtom } from "../../state/preferences.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-import { Markdown } from "../markdown/Markdown.tsx";
-import { useThreadLinkPress } from "../thread/MessageMarkdown.tsx";
+import { MessageMarkdown } from "../thread/MessageMarkdown.tsx";
 import { AudioFilePreview } from "./AudioFilePreview.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
 import { EpubFilePreview } from "./EpubFilePreview.tsx";
@@ -294,10 +293,7 @@ function TextFile(
   const showsSource = !hasRenderedView || !rendered;
   const absolutePath = resolveWorkspaceFilePath(path, cwd);
   const separator = Math.max(absolutePath.lastIndexOf("/"), absolutePath.lastIndexOf("\\"));
-  const onLinkPress = useThreadLinkPress(
-    threadRef,
-    separator > 0 ? absolutePath.slice(0, separator) : cwd,
-  );
+  const fileDirectory = separator > 0 ? absolutePath.slice(0, separator) : cwd;
 
   const fileError =
     fileResult._tag === "Failure"
@@ -385,7 +381,7 @@ function TextFile(
               paddingRight: insets.right + 16,
             }}
           >
-            <Markdown text={file.contents} onLinkPress={onLinkPress} />
+            <MessageMarkdown threadRef={threadRef} text={file.contents} directory={fileDirectory} />
           </ScrollViewContent>
         </ScrollView>
       );

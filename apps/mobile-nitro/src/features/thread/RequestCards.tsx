@@ -30,8 +30,7 @@ import { Button } from "../../ui/Button.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { Markdown } from "../markdown/Markdown.tsx";
-import { useThreadLinkPress } from "./MessageMarkdown.tsx";
+import { MessageMarkdown } from "./MessageMarkdown.tsx";
 
 const NO_LONGER_AVAILABLE = msg(
   "The provider process for this request is no longer available. Interrupt or restart the run to continue.",
@@ -281,7 +280,6 @@ export function PendingUserInputCard(props: {
   const theme = useTheme();
   const m = useMessages();
   const { request } = props;
-  const onLinkPress = useThreadLinkPress(props.threadRef);
   const [collapsed, setCollapsed] = useState(false);
   const drafts = userInputDrafts(useAtomValue(userInputDraftsAtom), props.threadRef, request);
   const responding = useAtomValue(respondingRequestsAtom)[request.requestId] === true;
@@ -369,7 +367,7 @@ export function PendingUserInputCard(props: {
             <Text fontSize={12} fontWeight="bold" color={theme.muted}>
               {question.header.toUpperCase()}
             </Text>
-            <Markdown text={question.question} onLinkPress={onLinkPress} />
+            <MessageMarkdown threadRef={props.threadRef} text={question.question} />
             <View layout={{ gap: 8 }}>
               {question.options.map((option) => {
                 const value = option.value ?? option.label.trim();
@@ -413,7 +411,7 @@ export function PendingUserInputCard(props: {
                     </Pressable>
                     {option.preview ? (
                       <View layout={{ paddingLeft: 14, paddingRight: 14 }}>
-                        <Markdown text={option.preview} onLinkPress={onLinkPress} />
+                        <MessageMarkdown threadRef={props.threadRef} text={option.preview} />
                       </View>
                     ) : null}
                   </View>

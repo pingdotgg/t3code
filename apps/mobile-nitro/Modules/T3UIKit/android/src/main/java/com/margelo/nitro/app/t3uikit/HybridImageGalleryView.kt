@@ -86,12 +86,18 @@ private class PagingGalleryScrollView(context: Context) : HorizontalScrollView(c
   }
 
   fun configure(urls: List<String>, initialIndex: Int) {
+    if (urls.size == pages.size && pages.isNotEmpty()) {
+      for (index in urls.indices) {
+        pages[index].loadIfChanged(urls[index])
+      }
+      return
+    }
     row.removeAllViews()
     pages.clear()
     val pageWidth = max(width, resources.displayMetrics.widthPixels)
     for (url in urls) {
       val page = ZoomableImageView(context)
-      page.load(url)
+      page.loadIfChanged(url)
       row.addView(page, LinearLayout.LayoutParams(pageWidth, ViewGroup.LayoutParams.MATCH_PARENT))
       pages.add(page)
     }
@@ -146,6 +152,7 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
   private var lastX = 0f
   private var lastY = 0f
   private var loadGeneration = 0L
+  private var currentUrl: String? = null
 
   val isZoomed: Boolean get() = zoomScale > 1.02f
 
@@ -226,8 +233,27 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
     return true
   }
 
+  fun loadIfChanged(urlString: String) {
+    if (currentUrl == urlString && (drawable != null || urlString.isBlank())) return
+    load(urlString)
+  }
+
+  private fun decodeBytes(bytes: ByteArray, urlString: String): Bitmap? {
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.let { return it }
+    val isSvg =
+      urlString.startsWith("data:image/svg+xml", ignoreCase = true) ||
+        urlString.contains(".svg", ignoreCase = true) ||
+        String(bytes, 0, min(bytes.size, 256), Charsets.UTF_8).contains("<svg")
+    if (isSvg) {
+      val png = runCatching { SvgRasterizer.rasterizeToPng(String(bytes, Charsets.UTF_8), 1600) }.getOrNull()
+      if (png != null) return BitmapFactory.decodeByteArray(png, 0, png.size)
+    }
+    return null
+  }
+
   fun load(urlString: String) {
     val gen = ++loadGeneration
+    currentUrl = urlString
     setImageBitmap(null)
     resetZoom()
     if (urlString.isBlank()) return
@@ -237,23 +263,29 @@ private class ZoomableImageView(context: Context) : ImageView(context) {
     }
     ioExecutor.execute {
       val bitmap = runCatching {
-        when {
-          urlString.startsWith("data:") -> {
+        val bytes = when {
+          urlString.startsWith("data:", ignoreCase = true) -> {
             val comma = urlString.indexOf(',')
             if (comma > 0) {
-              val bytes = Base64.decode(urlString.substring(comma + 1), Base64.DEFAULT)
-              BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+              val meta = urlString.substring(5, comma)
+              val payload = urlString.substring(comma + 1).substringBefore('#')
+              if (meta.contains(";base64", ignoreCase = true)) {
+                Base64.decode(Uri.decode(payload), Base64.DEFAULT)
+              } else {
+                Uri.decode(payload).toByteArray(Charsets.UTF_8)
+              }
             } else {
               null
             }
           }
           urlString.startsWith("file://") -> {
-            BitmapFactory.decodeFile(File(Uri.parse(urlString).path ?: "").absolutePath)
+            File(Uri.parse(urlString).path ?: "").takeIf { it.isFile }?.readBytes()
           }
           else -> {
-            URL(urlString).openStream().use { BitmapFactory.decodeStream(it) }
+            URL(urlString).openStream().use { it.readBytes() }
           }
         }
+        bytes?.let { decodeBytes(it, urlString) }
       }.getOrNull()
       if (bitmap != null) {
         bitmapCache.put(urlString, bitmap)

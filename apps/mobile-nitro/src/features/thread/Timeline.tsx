@@ -78,7 +78,6 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
-import { Markdown } from "../markdown/Markdown.tsx";
 import { MessageMarkdown } from "./MessageMarkdown.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
@@ -1321,11 +1320,7 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
     case "activity-group":
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
-      return (
-        <View layout={SENT_MESSAGE_OUTER}>
-          <Markdown text={entry.text} />
-        </View>
-      );
+      return <SentMessageEntry text={entry.text} />;
     case "viewed-images":
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
@@ -1334,6 +1329,15 @@ export const TimelineEntry = memo(function TimelineEntry(props: { readonly row: 
       return <McpAppEntry entry={entry} />;
   }
 });
+
+function SentMessageEntry(props: { readonly text: string }) {
+  const { threadRef } = useActions();
+  return (
+    <View layout={SENT_MESSAGE_OUTER}>
+      <MessageMarkdown threadRef={threadRef} text={props.text} />
+    </View>
+  );
+}
 
 function ViewedImagesEntry(props: {
   readonly images: Extract<ThreadFeedEntry, { type: "viewed-images" }>["images"];

@@ -81,13 +81,15 @@ export interface MarkdownProps {
   readonly streaming?: boolean;
   /** A link tapped or opened from its menu; without it, web links open in Safari. */
   readonly onLinkPress?: (url: string) => void;
+  /** An image drawn inside the native renderer tapped; falls back to `onLinkPress`. */
+  readonly onImagePress?: (url: string) => void;
   /** Called when a GFM task-list checkbox is toggled. */
   readonly onTaskListItemPress?: (index: number, checked: boolean, text: string) => void;
   /** Active native block slots (`{ [slotId]: heightPt }`) and layout callback. */
   readonly blockSlotsJson?: string;
   readonly onBlockSlotsLayout?: (layoutJson: string) => void;
   /** Draws images alone on a line, as apps/mobile's image renderer does; else the renderer does. */
-  readonly renderImage?: (image: MarkdownImage) => ReactNode;
+  readonly renderImage?: (image: MarkdownImage, index: number) => ReactNode;
 }
 
 const PARTS_LAYOUT = { gap: 8, alignItems: "stretch" } as const;
@@ -99,31 +101,34 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
   if (parts === null || parts.length === 1) {
     const only = parts?.[0];
     return only?.kind === "image" ? (
-      props.renderImage!(only.image)
+      props.renderImage!(only.image, 0)
     ) : (
       <MarkdownText
         text={props.text}
         streaming={props.streaming}
         onLinkPress={props.onLinkPress}
+        onImagePress={props.onImagePress}
         onTaskListItemPress={props.onTaskListItemPress}
         blockSlotsJson={props.blockSlotsJson}
         onBlockSlotsLayout={props.onBlockSlotsLayout}
       />
     );
   }
+  let imageIndex = 0;
   return (
     <View layout={PARTS_LAYOUT}>
       {parts.map((part, index) =>
         part.kind === "image" ? (
-          <View key={part.line} layout={IMAGE_PART_LAYOUT}>
-            {props.renderImage!(part.image)}
+          <View key={`img:${part.line}:${part.slot ?? 0}`} layout={IMAGE_PART_LAYOUT}>
+            {props.renderImage!(part.image, imageIndex++)}
           </View>
         ) : (
           <MarkdownText
-            key={part.line}
+            key={`md:${part.line}`}
             text={part.text}
             streaming={props.streaming === true && index === parts.length - 1}
             onLinkPress={props.onLinkPress}
+            onImagePress={props.onImagePress}
             onTaskListItemPress={props.onTaskListItemPress}
             blockSlotsJson={props.blockSlotsJson}
             onBlockSlotsLayout={props.onBlockSlotsLayout}
@@ -138,6 +143,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly text: string;
   readonly streaming?: boolean | undefined;
   readonly onLinkPress?: ((url: string) => void) | undefined;
+  readonly onImagePress?: ((url: string) => void) | undefined;
   readonly onTaskListItemPress?:
     | ((index: number, checked: boolean, text: string) => void)
     | undefined;
@@ -150,7 +156,8 @@ const MarkdownText = memo(function MarkdownText(props: {
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography);
   const linksJson = markdownLinksJson(props.text, fileLinkColor(theme));
-  const { onLinkPress, onTaskListItemPress, onBlockSlotsLayout } = props;
+  const { onLinkPress, onImagePress, onTaskListItemPress, onBlockSlotsLayout } = props;
+  const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
     (view: T3MarkdownView | null) => {
       if (view === null) return;
@@ -158,8 +165,9 @@ const MarkdownText = memo(function MarkdownText(props: {
       if (requestLayout !== undefined) view.setOnLayoutInvalidated(requestLayout);
       if (onLinkPress !== undefined) {
         view.setOnLinkPress(onLinkPress);
-        // As apps/mobile: an image the renderer draws opens like a link to it.
-        view.setOnImagePress(onLinkPress);
+      }
+      if (imagePress !== undefined) {
+        view.setOnImagePress(imagePress);
       }
       if (onTaskListItemPress !== undefined) {
         view.setOnTaskListItemPress(onTaskListItemPress);
@@ -175,7 +183,7 @@ const MarkdownText = memo(function MarkdownText(props: {
         view.setOnBlockSlotsLayout(undefined);
       };
     },
-    [requestLayout, onLinkPress, onTaskListItemPress, onBlockSlotsLayout],
+    [requestLayout, onLinkPress, imagePress, onTaskListItemPress, onBlockSlotsLayout],
   );
   return (
     <NativeMarkdown

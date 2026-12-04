@@ -5,7 +5,6 @@ import { fileBasename } from "@t3tools/shared/path";
 import { msg } from "gt-i18n";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Image, Text, View } from "nitro-ui-renderer";
-import { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
@@ -13,41 +12,53 @@ import { useAssetUrlState } from "../../state/assets.ts";
 import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
-import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { rasterizeSvg } from "../../ui/uikit.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { TIMELINE_GUTTER, useTimelineEmbedWidth } from "./embedWidth.ts";
 
 const GAP = 8;
 const MAX_SIDE = 480;
 // Enough for a half-width thumbnail at 3x.
-const SVG_PIXEL_SIZE = 720;
+const SVG_THUMBNAIL_PIXEL_SIZE = 720;
+const MAX_CACHED_DIMENSIONS = 300;
 
-const svgLoaders = new Map<string, ImageLoader>();
+export interface ImageDimensions {
+  readonly width: number;
+  readonly height: number;
+}
 
-/** UIImage cannot decode SVG, so SVG files are rasterized first. */
-function svgLoaderFor(url: string): ImageLoader {
-  let loader = svgLoaders.get(url);
-  if (loader === undefined) {
-    if (svgLoaders.size >= 100) svgLoaders.delete(svgLoaders.keys().next().value!);
-    loader = new ImageLoader(
-      async () => {
-        const response = await fetch(url);
-        if (!response.ok) throw new Error(`Image request failed with ${response.status}`);
-        return rasterizeSvg(await response.text(), SVG_PIXEL_SIZE);
-      },
-      { allowCaching: true },
-    );
-    svgLoaders.set(url, loader);
+// Cached pixel sizes across scroll recycles so images draw at their final aspect ratio immediately.
+const imageDimensionsCache = new Map<string, ImageDimensions>();
+
+export function cachedImageDimensions(key: string): ImageDimensions | undefined {
+  return imageDimensionsCache.get(key);
+}
+
+export function rememberImageDimensions(
+  key: string,
+  dimensions: ImageDimensions | undefined,
+): void {
+  if (dimensions === undefined || dimensions.width <= 0 || dimensions.height <= 0) return;
+  const existing = imageDimensionsCache.get(key);
+  if (
+    existing !== undefined &&
+    existing.width === dimensions.width &&
+    existing.height === dimensions.height
+  ) {
+    return;
   }
-  return loader;
+  if (imageDimensionsCache.size >= MAX_CACHED_DIMENSIONS) {
+    imageDimensionsCache.delete(imageDimensionsCache.keys().next().value!);
+  }
+  imageDimensionsCache.set(key, dimensions);
 }
 
 /** apps/mobile's resolveMarkdownImageDisplaySize, else its 16:9 placeholder. */
-export function displaySize(width: number, source: { width: number; height: number } | undefined) {
+export function displaySize(width: number, source: ImageDimensions | undefined) {
+  const maxWidth = Math.min(width, MAX_SIDE);
   if (source === undefined || source.width <= 0 || source.height <= 0) {
-    return { width, height: Math.round((width * 9) / 16) };
+    return { width: maxWidth, height: Math.round((maxWidth * 9) / 16) };
   }
   const scale = Math.min(
     1,
@@ -55,7 +66,7 @@ export function displaySize(width: number, source: { width: number; height: numb
     MAX_SIDE / source.width,
     MAX_SIDE / source.height,
   );
-  return { width: source.width * scale, height: source.height * scale };
+  return { width: Math.round(source.width * scale), height: Math.round(source.height * scale) };
 }
 
 export function ViewedImage(props: {
@@ -66,9 +77,14 @@ export function ViewedImage(props: {
   const theme = useTheme();
   const m = useMessages();
   const state = useAssetUrlState(props.environmentId, props.asset.resource);
+  const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
+  if (state._tag === "Success" && state.imageDimensions !== undefined) {
+    rememberImageDimensions(cacheKey, state.imageDimensions);
+  }
   const size = displaySize(
     props.width,
-    state._tag === "Success" ? state.imageDimensions : undefined,
+    (state._tag === "Success" ? state.imageDimensions : undefined) ??
+      cachedImageDimensions(cacheKey),
   );
   const frame = { layout: size, style: { background: theme.codeBackground, cornerRadius: 10 } };
   if (state._tag !== "Success") {
@@ -87,7 +103,11 @@ export function ViewedImage(props: {
   const url = state.url + props.asset.srcFragment;
   return (
     <Image
-      image={/\.svg$/i.test(props.asset.resource.path) ? svgLoaderFor(url) : imageLoaderFor(url)}
+      image={
+        /\.svg$/i.test(props.asset.resource.path)
+          ? svgImageLoaderFor(url, SVG_THUMBNAIL_PIXEL_SIZE)
+          : imageLoaderFor(url)
+      }
       resizeMode="contain"
       layout={size}
       style={frame.style}
