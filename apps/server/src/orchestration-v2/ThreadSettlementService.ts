@@ -907,11 +907,17 @@ export const make = Effect.gen(function* () {
     function* (threadId: ThreadId) {
       const settled = yield* projections.getThread(threadId);
       if (settled.deletedAt !== null || settled.settledOverride !== "settled") return;
+      const settledAt =
+        settled.worktreePath !== null &&
+        settled.settledAt !== null &&
+        settleActionRunAt.get(threadId) !== toMillis(settled.settledAt)
+          ? settled.settledAt
+          : null;
+      // Queue before closing terminals so a stop while they close still runs the script on restart.
+      if (settledAt !== null) yield* pendingSettleScripts.enqueue(threadId, settledAt);
       yield* terminals.closeOnSettle({ threadId });
-      if (settled.worktreePath === null || settled.settledAt === null) return;
-      if (settleActionRunAt.get(threadId) === toMillis(settled.settledAt)) return;
-      yield* pendingSettleScripts.enqueue(threadId, settled.settledAt);
-      yield* runSettleScript(threadId, settled.settledAt).pipe(FiberSet.run(settleScriptRuns));
+      if (settledAt === null) return;
+      yield* runSettleScript(threadId, settledAt).pipe(FiberSet.run(settleScriptRuns));
     },
     (effect, threadId) =>
       effect.pipe(
