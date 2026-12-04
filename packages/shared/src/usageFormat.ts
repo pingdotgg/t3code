@@ -111,14 +111,31 @@ function trim(value: number): string {
   return value.toFixed(digits).replace(/\.0+$/, "");
 }
 
-export function formatPercent(share: number, digits = 1): string {
+const percentFormatters = new Map<string, Intl.NumberFormat>();
+
+function percentText(percent: number, locale: string): string {
+  if (locale === "en-US") return `${percent.toFixed(1)}%`;
+  let formatter = percentFormatters.get(locale);
+  if (formatter === undefined) {
+    formatter = new Intl.NumberFormat(locale, {
+      style: "percent",
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+      useGrouping: false,
+    });
+    percentFormatters.set(locale, formatter);
+  }
+  // Round like toFixed so every locale shows the same digit.
+  return formatter.format(Number(percent.toFixed(1)) / 100);
+}
+
+export function formatPercent(share: number, locale?: string): string {
+  const intlLocale = formatLocale(locale);
   const percent = share * 100;
-  const smallest = 10 ** -digits;
-  if (percent > 0 && percent < smallest) return `<${smallest.toFixed(digits)}%`;
+  if (percent > 0 && percent < 0.1) return `<${percentText(0.1, intlLocale)}`;
   // A share short of the whole must not round up to 100%, as a nonzero one must not read 0%.
-  const largest = 100 - smallest;
-  if (percent < 100 && percent > largest) return `>${largest.toFixed(digits)}%`;
-  return `${percent.toFixed(digits)}%`;
+  if (percent < 100 && percent > 99.9) return `>${percentText(99.9, intlLocale)}`;
+  return percentText(percent, intlLocale);
 }
 
 export function formatDayShort(day: string, locale?: string): string {

@@ -243,6 +243,12 @@ describe("percent formatting", () => {
     expect(formatPercent(0.999)).toBe("99.9%");
     expect(formatPercent(1)).toBe("100.0%");
   });
+
+  it("follows the app locale", () => {
+    expect(formatPercent(1, "de")).toBe("100,0\u00a0%");
+    expect(formatPercent(0.9996, "de")).toBe(">99,9\u00a0%");
+    expect(formatPercent(0.0004, "de")).toBe("<0,1\u00a0%");
+  });
 });
 
 describe("token formatting", () => {
