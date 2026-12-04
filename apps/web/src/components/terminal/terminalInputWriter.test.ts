@@ -186,6 +186,32 @@ describe("createTerminalInputWriter", () => {
     },
   );
 
+  it("does not report a split write that Ctrl+C cancelled", async () => {
+    const write = createTerminalInputWriter();
+    const { sent, sends, send } = heldSend();
+    const interrupted = vi.fn();
+    const seen: Array<() => boolean> = [];
+
+    const pasted = write(
+      "p".repeat(70_000),
+      (chunk, framing, cancelled) => {
+        if (cancelled) seen.push(cancelled);
+        return send(chunk, framing);
+      },
+      undefined,
+      interrupted,
+    );
+    const interrupt = write("\x03", send);
+    sent[1]!.settle(true);
+    await interrupt;
+    expect(seen[0]!()).toBe(true);
+    sent[0]!.settle(false);
+    await sends(3);
+    sent[2]!.settle(true);
+    await pasted;
+    expect(interrupted).not.toHaveBeenCalled();
+  });
+
   it("drops a split write that has not started when Ctrl+C overtakes it", async () => {
     const write = createTerminalInputWriter();
     const { sent, chunks, sends, send } = heldSend();

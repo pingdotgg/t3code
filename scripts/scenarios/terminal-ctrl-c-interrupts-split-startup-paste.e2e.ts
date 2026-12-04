@@ -100,8 +100,30 @@ test(
       .waitFor({ state: "attached" });
     await browser.keyboard.press("Control+c");
 
+    // The canvas has no DOM text: select all and read what the terminal's copy hands over.
+    const terminalText = async () => {
+      await browser.evaluate(() => {
+        delete document.body.dataset.terminalCopy;
+        window.addEventListener(
+          "copy",
+          (event) => {
+            document.body.dataset.terminalCopy = event.clipboardData?.getData("text/plain") ?? "";
+          },
+          { once: true },
+        );
+        return null;
+      });
+      await terminal.focus();
+      await browser.keyboard.press("Control+Shift+A");
+      await browser.keyboard.press("Control+Shift+C");
+      return browser.evaluate(() => document.body.dataset.terminalCopy ?? "");
+    };
+
     try {
       await expect.poll(() => read("interrupted")).toBe("Startup interrupted");
+      await expect.poll(terminalText).toContain("Startup interrupted");
+      // Cancelling the paste is what the user asked for, not a write failure.
+      expect(await terminalText()).not.toContain("Failed to write");
     } finally {
       await app.screenshot("terminal-after-pressing-ctrl-c");
     }

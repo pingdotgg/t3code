@@ -4,10 +4,14 @@ import {
   type TerminalWriteInput,
 } from "@t3tools/contracts";
 
-/** Sends one chunk of terminal input; resolves false when it failed and the rest should drop. */
+/**
+ * Sends one chunk of terminal input; resolves false when it failed and the rest should drop.
+ * `cancelled` turns true once a later Ctrl+C or Ctrl+D supersedes this write, so its failure is expected.
+ */
 type SendTerminalChunk = (
   chunk: string,
   framing?: Pick<TerminalWriteInput, "bracketedPaste" | "plainWrite">,
+  cancelled?: () => boolean,
 ) => Promise<boolean | "not-dispatched">;
 
 /**
@@ -43,17 +47,19 @@ export function createTerminalInputWriter(onIdle = () => {}) {
     const split = chunks.length > 1;
     const bracketed = split && data.startsWith("\x1b[200~") && data.endsWith("\x1b[201~");
     let opened = false;
+    const cancelled = () => generation !== interrupts;
     try {
       for (const [index, chunk] of chunks.entries()) {
-        if (generation !== interrupts) return;
+        if (cancelled()) return;
         const phase = terminalWritePhase(index, chunks.length);
         const result = await send(
           chunk,
           phase ? (bracketed ? { bracketedPaste: phase } : { plainWrite: phase }) : undefined,
+          cancelled,
         );
         if (result !== true) {
           if (result !== "not-dispatched") opened = split;
-          if (split) interrupted();
+          if (split && !cancelled()) interrupted();
           return;
         }
         opened = split;
