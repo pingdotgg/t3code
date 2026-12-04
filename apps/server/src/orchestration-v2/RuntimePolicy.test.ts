@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BraintrustPrompts from "../braintrust/BraintrustPrompts.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -281,6 +282,46 @@ it.layer(
       const allowed = yield* resolve("auto-accept-edits");
       assert.equal(allowed.runtimeMode, "auto-accept-edits");
       assert.equal(allowed.maxRuntimeMode, "auto-accept-edits");
+    }),
+  );
+});
+
+it.layer(
+  layerWithPolicy(undefined).pipe(
+    Layer.provide(
+      Layer.succeed(
+        BraintrustPrompts.BraintrustPrompts,
+        BraintrustPrompts.BraintrustPrompts.of({
+          resolveForThread: ({ scope, propertyName }) =>
+            Effect.succeed({
+              id: "bt-prompt-1",
+              slug: `t3-plana-${scope}`,
+              version: "1001",
+              scope,
+              systemPrompt: `Prompt for ${scope}:${propertyName ?? "none"}`,
+            }),
+          fetchPrompt: () => Effect.die("unused"),
+          warm: () => Effect.void,
+          status: () => Effect.die("unused"),
+        }),
+      ),
+    ),
+  ),
+)("RuntimePolicyV2 with BraintrustPrompts", (it) => {
+  it.effect("injects Braintrust extraSystemPrompt for root threads and skips subagents", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const rootThread = makeThread({ now, worktreePath: null });
+      const rootPolicy = yield* policy.resolve({ thread: rootThread, modelSelection });
+      assert.equal(rootPolicy.extraSystemPrompt, "Prompt for property:Project");
+
+      const subagentThread: OrchestrationV2AppThread = {
+        ...rootThread,
+        lineage: { ...rootThread.lineage, relationshipToParent: "subagent" },
+      };
+      const subagentPolicy = yield* policy.resolve({ thread: subagentThread, modelSelection });
+      assert.isUndefined(subagentPolicy.extraSystemPrompt);
     }),
   );
 });
