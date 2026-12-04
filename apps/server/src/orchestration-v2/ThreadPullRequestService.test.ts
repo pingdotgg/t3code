@@ -1421,4 +1421,147 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       );
     }),
   );
+  it.effect.each([
+    { claimed: true, worktree: false },
+    { claimed: false, worktree: false },
+    { claimed: true, worktree: true },
+  ] as const)(
+    "a branch PR another thread linked is not given to the rest of the branch (claimed=$claimed, worktree=$worktree)",
+    ({ claimed, worktree }) =>
+      Effect.gen(function* () {
+        const reference = {
+          projectId: ProjectId.make("project-1"),
+          repository: "acme/project",
+          number: 41,
+          url: "https://github.com/acme/project/pull/41",
+        };
+        const link = {
+          host: "github.com",
+          repository: "acme/project",
+          number: 41,
+          url: reference.url,
+          source: "created" as const,
+          linkedAt: "2026-09-20T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        };
+        const worktreePath = worktree ? "/workspace/worktree" : null;
+        // The thread that opened the PR from the shared checkout, and two others on its branch.
+        const owner = {
+          ...threadShell("owner-thread"),
+          branch: "staging",
+          pullRequests: claimed ? [link] : [],
+        };
+        const bystander = {
+          ...threadShell("bystander-thread"),
+          branch: "staging",
+          worktreePath,
+          branchPullRequest: reference,
+        };
+        const fresh = { ...threadShell("fresh-thread"), branch: "staging", worktreePath };
+        const threads = [owner, bystander, fresh];
+        const project: OrchestrationProjectShell = {
+          id: owner.projectId,
+          title: "Project",
+          workspaceRoot: "/workspace/project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        };
+        const detected: GitManager.GitBranchPullRequest = {
+          number: 41,
+          title: "Promote staging to main",
+          url: reference.url,
+          baseRef: "main",
+          headRef: "staging",
+          state: "open",
+          repositoryKey: "github.com/acme/project",
+          updatedAt: "2026-09-20T00:00:00.000Z",
+        };
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.never,
+            getPullRequestSnapshot: (options) =>
+              Effect.gen(function* () {
+                if (options.linkedPullRequestNumber === undefined) {
+                  yield* Deferred.succeed(sweepStarted, undefined);
+                }
+                return {
+                  snapshotSequence: 1,
+                  threads:
+                    options.linkedPullRequestNumber === undefined
+                      ? threads
+                      : threads.filter((thread) =>
+                          (thread.pullRequests ?? []).some(
+                            (entry) => entry.number === options.linkedPullRequestNumber,
+                          ),
+                        ),
+                };
+              }),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return { sequence: 2, storedEvents: [] };
+              }),
+          }),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            listShells: () => Effect.succeed([project]),
+            getShell: () => Effect.succeedSome(project),
+          }),
+          Layer.mock(GitManager.GitManager)({
+            branchPullRequest: () => Effect.succeed(detected),
+          }),
+          Layer.mock(PullRequestService.PullRequestService)({
+            notifyLinkedThreadsChanged: Effect.void,
+          }),
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+            resolve: () =>
+              Effect.succeed({
+                canonicalKey: "github.com/acme/project",
+                locator: {
+                  source: "git-remote" as const,
+                  remoteName: "origin",
+                  remoteUrl: "git@github.com:acme/project.git",
+                },
+                provider: SourceControlProviderKind.make("github"),
+                owner: "acme",
+                name: "project",
+              }),
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
+          Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
+          ),
+          FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
+          Path.layer,
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        const saved = Object.fromEntries(
+          commands.flatMap((command) =>
+            command.type === "thread.pull-request.sync"
+              ? [[command.threadId, command.branchPullRequest]]
+              : [],
+          ),
+        );
+        // A worktree is its thread's own branch, so its PR is still found there.
+        const othersKeepIt = !claimed || worktree;
+        expect(saved).toEqual({
+          "owner-thread": reference,
+          ...(othersKeepIt ? { "fresh-thread": reference } : { "bystander-thread": null }),
+        });
+      }),
+  );
 });

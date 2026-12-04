@@ -34,6 +34,7 @@ import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import {
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
+  visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 
@@ -352,6 +353,29 @@ export const make = Effect.gen(function* () {
                 }
               : null;
 
+          // Threads in the project root share its branch. A PR one of them linked itself is that
+          // thread's, so the others on the branch do not take it, even one they saved before.
+          const detectedKey =
+            detected === null
+              ? undefined
+              : sourceControlDefinitions.parseChangeRequestUrl(detected.url)?.link;
+          const claimants =
+            detectedKey === undefined || group.every((thread) => thread.worktreePath !== null)
+              ? new Set<ThreadId>()
+              : new Set(
+                  (yield* orchestrator.getPullRequestSnapshot({
+                    linkedPullRequestNumber: detectedKey.number,
+                  })).threads
+                    .filter((thread) =>
+                      visibleThreadPullRequests(thread.pullRequests ?? []).some((link) =>
+                        threadPullRequestKeysEqual(link, detectedKey),
+                      ),
+                    )
+                    .map((thread) => thread.id),
+                );
+          const claimedElsewhere = (thread: (typeof group)[number]) =>
+            thread.worktreePath === null && claimants.size > 0 && !claimants.has(thread.id);
+
           // Only a new association is refused: a thread keeps a PR it already saved, and a PR the
           // user checked out stays with the threads made for it, however long ago it closed.
           const isHistoricalFor = (thread: (typeof group)[number]) =>
@@ -366,10 +390,12 @@ export const make = Effect.gen(function* () {
 
           const plans = yield* Effect.forEach(group, (thread) =>
             Effect.gen(function* () {
+              const claimed = claimedElsewhere(thread);
               let branchPullRequest =
-                dropsHistorical && isHistoricalFor(thread) ? null : detectedReference;
+                claimed || (dropsHistorical && isHistoricalFor(thread)) ? null : detectedReference;
               if (
                 branchPullRequest === null &&
+                !claimed &&
                 thread.branch !== null &&
                 thread.worktreePath === null &&
                 thread.branchPullRequest != null
@@ -387,6 +413,7 @@ export const make = Effect.gen(function* () {
 
               let replacement: ThreadLinkedPullRequest | undefined;
               if (
+                !claimed &&
                 (thread.pullRequests ?? []).length === 0 &&
                 thread.linkedPullRequest != null &&
                 detected?.state === "open" &&
