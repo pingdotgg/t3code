@@ -180,6 +180,7 @@ describe("browser API CORS", () => {
               ORCHESTRATION_PROTOCOL_HEADER,
               "authorization",
               "dpop",
+              "range",
             ].join(", "),
           },
         }),
@@ -195,6 +196,14 @@ describe("browser API CORS", () => {
       expect(allowedHeaders.has(ORCHESTRATION_PROTOCOL_HEADER)).toBe(true);
       expect(allowedHeaders.has("authorization")).toBe(true);
       expect(allowedHeaders.has("dpop")).toBe(true);
+      expect(allowedHeaders.has("range")).toBe(true);
+
+      const ranged = await handler(
+        new Request("https://backend.example/api/environment", {
+          headers: { origin: "https://app.t3.codes", range: "bytes=-512" },
+        }),
+      );
+      expect(ranged.headers.get("access-control-expose-headers")).toBe("content-range");
     } finally {
       await dispose();
     }
