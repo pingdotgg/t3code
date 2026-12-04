@@ -6056,6 +6056,7 @@
   "4b8bc85206949238": ["Ett meddelande kan ha högst ", ["max"], " bilagor."],
   "592397da9be96acd": "Starta en Codex-tråd först",
   "bae08e8a0a01c39a": "Skicka ett meddelande innan du skickar feedback.",
+  "6a9c2e98a1163321": "Försök igen eller ta bort misslyckade uppladdningar innan du skickar.",
   "a715ce72da3d53da": "Vänta tills bilagorna är förberedda innan du spolar tillbaka.",
   "980cff31e6185c9d": "Gör plats för meddelandets bilagor i inmatningsfältet innan du spolar tillbaka.",
   "27642c7640321f3b": "Kunde inte öppna den länkade prompten",

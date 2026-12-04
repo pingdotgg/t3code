@@ -557,6 +557,36 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
   );
 });
 
+it.effect("a file dropped anywhere on a new thread's canvas attaches to its composer", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(HostedNewThreadView, {
+      projects: [
+        {
+          id: ProjectId.make("proj-1"),
+          environmentId: memoryEnvironmentId,
+          title: "codething-mvp",
+          workspaceRoot: "/workspace/codething-mvp",
+          defaultProvider: ProviderInstanceId.make("devReplay"),
+          defaultModel: "showcase",
+        },
+      ],
+      modelOptions,
+      primaryEnvironmentId: memoryEnvironmentId,
+    });
+    const headline = HtmlLocator.role("heading", { name: /What should we build in/ });
+    yield* play.expect(headline).toExist();
+    yield* play.drop(headline, {
+      files: [new File(["hello"], "notes.txt", { type: "text/plain" })],
+    });
+    // The prompt holds the draft's text until its editor loads, which a Play never mounts.
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith({ url: "/new" }, ComposerApiFixtures.makeMemory({})),
+    ),
+  ),
+);
+
 it.effect("composer banners follow the environment's connection and server update", () =>
   Effect.gen(function* () {
     const retried: Array<string> = [];

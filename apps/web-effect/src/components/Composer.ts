@@ -7340,7 +7340,12 @@ export const ComposerNoDeps = ComposerDef.make({
                             "pointer-events-none col-start-1 row-start-1 max-h-52 overflow-hidden whitespace-pre-wrap wrap-break-word font-(family-name:--font-composer,var(--font-sans)) text-(length:--font-size-prompt,var(--text-sm)) leading-relaxed text-foreground peer-data-[editor-loaded]:hidden peer-[:not([data-editor-loaded]):not(:empty)]:hidden",
                           )
                           .children(promptText),
+                      // apps/web shows the placeholder only while the draft holds nothing at all.
                       promptText.length === 0 &&
+                        model.attachments.length === 0 &&
+                        model.pending.length === 0 &&
+                        model.reattach.length === 0 &&
+                        model.annotations.length === 0 &&
                         h.div
                           .key("placeholder")
                           .attr("aria-hidden", "true")

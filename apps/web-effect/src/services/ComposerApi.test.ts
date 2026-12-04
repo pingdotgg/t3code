@@ -10,7 +10,9 @@ import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
 import { EMPTY_SHELL_STATE, EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import {
+  ChatAttachmentId,
   ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
   ServerProvider,
   ThreadId,
   type OrchestrationV2Command,
@@ -25,6 +27,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { RpcClientError } from "effect/rpc";
+import { ATTACHMENT_ONLY_BOOTSTRAP_PROMPT } from "@t3tools/shared/composerContextReferences";
 
 import * as ComposerApi from "./ComposerApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
@@ -49,10 +52,12 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
   losesForks: () => boolean,
 ) {
   const forks: Array<Extract<OrchestrationV2Command, { type: "thread.fork" }>> = [];
+  const dispatched: Array<OrchestrationV2Command> = [];
   const session = yield* SubscriptionRef.make(Option.none<RpcSession>());
   const client = {
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
       Effect.gen(function* () {
+        dispatched.push(command);
         if (command.type !== "thread.fork") return { sequence: 0 };
         forks.push(command);
         if (!losesForks()) return { sequence: forks.length };
@@ -137,7 +142,7 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
       ),
     ),
   );
-  return { composer, forks };
+  return { composer, forks, dispatched };
 });
 
 it.effect("a side chat fork lost to a reconnect is resent once with the same ids", () =>
@@ -190,6 +195,50 @@ it.effect("a side chat started again after a reload reuses the fork it lost (#47
     expect(sideChatId).toBe(lost.forks[0]!.targetThreadId);
     expect(stored.size).toBe(0);
   }),
+);
+
+it.effect(
+  "an image sent without text goes as apps/web sends it: a prompt, its record, sources",
+  () =>
+    Effect.gen(function* () {
+      const { composer, dispatched } = yield* makeComposer(() => false);
+      const image = {
+        type: "image" as const,
+        id: ChatAttachmentId.make("att-shot"),
+        name: "Screenshot.png",
+        mimeType: "image/png",
+        sizeBytes: 4_632,
+      };
+      const pasted = {
+        type: "file" as const,
+        id: ChatAttachmentId.make("att-paste"),
+        name: "pasted-text.txt",
+        mimeType: "text/plain",
+        sizeBytes: 40_000,
+        source: { _tag: "pasted-text" as const },
+      };
+      yield* composer.sendPrompt({
+        threadId: sourceThreadId,
+        text: "",
+        provider: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+        modelOptions: [],
+        attachments: [image, pasted],
+        dispatchMode: "auto",
+        freshContext: false,
+        threadMentions: [],
+        compactFirst: false,
+      });
+
+      const sent = dispatched.find((command) => command.type === "message.dispatch");
+      assert(sent?.type === "message.dispatch");
+      expect(sent.text).toBe(ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
+      expect(sent.attachments).toEqual([image, pasted]);
+      // The image has no chip in the text, yet its record goes, as apps/web's buildMessageContext.
+      expect(sent.context?.records.map((record) => [record.kind, record.attachmentId])).toEqual([
+        ["image", "att-shot"],
+      ]);
+    }),
 );
 
 const decodeProvider = Schema.decodeSync(ServerProvider);

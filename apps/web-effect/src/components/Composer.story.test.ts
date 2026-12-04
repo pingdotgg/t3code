@@ -306,15 +306,31 @@ describe("Composer send", () => {
     assert.strictEqual(s.current.model.draft, "Ship it");
   });
 
-  it("a failed send never overwrites what was typed since", () => {
+  it("a failed send comes back after what was typed since, attachments too, as apps/web", () => {
     const s = started();
     s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
     s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.send(ComposerMessage.UpdatedDraft({ value: "And the tests" }));
     for (const pending of s.current.pending) s.keepPending(pending.command);
-    failSend(s, "Ship it");
-    assert.strictEqual(s.current.model.draft, "And the tests");
+    const screenshot = {
+      type: "image" as const,
+      id: ChatAttachmentId.make("att-shot"),
+      name: "shot.png",
+      mimeType: "image/png",
+      sizeBytes: 10,
+    };
+    s.send(
+      ComposerMessage.FailedSend({
+        message: "offline",
+        text: "Ship it",
+        attachments: [screenshot],
+        previews: { "att-shot": "data:image/webp;base64,AA==" },
+      }),
+    );
+    assert.strictEqual(s.current.model.draft, "And the tests\n\nShip it");
+    assert.deepStrictEqual(s.current.model.attachments, [screenshot]);
+    assert.strictEqual(s.current.model.uploadError, "offline");
   });
 });
 
@@ -767,6 +783,97 @@ it("a send while images upload is held until they land, and an edit cancels it",
   s.send(ComposerMessage.EditedPrompt({ value: "Look at these", cursor: 13, textChanged: true }));
   for (const pending of s.current.pending) s.keepPending(pending.command);
   assert.isFalse(s.current.model.sendAfterUpload);
+});
+
+describe("Composer attachments", () => {
+  const started = () => {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    return s;
+  };
+  const settle = (s: ReturnType<typeof started>) => {
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+  };
+  const pendingNamed = (s: ReturnType<typeof started>, name: string) =>
+    s.current.pending.filter((pending) => pending.command.name === name);
+  const landed = {
+    type: "image" as const,
+    id: ChatAttachmentId.make("att-landed"),
+    name: "shot.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+  };
+
+  it("a send retries a failed upload once, then keeps the draft until it is retried or removed", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "See notes" }));
+    s.send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "notes.txt")] }));
+    const id = s.current.model.pending[0]!.id;
+    settle(s);
+    s.send(ComposerMessage.FailedUploadFile({ message: "Upload failed", pendingId: id }));
+    const uploads = pendingNamed(s, "t3/ComposerUploadFile").length;
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    assert.lengthOf(pendingNamed(s, "t3/ComposerUploadFile"), uploads + 1);
+    settle(s);
+    s.send(ComposerMessage.FailedUploadFile({ message: "Upload failed", pendingId: id }));
+    assert.lengthOf(pendingNamed(s, "t3/ComposerSendPrompt"), 0);
+    assert.isTrue(s.current.model.draft.startsWith("See notes"));
+    assert.isFalse(s.current.model.sendAfterUpload);
+    assert.strictEqual(
+      s.current.model.uploadError,
+      "Retry or remove failed uploads before sending.",
+    );
+  });
+
+  it("removing a file while it uploads lets a held send go without it", () => {
+    const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
+    s.send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "notes.txt")] }));
+    const id = s.current.model.pending[0]!.id;
+    settle(s);
+    s.send(ComposerMessage.PressedSend({ alternate: false }));
+    assert.isTrue(s.current.model.sendAfterUpload);
+    s.send(ComposerMessage.RemovedPendingAttachment({ id })).emitted(ComposerEvents.SentPrompt());
+    assert.lengthOf(pendingNamed(s, "t3/ComposerSendPrompt"), 1);
+    assert.strictEqual(s.current.model.uploading, 0);
+    settle(s);
+    // Its upload landing later is dropped rather than put back in the draft.
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: { ...landed, type: "file", name: "notes.txt" },
+        previewUrl: null,
+        pendingId: id,
+      }),
+    );
+    assert.lengthOf(s.current.model.attachments, 0);
+  });
+
+  it("an image tile shows its picture while it uploads and opens it at full size after", () => {
+    const s = started();
+    const file = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
+    s.send(ComposerMessage.ChoseFiles({ files: [file] }));
+    const id = s.current.model.pending[0]!.id;
+    assert.lengthOf(pendingNamed(s, "t3/ComposerMakeLocalPreview"), 1);
+    settle(s);
+    s.send(ComposerMessage.ReceivedLocalPreview({ id, url: "blob:local", open: false }));
+    assert.strictEqual(s.current.model.pending[0]?.previewUrl, "blob:local");
+    s.send(
+      ComposerMessage.SucceededUploadFile({
+        attachment: landed,
+        previewUrl: "data:image/webp;base64,AA==",
+        fullUrl: "blob:full",
+        pendingId: id,
+      }),
+    );
+    settle(s);
+    s.send(ComposerMessage.PressedAttachmentImage({ id: landed.id }));
+    const [shown] = pendingNamed(s, "t3/ComposerShowLightbox");
+    const gallery = shown?.command.args as { readonly items: ReadonlyArray<{ src: string }> };
+    assert.strictEqual(gallery.items[0]?.src, "blob:full");
+  });
 });
 
 it("an empty draft on a stopped thread resumes it instead of sending", () => {

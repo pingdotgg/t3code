@@ -6171,6 +6171,7 @@
   "4b8bc85206949238": ["Eine Nachricht kann höchstens ", ["max"], " Anhänge haben."],
   "592397da9be96acd": "Starte zuerst einen Codex-Thread",
   "bae08e8a0a01c39a": "Sende eine Nachricht, bevor du Feedback gibst.",
+  "6a9c2e98a1163321": "Wiederhole oder entferne fehlgeschlagene Uploads vor dem Senden.",
   "a715ce72da3d53da": "Warte, bis die Anhänge vorbereitet sind, bevor du zurückspulst.",
   "980cff31e6185c9d": "Schaffe im Eingabefeld Platz für die Anhänge dieser Nachricht, bevor du zurückspulst.",
   "27642c7640321f3b": "Der verlinkte Prompt konnte nicht geöffnet werden",

@@ -6105,6 +6105,7 @@
   "4b8bc85206949238": ["Un mensaje puede tener como máximo ", ["max"], " adjuntos."],
   "592397da9be96acd": "Inicia primero un hilo de Codex",
   "bae08e8a0a01c39a": "Envía un mensaje antes de enviar comentarios.",
+  "6a9c2e98a1163321": "Reintenta o quita las subidas fallidas antes de enviar.",
   "a715ce72da3d53da": "Espera a que terminen de prepararse los adjuntos antes de volver atrás.",
   "980cff31e6185c9d": "Haz sitio en el cuadro de mensaje para los adjuntos de este mensaje antes de volver atrás.",
   "27642c7640321f3b": "No se pudo abrir el prompt enlazado",

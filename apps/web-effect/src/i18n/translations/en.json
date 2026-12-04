@@ -5951,6 +5951,7 @@
   "4b8bc85206949238": ["A message can have at most ", ["max"], " attachments."],
   "592397da9be96acd": "Start a Codex thread first",
   "bae08e8a0a01c39a": "Send a message before you submit feedback.",
+  "6a9c2e98a1163321": "Retry or remove failed uploads before sending.",
   "a715ce72da3d53da": "Wait for attachments to finish preparing before rewinding.",
   "980cff31e6185c9d": "Make room for this message's attachments in the composer before rewinding.",
   "27642c7640321f3b": "Could not open the linked prompt",
