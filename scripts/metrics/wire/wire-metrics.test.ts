@@ -239,8 +239,23 @@ describe("wire metrics report helpers", () => {
     expect(clientRegressedComparison.hasRegression).toBe(true);
     expect(clientRegressedComparison.markdown).toContain("Lifecycle streams opened on connect");
 
-    // Bucket weight change must also flag a regression even when raw scenario metrics are unchanged.
+    // Lowering a bucket weight shrinks totals, so only the weight-change check can flag a regression.
     const reweightedServer = makeServerBenchmark();
+    const reweightedRemoteBuckets = reweightedServer.modes.remote.buckets.map((bucket) => {
+      const nextWeight = bucket.weight - 1;
+      return {
+        ...bucket,
+        weight: nextWeight,
+        weighted: {
+          rxWireBytes: bucket.raw.rxWireBytes * nextWeight,
+          txWireBytes: bucket.raw.txWireBytes * nextWeight,
+          totalWireBytes: bucket.raw.totalWireBytes * nextWeight,
+          rxDecodedBytes: bucket.raw.rxDecodedBytes * nextWeight,
+          txDecodedBytes: bucket.raw.txDecodedBytes * nextWeight,
+          totalDecodedBytes: bucket.raw.totalDecodedBytes * nextWeight,
+        },
+      };
+    });
     const reweighted: WireSnapshot = {
       schemaVersion: 1,
       server: {
@@ -249,23 +264,34 @@ describe("wire metrics report helpers", () => {
           ...reweightedServer.modes,
           remote: {
             ...reweightedServer.modes.remote,
-            buckets: reweightedServer.modes.remote.buckets.map((bucket) => ({
-              ...bucket,
-              weight: bucket.weight + 1,
-              weighted: {
-                rxWireBytes: bucket.raw.rxWireBytes * (bucket.weight + 1),
-                txWireBytes: bucket.raw.txWireBytes * (bucket.weight + 1),
-                totalWireBytes: bucket.raw.totalWireBytes * (bucket.weight + 1),
-                rxDecodedBytes: bucket.raw.rxDecodedBytes * (bucket.weight + 1),
-                txDecodedBytes: bucket.raw.txDecodedBytes * (bucket.weight + 1),
-                totalDecodedBytes: bucket.raw.totalDecodedBytes * (bucket.weight + 1),
-              },
-            })),
+            buckets: reweightedRemoteBuckets,
+            composite: {
+              rxWireBytes: reweightedRemoteBuckets.reduce((s, b) => s + b.weighted.rxWireBytes, 0),
+              txWireBytes: reweightedRemoteBuckets.reduce((s, b) => s + b.weighted.txWireBytes, 0),
+              totalWireBytes: reweightedRemoteBuckets.reduce(
+                (s, b) => s + b.weighted.totalWireBytes,
+                0,
+              ),
+              rxDecodedBytes: reweightedRemoteBuckets.reduce(
+                (s, b) => s + b.weighted.rxDecodedBytes,
+                0,
+              ),
+              txDecodedBytes: reweightedRemoteBuckets.reduce(
+                (s, b) => s + b.weighted.txDecodedBytes,
+                0,
+              ),
+              totalDecodedBytes: reweightedRemoteBuckets.reduce(
+                (s, b) => s + b.weighted.totalDecodedBytes,
+                0,
+              ),
+              ceiling: reweightedServer.modes.remote.composite.ceiling,
+            },
           },
         },
       },
       client: makeClientBenchmark(),
     };
+    expect(normalizeWireSnapshot(reweighted)).not.toBeNull();
     expect(compareWireSnapshots(base, reweighted).hasRegression).toBe(true);
 
     const missingClient: WireSnapshot = {
