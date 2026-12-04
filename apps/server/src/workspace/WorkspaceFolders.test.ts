@@ -167,6 +167,8 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
           "",
         ].join("\n"),
       );
+      // A listed folder that was replaced by a file is no folder to offer.
+      yield* fileSystem.writeFileString(path.join(root, "replaced"), "now a file");
       yield* fileSystem.writeFileString(
         path.join(root, "team.code-workspace"),
         `{
@@ -181,6 +183,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             { "path": "trailing /", "name": "TrailingSlash" },
             { "path": "../outside" },
             { "path": "gone" },
+            { "path": "replaced", "name": "Replaced" },
             { "path": "." },
           ],
         }`,
@@ -394,6 +397,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
       const inside = folder("web", "app", "packages", "web");
       const repository = folder("api", "api");
       const missing = folder("gone", "gone");
+      const replaced = folder("replaced", "replaced");
       const linked = folder("shared", "app", "linked");
       const shared = path.join(tmp, "shared");
       const worktree = path.join(tmp, "tree");
@@ -418,6 +422,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         yield* fileSystem.makeDirectory(directory, { recursive: true });
       }
       yield* fileSystem.symlink(shared, linked.path);
+      yield* fileSystem.writeFileString(replaced.path, "now a file");
       yield* fileSystem.makeDirectory(path.join(tmp, "elsewhere", "x", ".git"), {
         recursive: true,
       });
@@ -432,6 +437,7 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
             { ...repository, state: "git" },
             { ...missing, state: "missing" },
             { ...linked, state: "plain" },
+            { ...replaced, state: "missing" },
           ],
         });
         assert.deepEqual(yield* workspaceFolders.forThread({ projectId, worktreePath: null }), {
@@ -479,7 +485,10 @@ it.layer(NodeServices.layer)("WorkspaceFolders", (it) => {
         );
       }).pipe(
         Effect.provide(
-          layerFor({ workspaceRoot, trackedFolders: [inside, repository, missing, linked] }),
+          layerFor({
+            workspaceRoot,
+            trackedFolders: [inside, repository, missing, linked, replaced],
+          }),
         ),
       );
     }),
