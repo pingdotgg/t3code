@@ -2388,21 +2388,14 @@ it.effect("keeps the first message from starting during blocking worktree setup"
           createdBy: "agent",
           creationSource: "mcp",
         });
-      const duringSetupSend = yield* Effect.exit(send("during-setup"));
-      const duringSetup = yield* threads.getThreadProjection(threadId);
-      assert.notInclude(
-        duringSetup.runs.map((run) => run.status),
-        "starting",
-      );
-      assert.deepEqual(duringSetup.runs, []);
-      assert.isTrue(Exit.isFailure(duringSetupSend));
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(send("during-setup"))));
+      assert.deepEqual((yield* threads.getThreadProjection(threadId)).runs, []);
 
       const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
       yield* Deferred.succeed(finishSetup, undefined);
       yield* tracker.awaitWorkspaceRelease(threadId);
       yield* send("after-setup");
-      const afterSetup = yield* threads.getThreadProjection(threadId);
-      assert.equal(afterSetup.runs[0]?.status, "starting");
+      assert.equal((yield* threads.getThreadProjection(threadId)).runs[0]?.status, "starting");
     }).pipe(Effect.provide(harness.layer));
   }),
 );
