@@ -95,7 +95,8 @@ vi.mock("expo-image-picker", () => ({
   requestCameraPermissionsAsync: mocks.requestCamera,
 }));
 vi.mock("../components/ui/Dialog", () => ({ alert: mocks.alert }));
-vi.mock("react-native", () => ({ Linking: { openSettings: mocks.openSettings } }));
+vi.mock("expo-linking", () => ({ openSettings: mocks.openSettings }));
+vi.mock("expo-device", () => ({ isDevice: false }));
 vi.mock("expo-document-picker", () => ({ getDocumentAsync: mocks.pickFile }));
 vi.mock("expo-image-manipulator", () => ({
   SaveFormat: { JPEG: "jpeg", PNG: "png", WEBP: "webp" },
@@ -613,6 +614,21 @@ describe("composer file attachments", () => {
       );
       mocks.alert.mock.calls[0]![2][1].onPress();
       expect(mocks.openSettings).toHaveBeenCalledOnce();
+    });
+
+    it("leaves the camera closed on an iOS simulator, which has none", async () => {
+      vi.stubEnv("EXPO_OS", "ios");
+      try {
+        await expect(pickComposerMedia({ existingCount: 0, source: "camera" })).resolves.toEqual({
+          attachments: [],
+          error: "Could not open the camera.",
+        });
+      } finally {
+        vi.unstubAllEnvs();
+      }
+      expect(mocks.requestCamera).not.toHaveBeenCalled();
+      expect(mocks.takePhoto).not.toHaveBeenCalled();
+      expect(isForegroundHandoffActive()).toBe(false);
     });
 
     it("reports a camera that cannot open", async () => {

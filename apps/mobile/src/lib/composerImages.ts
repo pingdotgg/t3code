@@ -435,16 +435,16 @@ async function requestCameraAccess(
   const permission = await imagePicker.requestCameraPermissionsAsync();
   if (permission.granted) return true;
   if (!permission.canAskAgain) {
-    const [Dialog, { Linking }] = await Promise.all([
+    const [Dialog, { openSettings }] = await Promise.all([
       import("../components/ui/Dialog"),
-      import("react-native"),
+      import("expo-linking"),
     ]);
     Dialog.alert(
       m(msg("Camera access needed")),
       m(msg("Camera access was denied for this app. Open Settings to enable it.")),
       [
         { text: m(msg("Cancel")), style: "cancel" },
-        { text: m(msg("Open Settings")), onPress: () => void Linking.openSettings() },
+        { text: m(msg("Open Settings")), onPress: () => void openSettings() },
       ],
     );
   }
@@ -486,6 +486,10 @@ export async function pickComposerMedia(input: {
   let result: Awaited<ReturnType<typeof imagePicker.launchImageLibraryAsync>>;
   try {
     if (fromCamera) {
+      // A simulator has no camera, and UIKit answers a request for one with an exception no catch stops.
+      if (process.env.EXPO_OS === "ios" && !(await import("expo-device")).isDevice) {
+        return { attachments: [], error: m(msg("Could not open the camera.")) };
+      }
       if (!(await requestCameraAccess(imagePicker))) {
         return { attachments: [], error: null };
       }
