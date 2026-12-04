@@ -18,7 +18,10 @@ function maskRanges(text: string, ranges: ReadonlyArray<SourceRange>, character:
     const start = Math.max(offset, range.start);
     const end = Math.min(text.length, range.end);
     if (start >= end) continue;
-    parts.push(text.slice(offset, start), text.slice(start, end).replace(/[^\r\n]/g, character));
+    parts.push(
+      text.slice(offset, start),
+      text.slice(start, end).replace(/[^\r\n\u2029]/g, character),
+    );
     offset = end;
   }
   return parts.join("") + text.slice(offset);
@@ -57,8 +60,8 @@ export function composerParagraphDirections(text: string, chips: ReadonlyArray<S
 
   let previous: TextDirection = "ltr";
   const paragraphs: Array<SourceRange & { direction: TextDirection }> = [];
-  const hasTrailingBreak = /[\r\n]$/.test(text);
-  for (const line of text.matchAll(/[^\r\n]*(?:\r\n|[\r\n]|$)/g)) {
+  const hasTrailingBreak = /[\r\n\u2029]$/.test(text);
+  for (const line of text.matchAll(/[^\r\n\u2029]*(?:\r\n|[\r\n\u2029]|$)/g)) {
     const start = line.index;
     const end = start + line[0].length;
     if (start === end && start > 0 && !hasTrailingBreak) break;
