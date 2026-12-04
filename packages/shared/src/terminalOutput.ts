@@ -146,7 +146,12 @@ function lineWidth(line: Line): number {
 // Strip oldest styles to bound work on color-per-character output.
 const MAX_LINE_RUNS = 2_048;
 
-function sliceLine(line: Line, start: number, end: number): Array<Run> {
+function sliceLine(
+  line: Line,
+  start: number,
+  end: number,
+  includeLeadingMarks = start === 0 && end > 0,
+): Array<Run> {
   const out: Array<Run> = [];
   let col = 0;
   let base = 0;
@@ -173,7 +178,9 @@ function sliceLine(line: Line, start: number, end: number): Array<Run> {
         baseEnd = col + width;
       }
       if (width === 0) {
-        if (base >= start && base < end && baseEnd <= end) text += character;
+        const keep =
+          baseEnd === 0 ? includeLeadingMarks : base >= start && base < end && baseEnd <= end;
+        if (keep) text += character;
       } else if (col < end && col + width > start) {
         // Overwriting either half of a wide glyph clears that glyph's other cell.
         text +=
@@ -240,10 +247,10 @@ function writeLine(line: Line, col: number, text: string, pen: string): Line {
     return runs;
   }
   const runs: Array<Run> = [];
-  for (const run of sliceLine(line, 0, Math.min(col, length))) pushRun(runs, run);
+  for (const run of sliceLine(line, 0, Math.min(col, length), true)) pushRun(runs, run);
   if (col > length) pushRun(runs, { pen: "", text: " ".repeat(col - length) });
   pushRun(runs, { pen, text });
-  for (const run of sliceLine(line, col + textWidth(text), length)) pushRun(runs, run);
+  for (const run of sliceLine(line, col + textWidth(text), length, false)) pushRun(runs, run);
   return runs;
 }
 
