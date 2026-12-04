@@ -111,6 +111,10 @@ function ToolsSections({ environmentId }: { readonly environmentId: EnvironmentI
   );
 }
 
+/** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
+const configOf = (configs: Readonly<Record<string, McpServerConfig>>, name: string) =>
+  Object.hasOwn(configs, name) ? configs[name] : undefined;
+
 function McpServerRows({
   environmentId,
   configs,
@@ -161,7 +165,7 @@ function McpServerRows({
       key={server.name}
       environmentId={environmentId}
       server={server}
-      config={configs[server.name]}
+      config={configOf(configs, server.name)}
       canManage={canManage}
       canEdit={canEdit}
       onEdit={onEdit}
@@ -415,7 +419,7 @@ function AgentMcpServerRows({
   // Added only when T3 has it under the agent's name at the same address; another server that
   // happens to share the name is offered under a free one.
   const inT3 = (server: AgentMcpServer) => {
-    const config = configs[suggestMcpServerName(server.name, new Set())];
+    const config = configOf(configs, suggestMcpServerName(server.name, new Set()));
     return (
       config !== undefined &&
       server.transport !== undefined &&
