@@ -1044,6 +1044,64 @@ it.layer(
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
+  it.effect.each(["startup", "ready", "deadline"] as const)(
+    "holds an overlong command sent after a short first input until the shell reads raw (%s)",
+    (shell) =>
+      Effect.gen(function* () {
+        const probes = yield* Queue.unbounded<Deferred.Deferred<boolean>>();
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          canonicalInput: () =>
+            Effect.gen(function* () {
+              const probe = yield* Deferred.make<boolean>();
+              yield* Queue.offer(probes, probe);
+              return yield* Deferred.await(probe);
+            }),
+        });
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        const answerProbe = (canonical: boolean) =>
+          Queue.take(probes).pipe(Effect.flatMap((probe) => Deferred.succeed(probe, canonical)));
+        const line = `echo ${"x".repeat(5_000)}\r`;
+
+        yield* manager.write({ ...target, data: "y\r" });
+        expect(process.writes).toEqual(["y\r"]);
+        if (shell === "ready") {
+          yield* answerProbe(false);
+          // Past startup, a program reading canonical input gets what it is sent.
+          yield* manager.write({ ...target, data: line });
+          expect(process.writes).toEqual(["y\r", line]);
+          expect(yield* Queue.size(probes)).toBe(0);
+          return;
+        }
+        const pending = yield* manager
+          .write({ ...target, data: line })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        expect(process.writes).toEqual(["y\r"]);
+        yield* answerProbe(true);
+        process.emitData("Starting line editor\n");
+        yield* answerProbe(true);
+        expect(process.writes).toEqual(["y\r"]);
+
+        if (shell === "deadline") {
+          yield* TestClock.adjust("60 seconds");
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe("TerminalWriteError");
+          expect(process.writes).toEqual(["y\r"]);
+          // A shell that never read raw after its first input is no longer waited for.
+          yield* Queue.take(probes);
+          yield* manager.write({ ...target, data: line });
+          expect(process.writes).toEqual(["y\r", line]);
+          return;
+        }
+        process.emitData("$ ");
+        yield* answerProbe(false);
+        yield* Fiber.join(pending);
+        expect(process.writes).toEqual(["y\r", line]);
+      }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
   it.effect("does not reserve the terminal when writing a paste start fails", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager();
