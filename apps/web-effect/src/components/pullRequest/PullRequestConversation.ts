@@ -1,4 +1,5 @@
 import type { View } from "effect/ui";
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import type { Html } from "effect/ui/html";
 import { canEditPullRequestComment } from "@t3tools/client-runtime/pull-request-editing";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -202,6 +203,7 @@ export function CommentCard(
             Textarea(h, { size: "sm" })
               .attr("rows", "4")
               .attr("aria-label", m(msg("Edit comment")))
+              .attr("dir", markdownProseDirection(model.editingCommentBody))
               .value(model.editingCommentBody)
               .on("input", ({ value }) => Msg.UpdatedEditCommentBody({ value })),
             h.div.class("flex justify-end gap-2").children(
@@ -358,6 +360,7 @@ export function ThreadCard<Out>(
                       Textarea(h, { size: "sm" })
                         .attr("rows", "4")
                         .attr("aria-label", m(msg("Edit comment")))
+                        .attr("dir", markdownProseDirection(model.editingCommentBody))
                         .value(model.editingCommentBody)
                         .on("input", ({ value }) => wrap(Msg.UpdatedEditCommentBody({ value }))),
                       h.div.class("flex justify-end gap-2").children(
@@ -419,6 +422,7 @@ export function ThreadCard<Out>(
                 .attr("rows", "3")
                 .attr("aria-label", m(msg("Reply to this conversation")))
                 .attr("placeholder", m(msg({ context: "noun, placeholder" })`Reply`))
+                .attr("dir", markdownProseDirection(model.replyDraft))
                 .value(model.replyDraft)
                 .on("input", ({ value }) => wrap(Msg.UpdatedReplyDraft({ value }))),
               h.div.class("flex justify-end gap-2").children(
@@ -838,6 +842,7 @@ export function SummaryTab(
                     msg`${select({ term }, { mr: "Merge request", cr: "Change request", other: "Pull request" })} description`,
                   ),
                 )
+                .attr("dir", markdownProseDirection(model.editingBody))
                 .value(model.editingBody)
                 .on("input", ({ value }) => Msg.UpdatedBodyDraft({ value })),
               h.div.class("flex justify-end gap-2").children(
@@ -1145,6 +1150,7 @@ export function Composer(h: DetailH, model: DetailState, loaded: PullRequestLoad
         "aria-label",
         mode === "review" ? m(msg("Review summary")) : m(msg("Pull request comment")),
       )
+      .attr("dir", markdownProseDirection(model.commentDraft))
       .value(model.commentDraft)
       .on("input", ({ value }) => Msg.UpdatedCommentDraft({ value })),
     h.div.class("mt-2 flex flex-wrap items-center justify-end gap-2").children(

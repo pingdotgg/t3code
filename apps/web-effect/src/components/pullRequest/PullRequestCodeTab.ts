@@ -11,6 +11,7 @@ import {
 } from "@t3tools/contracts";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -1342,6 +1343,7 @@ export const PullRequestCodeTab = Html.component({
                 msg`Comment on lines ${{ rangeLabel: draft.end > 0 ? `${draft.path}:${draft.end}` : draft.path }}`,
               ),
             )
+            .attr("dir", markdownProseDirection(draft.body))
             .value(draft.body)
             .on("input", ({ value }) => PullRequestCodeTabMessage.UpdatedDraftBody({ value })),
           model.commentError !== null

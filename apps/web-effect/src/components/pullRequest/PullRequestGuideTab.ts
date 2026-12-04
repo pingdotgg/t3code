@@ -1,4 +1,5 @@
 import { Command, Component, Mount, UiSchema } from "effect/ui";
+import { markdownProseDirection } from "@t3tools/shared/textDirection";
 import { Html, HtmlSubscription } from "effect/ui/html";
 import {
   letterStopNotes,
@@ -437,6 +438,7 @@ function ExcerptDraftForm(
       .attr("rows", "3")
       .attr("aria-label", m(msg("Comment")))
       .attr("placeholder", m(msg("Leave a comment")))
+      .attr("dir", markdownProseDirection(body))
       .value(body)
       .on("input", ({ value }) => PullRequestGuideTabMessage.UpdatedDraftBody({ value })),
     error === null ? null : Alert(h, { variant: "error", size: "sm" }).children(error),

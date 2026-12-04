@@ -178,6 +178,19 @@ it.effect("pull requests: the typed query filters the rows before the hosts answ
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("pull requests: a reply follows the direction of its prose", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(PullRequestsView), { theme: "dark" });
+    yield* play.click(HtmlLocator.role("button", { name: /^#142 / }));
+    yield* play.click(HtmlLocator.role("button", { name: "Reply" }));
+    const reply = HtmlLocator.label("Reply to this conversation");
+    yield* play.type(reply, "Review בבקשה בדוק את התיקון לפני המיזוג.");
+    yield* play.expect(reply).toHaveAttribute("dir", "rtl");
+    yield* play.type(reply, "Review the example `בבקשה בדוק את התיקון לפני המיזוג`.");
+    yield* play.expect(reply).toHaveAttribute("dir", "ltr");
+  }).pipe(Effect.provide(testLayer)),
+);
+
 it.effect("issues: the label filter picks several of the tracker's labels, found by search", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(underI18n(IssuesView), { theme: "dark" });
