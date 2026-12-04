@@ -610,7 +610,7 @@ export function threadCardLines(props: ThreadCardProps, theme: Theme, m: Message
         environmentLabel: context.environmentLabel,
         environmentMachine: context.machine,
         agents: provider,
-        subagents: thread.pendingBackgroundTasks.filter((task) => task.kind === "subagent").length,
+        subagents: thread.runningSubagentCount ?? 0,
         timeLabel: props.timeLabel,
       }}
       status={
