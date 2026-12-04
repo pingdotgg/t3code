@@ -473,11 +473,10 @@ export const layerProduction = Layer.mergeAll(
       Layer.mergeAll(
         ProjectionStore.layer,
         ProjectStore.layer,
-        TextGeneration.layer,
         layerThreadLaunchProvided,
         layerThreadManagementProvided,
         layerOrchestratorProvided,
-      ),
+      ).pipe(Layer.provideMerge(TextGeneration.layer)),
     ),
   ),
   GuestShareService.layer.pipe(
