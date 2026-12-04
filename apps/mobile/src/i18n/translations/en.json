@@ -1,4 +1,14 @@
 {
+  "516a032846c9579f": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " loading error"], "other": [["count"], " loading errors"] }
+    ]
+  ],
+  "88520f583bd9918c": "Hide details",
+  "97040363f1f62ee7": "Show details",
+  "46b43bcb71317139": "Expand the loading errors above for details.",
   "58340a699c9ec941": "Side chat",
   "ee478f4526b4ca8f": "Thread",
   "e059497cb4d3306a": ["Thread on ", ["machine"]],

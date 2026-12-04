@@ -1,4 +1,14 @@
 {
+  "516a032846c9579f": [
+    [
+      "count",
+      "plural",
+      { "one": [["count"], " inläsningsfel"], "other": [["count"], " inläsningsfel"] }
+    ]
+  ],
+  "88520f583bd9918c": "Dölj detaljer",
+  "97040363f1f62ee7": "Visa detaljer",
+  "46b43bcb71317139": "Visa inläsningsfelen ovan för att se detaljer.",
   "58340a699c9ec941": "Sidochatt",
   "ee478f4526b4ca8f": "Tråd",
   "e059497cb4d3306a": ["Tråd på ", ["machine"]],

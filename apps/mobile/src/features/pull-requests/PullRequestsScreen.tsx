@@ -8,7 +8,7 @@ import {
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { LegendList, type LegendListRef } from "@legendapp/list/react-native";
 import { useNavigation } from "@react-navigation/native";
-import { useGT } from "gt-react-native";
+import { part, plural, useGT } from "gt-react-native";
 import { use, useMemo, useRef, useState, type ReactNode } from "react";
 import { useAtomValue } from "@effect/atom-react";
 import { Keyboard, Platform, Pressable, View } from "react-native";
@@ -57,12 +57,15 @@ import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspace
 
 function PullRequestListErrors(props: { readonly count: number; readonly children: ReactNode }) {
   const [expanded, setExpanded] = useState(false);
-  const label = `${props.count} ${props.count === 1 ? "loading error" : "loading errors"}`;
+  const gt = useGT();
+  const count = props.count;
+  const label = gt`${plural({ count }, { one: part`${{ count }} loading error`, other: part`${{ count }} loading errors` })}`;
+  const detailsLabel = expanded ? gt`Hide details` : gt`Show details`;
   return (
     <View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${label}. ${expanded ? "Hide details" : "Show details"}`}
+        accessibilityLabel={`${label}. ${detailsLabel}`}
         accessibilityState={{ expanded }}
         onPress={() => setExpanded((value) => !value)}
         className="min-h-12 flex-row items-center gap-3 px-4 py-3 active:opacity-70"
@@ -73,9 +76,7 @@ function PullRequestListErrors(props: { readonly count: number; readonly childre
           tintColorClassName="accent-icon-muted"
         />
         <Text className="min-w-0 flex-1 text-sm font-t3-medium text-foreground">{label}</Text>
-        <Text className="shrink text-xs text-foreground-muted">
-          {expanded ? "Hide details" : "Show details"}
-        </Text>
+        <Text className="shrink text-xs text-foreground-muted">{detailsLabel}</Text>
         <SymbolView
           name={expanded ? "chevron.up" : "chevron.down"}
           size={11}

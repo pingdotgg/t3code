@@ -1,4 +1,19 @@
 {
+  "516a032846c9579f": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " błąd ładowania"],
+        "few": [["count"], " błędy ładowania"],
+        "many": [["count"], " błędów ładowania"],
+        "other": [["count"], " błędu ładowania"]
+      }
+    ]
+  ],
+  "88520f583bd9918c": "Ukryj szczegóły",
+  "97040363f1f62ee7": "Pokaż szczegóły",
+  "46b43bcb71317139": "Rozwiń błędy ładowania powyżej, aby zobaczyć szczegóły.",
   "58340a699c9ec941": "Czat boczny",
   "ee478f4526b4ca8f": "Wątek",
   "e059497cb4d3306a": ["Wątek na ", ["machine"]],
