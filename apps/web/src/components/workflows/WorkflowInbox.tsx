@@ -601,10 +601,11 @@ export function WorkflowInbox({
     if (key !== null) setReading(true);
   };
 
-  // Called after an answer lands: moves on only if the person picked nothing else meanwhile. Not by
-  // the row's key: the subscription can drop the question before the answer's reply arrives.
+  // Called after an answer lands: moves on only if the person picked nothing else meanwhile and is
+  // still in Needs you. Not by the row's key: the subscription can drop the question before the
+  // answer's reply arrives.
   const advance = useStableCallback((from: string, picksAtAnswer: number) => {
-    if (picks.current !== picksAtAnswer) return;
+    if (allRuns || picks.current !== picksAtAnswer) return;
     const next = workflowInboxNext(queue, from, (key) => key !== from && stops(key));
     const row = queue.find((candidate) => candidate.key === next) ?? null;
     keepFocusInQueue(row);
