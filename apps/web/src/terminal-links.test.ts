@@ -90,7 +90,6 @@ describe("extractTerminalLinks", () => {
     "README.md(42,7): see details",
     "run.sh: line 3",
     "my run.sh: line 3: foo: command not found",
-    "main.cs(42,7): error CS1002: expected semicolon",
     "Connecting to api.example.com:443...",
     "dial tcp: lookup db.internal:5432: no such host",
     "redis.local:6379> PING",
@@ -229,6 +228,7 @@ describe("extractTerminalLinks", () => {
       "src/Program.cs(12,5)",
       "src/Program.cs:12:5",
     ],
+    ["Program.cs(12,5): error CS1002: ; expected", "Program.cs(12,5)", "Program.cs:12:5"],
     [
       String.raw`C:\app\UnitTest1.cs(12): error VSTEST1: Assert.True() Failure`,
       String.raw`C:\app\UnitTest1.cs(12)`,
