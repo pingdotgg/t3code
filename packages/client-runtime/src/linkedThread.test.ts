@@ -3,6 +3,8 @@ import * as NodeTimersPromises from "node:timers/promises";
 import {
   EnvironmentId,
   EventId,
+  TurnItemId,
+  type OrchestrationV2ProjectedTurnItem,
   type OrchestrationV2ThreadHistoryPage,
   type OrchestrationV2ThreadStreamItem,
   type PeerLinkClientPairingResult,
@@ -23,6 +25,7 @@ import {
   type LinkedThreadView,
 } from "./linkedThread.ts";
 import { v2MessageRow, v2Now, v2Projection } from "./state/orchestrationV2TestFixtures.ts";
+import { MAX_AUTO_CONTINUE_HISTORY_PAGES } from "./state/threadHistoryMerge.ts";
 
 const snapshot = (
   snapshotSequence: number,
@@ -239,6 +242,143 @@ it.effect("brings back the turns a closed view had loaded when it opens again", 
       "before-older",
     ]);
     expect(asked).toEqual(["before-recent", "before-latest", "before-recent"]);
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "continues loading earlier linked history past notifications until a user message arrives",
+  () =>
+    Effect.gen(function* () {
+      const prompt = v2MessageRow("Prompt", 1);
+      const noticeId = TurnItemId.make("Notice");
+      const notice: OrchestrationV2ProjectedTurnItem = {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: prompt.sourceThreadId,
+        sourceItemId: noticeId,
+        item: {
+          id: noticeId,
+          threadId: prompt.sourceThreadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 2,
+          status: "completed",
+          title: null,
+          startedAt: v2Now,
+          completedAt: v2Now,
+          updatedAt: v2Now,
+          type: "notification",
+          source: { kind: "monitor" },
+          outcome: "completed",
+          summary: "Update",
+        },
+      };
+      const asked: string[] = [];
+      const views = yield* Queue.unbounded<LinkedThreadView>();
+      yield* followLinkedThread({
+        items: Stream.make(snapshot(1, "cursor-2")).pipe(Stream.concat(Stream.never)),
+        historyPage: (cursor) =>
+          Effect.sync((): OrchestrationV2ThreadHistoryPage => {
+            asked.push(cursor);
+            if (cursor === "cursor-2") {
+              return {
+                snapshotSequence: 1,
+                items: [notice],
+                nextCursor: "cursor-1",
+                hasMoreHistory: true,
+                hasEarlierUserMessage: true,
+              };
+            }
+            return {
+              snapshotSequence: 1,
+              items: [prompt],
+              nextCursor: "cursor-0",
+              hasMoreHistory: true,
+            };
+          }),
+      }).pipe(
+        Stream.runForEach((view) => Queue.offer(views, view)),
+        Effect.forkScoped,
+      );
+
+      const shown = yield* Queue.take(views);
+      shown.loadEarlier();
+      let settled = yield* Queue.take(views);
+      while (settled.history.loading || asked.length < 2) {
+        settled = yield* Queue.take(views);
+      }
+      expect(asked).toEqual(["cursor-2", "cursor-1"]);
+      expect(settled.thread.projection?.visibleTurnItems.map((row) => row.sourceItemId)).toEqual([
+        prompt.sourceItemId,
+        notice.sourceItemId,
+      ]);
+      expect(settled.thread.historyCursor).toBe("cursor-0");
+    }).pipe(Effect.scoped),
+);
+
+it.effect("caps linked loadEarlier auto-continuation per click and resumes on the next click", () =>
+  Effect.gen(function* () {
+    const totalPages = MAX_AUTO_CONTINUE_HISTORY_PAGES + 2;
+    const prompt = v2MessageRow("Prompt", 1);
+    const asked: string[] = [];
+    const views = yield* Queue.unbounded<LinkedThreadView>();
+    yield* followLinkedThread({
+      items: Stream.make(snapshot(1, `cursor-${totalPages}`)).pipe(Stream.concat(Stream.never)),
+      historyPage: (cursor) =>
+        Effect.sync((): OrchestrationV2ThreadHistoryPage => {
+          asked.push(cursor);
+          const step = Number(cursor.replace("cursor-", ""));
+          if (step === 1) {
+            return {
+              snapshotSequence: 1,
+              items: [prompt],
+              nextCursor: null,
+              hasMoreHistory: false,
+            };
+          }
+          return {
+            snapshotSequence: 1,
+            items: [v2MessageRow(`Step-${step}`, step)],
+            nextCursor: `cursor-${step - 1}`,
+            hasMoreHistory: true,
+            hasEarlierUserMessage: true,
+          };
+        }),
+    }).pipe(
+      Stream.runForEach((view) => Queue.offer(views, view)),
+      Effect.forkScoped,
+    );
+
+    const shown = yield* Queue.take(views);
+    shown.loadEarlier();
+    let afterFirst = yield* Queue.take(views);
+    while (afterFirst.history.loading || asked.length < MAX_AUTO_CONTINUE_HISTORY_PAGES) {
+      afterFirst = yield* Queue.take(views);
+    }
+    const expectedFirst = Array.from(
+      { length: MAX_AUTO_CONTINUE_HISTORY_PAGES },
+      (_, index) => `cursor-${totalPages - index}`,
+    );
+    expect(asked).toEqual(expectedFirst);
+    expect(afterFirst.history).toEqual({ loading: false, failed: false });
+    expect(afterFirst.thread.historyCursor).toBe("cursor-2");
+
+    afterFirst.loadEarlier();
+    let afterSecond = yield* Queue.take(views);
+    while (afterSecond.history.loading || asked.length < totalPages) {
+      afterSecond = yield* Queue.take(views);
+    }
+    expect(asked).toEqual([...expectedFirst, "cursor-2", "cursor-1"]);
+    expect(afterSecond.thread.historyCursor).toBeNull();
+    expect(
+      afterSecond.thread.projection?.visibleTurnItems.some(
+        (row) => row.sourceItemId === prompt.sourceItemId,
+      ),
+    ).toBe(true);
   }).pipe(Effect.scoped),
 );
 

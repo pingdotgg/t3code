@@ -750,9 +750,9 @@ describe("AcpRuntimeModel", () => {
     ).toBe("unknown");
   });
 
-  it("keeps a tracked tool call's paths as sent while its card shows them trimmed", () => {
+  it("keeps a tracked tool call's paths as sent", () => {
     const tracked = trackedToolCall({ locations: [{ path: "/work/target " }] });
-    expect(tracked?.data.locations).toEqual([{ path: "/work/target" }]);
+    expect(tracked?.data.locations).toEqual([{ path: "/work/target " }]);
     expect(changedPathsWith(tracked)).toEqual(["/work/target "]);
   });
 

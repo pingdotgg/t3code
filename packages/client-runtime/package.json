@@ -7,9 +7,13 @@
       "types": "./src/pullRequestDiffFold.ts",
       "default": "./src/pullRequestDiffFold.ts"
     },
-    "./assembly-highlighting": {
-      "types": "./src/assemblyHighlighting.ts",
-      "default": "./src/assemblyHighlighting.ts"
+    "./turn-fold-replies": {
+      "types": "./src/turnFoldReplies.ts",
+      "default": "./src/turnFoldReplies.ts"
+    },
+    "./highlighting-extensions": {
+      "types": "./src/highlightingExtensions.ts",
+      "default": "./src/highlightingExtensions.ts"
     },
     "./zip/bounded-zip": {
       "types": "./src/zip/boundedZip.ts",
@@ -30,6 +34,10 @@
     "./workspace-basename-lookup": {
       "types": "./src/workspaceBasenameLookup.ts",
       "default": "./src/workspaceBasenameLookup.ts"
+    },
+    "./thread-row-layout": {
+      "types": "./src/threadRowLayout.ts",
+      "default": "./src/threadRowLayout.ts"
     },
     "./saved-views": {
       "types": "./src/savedViews.ts",
@@ -58,6 +66,10 @@
     "./model-search": {
       "types": "./src/modelSearch.ts",
       "default": "./src/modelSearch.ts"
+    },
+    "./upload-progress": {
+      "types": "./src/uploadProgress.ts",
+      "default": "./src/uploadProgress.ts"
     },
     "./image-attachment-size": {
       "types": "./src/imageAttachmentSize.ts",
@@ -111,6 +123,10 @@
       "types": "./src/feedbackRequest.ts",
       "default": "./src/feedbackRequest.ts"
     },
+    "./handoff-request": {
+      "types": "./src/handoffRequest.ts",
+      "default": "./src/handoffRequest.ts"
+    },
     "./link-batch": {
       "types": "./src/linkBatch.ts",
       "default": "./src/linkBatch.ts"
@@ -126,6 +142,10 @@
     "./side-thread": {
       "types": "./src/sideThread.ts",
       "default": "./src/sideThread.ts"
+    },
+    "./unconfirmed-side-chat-fork": {
+      "types": "./src/unconfirmedSideChatFork.ts",
+      "default": "./src/unconfirmedSideChatFork.ts"
     },
     "./scheduled-task-webhook": {
       "types": "./src/scheduledTaskWebhook.ts",
@@ -150,6 +170,10 @@
     "./connect-device-notices": {
       "types": "./src/connectDeviceNotices.ts",
       "default": "./src/connectDeviceNotices.ts"
+    },
+    "./host-pressure-dismissals": {
+      "types": "./src/hostPressureDismissals.ts",
+      "default": "./src/hostPressureDismissals.ts"
     },
     "./environment": {
       "types": "./src/environment/index.ts",
@@ -214,6 +238,10 @@
     "./relay": {
       "types": "./src/relay/index.ts",
       "default": "./src/relay/index.ts"
+    },
+    "./state/revisionedQuery": {
+      "types": "./src/state/revisionedQuery.ts",
+      "default": "./src/state/revisionedQuery.ts"
     },
     "./state/auth": {
       "types": "./src/state/auth.ts",
@@ -684,7 +712,6 @@
     "@t3tools/provider-core": "workspace:*",
     "@t3tools/provider-cursor": "workspace:*",
     "@t3tools/provider-fx": "workspace:*",
-    "@t3tools/provider-grok": "workspace:*",
     "@t3tools/provider-kiro": "workspace:*",
     "@t3tools/provider-muse": "workspace:*",
     "@t3tools/provider-opencode": "workspace:*",
@@ -695,7 +722,7 @@
     "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
-    "gt-i18n": "1.0.40",
+    "gt-i18n": "2.0.0-samsara.15",
     "jszip": "3.10.1",
     "three": "0.180.0",
     "unbash": "^5.0.0"
