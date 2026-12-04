@@ -5,6 +5,7 @@ import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments"
 import { ChevronLeftIcon, ChevronRightIcon, FileIcon, FolderIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { m } from "~/i18n/messages";
 
@@ -132,6 +133,8 @@ export default function BinaryViewer(props: {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The worker answers entry requests in order; replies to members the user left are dropped.
   const entryRepliesRef = useRef({ pending: 0, dismissed: 0 });
+  const archiveHeaderRef = useRef<HTMLDivElement | null>(null);
+  const archiveListRef = useRef<HTMLDivElement | null>(null);
   const send = (request: BinaryWorkerRequest) => {
     setBusy(true);
     setError(null);
@@ -182,8 +185,10 @@ export default function BinaryViewer(props: {
       setBusy(false);
       if (result.type === "password") setIncorrectPassword(result.incorrect);
       else if (result.type === "error") setError(previewFailureText(result));
-      else if (result.type === "archive") setArchive(result);
-      else if (result.type === "entry") setEntry(result);
+      else if (result.type === "archive") {
+        setArchive(result);
+        if (result.sizeBytes !== undefined) setSizeBytes(result.sizeBytes);
+      } else if (result.type === "entry") setEntry(result);
       else if (result.type === "rows") setRows(result);
       else {
         setDatabase(result);
@@ -194,16 +199,21 @@ export default function BinaryViewer(props: {
         }
       }
     });
-    void readBinaryPreview(props.src, controller.signal)
-      .then((bytes) => {
-        if (!controller.signal.aborted) {
-          setSizeBytes(bytes.byteLength);
-          worker.postMessage({ type: "open", name: props.name, kind: props.kind, bytes }, [bytes]);
-        }
-      })
-      .catch((cause: unknown) =>
-        fail(previewErrorText(cause, m(msg("Could not read this file.")))),
-      );
+    if (props.kind === "archive" && /\.dmg$/i.test(props.name)) {
+      worker.postMessage({ type: "open", name: props.name, kind: "archive", src: props.src }, []);
+    } else
+      void readBinaryPreview(props.src, controller.signal)
+        .then((bytes) => {
+          if (!controller.signal.aborted) {
+            setSizeBytes(bytes.byteLength);
+            worker.postMessage({ type: "open", name: props.name, kind: props.kind, bytes }, [
+              bytes,
+            ]);
+          }
+        })
+        .catch((cause: unknown) =>
+          fail(previewErrorText(cause, m(msg("Could not read this file.")))),
+        );
     return () => {
       controller.abort();
       worker.terminate();
@@ -222,7 +232,14 @@ export default function BinaryViewer(props: {
   };
   const children = new Map<
     string,
-    { path: string; entryPath: string; directory: boolean; size: number; modified: string | null }
+    {
+      path: string;
+      entryPath: string;
+      directory: boolean;
+      size: number;
+      modified: string | null;
+      link?: string | undefined;
+    }
   >();
   for (const item of archive?.entries ?? []) {
     // Give directories a trailing slash so the root marker "." normalizes like "./".
@@ -252,36 +269,47 @@ export default function BinaryViewer(props: {
         directory,
         size: item.size,
         modified: item.modified,
+        link: directory ? undefined : item.link,
       });
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {archive ? (
-        <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs">
+        <div
+          ref={archiveHeaderRef}
+          className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3 text-xs"
+        >
           <FileSurfaceAction
             label={selectedPath ? gt`Back to archive` : gt`Parent folder`}
             disabled={!selectedPath && !folder}
             onPress={() => {
-              setError(null);
-              setEntry(null);
-              const replies = entryRepliesRef.current;
-              if (selectedPath && replies.pending > replies.dismissed) {
-                replies.dismissed += 1;
-                if (timerRef.current) clearTimeout(timerRef.current);
-                setBusy(false);
+              const nextFolder = selectedPath ? folder : folder.replace(/(?:[^/]+)?\/$/, "");
+              const reachesRoot = !nextFolder;
+              flushSync(() => {
+                setError(null);
+                setEntry(null);
+                const replies = entryRepliesRef.current;
+                if (selectedPath && replies.pending > replies.dismissed) {
+                  replies.dismissed += 1;
+                  if (timerRef.current) clearTimeout(timerRef.current);
+                  setBusy(false);
+                }
+                if (selectedPath) setSelectedPath(null);
+                else setFolder(nextFolder);
+              });
+              if (reachesRoot) {
+                archiveListRef.current?.focus({ preventScroll: true });
               }
-              if (selectedPath) setSelectedPath(null);
-              else setFolder(folder.replace(/(?:[^/]+)?\/$/, ""));
             }}
           >
             <ChevronLeftIcon className="size-3.5" />
           </FileSurfaceAction>
           <span className="min-w-0 flex-1 truncate">
-            {selectedPath ?? (folder || gt`Archive contents`)}
+            {selectedPath ?? (folder || archive.volume || gt`Archive contents`)}
           </span>
           <span className="shrink-0 text-muted-foreground">
             {entriesLabel(archive.entries.length, gt, numberFormat)}
-            {sizeBytes !== null ? ` · ${formatAttachmentSize(sizeBytes, messages)}` : ""}
+            {sizeBytes !== null ? ` · ${formatAttachmentSize(sizeBytes, messages, locale)}` : ""}
           </span>
         </div>
       ) : null}
@@ -317,6 +345,7 @@ export default function BinaryViewer(props: {
             <FileSurfaceAction
               label={gt`Previous rows`}
               disabled={busy || page === 0}
+              focusableWhenDisabled
               onPress={() => selectPage(page - 1)}
             >
               <ChevronLeftIcon className="size-3.5" />
@@ -329,6 +358,7 @@ export default function BinaryViewer(props: {
             <FileSurfaceAction
               label={gt`Next rows`}
               disabled={busy || (page + 1) * SQLITE_PAGE_SIZE >= table.count}
+              focusableWhenDisabled
               onPress={() => selectPage(page + 1)}
             >
               <ChevronRightIcon className="size-3.5" />
@@ -340,7 +370,7 @@ export default function BinaryViewer(props: {
           >
             {rowsLabel(table.count, gt, numberFormat)} ·{" "}
             {rows ? columnsLabel(rows.columns.length, gt, numberFormat) : gt`… columns`}
-            {sizeBytes !== null ? ` · ${formatAttachmentSize(sizeBytes, messages)}` : ""}
+            {sizeBytes !== null ? ` · ${formatAttachmentSize(sizeBytes, messages, locale)}` : ""}
           </div>
           <FileSurfaceNotice>
             <T>
@@ -370,6 +400,7 @@ export default function BinaryViewer(props: {
         ) : null
       ) : archive ? (
         <div
+          ref={archiveListRef}
           tabIndex={-1}
           onKeyDown={selectRenderedContentOnSelectAll}
           className="scrollbar-gutter-both min-h-0 flex-1 overflow-auto outline-none"
@@ -402,13 +433,18 @@ export default function BinaryViewer(props: {
                       type="button"
                       className="flex w-full items-center gap-2 px-3 py-2 text-left hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                       onClick={() => {
-                        if (item.directory) setFolder(`${item.path}/`);
-                        else {
-                          setSelectedPath(item.path);
-                          setEntry(null);
-                          entryRepliesRef.current.pending += 1;
-                          send({ type: "entry", path: item.entryPath });
-                        }
+                        flushSync(() => {
+                          if (item.directory) setFolder(`${item.path}/`);
+                          else {
+                            setSelectedPath(item.path);
+                            setEntry(null);
+                            entryRepliesRef.current.pending += 1;
+                            send({ type: "entry", path: item.entryPath });
+                          }
+                        });
+                        archiveHeaderRef.current
+                          ?.querySelector<HTMLElement>("button:not(:disabled)")
+                          ?.focus({ preventScroll: true });
                       }}
                     >
                       {item.directory ? (
@@ -417,10 +453,15 @@ export default function BinaryViewer(props: {
                         <FileIcon className="size-4 shrink-0 text-muted-foreground" />
                       )}
                       <span className="truncate">{item.path.slice(folder.length)}</span>
+                      {item.link ? (
+                        <span className="min-w-0 shrink-[4] truncate text-muted-foreground">
+                          → {item.link}
+                        </span>
+                      ) : null}
                     </button>
                   </td>
                   <td className="w-20 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground tabular-nums">
-                    {formatAttachmentSize(item.size, messages)}
+                    {formatAttachmentSize(item.size, messages, locale)}
                   </td>
                   <td className="w-28 border-b border-border/60 px-3 py-2 text-right whitespace-nowrap text-muted-foreground">
                     {formatArchiveModifiedDate(item.modified, locale)}

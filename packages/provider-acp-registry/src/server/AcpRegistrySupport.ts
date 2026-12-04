@@ -1642,7 +1642,10 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
     lockPath: string,
   ) {
     for (let attempt = 0; attempt < INSTALL_LOCK_RETRY_COUNT; attempt += 1) {
-      const acquired = yield* fileSystem.writeFileString(lockPath, "", { flag: "wx" }).pipe(
+      const acquired = yield* Effect.acquireRelease(
+        fileSystem.writeFileString(lockPath, "", { flag: "wx" }),
+        () => fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore),
+      ).pipe(
         Effect.as(true),
         Effect.catchIf(
           (error) => isAlreadyExists(error),
@@ -1774,19 +1777,19 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       ),
     );
     const lockPath = `${installRoot}.lock`;
-    yield* acquireInstallLock(lockPath).pipe(
-      Effect.mapError((cause) =>
-        isAcpRegistryError(cause)
-          ? cause
-          : new AcpRegistryError({
-              reason: "install_failed",
-              detail: `Could not acquire install lock for ACP Registry agent ${agent.id}.`,
-              cause,
-            }),
-      ),
-    );
 
     return yield* Effect.gen(function* () {
+      yield* acquireInstallLock(lockPath).pipe(
+        Effect.mapError((cause) =>
+          isAcpRegistryError(cause)
+            ? cause
+            : new AcpRegistryError({
+                reason: "install_failed",
+                detail: `Could not acquire install lock for ACP Registry agent ${agent.id}.`,
+                cause,
+              }),
+        ),
+      );
       if (yield* fileSystem.exists(executablePath).pipe(Effect.orElseSucceed(() => false))) {
         return yield* assertExecutableInRoot(installRoot, executablePath);
       }
@@ -1918,7 +1921,6 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       return yield* assertExecutableInRoot(installRoot, executablePath);
     }).pipe(
       Effect.scoped,
-      Effect.ensuring(fileSystem.remove(lockPath, { force: true }).pipe(Effect.ignore)),
       Effect.mapError((cause) =>
         isAcpRegistryError(cause)
           ? cause

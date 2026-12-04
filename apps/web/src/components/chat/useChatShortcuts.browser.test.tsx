@@ -290,6 +290,12 @@ function SideChat(props: {
           <div tabIndex={0} aria-label="Side chat timeline">
             Conversation
           </div>
+          <Menu>
+            <MenuTrigger>Side chat actions</MenuTrigger>
+            <MenuPopup>
+              <MenuItem>Copy</MenuItem>
+            </MenuPopup>
+          </Menu>
           <div ref={setComposerElement}>
             <textarea aria-label="Side chat composer" />
           </div>
@@ -360,7 +366,7 @@ function PortalledPopup(props: { label: string; composerLayer?: boolean }) {
   );
 }
 
-it("routes shortcuts in portalled composer popups to the chat that opened them", async () => {
+it("routes shortcuts in portalled popups to the chat that opened them", async () => {
   const toggles: string[] = [];
   const finds: string[] = [];
   const stops: string[] = [];
@@ -401,7 +407,19 @@ it("routes shortcuts in portalled composer popups to the chat that opened them",
     expect(finds).toEqual(["side", "main"]);
   });
 
-  // Non-composer popups (no floating-layer attribute) still route to the main chat.
+  // A menu the side chat opened portals out of its pane and keeps its keys from both chats.
+  await userEvent.click(screen.getByRole("button", { name: "Side chat actions" }));
+  await expect.element(screen.getByRole("menuitem", { name: "Copy" })).toBeVisible();
+  await userEvent.keyboard("{Control>}{Shift>}MX{/Shift}f{/Control}");
+  await vi.waitFor(() => {
+    expect(toggles).toEqual(["model", "main"]);
+    expect(finds).toEqual(["side", "main"]);
+  });
+  await expect.element(screen.getByRole("menu")).toHaveFocus();
+  await userEvent.keyboard("{Escape}");
+  await expect.element(screen.getByRole("menuitem", { name: "Copy" })).not.toBeInTheDocument();
+
+  // Portalled elements that are not popups still route to the main chat.
   await userEvent.click(screen.getByLabelText("Side chat composer"));
   await userEvent.click(screen.getByLabelText("Non-composer popup"));
   await userEvent.keyboard("{Control>}{Shift>}M{/Shift}f{/Control}");
@@ -560,6 +578,51 @@ it("leaves the right panel and terminal alone while a dialog is open", async () 
   await userEvent.keyboard("{Control>}{Alt>}BK{/Alt}{/Control}");
   await userEvent.keyboard("{Control>}j{/Control}");
   await vi.waitFor(() => expect(ran).toEqual(["stop", "toggle", "close", "terminal"]));
+});
+
+it("lets Escape close the narrow right panel instead of stopping the thread", async () => {
+  const ran: string[] = [];
+  function ChatWithEscapeStop() {
+    const [open, setOpen] = useState(true);
+    useChatShortcuts({
+      enabled: true,
+      keybindings: compileResolvedKeybindingsConfig([{ key: "escape", command: "thread.stop" }]),
+      scriptKeybindings: [],
+      getShortcutContext: () => shortcutContext,
+      threadFindActive: false,
+      composerRef: { current: null },
+      branchToolbarRef: { current: null },
+      closeThreadFind: () => {},
+      commands: { "thread.stop": () => void ran.push("stop") },
+      fallback: () => undefined,
+    });
+    return (
+      <RightPanelSheet
+        open={open}
+        animationDurationMs={0}
+        onClose={() => {
+          ran.push("close");
+          setOpen(false);
+        }}
+      >
+        <button type="button">Close Files</button>
+      </RightPanelSheet>
+    );
+  }
+  await using _screen = await render(<ChatWithEscapeStop />, options);
+  const panel = page.getByRole("dialog", { name: "Workspace panel" });
+  const closeFiles = panel.getByRole("button", { name: "Close Files" });
+  (closeFiles.element() as HTMLElement).focus();
+  await expect.element(closeFiles).toHaveFocus();
+
+  await userEvent.keyboard("{Escape}");
+
+  await vi.waitFor(() => expect(ran).toEqual(["close"]));
+  await expect.element(panel).not.toBeInTheDocument();
+
+  await userEvent.keyboard("{Escape}");
+
+  await vi.waitFor(() => expect(ran).toEqual(["close", "stop"]));
 });
 
 it.each(["video", "audio"] as const)(
