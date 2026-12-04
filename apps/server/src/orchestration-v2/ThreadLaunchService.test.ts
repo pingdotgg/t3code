@@ -4180,6 +4180,42 @@ it.effect("starts the agent on the temporary branch when branch naming hangs", (
   }),
 );
 
+it.effect("names the branch from a second attempt when the first one stalls", () =>
+  Effect.gen(function* () {
+    const firstStarted = yield* Deferred.make<void>();
+    let attempts = 0;
+    const harness = makeHarness({
+      generateBranchName: () =>
+        ++attempts === 1
+          ? Deferred.succeed(firstStarted, undefined).pipe(Effect.andThen(Effect.never))
+          : Effect.succeed({ branch: "second-attempt" }),
+    });
+    yield* Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const tracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const launched = yield* launches.launch(
+        launchInput({
+          command: "launch:rename-stalls-once",
+          thread: "thread:rename-stalls-once",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "main" },
+        }),
+      );
+      yield* Deferred.await(firstStarted);
+      yield* TestClock.adjust("10 seconds");
+      yield* TestClock.adjust("10 seconds");
+      yield* tracker.stream(launched.threadId).pipe(
+        Stream.filter((snapshot) => snapshot?.phase === "done"),
+        Stream.runHead,
+      );
+      assert.equal(harness.renameBranch.mock.calls[0]?.[0]?.newBranch, "second-attempt");
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      assert.isUndefined(projection.turnItems.find((item) => item.type === "system_notice"));
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
+
 it.effect("reports submodule downloads as their own setup step", () =>
   Effect.gen(function* () {
     const progressReady =
