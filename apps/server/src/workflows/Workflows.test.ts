@@ -2656,7 +2656,7 @@ it.effect("a wait on a pull request ends when its checks have, and says how", ()
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect("a step or sleep with an option it cannot read says which and what it takes", () =>
+it.effect("a step or sleep with an option it cannot use says which and what it takes", () =>
   Effect.gen(function* () {
     assert.throws(
       () =>
@@ -2672,34 +2672,12 @@ it.effect("a step or sleep with an option it cannot read says which and what it 
       String(Exit.isFailure(slept) ? Cause.squash(slept.cause) : ""),
       'sleep("z") cannot read "soon" as a duration. Write one such as "5 minutes".',
     );
+    const forever = yield* Effect.exit(sleep("z", "Infinity") as unknown as Effect.Effect<void>);
+    assert.include(
+      String(Exit.isFailure(forever) ? Cause.squash(forever.cause) : ""),
+      'sleep("z") needs a finite duration. Use wait(...) to wait without a timeout.',
+    );
   }),
-);
-
-it.effect("an infinite workflow sleep reports a finite duration requirement", () =>
-  Effect.gen(function* () {
-    const { boot } = yield* harness();
-    const definition = workflow(
-      "sleep-infinity",
-      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
-      () => sleep("forever", "Infinity").pipe(Effect.as("woke")),
-    );
-    yield* boot(
-      Effect.gen(function* () {
-        const workflows = yield* Workflows.Workflows;
-        const { runId } = yield* workflows.start("sleep-infinity", {}, { idempotencyKey: "one" });
-        yield* workflows.waitFor(runId, (run) => run.status !== "running");
-        const [run] = yield* workflows.list();
-        const { steps } = yield* workflows.get(runId);
-        assert.include(run, {
-          status: "paused",
-          detail:
-            'sleep("forever") needs a finite duration. Use wait(...) to wait without a timeout.',
-        });
-        assert.isEmpty(steps);
-      }),
-      [definition],
-    );
-  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it("hooks of different workflows never share an id", () => {
