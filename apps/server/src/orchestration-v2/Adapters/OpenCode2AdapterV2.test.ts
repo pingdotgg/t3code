@@ -98,12 +98,15 @@ const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
-  { action: "automation_*", resource: "*", effect: "deny" },
+  { action: "automation_create", resource: "*", effect: "deny" },
+  { action: "automation_pause", resource: "*", effect: "deny" },
+  { action: "automation_resume", resource: "*", effect: "deny" },
+  { action: "automation_delete", resource: "*", effect: "deny" },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
 // An external server is not given T3's MCP server, so OpenCode keeps its own scheduler.
-const externalT3Rules = t3Rules.filter((entry) => entry.action !== "automation_*");
+const externalT3Rules = t3Rules.filter((entry) => !entry.action.startsWith("automation_"));
 const TITLE = "Prime check";
 const sessionInfo = (overrides: Record<string, unknown> = {}) => ({
   id: SESSION,
@@ -3184,7 +3187,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
         replyData(
           "session.get",
           sessionInfo({
-            permissions: t3Rules.filter((entry) => entry.action !== "automation_*"),
+            permissions: externalT3Rules,
           }),
         ),
         ...noOpenRequests,
@@ -6231,7 +6234,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               { action: "*", resource: "*", effect: "allow" },
               { action: "t3-code-*", resource: "*", effect: "deny" },
               { action: `${server}_*`, resource: "*", effect: "allow" },
-              { action: "automation_*", resource: "*", effect: "deny" },
+              { action: "automation_create", resource: "*", effect: "deny" },
+              { action: "automation_pause", resource: "*", effect: "deny" },
+              { action: "automation_resume", resource: "*", effect: "deny" },
+              { action: "automation_delete", resource: "*", effect: "deny" },
               { action: "t3u-*", resource: "*", effect: "deny" },
             ],
           }),
@@ -8007,7 +8013,10 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             { action: "*", resource: "*", effect: "allow" },
             { action: "t3-code-*", resource: "*", effect: "deny" },
             { action: "t3-code-7c81f4ba96860743_*", resource: "*", effect: "allow" },
-            { action: "automation_*", resource: "*", effect: "deny" },
+            { action: "automation_create", resource: "*", effect: "deny" },
+            { action: "automation_pause", resource: "*", effect: "deny" },
+            { action: "automation_resume", resource: "*", effect: "deny" },
+            { action: "automation_delete", resource: "*", effect: "deny" },
             { action: "t3u-*", resource: "*", effect: "deny" },
           ],
         }),

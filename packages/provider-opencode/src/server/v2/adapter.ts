@@ -481,7 +481,11 @@ const mcpRules = (
         { action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const },
       ]),
   // OpenCode 2.4+ has its own scheduler; T3's, when attached, keeps follow-ups on the thread.
-  ...(mcpServerName !== null && t3McpAttached ? [rule("automation_*", "deny")] : []),
+  // Only the tools OpenCode bars inside automations: a stored job's runs are checked against
+  // these rules, and one that calls automation.list must keep running.
+  ...(mcpServerName !== null && t3McpAttached
+    ? ["create", "pause", "resume", "delete"].map((tool) => rule(`automation_${tool}`, "deny"))
+    : []),
   // Registrations are shared per directory, so another thread's user servers
   // are denied even when this thread has none of its own.
   ...(mcpServerName === null && userMcpServers.length === 0 && staleUserMcpServers.length === 0
