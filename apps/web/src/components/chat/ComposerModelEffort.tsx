@@ -109,8 +109,13 @@ export function resolveModelSpeedMode(input: {
         input.modelSelection ?? null,
         input.reportedModelSelection,
       ) ?? "default";
+    const selectedChoice = choices.find((choice) => choice.id === rawValue);
     const label =
-      rawValue === "ultrafast" ? "Ultrafast" : rawValue === "fast" ? "Fast" : "Standard";
+      rawValue === "ultrafast" || selectedChoice?.label === "Ultrafast"
+        ? "Ultrafast"
+        : rawValue === "fast" || selectedChoice?.label === "Fast"
+          ? "Fast"
+          : "Standard";
     return {
       option: { id: speedSelect.id, value: rawValue },
       label,
@@ -253,22 +258,26 @@ export function describeComposerEffort(
 export function describePinnedModelEffort(
   traits: TraitsSelectionInput | null,
   size: ComposerControlSize,
+  resolve: MessageResolver = m,
 ): { suffix: ReactNode; detail: string | null } {
   if (!traits) return { suffix: null, detail: null };
-  const visibility = getTraitsSectionVisibility(traits);
+  const visibility = getTraitsSectionVisibility({ ...traits, resolve });
   if (!visibility.hasAnyControls) return { suffix: null, detail: null };
   const modelSelection =
     traits.instanceId && traits.model
       ? { instanceId: traits.instanceId, model: traits.model, options: traits.modelOptions ?? [] }
       : null;
   const primary = visibility.primarySelectDescriptor;
-  const display = buildTraitsTriggerDisplay({
-    descriptors: visibility.descriptors,
-    primarySelectDescriptorId: primary?.id ?? null,
-    ultrathinkPromptControlled: visibility.ultrathinkPromptControlled,
-    modelSelection,
-    reportedModelSelection: traits.reportedModelSelection,
-  });
+  const display = buildTraitsTriggerDisplay(
+    {
+      descriptors: visibility.descriptors,
+      primarySelectDescriptorId: primary?.id ?? null,
+      ultrathinkPromptControlled: visibility.ultrathinkPromptControlled,
+      modelSelection,
+      reportedModelSelection: traits.reportedModelSelection,
+    },
+    resolve,
+  );
   const reasoning =
     columnControls(visibility.selectDescriptors, visibility.booleanDescriptors).effort
       ?.descriptor ?? null;

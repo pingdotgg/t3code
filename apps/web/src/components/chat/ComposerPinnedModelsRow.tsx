@@ -2,7 +2,7 @@ import type { ChatComposerProps } from "./ChatComposer";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { shouldShowInstanceBadge } from "../../providerInstances";
 import type { AppModelOption } from "../../modelSelection";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { PinIcon } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -326,6 +326,7 @@ export function ComposerPinnedModelsRow(props: {
     trailingAccessory,
   } = props;
   const gt = useGT();
+  const resolveMessages = useMessages();
   const { pins } = useEnvironmentModelPreferences(environmentId);
   const togglePin = useToggleEnvironmentModelPin(environmentId);
   const renamePin = useRenameEnvironmentModelPin(environmentId);
@@ -362,6 +363,9 @@ export function ComposerPinnedModelsRow(props: {
       if (action === "rename") {
         setRenamingPinKey(pinKey);
       } else if (action === "unpin") {
+        if (pendingPinnedModel && modelPinsEqual(pin, pendingPinnedModel.pin)) {
+          onPendingPinnedModelEntered?.();
+        }
         void togglePin(pin.provider, pin.model, pin.options, pin.id);
       }
     })();
@@ -428,7 +432,7 @@ export function ComposerPinnedModelsRow(props: {
       promptUltrathink: "none" as const,
       onModelOptionsChange: () => {},
     };
-    const pinEffort = describePinnedModelEffort(pinTraitsInput, "sm");
+    const pinEffort = describePinnedModelEffort(pinTraitsInput, "sm", resolveMessages);
     const defaultTriggerTitle = resolvedModelOption
       ? getTriggerDisplayModelName(resolvedModelOption, entry.driverKind)
       : pin.model;

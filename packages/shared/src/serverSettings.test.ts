@@ -1038,6 +1038,29 @@ describe("synchronized model preferences", () => {
     ]);
   });
 
+  it("reorders model pins without overwriting concurrent renames, additions, or removals", () => {
+    const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      setModelPins: [
+        { id: "pin-1", provider, model: "sol", label: "Renamed on server", pin: true },
+        { id: "pin-2", provider, model: "astra", pin: true },
+        { id: "pin-4", provider, model: "nova", pin: true },
+      ],
+    });
+    // Stale client drags pin-2 before pin-1 while still referencing a deleted pin-3 and lacking pin-4.
+    const reordered = applyServerSettingsPatch(initial, {
+      setModelPinOrder: [
+        { id: "pin-2", provider, model: "astra" },
+        { id: "pin-3", provider, model: "deleted" },
+        { id: "pin-1", provider, model: "sol" },
+      ],
+    });
+    expect(reordered.pins).toEqual([
+      { id: "pin-2", provider, model: "astra" },
+      { id: "pin-1", provider, model: "sol", label: "Renamed on server" },
+      { id: "pin-4", provider, model: "nova" },
+    ]);
+  });
+
   it("preserves unrelated models and providers during bulk visibility and order edits", () => {
     const otherProvider = ProviderInstanceId.make("claude_work");
     const initial = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {

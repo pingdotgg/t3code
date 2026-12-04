@@ -404,6 +404,7 @@ export function applyServerSettingsPatch(
     migrateModelPreferences,
     setModelFavorites,
     setModelPins,
+    setModelPinOrder,
     setModelsHidden,
     setProviderModelOrder,
     providerModelPreferences,
@@ -481,7 +482,7 @@ export function applyServerSettingsPatch(
       [...(initialFavorites ?? [])],
     ) ?? initialFavorites;
   const initialPins = patch.pins ?? current.pins ?? migrateModelPreferences?.pins ?? null;
-  const pins =
+  const pinsAfterMutations =
     setModelPins?.reduce(
       (current, change) => {
         const normalizedOptions =
@@ -518,6 +519,21 @@ export function applyServerSettingsPatch(
       },
       [...(initialPins ?? [])],
     ) ?? initialPins;
+  const pins =
+    setModelPinOrder !== undefined && pinsAfterMutations !== null
+      ? (() => {
+          const remaining = [...pinsAfterMutations];
+          const ordered: ModelPin[] = [];
+          for (const target of setModelPinOrder) {
+            const matchIndex = remaining.findIndex((pin) => modelPinsEqual(pin, target));
+            if (matchIndex !== -1) {
+              ordered.push(remaining.splice(matchIndex, 1)[0]!);
+            }
+          }
+          ordered.push(...remaining);
+          return ordered;
+        })()
+      : pinsAfterMutations;
   const initialModelPreferences =
     providerModelPreferences ??
     current.providerModelPreferences ??

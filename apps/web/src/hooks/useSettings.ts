@@ -687,7 +687,18 @@ export function useReorderEnvironmentModelPins(environmentId: EnvironmentId | nu
   const save = useUpdateEnvironmentModelPreferences(environmentId);
   return async (pins: ReadonlyArray<ModelPin>) => {
     if (!environmentId) return;
-    return save({ pins: [...pins] });
+    return save({
+      setModelPinOrder: pins.map((pin) => {
+        const normalizedOptions =
+          pin.options && pin.options.length > 0 ? [...pin.options] : undefined;
+        return {
+          ...(pin.id ? { id: pin.id } : {}),
+          provider: pin.provider,
+          model: pin.model,
+          ...(normalizedOptions ? { options: normalizedOptions } : {}),
+        };
+      }),
+    });
   };
 }
 

@@ -380,11 +380,15 @@ export const ModelFavorite = Schema.Struct({
   model: TrimmedNonEmptyString,
 });
 export const ModelFavorites = Schema.Array(ModelFavorite);
-export const ModelPin = Schema.Struct({
+export const ModelPinIdentity = Schema.Struct({
   id: Schema.optionalKey(TrimmedNonEmptyString),
   provider: ProviderInstanceId,
   model: TrimmedNonEmptyString,
   options: Schema.optionalKey(ProviderOptionSelections),
+});
+export type ModelPinIdentity = typeof ModelPinIdentity.Type;
+export const ModelPin = Schema.Struct({
+  ...ModelPinIdentity.fields,
   label: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type ModelPin = typeof ModelPin.Type;
@@ -1918,6 +1922,7 @@ export const ServerSettingsPatch = Schema.Struct({
       }),
     ),
   ),
+  setModelPinOrder: Schema.optionalKey(Schema.Array(ModelPinIdentity)),
   setModelsHidden: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, hidden: Schema.Boolean })),
   ),

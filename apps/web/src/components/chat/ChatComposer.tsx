@@ -1195,9 +1195,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     mode: "pins" | "custom";
   } | null>(null);
   const [pendingPinnedModel, setPendingPinnedModel] = useState<{
+    environmentId: EnvironmentId;
     pin: ModelPin;
     phase: "waiting" | "entering";
   } | null>(null);
+  const activePendingPinnedModel =
+    pendingPinnedModel && pendingPinnedModel.environmentId === environmentId
+      ? pendingPinnedModel
+      : null;
   const pendingPinnedModelTimerRef = useRef<number | null>(null);
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
@@ -2944,14 +2949,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onPinModel={(pin) => {
           if (pendingPinnedModelTimerRef.current !== null) {
             window.clearTimeout(pendingPinnedModelTimerRef.current);
+            pendingPinnedModelTimerRef.current = null;
           }
           setComposerModeOverride({ scopeKey: composerPinModeScopeKey, mode: "pins" });
-          setPendingPinnedModel({ pin, phase: "waiting" });
+          if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            setPendingPinnedModel(null);
+            return;
+          }
+          const targetEnvironmentId = environmentId;
+          setPendingPinnedModel({ environmentId: targetEnvironmentId, pin, phase: "waiting" });
           pendingPinnedModelTimerRef.current = window.setTimeout(() => {
-            pendingPinnedModelTimerRef.current = null;
             setPendingPinnedModel((current) =>
-              current ? { ...current, phase: "entering" } : null,
+              current && current.environmentId === targetEnvironmentId && current.pin === pin
+                ? { ...current, phase: "entering" }
+                : current,
             );
+            // Fall back to a timer in case the enter transition is skipped or interrupted.
+            pendingPinnedModelTimerRef.current = window.setTimeout(() => {
+              pendingPinnedModelTimerRef.current = null;
+              setPendingPinnedModel((current) =>
+                current && current.environmentId === targetEnvironmentId && current.pin === pin
+                  ? null
+                  : current,
+              );
+            }, 260);
           }, 250);
         }}
       />
@@ -3591,6 +3612,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (mobileComposerExpandReleaseFrameRef.current !== null) {
         window.cancelAnimationFrame(mobileComposerExpandReleaseFrameRef.current);
       }
+      if (pendingPinnedModelTimerRef.current !== null) {
+        window.clearTimeout(pendingPinnedModelTimerRef.current);
+      }
     };
   }, []);
 
@@ -3975,9 +3999,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (settings.pins.some((pin) =>
       providerInstanceEntries.some((entry) => entry.instanceId === pin.provider),
     ) ||
-      (pendingPinnedModel !== null &&
+      (activePendingPinnedModel !== null &&
         providerInstanceEntries.some(
-          (entry) => entry.instanceId === pendingPinnedModel.pin.provider,
+          (entry) => entry.instanceId === activePendingPinnedModel.pin.provider,
         )));
   const {
     canUsePinMode,
@@ -4610,8 +4634,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   modelOptionsByInstance={modelOptionsByInstance}
                   getModelDisabledReason={getModelDisabledReason}
                   onSelectPin={handleSelectPinnedModelStable}
-                  pendingPinnedModel={pendingPinnedModel}
-                  onPendingPinnedModelEntered={() => setPendingPinnedModel(null)}
+                  pendingPinnedModel={activePendingPinnedModel}
+                  onPendingPinnedModelEntered={() => {
+                    if (pendingPinnedModelTimerRef.current !== null) {
+                      window.clearTimeout(pendingPinnedModelTimerRef.current);
+                      pendingPinnedModelTimerRef.current = null;
+                    }
+                    setPendingPinnedModel(null);
+                  }}
                 />
               </div>
             ) : null}
