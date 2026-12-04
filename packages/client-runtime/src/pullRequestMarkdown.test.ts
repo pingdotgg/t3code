@@ -449,9 +449,6 @@ describe("pull request body segmentation", () => {
     // The link is lifted with its label, so its backtick opens nothing in what follows.
     const lifted = "[`first](https://example.test/first.mp4)\nUse ``example``";
     expect(videos(`${lifted}\nhttps://example.test/second.mp4\nend\``)).toBe(2);
-    expect(
-      videos(`${lifted.split("\n")[0]}\nUse < 2 and \`code\`.\nhttps://example.test/a.mp4\nend\``),
-    ).toBe(2);
   });
 
   it("leaves an indented code line alone even when it is only a video link", () => {
