@@ -110,7 +110,8 @@ type HiddenSpans = { readonly rows: ReadonlyArray<Span>; readonly columns: Reado
 
 /**
  * Moves a selection's focus off hidden rows and columns, on in the direction it moved, as
- * Excel's arrow keys skip them. A move that would leave the sheet stays where it started.
+ * Excel's arrow keys skip them. A move that hits a hidden edge lands on the nearest visible cell
+ * back toward where it started.
  */
 export function skipHidden(
   from: CellAddr,
@@ -125,6 +126,7 @@ export function skipHidden(
   if (focus.row === selection.focus.row && focus.col === selection.focus.col) return selection;
   if (collapsed(selection)) {
     const merge = merges.find((candidate) => contains(candidate, focus));
+    if (merge && contains(merge, from)) return selectionAt(from);
     return selectionAt(mergeFocus(focus, merge, hidden));
   }
   return { anchor: selection.anchor, focus };
@@ -157,12 +159,24 @@ const clamp = (value: number, last: number) => Math.min(last, Math.max(0, value)
 
 /** Where a move along one axis lands once past any hidden span it ended in. */
 function clear(from: number, to: number, spans: ReadonlyArray<Span>, last: number): number {
-  const span = spans.find((candidate) => to >= candidate.start && to <= candidate.end);
+  const span = hiddenSpan(to, spans);
   if (!span || to === from) return to;
-  const next = to > from ? span.end + 1 : span.start - 1;
-  if (next < 0 || next > last) return from;
+  const forward = to > from;
+  const next = forward ? span.end + 1 : span.start - 1;
+  if (next < 0 || next > last) {
+    let back = forward ? span.start - 1 : span.end + 1;
+    while (forward ? back > from : back < from) {
+      const hidden = hiddenSpan(back, spans);
+      if (!hidden) return back;
+      back = forward ? hidden.start - 1 : hidden.end + 1;
+    }
+    return from;
+  }
   return clear(from, next, spans, last);
 }
+
+const hiddenSpan = (index: number, spans: ReadonlyArray<Span>) =>
+  spans.find((candidate) => index >= candidate.start && index <= candidate.end);
 
 /** One step along an axis: past the merge's far edge in the direction of the move. */
 function past(from: number, to: number, low: number, high: number) {

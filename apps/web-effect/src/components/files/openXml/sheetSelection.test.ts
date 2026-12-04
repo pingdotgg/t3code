@@ -62,3 +62,46 @@ it("arrowing into a merged cell whose first row or column is hidden selects its 
     selectionAt({ row: 0, col: 1 }),
   );
 });
+
+it("a jump that reaches hidden edge rows or columns lands on the nearest visible cell", () => {
+  const span = (i: number): Span => ({ start: i, end: i });
+  const move = (
+    from: { row: number; col: number },
+    to: { row: number; col: number },
+    hidden: { rows?: Array<Span>; columns?: Array<Span> },
+    merges: Array<{ top: number; bottom: number; left: number; right: number }>,
+  ) => {
+    const spans = { rows: hidden.rows ?? [], columns: hidden.columns ?? [] };
+    const previous = selectionAt(from);
+    return skipHidden(
+      previous.focus,
+      settleMerges(previous, selectionAt(to), merges, spans),
+      spans,
+      merges,
+    );
+  };
+  assert.deepStrictEqual(
+    move(
+      { row: 14, col: 3 },
+      { row: 0, col: 0 },
+      { rows: [{ start: 0, end: 2 }], columns: [span(0), span(1)] },
+      [],
+    ),
+    selectionAt({ row: 3, col: 2 }),
+  );
+  assert.deepStrictEqual(
+    move({ row: 0, col: 2 }, { row: 0, col: 1 }, { columns: [span(0)] }, [
+      { top: 0, bottom: 0, left: 0, right: 3 },
+    ]),
+    selectionAt({ row: 0, col: 2 }),
+  );
+  assert.deepStrictEqual(
+    move(
+      { row: LAST_CELL.row - 5, col: 0 },
+      { row: LAST_CELL.row, col: 0 },
+      { rows: [{ start: LAST_CELL.row - 2, end: LAST_CELL.row - 1 }, span(LAST_CELL.row)] },
+      [],
+    ),
+    selectionAt({ row: LAST_CELL.row - 3, col: 0 }),
+  );
+});
