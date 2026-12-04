@@ -628,6 +628,18 @@ export interface AcpAdapterV2Flavor {
   /** Tool calls that can wake, park, or kill an outliving subagent (e.g. Antigravity swarm tools). */
   readonly toolMayChangeOutlivingSubagents?: (toolCall: AcpToolCallState) => boolean;
   /**
+   * Outliving subagents of the session the agent reports at work, keyed by launching tool call id.
+   * Ones this adapter no longer tracks (a restart or failed run lost them) rejoin the current run.
+   */
+  readonly outlivingSubagentsAtWork?: (input: { readonly sessionId: string }) => Effect.Effect<
+    ReadonlyArray<{
+      readonly nativeTaskId: string;
+      readonly childSessionId: string;
+      readonly title: string;
+      readonly prompt: string;
+    }>
+  >;
+  /**
    * Reads projected timeline entries for a subagent whose provider writes child work to a local
    * transcript instead of streaming child ACP notifications. Called periodically while active and
    * once more with `finalize: true` before transitioning the subagent to a terminal or idle state.
@@ -5757,6 +5769,34 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 launchTool.status === "failed"
               );
             };
+            if (flavor.outlivingSubagentsAtWork !== undefined) {
+              const carryover = yield* Ref.get(carryoverSubagents);
+              const tracked = new Set([
+                ...context.subagents.keys(),
+                ...(idleOutlivingSubagents.get(context.nativeThreadId)?.keys() ?? []),
+                ...(carryover?.sessionId === context.nativeThreadId
+                  ? carryover.subagents.map(nativeTaskId)
+                  : []),
+              ]);
+              const atWork = yield* flavor.outlivingSubagentsAtWork({
+                sessionId: context.nativeThreadId,
+              });
+              for (const child of atWork) {
+                if (
+                  tracked.has(child.nativeTaskId) ||
+                  context.subagentsBySessionId.has(child.childSessionId)
+                ) {
+                  continue;
+                }
+                if (!(yield* isTurnActive)) return;
+                yield* emitSubagent(context, {
+                  ...child,
+                  model: null,
+                  status: "running",
+                  result: null,
+                });
+              }
+            }
             const candidates = new Map<
               string,
               {
