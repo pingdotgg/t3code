@@ -75,13 +75,15 @@ describe("reopening the remembered chat", () => {
     expect(rememberedThreadReopens({ listed: true, removed: true })).toBe(true);
   });
 
-  it("marks the chat a tab switch put on screen, and not one that was already there", () => {
+  it("marks the chat a tab switch put on screen, and leaves one that was already there", () => {
     const selections = { threads: thread.params };
     expect(threadReopenedByTab([home, pullRequest], [home, thread], selections)).toBe(
       selections.threads,
     );
-    expect(threadReopenedByTab([home, thread], [home, thread], selections)).toBe(undefined);
+    // Opening the Chats tab again: a reopened chat stays reopened, a chosen one stays chosen.
+    expect(threadReopenedByTab([home, thread], [home, thread], selections)).toBe("unchanged");
     expect(threadReopenedByTab([home, pullRequest], [home], selections)).toBe(undefined);
+    expect(threadReopenedByTab([home, thread], [home], selections)).toBe(undefined);
   });
 
   it("counts a page on the chat's route or a subagent beside it as opened by the user", () => {

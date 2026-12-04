@@ -59,15 +59,18 @@ function showsThread(route: RouteLike, thread: ThreadSelection) {
   );
 }
 
-/** The remembered chat, when opening a tab put it on screen and it was not there before. */
+/**
+ * The remembered chat, when opening a tab put it on screen. A chat that was on screen and stays
+ * is "unchanged": opening its tab again is no choice of that chat, so it keeps what it was.
+ */
 export function threadReopenedByTab(
   previous: readonly RouteLike[],
   next: readonly RouteLike[],
   selections: WorkspaceSelections,
 ) {
   const thread = selections.threads;
-  if (!thread || previous.some((route) => showsThread(route, thread))) return undefined;
-  return next.some((route) => showsThread(route, thread)) ? thread : undefined;
+  if (!thread || !next.some((route) => showsThread(route, thread))) return undefined;
+  return previous.some((route) => showsThread(route, thread)) ? "unchanged" : thread;
 }
 
 /**
