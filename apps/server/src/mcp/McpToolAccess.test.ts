@@ -502,6 +502,40 @@ it.effect("refuses a linked environment to a tool that acts as its calling threa
   }),
 );
 
+it.effect("runs two history reads at a time, so a burst leaves SQLite readers for the UI", () =>
+  Effect.gen(function* () {
+    let running = 0;
+    let mostRunning = 0;
+    const HistoryToolkit = Toolkit.make(Tool.make("reads", probe));
+    const built = yield* HistoryToolkit.pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(
+          McpToolAccess.toLayer(HistoryToolkit, {
+            reads: McpToolAccess.readsHistory(() =>
+              Effect.gen(function* () {
+                mostRunning = Math.max(mostRunning, ++running);
+                // Every caller that got in is counted before the first one leaves.
+                yield* Effect.yieldNow;
+                running--;
+                return { ran: "ran" };
+              }),
+            ),
+          }),
+        ),
+      ),
+    );
+    yield* Effect.forEach(
+      Array.from({ length: 6 }),
+      () => built.handle("reads", {}).pipe(Stream.unwrap, Stream.runDrain),
+      { concurrency: "unbounded", discard: true },
+    );
+    expect(mostRunning).toBe(2);
+  }).pipe(
+    Effect.provideService(McpInvocationContext.McpInvocationContext, fullAccessClient),
+    Effect.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
+  ),
+);
+
 // Discovery hides these tools. The handler must refuse on its own if that ever changes.
 it.effect.each(["reads_as_caller", "acts_as_caller"] as const)(
   "%s refuses an outside client behind discovery",

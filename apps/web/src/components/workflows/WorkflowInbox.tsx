@@ -159,7 +159,7 @@ type FocusArea =
 const LETTER_WIDGETS =
   "[role=combobox],[role=listbox],[role=menu],[role=menubar],[role=menuitem],[role=menuitemcheckbox],[role=menuitemradio],[role=grid],[role=tree],[role=treegrid],[role=slider],[role=spinbutton],[role=textbox],[role=searchbox],[role=application]";
 
-const rowId = (key: string) => `workflow-inbox-${key.replace(/[^\w-]/g, "_")}`;
+const rowId = (key: string) => `workflow-inbox-${encodeURIComponent(key)}`;
 
 interface Answered {
   /** The question's row as Needs you lists it, so it keeps its place there once answered. */

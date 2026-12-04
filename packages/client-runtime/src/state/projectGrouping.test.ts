@@ -8,6 +8,7 @@ import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
   groupIconFallbacks,
+  memberIconFallbacks,
   pickableProjectGroups,
   projectPathOwnershipRoots,
   derivePhysicalProjectKey,
@@ -848,5 +849,20 @@ describe("checkoutLinkTargetKey", () => {
     const older = makeProject("older", "/work/folder", { updatedAt: "2026-06-01T00:00:00.000Z" });
     const key = deriveLogicalProjectKeyFromSettings(folder, settings("separate"));
     expect(checkoutLinkTargetKey(key, [older, folder])).toBeNull();
+  });
+});
+
+describe("memberIconFallbacks", () => {
+  it("tries the representative first and never the member itself", () => {
+    const remote = EnvironmentId.make("remote");
+    const root = makeProject("root", "/work/t3code");
+    const web = makeProject("web", "/work/t3code/apps/web", {
+      projectIcon: { kind: "emoji", emoji: "🌐" },
+    });
+    const server = makeProject("server", "/work/t3code/apps/server");
+    const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
+    const members = [web, server, root, remoteRoot];
+    expect(memberIconFallbacks(members, root, server)).toEqual([root, web, remoteRoot]);
+    expect(memberIconFallbacks(members, root, root)).toEqual([web, server, remoteRoot]);
   });
 });
