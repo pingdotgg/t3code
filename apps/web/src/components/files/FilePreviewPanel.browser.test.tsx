@@ -437,6 +437,44 @@ describe("source file focus", () => {
   });
 });
 
+describe("editable source select all", () => {
+  // The context menu's Select All (Electron's selectAll role, Chromium's own menu) runs this command.
+  it("selects the whole file from the editing command, as it does from mod+a", async () => {
+    using _settings = setup();
+    await preloadHighlighter({ themes: Object.values(DEFAULT_THEMES), langs: ["typescript"] });
+    const contents = "const a = 1;\nconst b = 2;\nconst c = 3;\n";
+    state.file = {
+      relativePath: "server.ts",
+      contents,
+      byteLength: contents.length,
+      truncated: false,
+    };
+    await using _screen = await render(filePreview("server.ts"));
+    const editor = await vi.waitFor(() => {
+      const host = [...document.querySelectorAll("*")].find((element) =>
+        element.shadowRoot?.querySelector("[data-content][contenteditable='true']"),
+      );
+      const found = host?.shadowRoot?.querySelector<HTMLElement>("[data-content]");
+      expect(found?.textContent).toContain("const c = 3;");
+      return found!;
+    });
+    editor.focus();
+
+    document.execCommand("selectAll");
+    // Copy in the same task, before the selectionchange that reports the native selection.
+    const clipboardData = new DataTransfer();
+    editor.dispatchEvent(
+      new ClipboardEvent("copy", {
+        clipboardData,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      }),
+    );
+    expect(clipboardData.getData("text/plain")).toBe(contents);
+  });
+});
+
 describe("source file scroll", () => {
   it("returns a file tab to where it was scrolled after another file was shown", async () => {
     using _settings = setup();
