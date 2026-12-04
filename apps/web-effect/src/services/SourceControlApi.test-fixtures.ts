@@ -32,7 +32,6 @@ import {
 // Memory fixtures: every memory environment holds this project, so two share its id.
 const PROJECT_ID = ProjectId.make("proj-1");
 const MEMORY_THREAD_ID = ThreadId.make("thread-1");
-const MEMORY_DOCS_THREAD_ID = ThreadId.make("thread-docs");
 const GITHUB = SourceControlProviderKind.make("github");
 const GITHUB_TRACKER = IssueTrackerKind.make("github");
 const REPOSITORY = "pingdotgg/t3code";
@@ -1079,18 +1078,6 @@ export const makeMemory = (environmentId: EnvironmentId) =>
                 },
           ),
         issueLinkedThreads: () => Effect.succeed({ threads: [] }),
-        threadLinkCandidates: () =>
-          Effect.succeed([
-            {
-              id: MEMORY_DOCS_THREAD_ID,
-              environmentId,
-              title: "Document the markdown pipeline",
-              projectTitle: "t3code",
-              updatedAt: 0,
-              issues: [],
-              pullRequests: [],
-            },
-          ]),
         linkIssueToThread: () => Effect.void,
         pullRequestStack: (ref) =>
           Ref.get(prsRef).pipe(

@@ -270,6 +270,8 @@ export class SidebarApi extends Context.Service<
         /** The shell's older-settled cut; set, the server also ranks the threads below it. */
         readonly olderSettledBefore?: string | undefined;
         readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+        /** Older settled titles only, as a thread link picker searches; no message matches. */
+        readonly titlesOnly?: boolean | undefined;
       },
     ) => Effect.Effect<ThreadSearchResults, SidebarError>;
     readonly copyText: (text: string) => Effect.Effect<void, ClipboardWriteError>;
@@ -517,12 +519,14 @@ const make = Effect.gen(function* () {
       options?: {
         readonly olderSettledBefore?: string | undefined;
         readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+        readonly titlesOnly?: boolean | undefined;
       },
     ) {
       const trimmed = query.trim().slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH);
       const before = options?.olderSettledBefore;
       // The server needs a word of three or more letters to match messages.
-      const searchMessages = messageSearchTokens(trimmed).long.length > 0;
+      const searchMessages =
+        options?.titlesOnly !== true && messageSearchTokens(trimmed).long.length > 0;
       if (trimmed.length < 2 || (!searchMessages && before === undefined)) {
         return { matches: [], threads: [] };
       }

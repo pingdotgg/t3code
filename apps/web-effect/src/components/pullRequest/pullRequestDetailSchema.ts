@@ -51,18 +51,7 @@ const ThreadReplies = Schema.Struct({
   error: Schema.NullOr(Schema.String),
 });
 
-/** A thread the "Link to thread" picker offers, and the pull requests it already links. */
-export const PullRequestThreadCandidate = Schema.Struct({
-  id: ThreadId,
-  title: Schema.String,
-  projectTitle: Schema.String,
-  linked: Schema.Boolean,
-});
-export type PullRequestThreadCandidate = typeof PullRequestThreadCandidate.Type;
-
 export const PullRequestThreadPicker = Schema.Struct({
-  query: Schema.String,
-  candidates: Schema.NullOr(Schema.Array(PullRequestThreadCandidate)),
   linking: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
 });
@@ -228,8 +217,6 @@ export const PullRequestDetailPanelMessage = UiSchema.TaggedEnum({
   PressedDiscardPending: {},
   RequestedLaunchThreadFromGuide: { prompt: Schema.String },
   PressedLinkToThread: {},
-  SucceededLoadThreadCandidates: { candidates: Schema.Array(PullRequestThreadCandidate) },
-  UpdatedThreadQuery: { value: Schema.String },
   PickedThread: { threadId: ThreadId },
   SucceededLinkThread: {},
   FailedLinkThread: { message: Schema.String },

@@ -247,8 +247,8 @@ it.effect("issues: detail activity, state changes, labels and comments", () =>
 
     // apps/web links the issue to a thread picked from the environment's threads.
     yield* play.click(HtmlLocator.role("button", { name: "Link to thread" }));
-    yield* play.click(Locator.text("Document the markdown pipeline"));
-    yield* play.expect(Locator.text("Document the markdown pipeline")).toBeAbsent();
+    yield* play.click(Locator.text("Try Effect UI"));
+    yield* play.expect(HtmlLocator.placeholder("Search threads or projects...")).toBeAbsent();
 
     yield* play.click(HtmlLocator.role("button", { name: "Toggle right panel" }));
     yield* play.expect(Locator.text("Moved to Closed")).toBeAbsent();

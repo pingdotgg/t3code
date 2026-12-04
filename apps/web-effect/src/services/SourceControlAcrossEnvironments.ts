@@ -234,7 +234,6 @@ const make = Effect.gen(function* () {
     updateIssue: byEnvironment((api) => api.updateIssue),
     setIssueState: byEnvironment((api) => api.setIssueState),
     reactToIssue: byEnvironment((api) => api.reactToIssue),
-    threadLinkCandidates: byEnvironment((api) => api.threadLinkCandidates),
     linkIssueToThread: byEnvironment((api) => api.linkIssueToThread),
     pullRequestStack: byEnvironment((api) => api.pullRequestStack),
     pullRequestReviewGuide: byEnvironment((api) => api.pullRequestReviewGuide),

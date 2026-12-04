@@ -35,11 +35,8 @@ import {
 import { OpenExternal } from "./listShared.ts";
 import { keybindingsOf, resolveHandledCommand } from "../../lib/keybindings.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
-import {
-  LinkPullRequestThread,
-  LoadPullRequestThreadCandidates,
-  PullRequestThreadPickerDialog,
-} from "./pullRequestThreadLink.ts";
+import { LinkPullRequestThread } from "./pullRequestThreadLink.ts";
+import { ThreadLinkPickerDialog } from "../issue/ThreadLinkPicker.ts";
 import { PullRequestDetailGhost } from "./PullRequestDetailGhost.ts";
 import { PullRequestGuideTab } from "./PullRequestGuideTab.ts";
 import {
@@ -687,15 +684,7 @@ export const PullRequestDetailPanel = Html.component({
       PressedLinkToThread: ($) =>
         $.evolve({
           headerMenu: null,
-          threadPicker: { query: "", candidates: null, linking: false, error: null },
-        }).run(LoadPullRequestThreadCandidates.make($.props.reference)),
-      SucceededLoadThreadCandidates: ($, { candidates }) =>
-        $.evolve({
-          threadPicker: (picker) => (picker === null ? null : { ...picker, candidates }),
-        }),
-      UpdatedThreadQuery: ($, { value }) =>
-        $.evolve({
-          threadPicker: (picker) => (picker === null ? null : { ...picker, query: value }),
+          threadPicker: { linking: false, error: null },
         }),
       PickedThread: ($, { threadId }) => {
         const picker = $.model.threadPicker;
@@ -1275,7 +1264,21 @@ export const PullRequestDetailPanel = Html.component({
           h.div.class("absolute right-4 bottom-3 z-20").children(Composer(h, state, loaded, m)),
           model.threadPicker === null
             ? null
-            : PullRequestThreadPickerDialog(h, model.threadPicker, m),
+            : ThreadLinkPickerDialog(h, {
+                title: m(msg("Link pull request to a thread")),
+                environmentId: h.props.reference.environmentId,
+                target: {
+                  _tag: "PullRequest",
+                  host: h.props.reference.host,
+                  repository: h.props.reference.repository,
+                  number: h.props.reference.number,
+                },
+                linking: model.threadPicker.linking,
+                error: model.threadPicker.error,
+                onClose: () => Msg.ClosedThreadPicker(),
+                onLink: (threadId) => Msg.PickedThread({ threadId }),
+                m,
+              }),
         );
     },
   })
@@ -1289,6 +1292,5 @@ export const PullRequestDetailPanel = Html.component({
     Component.provide(LoadThreadReplies.layer),
     Component.provide(CheckOutPullRequest.layer),
     Component.provide(CopyToClipboard.layer),
-    Component.provide(LoadPullRequestThreadCandidates.layer),
     Component.provide(LinkPullRequestThread.layer),
   );

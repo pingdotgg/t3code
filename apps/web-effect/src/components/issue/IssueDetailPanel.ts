@@ -6,15 +6,12 @@ import {
   IssueComment,
   IssueCommentAudience,
   IssueDetail,
-  EnvironmentId,
   IssueListEntry,
   IssueReactionContent,
   type IssueEvent,
   IssueTrackerKind,
   ScopedProjectRef,
   ScopedThreadRef,
-  ThreadIssueKey,
-  threadIssueKeysEqual,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -33,7 +30,6 @@ import * as SourceControlApi from "../../services/SourceControlApi.ts";
 import type { View } from "effect/ui";
 import {
   ArrowUp,
-  Check,
   ChevronDown,
   ChevronRight,
   ExternalLink,
@@ -52,15 +48,12 @@ import {
   AlertTitle,
   Badge,
   Button,
-  Dialog,
   Empty,
   Input,
   LucideIcon,
   Menu,
-  PickerRowContent,
   PlainButton,
   Popover,
-  SearchInput,
   Spinner,
   Textarea,
   Tooltip,
@@ -80,6 +73,7 @@ import {
   ReactionBar,
 } from "../pullRequest/presentation.ts";
 import { IssueDetailGhost } from "./IssueDetailGhost.ts";
+import { ThreadLinkPickerDialog } from "./ThreadLinkPicker.ts";
 import { IssueRefArgs, issueRefKey, toIssueRef, toIssueScopeRef } from "./issueRef.ts";
 import { formatRelativeTimeLabel } from "../../lib/time.ts";
 
@@ -162,21 +156,8 @@ type IssueWrite = typeof IssueWrite.Type;
 
 const LinkedThreads = Schema.Array(SourceControlApi.LinkedIssueThread);
 
-const ThreadCandidate = Schema.Struct({
-  id: ThreadId,
-  environmentId: EnvironmentId,
-  title: Schema.String,
-  projectTitle: Schema.String,
-  updatedAt: Schema.Number,
-  issues: Schema.Array(ThreadIssueKey),
-});
-
-/** apps/web's IssueThreadLinks picker: the environment's threads, searched by title or project. */
-const ThreadPicker = Schema.Struct({
-  query: Schema.String,
-  candidates: Schema.NullOr(Schema.Array(ThreadCandidate)),
-  linking: Schema.Boolean,
-});
+/** apps/web's IssueThreadLinks picker, while it is open. */
+const ThreadPicker = Schema.Struct({ linking: Schema.Boolean });
 
 /** Comments read before the issue's first page, for the page whose older cursor is `from`. */
 const OlderComments = Schema.Struct({
@@ -227,8 +208,6 @@ export const IssueDetailPanelMessage = UiSchema.TaggedEnum({
   SelectedIssueState: { state: Schema.String },
   PressedLinkToThread: {},
   ClosedThreadPicker: {},
-  UpdatedThreadQuery: { value: Schema.String },
-  SucceededLoadThreadCandidates: { candidates: Schema.Array(ThreadCandidate) },
   PickedThread: { threadId: ThreadId },
   SucceededLinkThread: {},
   FailedLinkThread: { message: Schema.String },
@@ -367,24 +346,6 @@ const olderOf = (older: OlderComments | null, detail: IssueDetail): OlderComment
     : { from: detail.commentsCursor, comments: [], cursor: detail.commentsCursor };
 
 const reload = (reference: IssueRefArgs, detail = true) => ReloadIssue.make({ reference, detail });
-
-class LoadThreadCandidates extends Command.Service<LoadThreadCandidates>()(
-  "issues/LoadThreadCandidates",
-  { args: ScopedProjectRef.fields, success: IssueDetailPanelMessage },
-) {
-  static readonly layer = this.toLayer(
-    Effect.map(
-      SourceControlApi.SourceControlApi,
-      (api) => (project) =>
-        api.threadLinkCandidates(project).pipe(
-          Effect.orElseSucceed(() => []),
-          Effect.map((candidates) =>
-            IssueDetailPanelMessage.SucceededLoadThreadCandidates({ candidates }),
-          ),
-        ),
-    ),
-  );
-}
 
 class LinkIssueToThread extends Command.Service<LinkIssueToThread>()("issues/LinkIssueToThread", {
   args: {
@@ -590,93 +551,6 @@ type ActivityEntry =
   | { readonly kind: "comment"; readonly at: string; readonly comment: IssueComment }
   | { readonly kind: "event"; readonly at: string; readonly event: IssueEvent };
 
-/** apps/web's ThreadLinkPicker in a dialog: unarchived threads, newest first, by title or project. */
-function ThreadPickerDialog(
-  h: Html.H<IssueDetailPanelMessage>,
-  picker: typeof ThreadPicker.Type,
-  issueKey: ThreadIssueKey,
-  m: Messages,
-) {
-  const query = picker.query.trim().toLocaleLowerCase();
-  const candidates = (picker.candidates ?? []).filter((thread) =>
-    `${thread.title} ${thread.projectTitle}`.toLocaleLowerCase().includes(query),
-  );
-  return Dialog.Root(h, {
-    key: "thread-picker",
-    props: { open: true },
-    onEmit: Dialog.events(h, { onClose: () => IssueDetailPanelMessage.ClosedThreadPicker() }),
-    view: (dialog) =>
-      Dialog.Content(h, dialog, {
-        size: "md",
-        resolve: m,
-        children: [
-          Dialog.Title(h, dialog)
-            .class("sr-only")
-            .children(m(msg("Link issue to a thread"))),
-          h.div
-            .attr("aria-label", m(msg("Choose a thread")))
-            .class("flex min-h-0 flex-col")
-            .children(
-              h.div.class("px-2 py-1.5").children(
-                SearchInput(h, {
-                  label: m(msg("Choose a thread")),
-                  placeholder: m(msg("Search threads or projects...")),
-                  value: picker.query,
-                  disabled: picker.linking,
-                  onUpdate: (value) => IssueDetailPanelMessage.UpdatedThreadQuery({ value }),
-                }),
-              ),
-              h.div.class("max-h-80 overflow-y-auto p-2").children(
-                picker.candidates === null
-                  ? h.div.class("flex justify-center px-3 py-6").children(Spinner(h))
-                  : candidates.length === 0
-                    ? h.div
-                        .class("px-3 py-6 text-center text-sm text-muted-foreground")
-                        .children(m(msg("No active threads found.")))
-                    : candidates.map((thread) => {
-                        const linked = thread.issues.some((existing) =>
-                          threadIssueKeysEqual(existing, issueKey),
-                        );
-                        const disabled = picker.linking || linked;
-                        return PlainButton(h, {
-                          onPress: disabled
-                            ? undefined
-                            : IssueDetailPanelMessage.PickedThread({ threadId: thread.id }),
-                        })
-                          .attr("disabled", disabled ? "" : undefined)
-                          .key(thread.id)
-                          .class(
-                            "flex w-full cursor-pointer items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent focus-visible:bg-accent disabled:pointer-events-none disabled:opacity-64",
-                          )
-                          .children(
-                            PickerRowContent(h, {
-                              icon: LucideIcon(h, MessageSquare, { size: 16 }),
-                              title: h.span
-                                .class("truncate")
-                                .children(thread.title || m(msg("Untitled thread"))),
-                              description: thread.projectTitle
-                                ? h.span
-                                    .class("truncate text-xs text-muted-foreground")
-                                    .children(thread.projectTitle)
-                                : undefined,
-                            }),
-                            linked
-                              ? [
-                                  LucideIcon(h, Check, { size: 14 }),
-                                  h.span
-                                    .class("text-xs text-muted-foreground")
-                                    .children(m(msg({ context: "thread is linked" })`Linked`)),
-                                ]
-                              : null,
-                          );
-                      }),
-              ),
-            ),
-        ],
-      }),
-  });
-}
-
 export const IssueDetailPanel = Html.component({
   name: "IssueDetailPanel",
   props: IssueDetailPanelProps,
@@ -839,28 +713,14 @@ export const IssueDetailPanel = Html.component({
           WriteIssue.make({ reference: $.props.reference, write: IssueWrite.SetState({ state }) }),
         );
       },
-      PressedLinkToThread: ($) =>
-        $.evolve({ threadPicker: { query: "", candidates: null, linking: false } }).run(
-          LoadThreadCandidates.make({
-            environmentId: $.props.reference.environmentId,
-            projectId: $.props.reference.projectId,
-          }),
-        ),
+      PressedLinkToThread: ($) => $.evolve({ threadPicker: { linking: false } }),
       ClosedThreadPicker: ($) => $.evolve({ threadPicker: null }),
-      UpdatedThreadQuery: ($, { value }) =>
-        $.evolve({
-          threadPicker: (picker) => (picker === null ? null : { ...picker, query: value }),
-        }),
-      SucceededLoadThreadCandidates: ($, { candidates }) =>
-        $.evolve({
-          threadPicker: (picker) => (picker === null ? null : { ...picker, candidates }),
-        }),
       PickedThread: ($, { threadId }) => {
         const detail = issueOf($.queries.issue);
         const picker = $.model.threadPicker;
         if (detail === null || picker === null || picker.linking) return $;
         const { reference } = $.props;
-        return $.evolve({ threadPicker: { ...picker, linking: true } }).run(
+        return $.evolve({ threadPicker: { linking: true } }).run(
           LinkIssueToThread.make({
             threadId,
             environmentId: reference.environmentId,
@@ -879,7 +739,7 @@ export const IssueDetailPanel = Html.component({
         $.evolve({ threadPicker: null }).run(reload($.props.reference, false)),
       FailedLinkThread: ($, { message }) =>
         $.evolve({
-          threadPicker: (picker) => (picker === null ? null : { ...picker, linking: false }),
+          threadPicker: (picker) => (picker === null ? null : { linking: false }),
           writeError: (() => {
             const m = messagesFor($.reads.i18n.locale);
             return failure(m(msg("Could not link the issue")), message, m);
@@ -1778,7 +1638,17 @@ export const IssueDetailPanel = Html.component({
               h.div.attr("aria-hidden", "true").class("h-4 sm:h-5"),
             )
           : null,
-        model.threadPicker === null ? null : ThreadPickerDialog(h, model.threadPicker, issueKey, m),
+        model.threadPicker === null
+          ? null
+          : ThreadLinkPickerDialog(h, {
+              title: m(msg("Link issue to a thread")),
+              environmentId: h.props.reference.environmentId,
+              target: { _tag: "Issue", key: issueKey },
+              linking: model.threadPicker.linking,
+              onClose: () => IssueDetailPanelMessage.ClosedThreadPicker(),
+              onLink: (threadId) => IssueDetailPanelMessage.PickedThread({ threadId }),
+              m,
+            }),
       );
     },
   })
@@ -1788,7 +1658,6 @@ export const IssueDetailPanel = Html.component({
     Component.provide(LoadOlderComments.layer),
     Component.provide(WriteIssue.layer),
     Component.provide(LoadIssueCandidates.layer),
-    Component.provide(LoadThreadCandidates.layer),
     Component.provide(LinkIssueToThread.layer),
     Component.provide(CopyToClipboard.layer),
   );

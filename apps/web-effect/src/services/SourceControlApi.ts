@@ -65,7 +65,6 @@ import {
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as DateTime from "effect/DateTime";
 import { PullRequestRefreshes } from "@t3tools/client-runtime/state/pull-requests";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import * as Effect from "effect/Effect";
@@ -241,22 +240,6 @@ export const LinkedIssueThread = Schema.Struct({
 });
 export type LinkedIssueThread = typeof LinkedIssueThread.Type;
 
-/** A thread an issue can be linked to: apps/web's ThreadLinkPicker row. */
-export interface ThreadLinkCandidate {
-  readonly id: ThreadId;
-  readonly environmentId: EnvironmentId;
-  readonly title: string;
-  readonly projectTitle: string;
-  readonly updatedAt: number;
-  readonly issues: ReadonlyArray<ThreadIssueKey>;
-  /** The pull requests the thread links, so a picker marks the ones already linked. */
-  readonly pullRequests: ReadonlyArray<{
-    readonly host: string;
-    readonly repository: string;
-    readonly number: number;
-  }>;
-}
-
 export type LinkIssueToThreadInput = ThreadIssueKey &
   ScopedProjectRef & {
     readonly threadId: ThreadId;
@@ -323,8 +306,6 @@ export class SourceControlApi extends Context.Service<
       ThreadIssueKey,
       { readonly threads: ReadonlyArray<LinkedIssueThread> }
     >;
-    /** The project's environment's unarchived threads, newest first, as its shell holds them. */
-    readonly threadLinkCandidates: Op<ScopedProjectRef, ReadonlyArray<ThreadLinkCandidate>>;
     readonly linkIssueToThread: Op<LinkIssueToThreadInput, void>;
 
     readonly pullRequestStack: Scoped<PullRequestRef, PullRequestStack | null>;
@@ -566,32 +547,6 @@ const make = Effect.gen(function* () {
     reactToIssue: run("reactToIssue", (c, i: IssueReactionInput) =>
       asVoid(c[WS_METHODS.issuesReact](i)),
     ),
-    threadLinkCandidates: ({ environmentId }: ScopedProjectRef) =>
-      Stream.runHead(shells.changes(environmentId)).pipe(
-        Effect.map((state) => {
-          const snapshot = Option.flatMap(state, (value) => value.snapshot);
-          if (Option.isNone(snapshot)) return [];
-          const projects = new Map(
-            snapshot.value.projects.map((project) => [project.id, project.title]),
-          );
-          return snapshot.value.threads
-            .filter((thread) => thread.archivedAt === null)
-            .map((thread) => ({
-              id: thread.id,
-              environmentId,
-              title: thread.title,
-              projectTitle: projects.get(thread.projectId) ?? "",
-              updatedAt: DateTime.toEpochMillis(thread.updatedAt),
-              issues: thread.issues ?? [],
-              pullRequests: (thread.pullRequests ?? []).map(({ host, repository, number }) => ({
-                host,
-                repository,
-                number,
-              })),
-            }))
-            .toSorted((a, b) => b.updatedAt - a.updatedAt);
-        }),
-      ),
     linkIssueToThread: run("linkIssueToThread", (c, i: LinkIssueToThreadInput) =>
       asVoid(
         c[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
