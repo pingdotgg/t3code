@@ -13533,9 +13533,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             false,
             "work",
           );
-          for (const row of page.items) restoredItemIds.add(String(row.sourceItemId));
-          for (const message of page.messages ?? []) restoredMessageIds.add(String(message.id));
-          for (const subagent of page.subagents ?? []) restoredSubagentIds.add(String(subagent.id));
+          for (const row of page.items) {
+            assert.isFalse(restoredItemIds.has(String(row.sourceItemId)));
+            restoredItemIds.add(String(row.sourceItemId));
+          }
+          for (const message of page.messages ?? []) {
+            assert.isFalse(restoredMessageIds.has(String(message.id)));
+            restoredMessageIds.add(String(message.id));
+          }
+          for (const subagent of page.subagents ?? []) {
+            assert.isFalse(restoredSubagentIds.has(String(subagent.id)));
+            restoredSubagentIds.add(String(subagent.id));
+          }
           if (page.nextCursor !== null) {
             assert.isTrue(decodeThreadHistoryCursor(page.nextCursor).dt);
           }
@@ -13559,8 +13568,105 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isTrue(restoredSubagentIds.has(String(run1.subagentId2)));
         assert.isFalse(restoredSubagentIds.has(String(run1.workflowSubagentId)));
 
-        // An idle/live subagent in a completed run prevents subagent deferral and keeps its subagent record.
+        // An idle/live subagent in a completed run prevents subagent deferral and keeps its subagent record,
+        // even once a newer run has started so run3 is no longer the latest started run.
         const run3 = yield* writeCompletedLongRun({ runIndex: 3, liveSubagent: true });
+        const run4Id = RunId.make("run:defer-v2:after-live");
+        const run4RootNodeId = NodeId.make("node:defer-v2:after-live:root");
+        const run4PromptId = MessageId.make("msg:defer-v2:after-live:prompt");
+        const run4ReplyId = MessageId.make("msg:defer-v2:after-live:reply");
+        yield* store.apply({
+          id: nextEventId(),
+          type: "run.created",
+          threadId,
+          runId: run4Id,
+          nodeId: run4RootNodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: run4Id,
+            threadId,
+            ordinal: 4,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: run4PromptId,
+            rootNodeId: run4RootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          },
+        });
+        ordinal += 1;
+        yield* store.apply({
+          id: nextEventId(),
+          type: "turn-item.updated",
+          threadId,
+          runId: run4Id,
+          nodeId: run4RootNodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`item:defer-v2:after-live:prompt:${ordinal}`),
+            type: "user_message",
+            threadId,
+            runId: run4Id,
+            nodeId: run4RootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: null,
+            createdBy: "user",
+            creationSource: "web",
+            messageId: run4PromptId,
+            inputIntent: "turn_start",
+            text: "Latest run after live subagent",
+            attachments: [],
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+        ordinal += 1;
+        yield* store.apply({
+          id: nextEventId(),
+          type: "turn-item.updated",
+          threadId,
+          runId: run4Id,
+          nodeId: run4RootNodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`item:defer-v2:after-live:reply:${ordinal}`),
+            type: "assistant_message",
+            threadId,
+            runId: run4Id,
+            nodeId: run4RootNodeId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: null,
+            messageId: run4ReplyId,
+            text: "Acknowledged.",
+            streaming: false,
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
         const withLiveSubagent = yield* store.getThreadSnapshotWindow(threadId, {
           rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
           userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
@@ -14106,6 +14212,15 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           (row) => row.item.deferredWork !== undefined,
         );
         assert.isDefined(budgetAnchor?.item.deferredWork);
+        const pagePayloadBytes = (page: OrchestrationV2ThreadHistoryPage) =>
+          Buffer.byteLength(
+            JSON.stringify({
+              items: page.items,
+              messages: page.messages ?? [],
+              subagents: page.subagents ?? [],
+            }),
+            "utf8",
+          );
         const firstWorkPage = yield* store.getThreadHistoryPage(
           budgetThread,
           budgetAnchor!.item.deferredWork!.cursor,
@@ -14115,6 +14230,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.isNotNull(firstWorkPage.nextCursor);
         assert.isTrue(decodeThreadHistoryCursor(firstWorkPage.nextCursor!).dt);
+        assert.isAtMost(
+          pagePayloadBytes(firstWorkPage),
+          OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+        );
         // Must have split the 4x ~800 KiB combined replies before exceeding the 2 MiB page budget.
         const firstPageBigCount = (firstWorkPage.messages ?? []).filter((message) =>
           bigReplies.some((reply) => reply.messageId === message.id),
@@ -14122,10 +14241,17 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isAbove(firstPageBigCount, 0);
         assert.isBelow(firstPageBigCount, bigReplies.length);
 
-        // Following the dt=true continuation cursor restores all deferred big replies without loss.
-        const restoredBigMessageIds = new Set(
-          (firstWorkPage.messages ?? []).map((message) => message.id),
-        );
+        // Following the dt=true continuation cursor restores all deferred big replies without loss or repeats.
+        const restoredBudgetItemIds = new Set<string>();
+        const restoredBigMessageIds = new Set<string>();
+        for (const row of firstWorkPage.items) {
+          assert.isFalse(restoredBudgetItemIds.has(String(row.sourceItemId)));
+          restoredBudgetItemIds.add(String(row.sourceItemId));
+        }
+        for (const message of firstWorkPage.messages ?? []) {
+          assert.isFalse(restoredBigMessageIds.has(String(message.id)));
+          restoredBigMessageIds.add(String(message.id));
+        }
         let budgetCursor: string | null = firstWorkPage.nextCursor;
         const seenBudgetCursors = new Set<string>([budgetAnchor!.item.deferredWork!.cursor]);
         while (budgetCursor !== null) {
@@ -14138,7 +14264,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             false,
             "work",
           );
-          for (const message of nextPage.messages ?? []) restoredBigMessageIds.add(message.id);
+          assert.isAtMost(
+            pagePayloadBytes(nextPage),
+            OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+          );
+          for (const row of nextPage.items) {
+            assert.isFalse(restoredBudgetItemIds.has(String(row.sourceItemId)));
+            restoredBudgetItemIds.add(String(row.sourceItemId));
+          }
+          for (const message of nextPage.messages ?? []) {
+            assert.isFalse(restoredBigMessageIds.has(String(message.id)));
+            restoredBigMessageIds.add(String(message.id));
+          }
           if (nextPage.nextCursor !== null) {
             assert.isTrue(decodeThreadHistoryCursor(nextPage.nextCursor).dt);
           }
@@ -14147,6 +14284,335 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         for (const reply of bigReplies) {
           assert.isTrue(restoredBigMessageIds.has(reply.messageId));
         }
+
+        // 5. view=work expansion with dt=true counts backing subagents[] bytes before decoding,
+        // charges each distinct subagent once per page, and preserves dt=true across continuations.
+        const subagentBudgetThread = ThreadId.make("thread:defer-inv:subagent-budget");
+        yield* createThread(subagentBudgetThread, "Backing subagent byte budget");
+        const runSub1 = RunId.make("run:defer-inv:sub:1");
+        const nodeSub1 = NodeId.make("node:defer-inv:sub:1");
+        const promptSub1 = MessageId.make("msg:defer-inv:sub:1:u");
+        yield* createCompletedRun(subagentBudgetThread, runSub1, nodeSub1, promptSub1, 1);
+        ord = 1;
+        yield* addUserPrompt(
+          subagentBudgetThread,
+          runSub1,
+          nodeSub1,
+          promptSub1,
+          ord++,
+          "Run heavy subagents",
+        );
+        for (let i = 0; i < 155; i += 1) {
+          yield* addWork(subagentBudgetThread, runSub1, nodeSub1, ord++);
+        }
+        const largeSubagentPrompt = "s".repeat(650_000);
+        const bigSubagentIds: NodeId[] = [];
+        const bigSubagentItemIds: TurnItemId[] = [];
+        for (let i = 0; i < 4; i += 1) {
+          const subId = NodeId.make(`subagent:defer-inv:budget:${i}`);
+          bigSubagentIds.push(subId);
+          yield* store.apply({
+            id: nextEventId(),
+            type: "subagent.updated",
+            threadId: subagentBudgetThread,
+            runId: runSub1,
+            nodeId: subId,
+            driver,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: subId,
+              threadId: subagentBudgetThread,
+              runId: runSub1,
+              parentNodeId: nodeSub1,
+              origin: "app_owned",
+              createdBy: "agent",
+              driver,
+              providerInstanceId,
+              providerThreadId: null,
+              childThreadId: null,
+              nativeTaskRef: null,
+              prompt: `${i}:${largeSubagentPrompt}`,
+              title: `Heavy subagent ${i}`,
+              model: modelSelection.model,
+              status: "completed",
+              result: "Done",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+          // Emit two turn items referencing subagent 3 (newest) to verify distinct-record charging.
+          const repeatCount = i === 3 ? 2 : 1;
+          for (let r = 0; r < repeatCount; r += 1) {
+            const subItemId = TurnItemId.make(`item:${subagentBudgetThread}:sub:${i}:${r}:${ord}`);
+            bigSubagentItemIds.push(subItemId);
+            yield* store.apply({
+              id: nextEventId(),
+              type: "turn-item.updated",
+              threadId: subagentBudgetThread,
+              runId: runSub1,
+              nodeId: nodeSub1,
+              driver,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: subItemId,
+                type: "subagent",
+                threadId: subagentBudgetThread,
+                runId: runSub1,
+                nodeId: nodeSub1,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: ord++,
+                status: "completed",
+                title: `Heavy subagent ${i}`,
+                subagentId: subId,
+                origin: "app_owned",
+                driver,
+                providerInstanceId,
+                childThreadId: null,
+                prompt: `${i}:${largeSubagentPrompt}`,
+                result: "Done",
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+          }
+        }
+        yield* addWork(subagentBudgetThread, runSub1, nodeSub1, ord++);
+        yield* addAssistant(subagentBudgetThread, runSub1, nodeSub1, ord++, "Subagents finished.");
+        // Start a second run so runSub1's settled subagents defer.
+        const runSub2 = RunId.make("run:defer-inv:sub:2");
+        const nodeSub2 = NodeId.make("node:defer-inv:sub:2");
+        const promptSub2 = MessageId.make("msg:defer-inv:sub:2:u");
+        yield* createCompletedRun(subagentBudgetThread, runSub2, nodeSub2, promptSub2, 2);
+        yield* addUserPrompt(subagentBudgetThread, runSub2, nodeSub2, promptSub2, ord++, "Next");
+        yield* addAssistant(subagentBudgetThread, runSub2, nodeSub2, ord++, "Ok.");
+
+        const subBudgetSnap = yield* store.getThreadSnapshotWindow(subagentBudgetThread, {
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+          deferWork: "turn",
+        });
+        const subBudgetAnchor = subBudgetSnap.projection.visibleTurnItems.find(
+          (row) => row.item.runId === runSub1 && row.item.deferredWork !== undefined,
+        );
+        assert.isDefined(subBudgetAnchor?.item.deferredWork);
+        assert.isTrue(subBudgetAnchor!.item.deferredWork!.deferredTurn);
+
+        const firstSubPage = yield* store.getThreadHistoryPage(
+          subagentBudgetThread,
+          subBudgetAnchor!.item.deferredWork!.cursor,
+          String(subBudgetAnchor!.sourceItemId),
+          false,
+          "work",
+        );
+        // 4 distinct ~650 KiB backing subagents (~2.6 MiB) must split across pages under 2 MiB,
+        // while subagent 3 (referenced twice) is only charged once so 3 distinct (~1.95 MiB) fit on page 1.
+        assert.isNotNull(firstSubPage.nextCursor);
+        assert.isTrue(decodeThreadHistoryCursor(firstSubPage.nextCursor!).dt);
+        assert.isAtMost(
+          pagePayloadBytes(firstSubPage),
+          OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+        );
+        assert.equal((firstSubPage.subagents ?? []).length, 3);
+
+        const restoredSubItemIds = new Set<string>();
+        const restoredBigSubagentIds = new Set<string>();
+        for (const row of firstSubPage.items) {
+          assert.isFalse(restoredSubItemIds.has(String(row.sourceItemId)));
+          restoredSubItemIds.add(String(row.sourceItemId));
+        }
+        for (const subagent of firstSubPage.subagents ?? []) {
+          restoredBigSubagentIds.add(subagent.id);
+        }
+        let subCursor: string | null = firstSubPage.nextCursor;
+        const seenSubCursors = new Set<string>([subBudgetAnchor!.item.deferredWork!.cursor]);
+        while (subCursor !== null) {
+          assert.isFalse(seenSubCursors.has(subCursor));
+          seenSubCursors.add(subCursor);
+          const nextSubPage: OrchestrationV2ThreadHistoryPage = yield* store.getThreadHistoryPage(
+            subagentBudgetThread,
+            subCursor,
+            String(subBudgetAnchor!.sourceItemId),
+            false,
+            "work",
+          );
+          assert.isAtMost(
+            pagePayloadBytes(nextSubPage),
+            OLDER_THREAD_HISTORY_PAGE_POLICY.maxEncodedBytes,
+          );
+          for (const row of nextSubPage.items) {
+            assert.isFalse(restoredSubItemIds.has(String(row.sourceItemId)));
+            restoredSubItemIds.add(String(row.sourceItemId));
+          }
+          for (const subagent of nextSubPage.subagents ?? []) {
+            restoredBigSubagentIds.add(subagent.id);
+          }
+          if (nextSubPage.nextCursor !== null) {
+            assert.isTrue(decodeThreadHistoryCursor(nextSubPage.nextCursor).dt);
+          }
+          subCursor = nextSubPage.nextCursor;
+        }
+        assert.equal(restoredSubItemIds.size, subBudgetAnchor!.item.deferredWork!.itemCount);
+        for (const itemId of bigSubagentItemIds) {
+          assert.isTrue(restoredSubItemIds.has(String(itemId)));
+        }
+        for (const subId of bigSubagentIds) {
+          assert.isTrue(restoredBigSubagentIds.has(subId));
+        }
+
+        // 6. Non-detached jump (which uses readSnapshotTimelineIndex) never extracts assistant text
+        // in the full history index and loads bounded turn-fold classification only for selected runs.
+        const indexThread = ThreadId.make("thread:defer-inv:index-bounded");
+        yield* createThread(indexThread, "Bounded timeline index");
+        ord = 1;
+        // Older foldable run outside the jump target window, carrying large assistant bodies.
+        const runOld = RunId.make("run:defer-inv:idx:old");
+        const nodeOld = NodeId.make("node:defer-inv:idx:old");
+        const promptOld = MessageId.make("msg:defer-inv:idx:old:u");
+        yield* createCompletedRun(indexThread, runOld, nodeOld, promptOld, 1);
+        yield* addUserPrompt(indexThread, runOld, nodeOld, promptOld, ord++, "Old run");
+        for (let i = 0; i < 10; i += 1) {
+          yield* addWork(indexThread, runOld, nodeOld, ord++);
+        }
+        yield* addAssistant(
+          indexThread,
+          runOld,
+          nodeOld,
+          ord++,
+          `Old huge: ${"z".repeat(120_000)}`,
+        );
+        yield* addAssistant(indexThread, runOld, nodeOld, ord++, "Old done.");
+
+        // Selected foldable run in the jump target window, with a substantive answer before a thin sign-off.
+        const runSel = RunId.make("run:defer-inv:idx:sel");
+        const nodeSel = NodeId.make("node:defer-inv:idx:sel");
+        const promptSel = MessageId.make("msg:defer-inv:idx:sel:u");
+        yield* createCompletedRun(indexThread, runSel, nodeSel, promptSel, 2);
+        yield* addUserPrompt(indexThread, runSel, nodeSel, promptSel, ord++, "Selected run");
+        const selAnchorOrd = ord;
+        for (let i = 0; i < 10; i += 1) {
+          yield* addWork(indexThread, runSel, nodeSel, ord++);
+        }
+        const selIntermediate = yield* addAssistant(
+          indexThread,
+          runSel,
+          nodeSel,
+          ord++,
+          "Checking diff...",
+        );
+        const selSubstantive = yield* addAssistant(
+          indexThread,
+          runSel,
+          nodeSel,
+          ord++,
+          `Completed the full review across every contract, store query, and client merge path, verified all wire bounds, and confirmed no duplicate rows remain across pages. ${"Detailed verification notes. ".repeat(15)}`,
+        );
+        yield* addWork(indexThread, runSel, nodeSel, ord++, "mcp__t3-code__watch_pull_request");
+        const selSignoff = yield* addAssistant(indexThread, runSel, nodeSel, ord++, "Watching PR.");
+
+        // Reply-only run after runSel, plus a latest cursor run.
+        const runReplyOnly = RunId.make("run:defer-inv:idx:reply-only");
+        const nodeReplyOnly = NodeId.make("node:defer-inv:idx:reply-only");
+        const promptReplyOnly = MessageId.make("msg:defer-inv:idx:reply-only:u");
+        yield* createCompletedRun(indexThread, runReplyOnly, nodeReplyOnly, promptReplyOnly, 3);
+        const replyOnlyTarget = yield* addUserPrompt(
+          indexThread,
+          runReplyOnly,
+          nodeReplyOnly,
+          promptReplyOnly,
+          ord++,
+          "Quick question",
+        );
+        void replyOnlyTarget;
+        const replyOnlyAns = yield* addAssistant(
+          indexThread,
+          runReplyOnly,
+          nodeReplyOnly,
+          ord++,
+          "Quick answer.",
+        );
+
+        const runTail = RunId.make("run:defer-inv:idx:tail");
+        const nodeTail = NodeId.make("node:defer-inv:idx:tail");
+        const promptTail = MessageId.make("msg:defer-inv:idx:tail:u");
+        yield* createCompletedRun(indexThread, runTail, nodeTail, promptTail, 4);
+        const tailPromptOrd = ord;
+        yield* addUserPrompt(indexThread, runTail, nodeTail, promptTail, ord++, "Tail");
+        yield* addAssistant(indexThread, runTail, nodeTail, ord++, "Tail reply.");
+
+        const tailCursor = encodeThreadHistoryCursor({
+          snapshotSequence: 0,
+          sourceThreadId: indexThread,
+          sourceItemId: TurnItemId.make(`item:${indexThread}:u:${tailPromptOrd}`),
+          position: tailPromptOrd - 1,
+          ordinal: tailPromptOrd,
+        });
+
+        // Non-detached jump to replyOnlyAns uses readSnapshotTimelineIndex; no foldable run is in
+        // the jumped page, so zero turn-fold metadata queries run and the index scan never reads $.text.
+        const noFoldJumpTrace = traceSqlStatements();
+        const noFoldJump = yield* store
+          .getThreadHistoryPage(
+            indexThread,
+            tailCursor,
+            String(replyOnlyAns.messageId),
+            false,
+            "deferred-turns",
+          )
+          .pipe(Effect.withTracer(noFoldJumpTrace.tracer));
+        assert.isTrue(noFoldJump.items.some((row) => row.sourceItemId === replyOnlyAns.itemId));
+        assert.isEmpty(
+          noFoldJumpTrace.statements.filter((stmt) => /json_extract\([^)]*'\$\.text'/.test(stmt)),
+        );
+
+        // Non-detached jump reaching runSel hits the cached lightweight index and loads bounded
+        // turn-fold metadata only for runSel, preserving whole-run parity (retains substantive
+        // answer and sign-off even though retainEntryId is the prompt, defers intermediate reply).
+        const foldJumpTrace = traceSqlStatements();
+        const foldJump = yield* store
+          .getThreadHistoryPage(indexThread, tailCursor, String(promptSel), false, "deferred-turns")
+          .pipe(Effect.withTracer(foldJumpTrace.tracer));
+        const foldJumpIds = new Set(foldJump.items.map((row) => String(row.sourceItemId)));
+        assert.isTrue(foldJumpIds.has(String(selSubstantive.itemId)));
+        assert.isTrue(foldJumpIds.has(String(selSignoff.itemId)));
+        assert.isFalse(foldJumpIds.has(String(selIntermediate.itemId)));
+        assert.isFalse(foldJump.items.some((row) => row.item.runId === runOld));
+        const selAnchor = foldJump.items.find(
+          (row) => row.sourceItemId === `item:${indexThread}:cmd:${selAnchorOrd}`,
+        );
+        assert.isDefined(selAnchor?.item.deferredWork);
+        assert.isTrue(selAnchor!.item.deferredWork!.deferredTurn);
+        // Full timeline index was cached and not re-read; only the scoped run metadata query ran.
+        assert.isEmpty(
+          foldJumpTrace.statements.filter(
+            (stmt) =>
+              stmt.includes("FROM orchestration_v2_projection_turn_items AS item") &&
+              !stmt.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
+          ),
+        );
+        const turnMetaQueries = foldJumpTrace.statements.filter((stmt) =>
+          stmt.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
+        );
+        assert.equal(turnMetaQueries.length, 1);
+
+        // Expanding selAnchor agrees with the jumped page: restores selIntermediate without duplicating retained replies.
+        const selExpanded = yield* store.getThreadHistoryPage(
+          indexThread,
+          selAnchor!.item.deferredWork!.cursor,
+          String(selAnchor!.sourceItemId),
+          false,
+          "work",
+        );
+        const selExpandedIds = new Set(selExpanded.items.map((row) => String(row.sourceItemId)));
+        assert.isTrue(selExpandedIds.has(String(selIntermediate.itemId)));
+        assert.isFalse(selExpandedIds.has(String(selSubstantive.itemId)));
+        assert.isFalse(selExpandedIds.has(String(selSignoff.itemId)));
       }),
   );
 });

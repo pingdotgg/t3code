@@ -1089,4 +1089,119 @@ describe("threadHistoryMerge", () => {
       false,
     );
   });
+
+  it("places older detached-page prompts before a held queued prompt with no visible row", () => {
+    const makeMessage = (
+      id: string,
+      text: string,
+      seconds: number,
+      runId: string,
+    ): OrchestrationV2ConversationMessage => ({
+      id: id as never,
+      threadId: v2ThreadId,
+      runId: runId as never,
+      nodeId: `node-${runId}` as never,
+      role: "user",
+      text,
+      attachments: [],
+      streaming: false,
+      createdAt: DateTime.makeUnsafe(`2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`),
+      updatedAt: DateTime.makeUnsafe(`2026-06-20T00:00:${String(seconds).padStart(2, "0")}.000Z`),
+      createdBy: "user",
+      creationSource: "web",
+    });
+    const makeUserRow = (
+      ordinal: number,
+      id: string,
+      messageId: string,
+      text: string,
+      runId: string,
+    ): OrchestrationV2ProjectedTurnItem => ({
+      position: ordinal,
+      visibility: "local",
+      sourceThreadId: v2ThreadId,
+      sourceItemId: id as never,
+      item: {
+        ...row(ordinal).item,
+        id: id as never,
+        runId: runId as never,
+        type: "user_message",
+        createdBy: "user",
+        creationSource: "web",
+        inputIntent: "turn_start",
+        messageId: messageId as never,
+        text,
+        attachments: [],
+        ordinal,
+      },
+    });
+
+    const workflowMsg: OrchestrationV2ConversationMessage = {
+      ...makeMessage("msg-workflow", "Workflow script", 1, "run-0"),
+      workflowScript: true,
+    };
+    const u1Row = makeUserRow(10, "item-u1", "msg-u1", "First prompt", "run-1");
+    const u1Msg = makeMessage("msg-u1", "First prompt", 10, "run-1");
+    const u2Row = makeUserRow(30, "item-u2", "msg-u2", "Older detached prompt", "run-2");
+    const u2Msg = makeMessage("msg-u2", "Older detached prompt", 30, "run-2");
+    const queuedMsg = makeMessage("msg-queued", "Queued follow-up", 50, "run-queued");
+
+    const holdingQueued: OrchestrationV2ThreadProjection = {
+      ...v2Projection,
+      runs: [
+        {
+          id: "run-queued" as never,
+          threadId: v2ThreadId,
+          ordinal: 4,
+          providerInstanceId: "codex" as never,
+          modelSelection: { instanceId: "codex" as never, model: "gpt-5" },
+          providerThreadId: null,
+          userMessageId: queuedMsg.id,
+          rootNodeId: "node-run-queued" as never,
+          activeAttemptId: null,
+          status: "queued",
+          requestedAt: queuedMsg.createdAt,
+          startedAt: null,
+          completedAt: null,
+          checkpointId: null,
+          contextHandoffId: null,
+        },
+      ],
+      messages: [workflowMsg, u1Msg, queuedMsg],
+      turnItems: [u1Row.item],
+      visibleTurnItems: [u1Row],
+    };
+
+    const withDetachedRow = mergeOlderHistoryIntoProjection(
+      holdingQueued,
+      [u2Row],
+      undefined,
+      true,
+    );
+    const merged = mergeOlderMessagesIntoProjection(withDetachedRow, [u2Msg]);
+
+    expect(merged.messages.map((message) => String(message.id))).toEqual([
+      "msg-workflow",
+      "msg-u1",
+      "msg-u2",
+      "msg-queued",
+    ]);
+    expect(merged.messages.findLast((message) => message.role === "user")?.id).toBe(queuedMsg.id);
+
+    // Even when runs[] omits the queued run and timestamps tie, the older prompt stays before Q.
+    const sameTimestampNoRuns: OrchestrationV2ThreadProjection = {
+      ...holdingQueued,
+      runs: [],
+      messages: [u1Msg, { ...queuedMsg, createdAt: u2Msg.createdAt, updatedAt: u2Msg.createdAt }],
+    };
+    const mergedTied = mergeOlderMessagesIntoProjection(
+      mergeOlderHistoryIntoProjection(sameTimestampNoRuns, [u2Row], undefined, true),
+      [u2Msg],
+    );
+    expect(mergedTied.messages.map((message) => String(message.id))).toEqual([
+      "msg-u1",
+      "msg-u2",
+      "msg-queued",
+    ]);
+  });
 });

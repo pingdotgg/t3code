@@ -373,12 +373,14 @@ type CompletedRunTurnFoldInfo<Row extends HistoryRow> = {
 function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
   items: ReadonlyArray<Row>,
   blocked: ReadonlySet<string>,
+  turnFoldRunKeys?: ReadonlySet<string>,
 ): ReadonlyMap<string, CompletedRunTurnFoldInfo<Row>> {
   const rowsByRunKey = new Map<string, Row[]>();
   for (const row of items) {
     const { item } = row;
     if (item.runId == null || item.runStatus !== "completed" || blocked.has(item.runId)) continue;
     const key = `${row.sourceThreadId}:${item.runId}`;
+    if (turnFoldRunKeys !== undefined && !turnFoldRunKeys.has(key)) continue;
     const list = rowsByRunKey.get(key);
     if (list) list.push(row);
     else rowsByRunKey.set(key, [row]);
@@ -447,18 +449,10 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
   return infoByRunKey;
 }
 
-export function planDeferredWorkGroups<Row extends HistoryRow>(
+function blockedTurnFoldRunIds<Row extends HistoryRow>(
   items: ReadonlyArray<Row>,
-  options?: {
-    readonly inlineLimit?: number | undefined;
-    readonly mode?: DeferredWorkMode | undefined;
-    readonly latestStartedRunId?: string | null | undefined;
-  },
-): ReadonlyArray<DeferredWorkGroup<Row>> {
-  const inlineLimit = options?.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
-  const mode = options?.mode ?? "work";
-  const latestStartedRunId = options?.latestStartedRunId ?? null;
-  const blocked = new Set(
+): ReadonlySet<string> {
+  return new Set(
     items.flatMap(({ item }) =>
       item.runId != null &&
       (((item.type === "run_interrupt_request" || item.type === "run_interrupt_result") &&
@@ -468,8 +462,153 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
         : [],
     ),
   );
+}
+
+export type TurnFoldCandidateRun = {
+  readonly key: string;
+  readonly sourceThreadId: ThreadId;
+  readonly runId: string;
+};
+
+/**
+ * Selects only the completed runs that need turn-fold classification metadata to plan a page
+ * from lightweight identity/ordering rows, avoiding loading reply bodies for runs outside the page.
+ */
+export function selectTurnFoldCandidateRuns<Row extends HistoryRow>(input: {
+  readonly items: ReadonlyArray<Row>;
+  readonly cursor: string;
+  readonly policy: ThreadHistoryPagePolicy;
+  readonly inlineLimit?: number | undefined;
+  readonly retainEntryId?: string | undefined;
+  readonly prefix?: ThreadHistoryPrefix | undefined;
+}): ReadonlyArray<TurnFoldCandidateRun> {
+  const cursorEnd = findCursorEndIndex(input.items, decodeThreadHistoryCursor(input.cursor));
+  if (cursorEnd <= 0) return [];
+  const inlineLimit = input.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
+  const blocked = blockedTurnFoldRunIds(input.items);
+  const segments = new Map<string, number>();
+  const groups = new Map<
+    string,
+    {
+      readonly runKey: string;
+      readonly sourceThreadId: ThreadId;
+      readonly runId: string;
+      readonly rows: Row[];
+    }
+  >();
+  for (const row of input.items) {
+    const { item } = row;
+    if (item.runId == null) continue;
+    const runKey = `${row.sourceThreadId}:${item.runId}`;
+    if (item.type === "user_message") segments.set(runKey, (segments.get(runKey) ?? 0) + 1);
+    if (blocked.has(item.runId)) continue;
+    if (!isFoldableWorkItem(item) && !isFoldableTurnItemCandidate(item)) continue;
+    const key = `${runKey}:${segments.get(runKey) ?? 0}:${item.attemptId ?? ""}`;
+    const group = groups.get(key);
+    if (group) group.rows.push(row);
+    else {
+      groups.set(key, {
+        runKey,
+        sourceThreadId: row.sourceThreadId,
+        runId: item.runId,
+        rows: [row],
+      });
+    }
+  }
+  const potentiallyOmitted = new Set<Row>();
+  const foldableTurnRuns = new Map<string, TurnFoldCandidateRun>();
+  for (const group of groups.values()) {
+    const anchorIndex = group.rows.findIndex((row) => isFoldableWorkItem(row.item));
+    if (anchorIndex < 0) continue;
+    const rows = anchorIndex === 0 ? group.rows : group.rows.slice(anchorIndex);
+    if (rows.length <= inlineLimit) continue;
+    let hasTurnCandidate = false;
+    for (let i = 1; i < rows.length; i += 1) {
+      const row = rows[i]!;
+      if (
+        input.retainEntryId === undefined ||
+        (row.sourceItemId !== input.retainEntryId && row.item.messageId !== input.retainEntryId)
+      ) {
+        potentiallyOmitted.add(row);
+      }
+      if (isFoldableTurnItemCandidate(row.item)) hasTurnCandidate = true;
+    }
+    if (hasTurnCandidate && !foldableTurnRuns.has(group.runKey)) {
+      foldableTurnRuns.set(group.runKey, {
+        key: group.runKey,
+        sourceThreadId: group.sourceThreadId,
+        runId: group.runId,
+      });
+    }
+  }
+  if (foldableTurnRuns.size === 0) return [];
+
+  const candidates = input.items.slice(0, cursorEnd);
+  const turnStarts = threadHistoryTurnStarts(
+    candidates.map((row) => row.item),
+    input.prefix?.startedRuns,
+  );
+  const turnLimit =
+    input.prefix?.hasUserTurn === true ||
+    candidates.some((row) => isThreadHistoryUserTurn(row.item))
+      ? input.policy.maxUserTurns
+      : undefined;
+  const maxItems =
+    turnLimit === undefined
+      ? input.policy.maxItems
+      : (input.policy.maxTurnItems ?? input.policy.maxItems);
+  const maxRawTurns = input.policy.maxRawTurns ?? THREAD_HISTORY_MAX_RAW_TURNS;
+
+  const selected: TurnFoldCandidateRun[] = [];
+  const selectedKeys = new Set<string>();
+  const selectRun = (row: Row | undefined) => {
+    if (row?.item.runId == null) return;
+    const runKey = `${row.sourceThreadId}:${row.item.runId}`;
+    const candidate = foldableTurnRuns.get(runKey);
+    if (candidate !== undefined && !selectedKeys.has(runKey)) {
+      selectedKeys.add(runKey);
+      selected.push(candidate);
+    }
+  };
+  // Include the cursor row's run if it can fold so callers checking whether the cursor row survived agree.
+  selectRun(input.items[cursorEnd]);
+  let definitelyKept = 0;
+  let userTurns = 0;
+  let rawTurns = 0;
+  for (let index = candidates.length - 1; index >= 0; index -= 1) {
+    const row = candidates[index]!;
+    if (
+      definitelyKept > 0 &&
+      (definitelyKept >= maxItems ||
+        (turnLimit !== undefined && (userTurns >= turnLimit || rawTurns >= maxRawTurns)))
+    ) {
+      break;
+    }
+    selectRun(row);
+    if (!potentiallyOmitted.has(row)) definitelyKept += 1;
+    if (isThreadHistoryUserTurn(row.item)) userTurns += 1;
+    if (turnStarts[index]) rawTurns += 1;
+  }
+  return selected;
+}
+
+export function planDeferredWorkGroups<Row extends HistoryRow>(
+  items: ReadonlyArray<Row>,
+  options?: {
+    readonly inlineLimit?: number | undefined;
+    readonly mode?: DeferredWorkMode | undefined;
+    readonly latestStartedRunId?: string | null | undefined;
+    readonly turnFoldRunKeys?: ReadonlySet<string> | undefined;
+  },
+): ReadonlyArray<DeferredWorkGroup<Row>> {
+  const inlineLimit = options?.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
+  const mode = options?.mode ?? "work";
+  const latestStartedRunId = options?.latestStartedRunId ?? null;
+  const blocked = blockedTurnFoldRunIds(items);
   const runInfoByKey =
-    mode === "turn" ? computeCompletedRunTurnFoldInfo(items, blocked) : undefined;
+    mode === "turn"
+      ? computeCompletedRunTurnFoldInfo(items, blocked, options?.turnFoldRunKeys)
+      : undefined;
   const segments = new Map<string, number>();
   const groups = new Map<string, Row[]>();
   for (const row of items) {
@@ -537,8 +676,14 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
   retainEntryId?: string,
   mode: DeferredWorkMode = "work",
   latestStartedRunId?: string | null,
+  turnFoldRunKeys?: ReadonlySet<string>,
 ): Row[] {
-  const groups = planDeferredWorkGroups(items, { inlineLimit, mode, latestStartedRunId });
+  const groups = planDeferredWorkGroups(items, {
+    inlineLimit,
+    mode,
+    latestStartedRunId,
+    turnFoldRunKeys,
+  });
   if (groups.length === 0) return [...items];
   const omitted = new Set<Row>();
   const anchors = new Map<Row, Row>();
@@ -603,6 +748,10 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
       mode: "turn",
       inlineLimit: 0,
       latestStartedRunId: input.latestStartedRunId,
+      turnFoldRunKeys:
+        anchor.item.runId == null
+          ? new Set<string>()
+          : new Set([`${anchor.sourceThreadId}:${anchor.item.runId}`]),
     }).find(
       (candidate) =>
         candidate.anchor.sourceThreadId === anchor.sourceThreadId &&

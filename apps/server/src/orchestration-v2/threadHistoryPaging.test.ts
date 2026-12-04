@@ -24,6 +24,7 @@ import {
   selectHistoryPageFromCursor,
   selectDeferredWorkPage,
   selectRecentTimelineWindow,
+  selectTurnFoldCandidateRuns,
   type SelectTimelinePageResult,
   THREAD_HISTORY_PAGE_POLICY,
 } from "./threadHistoryPaging.ts";
@@ -1629,19 +1630,21 @@ describe("threadHistoryPaging", () => {
     expect(decodeThreadHistoryCursor(noReplyAnchor!.item.deferredWork!.cursor).dt).toBeUndefined();
 
     // 4. Completed run whose only nonblank assistant message has delivery="async" has no terminal boundary:
-    // the async message stays inline, nothing treats it as terminal, and checkpoints stay inline.
+    // the async message stays inline, nothing treats it as terminal, and checkpoints before and after it stay inline.
     const onlyAsyncTimeline = [
       userRow(0),
       ...Array.from({ length: 80 }, (_, i) => workItem(1 + i)),
-      assistantRow(81, ""),
-      assistantRow(82, "Mid-turn async notification", { delivery: "async" }),
-      ...Array.from({ length: 80 }, (_, i) => workItem(83 + i)),
-      checkpointRow(163),
+      checkpointRow(81),
+      assistantRow(82, ""),
+      assistantRow(83, "Mid-turn async notification", { delivery: "async" }),
+      ...Array.from({ length: 80 }, (_, i) => workItem(84 + i)),
+      checkpointRow(164),
     ];
     const foldedOnlyAsync = deferWorkHistoryRows(onlyAsyncTimeline, undefined, undefined, "turn");
     const onlyAsyncIds = new Set(foldedOnlyAsync.map((row) => String(row.sourceItemId)));
-    expect(onlyAsyncIds.has("item-82")).toBe(true);
-    expect(onlyAsyncIds.has("item-163")).toBe(true);
+    expect(onlyAsyncIds.has("item-81")).toBe(true);
+    expect(onlyAsyncIds.has("item-83")).toBe(true);
+    expect(onlyAsyncIds.has("item-164")).toBe(true);
 
     // 5. Trailing async message after a real terminal reply does not make the real terminal reply deferrable.
     const trailingAsyncTimeline = [
@@ -1666,6 +1669,97 @@ describe("threadHistoryPaging", () => {
     expect(trailingAsyncIds.has("item-163")).toBe(true);
     expect(trailingAsyncIds.has("item-164")).toBe(true);
     expect(trailingAsyncIds.has("item-165")).toBe(true);
+  });
+
+  it("selectTurnFoldCandidateRuns picks only foldable runs reachable by the requested page", () => {
+    let ord = 0;
+    const makeLightweightUser = (runId: RunId) => {
+      const i = ord++;
+      return {
+        position: i,
+        visibility: "local" as const,
+        sourceThreadId: THREAD,
+        sourceItemId: TurnItemId.make(`item-${i}`),
+        item: {
+          id: `item-${i}`,
+          type: "user_message" as const,
+          runId,
+          status: "completed" as const,
+          ordinal: i,
+          runStatus: "completed",
+          inputIntent: "turn_start" as const,
+          createdBy: "user" as const,
+        },
+      };
+    };
+    const makeLightweightWork = (runId: RunId) => {
+      const i = ord++;
+      return {
+        position: i,
+        visibility: "local" as const,
+        sourceThreadId: THREAD,
+        sourceItemId: TurnItemId.make(`item-${i}`),
+        item: {
+          id: `item-${i}`,
+          type: "command_execution" as const,
+          runId,
+          status: "completed" as const,
+          ordinal: i,
+          runStatus: "completed",
+          persistentOutput: false,
+        },
+      };
+    };
+    const makeLightweightAssistant = (runId: RunId) => {
+      const i = ord++;
+      return {
+        position: i,
+        visibility: "local" as const,
+        sourceThreadId: THREAD,
+        sourceItemId: TurnItemId.make(`item-${i}`),
+        item: {
+          id: `item-${i}`,
+          type: "assistant_message" as const,
+          runId,
+          status: "completed" as const,
+          ordinal: i,
+          runStatus: "completed",
+        },
+      };
+    };
+    const runOlder = RunId.make("run:older-foldable");
+    const runInPage = RunId.make("run:in-page-foldable");
+    const runReplyOnly = RunId.make("run:reply-only");
+    const runLatest = RunId.make("run:latest");
+    const rows = [
+      makeLightweightUser(runOlder),
+      ...Array.from({ length: 160 }, () => makeLightweightWork(runOlder)),
+      makeLightweightAssistant(runOlder),
+      makeLightweightUser(runInPage),
+      ...Array.from({ length: 160 }, () => makeLightweightWork(runInPage)),
+      makeLightweightAssistant(runInPage),
+      makeLightweightUser(runReplyOnly),
+      ...Array.from({ length: 10 }, () => makeLightweightAssistant(runReplyOnly)),
+      makeLightweightUser(runLatest),
+      makeLightweightAssistant(runLatest),
+    ];
+    const latestUser = rows.find((row) => row.item.runId === runLatest)!;
+    const cursor = encodeThreadHistoryCursor({
+      snapshotSequence: 0,
+      sourceThreadId: THREAD,
+      sourceItemId: latestUser.sourceItemId,
+      position: latestUser.position,
+      ordinal: latestUser.item.ordinal,
+    });
+    const selected = selectTurnFoldCandidateRuns({
+      items: rows,
+      cursor,
+      policy: {
+        ...OLDER_THREAD_HISTORY_PAGE_POLICY,
+        maxUserTurns: 2,
+      },
+    });
+    expect(selected.map((run) => run.runId)).toEqual([runInPage]);
   });
 
   it("validates v1 history cursors via Effect Schema while keeping cursors without dt valid", () => {

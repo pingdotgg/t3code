@@ -287,19 +287,22 @@ export const layer = HttpApiBuilder.group(
               return yield* failEnvironmentInvalidRequest("invalid_history_cursor");
             return yield* failEnvironmentInternal("orchestration_thread_history_failed", cause);
           }
+          const conversationOnly = args.query.view === "conversation";
+          const deferTurns =
+            !conversationOnly && args.query.deferWork === "1" && args.query.deferTurns === "1";
           return yield* threadManagement
             .getThreadHistoryPage(
               args.params.threadId,
               args.query.cursor,
               args.query.throughEntryId,
-              args.query.view === "conversation",
+              conversationOnly,
               args.query.view === "work"
                 ? "work"
                 : args.query.detach === "1"
-                  ? args.query.deferWork === "1" && args.query.deferTurns === "1"
+                  ? deferTurns
                     ? "detached-turns"
                     : "detached"
-                  : args.query.deferWork === "1" && args.query.deferTurns === "1"
+                  : deferTurns
                     ? "deferred-turns"
                     : args.query.deferWork === "1"
                       ? "deferred"

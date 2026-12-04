@@ -38,6 +38,9 @@ const HOUSEKEEPING_TOOL_RE =
   /(?:^|[._:/-])(?:watch_pull_request|unwatch_pull_request|link_pull_requests?|link_issue|t3_background_wait|taskstop|manage_task|t3_preview_close|preview_close|device_close|t3_thread_organize)$/i;
 const MAX_HOUSEKEEPING_TOOLS = 4;
 const MIN_ANSWER_LENGTH = 180;
+// Trimmed replies longer than this fail isThinReply (<=260) and isShortInterimNarration (<320)
+// and exceed the max 1.5x thin-reply ratio (260 * 1.5 = 390).
+export const TURN_FOLD_CLASSIFICATION_TEXT_MAX_CHARS = 400;
 
 function isShortInterimNarration(text: string): boolean {
   return (

@@ -45,6 +45,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { encodeThreadHistoryCursor } from "./threadHistoryPaging.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 class TranscriptTestApi extends HttpApi.make("environment").add(
@@ -724,5 +725,46 @@ it.effect(
       expect(
         turnsAlone.projection.visibleTurnItems.some((r) => r.item.deferredWork !== undefined),
       ).toBe(false);
+
+      const historyCursor = encodeThreadHistoryCursor({
+        snapshotSequence: 0,
+        sourceThreadId: thread.id,
+        sourceItemId: "item:compat:final",
+        position: 162,
+        ordinal: 163,
+      });
+      const historyPage = (query: string) =>
+        Effect.promise(async () => {
+          const response = await handler(
+            new Request(
+              `http://localhost/api/orchestration/threads/${thread.id}/history?cursor=${encodeURIComponent(historyCursor)}${query}`,
+              {
+                headers: { [ORCHESTRATION_PROTOCOL_HEADER]: ORCHESTRATION_PROTOCOL_VERSION_TEXT },
+              },
+            ),
+          );
+          expect(response.status).toBe(200);
+          return (await response.json()) as {
+            readonly items: ReadonlyArray<{
+              readonly sourceItemId: string;
+              readonly item: { readonly deferredWork?: { readonly deferredTurn?: true } };
+            }>;
+          };
+        });
+
+      // Conversation history must use work-only folding even when deferTurns=1 (and detach=1) are set,
+      // because the conversation filter strips command anchors needed to expand deferred replies.
+      for (const extra of ["", "&detach=1"]) {
+        const conversation = yield* historyPage(
+          `&view=conversation&deferWork=1&deferTurns=1${extra}`,
+        );
+        expect(conversation.items.some((r) => r.sourceItemId === "item:compat:mid")).toBe(true);
+        expect(conversation.items.some((r) => r.item.deferredWork !== undefined)).toBe(false);
+
+        const activity = yield* historyPage(`&deferWork=1&deferTurns=1${extra}`);
+        expect(activity.items.some((r) => r.sourceItemId === "item:compat:mid")).toBe(false);
+        const activityAnchor = activity.items.find((r) => r.item.deferredWork !== undefined);
+        expect(activityAnchor?.item.deferredWork?.deferredTurn).toBe(true);
+      }
     }),
 );

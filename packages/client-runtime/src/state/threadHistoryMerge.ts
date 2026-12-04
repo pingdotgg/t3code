@@ -280,13 +280,37 @@ export function mergeOlderMessagesIntoProjection(
   if (added.length === 0) return projection;
   const ordinalByMessageId = new Map<string, number>();
   for (const row of projection.visibleTurnItems) {
-    if (
-      (row.item.type === "user_message" || row.item.type === "assistant_message") &&
-      !ordinalByMessageId.has(row.item.messageId)
-    ) {
-      ordinalByMessageId.set(row.item.messageId, row.item.ordinal);
+    if (row.item.type === "user_message" || row.item.type === "assistant_message") {
+      const existing = ordinalByMessageId.get(row.item.messageId);
+      if (existing === undefined || row.item.ordinal < existing) {
+        ordinalByMessageId.set(row.item.messageId, row.item.ordinal);
+      }
     }
   }
+  for (const item of projection.turnItems) {
+    if (
+      (item.type === "user_message" || item.type === "assistant_message") &&
+      (item.runId === null || !rolledBackRuns.has(item.runId))
+    ) {
+      const existing = ordinalByMessageId.get(item.messageId);
+      if (existing === undefined || item.ordinal < existing) {
+        ordinalByMessageId.set(item.messageId, item.ordinal);
+      }
+    }
+  }
+  const runOrdinalById = new Map<string, number>();
+  const unstartedRunIds = new Set<string>();
+  const unstartedUserMessageIds = new Set<string>();
+  for (const run of projection.runs) {
+    runOrdinalById.set(run.id, run.ordinal);
+    if (run.status === "queued" || (run.startedAt === null && run.status !== "rolled_back")) {
+      unstartedRunIds.add(run.id);
+      unstartedUserMessageIds.add(run.userMessageId);
+    }
+  }
+  const isUnstartedMessage = (message: OrchestrationV2ConversationMessage): boolean =>
+    unstartedUserMessageIds.has(message.id) ||
+    (message.runId !== null && unstartedRunIds.has(message.runId));
   const withoutOrdinal: OrchestrationV2ConversationMessage[] = [];
   const withOrdinal: Array<{
     readonly message: OrchestrationV2ConversationMessage;
@@ -305,14 +329,45 @@ export function mergeOlderMessagesIntoProjection(
     if (createdDelta !== 0) return createdDelta;
     return left.message.id < right.message.id ? -1 : left.message.id > right.message.id ? 1 : 0;
   });
+  const shouldFlushBefore = (
+    candidate: { readonly message: OrchestrationV2ConversationMessage; readonly ordinal: number },
+    existing: OrchestrationV2ConversationMessage,
+    existingOrdinal: number | undefined,
+  ): boolean => {
+    if (existingOrdinal !== undefined) {
+      if (candidate.ordinal !== existingOrdinal) return candidate.ordinal < existingOrdinal;
+      const createdDelta =
+        DateTime.toEpochMillis(candidate.message.createdAt) -
+        DateTime.toEpochMillis(existing.createdAt);
+      if (createdDelta !== 0) return createdDelta < 0;
+      return candidate.message.id < existing.id;
+    }
+    if (isUnstartedMessage(existing)) return true;
+    const existingRunOrdinal =
+      existing.runId === null ? undefined : runOrdinalById.get(existing.runId);
+    const candidateRunOrdinal =
+      candidate.message.runId === null ? undefined : runOrdinalById.get(candidate.message.runId);
+    if (
+      existingRunOrdinal !== undefined &&
+      candidateRunOrdinal !== undefined &&
+      candidateRunOrdinal !== existingRunOrdinal
+    ) {
+      return candidateRunOrdinal < existingRunOrdinal;
+    }
+    return (
+      DateTime.toEpochMillis(candidate.message.createdAt) <=
+      DateTime.toEpochMillis(existing.createdAt)
+    );
+  };
   const merged: OrchestrationV2ConversationMessage[] = [...withoutOrdinal];
   let next = 0;
   for (const existing of projection.messages) {
     const existingOrdinal = ordinalByMessageId.get(existing.id);
-    if (existingOrdinal !== undefined) {
-      while (next < withOrdinal.length && withOrdinal[next]!.ordinal < existingOrdinal) {
-        merged.push(withOrdinal[next++]!.message);
-      }
+    while (
+      next < withOrdinal.length &&
+      shouldFlushBefore(withOrdinal[next]!, existing, existingOrdinal)
+    ) {
+      merged.push(withOrdinal[next++]!.message);
     }
     merged.push(existing);
   }
