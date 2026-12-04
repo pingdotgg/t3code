@@ -472,7 +472,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const previewEndInset = canvas?.previewEndInset;
   const contentInsetEndAdjustment =
     previewEndInset == null ? composerInsetEnd : Math.max(composerInsetEnd, previewEndInset);
+  const listIdentityKey = displayThreadKey ?? routeThreadKey;
   const [stopPhase, setStopPhase] = useStopPhase({
+    threadKey: listIdentityKey,
     runId: latestRun?.runId ?? null,
     canInterrupt,
     canOperateThread,
@@ -485,7 +487,6 @@ const ConversationTimeline = memo(function ConversationTimeline({
         onInterrupt();
       }
     : undefined;
-  const listIdentityKey = displayThreadKey ?? routeThreadKey;
   // Snapshot restore positions on identity changes; ongoing scroll writes must not move them.
   // Find open at the opening is part of the snapshot: opening find later
   // announces its own navigation (threadFindStore's announceOpening).

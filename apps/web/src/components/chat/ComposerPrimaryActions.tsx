@@ -103,14 +103,20 @@ const preventPointerFocus: PointerEventHandler<HTMLElement> = (event) => {
 export type StopPhase = "pending" | "timedOut" | "landed" | null;
 
 export function useStopPhase(input: {
+  threadKey?: string;
   runId: string | null;
   canInterrupt: boolean;
   canOperateThread: boolean;
 }) {
-  const { runId, canInterrupt, canOperateThread } = input;
+  const { threadKey, runId, canInterrupt, canOperateThread } = input;
   const [stopPhase, setStopPhase] = useState<StopPhase>(null);
   const [stopRunId, setStopRunId] = useState(runId);
-  if (runId !== null && stopRunId !== runId) {
+  const [stopThreadKey, setStopThreadKey] = useState(threadKey);
+  if (threadKey !== stopThreadKey) {
+    setStopThreadKey(threadKey);
+    setStopRunId(runId);
+    setStopPhase(null);
+  } else if (runId !== null && stopRunId !== runId) {
     setStopRunId(runId);
     setStopPhase(null);
   } else if (canOperateThread) {

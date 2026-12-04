@@ -3888,7 +3888,8 @@ export default function ChatView(props: ChatViewProps) {
                     isResuming ||
                     isRevertingCheckpoint ||
                     threadDetailLoading ||
-                    activeEnvironmentUnavailable
+                    activeEnvironmentUnavailable ||
+                    threadHandoffSendBlockReason(activeThreadShell, messages) !== null
                   }
                   onResume={onComposerResumeStable}
                   awaitingUser={
