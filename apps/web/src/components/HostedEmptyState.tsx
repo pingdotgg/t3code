@@ -1,15 +1,24 @@
 import { useAuth } from "@clerk/react";
+import { useAtomValue } from "@effect/atom-react";
+import { managedRelaySessionAtom } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { T, Var } from "gt-react";
 import { CheckIcon } from "lucide-react";
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useState } from "react";
 
 import { APP_DISPLAY_NAME, DESKTOP_DOWNLOAD_URL } from "~/branding";
+import { ensureManagedRelaySandboxCommand } from "~/cloud/managedRelayState";
 import { hasCloudPublicConfig } from "~/cloud/publicConfig";
 import { isElectron } from "../env";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 import { useRelayEnvironmentDiscovery } from "../state/environments";
+import { useAtomCommand } from "../state/use-atom-command";
+import {
+  INITIAL_SANDBOX_SETUP_STATE,
+  nextSandboxSetupStep,
+  type SandboxSetupCard,
+} from "./HostedEmptyState.logic";
 import { InstallT3Commands } from "./InstallT3Commands";
 import { retryClerkLoad, useClerkLoadFailed } from "./clerk/clerkLoadFailure";
 import { useT3ConnectAuthPrompt } from "./clerk/useT3ConnectAuthPrompt";
@@ -56,14 +65,92 @@ export function HostedEmptyState() {
                 <T>Open Environments</T>
               </Button>
             ) : (
-              <ol className="w-full space-y-4 text-left">
-                {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
-              </ol>
+              <>
+                {cloudEnabled ? <SandboxSetupCard /> : null}
+                <ol className="w-full space-y-4 text-left">
+                  {cloudEnabled ? <T3ConnectSteps /> : <PairingSteps />}
+                </ol>
+              </>
             )}
           </EmptyContent>
         </Empty>
       </div>
     </SidebarInset>
+  );
+}
+
+/**
+ * Asks the relay after sign-in to create or wake the account's cloud workspace. Shows the device
+ * code to approve while the workspace waits for it, the card alone while it starts without one,
+ * and nothing otherwise.
+ */
+function SandboxSetupCard() {
+  const accountId = useAtomValue(managedRelaySessionAtom)?.accountId ?? null;
+  const ensureSandbox = useAtomCommand(ensureManagedRelaySandboxCommand, {
+    reportFailure: false,
+    reportDefect: false,
+  });
+  const ensure = useEffectEvent((id: string) => ensureSandbox({ accountId: id }));
+  // Kept with the account it was fetched for, so one account's code is never shown to another.
+  const [shown, setShown] = useState<{
+    readonly accountId: string;
+    readonly card: SandboxSetupCard;
+  } | null>(null);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Runs a relay command on a timer while this screen is mounted. The call creates the workspace, so it is not a query an atom can refetch.
+  useEffect(() => {
+    if (accountId === null) return;
+    let active = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let state = INITIAL_SANDBOX_SETUP_STATE;
+    const run = async () => {
+      const result = await ensure(accountId);
+      if (!active) return;
+      const step = nextSandboxSetupStep(state, result._tag === "Success" ? result.value : null);
+      if (step.state.card !== state.card) {
+        const card = step.state.card;
+        setShown(card === null ? null : { accountId, card });
+      }
+      state = step.state;
+      if (step.askAgainInMs !== null) {
+        timer = setTimeout(() => void run(), step.askAgainInMs);
+      }
+    };
+    void run();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [accountId]);
+
+  if (accountId === null || shown === null || shown.accountId !== accountId) return null;
+  const { approval } = shown.card;
+  return (
+    <div className="w-full rounded-xl border border-border/70 bg-muted/35 p-3 text-left">
+      <p className="font-medium">
+        <T>Your workspace is being prepared</T>
+      </p>
+      {approval === null ? null : (
+        <>
+          <p className="mt-1 text-xs text-muted-foreground">
+            <T>
+              Approve it to finish. The page shows the code{" "}
+              <code className="font-mono text-foreground">
+                <Var>{approval.userCode}</Var>
+              </code>
+              .
+            </T>
+          </p>
+          <Button
+            size="sm"
+            className="mt-3"
+            render={<a href={approval.verificationUri} target="_blank" rel="noreferrer noopener" />}
+          >
+            <T>Approve workspace</T>
+          </Button>
+        </>
+      )}
+    </div>
   );
 }
 

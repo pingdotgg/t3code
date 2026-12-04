@@ -15,6 +15,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import { SandboxEnsureResult } from "./sandbox.ts";
 
 export const RelayAgentAwarenessPlatform = Schema.Literals(["ios", "android"]);
 export type RelayAgentAwarenessPlatform = typeof RelayAgentAwarenessPlatform.Type;
@@ -1135,6 +1136,16 @@ const RelayClientGroup = HttpApiGroup.make("client")
       .annotate(
         OpenApi.Description,
         "Deletes the provisioned Cloudflare tunnel while keeping the environment link and its hostname reservation, so a later link re-provisions the tunnel under the same URL. Environments call this when they shut down; Cloudflare bills per provisioned tunnel, so idle tunnels should not outlive their environment.",
+      ),
+    HttpApiEndpoint.post("ensureSandbox", "/v1/sandbox/ensure", {
+      headers: RelayBearerRequestHeaders,
+      success: SandboxEnsureResult,
+      error: RelayAuthAndInternalErrors,
+    })
+      .annotate(OpenApi.Summary, "Ensure the account's cloud sandbox")
+      .annotate(
+        OpenApi.Description,
+        "Creates or wakes the signed-in account's own sandbox where the relay runs one. `needs_approval` carries the T3 Connect device code the account approves to link it; `starting` means ask again.",
       ),
     HttpApiEndpoint.get("getT3ChatLink", "/v1/client/t3chat-link", {
       headers: RelayBearerRequestHeaders,

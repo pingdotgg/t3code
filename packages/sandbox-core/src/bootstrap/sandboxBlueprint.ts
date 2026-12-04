@@ -148,9 +148,113 @@ export function buildT3ConnectLinkArgv(input: {
   ];
 }
 
+const shellQuote = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
+
+interface LinkThenServeInput {
+  readonly environmentId: EnvironmentId;
+  readonly port?: number;
+  readonly localStateRoot?: string;
+}
+
+const linkThenServePidPath = (input: LinkThenServeInput): string =>
+  `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata/link-then-serve.pid`;
+
+/** Where the approval prompt of the running link-then-serve process is kept for later callers. */
+export const linkThenServePromptPath = (input: LinkThenServeInput): string =>
+  `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata/link-then-serve.prompt`;
+
+/** The lock directory one call holds while it checks, starts and records the process. */
+const linkThenServeLockPath = (input: LinkThenServeInput): string =>
+  `${sandboxStateBaseDir(input.environmentId, input.localStateRoot)}/userdata/link-then-serve.lock`;
+
+/** Longer than one call holds the lock, so a lock left by a call that died is taken over. */
+const LINK_THEN_SERVE_LOCK_STALE_SECONDS = 60;
+
+/**
+ * Exits 0 when the linked credential belongs to the account in `T3_SANDBOX_OWNER_USER_ID`. Reads
+ * the token the CLI stored (`apps/server/src/cloud/CliTokenManager.ts`): its access token is a
+ * JWT whose `sub` is the account id. Anything unreadable counts as a different account.
+ */
+const VERIFY_LINKED_OWNER_SCRIPT =
+  'try{const t=JSON.parse(require("node:fs").readFileSync(process.argv[1],"utf8"));' +
+  'const s=JSON.parse(Buffer.from(t.accessToken.split(".")[1],"base64url").toString("utf8")).sub;' +
+  'process.exit(typeof s==="string"&&s!==""&&s===process.env.T3_SANDBOX_OWNER_USER_ID?0:1)}' +
+  "catch{process.exit(1)}";
+
+/**
+ * One process that links and, once approved, becomes the server (`exec`) under the same pid,
+ * which is written to a pid file; TERM stops either half. Anyone holding the device code can
+ * approve it, so the server starts only when the linked account is `ownerUserId`; another
+ * account is signed out again.
+ */
+export function buildT3LinkThenServeArgv(
+  input: LinkThenServeInput & { readonly ownerUserId: string },
+): readonly [string, ...Array<string>] {
+  const baseDir = sandboxStateBaseDir(input.environmentId, input.localStateRoot);
+  const link = buildT3ConnectLinkArgv(input).map(shellQuote).join(" ");
+  const serve = buildT3ServerArgv(input).map(shellQuote).join(" ");
+  const logout = ["t3", "connect", "logout", "--base-dir", baseDir].map(shellQuote).join(" ");
+  const verify = `T3_SANDBOX_OWNER_USER_ID=${shellQuote(input.ownerUserId)} node -e ${shellQuote(VERIFY_LINKED_OWNER_SCRIPT)} ${shellQuote(`${baseDir}/userdata/secrets/cloud-cli-oauth-token.bin`)}`;
+  return [
+    "bash",
+    "-lc",
+    `echo $$ > ${shellQuote(linkThenServePidPath(input))}; ${link} & link=$!; trap 'kill "$link" 2>/dev/null; exit 143' TERM; wait "$link" || exit 1; ` +
+      `if ! ${verify}; then echo 'Linked by another account; signing out.' >&2; ${logout}; exit 1; fi; exec ${serve}`,
+  ];
+}
+
+/**
+ * Exits 0 while the link-then-serve process is alive. With `stop`, ends it and removes its pid
+ * and prompt files instead. The command line is checked so a pid reused after a restart is left
+ * alone.
+ */
+export function buildT3LinkThenServeCheckArgv(
+  input: LinkThenServeInput & { readonly stop?: boolean },
+): readonly [string, ...Array<string>] {
+  const pidPath = shellQuote(linkThenServePidPath(input));
+  const alive = `pid=$(cat ${pidPath} 2>/dev/null) && grep -qa -- --base-dir "/proc/$pid/cmdline"`;
+  return [
+    "bash",
+    "-c",
+    input.stop
+      ? `${alive} && kill "$pid"; rm -f ${pidPath} ${shellQuote(linkThenServePromptPath(input))}`
+      : alive,
+  ];
+}
+
+/**
+ * Takes the lock that keeps two calls from each starting a process: exits 0 for the one call
+ * that made the lock directory (`mkdir` is atomic), 1 for the others. With `release`, removes it.
+ */
+export function buildT3LinkThenServeLockArgv(
+  input: LinkThenServeInput & { readonly release?: boolean },
+): readonly [string, ...Array<string>] {
+  const lock = shellQuote(linkThenServeLockPath(input));
+  return [
+    "bash",
+    "-c",
+    input.release
+      ? `rmdir ${lock} 2>/dev/null; true`
+      : `mkdir ${lock} 2>/dev/null && exit 0; ` +
+        `age=$(( $(date +%s) - $(stat -c %Y ${lock} 2>/dev/null || echo 0) )); ` +
+        `[ "$age" -gt ${LINK_THEN_SERVE_LOCK_STALE_SECONDS} ] && rmdir ${lock} 2>/dev/null; mkdir ${lock} 2>/dev/null`,
+  ];
+}
+
 const CONNECT_LINK_URL_RE = /^\s*(https:\/\/\S+)\s*$/mu;
 // The code line must end in a newline so a chunk cut inside the code does not match a prefix.
 const CONNECT_LINK_CODE_RE = /^Code:[ \t]*(\S+)[ \t]*\r?\n/mu;
+
+// Printed once the CLI holds a credential: after the code is approved, or at once when it has one.
+const CONNECT_LINK_AUTHORIZED_RE = /^✓ Authorized/mu;
+
+/**
+ * Whether `t3 connect link` output shows it authorized without asking for approval, as it does
+ * when the state dir already holds a valid credential.
+ */
+export function isConnectLinkAuthorizedWithoutPrompt(output: string): boolean {
+  return parseConnectLinkPrompt(output) === undefined && CONNECT_LINK_AUTHORIZED_RE.test(output);
+}
 
 /**
  * Extracts the device-authorization URL and user code printed by `t3 connect link --headless`

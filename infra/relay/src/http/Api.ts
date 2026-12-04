@@ -21,6 +21,7 @@ import * as HttpTraceContext from "effect/http/HttpTraceContext";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiError from "effect/http-api/HttpApiError";
 import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+import { sandboxEnvironmentIdForUser } from "@t3tools/shared/sandboxEnvironmentId";
 import * as HttpObservability from "@t3tools/shared/httpObservability";
 
 import {
@@ -66,6 +67,7 @@ import * as DpopProofs from "../auth/DpopProofs.ts";
 import * as RelayTokens from "../auth/RelayTokens.ts";
 import * as EnvironmentCredentials from "../environments/EnvironmentCredentials.ts";
 import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import * as EnvironmentWakeClient from "../environments/EnvironmentWakeClient.ts";
 import * as HeldHooks from "../hooks/HeldHooks.ts";
 import * as HookInbox from "../hooks/HookInbox.ts";
 import * as LiveActivities from "../agentActivity/LiveActivities.ts";
@@ -816,7 +818,30 @@ export const layerClientApi = HttpApiBuilder.group(
     const devices = yield* Devices.Devices;
     const t3Chat = yield* T3ChatAccounts.T3ChatAccounts;
     const tunnelLimits = yield* ManagedTunnelLimits.ManagedTunnelLimits;
+    const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
     return handlers
+      .handle(
+        "ensureSandbox",
+        Effect.fn("relay.api.client.ensureSandbox")(
+          function* () {
+            // Only the caller's own account id reaches the wake worker, so a caller can create,
+            // wake or re-link no sandbox but their own.
+            const { userId } = yield* RelayClientPrincipal;
+            const link = yield* links.getForUser({
+              userId,
+              environmentId: sandboxEnvironmentIdForUser(userId),
+            });
+            return yield* sandboxes.ensureSandbox({ userId, linked: link !== null });
+          },
+          Effect.catchTags({
+            SandboxEnsureError: (error) =>
+              Effect.logWarning("Sandbox ensure failed", { reason: error.reason }).pipe(
+                Effect.andThen(relayInternalErrorResponse("upstream_unavailable")),
+              ),
+          }),
+          mapRelayCommonApiErrors("not_authorized"),
+        ),
+      )
       .handle(
         "listEnvironments",
         Effect.fn("relay.api.client.listEnvironments")(function* () {

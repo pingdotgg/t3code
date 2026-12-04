@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
-import { EnvironmentWakeRpcError } from "@t3tools/contracts/sandbox";
+import { EnvironmentId } from "@t3tools/contracts";
+import { EnvironmentWakeRpcError, SandboxEnsureRpcError } from "@t3tools/contracts/sandbox";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Result from "effect/Result";
@@ -52,6 +53,18 @@ describe("EnvironmentWakeClient.layerRpc", () => {
               }),
             )
           : Effect.succeed(target.environmentId === "env-sandbox"),
+      ensureSandbox: (request) =>
+        request.userId === "user-create-fails"
+          ? Effect.fail(
+              new SandboxEnsureRpcError({
+                environmentId: "env-1",
+                reason: "create_failed",
+                detail: "quota",
+              }),
+            )
+          : request.userId === "user-binding-rejects"
+            ? Effect.die(new Error("service binding fetch rejected"))
+            : Effect.succeed({ status: "ready", environmentId: EnvironmentId.make("env-1") }),
     };
 
     return Effect.gen(function* () {
@@ -88,8 +101,50 @@ describe("EnvironmentWakeClient.layerRpc", () => {
       expect(
         yield* wakeClient.retainIdleTunnel({ userId: "user-1", environmentId: "env-rpc-down" }),
       ).toBe(true);
+
+      const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
+      expect(yield* sandboxes.ensureSandbox({ userId: "user-1", linked: true })).toEqual({
+        status: "ready",
+        environmentId: "env-1",
+      });
+      for (const [userId, reason] of [
+        ["user-create-fails", "create_failed"],
+        ["user-binding-rejects", "rpc_failed"],
+      ] as const) {
+        const failed = yield* Effect.result(sandboxes.ensureSandbox({ userId, linked: false }));
+        expect(Result.isFailure(failed) && failed.failure.reason).toBe(reason);
+      }
     }).pipe(Effect.provide(EnvironmentWakeClient.layerRpc(rpcClient)));
   });
+
+  it.effect("answers unavailable on a relay without a wake worker", () =>
+    Effect.gen(function* () {
+      const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
+      expect(yield* sandboxes.ensureSandbox({ userId: "user-1", linked: false })).toEqual({
+        status: "unavailable",
+      });
+    }).pipe(Effect.provide(EnvironmentWakeClient.layerNoop)),
+  );
+
+  it.effect("fails an ensure that outlasts its deadline", () =>
+    Effect.gen(function* () {
+      const sandboxes = yield* EnvironmentWakeClient.SandboxEnsureClient;
+      const ensure = yield* Effect.forkChild(
+        Effect.result(sandboxes.ensureSandbox({ userId: "user-1", linked: false })),
+      );
+      yield* TestClock.adjust("60 seconds");
+      const result = yield* Fiber.join(ensure);
+      expect(Result.isFailure(result) && result.failure.reason).toBe("timed_out");
+    }).pipe(
+      Effect.provide(
+        EnvironmentWakeClient.layerRpc({
+          wake: () => Effect.never,
+          retainIdleTunnel: () => Effect.never,
+          ensureSandbox: () => Effect.never,
+        }),
+      ),
+    ),
+  );
 
   it.effect("connects without a wake when the wake RPC stalls", () =>
     Effect.gen(function* () {
@@ -104,6 +159,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         EnvironmentWakeClient.layerRpc({
           wake: () => Effect.never,
           retainIdleTunnel: () => Effect.never,
+          ensureSandbox: () => Effect.never,
         }),
       ),
     ),
@@ -122,6 +178,7 @@ describe("EnvironmentWakeClient.layerRpc", () => {
         EnvironmentWakeClient.layerRpc({
           wake: () => Effect.never,
           retainIdleTunnel: () => Effect.never,
+          ensureSandbox: () => Effect.never,
         }),
       ),
     ),

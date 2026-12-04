@@ -247,6 +247,10 @@
       "types": "./src/telemetryId.ts",
       "import": "./src/telemetryId.ts"
     },
+    "./sandboxEnvironmentId": {
+      "types": "./src/sandboxEnvironmentId.ts",
+      "import": "./src/sandboxEnvironmentId.ts"
+    },
     "./relayAuth": {
       "types": "./src/relayAuth.ts",
       "import": "./src/relayAuth.ts"

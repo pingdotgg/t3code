@@ -5,6 +5,9 @@ import {
   type EnvironmentWakeResult,
   type EnvironmentWakeRpcs,
   type EnvironmentWakeTarget,
+  type SandboxEnsureRequest,
+  type SandboxEnsureResult,
+  type SandboxEnsureRpcError,
 } from "@t3tools/contracts/sandbox";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -32,6 +35,18 @@ export class EnvironmentWakeError extends Schema.TaggedError<EnvironmentWakeErro
   }
 }
 
+export class SandboxEnsureError extends Schema.TaggedError<SandboxEnsureError>()(
+  "SandboxEnsureError",
+  {
+    reason: Schema.String,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message(): string {
+    return `Sandbox could not be ensured: ${this.reason}`;
+  }
+}
+
 export type EnvironmentWakeRpcClient = RpcClient.RpcClient<
   RpcGroup.Rpcs<typeof EnvironmentWakeRpcs>,
   RpcClientError.RpcClientError
@@ -47,6 +62,9 @@ export interface EnvironmentWakeRpcInvoker {
   readonly retainIdleTunnel: (
     target: EnvironmentWakeTarget,
   ) => Effect.Effect<boolean, RpcClientError.RpcClientError>;
+  readonly ensureSandbox: (
+    request: SandboxEnsureRequest,
+  ) => Effect.Effect<SandboxEnsureResult, SandboxEnsureRpcError | RpcClientError.RpcClientError>;
 }
 
 /**
@@ -68,7 +86,20 @@ export class EnvironmentWakeClient extends Context.Service<
   }
 >()("t3code-relay/environments/EnvironmentWakeClient") {}
 
-export const layerNoop = Layer.succeed(
+/**
+ * Creates, wakes or re-links an account's own sandbox through the same worker. Stock relays
+ * answer `unavailable`.
+ */
+export class SandboxEnsureClient extends Context.Service<
+  SandboxEnsureClient,
+  {
+    readonly ensureSandbox: (
+      request: SandboxEnsureRequest,
+    ) => Effect.Effect<SandboxEnsureResult, SandboxEnsureError>;
+  }
+>()("t3code-relay/environments/EnvironmentWakeClient/SandboxEnsureClient") {}
+
+const layerWakeNoop = Layer.succeed(
   EnvironmentWakeClient,
   EnvironmentWakeClient.of({
     wake: Effect.fn("EnvironmentWakeClient.wake")(() =>
@@ -80,16 +111,34 @@ export const layerNoop = Layer.succeed(
   }),
 );
 
+export const layerNoop = Layer.merge(
+  layerWakeNoop,
+  Layer.succeed(
+    SandboxEnsureClient,
+    SandboxEnsureClient.of({
+      ensureSandbox: Effect.fn("SandboxEnsureClient.ensureSandbox")(() =>
+        Effect.succeed({ status: "unavailable" as const }),
+      ),
+    }),
+  ),
+);
+
 const isEnvironmentWakeRpcError = Schema.is(EnvironmentWakeRpcError);
 
 /** With the 10 s credential mint that follows, stays inside the client's 25 s connect deadline. */
 const WAKE_RPC_TIMEOUT = Duration.seconds(14);
+
+/** A first call creates the sandbox and waits for its device code. */
+const ENSURE_SANDBOX_RPC_TIMEOUT = Duration.seconds(60);
 
 /**
  * Adapts a bound `EnvironmentWakeRpcs` RPC client (e.g. from
  * `Cloudflare.RpcWorker.bind(SandboxWakeWorker)`) into `EnvironmentWakeClient`.
  */
 export const layerRpc = (client: EnvironmentWakeRpcInvoker) =>
+  Layer.merge(layerWakeRpc(client), layerSandboxEnsureRpc(client));
+
+const layerWakeRpc = (client: EnvironmentWakeRpcInvoker) =>
   Layer.succeed(
     EnvironmentWakeClient,
     EnvironmentWakeClient.of({
@@ -135,6 +184,34 @@ export const layerRpc = (client: EnvironmentWakeRpcInvoker) =>
               environmentId: target.environmentId,
               error: String(error),
             }).pipe(Effect.as(true)),
+          ),
+        );
+      }),
+    }),
+  );
+
+const layerSandboxEnsureRpc = (client: EnvironmentWakeRpcInvoker) =>
+  Layer.succeed(
+    SandboxEnsureClient,
+    SandboxEnsureClient.of({
+      ensureSandbox: Effect.fn("SandboxEnsureClient.ensureSandbox")(function* (request) {
+        return yield* client.ensureSandbox(request).pipe(
+          Effect.timeoutOption(ENSURE_SANDBOX_RPC_TIMEOUT),
+          Effect.flatMap(
+            Option.match({
+              onNone: () => Effect.fail(new SandboxEnsureError({ reason: "timed_out" })),
+              onSome: (result) => Effect.succeed(result),
+            }),
+          ),
+          Effect.catchTags({
+            SandboxEnsureRpcError: (cause) =>
+              Effect.fail(new SandboxEnsureError({ reason: cause.reason, cause })),
+            RpcClientError: (cause) =>
+              Effect.fail(new SandboxEnsureError({ reason: "rpc_failed", cause })),
+          }),
+          // A rejected service-binding fetch surfaces as a defect, not as an RPC error.
+          Effect.catchDefect((cause) =>
+            Effect.fail(new SandboxEnsureError({ reason: "rpc_failed", cause })),
           ),
         );
       }),
