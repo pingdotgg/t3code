@@ -900,7 +900,7 @@ function TerminalSessionViewport({
         };
         return writeInput(
           data,
-          async (chunk, framing) => {
+          async (chunk, framing, cancelled) => {
             if (terminalRef.current !== terminal) return "not-dispatched";
             const currentSession = appAtomRegistry.get(terminalSessionAtom);
             if (
@@ -930,7 +930,8 @@ function TerminalSessionViewport({
             if (
               terminalRef.current === terminal &&
               !isAtomCommandInterrupted(result) &&
-              !staleSession
+              !staleSession &&
+              !cancelled?.()
             ) {
               report(thrownErrorMessage(error, m) ?? fallbackError);
             }
