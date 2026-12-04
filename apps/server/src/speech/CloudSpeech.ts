@@ -23,6 +23,7 @@ import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as ServerSettings from "../serverSettings.ts";
 import { requireSettingsSecret } from "../secrets/settingsSecretValue.ts";
+import { createSpeechAudio } from "./audio.ts";
 import { applySpeechAliases, speechRecognitionWords } from "./customWords.ts";
 import { removeSpeechFillerWords } from "./fillerWords.ts";
 import { decodeSpeechPcm, SpeechInvalidAudioError } from "./SpeechService.ts";
@@ -64,6 +65,30 @@ function wave(samples: Float32Array) {
     view.setInt16(44 + index * 2, Math.round(sample * (sample < 0 ? 32768 : 32767)), true);
   }
   return buffer;
+}
+
+// Cloud dictation has no Silero session, so a level gate drives the same capture filter.
+const SPEECH_FRAME = 512;
+const SPEECH_RMS = 0.005;
+function withoutSilence(samples: Float32Array) {
+  const audio = createSpeechAudio({
+    frameSamples: SPEECH_FRAME,
+    filterSilence: true,
+    nativeStreaming: false,
+    longForm: true,
+    maxAudioMs: 0,
+  });
+  audio.append(samples);
+  const scores: number[] = [];
+  for (let at = 0; at < samples.length; at += SPEECH_FRAME) {
+    const end = Math.min(samples.length, at + SPEECH_FRAME);
+    let energy = 0;
+    for (let index = at; index < end; index++) energy += samples[index]! ** 2;
+    scores.push(Math.sqrt(energy / (end - at)) >= SPEECH_RMS ? 1 : 0);
+  }
+  audio.score(0, scores);
+  // A gate that hears nothing may have missed quiet speech; send the recording as it is.
+  return audio.take(true)[0] ?? samples;
 }
 
 function audioBody(
@@ -210,7 +235,11 @@ export const layer = Layer.effect(
           Effect.mapError(unreadable),
         );
         if (!isApiKey(key)) return yield* unreadable();
-        const audio = wave(samples);
+        const audio = wave(
+          provider === "openrouter" && options.speechSilenceFiltering
+            ? withoutSilence(samples)
+            : samples,
+        );
         const request = HttpClientRequest.post(endpoints[provider].url).pipe(
           HttpClientRequest.bearerToken(Redacted.make(key)),
           provider === "openrouter"
