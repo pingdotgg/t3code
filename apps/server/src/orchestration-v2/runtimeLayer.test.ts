@@ -2300,6 +2300,22 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         Effect.forkScoped,
       );
       const captureEffectId = `effect:checkpoint.capture:${run.id}`;
+      // The run-end reaction must see the capture in flight before it fails.
+      const captureSeenInFlight = yield* Deferred.make<void>();
+      const readEffect = outbox.get;
+      const getSpy = vi
+        .spyOn(outbox, "get")
+        .mockImplementation((effectId) =>
+          readEffect(effectId).pipe(
+            Effect.tap((effect) =>
+              effectId === captureEffectId &&
+              Option.exists(effect, ({ status }) => status === "pending" || status === "running")
+                ? Deferred.succeed(captureSeenInFlight, undefined)
+                : Effect.void,
+            ),
+          ),
+        );
+      yield* Effect.addFinalizer(() => Effect.sync(() => getSpy.mockRestore()));
       const now = yield* DateTime.now;
       yield* eventSink.writeWithEffects({
         commandId: CommandId.make(`${threadId}:completed`),
@@ -2328,6 +2344,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
           },
         ],
       });
+      yield* Deferred.await(captureSeenInFlight);
       const workerId = "runtime-capture-failure-worker";
       const claimed = yield* outbox.claimNext({ workerId });
       assert.equal(Option.getOrThrow(claimed).id, captureEffectId);
