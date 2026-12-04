@@ -169,6 +169,8 @@ describe("embeddedScripts", () => {
     [`ruby -Kue'puts 42'`, "ruby", "puts 42"],
     [`ruby -e'puts 1' -- -e'puts 2'`, "ruby", "puts 1"],
     [`sqlite3 app.db "select * from users"`, "sql", "select * from users"],
+    [`duckdb -s 'SELECT 42'`, "sql", "SELECT 42"],
+    [`duckdb -init /dev/null -s 'SELECT 42'`, "sql", "SELECT 42"],
     [`pwsh -NoProfile -Command "Get-ChildItem"`, "powershell", "Get-ChildItem"],
     [
       `osascript -e 'tell application "Finder" to activate'`,
@@ -242,15 +244,16 @@ describe("embeddedScripts", () => {
     expect(scriptsOf(command)).toEqual(expected);
   });
 
-  it.each([[`psql -c 'select 1' -c 'select 2'`], [`sqlite3 app.db "select 1" "select 2"`]])(
-    "finds every statement a SQL shell runs: %s",
-    (command) => {
-      expect(scriptsOf(command).map(([language, text]) => [language, text])).toEqual([
-        ["sql", "select 1"],
-        ["sql", "select 2"],
-      ]);
-    },
-  );
+  it.each([
+    [`psql -c 'select 1' -c 'select 2'`],
+    [`sqlite3 app.db "select 1" "select 2"`],
+    [`duckdb -s 'select 1' -s 'select 2'`],
+  ])("finds every statement a SQL shell runs: %s", (command) => {
+    expect(scriptsOf(command).map(([language, text]) => [language, text])).toEqual([
+      ["sql", "select 1"],
+      ["sql", "select 2"],
+    ]);
+  });
 
   it.each([
     [`psql -c 'select 1' -f - <<'EOF'\nselect 2;\nEOF`, ["select 1", "select 2;\n"]],
