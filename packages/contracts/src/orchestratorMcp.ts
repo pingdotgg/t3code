@@ -40,6 +40,7 @@ import {
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
   OrchestrationV2DelegatedFrom,
+  OrchestrationV2ProviderFailureClass,
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
 } from "./orchestrationV2.ts";
@@ -517,6 +518,14 @@ export const OrchestratorMcpThreadRun = Schema.Struct({
   requestedAt: IsoDateTime,
   startedAt: Schema.NullOr(IsoDateTime),
   completedAt: Schema.NullOr(IsoDateTime),
+  /** What the provider reported when a failed run ended. Absent from older servers. */
+  failure: Schema.optional(
+    Schema.Struct({
+      class: OrchestrationV2ProviderFailureClass,
+      message: Schema.String,
+      resetAt: Schema.optional(Schema.NullOr(IsoDateTime)),
+    }),
+  ),
 });
 export type OrchestratorMcpThreadRun = typeof OrchestratorMcpThreadRun.Type;
 

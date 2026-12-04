@@ -96,6 +96,19 @@ const DEFAULT_IDLE_TIMEOUT_MS = 2 * 60 * 1000;
 // Without native resume, a released session comes back as a summary of the thread, so it stays longer.
 const NO_NATIVE_RESUME_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
 const DEFAULT_MAX_IDLE_PIN_MS = 4 * 60 * 60 * 1000;
+/**
+ * A broken thread, or a usage limit not known to reset within the long idle window: nothing
+ * continues the thread before the long idle release would have come anyway.
+ */
+const endsThread = (
+  event: Extract<ProviderAdapter.ProviderAdapterV2Event, { readonly type: "turn.terminal" }>,
+  nowMs: number,
+) => {
+  if (event.threadDisposition === "broken") return true;
+  if (event.failure?.class !== "usage_limit") return false;
+  const resetAt = event.failure.resetAt == null ? Number.NaN : Date.parse(event.failure.resetAt);
+  return !(resetAt - nowMs < NO_NATIVE_RESUME_IDLE_TIMEOUT_MS);
+};
 const RELEASE_SCOPE_CLOSE_TIMEOUT_MS = 30 * 1000;
 /** Past adapters' own 10 s stop fallbacks, so they settle first when the provider answers at all. */
 export const PROVIDER_INTERRUPT_TIMEOUT_MS = 15 * 1000;
@@ -368,6 +381,11 @@ interface LiveSessionEntry {
   readonly busyTurns: ReadonlySet<string>;
   readonly idleFiber: Fiber.Fiber<void, never> | null;
   readonly pinnedSinceMs: number | null;
+  /**
+   * Nothing is expected to continue the last turn's thread soon: a workflow's own thread, or a
+   * turn that ended on a usage limit or a broken thread. Such a session gets the short idle timeout.
+   */
+  readonly releaseSoon: boolean;
   /** Keyed by native thread: a fresh session leaves the replaced one to unload on its own timer. */
   readonly idleThreadUnloads: ReadonlyMap<ProviderThreadId, IdleThreadUnload>;
 }
@@ -666,11 +684,12 @@ export const layerWithOptions = (
         readonly providerSessionId: ProviderSessionId;
         readonly threadId: ThreadId;
       }) => `${input.providerSessionId}\u0000${input.threadId}`;
-      const idleTimeoutFor = (runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime) =>
+      const idleTimeoutFor = (entry: LiveSessionEntry) =>
         Math.max(
           1,
           options.idleTimeoutMs ??
-            (runtime.providerSession.capabilities.turns.supportsNativeResume === true
+            (entry.releaseSoon ||
+            entry.runtime.providerSession.capabilities.turns.supportsNativeResume === true
               ? DEFAULT_IDLE_TIMEOUT_MS
               : NO_NATIVE_RESUME_IDLE_TIMEOUT_MS),
         );
@@ -1829,7 +1848,7 @@ export const layerWithOptions = (
                 pinnedForMs: now - pinnedSinceMs,
               });
               // Recheck on this fiber; scheduleIdleReleaseInternal would interrupt it and self-deadlock.
-              yield* Effect.sleep(Duration.millis(idleTimeoutFor(probedRuntime)));
+              yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry)));
               return yield* releaseIfStillIdle(input);
             }
             yield* Effect.logWarning("orchestration-v2.driver-session.idle-release-pin-expired", {
@@ -1899,7 +1918,7 @@ export const layerWithOptions = (
 
         yield* cancelIdleFiber(entry.idleFiber);
         const generation = entry.idleGeneration + 1;
-        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+        const idleFiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry))).pipe(
           Effect.andThen(releaseIfStillIdle({ providerSessionId, generation })),
           Effect.forkIn(layerScope),
         );
@@ -2148,6 +2167,7 @@ export const layerWithOptions = (
         providerSessionId: ProviderSessionId,
         turnKey: string,
         runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+        workflowThread: boolean,
       ) =>
         withActivityError(
           providerSessionId,
@@ -2164,6 +2184,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(entry.busyTurns).add(turnKey),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                releaseSoon: workflowThread,
               });
               return [{ idleFiber: entry.idleFiber }, updated] as const;
             });
@@ -2177,6 +2198,7 @@ export const layerWithOptions = (
         providerSessionId: ProviderSessionId,
         providerThreadId: ProviderThreadId,
         runOrdinal: number,
+        threadEnded = false,
       ) =>
         withActivityError(
           providerSessionId,
@@ -2193,6 +2215,7 @@ export const layerWithOptions = (
               updated.set(key, {
                 ...entry,
                 busyTurns,
+                releaseSoon: entry.releaseSoon || threadEnded,
               });
               return updated;
             });
@@ -2269,7 +2292,7 @@ export const layerWithOptions = (
           const pending = entry.idleThreadUnloads.get(providerThreadId);
           if (pending === undefined) return;
           const generation = pending.generation + 1;
-          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry.runtime))).pipe(
+          const fiber = yield* Effect.sleep(Duration.millis(idleTimeoutFor(entry))).pipe(
             Effect.andThen(
               unloadIdleThread({
                 providerSessionId,
@@ -2428,11 +2451,11 @@ export const layerWithOptions = (
                   : yield* entry.runtime
                       .hasPendingBackgroundWorkForThread(pending.providerThread)
                       .pipe(Effect.catchCause(() => Effect.succeed(false)));
-              if (hasPendingWork) return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+              if (hasPendingWork) return { retryAfterMs: idleTimeoutFor(entry) };
               const child = yield* delegatedChildArchive(input.threadId);
               // Unloading now would miss the archive once the parent takes the result.
               if (child === "awaiting_delivery") {
-                return { retryAfterMs: idleTimeoutFor(entry.runtime) };
+                return { retryAfterMs: idleTimeoutFor(entry) };
               }
               const archive = child === "ready";
               if (input.archiveOnly === true && !archive) return "skipped" as const;
@@ -2787,7 +2810,7 @@ export const layerWithOptions = (
         const busyTurn = <E>(
           input: Pick<
             ProviderAdapter.ProviderAdapterV2TurnInput,
-            "threadId" | "providerThread" | "runOrdinal" | "runId"
+            "appThread" | "threadId" | "providerThread" | "runOrdinal" | "runId"
           >,
           run: () => Effect.Effect<void, E>,
         ) =>
@@ -2813,6 +2836,7 @@ export const layerWithOptions = (
                   providerSessionId,
                   busyTurnKey(input.providerThread.id, input.runOrdinal),
                   runtime,
+                  input.appThread.workflowRun !== undefined,
                 ).pipe(
                   Effect.catchCause((cause) =>
                     Effect.logWarning("orchestration-v2.driver-session.activity-failed", {
@@ -3332,10 +3356,13 @@ export const layerWithOptions = (
             return observeActivity(
               entry.runtime.providerSessionId,
               event.type === "turn.terminal"
-                ? markIdle(
-                    entry.runtime.providerSessionId,
-                    event.providerThreadId,
-                    event.runOrdinal,
+                ? Effect.flatMap(Clock.currentTimeMillis, (nowMs) =>
+                    markIdle(
+                      entry.runtime.providerSessionId,
+                      event.providerThreadId,
+                      event.runOrdinal,
+                      endsThread(event, nowMs),
+                    ),
                   )
                 : metadataOnly
                   ? Effect.void
@@ -3698,6 +3725,7 @@ export const layerWithOptions = (
                 busyTurns: new Set(),
                 idleFiber: null,
                 pinnedSinceMs: null,
+                releaseSoon: false,
                 idleThreadUnloads: new Map(),
               };
               // Publish the entry and its generation in one step, so an interruption cannot leave a

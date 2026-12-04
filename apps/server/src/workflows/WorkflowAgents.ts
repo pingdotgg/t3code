@@ -1,8 +1,9 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  ProviderInteractionMode,
-  RuntimeMode,
+import {
+  type ModelSelection,
+  OrchestrationV2ProviderFailureClass,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type ProviderInteractionMode,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -58,8 +59,30 @@ export const AgentResult = Schema.Struct({
   reply: Schema.String,
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
+  /** The provider's failure class, for a turn that failed on one; a usage limit is not tried again. */
+  failureClass: Schema.optional(OrchestrationV2ProviderFailureClass),
 });
 export type AgentResult = typeof AgentResult.Type;
+
+/** A turn that died, with the provider's failure when it reported one. */
+export const failedTurn = (
+  failure:
+    | {
+        readonly class: OrchestrationV2ProviderFailureClass;
+        readonly message: string;
+        readonly resetAt?: string | null | undefined;
+      }
+    | undefined,
+): AgentResult => {
+  if (failure === undefined) return { ending: "failed", detail: "failed", reply: "" };
+  const resets = failure.resetAt == null ? "" : `, resets at ${failure.resetAt}`;
+  return {
+    ending: "failed",
+    detail: `failed (${failure.class}${resets}): ${failure.message}`,
+    reply: "",
+    failureClass: failure.class,
+  };
+};
 
 /** What a continued thread says to options that only shape a new one. */
 export const launchOnContinue = new WorkflowAgentError({

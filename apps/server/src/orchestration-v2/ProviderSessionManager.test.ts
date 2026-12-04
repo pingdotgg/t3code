@@ -2470,6 +2470,143 @@ it.effect.each([
   ({ start }) => idleReleaseAroundRun(start),
 );
 
+const usageLimitFailure = makeProviderFailure({
+  class: "usage_limit",
+  message: "You have reached your quota for this period.",
+  retryable: false,
+});
+
+it.effect.each([
+  {
+    name: "a usage limit",
+    workflowThread: false,
+    terminal: { status: "failed", failureItemOrdinal: 1, failure: usageLimitFailure },
+    released: true,
+  },
+  {
+    name: "a transient provider error",
+    workflowThread: false,
+    terminal: {
+      status: "failed",
+      failureItemOrdinal: 1,
+      failure: makeProviderFailure({
+        class: "provider_error",
+        message: "Antigravity stopped this turn because of an error.",
+        retryable: true,
+      }),
+    },
+    released: false,
+  },
+  {
+    name: "a usage limit that resets within the idle window",
+    workflowThread: false,
+    terminal: {
+      status: "failed",
+      failureItemOrdinal: 1,
+      failure: { ...usageLimitFailure, resetAt: "1970-01-01T00:10:00.000Z" },
+    },
+    released: false,
+  },
+  {
+    name: "a completed turn",
+    workflowThread: false,
+    terminal: { status: "completed", failure: null },
+    released: false,
+  },
+  {
+    name: "a completed turn on a workflow's thread",
+    workflowThread: true,
+    terminal: { status: "completed", failure: null },
+    released: true,
+  },
+] as const)(
+  "ProviderSessionManagerV2 releases a session without native resume after 2 minutes only when nothing will continue it: $name",
+  ({ workflowThread, terminal, released }) =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      const capabilities = {
+        ...CodexCapabilities,
+        turns: { ...CodexCapabilities.turns, supportsNativeResume: false },
+      };
+      yield* Effect.gen(function* () {
+        const eventSink = yield* EventSink.EventSinkV2;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread-idle-release-after-turn");
+        const providerSessionId = yield* idAllocator.allocate.providerSession({
+          providerInstanceId: modelSelection.instanceId,
+          threadId,
+        });
+        yield* eventSink.write({
+          events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now })],
+        });
+        const runtime = yield* manager.open({
+          threadId,
+          providerSessionId,
+          modelSelection,
+          runtimePolicy,
+        });
+        const subscriber = yield* runtime.subscribeEvents!;
+        const terminalSeen = yield* subscriber.events.pipe(
+          Stream.filter((event) => event.type === "turn.terminal"),
+          Stream.runHead,
+          Effect.forkScoped,
+        );
+        const providerThread = makeProviderThread({
+          idAllocator,
+          threadId,
+          providerSessionId,
+          now,
+          nativeThreadId: `native-${threadId}`,
+        });
+        const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const appThread = (yield* projectionStore.getThreadProjection(threadId)).thread;
+        yield* runtime.resumeTurn!({
+          appThread: workflowThread
+            ? {
+                ...appThread,
+                workflowRun: {
+                  environmentId: EnvironmentId.make("environment-provider-session-manager"),
+                  runId: "workflow-run",
+                  workflow: "fan-out",
+                  step: "item",
+                },
+              }
+            : appThread,
+          threadId,
+          runId,
+          runOrdinal: 1,
+          providerTurnOrdinal: 1,
+          attemptId: idAllocator.derive.runAttempt({ runId, attemptOrdinal: 1 }),
+          rootNodeId: idAllocator.derive.rootNode({ runId }),
+          providerThread,
+          modelSelection,
+          runtimePolicy,
+          messageId: yield* idAllocator.allocate.message({ threadId, ordinal: 1 }),
+        });
+        const queue = (yield* Ref.get(state)).eventQueues.get(String(providerSessionId));
+        assert.isDefined(queue);
+        yield* Queue.offer(queue!, {
+          type: "turn.terminal",
+          driver: CODEX_DRIVER,
+          providerThreadId: providerThread.id,
+          providerTurnId: idAllocator.derive.providerTurn({
+            driver: CODEX_DRIVER,
+            nativeTurnId: "native-turn-idle-release",
+          }),
+          runOrdinal: 1,
+          threadDisposition: "reusable",
+          ...terminal,
+        });
+        yield* Fiber.join(terminalSeen);
+        yield* TestClock.adjust("2 minutes");
+        assert.equal(yield* manager.isLive(providerSessionId), !released);
+      }).pipe(Effect.provide(layerTest({ state, capabilities })));
+    }),
+);
+
 it.effect.each(["session metadata", "session status changes", "provider work"] as const)(
   "ProviderSessionManagerV2 expires idle sessions according to %s",
   (activity) =>

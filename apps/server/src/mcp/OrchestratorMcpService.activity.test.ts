@@ -319,8 +319,16 @@ it("readThread preserves caller access errors and matches shell status and lates
     expect(awaiting.thread.status).toBe("waiting");
     expect(awaiting.thread.latestRunId).toBe(activeRunId);
 
+    const usageLimit = {
+      class: "usage_limit",
+      message: "You have reached your quota for this period.",
+      code: null,
+      retryable: false,
+      resetAt: "2026-08-05T00:00:00.000Z",
+    };
     Object.assign(projection, {
       runs: [makeRun({ id: activeRunId, ordinal: 1, status: "failed" })],
+      turnItems: [{ type: "error", runId: activeRunId, failure: usageLimit }],
     });
     shellState = {
       status: "failed",
@@ -330,6 +338,12 @@ it("readThread preserves caller access errors and matches shell status and lates
     };
     const failed = yield* service.readThread(makeScope(), { threadId: parentThreadId });
     expect(failed.thread.status).toBe("failed");
+    // A workflow in another environment reads why the run failed, to back off on a usage limit.
+    expect(failed.recentRuns[0]?.failure).toEqual({
+      class: "usage_limit",
+      message: usageLimit.message,
+      resetAt: usageLimit.resetAt,
+    });
 
     Object.assign(projection, {
       runs: [makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" })],
