@@ -539,7 +539,7 @@ export type AskAnswer<Choice extends string> = {
   readonly answeredAt?: string;
 };
 
-const ASK_OPTIONS = ["title", "choices", "kind", "data", "links", "timeout"];
+const ASK_OPTIONS = ["title", "choices", "kind", "data", "links", "timeout", "expiresAt"];
 const ASK_CHOICE_OPTIONS = ["value", "description", "requireReason"];
 const ASK_LINK_OPTIONS = ["label", "url"];
 
@@ -601,6 +601,8 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
     readonly data?: Schema.Json;
     readonly links?: ReadonlyArray<AskLink>;
     readonly timeout?: Parameters<typeof waitAs>[2]["timeout"];
+    /** Absolute ISO deadline; a replay keeps an already-recorded answer. */
+    readonly expiresAt?: string;
   },
 ): Effect.Effect<Option.Option<AskAnswer<ChoiceValue<Choices[number]>>>, never, InRun> =>
   Effect.suspend(() => {
@@ -636,6 +638,7 @@ export const ask = <const Choices extends ReadonlyArray<string | AskChoice>>(
       waitAs("ask", name, {
         returns: returns as unknown as Schema.Codec<AskAnswer<ChoiceValue<Choices[number]>>>,
         timeout: options.timeout,
+        expiresAt: options.expiresAt,
         request: {
           title: options.title,
           // Plain values, so a client that knows no `choiceDetails` still offers every choice.

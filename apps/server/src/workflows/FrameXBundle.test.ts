@@ -91,9 +91,12 @@ const harness = Effect.fnUntraced(function* (reader: Reader, api: typeof Api = A
     Layer.provide(NodeCrypto.layer),
   );
   const boot = <A, E>(use: Effect.Effect<A, E, Workflows.Workflows>) =>
-    Effect.raceFirst(
-      Effect.scoped(Effect.provide(use, engine)),
-      Effect.forever(TestClock.adjust("1 second")),
+    Effect.andThen(
+      TestClock.setTime(Date.parse(reader.now())),
+      Effect.raceFirst(
+        Effect.scoped(Effect.provide(use, engine)),
+        Effect.forever(TestClock.adjust("1 second")),
+      ),
     );
   return { boot };
 });
@@ -515,6 +518,8 @@ it("reads reply recipients and pagination without treating recent history as arc
   const reader = createReader("read-token", async (input) => {
     const url = new URL(String(input));
     calls.push(url);
+    if (url.pathname === "/2/users/42151893")
+      return Response.json({ data: { id: "42151893", username: "alexpsouthwell" } });
     if (url.pathname.endsWith("/search/all"))
       return new Response("", { status: 429, headers: { "x-rate-limit-reset": "1900000000" } });
     return Response.json({
@@ -575,7 +580,10 @@ it("withholds opposite operations, reverse clipboard direction and ambiguous req
 it("checks the archive from X's beginning rather than its default recent window", async () => {
   const reader = createReader("read-token", async (input) => {
     const url = new URL(String(input));
+    if (url.pathname === "/2/users/42151893")
+      return Response.json({ data: { id: "42151893", username: "alex_renamed" } });
     assert.equal(url.pathname, "/2/tweets/search/all");
+    assert.match(url.searchParams.get("query") ?? "", /^from:alex_renamed /);
     assert.equal(url.searchParams.get("start_time"), "2006-03-21T00:00:00Z");
     return Response.json({
       data: [{ id: "100", created_at: "2013-01-01T00:00:00Z" }],
@@ -1174,30 +1182,47 @@ it.effect(
 
 it.effect("recovers reservation and outcome commits without losing review dispositions", () =>
   Effect.gen(function* () {
-    for (const scenario of ["reviewed", "skipped", "expired", "seen"] as const) {
+    for (const scenario of [
+      "timely-reviewed",
+      "timely-skipped",
+      "contact",
+      "reviewed",
+      "skipped",
+      "expired",
+      "seen",
+    ] as const) {
       const original = post("11101");
       let now = NOW;
       let crash = true;
+      let outcomeArmed = false;
       const api: typeof Api = {
         ...Api,
         store: {
           ...Api.store,
           transaction: (effect) =>
-            Api.store.transaction(effect).pipe(
-              Effect.tap(() =>
-                Effect.gen(function* () {
-                  const rows = yield* Api.store
-                    .entries(`${PREFIX}lead/`, S.Lead)
-                    .pipe(Effect.orDie);
-                  const faultStatus =
-                    scenario === "expired" || scenario === "seen" ? "awaiting_review" : scenario;
-                  if (crash && rows.some((row) => row.value.status === faultStatus)) {
-                    crash = false;
-                    return yield* Effect.die(new Error("crash after SQL, before journal"));
-                  }
-                }),
-              ),
-            ),
+            Effect.gen(function* () {
+              if (crash && outcomeArmed && scenario.startsWith("timely-")) {
+                crash = false;
+                return yield* Effect.die(new Error("crash after answer, before outcome SQL"));
+              }
+              return yield* Api.store.transaction(effect).pipe(
+                Effect.tap(() =>
+                  Effect.gen(function* () {
+                    const rows = yield* Api.store
+                      .entries(`${PREFIX}lead/`, S.Lead)
+                      .pipe(Effect.orDie);
+                    const faultStatus =
+                      scenario === "expired" || scenario === "seen" || scenario === "contact"
+                        ? "awaiting_review"
+                        : scenario;
+                    if (crash && rows.some((row) => row.value.status === faultStatus)) {
+                      crash = false;
+                      return yield* Effect.die(new Error("crash after SQL, before journal"));
+                    }
+                  }),
+                ),
+              );
+            }),
         },
       };
       const reader: Reader = { ...readerOf([original]), now: () => now };
@@ -1218,22 +1243,16 @@ it.effect("recovers reservation and outcome commits without losing review dispos
               idempotencyKey: `42151893/${original.id}/outreach`,
             },
           );
-          if (scenario === "reviewed" || scenario === "skipped") {
+          if (scenario.includes("reviewed") || scenario.includes("skipped")) {
             yield* wf.waitFor(run.runId, waiting);
+            outcomeArmed = true;
             yield* wf.answer(run.runId, "review-v1", {
-              choice: scenario === "reviewed" ? "Keep draft (no posting)" : "Skip",
+              choice: scenario.includes("reviewed") ? "Keep draft (no posting)" : "Skip",
             });
           }
           yield* wf.waitFor(run.runId, (run) => run.status === "paused");
           assert.equal((yield* lead(wf, original.id)).expiresAt, "2026-12-04T00:00:00.000Z");
           assert.equal((yield* wf.questions).length, 0);
-          return run.runId;
-        }),
-      );
-      now = "2026-12-05T00:00:00.000Z";
-      yield* boot(
-        Effect.gen(function* () {
-          const wf = yield* Workflows.Workflows;
           if (scenario === "seen") {
             const seen = yield* wf.start(
               "frame-x-import",
@@ -1247,11 +1266,44 @@ it.effect("recovers reservation and outcome commits without losing review dispos
             );
             yield* wf.waitFor(seen.runId, complete);
           }
+          if (scenario === "contact") {
+            const contact = yield* wf.start(
+              "frame-x-import",
+              {
+                source: "new contact",
+                contacts: [
+                  {
+                    id: original.authorId,
+                    handle: null,
+                    reason: "Alex replied",
+                    source: "timeline",
+                  },
+                ],
+                leads: [],
+                seenPostIds: [],
+              },
+              { idempotencyKey: "late-contact" },
+            );
+            yield* wf.waitFor(contact.runId, complete);
+          }
+          return run.runId;
+        }),
+      );
+      now = scenario === "contact" ? "2026-12-03T01:00:00.000Z" : "2026-12-05T00:00:00.000Z";
+      yield* boot(
+        Effect.gen(function* () {
+          const wf = yield* Workflows.Workflows;
+          assert.equal((yield* wf.get(runId)).run.status, "paused");
           yield* wf.resume(runId);
-          yield* wf.waitFor(runId, stopped);
+          yield* wf.waitFor(
+            runId,
+            (run) => stopped(run) || complete(run) || (scenario === "contact" && waiting(run)),
+          );
           assert.equal(
             (yield* lead(wf, original.id)).status,
-            scenario === "seen" ? "skipped" : scenario,
+            scenario === "seen" || scenario === "contact"
+              ? "skipped"
+              : scenario.replace("timely-", ""),
           );
           assert.equal((yield* lead(wf, original.id)).expiresAt, "2026-12-04T00:00:00.000Z");
           assert.equal((yield* wf.questions).length, 0);

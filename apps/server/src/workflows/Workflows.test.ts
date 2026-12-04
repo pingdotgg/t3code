@@ -1562,6 +1562,63 @@ it.effect("a wait past its timeout wakes with nothing, and a workflow may stop o
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("an absolutely expired question never opens an inbox card", () =>
+  Effect.gen(function* () {
+    const opened = yield* Ref.make(0);
+    const tracked = Layer.effect(
+      WorkflowStore.WorkflowStore,
+      Effect.map(WorkflowStore.make, (real) =>
+        WorkflowStore.WorkflowStore.of({
+          ...real,
+          waitOpened: (input) =>
+            Effect.andThen(
+              Ref.update(opened, (count) => count + 1),
+              real.waitOpened(input),
+            ),
+        }),
+      ),
+    );
+    const expired = workflow(
+      "absolute-question",
+      {
+        version: 1,
+        payload: Schema.Struct({}),
+        returns: Schema.Json,
+      },
+      () =>
+        Effect.map(
+          ask("review", {
+            title: "Review?",
+            choices: ["Keep", "Skip"],
+            expiresAt: "1970-01-01T00:00:00.000Z",
+            timeout: "1 hour",
+          }),
+          Option.getOrNull,
+        ),
+    );
+    const { boot } = yield* harness(tracked);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start(
+          "absolute-question",
+          {},
+          { idempotencyKey: "expired" },
+        );
+        const done = yield* workflows.waitFor(
+          runId,
+          (run) => run.status === "completed" || run.status === "paused",
+        );
+        assert.equal(done.status, "completed");
+        assert.isNull(done.result);
+        assert.deepStrictEqual(yield* workflows.questions, []);
+        assert.equal(yield* Ref.get(opened), 0);
+      }),
+      [expired],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a cancelled run ends, and two steps with one name pause their run", () =>
   Effect.gen(function* () {
     // The start of `v3` is cut off once its row is written, before the engine has it.

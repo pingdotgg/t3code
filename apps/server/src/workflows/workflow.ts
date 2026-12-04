@@ -488,6 +488,7 @@ export const waitAs = Effect.fn("workflow.wait")(function* <A, I>(
 
 interface WaitOptions<A, I> {
   readonly returns: Schema.Codec<A, I>;
+  readonly expiresAt?: string | undefined;
   readonly timeout?: Duration.Input | undefined;
   readonly channel?: string | undefined;
   readonly request?: Schema.Json | undefined;
@@ -595,11 +596,32 @@ const waitClaimed = Effect.fnUntraced(function* <A, I>(
     execute: Effect.gen(function* () {
       const timeout =
         options.timeout === undefined ? undefined : Duration.fromInputUnsafe(options.timeout);
-      const deadline =
+      const now = yield* DateTime.now;
+      const relative =
         timeout === undefined || !Duration.isFinite(timeout)
-          ? null
-          : DateTime.formatIso(DateTime.addDuration(yield* DateTime.now, timeout));
+          ? undefined
+          : DateTime.addDuration(now, timeout);
+      const absolute =
+        options.expiresAt === undefined ? undefined : DateTime.makeUnsafe(options.expiresAt);
+      const end =
+        absolute === undefined
+          ? relative
+          : relative === undefined
+            ? absolute
+            : DateTime.min(absolute, relative);
+      const deadline = end === undefined ? null : DateTime.formatIso(end);
       yield* run.store.stepStarted(run.runId, name, kind);
+      if (
+        absolute !== undefined &&
+        end !== undefined &&
+        DateTime.toEpochMillis(end) <= DateTime.toEpochMillis(now)
+      ) {
+        yield* DurableDeferred.succeed(first, {
+          token: firstToken,
+          value: { expired: true, value: null },
+        });
+        return;
+      }
       yield* run.store.waitOpened({
         runId: run.runId,
         name,

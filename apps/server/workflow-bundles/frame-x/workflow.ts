@@ -91,6 +91,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
     "frame-x-lead",
     {
       version: 1,
+      resumeAfter: [],
       payload: Schema.Struct({ id: S.Id, recheck: Schema.optional(Schema.Boolean) }),
       asks: { x_reply: "Frame Control drafts (posting disabled)" },
     },
@@ -253,13 +254,13 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                 }));
               return null;
             }
-            if (current.value.reviewRunId === run.id && current.value.expiresAt !== null)
-              return current.value.expiresAt;
             const known = yield* rememberPerson(post);
             if (known !== null && known.leadId !== id) {
               yield* update((lead) => ({ ...lead, status: "skipped", reason: known.reason }));
               return null;
             }
+            if (current.value.reviewRunId === run.id && current.value.expiresAt !== null)
+              return current.value.expiresAt;
             const reservedAt = reader.now();
             const remaining = Math.min(
               24 * 60 * 60 * 1000,
@@ -302,22 +303,6 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         return yield* stop("already handled, expired or in need of a fresh recheck");
       yield* title(`Review @${post.handle} — posting disabled`);
       const lead = { ...saved, post, draft: candidate, expiresAt: deadline };
-      // Reevaluate the absolute deadline on replay, including a restart before the question opens.
-      const remaining = Date.parse(deadline) - Date.parse(reader.now());
-      if (remaining <= 0) {
-        yield* step(
-          "expire-before-question",
-          { returns: Schema.Void },
-          Effect.asVoid(
-            update((lead) => ({
-              ...lead,
-              status: "expired",
-              reason: "review deadline elapsed before question opened",
-            })),
-          ),
-        );
-        return yield* stop("review expired before question");
-      }
       const answer = yield* ask("review-v1", {
         kind: "x_reply",
         title: `@${post.handle}: ${candidate.feature} — posting disabled`,
@@ -327,7 +312,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
           { label: "Original post", url: postUrl(post) },
           { label: "Release notes", url: sources.releaseUrl },
         ],
-        timeout: remaining,
+        expiresAt: deadline,
       });
       yield* step(
         "record-review-only",
@@ -344,7 +329,8 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
               status: contacted
                 ? "skipped"
                 : Option.isNone(answer) ||
-                    Date.parse(reader.now()) >= Date.parse(lead.expiresAt ?? "")
+                    !Number.isFinite(Date.parse(answer.value.answeredAt ?? "")) ||
+                    Date.parse(answer.value.answeredAt ?? "") >= Date.parse(lead.expiresAt ?? "")
                   ? "expired"
                   : answer.value.choice === "Skip"
                     ? "skipped"
@@ -365,6 +351,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
     "frame-x-scan",
     {
       version: 1,
+      resumeAfter: [],
       payload: Schema.Struct({ lane: Schema.Literals(["mentions", "outreach"]) }),
       concurrency: 1,
     },
@@ -609,7 +596,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
 
   const imported = workflow(
     "frame-x-import",
-    { version: 1, payload: S.Import, concurrency: 1 },
+    { version: 1, payload: S.Import, concurrency: 1, resumeAfter: [] },
     Effect.fn(function* (input) {
       yield* title("Import Frame Control history — approvals discarded");
       yield* step(

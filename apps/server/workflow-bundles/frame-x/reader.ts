@@ -227,9 +227,13 @@ export function createReader(token: string, request: typeof fetch = fetch): Read
     },
     history: async (post) => {
       if (post.authorId === null) return { complete: false, replied: false };
+      const account = await user(ACCOUNT_ID);
+      const handle = text(account.username);
+      if (id(account.id) !== ACCOUNT_ID || !/^[A-Za-z0-9_]{1,15}$/.test(handle))
+        throw new Error("Account identity could not be verified");
       // A recent-search miss cannot establish an all-topic, all-time no-contact rule.
       const result = await x("tweets/search/all", {
-        query: `from:alexpsouthwell (to:${post.handle} OR @${post.handle} OR to:${post.authorId})`,
+        query: `from:${handle} (to:${post.handle} OR @${post.handle} OR to:${post.authorId})`,
         max_results: "10",
         start_time: "2006-03-21T00:00:00Z",
       });
