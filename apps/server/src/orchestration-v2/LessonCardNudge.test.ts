@@ -18,6 +18,7 @@ const learnerMessage = {
   text: "Teach me this",
   createdBy: "user",
   creationSource: "web",
+  createdAt: DateTime.makeUnsafe(Date.UTC(2026, 11, 3, 0, 0, 0)),
 } as const;
 const run = {
   id: RunId.make("completed-run"),
@@ -129,6 +130,47 @@ describe("shouldNudgeLessonCard", () => {
     ).toBe(true);
     expect(
       shouldNudgeLessonCard(input({ turnItems: [{ ...save, toolName: "knowledge_map_read" }] })),
+    ).toBe(true);
+  });
+
+  it("reads a reply sent with send_to_user", () => {
+    const sent = (text: string, second: number) =>
+      ({
+        id: TurnItemId.make(`sent-${second}`),
+        threadId: ThreadId.make("lesson"),
+        runId: run.id,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: second,
+        status: "completed",
+        title: null,
+        startedAt: DateTime.makeUnsafe(Date.UTC(2026, 11, 3, 0, 0, second)),
+        completedAt: null,
+        updatedAt: DateTime.makeUnsafe(Date.UTC(2026, 11, 3, 0, 0, second)),
+        type: "dynamic_tool",
+        toolName: "mcp__t3-code__send_to_user",
+        input: { message: text },
+        output: { structuredContent: { sentMessage: text } },
+      }) as const;
+    const statement = {
+      ...learnerMessage,
+      id: MessageId.make("tutor-statement"),
+      role: "assistant",
+      runId: run.id,
+      text: "Friction always opposes the sliding.",
+      createdAt: DateTime.makeUnsafe(Date.UTC(2026, 11, 3, 0, 0, 20)),
+    } as const;
+    const ask = sent("Want another ramp, or stop here?", 30);
+    expect(
+      shouldNudgeLessonCard(input({ messages: [learnerMessage, statement], turnItems: [ask] })),
+    ).toBe(false);
+    expect(
+      shouldNudgeLessonCard(
+        input({ messages: [learnerMessage, statement], turnItems: [sent(ask.input.message, 10)] }),
+      ),
     ).toBe(true);
   });
 
