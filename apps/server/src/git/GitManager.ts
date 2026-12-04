@@ -1837,7 +1837,12 @@ export const make = Effect.gen(function* () {
       const cached = yield* Cache.getOption(prLookupCache, cacheKey).pipe(
         Effect.orElseSucceed(() => Option.none()),
       );
-      if (Option.isSome(cached) && cached.value.latest === null) {
+      // Status hides a default branch's closed or merged PR, so that also counts as missing.
+      const latest = Option.isSome(cached) ? cached.value.latest : undefined;
+      if (
+        latest === null ||
+        (latest !== undefined && details.isDefaultBranch && latest.state !== "open")
+      ) {
         yield* Cache.invalidate(prLookupCache, cacheKey);
       }
     }
