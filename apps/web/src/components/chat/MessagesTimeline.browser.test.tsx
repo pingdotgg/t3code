@@ -1635,6 +1635,8 @@ describe("MessagesTimeline messages", () => {
     const snapshot = () =>
       timelineGapDevApi.checkGapsNow().find((report) => report.threadKey === props.routeThreadKey)!;
     await vi.waitFor(() => expect(screen.text()).toContain("Turn 119:"));
+    // The recorder is a lazy chunk; it measures once it has mounted.
+    await vi.waitFor(() => expect(snapshot()).toBeDefined());
     const state = props.listRef.current!.getState();
     const slots = Array.from({ length: state.endBuffered - state.startBuffered + 1 }, (_, i) => {
       const index = state.startBuffered + i;
@@ -1642,6 +1644,8 @@ describe("MessagesTimeline messages", () => {
       return { index, slot, parent: slot.parentNode!, next: slot.nextSibling };
     });
     expect(snapshot().findings).toEqual([]);
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    expect(Math.abs(snapshot().listScroll! - viewport.scrollTop)).toBeLessThan(2);
     try {
       for (const { slot } of slots) slot.remove();
       const report = snapshot();

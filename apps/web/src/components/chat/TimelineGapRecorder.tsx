@@ -55,6 +55,8 @@ interface GapSnapshot {
   devicePixelRatio: number;
   zoom: number;
   scrollTop: number;
+  /** The list's own scroll offset; it lags scrollTop when a scroll happened without a scroll event (a hidden window). */
+  listScroll: number;
   scrollHeight: number;
   clientHeight: number;
   contentLength: number;
@@ -288,6 +290,7 @@ function measure(monitor: Monitor): GapSnapshot | null {
     devicePixelRatio: window.devicePixelRatio,
     zoom: r1(zoom * 100) / 100,
     scrollTop: r1(viewport.scrollTop),
+    listScroll: r1(state.scroll),
     scrollHeight: viewport.scrollHeight,
     clientHeight: viewport.clientHeight,
     contentLength: r1(state.contentLength),
