@@ -136,11 +136,11 @@ export const smokeWorkspaceMcp = Effect.fn("WorkspaceMcpSmoke.run")(function* (
     queryAt === -1 ? "" : input.url.slice(queryAt).replace(/\/+$/, ""),
     parsed.search,
   ].filter((query) => query !== "");
+  // Queries go first: masking the token first would change a query that repeats it.
   const scrub = (text: string) =>
-    queries.reduce(
-      (scrubbed, query) => scrubbed.replaceAll(query, ""),
-      text.replaceAll(token, "<token>"),
-    );
+    queries
+      .reduce((scrubbed, query) => scrubbed.replaceAll(query, ""), text)
+      .replaceAll(token, "<token>");
   let reached: Exclude<WorkspaceMcpSmokePhase, "configuration"> = "connect";
   const failed = (
     what: string,
