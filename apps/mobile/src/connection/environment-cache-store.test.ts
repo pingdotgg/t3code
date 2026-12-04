@@ -25,6 +25,7 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -37,7 +38,10 @@ import { vi } from "vite-plus/test";
 vi.mock("expo-sqlite", () => ({ openDatabaseSync: vi.fn() }));
 
 import * as MobileDatabase from "../persistence/mobile-database";
-import { resetBootSnapshotMemoryCacheForTests } from "../persistence/boot-snapshot";
+import {
+  resetBootSnapshotMemoryCacheForTests,
+  updateBootSnapshot,
+} from "../persistence/boot-snapshot";
 import { setListScrolling } from "../lib/list-scroll-activity";
 import { layer, make } from "./environment-cache-store";
 
@@ -930,6 +934,139 @@ describe("mobile SQLite environment cache store", () => {
           expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.shellSequence).toBe(
             SHELL_SNAPSHOT.snapshotSequence + 1,
           );
+        }).pipe(Effect.provide(serviceLayer));
+
+        resetBootSnapshotMemoryCacheForTests();
+      }),
+  );
+
+  it.effect(
+    "schema-decodes ServerConfigDigestCache hits, rejects malformed payloads, and lets clear cancel in-flight digest saves",
+    () =>
+      Effect.gen(function* () {
+        resetBootSnapshotMemoryCacheForTests();
+
+        const memory = makeDatabase();
+        const saveStarted = yield* Deferred.make<void>();
+        const releaseSave = yield* Deferred.make<void>();
+        let blockNextSave = false;
+        const baseSave = memory.database.saveCache;
+        const interceptedDatabase: MobileDatabase.MobileDatabase["Service"] = {
+          ...memory.database,
+          saveCache: (environmentId, kind, cacheKey, schemaVersion, payload) =>
+            Effect.gen(function* () {
+              if (kind === "server-config" && cacheKey === "config-digest" && blockNextSave) {
+                blockNextSave = false;
+                yield* Deferred.succeed(saveStarted, undefined);
+                yield* Deferred.await(releaseSave);
+              }
+              return yield* baseSave(environmentId, kind, cacheKey, schemaVersion, payload);
+            }),
+        };
+
+        const serviceLayer = layer.pipe(
+          Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
+        );
+
+        const serverConfig: ServerConfig = {
+          environment: {
+            environmentId: ENVIRONMENT_ID,
+            label: "Primary",
+            platform: { os: "darwin", arch: "arm64" },
+            serverVersion: "1.0.0",
+            capabilities: { repositoryIdentity: true, connectionProbe: true },
+            orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          },
+          auth: {
+            policy: "loopback-browser",
+            bootstrapMethods: ["one-time-token"],
+            sessionMethods: ["browser-session-cookie", "bearer-access-token"],
+            sessionCookieName: "t3_session",
+          },
+          cwd: "/workspace",
+          keybindingsConfigPath: "/workspace/keybindings.json",
+          keybindings: [],
+          issues: [],
+          providers: [],
+          availableEditors: [],
+          observability: {
+            logsDirectoryPath: "/workspace/logs",
+            localTracingEnabled: false,
+            otlpTracesEnabled: false,
+            otlpMetricsEnabled: false,
+            otlpLogsEnabled: false,
+          },
+          settings: DEFAULT_SERVER_SETTINGS,
+        };
+
+        // 1. Cold read from SQLite decodes DurationFromMillis fields as real Duration values.
+        yield* Effect.gen(function* () {
+          const digestCache = yield* ServerConfigDigestCache;
+          yield* digestCache.set!(ENVIRONMENT_ID, {
+            digest: "digest-schema-1",
+            config: serverConfig,
+          });
+        }).pipe(Effect.provide(serviceLayer));
+
+        const coldLayer = layer.pipe(
+          Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
+        );
+        yield* Effect.gen(function* () {
+          const digestCache = yield* ServerConfigDigestCache;
+          const loaded = Option.getOrThrow(yield* digestCache.get!(ENVIRONMENT_ID));
+          expect(loaded.digest).toBe("digest-schema-1");
+          expect(Duration.isDuration(loaded.config.settings.automaticGitFetchInterval)).toBe(true);
+          expect(Duration.isDuration(loaded.config.settings.providerHealthRefreshInterval)).toBe(
+            true,
+          );
+        }).pipe(Effect.provide(coldLayer));
+
+        // 2. Malformed payload (empty platform / auth) is rejected and purged instead of cast.
+        const rawDigestKey = cacheId(ENVIRONMENT_ID, "server-config", "config-digest");
+        const tampered = JSON.parse(memory.values.get(rawDigestKey)!);
+        tampered.config.environment.platform = {};
+        tampered.config.auth = {};
+        memory.values.set(rawDigestKey, JSON.stringify(tampered));
+        const tamperedLayer = layer.pipe(
+          Layer.provide(Layer.succeed(MobileDatabase.MobileDatabase, interceptedDatabase)),
+        );
+        yield* Effect.gen(function* () {
+          const digestCache = yield* ServerConfigDigestCache;
+          expect(yield* digestCache.get!(ENVIRONMENT_ID)).toEqual(Option.none());
+          expect(memory.values.has(rawDigestKey)).toBe(false);
+        }).pipe(Effect.provide(tamperedLayer));
+
+        // 3. clear() cancels an in-flight set so the removed environment's digest is not restored.
+        blockNextSave = true;
+        yield* Effect.gen(function* () {
+          const store = yield* Persistence.EnvironmentCacheStore;
+          const digestCache = yield* ServerConfigDigestCache;
+          const setFiber = yield* digestCache.set!(ENVIRONMENT_ID, {
+            digest: "digest-removed",
+            config: serverConfig,
+          }).pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.await(saveStarted);
+          const clearFiber = yield* store
+            .clear(ENVIRONMENT_ID)
+            .pipe(Effect.forkChild({ startImmediately: true }));
+          yield* Deferred.succeed(releaseSave, undefined);
+          yield* Fiber.join(setFiber);
+          yield* Fiber.join(clearFiber);
+          expect(digestCache.getSync?.(ENVIRONMENT_ID)).toBeUndefined();
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownConfigDigest).toBeUndefined();
+          expect(memory.values.has(rawDigestKey)).toBe(false);
+
+          // 4. Null threadSequences in boot snapshot does not throw.
+          updateBootSnapshot({
+            syncCursors: {
+              [ENVIRONMENT_ID]: {
+                shellSequence: 9,
+                threadSequences: null as unknown as Readonly<Record<string, number>>,
+              },
+            },
+          });
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.shellSequence).toBe(9);
+          expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.threadSequences).toBeUndefined();
         }).pipe(Effect.provide(serviceLayer));
 
         resetBootSnapshotMemoryCacheForTests();

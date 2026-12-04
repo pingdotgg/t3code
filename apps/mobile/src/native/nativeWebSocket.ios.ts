@@ -143,6 +143,16 @@ function normalizeClaim(raw: EarlyConnectionClaim | number | null): EarlyConnect
   return raw;
 }
 
+const MAX_PENDING_BUFFERED_FRAMES = 512;
+const MAX_PENDING_BUFFERED_BYTES = 4 * 1024 * 1024;
+
+function pendingEntryByteSize(entry: PendingBufferedEntry): number {
+  if (entry.kind === "raw") {
+    return entry.message.data.length;
+  }
+  return typeof entry.data === "string" ? entry.data.length : entry.data.byteLength;
+}
+
 /** Subset of the WHATWG WebSocket API that Effect's socket layer touches, over the native module. */
 export class Connection implements WebSocketWithUpgradeStatus {
   static readonly CONNECTING = 0;
@@ -154,7 +164,7 @@ export class Connection implements WebSocketWithUpgradeStatus {
   readonly earlyClaimed: boolean;
   readonly sentBootstrapFrames: number;
   readonly sentBootstrapFramePayloads: ReadonlyArray<string> | undefined;
-  readonly bufferOverflowed: boolean;
+  bufferOverflowed: boolean;
   readonly bufferedMessages: ReadonlyArray<EarlyBufferedMessage>;
   readyState: number = Connection.CONNECTING;
   upgradeStatus: number | undefined;
@@ -163,6 +173,7 @@ export class Connection implements WebSocketWithUpgradeStatus {
   readonly #sockets: Sockets;
   readonly #listeners = new Map<EventType, Array<Listener>>();
   #pendingBuffered: Array<PendingBufferedEntry> = [];
+  #pendingBufferedBytes = 0;
   #pendingError: NativeEvents["error"] | undefined;
   #pendingClose: NativeEvents["close"] | undefined;
   #flushScheduled = false;
@@ -170,6 +181,7 @@ export class Connection implements WebSocketWithUpgradeStatus {
   #errorListenerEverAttached = false;
   #closeListenerEverAttached = false;
   #drainedManually = false;
+  #closedByCaller = false;
   #closeDispatched = false;
 
   constructor(
@@ -205,6 +217,10 @@ export class Connection implements WebSocketWithUpgradeStatus {
       this.bufferOverflowed = claim.bufferOverflowed === true;
       this.bufferedMessages = Object.freeze([...claim.bufferedMessages]);
       this.#pendingBuffered = claim.bufferedMessages.map((message) => ({ kind: "raw", message }));
+      this.#pendingBufferedBytes = this.#pendingBuffered.reduce(
+        (sum, entry) => sum + pendingEntryByteSize(entry),
+        0,
+      );
 
       if (claim.alreadyOpen) {
         this.readyState = Connection.OPEN;
@@ -218,9 +234,9 @@ export class Connection implements WebSocketWithUpgradeStatus {
           reason,
           wasClean: code !== 1006 && code !== 1005,
         };
-        if (this.#pendingBuffered.length === 0) {
-          this.readyState = Connection.CLOSED;
-        }
+        // Transport is already closed: block further sends even while buffered frames drain.
+        this.readyState =
+          this.#pendingBuffered.length === 0 ? Connection.CLOSED : Connection.CLOSING;
       } else {
         sockets.register(this.#id, this);
       }
@@ -243,6 +259,7 @@ export class Connection implements WebSocketWithUpgradeStatus {
     if (this.#pendingBuffered.length === 0) return [];
     const pending = this.#pendingBuffered;
     this.#pendingBuffered = [];
+    this.#pendingBufferedBytes = 0;
     if (this.#pendingClose !== undefined && !this.#closeDispatched) {
       this.readyState = Connection.CLOSED;
     }
@@ -297,7 +314,7 @@ export class Connection implements WebSocketWithUpgradeStatus {
       throw new Error("InvalidStateError: WebSocket is still connecting");
     }
     // Browsers drop writes after close instead of throwing.
-    if (this.readyState !== Connection.OPEN) return;
+    if (this.readyState !== Connection.OPEN || this.#pendingClose !== undefined) return;
     if (typeof data === "string") {
       this.#sockets.native.sendText(this.#id, data);
     } else {
@@ -306,8 +323,10 @@ export class Connection implements WebSocketWithUpgradeStatus {
   }
 
   close(code = 1000, reason = ""): void {
-    if (this.readyState >= Connection.CLOSING) return;
+    if (this.#closedByCaller || this.readyState === Connection.CLOSED) return;
+    this.#closedByCaller = true;
     this.#pendingBuffered = [];
+    this.#pendingBufferedBytes = 0;
     this.#pendingError = undefined;
     this.readyState = Connection.CLOSING;
     if (this.#pendingClose === undefined) {
@@ -335,7 +354,18 @@ export class Connection implements WebSocketWithUpgradeStatus {
     ) {
       const data = event.text ?? event.data;
       if (data !== undefined) {
-        this.#pendingBuffered.push({ kind: "decoded", data });
+        const entry: PendingBufferedEntry = { kind: "decoded", data };
+        const entryBytes = pendingEntryByteSize(entry);
+        if (
+          this.#pendingBuffered.length >= MAX_PENDING_BUFFERED_FRAMES ||
+          this.#pendingBufferedBytes + entryBytes > MAX_PENDING_BUFFERED_BYTES
+        ) {
+          this.bufferOverflowed = true;
+          this.close(1008, "Early WebSocket buffer overflow");
+          return;
+        }
+        this.#pendingBuffered.push(entry);
+        this.#pendingBufferedBytes += entryBytes;
       }
       return;
     }
@@ -367,6 +397,7 @@ export class Connection implements WebSocketWithUpgradeStatus {
     }
     if (this.#pendingBuffered.length > 0) {
       this.#pendingClose ??= event;
+      this.readyState = Connection.CLOSING;
       this.#sockets.unregister(this.#id);
       return;
     }
@@ -408,8 +439,9 @@ export class Connection implements WebSocketWithUpgradeStatus {
     if (this.#pendingBuffered.length === 0) return;
     const pending = this.#pendingBuffered;
     this.#pendingBuffered = [];
+    this.#pendingBufferedBytes = 0;
     for (const entry of pending) {
-      if (this.readyState !== Connection.OPEN) break;
+      if (this.#closedByCaller || this.readyState === Connection.CLOSED) break;
       this.#dispatch("message", { type: "message", data: decodePendingEntry(entry) });
     }
   }

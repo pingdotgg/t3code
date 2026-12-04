@@ -21,7 +21,8 @@ const mocks = vi.hoisted(() => ({
     readonly preferences?: {
       readonly workspaceSelections?: {
         readonly threads?: { readonly environmentId: string; readonly threadId: string };
-        readonly settings?: { readonly page: string };
+        readonly settings?: string;
+        readonly settingsKey?: string;
       };
     };
   } | null,
@@ -29,7 +30,8 @@ const mocks = vi.hoisted(() => ({
     () => Promise<{
       readonly workspaceSelections?: {
         readonly threads?: { readonly environmentId: string; readonly threadId: string };
-        readonly settings?: { readonly page: string };
+        readonly settings?: string;
+        readonly settingsKey?: string;
       };
     }>
   >(async () => ({
@@ -306,29 +308,45 @@ describe("workspace-selection-store", () => {
     expect(launchURLNow()).toBeNull();
   });
 
-  it("lets authoritative loadPreferences beat a stale bootSnapshot seed", async () => {
+  it("lets authoritative loadPreferences beat a stale bootSnapshot seed even after onReady records the boot route", async () => {
     mocks.bootSnapshot = {
       preferences: {
         workspaceSelections: {
           threads: { environmentId: ENVIRONMENT_ID, threadId: "stale-thread" },
-          settings: { page: "SettingsAppearance" },
+          settings: "SettingsAppearance",
         },
       },
     };
     mocks.loadPreferences.mockResolvedValueOnce({
       workspaceSelections: {
         threads: { environmentId: ENVIRONMENT_ID, threadId: "fresh-thread" },
-        settings: { page: "SettingsKeyboard" },
+        settings: "SettingsKeyboard",
       },
     });
 
     const hydration = hydrateWorkspaceSelections();
     expect(currentWorkspaceSelections().threads?.threadId).toBe("stale-thread");
+    // NavigationContainer onReady reports the boot-restored route before loadPreferences settles.
+    recordWorkspaceSelections({
+      index: 1,
+      key: "stack",
+      routeNames: ["Home", "Thread"],
+      routes: [
+        { key: "home-1", name: "Home" },
+        {
+          key: "thread-boot-1",
+          name: "Thread",
+          params: { environmentId: ENVIRONMENT_ID, threadId: "stale-thread" },
+        },
+      ],
+      stale: false,
+      type: "stack",
+    });
     await hydration;
 
     expect(currentWorkspaceSelections()).toEqual({
       threads: { environmentId: ENVIRONMENT_ID, threadId: "fresh-thread" },
-      settings: { page: "SettingsKeyboard" },
+      settings: "SettingsKeyboard",
     });
   });
 
@@ -336,14 +354,14 @@ describe("workspace-selection-store", () => {
     let resolvePreferences!: (value: {
       readonly workspaceSelections?: {
         readonly threads?: { readonly environmentId: string; readonly threadId: string };
-        readonly settings?: { readonly page: string };
+        readonly settings?: string;
       };
     }) => void;
     mocks.bootSnapshot = {
       preferences: {
         workspaceSelections: {
           threads: { environmentId: ENVIRONMENT_ID, threadId: "stale-thread" },
-          settings: { page: "SettingsAppearance" },
+          settings: "SettingsAppearance",
         },
       },
     };
@@ -373,7 +391,7 @@ describe("workspace-selection-store", () => {
     resolvePreferences({
       workspaceSelections: {
         threads: { environmentId: ENVIRONMENT_ID, threadId: "db-thread" },
-        settings: { page: "SettingsKeyboard" },
+        settings: "SettingsKeyboard",
       },
     });
     await hydration;
@@ -384,7 +402,7 @@ describe("workspace-selection-store", () => {
         threadId: "user-picked-thread",
         key: "thread-2",
       },
-      settings: { page: "SettingsKeyboard" },
+      settings: "SettingsKeyboard",
     });
   });
 
@@ -392,7 +410,7 @@ describe("workspace-selection-store", () => {
     let resolvePreferences!: (value: {
       readonly workspaceSelections?: {
         readonly threads?: { readonly environmentId: string; readonly threadId: string };
-        readonly settings?: { readonly page: string };
+        readonly settings?: string;
       };
     }) => void;
     mocks.loadPreferences.mockReturnValueOnce(
@@ -407,18 +425,18 @@ describe("workspace-selection-store", () => {
     resolvePreferences({
       workspaceSelections: {
         threads: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
-        settings: { page: "SettingsAppearance" },
+        settings: "SettingsAppearance",
       },
     });
     await hydration;
 
     expect(currentWorkspaceSelections()).toEqual({
-      settings: { page: "SettingsAppearance" },
+      settings: "SettingsAppearance",
     });
     expect(mocks.startOpeningEnvironmentThread).not.toHaveBeenCalled();
     expect(mocks.updateBootSnapshot).toHaveBeenCalledWith({
       preferences: {
-        workspaceSelections: { settings: { page: "SettingsAppearance" } },
+        workspaceSelections: { settings: "SettingsAppearance" },
       },
     });
   });
@@ -429,7 +447,7 @@ describe("workspace-selection-store", () => {
     mocks.loadPreferences.mockResolvedValueOnce({
       workspaceSelections: {
         threads: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
-        settings: "SettingsAppearance" as unknown as { readonly page: string },
+        settings: "SettingsAppearance",
       },
     });
     await hydrateWorkspaceSelections();

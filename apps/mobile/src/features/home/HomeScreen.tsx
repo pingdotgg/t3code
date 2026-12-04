@@ -121,6 +121,7 @@ import {
   captureHomeFirstScreenSnapshot,
   homeFirstScreenFilterKey,
   homeFirstScreenSignature,
+  shouldSkipHomeBootSnapshotCapture,
   type HydratedHomeBootFirstScreen,
 } from "./home-boot-snapshot";
 import {
@@ -845,15 +846,20 @@ export function HomeScreen(props: HomeScreenProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the top-20 Home rows into the synchronous SQLite boot snapshot once first paint and shell caches settle
   useEffect(() => {
     if (!firstPaintReady || !shellCachesRead || usingBootFirstScreen || hasSearchQuery) return;
-    // Never clobber persisted rows with an empty snapshot while hidden or while any configured
-    // environment is still connecting/loading its initial shell snapshot.
+    const existingBootScreen = readBootSnapshotSync()?.homeFirstScreen;
     if (
-      threadListV2Items.length === 0 &&
-      (!props.visible ||
-        props.catalogState.isLoadingConnections ||
-        props.catalogState.hasPendingShellSnapshot ||
-        props.catalogState.hasSyncingConnectedEnvironment ||
-        (props.catalogState.hasConnections && !props.catalogState.hasLoadedShellSnapshot))
+      shouldSkipHomeBootSnapshotCapture({
+        visible: props.visible,
+        itemCount: threadListV2Items.length,
+        isLoadingConnections: props.catalogState.isLoadingConnections,
+        hasPendingShellSnapshot: props.catalogState.hasPendingShellSnapshot,
+        hasSyncingConnectedEnvironment: props.catalogState.hasSyncingConnectedEnvironment,
+        hasConnections: props.catalogState.hasConnections,
+        hasLoadedShellSnapshot: props.catalogState.hasLoadedShellSnapshot,
+        existingBootFilterKey: existingBootScreen?.filterKey,
+        existingBootRowCount: existingBootScreen?.rows.length ?? 0,
+        activeFilterKey,
+      })
     ) {
       return;
     }

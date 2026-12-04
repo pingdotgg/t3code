@@ -35,6 +35,11 @@ active connections stay manageable without extending the credential's lifetime.
 - An open socket does not mean the environment is usable. The RPC session waits for initial server
   configuration, and shell and thread subscriptions maintain their own sync state. Never label a
   failed subscription "reconnecting" when the transport is healthy.
+- Shell subscriptions can pipeline onto the supervisor's `openingSession`, beside the config
+  request, to save its round trip. Nothing an opening session sends is applied before its config
+  validates the expected `environmentId` and origin: the shell buffers incoming items until
+  `initialConfig` validates them, and the supervisor withdraws an opening session that fails,
+  ending its subscriptions. Everything else reads `session`.
 - Cached projections stay readable offline, but must never imply a live connection or overwrite
   newer live data on reconnect.
 - **Shell snapshots are intentionally partial.** Servers omit idle subagent children and older

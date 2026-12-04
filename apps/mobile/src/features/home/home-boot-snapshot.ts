@@ -428,6 +428,35 @@ export function applyBootFirstScreenShelfCounts(
   });
 }
 
+export function shouldSkipHomeBootSnapshotCapture(input: {
+  readonly visible: boolean;
+  readonly itemCount: number;
+  readonly isLoadingConnections: boolean;
+  readonly hasPendingShellSnapshot: boolean;
+  readonly hasSyncingConnectedEnvironment: boolean;
+  readonly hasConnections: boolean;
+  readonly hasLoadedShellSnapshot: boolean;
+  readonly existingBootFilterKey?: string | undefined;
+  readonly existingBootRowCount: number;
+  readonly activeFilterKey: string;
+}): boolean {
+  if (!input.visible) return true;
+  const catalogIncomplete =
+    input.isLoadingConnections ||
+    input.hasPendingShellSnapshot ||
+    input.hasSyncingConnectedEnvironment ||
+    (input.hasConnections && !input.hasLoadedShellSnapshot);
+  if (!catalogIncomplete) return false;
+  if (input.itemCount === 0) return true;
+  // Never replace an existing multi-environment boot snapshot with a partial list while another
+  // environment is still loading its initial shell snapshot.
+  return (
+    input.existingBootRowCount > 0 &&
+    (input.existingBootFilterKey === undefined ||
+      input.existingBootFilterKey === input.activeFilterKey)
+  );
+}
+
 export function resetHomeBootFirstScreenCacheForTests(): void {
   lastSnapshotRef = undefined;
   lastFilterKey = null;

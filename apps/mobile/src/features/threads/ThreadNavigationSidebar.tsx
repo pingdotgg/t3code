@@ -75,6 +75,7 @@ import {
   homeFirstScreenFilterKey,
   homeFirstScreenSignature,
   readHomeBootFirstScreenSync,
+  shouldSkipHomeBootSnapshotCapture,
 } from "../home/home-boot-snapshot";
 import {
   HomeFirstPaintReadyContext,
@@ -547,13 +548,20 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the top-20 Home/sidebar rows into the synchronous SQLite boot snapshot once first paint and shell caches settle
   useEffect(() => {
     if (!firstPaintReady || !shellCachesRead || usingBootFirstScreen || hasSearchQuery) return;
+    const existingBootScreen = readBootSnapshotSync()?.homeFirstScreen;
     if (
-      threadListV2Items.length === 0 &&
-      (!props.visible ||
-        catalogState.isLoadingConnections ||
-        catalogState.hasPendingShellSnapshot ||
-        catalogState.hasSyncingConnectedEnvironment ||
-        (catalogState.hasConnections && !catalogState.hasLoadedShellSnapshot))
+      shouldSkipHomeBootSnapshotCapture({
+        visible: props.visible,
+        itemCount: threadListV2Items.length,
+        isLoadingConnections: catalogState.isLoadingConnections,
+        hasPendingShellSnapshot: catalogState.hasPendingShellSnapshot,
+        hasSyncingConnectedEnvironment: catalogState.hasSyncingConnectedEnvironment,
+        hasConnections: catalogState.hasConnections,
+        hasLoadedShellSnapshot: catalogState.hasLoadedShellSnapshot,
+        existingBootFilterKey: existingBootScreen?.filterKey,
+        existingBootRowCount: existingBootScreen?.rows.length ?? 0,
+        activeFilterKey,
+      })
     ) {
       return;
     }

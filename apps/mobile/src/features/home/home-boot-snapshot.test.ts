@@ -26,6 +26,7 @@ import {
   homeFirstScreenSignature,
   readHomeBootFirstScreenSync,
   resetHomeBootFirstScreenCacheForTests,
+  shouldSkipHomeBootSnapshotCapture,
 } from "./home-boot-snapshot";
 
 function makeProject(envId: string, projectId: string): EnvironmentProject {
@@ -338,5 +339,55 @@ describe("home-boot-snapshot", () => {
     expect(isListedSettledThread(hydratedSource, { settledAt: "2026-01-01T00:00:00.000Z" })).toBe(
       true,
     );
+  });
+
+  it("refuses to overwrite saved boot rows with a partial list while another environment's shell is still pending", () => {
+    // Env A loaded 1 row while env B is still loading its first shell -> must NOT clobber saved A+B rows.
+    expect(
+      shouldSkipHomeBootSnapshotCapture({
+        visible: true,
+        itemCount: 1,
+        isLoadingConnections: false,
+        hasPendingShellSnapshot: true,
+        hasSyncingConnectedEnvironment: false,
+        hasConnections: true,
+        hasLoadedShellSnapshot: true,
+        existingBootFilterKey: "all:all",
+        existingBootRowCount: 10,
+        activeFilterKey: "all:all",
+      }),
+    ).toBe(true);
+
+    // Hidden screen must never clobber boot rows either.
+    expect(
+      shouldSkipHomeBootSnapshotCapture({
+        visible: false,
+        itemCount: 5,
+        isLoadingConnections: false,
+        hasPendingShellSnapshot: false,
+        hasSyncingConnectedEnvironment: false,
+        hasConnections: true,
+        hasLoadedShellSnapshot: true,
+        existingBootFilterKey: "all:all",
+        existingBootRowCount: 10,
+        activeFilterKey: "all:all",
+      }),
+    ).toBe(true);
+
+    // Once every shell settles, capture proceeds.
+    expect(
+      shouldSkipHomeBootSnapshotCapture({
+        visible: true,
+        itemCount: 12,
+        isLoadingConnections: false,
+        hasPendingShellSnapshot: false,
+        hasSyncingConnectedEnvironment: false,
+        hasConnections: true,
+        hasLoadedShellSnapshot: true,
+        existingBootFilterKey: "all:all",
+        existingBootRowCount: 10,
+        activeFilterKey: "all:all",
+      }),
+    ).toBe(false);
   });
 });

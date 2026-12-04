@@ -600,4 +600,67 @@ describe("NativeWebSocket", () => {
       });
     }),
   );
+
+  it("blocks sends on already-closed or closing early claims while still draining buffered frames", async () => {
+    const { native, sockets } = setup();
+    Object.assign(native, {
+      claimEarlyConnection: vi.fn(() => ({
+        id: 91,
+        alreadyOpen: true,
+        alreadyClosed: true,
+        closeCode: 1001,
+        closeReason: "gone",
+        sentBootstrapFrames: 1,
+        bufferedMessages: [{ type: "text" as const, data: "tail" }],
+        bufferOverflowed: false,
+      })),
+      earlyConnectionStatus: () => ({ outcome: "claimed" as const }),
+    });
+
+    const sock = new NativeWebSocket.Connection(sockets, "wss://early/ws", [], {
+      authorization: "Bearer token",
+    });
+    expect(sock.readyState).toBe(NativeWebSocket.Connection.CLOSING);
+    sock.send("should-drop");
+    expect(native.sendText).not.toHaveBeenCalled();
+
+    const received: Array<string> = [];
+    const closed: Array<number | undefined> = [];
+    sock.addEventListener("message", (event) => received.push(String(event.data)));
+    sock.addEventListener("close", (event) => closed.push(event.code));
+    await flushMicrotasks();
+
+    expect(received).toEqual(["tail"]);
+    expect(closed).toEqual([1001]);
+    expect(sock.readyState).toBe(NativeWebSocket.Connection.CLOSED);
+  });
+
+  it("bounds post-claim buffered frames and closes on overflow", () => {
+    const { native, emit, sockets } = setup();
+    Object.assign(native, {
+      claimEarlyConnection: vi.fn(() => ({
+        id: 92,
+        alreadyOpen: true,
+        alreadyClosed: false,
+        sentBootstrapFrames: 1,
+        bufferedMessages: [],
+        bufferOverflowed: false,
+      })),
+      earlyConnectionStatus: () => ({ outcome: "claimed" as const }),
+    });
+
+    const sock = new NativeWebSocket.Connection(sockets, "wss://early/ws", [], {
+      authorization: "Bearer token",
+    });
+    for (let i = 0; i < 512; i += 1) {
+      emit("message", { id: 92, text: `frame-${i}` });
+    }
+    expect(sock.bufferOverflowed).toBe(false);
+    expect(native.close).not.toHaveBeenCalled();
+
+    emit("message", { id: 92, text: "frame-512-overflow" });
+    expect(sock.bufferOverflowed).toBe(true);
+    expect(sock.readyState).toBe(NativeWebSocket.Connection.CLOSING);
+    expect(native.close).toHaveBeenCalledWith(92, 1008, "Early WebSocket buffer overflow");
+  });
 });

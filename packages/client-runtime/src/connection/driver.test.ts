@@ -772,6 +772,64 @@ describe("ConnectionDriver", () => {
     );
 
     it.effect(
+      "rejects a skipDescriptor session whose initialConfig belongs to a different environment",
+      () =>
+        Effect.gen(function* () {
+          const session = {
+            initialConfig: Effect.succeed({
+              environment: {
+                environmentId: EnvironmentId.make("environment-other"),
+                label: "Wrong Host",
+                orchestrationProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+              },
+            }),
+            ready: Effect.void,
+            closed: Effect.never,
+          } as unknown as RpcSession.RpcSession;
+
+          const driver = yield* ConnectionDriver.make.pipe(
+            Effect.provide(
+              Layer.mergeAll(
+                Layer.mock(ConnectionResolver.ConnectionResolver)({
+                  prepareConnect: (entry) =>
+                    Effect.succeed({
+                      prepared: {
+                        environmentId: entry.target.environmentId,
+                        label: entry.target.label,
+                        httpBaseUrl: "https://host.example.test",
+                        socketUrl: "wss://host.example.test/ws",
+                        socketHeaders: { authorization: "Bearer token" },
+                        httpAuthorization: { _tag: "Bearer", token: "token" },
+                        target: entry.target,
+                      },
+                      skipDescriptor: true,
+                    }),
+                }),
+                Layer.mock(RpcSession.RpcSessionFactory)({
+                  connect: () => Effect.succeed(session),
+                }),
+                Layer.mock(RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization)({}),
+                FetchHttpClient.layer,
+              ),
+            ),
+          );
+
+          const error = yield* driver
+            .connect(
+              { target: sshTarget("ssh-mismatch"), profile: Option.none(), enabled: true },
+              () => Effect.void,
+            )
+            .pipe(Effect.scoped, Effect.flip);
+
+          expect(error).toMatchObject({
+            _tag: "ConnectionBlockedError",
+            reason: "configuration",
+          });
+          expect(error.message).toContain("This address now");
+        }),
+    );
+
+    it.effect(
       "aborts checkHost early when a shorter timeoutMs is provided to evict stale keep-alive sockets",
       () =>
         Effect.gen(function* () {

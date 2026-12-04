@@ -5,12 +5,12 @@
  * on it and paired with the server. Everything stops when the caller's scope closes.
  */
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import type { ThreadId } from "@t3tools/contracts";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess } from "effect/process";
 
@@ -106,9 +106,10 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
     yield* Effect.sleep("1 second");
   }
   if (!release) return metro;
+  const fs = yield* FileSystem.FileSystem;
   const hasCache =
     input.releaseBytecodeCachePath !== undefined &&
-    NodeFS.existsSync(input.releaseBytecodeCachePath);
+    (yield* fs.exists(input.releaseBytecodeCachePath));
   if (!hasCache) {
     yield* Console.error("Compiling the production bundle to Hermes bytecode (a few minutes)...");
   }

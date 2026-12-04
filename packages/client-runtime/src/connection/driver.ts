@@ -606,6 +606,12 @@ export const make = Effect.gen(function* () {
         yield* report({ stage: "synchronizing", prepared, session });
         const config = yield* session.initialConfig;
         if (skipDescriptor && prepared.descriptor === undefined) {
+          if (config.environment.environmentId !== prepared.environmentId) {
+            return yield* environmentMismatchError({
+              expected: prepared.environmentId,
+              actual: config.environment.environmentId,
+            });
+          }
           const compatibilityError = orchestrationProtocolCompatibilityError(config.environment);
           if (compatibilityError !== null) return yield* compatibilityError;
         }

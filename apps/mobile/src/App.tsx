@@ -211,7 +211,9 @@ function handleNavigationStateChange(state: NavigationState | undefined): void {
     const activeRoute = state.routes[state.index];
     if (activeRoute && activeRoute.name !== "Home") {
       settleLaunchSplashHomeRows();
-      markLaunchNonHomeRoutePainted();
+      if (activeRoute.name !== "Thread") {
+        markLaunchNonHomeRoutePainted();
+      }
     }
     setAgentNotificationPathname(workspaceLocationFromState(state).pathname);
     recordAppShortcutNavigationState(state);

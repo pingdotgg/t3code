@@ -33,7 +33,11 @@ export function getProjectFaviconCacheKey(
 }
 
 export function isProjectFaviconFallbackUrl(url: string | null | undefined): boolean {
-  if (!url || url.startsWith("data:") || !url.includes(PROJECT_FAVICON_FALLBACK_MARKER)) {
+  if (!url || url.startsWith("data:")) {
+    return false;
+  }
+  // URL parsing strips ASCII tabs/newlines, so only skip URL construction when none are present.
+  if (!url.includes(PROJECT_FAVICON_FALLBACK_MARKER) && !/[\t\n\r]/.test(url)) {
     return false;
   }
 

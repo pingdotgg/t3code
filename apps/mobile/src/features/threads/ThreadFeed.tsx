@@ -1265,6 +1265,8 @@ const HTML_IMAGE_TAG = /<img\b/i;
 const PLAYABLE_MEDIA_HINT =
   /\.(?:mp4|mov|m4v|webm|avi|mkv|ogv|mp3|wav|m4a|aac|ogg|oga|flac|opus|weba)(?:[?#\s)"'>]|$)|data:(?:video|audio)\//i;
 
+const HTML_DETAILS_TAG = /<details\b/i;
+
 function attachmentIsPlayableMedia(attachment: {
   readonly name: string;
   readonly mimeType: string;
@@ -1274,14 +1276,6 @@ function attachmentIsPlayableMedia(attachment: {
 
 function markdownMayHavePlayableMedia(text: string): boolean {
   return (text.includes("![") || HTML_IMAGE_TAG.test(text)) && PLAYABLE_MEDIA_HINT.test(text);
-}
-
-function rowMayHaveGalleryImages(entry: ThreadFeedRow): boolean {
-  if (entry.type !== "message") return false;
-  if (entry.message.attachments.length > 0) return true;
-  if ((entry.pendingMessage?.attachments.length ?? 0) > 0) return true;
-  const text = entry.message.text;
-  return text.includes("![") || HTML_IMAGE_TAG.test(text);
 }
 
 function rowMayHavePlayableMedia(entry: ThreadFeedRow): boolean {
@@ -1314,16 +1308,24 @@ function ThreadFeedScrollView(props: ComponentPropsWithRef<typeof Animated.Scrol
   );
 }
 
+function ThreadMediaViewabilityObserver(props: {
+  readonly onVisibleChange: (visible: boolean) => void;
+}) {
+  const { onVisibleChange } = props;
+  useViewabilityAmount<ThreadFeedEntry>(
+    useCallback((token) => onVisibleChange(token.sizeVisible > 0), [onVisibleChange]),
+  );
+  return null;
+}
+
 function ThreadMediaVisibility(props: {
   readonly rowId: string;
+  readonly observeViewability: boolean;
   readonly setRetainedRowId: Dispatch<SetStateAction<string | null>>;
   readonly children: ReactNode;
 }) {
-  const { rowId, setRetainedRowId } = props;
+  const { rowId, observeViewability, setRetainedRowId } = props;
   const [visible, setVisible] = useState(false);
-  useViewabilityAmount<ThreadFeedEntry>(
-    useCallback((token) => setVisible(token.sizeVisible > 0), []),
-  );
   const retain = useCallback(
     (retained: boolean) =>
       setRetainedRowId((current) => (retained ? rowId : current === rowId ? null : current)),
@@ -1331,6 +1333,7 @@ function ThreadMediaVisibility(props: {
   );
   return (
     <ThreadMediaRetainContext value={retain}>
+      {observeViewability ? <ThreadMediaViewabilityObserver onVisibleChange={setVisible} /> : null}
       <ThreadMediaVisibleContext value={visible}>{props.children}</ThreadMediaVisibleContext>
     </ThreadMediaRetainContext>
   );
@@ -2816,12 +2819,13 @@ function renderFeedEntry(
           ) : null}
         </>
       );
-      return enterAnimated ? (
-        <Animated.View className={userRowClassName} entering={FadeInDown.duration(220)}>
+      return (
+        <Animated.View
+          className={userRowClassName}
+          {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
+        >
           {userRowContent}
         </Animated.View>
-      ) : (
-        <View className={userRowClassName}>{userRowContent}</View>
       );
     }
 
@@ -2892,12 +2896,13 @@ function renderFeedEntry(
         ) : null}
       </>
     );
-    return enterAnimated ? (
-      <Animated.View className={assistantRowClassName} entering={FadeIn.duration(220)}>
+    return (
+      <Animated.View
+        className={assistantRowClassName}
+        {...(enterAnimated ? { entering: FadeIn.duration(220) } : {})}
+      >
         {assistantRowContent}
       </Animated.View>
-    ) : (
-      <View className={assistantRowClassName}>{assistantRowContent}</View>
     );
   }
 
@@ -3220,27 +3225,11 @@ function DisclosureRow(props: {
   layout: DisclosureLayout | null;
   children: ReactNode;
 }) {
-  if (props.layout === null) {
-    return <View collapsable={false}>{props.children}</View>;
-  }
-  return (
-    <AnimatedDisclosureRow itemKey={props.itemKey} index={props.index} layout={props.layout}>
-      {props.children}
-    </AnimatedDisclosureRow>
-  );
-}
-
-function AnimatedDisclosureRow(props: {
-  itemKey: string;
-  index: number;
-  layout: DisclosureLayout;
-  children: ReactNode;
-}) {
   const { itemKey, layout } = props;
-  const previous = layout.positions.get(itemKey);
+  const previous = layout?.positions.get(itemKey);
   const subscribe = useCallback(
     (notify: () => void) => {
-      if (layout.playing || previous === undefined) return unsubscribeNothing;
+      if (!layout || layout.playing || previous === undefined) return unsubscribeNothing;
       const state = layout.list.getState();
       const stops = [
         state.listenToPosition(itemKey, notify),
@@ -3258,7 +3247,7 @@ function AnimatedDisclosureRow(props: {
   // while the feed sits at the bottom (end follow, or a collapse that clamps the scroll),
   // otherwise the anchored disclosure row.
   const getOffset = () => {
-    if (layout.playing || previous === undefined) return 0;
+    if (!layout || layout.playing || previous === undefined) return 0;
     const state = layout.list.getState();
     const position = state.positionAtIndex(props.index);
     if (position === undefined) return 0;
@@ -3271,18 +3260,24 @@ function AnimatedDisclosureRow(props: {
     return anchor === undefined ? 0 : previous - (position - anchor);
   };
   const offset = useSyncExternalStore(subscribe, getOffset, getOffset);
-  const entering = previous === undefined;
+  const entering = !!layout && previous === undefined;
   return (
     <Animated.View
       collapsable={false}
-      style={{
-        opacity: entering && !layout.playing ? 0 : 1,
-        transform: [{ translateY: offset }],
-        transitionProperty: layout.playing ? (entering ? "opacity" : "transform") : "none",
-        transitionDuration: entering ? DISCLOSURE_DETAIL_FADE_MS : THREAD_DISCLOSURE_TRANSITION_MS,
-        transitionDelay: entering ? DISCLOSURE_DETAIL_DELAY_MS : 0,
-        transitionTimingFunction: "ease-out",
-      }}
+      style={
+        layout
+          ? {
+              opacity: entering && !layout.playing ? 0 : 1,
+              transform: [{ translateY: offset }],
+              transitionProperty: layout.playing ? (entering ? "opacity" : "transform") : "none",
+              transitionDuration: entering
+                ? DISCLOSURE_DETAIL_FADE_MS
+                : THREAD_DISCLOSURE_TRANSITION_MS,
+              transitionDelay: entering ? DISCLOSURE_DETAIL_DELAY_MS : 0,
+              transitionTimingFunction: "ease-out",
+            }
+          : undefined
+      }
     >
       {props.children}
     </Animated.View>
@@ -3291,7 +3286,12 @@ function AnimatedDisclosureRow(props: {
 
 // A thread switch remounts the feed. Starting from the last split pane's size lays rows out once,
 // instead of at width 0 and again when the new feed's own layout reports the same width.
-let lastSplitViewport: { windowWidth: number; width: number; height: number } | null = null;
+let lastSplitViewport: {
+  windowWidth: number;
+  windowHeight: number;
+  width: number;
+  height: number;
+} | null = null;
 
 /** Tells mobile:metrics' probe the commit that first showed this thread's rows. */
 function PerfContentMark(props: { readonly probe: PerfProbe; readonly thread: string }) {
@@ -3336,7 +3336,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const layoutVariant = props.layoutVariant ?? "compact";
   const splitLayout = layoutVariant !== "compact";
   const [initialViewport] = useState(() => {
-    if (splitLayout && lastSplitViewport?.windowWidth === windowWidth) {
+    if (
+      splitLayout &&
+      lastSplitViewport?.windowWidth === windowWidth &&
+      lastSplitViewport.windowHeight === windowHeight
+    ) {
       return lastSplitViewport;
     }
     const estimated = estimateSplitDetailViewport({
@@ -3344,7 +3348,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       windowHeight,
       layoutVariant,
     });
-    return { windowWidth, width: estimated.width, height: estimated.height };
+    return { windowWidth, windowHeight, width: estimated.width, height: estimated.height };
   });
   const [measuredViewportWidth, setViewportWidth] = useState(() => initialViewport.width);
   const viewportWidth =
@@ -4006,6 +4010,17 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     markLaunchNonHomeRoutePainted();
   }, [feedHasLanded, feedThreadKey]);
   const landingFallback = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const currentFeedThreadKeyRef = useRef(feedThreadKey);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tracks the active thread key for the landing fallback timer and cancels pending timers on switch or unmount
+  useLayoutEffect(() => {
+    currentFeedThreadKeyRef.current = feedThreadKey;
+    return () => {
+      if (landingFallback.current !== null) {
+        clearTimeout(landingFallback.current);
+        landingFallback.current = null;
+      }
+    };
+  }, [feedThreadKey]);
   const reportMetrics = (ready: boolean): boolean => {
     const state = listRef.current?.getState();
     if (!state) return !settling;
@@ -4163,7 +4178,9 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const handleViewportLayout = (event: LayoutChangeEvent) => {
     const nextWidth = Math.round(event.nativeEvent.layout.width);
     const nextHeight = Math.round(event.nativeEvent.layout.height);
-    if (splitLayout) lastSplitViewport = { windowWidth, width: nextWidth, height: nextHeight };
+    if (splitLayout) {
+      lastSplitViewport = { windowWidth, windowHeight, width: nextWidth, height: nextHeight };
+    }
     setViewportWidth((current) => (Math.abs(current - nextWidth) > 1 ? nextWidth : current));
     setViewportHeight((current) => (Math.abs(current - nextHeight) > 1 ? nextHeight : current));
   };
@@ -4312,6 +4329,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
       (Boolean(props.worktreeSetup) || Boolean(props.preparingWorktree));
     const isUserExpanded =
       expandedWorkRows[info.itemKey] === true ||
+      (entry.type === "message" && expandedWorkRows[`message:${entry.message.id}`] === true) ||
       (entry.type === "work-toggle" && expandedWorkGroups[entry.groupId] === true) ||
       (entry.type === "run-fold" && expandedTurnIds.has(entry.runId)) ||
       (entry.type === "activity-group" &&
@@ -4321,7 +4339,19 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             (activity) =>
               expandedWorkRows[activity.id] === true || expandedWorkGroups[activity.id] === true,
           )));
-    if (contentWidth > 0 && !isStreamingActiveTurn && !isSetupAnchored && !isUserExpanded) {
+    // Assistant replies with `<details>` folds track expanded state locally inside
+    // MarkdownDetailsFold; skip height caching so an opened fold never saves as its default size.
+    const hasLocalDetailsFold =
+      entry.type === "message" &&
+      entry.message.role === "assistant" &&
+      HTML_DETAILS_TAG.test(entry.message.text);
+    if (
+      contentWidth > 0 &&
+      !isStreamingActiveTurn &&
+      !isSetupAnchored &&
+      !isUserExpanded &&
+      !hasLocalDetailsFold
+    ) {
       recordThreadRowHeight(
         feedThreadKey,
         contentWidth,
@@ -4600,14 +4630,16 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         ) : null}
       </>
     );
-    if (rowMayHavePlayableMedia(info.item)) {
-      rowBody = (
-        <ThreadMediaVisibility rowId={info.item.id} setRetainedRowId={setRetainedMediaRowId}>
-          {rowBody}
-        </ThreadMediaVisibility>
-      );
-    }
-    if (rowMayHaveGalleryImages(info.item)) {
+    rowBody = (
+      <ThreadMediaVisibility
+        rowId={info.item.id}
+        observeViewability={rowMayHavePlayableMedia(info.item)}
+        setRetainedRowId={setRetainedMediaRowId}
+      >
+        {rowBody}
+      </ThreadMediaVisibility>
+    );
+    if (info.item.type === "message") {
       rowBody = (
         <MessageImageGalleryScope
           entry={info.item}
@@ -4728,11 +4760,13 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               }
               const landed = reportMetrics(true);
               if (!landed) {
+                const targetFeedThreadKey = feedThreadKey;
                 // Never leave the feed hidden if end following stalls short of the end.
                 landingFallback.current = setTimeout(() => {
                   landingFallback.current = null;
+                  if (currentFeedThreadKeyRef.current !== targetFeedThreadKey) return;
                   perfProbe?.mark("feed-landing-fallback");
-                  setLandedListKey(feedThreadKey);
+                  setLandedListKey(targetFeedThreadKey);
                   markLaunchNonHomeRoutePainted();
                 }, 1000);
               }

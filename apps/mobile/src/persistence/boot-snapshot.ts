@@ -155,9 +155,15 @@ export function measuredRowHeightsKey(threadId: string, contentWidth: number): s
 
 type BootSnapshotDatabaseProvider = () => SQLiteDatabase | null;
 
+type BootSnapshotLoadState = "unloaded" | "read-failed" | "loaded";
+type PendingBootSnapshotOp =
+  | { readonly kind: "patch"; readonly patch: Partial<BootSnapshot> }
+  | { readonly kind: "clearEnv"; readonly environmentId: string };
+
 let databaseProvider: BootSnapshotDatabaseProvider | null = null;
-let cacheLoaded = false;
+let loadState: BootSnapshotLoadState = "unloaded";
 let cachedSnapshot: BootSnapshot | null = null;
+let pendingOps: PendingBootSnapshotOp[] = [];
 let dirty = false;
 let flushTimer: ReturnType<typeof setTimeout> | null = null;
 let appStateSubscription: { readonly remove: () => void } | null = null;
@@ -191,11 +197,333 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0;
+}
+
+function sanitizeStringRecord(value: unknown): Record<string, string> | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const out: Record<string, string> = {};
+  let hasAny = false;
+  for (const [key, entry] of Object.entries(value)) {
+    if (key.length > 0 && typeof entry === "string") {
+      out[key] = entry;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
+function sanitizeNumberRecord(value: unknown): Record<string, number> | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const out: Record<string, number> = {};
+  let hasAny = false;
+  for (const [key, entry] of Object.entries(value)) {
+    if (key.length > 0 && typeof entry === "number" && Number.isFinite(entry)) {
+      out[key] = entry;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
+function sanitizeWorkspaceSelections(value: unknown): BootSnapshotWorkspaceSelections | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const out: {
+    threads?: BootSnapshotWorkspaceSelections["threads"];
+    pullRequests?: BootSnapshotWorkspaceSelections["pullRequests"];
+    issues?: BootSnapshotWorkspaceSelections["issues"];
+    settings?: string;
+    settingsKey?: string;
+    threadsDraft?: { readonly key: string; readonly params: unknown };
+  } = {};
+  if (
+    isPlainRecord(value.threads) &&
+    isNonEmptyString(value.threads.environmentId) &&
+    isNonEmptyString(value.threads.threadId)
+  ) {
+    out.threads = {
+      environmentId: value.threads.environmentId,
+      threadId: value.threads.threadId,
+      ...(typeof value.threads.key === "string" ? { key: value.threads.key } : {}),
+    };
+  }
+  if (
+    isPlainRecord(value.pullRequests) &&
+    isNonEmptyString(value.pullRequests.environmentId) &&
+    isNonEmptyString(value.pullRequests.projectId) &&
+    isNonEmptyString(value.pullRequests.repository) &&
+    typeof value.pullRequests.number === "number" &&
+    Number.isFinite(value.pullRequests.number)
+  ) {
+    out.pullRequests = {
+      environmentId: value.pullRequests.environmentId,
+      projectId: value.pullRequests.projectId,
+      repository: value.pullRequests.repository,
+      number: value.pullRequests.number,
+      ...(typeof value.pullRequests.host === "string" ? { host: value.pullRequests.host } : {}),
+      ...(typeof value.pullRequests.key === "string" ? { key: value.pullRequests.key } : {}),
+    };
+  }
+  if (
+    isPlainRecord(value.issues) &&
+    isNonEmptyString(value.issues.environmentId) &&
+    isNonEmptyString(value.issues.projectId) &&
+    isNonEmptyString(value.issues.tracker) &&
+    isNonEmptyString(value.issues.scope) &&
+    isNonEmptyString(value.issues.issueKey)
+  ) {
+    out.issues = {
+      environmentId: value.issues.environmentId,
+      projectId: value.issues.projectId,
+      tracker: value.issues.tracker,
+      scope: value.issues.scope,
+      issueKey: value.issues.issueKey,
+      ...(typeof value.issues.host === "string" ? { host: value.issues.host } : {}),
+      ...(typeof value.issues.key === "string" ? { key: value.issues.key } : {}),
+    };
+  }
+  if (typeof value.settings === "string") {
+    out.settings = value.settings;
+  }
+  if (typeof value.settingsKey === "string") {
+    out.settingsKey = value.settingsKey;
+  }
+  if (isPlainRecord(value.threadsDraft) && isNonEmptyString(value.threadsDraft.key)) {
+    out.threadsDraft = {
+      key: value.threadsDraft.key,
+      params: value.threadsDraft.params,
+    };
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function sanitizePreferences(value: unknown): BootSnapshotPreferences | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const out: Record<string, unknown> = {};
+  for (const key of [
+    "themeMode",
+    "themeId",
+    "lightThemeId",
+    "darkThemeId",
+    "fontId",
+    "monoFontId",
+    "language",
+  ] as const) {
+    if (typeof value[key] === "string") out[key] = value[key];
+  }
+  if (typeof value.baseFontSize === "number" && Number.isFinite(value.baseFontSize)) {
+    out.baseFontSize = value.baseFontSize;
+  }
+  if (isPlainRecord(value.themeIds)) {
+    const themeIds: Record<string, string> = {};
+    if (typeof value.themeIds.light === "string") themeIds.light = value.themeIds.light;
+    if (typeof value.themeIds.dark === "string") themeIds.dark = value.themeIds.dark;
+    if (Object.keys(themeIds).length > 0) out.themeIds = themeIds;
+  }
+  if (isPlainRecord(value.shelfPreferences)) {
+    const sp: Record<string, unknown> = {};
+    for (const key of [
+      "workingShelfEnabled",
+      "threadListSettledShelfExpanded",
+      "threadListSnoozedShelfExpanded",
+      "threadListWorkingShelfExpanded",
+      "projectGroupingEnabled",
+    ] as const) {
+      if (typeof value.shelfPreferences[key] === "boolean") sp[key] = value.shelfPreferences[key];
+    }
+    if (typeof value.shelfPreferences.projectGroupingMode === "string") {
+      sp.projectGroupingMode = value.shelfPreferences.projectGroupingMode;
+    }
+    if (Array.isArray(value.shelfPreferences.collapsedProjectGroups)) {
+      sp.collapsedProjectGroups = value.shelfPreferences.collapsedProjectGroups.filter(
+        (entry): entry is string => typeof entry === "string",
+      );
+    }
+    if (Object.keys(sp).length > 0) out.shelfPreferences = sp;
+  }
+  if (isPlainRecord(value.threadRowLayout)) {
+    const layout: Record<string, string[]> = {};
+    let hasAny = false;
+    for (const [key, entry] of Object.entries(value.threadRowLayout)) {
+      if (Array.isArray(entry)) {
+        layout[key] = entry.filter((item): item is string => typeof item === "string");
+        hasAny = true;
+      }
+    }
+    if (hasAny) out.threadRowLayout = layout;
+  }
+  const workspaceSelections = sanitizeWorkspaceSelections(value.workspaceSelections);
+  if (workspaceSelections !== undefined) out.workspaceSelections = workspaceSelections;
+  return Object.keys(out).length > 0 ? (out as BootSnapshotPreferences) : undefined;
+}
+
+function sanitizeSyncCursors(
+  value: unknown,
+): Readonly<Record<string, BootSnapshotSyncCursor>> | undefined {
+  if (!isPlainRecord(value)) return undefined;
+  const out: Record<string, BootSnapshotSyncCursor> = {};
+  let hasAny = false;
+  for (const [envId, rawCursor] of Object.entries(value)) {
+    if (!envId || !isPlainRecord(rawCursor)) continue;
+    const cursor: Record<string, unknown> = {};
+    if (typeof rawCursor.shellSequence === "number" && Number.isInteger(rawCursor.shellSequence)) {
+      cursor.shellSequence = rawCursor.shellSequence;
+    }
+    if (rawCursor.origin !== undefined && isPlainRecord(rawCursor.origin)) {
+      cursor.origin = rawCursor.origin;
+    }
+    if (typeof rawCursor.knownProjectIdentities === "string") {
+      cursor.knownProjectIdentities = rawCursor.knownProjectIdentities;
+    }
+    if (isNonEmptyString(rawCursor.knownConfigDigest)) {
+      cursor.knownConfigDigest = rawCursor.knownConfigDigest;
+    }
+    if (isNonEmptyString(rawCursor.activeThreadId)) {
+      cursor.activeThreadId = rawCursor.activeThreadId;
+    }
+    if (
+      typeof rawCursor.threadSequence === "number" &&
+      Number.isInteger(rawCursor.threadSequence)
+    ) {
+      cursor.threadSequence = rawCursor.threadSequence;
+    }
+    if (isPlainRecord(rawCursor.threadSequences)) {
+      const seqs: Record<string, number> = {};
+      let hasSeq = false;
+      for (const [threadId, seq] of Object.entries(rawCursor.threadSequences)) {
+        if (threadId.length > 0 && typeof seq === "number" && Number.isInteger(seq)) {
+          seqs[threadId] = seq;
+          hasSeq = true;
+        }
+      }
+      if (hasSeq) cursor.threadSequences = seqs;
+    }
+    if (Object.keys(cursor).length > 0) {
+      out[envId] = cursor as BootSnapshotSyncCursor;
+      hasAny = true;
+    }
+  }
+  return hasAny ? out : undefined;
+}
+
+function sanitizeHomeFirstScreen(value: unknown): BootSnapshotHomeFirstScreen | undefined {
+  if (!isPlainRecord(value) || !Array.isArray(value.rows)) return undefined;
+  const rows: BootSnapshotHomeRowPreview[] = [];
+  for (const rawRow of value.rows) {
+    if (
+      !isPlainRecord(rawRow) ||
+      !isNonEmptyString(rawRow.environmentId) ||
+      !isNonEmptyString(rawRow.threadId) ||
+      typeof rawRow.title !== "string"
+    ) {
+      continue;
+    }
+    rows.push(rawRow as unknown as BootSnapshotHomeRowPreview);
+  }
+  const shelfCounts = sanitizeNumberRecord(value.shelfCounts);
+  const projectLabels = sanitizeStringRecord(value.projectLabels);
+  const favicons = sanitizeStringRecord(value.favicons);
+  const settlementEnvironmentIds = Array.isArray(value.settlementEnvironmentIds)
+    ? value.settlementEnvironmentIds.filter((entry): entry is string => isNonEmptyString(entry))
+    : undefined;
+  return {
+    rows,
+    ...(typeof value.filterKey === "string" ? { filterKey: value.filterKey } : {}),
+    ...(Array.isArray(value.shells) ? { shells: value.shells } : {}),
+    ...(Array.isArray(value.projects) ? { projects: value.projects } : {}),
+    ...(settlementEnvironmentIds !== undefined ? { settlementEnvironmentIds } : {}),
+    ...(shelfCounts !== undefined ? { shelfCounts } : {}),
+    ...(projectLabels !== undefined ? { projectLabels } : {}),
+    ...(favicons !== undefined ? { favicons } : {}),
+  };
+}
+
+function sanitizeActiveThreadTail(value: unknown): BootSnapshotActiveThreadTail | undefined {
+  if (
+    !isPlainRecord(value) ||
+    !isNonEmptyString(value.environmentId) ||
+    !isNonEmptyString(value.threadId)
+  ) {
+    return undefined;
+  }
+  const out: Record<string, unknown> = {
+    environmentId: value.environmentId,
+    threadId: value.threadId,
+  };
+  if (typeof value.title === "string") out.title = value.title;
+  if (Array.isArray(value.items)) {
+    out.items = value.items.filter(
+      (item): item is BootSnapshotActiveThreadTailItem =>
+        isPlainRecord(item) && isNonEmptyString(item.id) && isNonEmptyString(item.kind),
+    );
+  }
+  if (isPlainRecord(value.measuredRowHeights)) {
+    const measured: Record<string, Record<string, number>> = {};
+    let hasAny = false;
+    for (const [bucketKey, bucketValue] of Object.entries(value.measuredRowHeights)) {
+      const sanitizedBucket = sanitizeNumberRecord(bucketValue);
+      if (bucketKey.length > 0 && sanitizedBucket !== undefined) {
+        measured[bucketKey] = sanitizedBucket;
+        hasAny = true;
+      }
+    }
+    if (hasAny) out.measuredRowHeights = measured;
+  }
+  return out as unknown as BootSnapshotActiveThreadTail;
+}
+
+function sanitizeThreadRowHeights(value: unknown): ThreadRowHeightSnapshot | undefined {
+  if (!isPlainRecord(value) || value.version !== 1 || !Array.isArray(value.buckets)) {
+    return undefined;
+  }
+  const buckets: Array<{
+    readonly key: string;
+    readonly heights: ReadonlyArray<readonly [string, number]>;
+  }> = [];
+  for (const bucket of value.buckets) {
+    if (!isPlainRecord(bucket) || !isNonEmptyString(bucket.key) || !Array.isArray(bucket.heights)) {
+      continue;
+    }
+    const heights = bucket.heights.filter(
+      (entry): entry is readonly [string, number] =>
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        typeof entry[0] === "string" &&
+        typeof entry[1] === "number" &&
+        Number.isFinite(entry[1]),
+    );
+    buckets.push({ key: bucket.key, heights });
+  }
+  return { version: 1, buckets };
+}
+
+function sanitizeBootSnapshot(raw: Record<string, unknown>): BootSnapshot {
+  const preferences = sanitizePreferences(raw.preferences);
+  const syncCursors = sanitizeSyncCursors(raw.syncCursors);
+  const lastConnectedRoutes = sanitizeStringRecord(raw.lastConnectedRoutes);
+  const homeFirstScreen = sanitizeHomeFirstScreen(raw.homeFirstScreen);
+  const activeThreadTail = sanitizeActiveThreadTail(raw.activeThreadTail);
+  const threadRowHeights = sanitizeThreadRowHeights(raw.threadRowHeights);
+  return {
+    ...(preferences !== undefined ? { preferences } : {}),
+    ...(syncCursors !== undefined ? { syncCursors } : {}),
+    ...(lastConnectedRoutes !== undefined ? { lastConnectedRoutes } : {}),
+    ...(homeFirstScreen !== undefined ? { homeFirstScreen } : {}),
+    ...(activeThreadTail !== undefined ? { activeThreadTail } : {}),
+    ...(threadRowHeights !== undefined ? { threadRowHeights } : {}),
+    ...(typeof raw.hasQueuedOutbox === "boolean" ? { hasQueuedOutbox: raw.hasQueuedOutbox } : {}),
+    ...(typeof raw.hasRelayEnvironments === "boolean"
+      ? { hasRelayEnvironments: raw.hasRelayEnvironments }
+      : {}),
+  };
+}
+
 function parseSnapshotPayload(raw: string): BootSnapshot | null {
   if (!raw.trim()) return null;
   try {
     const parsed: unknown = JSON.parse(raw);
-    return isPlainRecord(parsed) ? (parsed as BootSnapshot) : null;
+    return isPlainRecord(parsed) ? sanitizeBootSnapshot(parsed) : null;
   } catch {
     return null;
   }
@@ -360,18 +688,86 @@ function writeSnapshotSync(snapshot: BootSnapshot): boolean {
   }
 }
 
-/**
- * Reads the persisted boot snapshot synchronously on first call, parses JSON without Effect
- * Schema overhead, and caches it in memory for the lifetime of the process. Fails safe to null
- * on schema mismatch, corrupt JSON, or unavailable SQLite.
- */
-export function readBootSnapshotSync(): BootSnapshot | null {
-  if (cacheLoaded) return cachedSnapshot;
+function applyEnvironmentScrub(
+  current: BootSnapshot | null,
+  environmentId: string,
+): { readonly changed: boolean; readonly next: BootSnapshot | null } {
+  if (current === null) return { changed: false, next: null };
+  const hasCursor = isPlainRecord(current.syncCursors) && environmentId in current.syncCursors;
+  const hasRoute =
+    isPlainRecord(current.lastConnectedRoutes) && environmentId in current.lastConnectedRoutes;
+  const homeScrub =
+    current.homeFirstScreen !== undefined
+      ? scrubHomeFirstScreenForEnvironment(current.homeFirstScreen, environmentId)
+      : { changed: false, next: undefined };
+  const hasActiveTail = current.activeThreadTail?.environmentId === environmentId;
+  const selectionScrub =
+    current.preferences?.workspaceSelections !== undefined
+      ? scrubWorkspaceSelectionsForEnvironment(
+          current.preferences.workspaceSelections,
+          environmentId,
+        )
+      : { changed: false, next: undefined };
+  if (!hasCursor && !hasRoute && !homeScrub.changed && !hasActiveTail && !selectionScrub.changed) {
+    return { changed: false, next: current };
+  }
+  const nextSyncCursors = hasCursor ? { ...current.syncCursors } : undefined;
+  if (nextSyncCursors) delete nextSyncCursors[environmentId];
+  const nextRoutes = hasRoute ? { ...current.lastConnectedRoutes } : undefined;
+  if (nextRoutes) delete nextRoutes[environmentId];
+  const {
+    homeFirstScreen: _prevHome,
+    activeThreadTail: _prevTail,
+    preferences: prevPrefs,
+    ...restCurrent
+  } = current;
+  const nextPreferences =
+    selectionScrub.changed && prevPrefs !== undefined
+      ? (() => {
+          const { workspaceSelections: _prevSelections, ...restPrefs } = prevPrefs;
+          const merged = {
+            ...restPrefs,
+            ...(selectionScrub.next !== undefined
+              ? { workspaceSelections: selectionScrub.next }
+              : {}),
+          };
+          return Object.keys(merged).length > 0 ? merged : undefined;
+        })()
+      : prevPrefs;
+  return {
+    changed: true,
+    next: {
+      ...restCurrent,
+      ...(nextPreferences !== undefined ? { preferences: nextPreferences } : {}),
+      ...(nextSyncCursors !== undefined ? { syncCursors: nextSyncCursors } : {}),
+      ...(nextRoutes !== undefined ? { lastConnectedRoutes: nextRoutes } : {}),
+      ...(homeScrub.next !== undefined ? { homeFirstScreen: homeScrub.next } : {}),
+      ...(!hasActiveTail && current.activeThreadTail !== undefined
+        ? { activeThreadTail: current.activeThreadTail }
+        : {}),
+    },
+  };
+}
+
+function replayPendingOps(base: BootSnapshot | null): BootSnapshot | null {
+  let next = base;
+  for (const op of pendingOps) {
+    if (op.kind === "patch") {
+      next = mergeSnapshots(next, op.patch);
+    } else {
+      next = applyEnvironmentScrub(next, op.environmentId).next;
+    }
+  }
+  return next;
+}
+
+function tryLoadFromDisk(): boolean {
+  if (loadState === "loaded") return true;
   const database = getDatabaseSync();
   if (!database || typeof database.getFirstSync !== "function") {
-    return null;
+    loadState = "read-failed";
+    return false;
   }
-  cacheLoaded = true;
   try {
     const row = database.getFirstSync<{
       readonly schema_version: number;
@@ -381,16 +777,40 @@ export function readBootSnapshotSync(): BootSnapshot | null {
        FROM client_boot_snapshot
        WHERE singleton = 1`,
     );
-    if (!row || row.schema_version !== BOOT_SNAPSHOT_SCHEMA_VERSION) {
-      cachedSnapshot = null;
-      return null;
-    }
-    cachedSnapshot = parseSnapshotPayload(row.payload);
-    return cachedSnapshot;
+    const diskSnapshot =
+      row && row.schema_version === BOOT_SNAPSHOT_SCHEMA_VERSION
+        ? parseSnapshotPayload(row.payload)
+        : null;
+    cachedSnapshot = pendingOps.length > 0 ? replayPendingOps(diskSnapshot) : diskSnapshot;
+    pendingOps = [];
+    loadState = "loaded";
+    return true;
   } catch {
-    cachedSnapshot = null;
-    return null;
+    loadState = "read-failed";
+    return false;
   }
+}
+
+function recordPendingPatch(patch: Partial<BootSnapshot>): void {
+  const last = pendingOps.at(-1);
+  if (last?.kind === "patch") {
+    pendingOps[pendingOps.length - 1] = {
+      kind: "patch",
+      patch: mergeSnapshots(last.patch, patch),
+    };
+  } else {
+    pendingOps.push({ kind: "patch", patch });
+  }
+}
+
+/**
+ * Reads the persisted boot snapshot synchronously on first call, validates persisted fields without
+ * Effect Schema overhead, and caches it in memory for the lifetime of the process. Retries disk
+ * reads if an earlier SQLite read failed so partial updates never clobber a recoverable row.
+ */
+export function readBootSnapshotSync(): BootSnapshot | null {
+  tryLoadFromDisk();
+  return cachedSnapshot;
 }
 
 /**
@@ -403,6 +823,10 @@ export function flushBootSnapshotSync(): void {
     flushTimer = null;
   }
   if (!dirty) return;
+  // Never overwrite an unreadable SQLite row with a partial in-memory patch; retry once readable.
+  if (loadState !== "loaded" && !tryLoadFromDisk()) {
+    return;
+  }
   if (cachedSnapshot === null) {
     dirty = false;
     return;
@@ -417,9 +841,11 @@ export function flushBootSnapshotSync(): void {
  * ensures a synchronous flush runs if the app backgrounds before the debounce fires.
  */
 export function updateBootSnapshot(patch: Partial<BootSnapshot>): void {
-  const current = cacheLoaded ? cachedSnapshot : readBootSnapshotSync();
-  cacheLoaded = true;
-  cachedSnapshot = mergeSnapshots(current, patch);
+  const loaded = tryLoadFromDisk();
+  if (!loaded) {
+    recordPendingPatch(patch);
+  }
+  cachedSnapshot = mergeSnapshots(cachedSnapshot, patch);
   dirty = true;
   if (flushTimer !== null) {
     clearTimeout(flushTimer);
@@ -538,60 +964,22 @@ function scrubWorkspaceSelectionsForEnvironment(
  * active thread tail, and workspace selections) owned by one environment and flushes to SQLite.
  */
 export function clearBootSnapshotEnvironment(environmentId: string): void {
-  const current = cacheLoaded ? cachedSnapshot : readBootSnapshotSync();
-  if (current === null) return;
-  const hasCursor = current.syncCursors !== undefined && environmentId in current.syncCursors;
-  const hasRoute =
-    current.lastConnectedRoutes !== undefined && environmentId in current.lastConnectedRoutes;
-  const homeScrub =
-    current.homeFirstScreen !== undefined
-      ? scrubHomeFirstScreenForEnvironment(current.homeFirstScreen, environmentId)
-      : { changed: false, next: undefined };
-  const hasActiveTail = current.activeThreadTail?.environmentId === environmentId;
-  const selectionScrub =
-    current.preferences?.workspaceSelections !== undefined
-      ? scrubWorkspaceSelectionsForEnvironment(
-          current.preferences.workspaceSelections,
-          environmentId,
-        )
-      : { changed: false, next: undefined };
-  if (!hasCursor && !hasRoute && !homeScrub.changed && !hasActiveTail && !selectionScrub.changed) {
+  const loaded = tryLoadFromDisk();
+  if (!loaded) {
+    pendingOps.push({ kind: "clearEnv", environmentId });
+    cachedSnapshot = applyEnvironmentScrub(cachedSnapshot, environmentId).next;
+    dirty = true;
     return;
   }
-  const nextSyncCursors = hasCursor ? { ...current.syncCursors } : undefined;
-  if (nextSyncCursors) delete nextSyncCursors[environmentId];
-  const nextRoutes = hasRoute ? { ...current.lastConnectedRoutes } : undefined;
-  if (nextRoutes) delete nextRoutes[environmentId];
-  const {
-    homeFirstScreen: _prevHome,
-    activeThreadTail: _prevTail,
-    preferences: prevPrefs,
-    ...restCurrent
-  } = current;
-  const nextPreferences =
-    selectionScrub.changed && prevPrefs !== undefined
-      ? (() => {
-          const { workspaceSelections: _prevSelections, ...restPrefs } = prevPrefs;
-          const merged = {
-            ...restPrefs,
-            ...(selectionScrub.next !== undefined
-              ? { workspaceSelections: selectionScrub.next }
-              : {}),
-          };
-          return Object.keys(merged).length > 0 ? merged : undefined;
-        })()
-      : prevPrefs;
-  cacheLoaded = true;
-  cachedSnapshot = {
-    ...restCurrent,
-    ...(nextPreferences !== undefined ? { preferences: nextPreferences } : {}),
-    ...(nextSyncCursors !== undefined ? { syncCursors: nextSyncCursors } : {}),
-    ...(nextRoutes !== undefined ? { lastConnectedRoutes: nextRoutes } : {}),
-    ...(homeScrub.next !== undefined ? { homeFirstScreen: homeScrub.next } : {}),
-    ...(!hasActiveTail && current.activeThreadTail !== undefined
-      ? { activeThreadTail: current.activeThreadTail }
-      : {}),
-  };
+  const scrub = applyEnvironmentScrub(cachedSnapshot, environmentId);
+  if (!scrub.changed) {
+    // Retry any previously failed disk scrub even when memory already dropped the environment.
+    if (dirty) {
+      flushBootSnapshotSync();
+    }
+    return;
+  }
+  cachedSnapshot = scrub.next;
   dirty = true;
   // Flush synchronously so killing the app right after removing an environment leaves no stale rows.
   flushBootSnapshotSync();
@@ -603,8 +991,9 @@ export function clearBootSnapshot(): void {
     clearTimeout(flushTimer);
     flushTimer = null;
   }
-  cacheLoaded = true;
+  loadState = "loaded";
   cachedSnapshot = null;
+  pendingOps = [];
   dirty = false;
   const database = getDatabaseSync();
   if (!database) return;
@@ -629,7 +1018,8 @@ export function resetBootSnapshotMemoryCacheForTests(): void {
   }
   appStateSubscription?.remove();
   appStateSubscription = null;
-  cacheLoaded = false;
+  loadState = "unloaded";
   cachedSnapshot = null;
+  pendingOps = [];
   dirty = false;
 }

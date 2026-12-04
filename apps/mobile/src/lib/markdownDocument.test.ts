@@ -143,6 +143,21 @@ describe("extractMarkdownLinkUrls", () => {
     ]);
   });
 
+  it("matches CommonMark on indented code, multiline code spans, image references, URL labels, multiline destinations, and long trailing parens", () => {
+    expect(extractMarkdownLinkUrls("    https://indented.example.com")).toEqual([]);
+    expect(extractMarkdownLinkUrls("`\nhttps://code-span.example.com\n`")).toEqual([]);
+    expect(
+      extractMarkdownLinkUrls("![shot][cdn]\n\n[cdn]: https://img.example.com/shot.png"),
+    ).toEqual([]);
+    expect(
+      extractMarkdownLinkUrls("[https://label.example.com](https://dest.example.org)"),
+    ).toEqual(["https://dest.example.org"]);
+    expect(extractMarkdownLinkUrls("[open](\n  src/app.ts\n)")).toEqual(["src/app.ts"]);
+
+    const manyParens = `https://example.com/path${")".repeat(20_000)}`;
+    expect(extractMarkdownLinkUrls(manyParens)).toEqual(["https://example.com/path"]);
+  });
+
   it("returns an empty array for plain text without links", () => {
     expect(extractMarkdownLinkUrls("Just plain prose with `src/app.ts` code.")).toEqual([]);
   });
@@ -153,15 +168,25 @@ describe("fast single-pass inline file link rewriting", () => {
     const markdown = [
       "Updated `src/app.ts:42` and /tmp/output.log.",
       "```ts",
-      "const path = 'src/ignored.ts';",
+      "const path = `src/ignored.ts:42`; // /tmp/ignored.log",
       "```",
     ].join("\n");
     const rewritten = markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
     expect(rewritten).toContain("[src/app.ts:42](<src/app.ts:42>)");
     expect(rewritten).toContain("[/tmp/output.log](</tmp/output.log>)");
-    expect(rewritten).toContain("const path = 'src/ignored.ts';");
+    expect(rewritten).toContain("const path = `src/ignored.ts:42`; // /tmp/ignored.log");
     // Repeat call hits bounded LRU cache and returns identical string.
     expect(markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX)).toBe(rewritten);
+  });
+
+  it("sends mixed space-tab indentation and HTML comments with backticks through the AST parser", () => {
+    const indented = " \t`/tmp/demo.ts`";
+    expect(markdownWithInlineFileLinks(indented, ENRICHED_INLINE_FILE_LINK_REGEX)).toBe(indented);
+
+    const commented = ["<!--", "```", "-->", "See `src/app.ts:42`."].join("\n");
+    expect(markdownWithInlineFileLinks(commented, ENRICHED_INLINE_FILE_LINK_REGEX)).toContain(
+      "[src/app.ts:42](<src/app.ts:42>)",
+    );
   });
 
   it("leaves plain prose with no link candidates completely unchanged", () => {

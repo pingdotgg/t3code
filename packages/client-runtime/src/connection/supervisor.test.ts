@@ -3678,17 +3678,27 @@ describe("EnvironmentSupervisor background fibers", () => {
   );
 
   it.effect(
-    "emits leaseVerified only when a wake probe succeeds and commits adopted replacements",
+    "emits leaseVerified only when a resubscribing wake probe succeeds and commits adopted replacements",
     () =>
       Effect.gen(function* () {
         const verified = yield* Ref.make<ReadonlyArray<RpcSession.RpcSession>>([]);
+        const firstVerified = yield* Deferred.make<void>();
+        const networkProbeDone = yield* Deferred.make<void>();
         const remembered = yield* Ref.make<ReadonlyArray<string>>([]);
         const probeCount = yield* Ref.make(0);
         const harness = yield* makeHarness({
           initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
           probe: (attempt) =>
             Ref.updateAndGet(probeCount, (n) => n + 1).pipe(
-              Effect.flatMap((n) => (attempt === 1 && n === 1 ? Effect.void : Effect.never)),
+              Effect.flatMap((n) => {
+                if (attempt === 1 && n === 1) {
+                  return Deferred.succeed(networkProbeDone, undefined).pipe(Effect.asVoid);
+                }
+                if (attempt === 1 && n === 2) {
+                  return Effect.void;
+                }
+                return Effect.never;
+              }),
             ),
           checkHost: () => Effect.succeed("answered"),
         });
@@ -3700,7 +3710,11 @@ describe("EnvironmentSupervisor background fibers", () => {
 
         if (supervisor.leaseVerified !== undefined) {
           yield* supervisor.leaseVerified.pipe(
-            Stream.runForEach((session) => Ref.update(verified, (list) => [...list, session])),
+            Stream.runForEach((session) =>
+              Ref.update(verified, (list) => [...list, session]).pipe(
+                Effect.andThen(Deferred.succeed(firstVerified, undefined)),
+              ),
+            ),
             Effect.forkScoped,
           );
         }
@@ -3714,9 +3728,15 @@ describe("EnvironmentSupervisor background fibers", () => {
         });
         expect(yield* Ref.get(remembered)).toHaveLength(1);
 
-        // Healthy wake probe succeeds -> emits leaseVerified once without committing a replacement.
+        // Non-resubscribing network-changed probe succeeds -> must NOT emit leaseVerified.
+        yield* harness.wake("network-changed");
+        yield* Deferred.await(networkProbeDone);
+        yield* Effect.yieldNow;
+        expect(yield* Ref.get(verified)).toHaveLength(0);
+
+        // Healthy foreground wake probe succeeds -> emits leaseVerified once without committing a replacement.
         yield* harness.wake("application-active-probe");
-        yield* TestClock.adjust("50 millis");
+        yield* Deferred.await(firstVerified);
         expect(yield* Ref.get(verified)).toHaveLength(1);
         expect(yield* Ref.get(harness.committedLeases)).toHaveLength(0);
 

@@ -398,4 +398,149 @@ describe("client_boot_snapshot", () => {
     resetBootSnapshotMemoryCacheForTests();
     expect(readBootSnapshotSync()?.hasQueuedOutbox).toBe(true);
   });
+
+  it("preserves stored snapshot across a failed initial read followed by a partial update and recovery", async () => {
+    const { sqlite, getFirstSync, runSync } = await mountSqliteDatabase();
+    MobileDatabase.getSharedMobileDatabaseSync();
+    sqlite
+      .prepare(
+        "INSERT OR REPLACE INTO client_boot_snapshot (singleton, schema_version, payload, updated_at) VALUES (1, ?, ?, ?)",
+      )
+      .run(
+        BOOT_SNAPSHOT_SCHEMA_VERSION,
+        JSON.stringify({
+          preferences: {
+            themeMode: "dark",
+            language: "en",
+            workspaceSelections: {
+              threads: { environmentId: "env-1", threadId: "t-1" },
+            },
+          },
+          syncCursors: { "env-1": { shellSequence: 12 } },
+          homeFirstScreen: {
+            rows: [{ environmentId: "env-1", threadId: "t-1", title: "Saved Thread" }],
+          },
+        }),
+        10,
+      );
+
+    let failReads = true;
+    const originalGetFirst = getFirstSync.getMockImplementation()!;
+    getFirstSync.mockImplementation((sql: string, ...args: Array<string | number>) => {
+      if (failReads && sql.includes("client_boot_snapshot")) {
+        throw new Error("SQLITE_BUSY");
+      }
+      return originalGetFirst(sql, ...args);
+    });
+
+    // Failed initial read returns null and does not cache empty over the stored row.
+    expect(readBootSnapshotSync()).toBeNull();
+
+    // Partial language update + flush while SQLite is still unreadable must NOT clobber SQLite.
+    updateBootSnapshot({ preferences: { language: "fr" } });
+    flushBootSnapshotSync();
+    expect(runSync).not.toHaveBeenCalled();
+
+    // Once SQLite recovers, flushing loads the stored row, replays the patch, and preserves everything.
+    failReads = false;
+    flushBootSnapshotSync();
+    expect(runSync).toHaveBeenCalledTimes(1);
+
+    resetBootSnapshotMemoryCacheForTests();
+    const reloaded = readBootSnapshotSync();
+    expect(reloaded?.preferences?.themeMode).toBe("dark");
+    expect(reloaded?.preferences?.language).toBe("fr");
+    expect(reloaded?.preferences?.workspaceSelections?.threads).toEqual({
+      environmentId: "env-1",
+      threadId: "t-1",
+    });
+    expect(reloaded?.syncCursors).toEqual({ "env-1": { shellSequence: 12 } });
+    expect(reloaded?.homeFirstScreen?.rows.map((row) => row.threadId)).toEqual(["t-1"]);
+  });
+
+  it("replays clearBootSnapshotEnvironment on recovery and retries failed disk scrubs", async () => {
+    const { sqlite, getFirstSync, runSync } = await mountSqliteDatabase();
+    MobileDatabase.getSharedMobileDatabaseSync();
+    sqlite
+      .prepare(
+        "INSERT OR REPLACE INTO client_boot_snapshot (singleton, schema_version, payload, updated_at) VALUES (1, ?, ?, ?)",
+      )
+      .run(
+        BOOT_SNAPSHOT_SCHEMA_VERSION,
+        JSON.stringify({
+          syncCursors: {
+            "env-a": { shellSequence: 1 },
+            "env-b": { shellSequence: 2 },
+          },
+          lastConnectedRoutes: { "env-a": "r-a", "env-b": "r-b" },
+        }),
+        20,
+      );
+
+    let failReads = true;
+    const originalGetFirst = getFirstSync.getMockImplementation()!;
+    getFirstSync.mockImplementation((sql: string, ...args: Array<string | number>) => {
+      if (failReads && sql.includes("client_boot_snapshot")) {
+        throw new Error("SQLITE_BUSY");
+      }
+      return originalGetFirst(sql, ...args);
+    });
+
+    clearBootSnapshotEnvironment("env-a");
+    expect(runSync).not.toHaveBeenCalled();
+
+    // Recover reads, but fail the first write.
+    failReads = false;
+    let failWrites = true;
+    const originalRun = runSync.getMockImplementation()!;
+    runSync.mockImplementation((sql: string, ...args: Array<string | number>) => {
+      if (failWrites) throw new Error("SQLITE_BUSY");
+      return originalRun(sql, ...args);
+    });
+    flushBootSnapshotSync();
+    expect(runSync).toHaveBeenCalledTimes(1);
+
+    // Retrying clearBootSnapshotEnvironment for the already-scrubbed env retries the dirty disk flush.
+    failWrites = false;
+    clearBootSnapshotEnvironment("env-a");
+    expect(runSync).toHaveBeenCalledTimes(2);
+
+    resetBootSnapshotMemoryCacheForTests();
+    const reloaded = readBootSnapshotSync();
+    expect(reloaded?.syncCursors).toEqual({ "env-b": { shellSequence: 2 } });
+    expect(reloaded?.lastConnectedRoutes).toEqual({ "env-b": "r-b" });
+  });
+
+  it("drops malformed nested fields when parsing persisted JSON", async () => {
+    const { sqlite } = await mountSqliteDatabase();
+    MobileDatabase.getSharedMobileDatabaseSync();
+    sqlite
+      .prepare(
+        "INSERT OR REPLACE INTO client_boot_snapshot (singleton, schema_version, payload, updated_at) VALUES (1, ?, ?, ?)",
+      )
+      .run(
+        BOOT_SNAPSHOT_SCHEMA_VERSION,
+        JSON.stringify({
+          preferences: {
+            themeMode: "dark",
+            workspaceSelections: {
+              threads: { environmentId: "env-a" },
+              settings: "appearance",
+            },
+          },
+          syncCursors: null,
+          lastConnectedRoutes: { "env-a": "route-1", bad: 42 },
+        }),
+        30,
+      );
+
+    const parsed = readBootSnapshotSync();
+    expect(parsed?.preferences?.themeMode).toBe("dark");
+    expect(parsed?.preferences?.workspaceSelections).toEqual({ settings: "appearance" });
+    expect(parsed?.syncCursors).toBeUndefined();
+    expect(parsed?.lastConnectedRoutes).toEqual({ "env-a": "route-1" });
+
+    // Environment scrub still works cleanly even if persisted maps were null.
+    expect(() => clearBootSnapshotEnvironment("env-a")).not.toThrow();
+  });
 });

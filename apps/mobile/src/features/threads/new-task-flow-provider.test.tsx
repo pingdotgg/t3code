@@ -511,11 +511,12 @@ it("skips flow hooks when disabled and keeps children mounted across enabled tra
   const root = createRoot(document.createElement("div"));
   let childMounts = 0;
   let childUnmounts = 0;
-  let observedFlow: ReturnType<typeof useOptionalNewTaskFlow> = null;
+  let observedOptionalFlow: ReturnType<typeof useOptionalNewTaskFlow> = null;
+  let observedRequiredFlow: ReturnType<typeof useOptionalNewTaskFlow> = null;
   let observedActive: ReturnType<typeof useActiveNewTask> = null;
 
   function StableChild() {
-    observedFlow = useOptionalNewTaskFlow();
+    observedOptionalFlow = useOptionalNewTaskFlow();
     observedActive = useActiveNewTask();
     useEffect(() => {
       childMounts += 1;
@@ -527,60 +528,63 @@ it("skips flow hooks when disabled and keeps children mounted across enabled tra
   }
 
   function RequiredFlowProbe() {
-    observedFlow = useNewTaskFlow();
+    observedRequiredFlow = useNewTaskFlow();
     return null;
   }
 
-  mocks.projects.mockClear();
-  await act(async () =>
-    root.render(
-      <RegistryContext.Provider value={registry}>
-        <NewTaskFlowProvider enabled={false} active={false}>
-          <StableChild />
-        </NewTaskFlowProvider>
-      </RegistryContext.Provider>,
-    ),
-  );
+  try {
+    mocks.projects.mockClear();
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider enabled={false} active={false}>
+            <StableChild />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      ),
+    );
 
-  expect(mocks.projects).not.toHaveBeenCalled();
-  expect(observedFlow).toBeNull();
-  expect(observedActive).toBeNull();
-  expect(childMounts).toBe(1);
-  expect(childUnmounts).toBe(0);
+    expect(mocks.projects).not.toHaveBeenCalled();
+    expect(observedOptionalFlow).toBeNull();
+    expect(observedActive).toBeNull();
+    expect(childMounts).toBe(1);
+    expect(childUnmounts).toBe(0);
 
-  await act(async () =>
-    root.render(
-      <RegistryContext.Provider value={registry}>
-        <NewTaskFlowProvider enabled={true} active={true} flowKey="lazy-flow">
-          <StableChild />
-          <RequiredFlowProbe />
-        </NewTaskFlowProvider>
-      </RegistryContext.Provider>,
-    ),
-  );
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider enabled={true} active={true} flowKey="lazy-flow">
+            <StableChild />
+            <RequiredFlowProbe />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      ),
+    );
 
-  expect(mocks.projects).toHaveBeenCalled();
-  expect(observedFlow).not.toBeNull();
-  expect(observedActive).toEqual({ pendingKey: null });
-  expect(childMounts).toBe(1);
-  expect(childUnmounts).toBe(0);
+    expect(mocks.projects).toHaveBeenCalled();
+    expect(observedOptionalFlow).not.toBeNull();
+    expect(observedRequiredFlow).not.toBeNull();
+    expect(observedActive).toEqual({ pendingKey: null });
+    expect(childMounts).toBe(1);
+    expect(childUnmounts).toBe(0);
 
-  await act(async () =>
-    root.render(
-      <RegistryContext.Provider value={registry}>
-        <NewTaskFlowProvider enabled={false} active={false}>
-          <StableChild />
-        </NewTaskFlowProvider>
-      </RegistryContext.Provider>,
-    ),
-  );
+    await act(async () =>
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider enabled={false} active={false}>
+            <StableChild />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      ),
+    );
 
-  expect(observedFlow).toBeNull();
-  expect(observedActive).toBeNull();
-  expect(childMounts).toBe(1);
-  expect(childUnmounts).toBe(0);
-
-  act(() => root.unmount());
+    expect(observedOptionalFlow).toBeNull();
+    expect(observedActive).toBeNull();
+    expect(childMounts).toBe(1);
+    expect(childUnmounts).toBe(0);
+  } finally {
+    act(() => root.unmount());
+  }
 });
 
 it("saves the effort chosen in the picker over the previously remembered effort", async () => {

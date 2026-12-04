@@ -451,9 +451,11 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
       yield* session.ready;
       return { prepared, session };
     });
+  const lastRouteIds: Array<string | undefined> = [];
   const driver = ConnectionDriver.ConnectionDriver.of({
-    connect: (entry, reportProgress) =>
+    connect: (entry, reportProgress, connectOptions) =>
       reportProgress({ stage: "preparing" }).pipe(
+        Effect.tap(() => Effect.sync(() => lastRouteIds.push(connectOptions?.lastRouteId))),
         Effect.andThen(
           ConnectionDriver.connectOverRoutes(entry, checkRoute, (route) =>
             connectRoute(entry, route),
@@ -507,6 +509,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     disconnectedSshTargets,
     networkStatus,
     connectedRoutes,
+    lastRouteIds,
   };
 });
 
@@ -585,6 +588,34 @@ describe("EnvironmentRegistry", () => {
         expect(result).toBe("commit refused");
         expect(yield* Ref.get(commits)).toBe(1);
       }).pipe(Effect.provide(harness.layer), Effect.scoped);
+    }),
+  );
+
+  it.effect("hands each supervisor its remembered route and saves the route that connected", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([TARGET]);
+      const saved: Array<readonly [EnvironmentId, string]> = [];
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        yield* awaitConnectionState(
+          registry,
+          TARGET.environmentId,
+          (state) => state.phase === "connected",
+        );
+      }).pipe(
+        Effect.provide(harness.layer),
+        Effect.provideService(EnvironmentRegistry.LastConnectedRoutes, {
+          get: () => Effect.succeed("gone-route"),
+          remember: (environmentId, routeId) =>
+            Effect.sync(() => saved.push([environmentId, routeId])),
+        }),
+        Effect.scoped,
+      );
+
+      expect(harness.lastRouteIds).toEqual(["gone-route"]);
+      expect(saved).toEqual([[TARGET.environmentId, connectionRouteId(TARGET)]]);
     }),
   );
 

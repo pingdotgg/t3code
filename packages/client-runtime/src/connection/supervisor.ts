@@ -1171,6 +1171,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (probeTimeout === undefined) {
         continue;
       }
+      const shouldResubscribeForSignal = (signal: ConnectedLeaseSignal) =>
+        signal._tag === "Wakeup" && ConnectionWakeups.shouldResubscribeAfterWakeup(signal.reason);
+      let needsResubscribe = shouldResubscribeForSignal(next);
       yield* Ref.set(probeUnanswered, true);
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
@@ -1297,7 +1300,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (Exit.isSuccess(probeEvent.exit)) {
             yield* Ref.set(probeUnanswered, false);
             yield* dropReplacement;
-            yield* PubSub.publish(leaseVerifiedPubSub, lease.session);
+            if (needsResubscribe) {
+              yield* PubSub.publish(leaseVerifiedPubSub, lease.session);
+            }
           }
           yield* probeEvent.exit;
           break;
@@ -1308,6 +1313,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* dropReplacement;
           yield* stopSilentSocketCheck;
           return endDuringProbe === "reset";
+        }
+        if (shouldResubscribeForSignal(probeEvent.signal)) {
+          needsResubscribe = true;
         }
         const signalTimeout = probeTimeoutFor(probeEvent.signal, routeKind);
         if (signalTimeout !== undefined) {

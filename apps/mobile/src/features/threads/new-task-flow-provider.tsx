@@ -776,6 +776,13 @@ function NewTaskFlowProviderInner(props: {
     null,
   );
   const latestSwitchRef = useRef<object | null>(null);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- invalidates any in-flight async machine switch when the flow controller unmounts
+  useEffect(
+    () => () => {
+      latestSwitchRef.current = null;
+    },
+    [],
+  );
   const switchEnvironment = async (environmentId: EnvironmentId): Promise<boolean> => {
     if (environmentId === selectedEnvironmentId) {
       latestSwitchRef.current = null;

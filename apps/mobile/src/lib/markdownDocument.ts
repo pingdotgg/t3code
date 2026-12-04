@@ -524,7 +524,7 @@ function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
   return fileLink.test(code) || (/\s/.test(code) && inlineCodeFilePathCandidate(code) !== null);
 }
 
-const INDENTED_CODE_OR_TAB = /^(?: {4}|\t)/;
+const INDENTED_CODE_OR_TAB = /^(?: {4}| {0,3}\t)/;
 const COMPLEX_INLINE_CHARS = /[[\]<>|]/;
 
 // Single-pass scanner for transformNativeMarkdown: skips unified/remark when no candidates exist
@@ -587,6 +587,9 @@ function scanNativeMarkdownFast(
       continue;
     }
 
+    if (line.includes("<!--")) {
+      return { kind: "fallback" };
+    }
     const start = FENCE_START.exec(line);
     if (start) {
       fence = { run: start[2] ?? start[3]!, indent: start[1]!.length };
@@ -1151,41 +1154,64 @@ const REF_DEFINITION_LINE = /^[ \t]{0,3}\[([^\]\r\n]+)\]:[ \t]*(?:<([^>\r\n]+)>|
 const ANGLE_SCHEME_AUTOLINK = /^<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s<>]+)>/;
 const ANGLE_EMAIL_AUTOLINK = /^<([^@\s<>]+@[^@\s<>]+\.[^@\s<>]+)>/;
 const BARE_URL_AT = /^(?:https?:\/\/[^\s<>]+|www\.[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+[^\s<>]*)/i;
-const TRAILING_AUTOLINK_PUNCT = /[?!.,:*_~"'`]+$/;
 
 function unescapeMarkdownDestination(raw: string): string {
   return decodeHtmlEntities(raw.replace(ASCII_ESCAPABLE, "$1"));
 }
 
+function isTrailingAutolinkPunct(ch: string): boolean {
+  return (
+    ch === "?" ||
+    ch === "!" ||
+    ch === "." ||
+    ch === "," ||
+    ch === ":" ||
+    ch === "*" ||
+    ch === "_" ||
+    ch === "~" ||
+    ch === '"' ||
+    ch === "'" ||
+    ch === "`"
+  );
+}
+
 function trimGfmAutolinkUrl(raw: string): string {
-  let url = raw.replace(TRAILING_AUTOLINK_PUNCT, "");
-  while (url.endsWith(")")) {
-    let open = 0;
-    let close = 0;
-    for (let i = 0; i < url.length; i += 1) {
-      if (url[i] === "(") open += 1;
-      else if (url[i] === ")") close += 1;
-    }
-    if (close > open) {
-      url = url.slice(0, -1).replace(TRAILING_AUTOLINK_PUNCT, "");
-    } else {
-      break;
-    }
+  let end = raw.length;
+  while (end > 0 && isTrailingAutolinkPunct(raw[end - 1]!)) {
+    end -= 1;
   }
-  while (url.endsWith("]")) {
-    let open = 0;
-    let close = 0;
-    for (let i = 0; i < url.length; i += 1) {
-      if (url[i] === "[") open += 1;
-      else if (url[i] === "]") close += 1;
-    }
-    if (close > open) {
-      url = url.slice(0, -1).replace(TRAILING_AUTOLINK_PUNCT, "");
-    } else {
-      break;
-    }
+  let openParen = 0;
+  let closeParen = 0;
+  let openBracket = 0;
+  let closeBracket = 0;
+  for (let i = 0; i < end; i += 1) {
+    const ch = raw[i];
+    if (ch === "(") openParen += 1;
+    else if (ch === ")") closeParen += 1;
+    else if (ch === "[") openBracket += 1;
+    else if (ch === "]") closeBracket += 1;
   }
-  return url;
+  while (end > 0) {
+    const last = raw[end - 1]!;
+    if (last === ")" && closeParen > openParen) {
+      closeParen -= 1;
+      end -= 1;
+      while (end > 0 && isTrailingAutolinkPunct(raw[end - 1]!)) {
+        end -= 1;
+      }
+      continue;
+    }
+    if (last === "]" && closeBracket > openBracket) {
+      closeBracket -= 1;
+      end -= 1;
+      while (end > 0 && isTrailingAutolinkPunct(raw[end - 1]!)) {
+        end -= 1;
+      }
+      continue;
+    }
+    break;
+  }
+  return raw.slice(0, end);
 }
 
 function parseLinkDestination(
@@ -1252,10 +1278,39 @@ function parseLinkDestination(
   return null;
 }
 
+function extractMarkdownLinkUrlsFromAst(markdown: string): ReadonlyArray<string> {
+  const tree = parseMarkdownDocument(markdown);
+  const definitions = new Map<string, string>();
+  const urls = new Set<string>();
+  const collectDefinitions = (node: MarkdownNode) => {
+    if (node.type === "definition" && node.url.length > 0 && !definitions.has(node.identifier)) {
+      definitions.set(node.identifier, node.url);
+    }
+    if ("children" in node) {
+      for (const child of node.children) collectDefinitions(child);
+    }
+  };
+  const collectLinks = (node: MarkdownNode) => {
+    if (node.type === "link" && node.url.length > 0) {
+      urls.add(node.url);
+    } else if (node.type === "linkReference") {
+      const url = definitions.get(node.identifier);
+      if (url) urls.add(url);
+    }
+    if ("children" in node) {
+      for (const child of node.children) collectLinks(child);
+    }
+  };
+  collectDefinitions(tree);
+  collectLinks(tree);
+  return [...urls];
+}
+
 /**
  * Fast single-pass extractor for Markdown link URLs so `EnrichedMarkdownText` can initialize
  * `linkVariants` and `linkPillContent` synchronously on render #1 without waiting for native
- * `onLinksChange` to force a second layout pass.
+ * `onLinksChange` to force a second layout pass. Falls back to the CommonMark/GFM parser on
+ * multiline or indented constructs where line scanning could diverge.
  */
 export function extractMarkdownLinkUrls(markdown: string): ReadonlyArray<string> {
   if (
@@ -1280,6 +1335,9 @@ export function extractMarkdownLinkUrls(markdown: string): ReadonlyArray<string>
       const indent = line.search(/[^ ]/);
       if (closes && indent <= 3) fence = undefined;
       continue;
+    }
+    if (line.includes("<!--") || INDENTED_CODE_OR_TAB.test(line)) {
+      return extractMarkdownLinkUrlsFromAst(markdown);
     }
     const start = FENCE_START.exec(line);
     if (start) {
@@ -1316,9 +1374,11 @@ export function extractMarkdownLinkUrls(markdown: string): ReadonlyArray<string>
           while (line[close] === "`") close += 1;
           close = line.indexOf(run, close);
         }
-        if (close !== -1) {
-          i = close + run.length - 1;
+        if (close === -1) {
+          // Could be a multiline code span; delegate to the AST parser.
+          return extractMarkdownLinkUrlsFromAst(markdown);
         }
+        i = close + run.length - 1;
         continue;
       }
       if (ch === "[") {
@@ -1330,24 +1390,28 @@ export function extractMarkdownLinkUrls(markdown: string): ReadonlyArray<string>
         const opener = bracketStack.pop();
         if (opener && line[i + 1] === "(") {
           const parsed = parseLinkDestination(line, i + 1);
-          if (parsed) {
-            if (!opener.isImage && parsed.url.length > 0) {
-              urls.add(parsed.url);
-            }
-            i = parsed.endIndex;
-            continue;
+          if (!parsed) {
+            // Destination may span multiple lines; delegate to the AST parser.
+            return extractMarkdownLinkUrlsFromAst(markdown);
           }
-        } else if (opener && !opener.isImage && definitions.size > 0) {
+          if (!opener.isImage && parsed.url.length > 0) {
+            urls.add(parsed.url);
+          }
+          i = parsed.endIndex;
+          continue;
+        } else if (opener && definitions.size > 0) {
           if (line[i + 1] === "[") {
             const refClose = line.indexOf("]", i + 2);
             if (refClose !== -1) {
               const rawRef = line.slice(i + 2, refClose) || line.slice(opener.start + 1, i);
-              const refUrl = definitions.get(rawRef.trim().replace(/\s+/g, " ").toLowerCase());
-              if (refUrl) urls.add(refUrl);
+              if (!opener.isImage) {
+                const refUrl = definitions.get(rawRef.trim().replace(/\s+/g, " ").toLowerCase());
+                if (refUrl) urls.add(refUrl);
+              }
               i = refClose;
               continue;
             }
-          } else {
+          } else if (!opener.isImage) {
             const shortcut = line
               .slice(opener.start + 1, i)
               .trim()
@@ -1381,6 +1445,10 @@ export function extractMarkdownLinkUrls(markdown: string): ReadonlyArray<string>
       ) {
         const match = BARE_URL_AT.exec(line.slice(i));
         if (match) {
+          if (bracketStack.length > 0) {
+            // A URL inside a link/image label needs full CommonMark resolution so the link destination wins.
+            return extractMarkdownLinkUrlsFromAst(markdown);
+          }
           const cleaned = trimGfmAutolinkUrl(match[0]);
           if (cleaned.length > 0) {
             urls.add(/^www\./i.test(cleaned) ? `http://${cleaned}` : cleaned);

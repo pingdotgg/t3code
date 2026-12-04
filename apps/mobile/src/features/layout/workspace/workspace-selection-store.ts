@@ -58,6 +58,8 @@ let selections: WorkspaceSelections = {};
 // Tracks only user-navigated selections recorded in this session so authoritative SQLite
 // preferences always beat a stale bootSnapshot seed while preserving in-session navigation.
 let sessionSelections: WorkspaceSelections = {};
+let bootSeedSelections: WorkspaceSelections = {};
+let authoritativeHydrated = false;
 let saved = selections;
 let hydrated = false;
 let hydration: Promise<void> | null = null;
@@ -285,6 +287,71 @@ function withoutRouteKeys(saved: WorkspaceSelections | undefined): WorkspaceSele
   };
 }
 
+function sameThreadSelection(
+  a: WorkspaceSelections["threads"],
+  b: WorkspaceSelections["threads"],
+): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.environmentId === b.environmentId &&
+    a.threadId === b.threadId
+  );
+}
+
+function samePullRequestSelection(
+  a: WorkspaceSelections["pullRequests"],
+  b: WorkspaceSelections["pullRequests"],
+): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.environmentId === b.environmentId &&
+    a.projectId === b.projectId &&
+    a.repository === b.repository &&
+    a.number === b.number &&
+    a.host === b.host
+  );
+}
+
+function sameIssueSelection(
+  a: WorkspaceSelections["issues"],
+  b: WorkspaceSelections["issues"],
+): boolean {
+  return (
+    a !== undefined &&
+    b !== undefined &&
+    a.environmentId === b.environmentId &&
+    a.projectId === b.projectId &&
+    a.tracker === b.tracker &&
+    a.scope === b.scope &&
+    a.issueKey === b.issueKey &&
+    a.host === b.host
+  );
+}
+
+function stripBootSeedEchoes(
+  observed: WorkspaceSelections,
+  seed: WorkspaceSelections,
+): WorkspaceSelections {
+  const next: {
+    threads?: WorkspaceSelections["threads"];
+    pullRequests?: WorkspaceSelections["pullRequests"];
+    issues?: WorkspaceSelections["issues"];
+    settings?: WorkspaceSelections["settings"];
+    settingsKey?: WorkspaceSelections["settingsKey"];
+    threadsDraft?: WorkspaceSelections["threadsDraft"];
+  } = { ...observed };
+  if (sameThreadSelection(next.threads, seed.threads)) delete next.threads;
+  if (samePullRequestSelection(next.pullRequests, seed.pullRequests)) delete next.pullRequests;
+  if (sameIssueSelection(next.issues, seed.issues)) delete next.issues;
+  if (next.settings !== undefined && next.settings === seed.settings) {
+    delete next.settings;
+    delete next.settingsKey;
+  }
+  return next;
+}
+
 /**
  * Loads the saved selections once; pages visited before it resolves win over saved ones.
  * Synchronously seeds from the boot snapshot when available and begins opening the remembered
@@ -295,8 +362,9 @@ export function hydrateWorkspaceSelections() {
   if (!hydrated) {
     const snapshotSelections = readBootSnapshotSync()?.preferences?.workspaceSelections;
     if (snapshotSelections !== undefined) {
+      bootSeedSelections = stripRemovedEnvironments(withoutRouteKeys(snapshotSelections));
       selections = {
-        ...stripRemovedEnvironments(withoutRouteKeys(snapshotSelections)),
+        ...bootSeedSelections,
         ...sessionSelections,
       };
       saved = selections;
@@ -307,6 +375,8 @@ export function hydrateWorkspaceSelections() {
   }
   hydration ??= loadPreferences()
     .then((preferences) => {
+      authoritativeHydrated = true;
+      bootSeedSelections = {};
       const authoritative = stripRemovedEnvironments(
         withoutRouteKeys(preferences.workspaceSelections),
       );
@@ -326,6 +396,8 @@ export function hydrateWorkspaceSelections() {
       }
     })
     .catch(() => {
+      authoritativeHydrated = true;
+      bootSeedSelections = {};
       hydrated = true;
     });
   return hydration;
@@ -365,15 +437,26 @@ export function recordWorkspaceSelections(state: NavigationState | undefined) {
           const environmentId = routeEnvironmentId(route);
           return environmentId === undefined || !removedEnvironmentIds.has(environmentId);
         });
-  const nextSession = workspaceSelectionsIn(routes, sessionSelections);
+  const observed = workspaceSelectionsIn(routes, {});
+  const nextSession = authoritativeHydrated
+    ? workspaceSelectionsIn(routes, sessionSelections)
+    : (() => {
+        const userDelta = stripBootSeedEchoes(observed, bootSeedSelections);
+        return Object.keys(userDelta).length === 0
+          ? sessionSelections
+          : { ...sessionSelections, ...userDelta };
+      })();
   const next = workspaceSelectionsIn(routes, selections);
   if (nextSession === sessionSelections && next === selections) return;
+  const sessionChanged = nextSession !== sessionSelections;
   sessionSelections = nextSession;
   selections = next;
-  updateBootSnapshot({
-    preferences: { workspaceSelections: withoutRouteKeys(next) },
-  });
-  refreshActiveLaunchHint();
+  if (authoritativeHydrated || sessionChanged) {
+    updateBootSnapshot({
+      preferences: { workspaceSelections: withoutRouteKeys(next) },
+    });
+    refreshActiveLaunchHint();
+  }
 }
 
 function environmentRemoved(environmentId: string) {
@@ -504,6 +587,8 @@ export function firstWorkspaceDetailOpen(navigation: RootStackNavigation) {
 export function resetWorkspaceSelectionStoreForTests(): void {
   selections = {};
   sessionSelections = {};
+  bootSeedSelections = {};
+  authoritativeHydrated = false;
   saved = selections;
   hydrated = false;
   hydration = null;
