@@ -1102,13 +1102,15 @@ export const layer = Layer.effect(
             .filter((instanceId) => previousSubs.has(instanceId)),
         );
         if (rebuiltInstanceIds.size > 0) {
+          const rebuiltAt = DateTime.formatIso(yield* DateTime.now);
           const [previousProviders, providers] = yield* Ref.modify(
             providersRef,
             (previousProviders) => {
               const providers = previousProviders.map((provider) => {
                 if (!rebuiltInstanceIds.has(provider.instanceId)) return provider;
                 const { workspaceSnapshots: _workspaceSnapshots, ...machineSnapshot } = provider;
-                return machineSnapshot;
+                // Clients keep fetched snapshots, so they must fetch again from the rebuilt instance.
+                return { ...machineSnapshot, workspaceRescannedAt: rebuiltAt };
               });
               return [[previousProviders, providers] as const, providers];
             },
