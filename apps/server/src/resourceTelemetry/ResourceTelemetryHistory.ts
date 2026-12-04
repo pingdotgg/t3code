@@ -195,7 +195,21 @@ export function buildResourceTelemetryHistory(
   const previous = new Map<string, ProcessState>();
   const counters = emptyTelemetryCounters();
   let previousSnapshotAtMs: number | undefined;
-  const baselineHorizonMs = precedingSnapshot?.sampledAtUnixMs ?? windowStartMs;
+  const earliestSnapshotMs = snapshots[0]?.sampledAtUnixMs;
+  const latestSnapshotMs = snapshots[snapshots.length - 1]?.sampledAtUnixMs;
+  // Native history sequences are contiguous unless samples were pruned (e.g. clock rollback).
+  const hasSnapshotContinuity =
+    snapshotsInWindow.length > 0 &&
+    snapshots.every(
+      (snapshot, index) => index === 0 || snapshot.sequence === snapshots[index - 1]!.sequence + 1,
+    );
+  const baselineHorizonMs = earliestSnapshotMs ?? windowStartMs;
+  const uncoveredPrefixEndSlotMs =
+    precedingSnapshot === undefined && earliestSnapshotMs !== undefined
+      ? alignedBucketStart(earliestSnapshotMs, bucketMs)
+      : undefined;
+  const latestSnapshotSlotMs =
+    latestSnapshotMs !== undefined ? alignedBucketStart(latestSnapshotMs, bucketMs) : undefined;
   const recomputedSlotStarts = new Set<number>([alignedBucketStart(windowStartMs, bucketMs)]);
 
   for (const snapshot of snapshots) {
@@ -348,10 +362,16 @@ export function buildResourceTelemetryHistory(
     buckets.filter((bucket) => {
       const startedAtMs = DateTime.toEpochMillis(bucket.startedAt);
       const slotMs = alignedBucketStart(startedAtMs, bucketMs);
-      return recomputedSlotStarts.has(slotMs) || startedAtMs >= tailStartMs;
+      return (
+        (uncoveredPrefixEndSlotMs !== undefined && slotMs <= uncoveredPrefixEndSlotMs) ||
+        (latestSnapshotSlotMs !== undefined && slotMs >= latestSnapshotSlotMs) ||
+        recomputedSlotStarts.has(slotMs) ||
+        startedAtMs >= tailStartMs
+      );
     });
-  const slicedBuckets = incrementalRequested ? sliceIncremental(fullBuckets) : fullBuckets;
-  const isIncremental = incrementalRequested && slicedBuckets.length < fullBuckets.length;
+  const canSliceIncremental = incrementalRequested && hasSnapshotContinuity;
+  const slicedBuckets = canSliceIncremental ? sliceIncremental(fullBuckets) : fullBuckets;
+  const isIncremental = canSliceIncremental && slicedBuckets.length < fullBuckets.length;
   const slicedLegacyBackendBuckets = isIncremental
     ? sliceIncremental(fullLegacyBackendBuckets)
     : fullLegacyBackendBuckets;
