@@ -131,7 +131,10 @@ export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
   format: piUsageFormat,
   // Pi model IDs are `<provider>/<rate model>`.
   rateModel: (model) => model.slice(model.indexOf("/") + 1),
-  directories: Effect.fn("piUsageReader.directories")(function* ({ config, environment }) {
+  directories: Effect.fn("piUsageReader.directories")(function* (
+    { config, environment },
+    { resolveLaunchRelative },
+  ) {
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
     const platform = yield* HostProcess.Platform;
@@ -139,11 +142,18 @@ export const piUsageReader: ProviderUsageReader<PiSettings, Path.Path> = {
     const sessionDirArg = config === undefined ? undefined : piLaunchSessionDir(config.launchArgs);
     const launchDir =
       sessionDirArg === undefined ? undefined : expandHomePath(sessionDirArg, launchHome);
+    // Pi resolves a relative --session-dir against the cwd T3 launched it in.
+    const launchDirs =
+      launchDir === undefined
+        ? []
+        : path.isAbsolute(launchDir)
+          ? [path.resolve(launchDir)]
+          : resolveLaunchRelative === undefined
+            ? []
+            : yield* resolveLaunchRelative(launchDir);
     // --session-dir moves only T3-launched sessions; terminal sessions stay in Pi's own directory.
     return [
-      ...(launchDir !== undefined && path.isAbsolute(launchDir)
-        ? [{ dir: path.resolve(launchDir) }]
-        : []),
+      ...launchDirs.map((dir) => ({ dir })),
       { dir: resolvePiSessionsDir(environment, launchHome, path) },
     ];
   }),

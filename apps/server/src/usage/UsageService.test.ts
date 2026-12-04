@@ -15,6 +15,8 @@ import { SpawnExecutableResolution } from "@t3tools/shared/shell";
 import { mergeUsage } from "@t3tools/shared/usageMerge";
 import {
   EnvironmentId,
+  EventId,
+  ProjectId,
   ProviderDriverKind,
   type ProviderInstanceConfig,
   ProviderInstanceId,
@@ -43,6 +45,7 @@ import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } fr
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as CodexUsageHistory from "./CodexUsageHistory.ts";
 import * as CursorAccountReader from "@t3tools/provider-cursor/server/CursorAccountReader";
 import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
@@ -255,7 +258,11 @@ const layerService = (input: {
     Layer.provideMerge(AntigravityUsage.layer),
     Layer.provideMerge(MuseUsageHome.layer),
     Layer.provideMerge(ProviderHostLive.layer),
-    Layer.provideMerge(CodexUsageHistory.layer.pipe(Layer.provideMerge(Sqlite.layerMemory))),
+    Layer.provideMerge(
+      Layer.merge(CodexUsageHistory.layer, ProjectStore.layer).pipe(
+        Layer.provideMerge(Sqlite.layerMemory),
+      ),
+    ),
     Layer.provideMerge(Layer.mock(BackgroundPolicy.BackgroundPolicy)({})),
     Layer.provideMerge(
       Layer.mock(ServerSecretStore.ServerSecretStore)({
@@ -1735,6 +1742,14 @@ describe("UsageService", () => {
         ["~/ignored-pi", NodePath.join(home, "absolute-sessions"), "absolute-sessions", undefined],
         ["~/ignored-pi", NodePath.join(home, "spaced-sessions "), "spaced-sessions ", undefined],
         ["~/ignored-pi", undefined, "launch-sessions", "--session-dir ~/launch-sessions"],
+        ["~/ignored-pi", undefined, "project/.pi-history ", "--session-dir '.pi-history '"],
+        [
+          "~/ignored-pi",
+          undefined,
+          "worktrees/feature/.pi-worktree-history",
+          "--session-dir .pi-worktree-history",
+        ],
+        ["~/ignored-pi", undefined, "real/pi-history", "--session-dir ../pi-history"],
         [
           "~/ignored-pi",
           undefined,
@@ -1781,6 +1796,59 @@ describe("UsageService", () => {
           );
         });
         yield* Effect.gen(function* () {
+          const projects = yield* ProjectStore.ProjectStoreV2;
+          const sql = yield* SqlClient.SqlClient;
+          // Relative session directories resolve against each real cwd T3 launches Pi in.
+          yield* Effect.promise(async () => {
+            await NodeFSP.mkdir(NodePath.join(home, "real/project"), { recursive: true });
+            await NodeFSP.mkdir(NodePath.join(home, "links"), { recursive: true });
+            await NodeFSP.symlink(
+              NodePath.join(home, "real/project"),
+              NodePath.join(home, "links/project"),
+            ).catch(() => undefined);
+          });
+          for (const [name, root] of [
+            ["other-project", "other-project"],
+            ["project", "project"],
+            ["linked-project", "links/project"],
+          ] as const) {
+            const projectId = ProjectId.make(name);
+            yield* projects.apply({
+              sequence: 0,
+              eventId: EventId.make(`created:${name}`),
+              aggregateKind: "project",
+              aggregateId: projectId,
+              occurredAt: "2026-08-01T00:00:00.000Z",
+              commandId: null,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              type: "project.created",
+              payload: {
+                projectId,
+                title: name,
+                workspaceRoot: NodePath.join(home, root),
+                defaultModelSelection: null,
+                scripts: [],
+                createdAt: "2026-08-01T00:00:00.000Z",
+                updatedAt: "2026-08-01T00:00:00.000Z",
+              },
+            });
+          }
+          yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+            thread_id: "feature-thread",
+            project_id: "project",
+            title: "Feature",
+            default_provider: "pi",
+            runtime_mode: "full-access",
+            interaction_mode: "default",
+            created_at: "2026-08-01T00:00:00.000Z",
+            updated_at: "2026-08-01T00:00:00.000Z",
+            deleted_at: "2026-08-02T00:00:00.000Z",
+            payload_json: encodeUnknownJsonString({
+              worktreePath: NodePath.join(home, "worktrees/feature"),
+            }),
+          })}`;
           const service = yield* UsageService.make;
           const summary = yield* service.readSummary(WINDOW);
           const pi = summary.buckets.filter((bucket) => bucket.provider === "pi");
@@ -4350,6 +4418,79 @@ describe("UsageService", () => {
       assert.strictEqual(later.sources[0]?.status, "missing");
       assert.strictEqual(later.sources[0]?.scannedFiles, 0);
     }),
+  );
+
+  it.effect(
+    "keeps Pi usage from a project-relative session folder after its worktree is deleted",
+    () =>
+      Effect.gen(function* () {
+        const { settings, home } = yield* setup;
+        const worktree = NodePath.join(home, "worktrees/removed");
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(NodePath.join(worktree, ".pi-history"), { recursive: true });
+          await NodeFSP.writeFile(
+            NodePath.join(worktree, ".pi-history", "session.jsonl"),
+            [
+              { type: "session", id: "removed" },
+              {
+                type: "usage",
+                id: "warm",
+                timestamp: "2026-08-01T10:00:00Z",
+                provider: "openai",
+                model: "model",
+                usage: { input: 7 },
+              },
+            ]
+              .map((line) => encodeUnknownJsonString(line))
+              .join("\n") + "\n",
+          );
+        });
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`INSERT INTO orchestration_v2_projection_threads ${sql.insert({
+            thread_id: "removed-thread",
+            project_id: "project",
+            title: "Removed",
+            default_provider: "pi",
+            runtime_mode: "full-access",
+            interaction_mode: "default",
+            created_at: "2026-08-01T00:00:00.000Z",
+            updated_at: "2026-08-01T00:00:00.000Z",
+            payload_json: encodeUnknownJsonString({ worktreePath: worktree }),
+          })}`;
+          const service = yield* UsageService.make;
+          const piTokens = (summary: UsageSummary) =>
+            summary.buckets
+              .filter((bucket) => bucket.provider === "pi")
+              .reduce((total, bucket) => total + bucket.totals.uncachedInputTokens, 0);
+          assert.strictEqual(piTokens(yield* service.readSummary(WINDOW)), 7);
+          yield* Effect.promise(() => NodeFSP.rm(worktree, { recursive: true }));
+          assert.strictEqual(piTokens(yield* service.readSummary(WINDOW)), 7);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerService({
+              prefix: "usage-pi-removed-worktree",
+              home,
+              settings: {
+                ...settings,
+                providerInstances: {
+                  ...settings.providerInstances,
+                  [ProviderInstanceId.make("pi")]: {
+                    driver: ProviderDriverKind.make("pi"),
+                    config: { launchArgs: "--session-dir .pi-history" },
+                  },
+                },
+              },
+              environment: {
+                PI_CODING_AGENT_DIR: undefined,
+                PI_CODING_AGENT_SESSION_DIR: undefined,
+              },
+            }),
+          ),
+          Effect.provideService(HostProcess.HomeDirectory, home),
+        );
+      }),
   );
 
   it.effect("does not share an in-flight scan after custom prices change", () =>

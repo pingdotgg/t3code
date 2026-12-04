@@ -126,7 +126,13 @@ export type ProviderUsageReader<Config, R> =
       /** A `refreshing` entry is not scanned; it reports its source as still being located. */
       readonly directories: (
         instance: ProviderUsageInstance<Config>,
-        options: { readonly awaitRefresh: boolean },
+        options: {
+          readonly awaitRefresh: boolean;
+          /** Existing directories a relative path names from the folders T3 launches agents in. */
+          readonly resolveLaunchRelative?: (
+            relativePath: string,
+          ) => Effect.Effect<ReadonlyArray<string>>;
+        },
       ) => Effect.Effect<
         ReadonlyArray<{
           readonly dir: string;
