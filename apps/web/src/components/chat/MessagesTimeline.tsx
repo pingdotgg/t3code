@@ -410,7 +410,7 @@ interface MessagesTimelineProps {
   slashCommands?: ReadonlyArray<{ readonly name: string }>;
   runs: ReadonlyArray<HandoffTimelineRun>;
   anchorMessageId: MessageId | null;
-  onAnchorReady: (messageId: MessageId, anchorIndex: number) => void;
+  onAnchorReady: (messageId: MessageId, anchorKey: string) => void;
   onAnchorSizeChanged: (messageId: MessageId, size: number) => void;
   contentInsetEndAdjustment: number;
   onIsAtEndChange: (isAtEnd: boolean) => void;
@@ -1114,9 +1114,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
   const [minimapCurrentIndex, setMinimapCurrentIndex] = useState<number | null>(null);
   const [minimapAtEnd, setMinimapAtEnd] = useState(false);
-  const handleAnchorReady = (info: { anchorIndex: number | undefined }) => {
-    if (anchorMessageId !== null && info.anchorIndex !== undefined) {
-      onAnchorReady(anchorMessageId, info.anchorIndex);
+  const handleAnchorReady = (info: { anchorKey: string | undefined }) => {
+    if (anchorMessageId !== null && info.anchorKey !== undefined) {
+      onAnchorReady(anchorMessageId, info.anchorKey);
     }
   };
   const handleAnchorSizeChanged = (size: number) => {
@@ -1955,8 +1955,12 @@ const ConversationTimeline = memo(function ConversationTimeline({
                   onWheel={forwardMinimapWheel}
                   onSelect={(item) => {
                     navigateTimeline();
-                    void listRef.current?.scrollToIndex({
-                      index: item.rowIndex,
+                    const key = rows[item.rowIndex]?.id;
+                    if (key === undefined) return;
+                    // By key: rows landing above mid-animation would leave an index on another
+                    // row, and the list would draw every row shifted until the animation ends.
+                    void listRef.current?.scrollToKey({
+                      key,
                       animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
                       viewOffset:
                         TIMELINE_MINIMAP_TARGET_OFFSET +

@@ -377,7 +377,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     };
   };
 
-  const onTimelineAnchorReady = (messageId: MessageId, anchorIndex: number) => {
+  const onTimelineAnchorReady = (messageId: MessageId, anchorKey: string) => {
     setLaidOutAnchor(messageId);
     const scroll = visitScroll();
     if (scroll.positionedAnchor === messageId) {
@@ -412,9 +412,10 @@ export function useTimelineFollow(input: TimelineFollowInput) {
           return;
         }
         // LegendList waits for queued layout and the animation before resolving.
+        // By key: rows landing above mid-animation would leave an index on another row.
         void list
-          .scrollToIndex({
-            index: anchorIndex,
+          .scrollToKey({
+            key: anchorKey,
             animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
             viewPosition: 0,
             viewOffset: CHAT_LIST_ANCHOR_OFFSET + readTimelineTopInset(list.getScrollableNode()),
