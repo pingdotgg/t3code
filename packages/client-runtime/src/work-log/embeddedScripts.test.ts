@@ -171,6 +171,7 @@ describe("embeddedScripts", () => {
     [`sqlite3 app.db "select * from users"`, "sql", "select * from users"],
     [`duckdb -s 'SELECT 42'`, "sql", "SELECT 42"],
     [`duckdb -init /dev/null -s 'SELECT 42'`, "sql", "SELECT 42"],
+    [`duckdb -newline -s app.db 'SELECT 42'`, "sql", "SELECT 42"],
     [`pwsh -NoProfile -Command "Get-ChildItem"`, "powershell", "Get-ChildItem"],
     [
       `osascript -e 'tell application "Finder" to activate'`,
