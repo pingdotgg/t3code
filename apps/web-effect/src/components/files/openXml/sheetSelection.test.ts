@@ -1,7 +1,14 @@
 import { assert, it } from "@effect/vitest";
 import { selectionAt } from "@betteroffice/xlsx/headless";
 
-import { copyRange, LAST_CELL, settleMerges, skipHidden, type Span } from "./sheetSelection.ts";
+import {
+  copyRange,
+  LAST_CELL,
+  selectCell,
+  settleMerges,
+  skipHidden,
+  type Span,
+} from "./sheetSelection.ts";
 
 const used = { top: 0, left: 0, bottom: 9, right: 3 };
 
@@ -104,4 +111,25 @@ it("a jump that reaches hidden edge rows or columns lands on the nearest visible
     ),
     selectionAt({ row: LAST_CELL.row - 3, col: 0 }),
   );
+});
+
+it("clicking a merged cell selects its first cell unless that cell is hidden", () => {
+  const b2c2 = { top: 1, bottom: 1, left: 1, right: 2 };
+  const none = { rows: [], columns: [] };
+  assert.deepStrictEqual(
+    selectCell({ row: 1, col: 2 }, [b2c2], none),
+    selectionAt({ row: 1, col: 1 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 1, col: 2 }, [b2c2], { rows: [], columns: [{ start: 1, end: 1 }] }),
+    selectionAt({ row: 1, col: 2 }),
+  );
+  assert.deepStrictEqual(
+    selectCell({ row: 2, col: 1 }, [{ top: 1, bottom: 2, left: 1, right: 1 }], {
+      rows: [{ start: 1, end: 1 }],
+      columns: [],
+    }),
+    selectionAt({ row: 2, col: 1 }),
+  );
+  assert.deepStrictEqual(selectCell({ row: 2, col: 2 }, [], none), selectionAt({ row: 2, col: 2 }));
 });

@@ -76,10 +76,14 @@ export function coverMerges(range: CellRange, merges: ReadonlyArray<CellRange>):
   return grown;
 }
 
-/** The selection's cell, or the first cell of the merged cell it lands in. */
-export function selectCell(cell: CellAddr, merges: ReadonlyArray<CellRange>): Selection {
+/** The selection's cell, or the first cell of the merged cell it lands in unless that cell is hidden. */
+export function selectCell(
+  cell: CellAddr,
+  merges: ReadonlyArray<CellRange>,
+  hidden: HiddenSpans,
+): Selection {
   const merge = merges.find((item) => contains(item, cell));
-  return selectionAt(merge ? { row: merge.top, col: merge.left } : cell);
+  return selectionAt(mergeFocus(cell, merge, hidden));
 }
 
 /**

@@ -19,6 +19,7 @@ import type { M } from "gt-i18n";
 
 import type { Renderer, RendererCallbacks } from "./pages.ts";
 import {
+  contains,
   copyRange,
   coverMerges,
   LAST_CELL,
@@ -867,7 +868,9 @@ function mountGrid(
       });
     else
       select(
-        event.shiftKey ? extendTo(selection, found.cell) : selectCell(found.cell, layout.merges),
+        event.shiftKey
+          ? extendTo(selection, found.cell)
+          : selectCell(found.cell, layout.merges, layout.hidden),
       );
   };
 
@@ -950,7 +953,7 @@ function mountGrid(
     if (internal.sheetName.toLowerCase() !== sheetName.toLowerCase())
       options.navigate(internal.sheetName, { row: internal.row, col: internal.col });
     else {
-      select(selectCell({ row: internal.row, col: internal.col }, layout.merges));
+      select(selectCell({ row: internal.row, col: internal.col }, layout.merges, layout.hidden));
       reveal();
     }
   };
@@ -964,7 +967,8 @@ function mountGrid(
     const found = hit(event);
     if (!found || !pressed || found.cell.row !== pressed.row || found.cell.col !== pressed.col)
       return;
-    followLink(selectCell(found.cell, layout.merges).anchor);
+    const merge = layout.merges.find((item) => contains(item, found.cell));
+    followLink(merge ? { row: merge.top, col: merge.left } : found.cell);
   };
 
   const copy = () => {
@@ -1047,7 +1051,7 @@ function mountGrid(
   resizeArea();
   root.scrollTo({ left, top });
   if (initialCell) {
-    selection = selectCell(initialCell, layout.merges);
+    selection = selectCell(initialCell, layout.merges, layout.hidden);
     reveal();
   }
   read();
