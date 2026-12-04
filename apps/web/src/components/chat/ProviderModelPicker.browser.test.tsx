@@ -15,6 +15,75 @@ import { act, fakeTimers, render } from "../../../test/render";
 import { __setClientSettingsForTests } from "../../hooks/useSettings";
 import { deriveProviderInstanceEntries } from "../../providerInstances";
 import { ProviderModelPicker } from "./ProviderModelPicker";
+import { SharedTooltipProvider } from "../ui/shared-tooltip";
+
+const tooltipInstanceId = ProviderInstanceId.make("model-tooltip");
+type PickerModels = Parameters<typeof deriveProviderInstanceEntries>[0][number]["models"];
+
+async function renderModelPicker(models: PickerModels) {
+  const entries = deriveProviderInstanceEntries([
+    {
+      instanceId: tooltipInstanceId,
+      driver: ProviderDriverKind.make("opencode"),
+      displayName: "OpenCode",
+      enabled: true,
+      installed: true,
+      version: null,
+      status: "ready",
+      auth: { status: "authenticated" },
+      checkedAt: "2026-01-01T00:00:00.000Z",
+      models,
+      slashCommands: [],
+      skills: [],
+    },
+  ]);
+  return render(
+    <SharedTooltipProvider>
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={tooltipInstanceId}
+        model={models[0]!.slug}
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={new Map([[tooltipInstanceId, models]])}
+        triggerAriaLabel="Choose model"
+        onInstanceModelChange={vi.fn()}
+      />
+    </SharedTooltipProvider>,
+  );
+}
+
+it("shows a cut-off model name in full on hover while searching", async () => {
+  const name = "DeepSeek: DeepSeek V4.1 Flash Experimental Preview 1017";
+  const models = [{ slug: "deepseek-flash-1017", name, isCustom: false, capabilities: {} }];
+  await using screen = await renderModelPicker(models);
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  await userEvent.type(page.getByPlaceholder("Search models..."), "DeepSeek");
+  const rowName = page.getByRole("option").getByText(name, { exact: false });
+  await expect.element(rowName).toBeVisible();
+  expect(rowName.element().scrollWidth).toBeGreaterThan(rowName.element().clientWidth);
+  await userEvent.hover(rowName);
+  await expect.element(page.getByText(name, { exact: true })).toBeVisible();
+});
+
+it("names the row that a search replaces under a still pointer", async () => {
+  const name = "DeepSeek: DeepSeek V4.1 Flash Experimental Preview 1017";
+  await using screen = await renderModelPicker([
+    { slug: "astra", name: "Astra", isCustom: false, capabilities: {} },
+    { slug: "deepseek-flash-1017", name, isCustom: false, capabilities: {} },
+  ]);
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  await page.getByPlaceholder("Search models...").click();
+  await userEvent.hover(page.getByRole("option").first());
+  // Filtering swaps the row under the pointer, which fires no pointerenter on the new one.
+  await userEvent.keyboard("deepseek");
+  const rowName = page.getByRole("option").getByText(name, { exact: false });
+  await expect.element(rowName).toBeVisible();
+  rowName
+    .element()
+    .dispatchEvent(new PointerEvent("pointermove", { bubbles: true, pointerType: "mouse" }));
+  await expect.element(page.getByText(name, { exact: true })).toBeVisible();
+});
 
 it("keeps each registry image when adding a model from another ACP agent", async () => {
   const icons = [

@@ -1,6 +1,6 @@
 import { type ProviderDriverKind, type ProviderInstanceId } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
-import { memo } from "react";
+import { memo, useRef, type PointerEvent } from "react";
 import { CheckIcon, StarIcon } from "lucide-react";
 import { getDisplayModelName } from "./providerIconUtils";
 import { ComboboxItem } from "../ui/combobox";
@@ -10,7 +10,7 @@ import { Kbd } from "../ui/kbd";
 import { cn } from "~/lib/utils";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
-import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { SharedTooltipTrigger, useSharedTooltip } from "../ui/shared-tooltip";
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -36,10 +36,24 @@ export const ModelListRow = memo(function ModelListRow(props: {
   onToggleFavorite: (instanceId: ProviderInstanceId, slug: string) => void;
 }) {
   const gt = useGT();
-  const model = {
+  const modelName = getDisplayModelName({
     slug: props.slug,
     name: props.name,
     subProvider: props.subProvider,
+  });
+  // Lets the pointer pass through to the rows the popup covers.
+  const nameTooltip = useSharedTooltip({
+    render: () => modelName,
+    contentKey: modelName,
+    className: "pointer-events-none",
+  });
+  // Filtering replaces the row under a still pointer, which fires no pointerenter.
+  const nameTooltipShown = useRef(false);
+  const showNameTooltip = (event: PointerEvent<HTMLDivElement>) => {
+    const name = event.currentTarget;
+    if (nameTooltipShown.current || name.scrollWidth <= name.clientWidth) return;
+    nameTooltipShown.current = true;
+    nameTooltip?.onPointerEnter(event);
   };
 
   const row = (
@@ -73,11 +87,17 @@ export const ModelListRow = memo(function ModelListRow(props: {
           className="min-w-0 truncate text-sm font-normal leading-snug"
           // Names the row in full on hover only when it is cut off.
           onPointerEnter={(event) => {
-            const name = event.currentTarget;
-            name.title = name.scrollWidth > name.clientWidth ? getDisplayModelName(model) : "";
+            nameTooltipShown.current = false;
+            showNameTooltip(event);
           }}
+          onPointerMove={showNameTooltip}
+          onPointerLeave={(event) => {
+            nameTooltipShown.current = false;
+            nameTooltip?.onPointerLeave(event);
+          }}
+          onPointerDown={nameTooltip?.onPointerDown}
         >
-          {getDisplayModelName(model)}
+          {modelName}
           {/* The logo is decorative, so name the provider for screen readers. */}
           <span className="sr-only">, {props.providerDisplayName}</span>
         </div>
