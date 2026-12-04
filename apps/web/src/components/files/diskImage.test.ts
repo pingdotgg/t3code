@@ -60,6 +60,7 @@ describe("listDiskImage", () => {
       "Embrace 10 (Apple_HFS : 4)",
       "OS Patches (Apple_HFS : 4)",
       "Apple_APFS Guide (Apple_HFS : 4)",
+      "DDM Backup",
     ]) {
       const listing = await listDiskImage(bytesSource(withPartitionName(name)));
       expect(listing.volume).toBe("Demo 1.0");
