@@ -412,7 +412,14 @@ function escapeTablePipes(text: string, inTableCell: boolean): string {
 function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
   for (const child of node.childNodes) {
-    out += serializeNode(child, inTableCell);
+    const next = serializeNode(child, inTableCell);
+    // Text ending in an unescaped `!` would turn a following link into an image.
+    if (next.startsWith("[") && out.endsWith("!")) {
+      let backslashes = 0;
+      while (out[out.length - 2 - backslashes] === "\\") backslashes += 1;
+      if (backslashes % 2 === 0) out = out.slice(0, -1) + "\\!";
+    }
+    out += next;
   }
   return out;
 }
