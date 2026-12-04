@@ -26,6 +26,7 @@ it.each(["starts", "fails preparation"] as const)(
     function Probe() {
       const dispatch = useLocalDispatchState({
         environmentId,
+        threadKey: routeThreadKey,
         activeThread: undefined,
         activeLatestRun: null,
         latestUserMessageId: null,

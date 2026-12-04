@@ -542,6 +542,52 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
+  it.effect("does not call a repository with an external issue tracker missing", () =>
+    Effect.gen(function* () {
+      // Forgejo answers the issue listing with 404 while the repository itself answers 200.
+      const api = yield* tracker((input) => {
+        const [route] = input.path.split("?");
+        if (route === "repos/acme/web") {
+          return {
+            stdout: encode({
+              full_name: "acme/web",
+              has_issues: true,
+              external_tracker: {
+                external_tracker_url: "https://linear.app/acme",
+                external_tracker_format: "https://linear.app/acme/issue/{index}",
+                external_tracker_style: "alphanumeric",
+              },
+            }),
+          };
+        }
+        return new ForgejoCli.ForgejoCliError({
+          command: "fj",
+          cwd: "/w",
+          reason: "not-found",
+          httpStatus: 404,
+          detail: "Forgejo repository or pull request was not found.",
+        });
+      });
+      const result = yield* Effect.result(
+        api.listIssues({
+          cwd: "/w",
+          host: "forgejo.test:3000",
+          scope: "acme/web",
+          state: "open",
+          involvement: "all",
+          sort: "updated",
+          limit: 50,
+        }),
+      );
+      if (result._tag === "Failure") {
+        expect(result.failure.detail).not.toBe("Forgejo repository or pull request was not found.");
+        expect(result.failure.reason).not.toBe("not-found");
+      } else {
+        expect(result.success.items).toEqual([]);
+      }
+    }),
+  );
+
   it.effect("keeps paging issues when the server caps a page below the requested limit", () =>
     Effect.gen(function* () {
       const pages: Array<number> = [];
