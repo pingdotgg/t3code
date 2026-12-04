@@ -50,7 +50,10 @@ function gate(
     NodeFS.writeFileSync(NodePath.join(out, `${suite}.exit`), `${change.exits?.[suite] ?? "0"}\n`);
   NodeFS.writeFileSync(NodePath.join(out, "known.txt"), change.known ?? "");
   if (change.expected !== null)
-    NodeFS.writeFileSync(NodePath.join(out, "expected"), `${(change.expected ?? SUITES).join("\n")}\n`);
+    NodeFS.writeFileSync(
+      NodePath.join(out, "expected"),
+      `${(change.expected ?? SUITES).join("\n")}\n`,
+    );
   if (change.complete !== false)
     NodeFS.writeFileSync(NodePath.join(out, "complete"), `${suites.join("\n")}\n`);
 }
