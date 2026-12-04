@@ -1,6 +1,8 @@
+import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useSyncExternalStore } from "react";
 
 import { usePrimarySettings } from "../hooks/useSettings";
+import { connectedWorkspaceMcpEndpointAtom } from "./workspaceMcpEnvironment";
 import { subscribeWorkspaceMcpEvents, workspaceMcpFetch } from "./workspaceMcpHttp";
 
 export interface WorkspaceMcpAppPage {
@@ -242,7 +244,10 @@ export function clearActiveWorkspaceMcpItem(): void {
 }
 
 export function useWorkspaceMcpAppsState(): WorkspaceMcpAppsState {
-  const endpoint = usePrimarySettings((settings) => settings.workspaceMcp.url);
+  const primaryEndpoint = usePrimarySettings((settings) => settings.workspaceMcp.url);
+  // Without a primary, as in the hosted app, the connected environment's setting applies.
+  const connectedEndpoint = useAtomValue(connectedWorkspaceMcpEndpointAtom);
+  const endpoint = primaryEndpoint || connectedEndpoint;
   const snap = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- points the shared module store at the configured endpoint after commit, since publishing during render warns
   useEffect(() => followEndpoint(endpoint), [endpoint]);

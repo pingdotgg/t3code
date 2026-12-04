@@ -1,8 +1,48 @@
-import { type DesktopBridge, PRIMARY_LOCAL_ENVIRONMENT_ID } from "@t3tools/contracts";
+import {
+  type DesktopBridge,
+  EnvironmentId,
+  PRIMARY_LOCAL_ENVIRONMENT_ID,
+} from "@t3tools/contracts";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { __resetDesktopPrimaryAuthForTests } from "../environments/primary/desktopAuth";
 import { subscribeWorkspaceMcpEvents, workspaceMcpFetch } from "./workspaceMcpHttp";
+
+// The real module builds the connection runtime; these tests only choose where a request goes.
+const connected = vi.hoisted(() => ({
+  environmentId: null as string | null,
+  authorize: vi.fn(),
+}));
+vi.mock("./workspaceMcpEnvironment", () => ({
+  readWorkspaceMcpEnvironmentId: () => connected.environmentId,
+  authorizeWorkspaceMcpRequest: connected.authorize,
+}));
+
+const RELAY_ENVIRONMENT_ID = EnvironmentId.make("environment-relay");
+const RELAY_ORIGIN = "https://prod-0123abcd.example.test";
+
+/** A relay connection: each request gets its own DPoP proof, and a refused token renews once. */
+const connectRelayEnvironment = () => {
+  connected.environmentId = RELAY_ENVIRONMENT_ID;
+  connected.authorize.mockImplementation(
+    async (_environmentId: string, input: { path: string; rejectedAccessToken?: string }) => {
+      const token = input.rejectedAccessToken === undefined ? "relay-token" : "renewed-token";
+      return {
+        url: `${RELAY_ORIGIN}${input.path}`,
+        headers: { authorization: `DPoP ${token}`, dpop: `proof-for-${token}` },
+        sendsCookies: false,
+        accessToken: token,
+      };
+    },
+  );
+};
+
+const hostedWindow = {
+  location: {
+    href: "https://dashboard.example.test/pages/plana-mallar",
+    origin: "https://dashboard.example.test",
+  },
+};
 
 const browserWindow = {
   location: { href: "http://127.0.0.1:3773/pages/plana-mallar", origin: "http://127.0.0.1:3773" },
@@ -33,6 +73,8 @@ const sentRequest = (fetchMock: ReturnType<typeof vi.fn>, call = 0) =>
 
 describe("workspace MCP app requests", { concurrent: false }, () => {
   afterEach(() => {
+    connected.environmentId = null;
+    connected.authorize.mockReset();
     __resetDesktopPrimaryAuthForTests();
     Reflect.deleteProperty(globalThis, "window");
     vi.unstubAllGlobals();
@@ -103,5 +145,83 @@ describe("workspace MCP app requests", { concurrent: false }, () => {
 
     await vi.advanceTimersByTimeAsync(2_000);
     await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("sends a hosted request to the connected environment with that connection's proof", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response("{}"));
+    vi.stubGlobal("fetch", fetchMock);
+    stubWindow(hostedWindow);
+    connectRelayEnvironment();
+
+    await workspaceMcpFetch("/api/workspace-mcp-apps/call-tool", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: "{}",
+    });
+
+    expect(connected.authorize).toHaveBeenCalledWith(RELAY_ENVIRONMENT_ID, {
+      method: "POST",
+      path: "/api/workspace-mcp-apps/call-tool",
+    });
+    const request = sentRequest(fetchMock);
+    expect(request.url).toBe(`${RELAY_ORIGIN}/api/workspace-mcp-apps/call-tool`);
+    expect(request.credentials).toBe("omit");
+    expect(request.headers.get("authorization")).toBe("DPoP relay-token");
+    expect(request.headers.get("dpop")).toBe("proof-for-relay-token");
+    expect(request.headers.get("content-type")).toBe("application/json");
+  });
+
+  it("renews a token the connected environment refuses, once", async () => {
+    const fetchMock = vi.fn(() => Promise.resolve(new Response("{}", { status: 401 })));
+    vi.stubGlobal("fetch", fetchMock);
+    stubWindow(hostedWindow);
+    connectRelayEnvironment();
+
+    const res = await workspaceMcpFetch("/api/workspace-mcp-apps/pages?refresh=1");
+
+    expect(res.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(connected.authorize).toHaveBeenLastCalledWith(RELAY_ENVIRONMENT_ID, {
+      method: "GET",
+      path: "/api/workspace-mcp-apps/pages?refresh=1",
+      rejectedAccessToken: "relay-token",
+    });
+    const retried = sentRequest(fetchMock as unknown as ReturnType<typeof vi.fn>, 1);
+    expect(retried.url).toBe(`${RELAY_ORIGIN}/api/workspace-mcp-apps/pages?refresh=1`);
+    expect(retried.headers.get("authorization")).toBe("DPoP renewed-token");
+  });
+
+  it("reads a connected environment's events with fetch, since EventSource sends no headers", async () => {
+    const encoder = new TextEncoder();
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(encoder.encode('data: {"type":"connected"}\n\n'));
+              controller.close();
+            },
+          }),
+        ),
+      ),
+    );
+    const eventSource = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    vi.stubGlobal("EventSource", eventSource);
+    vi.useFakeTimers();
+    stubWindow(hostedWindow);
+    connectRelayEnvironment();
+    const received: Array<string> = [];
+    const onError = vi.fn();
+
+    subscribeWorkspaceMcpEvents((data) => received.push(data), onError);
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledTimes(1));
+
+    expect(received).toEqual(['{"type":"connected"}']);
+    expect(eventSource).not.toHaveBeenCalled();
+    const request = sentRequest(fetchMock as unknown as ReturnType<typeof vi.fn>);
+    expect(request.url).toBe(`${RELAY_ORIGIN}/api/workspace-mcp-apps/events`);
+    expect(request.credentials).toBe("omit");
+    expect(request.headers.get("dpop")).toBe("proof-for-relay-token");
   });
 });

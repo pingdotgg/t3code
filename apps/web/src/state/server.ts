@@ -195,14 +195,19 @@ export const globalManagedPolicyAtom = Atom.make(
   (get) => get(globalConfigAtom)?.managedPolicy,
 ).pipe(Atom.withLabel("web-global-managed-policy"));
 
-/** Whether the config app-wide UI follows came from a running server, not from the config cache. */
-export const globalConfigIsLiveAtom = Atom.make((get): boolean => {
-  const environmentId =
+/** The environment app-wide UI follows: the primary, else the first connected one with a config. */
+export const globalEnvironmentIdAtom = Atom.make(
+  (get): EnvironmentId | null =>
     get(primaryEnvironmentIdAtom) ??
     [...get(environmentConnectionsAtom)].find(([, environment]) =>
       isConnectedWithConfig(environment),
     )?.[0] ??
-    null;
+    null,
+).pipe(Atom.withLabel("web-global-environment-id"));
+
+/** Whether the config app-wide UI follows came from a running server, not from the config cache. */
+export const globalConfigIsLiveAtom = Atom.make((get): boolean => {
+  const environmentId = get(globalEnvironmentIdAtom);
   if (environmentId === null) return false;
   const projection = AsyncResult.getOrElse(
     get(serverEnvironment.configProjection({ environmentId, input: {} })),
