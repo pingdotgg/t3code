@@ -1245,6 +1245,69 @@ it.effect("serializes two projects claiming the same workspace root", () =>
   }).pipe(Effect.provide(layerProjectServiceDependencies)),
 );
 
+it.effect("only starts one background folder scan per root while discovery is blocked", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const blocked = ProjectId.make("project:blocked");
+    const healthy = ProjectId.make("project:healthy");
+    const root = yield* fs.makeTempDirectoryScoped();
+    const rows = Arr.map([blocked, healthy] as const, (id) => ({
+      project_id: id,
+      title: id,
+      workspace_root: path.join(root, id === blocked ? "blocked" : "healthy"),
+      scripts_json: "[]",
+      created_at: "2026-10-01T00:00:00.000Z",
+      updated_at: "2026-10-01T00:00:00.000Z",
+    }));
+    for (const { workspace_root } of rows) {
+      yield* fs.makeDirectory(workspace_root);
+      yield* fs.writeFileString(path.join(workspace_root, "t3.json"), "{}");
+    }
+    yield* sql`INSERT INTO projection_projects ${sql.insert(rows)}`;
+    const entered = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const healthyScan = yield* Deferred.make<void>();
+    const restarted = yield* Deferred.make<void>();
+    let starts = 0;
+    const service = yield* ProjectService.make.pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        readFileString: Effect.fnUntraced(function* (file) {
+          if (file === path.join(root, "blocked", "t3.json")) {
+            starts++;
+            if (starts > 1) {
+              yield* Deferred.succeed(restarted, undefined);
+            } else {
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(release);
+            }
+          } else if (file === path.join(root, "healthy", "t3.json")) {
+            yield* Deferred.succeed(healthyScan, undefined);
+          }
+          return '{"ignoreRepositories":["."]}';
+        }),
+      }),
+    );
+    yield* service.getById(blocked);
+    yield* Deferred.await(entered);
+    yield* TestClock.adjust("31 seconds");
+    yield* service.getById(blocked);
+    yield* service.getById(healthy);
+    // Lets both background scans reach the queue. They run one at a time in order, so a repeated
+    // blocked scan would finish before the healthy one.
+    yield* TestClock.adjust("1 second");
+    yield* Deferred.succeed(release, undefined);
+    yield* Deferred.await(healthyScan);
+    assert.equal(starts, 1);
+    yield* TestClock.adjust("31 seconds");
+    yield* service.getById(blocked);
+    yield* Deferred.await(restarted);
+    assert.equal(starts, 2);
+  }).pipe(Effect.provide(layerProjectServiceDependencies)),
+);
+
 it.effect("keeps a folder added while a scan of the project folder waited to commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
