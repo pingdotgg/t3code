@@ -1266,6 +1266,7 @@ it.effect.each([true, false])(
       const resume = ThreadId.make("thread:inner-accent-resume");
       const marks = ThreadId.make("thread:inner-accent-marks");
       const kept = ThreadId.make("thread:inner-accent-kept");
+      const unrelated = ThreadId.make("thread:inner-accent-unrelated");
       yield* createProject(project);
       yield* Effect.forEach(
         [
@@ -1278,6 +1279,8 @@ it.effect.each([true, false])(
           // SQLite's index keeps this mark, so search never reads through it.
           thread(kept, project),
           message(kept, "inner-accent-kept", "user", "a\u1ab0bc draft"),
+          thread(unrelated, project),
+          message(unrelated, "inner-accent-unrelated", "user", "re\u0301view notes"),
         ],
         projections.apply,
         { discard: true },
@@ -1287,6 +1290,26 @@ it.effect.each([true, false])(
         yield* sql`DROP TRIGGER orchestration_v2_message_search_update`;
         yield* sql`DROP TRIGGER orchestration_v2_message_search_delete`;
         yield* sql`DROP TABLE orchestration_v2_message_search`;
+        // A scan reads every message, so one whose accent is all it shares with the
+        // query must not take a candidate slot from an older match.
+        const substrings = JSON.stringify(
+          ["resume", "draft"].map((token) => ({
+            token,
+            accentInsensitive: `*${token}*`,
+            accented: false,
+          })),
+        );
+        const candidates = yield* sql<{
+          readonly threadId: string;
+        }>`${ThreadSearch.messageHitsQuery(sql, {
+          match: null,
+          substrings,
+          shortSpellings: "[]",
+          hitLimit: 2000,
+          projectIds: null,
+          excludedThreadIds: "[]",
+        })}`;
+        assert.deepEqual(new Set(candidates.map((row) => row.threadId)), new Set([resume, marks]));
       }
       const threadIds = (query: string) =>
         search.search({ query }).pipe(Effect.map(({ matches }) => matches.map((m) => m.threadId)));

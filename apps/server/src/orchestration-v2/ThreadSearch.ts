@@ -25,7 +25,6 @@ import * as SqlSchema from "effect/sql/SqlSchema";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
-  INDEX_DROPPED_ACCENTS,
   PHRASE_WORD_ACCENTS,
   messageSearchTokens,
   foldSearchQuery,
@@ -37,7 +36,7 @@ import {
 } from "@t3tools/shared/paletteSearch";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
-  foldedMessageSearchText,
+  unaccentedMessageSearchText,
   indexedMessageCondition,
   MARKDOWN_LINK,
   messageSearchText,
@@ -153,10 +152,6 @@ const MESSAGE_HOLDS_ACCENTED_LATIN = [
 ]
   .map((lead) => `instr(CAST(message.text AS BLOB), x'${lead}') > 0`)
   .join(" OR ");
-
-// A separate accent can sit inside any word, which neither filter reads through, so the
-// shared matcher decides for that text.
-const MESSAGE_HOLDS_SEPARATE_ACCENT = `*[${INDEX_DROPPED_ACCENTS}]*`;
 
 /** A GLOB pattern for `token` anywhere, in any case and with or without Latin accents. */
 function accentInsensitiveGlob(token: string): string {
@@ -387,22 +382,21 @@ export const messageHitsQuery = (
       )
       AND NOT EXISTS (
         -- The text read once, not once per check.
-        SELECT 1 FROM (SELECT ${foldedMessageSearchText(sql)} AS text) AS message,
+        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
           json_each(${substrings}) AS substring
         WHERE instr(lower(message.text), json_extract(substring.value, '$.token')) = 0
           AND NOT (
             (json_extract(substring.value, '$.accented') OR ${sql.literal(MESSAGE_HOLDS_ACCENTED_LATIN)})
             AND message.text GLOB json_extract(substring.value, '$.accentInsensitive')
           )
-          AND message.text NOT GLOB ${sql.literal(`'${MESSAGE_HOLDS_SEPARATE_ACCENT}'`)}
       )
       AND NOT EXISTS (
-        SELECT 1 FROM json_each(${shortSpellings}) AS token
+        SELECT 1 FROM (SELECT ${unaccentedMessageSearchText(sql)} AS text) AS message,
+          json_each(${shortSpellings}) AS token
         WHERE NOT EXISTS (
           SELECT 1 FROM json_each(token.value) AS spelling
-          WHERE instr(${foldedMessageSearchText(sql)}, spelling.value) > 0
+          WHERE instr(message.text, spelling.value) > 0
         )
-        AND ${foldedMessageSearchText(sql)} NOT GLOB ${sql.literal(`'${MESSAGE_HOLDS_SEPARATE_ACCENT}'`)}
       )
     -- The index's own rowid, so FTS5 returns hits newest first and stops at
     -- the limit; ordering by the messages table's rowid sorts every hit.
