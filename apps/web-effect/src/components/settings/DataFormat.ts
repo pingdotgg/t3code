@@ -43,6 +43,14 @@ export function formatDiagnosticsDuration(value: number): string {
   return `${trimZeros((value / 1_000).toFixed(value >= 10_000 ? 1 : 2))} s`;
 }
 
+export function formatHistoryWindowLabel(windowMs: number, m: M): string {
+  const minutes = Math.round(windowMs / 60_000);
+  const hours = Math.round(minutes / 60);
+  return minutes < 60
+    ? m(msg({ context: "diagnostics history period in minutes" })`${{ value: minutes }}m`)
+    : m(msg({ context: "diagnostics history period in hours" })`${{ value: hours }}h`);
+}
+
 export function formatCpuTime(seconds: number, m: M): string {
   const format = (value: number) => trimZeros(value.toFixed(value >= 10 ? 1 : 2));
   // Pick the unit after rounding so 59.97 seconds never renders as "60s".

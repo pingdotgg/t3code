@@ -42,7 +42,13 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import type { LucideIconNode } from "../../ui/index.ts";
-import { formatBytes, formatCpuTime, formatDurationMicros, formatRate } from "./DataFormat.ts";
+import {
+  formatBytes,
+  formatCpuTime,
+  formatDurationMicros,
+  formatHistoryWindowLabel,
+  formatRate,
+} from "./DataFormat.ts";
 import { formatRelativeTime } from "../../lib/time.ts";
 
 // apps/web's ResourceTelemetryDiagnostics.tsx (+ .logic.ts) as view functions; class strings and
@@ -65,10 +71,10 @@ export const icon = <M>(h: Html.H<M>, node: LucideIconNode, className: string) =
   LucideIcon(h, node).attr("class", `pointer-events-none shrink-0 ${className}`);
 
 export const TIMELINE_WINDOWS = [
-  { label: "5m", windowMs: 5 * 60_000, bucketMs: 15_000 },
-  { label: "15m", windowMs: 15 * 60_000, bucketMs: 30_000 },
-  { label: "30m", windowMs: 30 * 60_000, bucketMs: 60_000 },
-  { label: "1h", windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
+  { windowMs: 5 * 60_000, bucketMs: 15_000 },
+  { windowMs: 15 * 60_000, bucketMs: 30_000 },
+  { windowMs: 30 * 60_000, bucketMs: 60_000 },
+  { windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
 ] as const;
 
 function formatSamplingStatus(intervalMs: number, m: Messages): string {
@@ -1043,7 +1049,7 @@ export const ResourceMonitorSections = <M>(
         value: String(state.timelineWindowMs),
         options: TIMELINE_WINDOWS.map((option) => ({
           value: String(option.windowMs),
-          label: option.label,
+          label: formatHistoryWindowLabel(option.windowMs, m),
         })),
         onChange: (value) => on.selectTimelineWindow(Number(value)),
       }),

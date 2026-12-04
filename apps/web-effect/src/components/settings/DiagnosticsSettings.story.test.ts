@@ -2,6 +2,9 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
+import { loadLocale, messagesFor } from "../../i18n/messages.ts";
+import { formatHistoryWindowLabel } from "./DataFormat.ts";
+
 import {
   DiagnosticsSettings,
   DiagnosticsSettingsMessage,
@@ -53,4 +56,15 @@ describe("DiagnosticsSettings process names", () => {
     const prefix = "n".repeat(37);
     assert.strictEqual(formatShortProcessName(`/tmp/${prefix}🇨🇦-longer`), `${prefix}...`);
   });
+});
+
+describe("DiagnosticsSettings history periods", () => {
+  it.effect("names each period in the interface language", () =>
+    Effect.gen(function* () {
+      assert.isTrue(yield* loadLocale("de"));
+      const german = messagesFor("de");
+      assert.strictEqual(formatHistoryWindowLabel(15 * 60_000, german), "15 Min.");
+      assert.strictEqual(formatHistoryWindowLabel(60 * 60_000, german), "1 Std.");
+    }).pipe(Effect.ensuring(loadLocale("en"))),
+  );
 });

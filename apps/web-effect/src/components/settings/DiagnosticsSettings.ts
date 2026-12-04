@@ -44,7 +44,12 @@ import {
   VirtualTable,
   withMonoTime,
 } from "./DataResourceMonitorView.ts";
-import { formatBytes, formatCpuTime, formatDiagnosticsDuration } from "./DataFormat.ts";
+import {
+  formatBytes,
+  formatCpuTime,
+  formatDiagnosticsDuration,
+  formatHistoryWindowLabel,
+} from "./DataFormat.ts";
 import { formatRelativeTimeLabel, formatRelativeTime } from "../../lib/time.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Icons } from "../Icons.ts";
@@ -290,10 +295,10 @@ class OpenLogsFolder extends Command.Service<OpenLogsFolder>()("settingsData/Ope
 }
 
 const HISTORY_WINDOWS = [
-  { label: "5m", windowMs: 5 * 60_000, bucketMs: 30_000 },
-  { label: "15m", windowMs: 15 * 60_000, bucketMs: 60_000 },
-  { label: "30m", windowMs: 30 * 60_000, bucketMs: 2 * 60_000 },
-  { label: "1h", windowMs: 60 * 60_000, bucketMs: 5 * 60_000 },
+  { windowMs: 5 * 60_000, bucketMs: 30_000 },
+  { windowMs: 15 * 60_000, bucketMs: 60_000 },
+  { windowMs: 30 * 60_000, bucketMs: 2 * 60_000 },
+  { windowMs: 60 * 60_000, bucketMs: 5 * 60_000 },
 ] as const;
 const DEFAULT_WINDOW_MS = 15 * 60_000;
 
@@ -1132,7 +1137,7 @@ export const DiagnosticsSettings = Html.component({
               value: String(model.historyWindowMs),
               options: HISTORY_WINDOWS.map((entry) => ({
                 value: String(entry.windowMs),
-                label: entry.label,
+                label: formatHistoryWindowLabel(entry.windowMs, m),
               })),
               onChange: (value) =>
                 DiagnosticsSettingsMessage.SelectedHistoryWindow({ windowMs: Number(value) }),
