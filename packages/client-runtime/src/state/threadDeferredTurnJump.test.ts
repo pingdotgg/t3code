@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -21,6 +22,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { HttpClient, HttpClientResponse } from "effect/http";
 
 import {
   AVAILABLE_CONNECTION_STATE,
@@ -627,6 +629,183 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             expect(afterReplace.history.loading).toBe(false);
             expect(afterReplace.history.error).toBeNull();
             expect(Option.getOrThrow(afterReplace.data).visibleTurnItems).toHaveLength(1);
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
+
+  it.effect(
+    "completes an in-flight deferredTurn jump cleanly when reconcilePendingWork settles active items mid-fetch",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const run1 = RunId.make("run-reconcile-1");
+          const anchor = makeCommandItem("item-rec-anchor", run1, 1, {
+            cursor: "cursor-rec-1",
+            itemCount: 160,
+            lastOrdinal: 160,
+            deferredTurn: true,
+          });
+          const finalItem = makeAssistantItem(
+            "item-rec-final",
+            "msg-rec-final",
+            run1,
+            161,
+            "Run 1 done.",
+          );
+          const runningBackground: OrchestrationV2TurnItem = {
+            ...makeCommandItem("item-bg-running", run1, 162),
+            status: "running",
+            completedAt: null,
+          };
+          const settledBackground = makeCommandItem("item-bg-running", run1, 162);
+          const midItem = makeAssistantItem(
+            "item-rec-mid",
+            "msg-rec-mid",
+            run1,
+            80,
+            "Deferred mid-turn note.",
+          );
+          const midMessage = makeMessage("msg-rec-mid", run1, "Deferred mid-turn note.");
+
+          const initialProjection: OrchestrationV2ThreadProjection = {
+            ...v2Projection,
+            messages: [makeMessage("msg-rec-final", run1, "Run 1 done.")],
+            turnItems: [anchor, finalItem, runningBackground],
+            visibleTurnItems: projectRows([anchor, finalItem, runningBackground]),
+          };
+
+          const fetchStarted = yield* Deferred.make<void>();
+          const releaseFetch = yield* Deferred.make<void>();
+          const httpClient = HttpClient.make((request, url) => {
+            expect(url.searchParams.get("cursor")).toBe("cursor-rec-1");
+            return Deferred.succeed(fetchStarted, undefined).pipe(
+              Effect.andThen(Deferred.await(releaseFetch)),
+              Effect.as(
+                HttpClientResponse.fromWeb(
+                  request,
+                  Response.json(
+                    encodeHistoryPageJson({
+                      snapshotSequence: 30,
+                      items: projectRows([makeCommandItem("item-rec-anchor", run1, 1), midItem]),
+                      messages: [midMessage],
+                      nextCursor: null,
+                      hasMoreHistory: false,
+                    }),
+                  ),
+                ),
+              ),
+            );
+          });
+
+          const rpcSession = {
+            client: {
+              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+                Stream.concat(
+                  Stream.make({ kind: "synchronized" as const, sequence: 30 }),
+                  Stream.never,
+                ),
+              [ORCHESTRATION_V2_WS_METHODS.getTurnItem]: ({
+                itemId,
+              }: {
+                readonly itemId: string;
+              }) =>
+                Effect.succeed({
+                  item: itemId === "item-bg-running" ? settledBackground : null,
+                }),
+            },
+            initialConfig: Effect.succeed({}),
+            ready: Effect.void,
+            probe: Effect.void,
+            inboundFrames: Effect.succeed(0),
+            awaitingReply: Effect.succeed(false),
+            closed: Effect.never,
+          } as unknown as RpcSession.RpcSession;
+
+          const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state: yield* SubscriptionRef.make(CONNECTED_STATE),
+            session: yield* SubscriptionRef.make(Option.some(rpcSession)),
+            prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+              Option.some(PREPARED),
+            ),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          });
+
+          const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+            load: () =>
+              Effect.succeed({
+                _tag: "present",
+                snapshot: {
+                  snapshotSequence: 30,
+                  projection: initialProjection,
+                },
+                history: {
+                  historyCursor: null,
+                  hasMoreHistory: false,
+                  latestLocalTurnOrdinal: 162,
+                },
+              }),
+          });
+
+          const layer = Layer.mergeAll(
+            Layer.succeed(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cacheStoreStub),
+            Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+            ThreadHistoryController.layer,
+            Layer.succeed(HttpClient.HttpClient, httpClient),
+          );
+
+          return yield* Effect.gen(function* () {
+            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const controller = yield* ThreadHistoryController.ThreadHistoryController;
+
+            yield* Stream.runHead(
+              Stream.filter(SubscriptionRef.changes(stateRef), (next) => Option.isSome(next.data)),
+            );
+
+            const jump = yield* controller
+              .loadEarlier(TARGET.environmentId, v2ThreadId, "msg-rec-mid", undefined, {
+                detach: true,
+                runId: run1,
+              })
+              .pipe(Effect.forkScoped);
+            yield* Deferred.await(fetchStarted);
+            expect((yield* SubscriptionRef.get(stateRef)).history.loading).toBe(true);
+
+            yield* controller.reconcilePendingWork(TARGET.environmentId, v2ThreadId);
+            const midJump = yield* SubscriptionRef.get(stateRef);
+            expect(midJump.history.loading).toBe(true);
+            expect(
+              Option.getOrThrow(midJump.data).turnItems.find(
+                (item) => item.id === TurnItemId.make("item-bg-running"),
+              )?.status,
+            ).toBe("completed");
+
+            yield* Deferred.succeed(releaseFetch, undefined);
+            expect(yield* Fiber.join(jump)).toEqual({ _tag: "loaded" });
+
+            const afterJump = yield* SubscriptionRef.get(stateRef);
+            expect(afterJump.history.loading).toBe(false);
+            expect(afterJump.history.error).toBeNull();
+            const projection = Option.getOrThrow(afterJump.data);
+            expect(projection.messages.some((message) => message.id === "msg-rec-mid")).toBe(true);
+            expect(
+              projection.turnItems.find((item) => item.id === TurnItemId.make("item-bg-running"))
+                ?.status,
+            ).toBe("completed");
+
+            // Subsequent non-work jump is not wedged on busy.
+            const followUp = yield* controller.loadEarlier(
+              TARGET.environmentId,
+              v2ThreadId,
+              "msg-absent",
+              undefined,
+              { detach: true },
+            );
+            expect(followUp).toEqual({ _tag: "noop" });
           }).pipe(Effect.provide(layer));
         }),
       ),

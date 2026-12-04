@@ -462,8 +462,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ),
     );
 
-  // Bumped whenever a snapshot or deletion replaces the thread projection so in-flight
-  // deferred-turn jumps detect replacement even when both snapshots have historyCursor === null.
+  // Bumped whenever a snapshot or deletion replaces history so in-flight loads detect
+  // replacement even when both snapshots share a cursor (including null), without
+  // invalidating loads on incremental reconciliations that keep history.loading.
   let snapshotGeneration = 0;
 
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
@@ -473,16 +474,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       readonly history?: ThreadHistoryMeta;
     },
   ) {
-    snapshotGeneration += 1;
+    const replacesHistory = options?.history !== undefined || options?.resetHistory === true;
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
     // Atomic with concurrent history meta updates: never get-then-set the whole
     // state when only the projection changes. Bounded installs pass history so
     // projection + cursor persist together in one enqueue.
     const next = yield* SubscriptionRef.updateAndGet(state, (previous) => {
+      if (replacesHistory) snapshotGeneration += 1;
       const history =
         options?.history !== undefined
-          ? options.history
+          ? options.history.loading
+            ? { ...options.history, loading: false }
+            : options.history
           : options?.resetHistory === true
             ? EMPTY_THREAD_HISTORY_META
             : previous.history;
@@ -524,14 +528,17 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
   let httpMisses = 0;
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
-    snapshotGeneration += 1;
     yield* Ref.set(awaitingCompletion, false);
-    yield* SubscriptionRef.set(state, {
-      data: Option.none(),
-      status: "deleted",
-      error: Option.none(),
-      history: EMPTY_THREAD_HISTORY_META,
-      sequence: yield* SubscriptionRef.get(lastSequence),
+    const sequence = yield* SubscriptionRef.get(lastSequence);
+    yield* SubscriptionRef.update(state, () => {
+      snapshotGeneration += 1;
+      return {
+        data: Option.none(),
+        status: "deleted" as const,
+        error: Option.none(),
+        history: EMPTY_THREAD_HISTORY_META,
+        sequence,
+      };
     });
     yield* remember;
     if (resumeCache !== undefined && resumeCache.owner !== owner) return;
@@ -793,7 +800,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         ?.item.deferredWork?.cursor ?? null;
     const workCursor = (latest: EnvironmentThreadState) =>
       workAnchorId === undefined ? null : workCursorOf(latest, workAnchorId);
-    const current = yield* SubscriptionRef.get(state);
+    const [current, startGeneration] = yield* Effect.sync(
+      () => [SubscriptionRef.getUnsafe(state), snapshotGeneration] as const,
+    );
     const gaps = current.history.gaps ?? [];
     const gapSeamItemId = workAnchorId === undefined ? range?.gapSeamItemId : undefined;
     const detach =
@@ -844,7 +853,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       (workAnchorId !== undefined || fromGap || current.history.hasMoreHistory);
     if (!hasOlderHistory && deferredTurnAnchors.length === 0) return { _tag: "noop" };
     if (workAnchorId === undefined && current.history.loading) return { _tag: "busy" };
-    const startGeneration = snapshotGeneration;
     let requestCursor: string | null = initialCursor;
     const holdsPosition = (history: ThreadHistoryMeta, cursor: string | null) =>
       snapshotGeneration === startGeneration &&
@@ -1070,7 +1078,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         SubscriptionRef.update(state, (latest) => ({
           ...latest,
           history:
-            workAnchorId !== undefined
+            workAnchorId !== undefined || snapshotGeneration !== startGeneration
               ? latest.history
               : requestCursor !== null
                 ? clearActiveHistoryLoading(requestCursor, latest.history)
