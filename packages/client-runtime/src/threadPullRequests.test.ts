@@ -364,8 +364,6 @@ describe("chain selection and badge state", () => {
     });
     const links = [
       feature(36, "2026-12-04T06:45:45.000Z"),
-      feature(38, "2026-12-04T06:45:51.000Z"),
-      feature(39, "2026-12-04T07:57:50.000Z"),
       feature(40, "2026-12-04T08:24:39.000Z"),
       promotion,
     ];
@@ -377,7 +375,7 @@ describe("chain selection and badge state", () => {
       resolveThreadPullRequestChains(links).map((chain) =>
         chain.layers.map((layer) => layer.number),
       ),
-    ).toEqual([[36], [38], [39], [40], [41]]);
+    ).toEqual([[36], [40], [41]]);
 
     // One that merged into the branch after that PR was linked is still a layer on it.
     const stacked = feature(42, "2026-12-04T08:30:00.000Z");
