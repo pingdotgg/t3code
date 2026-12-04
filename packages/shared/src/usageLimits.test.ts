@@ -4,6 +4,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerProviderUsageWindow,
   type UsageLimitSourceAccount,
   UsageLimitSourceId,
 } from "@t3tools/contracts";
@@ -236,6 +237,11 @@ describe("pace", () => {
     expect(formatLimitOutlook(at(40))).toBe("On track to last until reset");
     expect(formatLimitOutlook(at(100))).toBe("Limit reached");
     expect(formatLimitOutlook({ remainingPercent: 50, pace: null, runsOutIn: null })).toBeNull();
+    expect(formatLimitOutlook({ remainingPercent: 50, pace: "ahead", runsOutIn: null })).toBeNull();
+    // 99.6% spent rounds to 0% left, but a projection says quota remains.
+    expect(formatLimitOutlook({ remainingPercent: 0, pace: "ahead", runsOutIn: 60_000 })).toBe(
+      "Runs out in about 1m",
+    );
   });
 });
 
@@ -950,6 +956,66 @@ describe("pools", () => {
       { displayName: "Work", email: "b@example.com" },
       { displayName: null, email: "c@example.com" },
     ]);
+  });
+
+  const claudeSessionPool = (
+    accounts: ReadonlyArray<{
+      readonly id: string;
+      readonly windows: ReadonlyArray<ServerProviderUsageWindow>;
+    }>,
+  ) =>
+    collectLimitPools(
+      collectLimitAccounts(
+        new Map([
+          [
+            EnvironmentId.make("env-a"),
+            {
+              ...laptop,
+              serverConfig: {
+                providers: [],
+                usageLimitSources: [
+                  {
+                    ...source,
+                    accounts: accounts.map((account) => ({
+                      id: account.id,
+                      email: `${account.id}@example.com`,
+                      driver: claude,
+                      usageLimits: { checkedAt, windows: account.windows },
+                    })),
+                  },
+                ],
+              },
+            },
+          ],
+        ]),
+      ),
+      now,
+    )[0]?.windows.find((pooled) => pooled.kind === "session");
+
+  it("projects a pooled run-out from timed members when the first is held by a spent weekly", () => {
+    const pooled = claudeSessionPool([
+      // Its weekly refills first, so it sorts first and carries no session clock.
+      {
+        id: "a",
+        windows: [
+          { ...window, usedPercent: 10 },
+          { ...weekly, usedPercent: 100, resetsAt: "2026-09-03T13:00:00.000Z" },
+        ],
+      },
+      { id: "b", windows: [{ ...window, usedPercent: 80 }] },
+    ]);
+    expect(pooled?.members[0]?.window.windowDurationMins).toBeUndefined();
+    expect(pooled?.runsOutIn).toBeCloseTo(45 * 60_000);
+  });
+
+  it("withholds a pooled run-out when a refill lands before it", () => {
+    const pooled = claudeSessionPool([
+      { id: "a", windows: [{ ...window, usedPercent: 80, resetsAt: "2026-09-03T12:30:00.000Z" }] },
+      { id: "b", windows: [{ ...window, usedPercent: 80, resetsAt: "2026-09-03T15:30:00.000Z" }] },
+    ]);
+    expect(pooled?.pace).toBe("ahead");
+    expect(pooled?.runsOutIn).toBeNull();
+    expect(pooled && formatLimitOutlook(pooled)).toBeNull();
   });
 
   it("pools Codex windows by kind, whichever slot reported them", () => {

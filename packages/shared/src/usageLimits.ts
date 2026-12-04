@@ -725,7 +725,14 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       const share = elapsedShare(m.window, now);
       return share === null
         ? []
-        : [{ used: m.window.usedPercent, elapsed: share, weight: weightOf.get(m)! }];
+        : [
+            {
+              used: m.window.usedPercent,
+              elapsed: share,
+              weight: weightOf.get(m)!,
+              durationMins: m.window.windowDurationMins,
+            },
+          ];
     });
     const timedWeight = timed.reduce((sum, t) => sum + t.weight, 0);
     const timedUsed = timed.reduce((sum, t) => sum + t.used * t.weight, 0) / timedWeight;
@@ -749,6 +756,17 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
             ];
       })
       .sort((left, right) => left.at - right.at);
+    const projected = projectRunOut(
+      timedUsed,
+      meanElapsed,
+      timed.find((t) => t.durationMins !== undefined)?.durationMins,
+    );
+    // The projection ignores refills, so it is withheld when one lands before the run-out.
+    const runsOutIn =
+      projected !== null &&
+      resets.some((reset) => reset.restoresPercent > 0 && reset.at < now + projected)
+        ? null
+        : projected;
     return {
       id,
       kind: first.kind,
@@ -761,7 +779,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
-      runsOutIn: projectRunOut(timedUsed, meanElapsed, first.windowDurationMins),
+      runsOutIn,
       resets,
     };
   });

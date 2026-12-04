@@ -134,12 +134,15 @@ export function collectLimitNotices(
 
 /** One sentence answering "will this last until it resets?", or null when there is no clock to judge by. */
 export function formatLimitOutlook(outlook: LimitOutlook, resolve: M = mFallback): string | null {
-  if (outlook.remainingPercent <= 0) return resolve(msg("Limit reached"));
+  // Checked first: a projection means quota remains even when the rounded percentage reads 0.
   if (outlook.runsOutIn !== null) {
     const duration = formatRoughDuration(outlook.runsOutIn, resolve);
     return resolve(msg`Runs out in about ${{ duration }}`);
   }
-  return outlook.pace ? resolve(msg("On track to last until reset")) : null;
+  if (outlook.remainingPercent <= 0) return resolve(msg("Limit reached"));
+  // Ahead with no projection (no duration, or a refill comes first) is not "on track".
+  if (outlook.pace === null || outlook.pace === "ahead") return null;
+  return resolve(msg("On track to last until reset"));
 }
 
 // A projection is a guess, so it reads in one unit: "8h", not "8h 18m".

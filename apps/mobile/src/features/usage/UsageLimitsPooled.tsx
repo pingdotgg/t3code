@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { EnvironmentId } from "@t3tools/contracts";
 import { providerClients } from "@t3tools/client-runtime/provider-clients";
+import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   collectHttpQuotaSources,
@@ -197,6 +198,7 @@ function PoolWindowCard({
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
   const outlook = formatLimitOutlook(pool, m);
   const warn = limitAtRisk(pool);
+  const { themeVariables } = useAppearancePreferences();
   const openAccount = (account: LimitAccount) =>
     navigation.navigate("SettingsUsageAccount", {
       accountKey: account.key,
@@ -273,7 +275,11 @@ function PoolWindowCard({
               <View className="absolute inset-0 overflow-hidden rounded-md">
                 <AccountSegment
                   remaining={remainingPercent(window)}
-                  color={normalizeProviderAccentColor(account.accentColor) ?? color}
+                  color={
+                    warn
+                      ? themeVariables["--color-warning-foreground"]
+                      : (normalizeProviderAccentColor(account.accentColor) ?? color)
+                  }
                   refillPercent={
                     window.resetsAt && pool.columns.length > 1 ? member.refillPercent : 0
                   }
