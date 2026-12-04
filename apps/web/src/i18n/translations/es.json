@@ -23773,5 +23773,6 @@
   "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
   "1c62629150f90c20": "Todos los repositorios de este propietario",
   "d474542c17ada902": "Añadir anulación",
-  "8077d6efcae6cf94": "Cargando issues"
+  "8077d6efcae6cf94": "Cargando issues",
+  "7dcd09325b27e9ea": ["Hilo, ", ["title"], ", finalizado"]
 }

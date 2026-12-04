@@ -56,7 +56,7 @@ export function ThreadContextChip(props: {
   const navigate = useNavigate();
   const view = useOwnerWindow();
   const settled = useAtomValue(shellAtom, (shell) => shell?.settledOverride === "settled");
-  const settledLabel = settled ? gt("Settled", { $context: "thread status" }) : null;
+  const settledLabel = settled ? gt({ context: "thread status" })`Settled` : null;
   return (
     <Tooltip>
       <TooltipTrigger
@@ -84,9 +84,7 @@ export function ThreadContextChip(props: {
                 draggable={false}
               />
             }
-            aria-label={gt("Thread, {title}", {
-              title: settledLabel ? `${title}, ${settledLabel}` : title,
-            })}
+            aria-label={settled ? gt`Thread, ${{ title }}, settled` : gt`Thread, ${{ title }}`}
             data-markdown-copy={props.copyMarkdown}
             className={
               settled ? "rounded-md bg-foreground/5 px-1.5 py-0.5 no-underline" : "no-underline"
