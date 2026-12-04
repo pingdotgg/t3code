@@ -202,17 +202,19 @@ function startWithMissingWorktree(
         Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
         FileSystem.layerNoop({
           exists: () => Effect.succeed(worktreeExists),
-          realPath: (target: string) =>
-            normalize(target) in realPaths
-              ? Effect.succeed(realPaths[normalize(target)])
-              : Effect.fail(
+          realPath: (target: string) => {
+            const resolved = realPaths[normalize(target)];
+            return resolved === undefined
+              ? Effect.fail(
                   PlatformError.systemError({
                     _tag: "NotFound",
                     module: "FileSystem",
                     method: "realPath",
                     pathOrDescriptor: target,
                   }),
-                ),
+                )
+              : Effect.succeed(resolved);
+          },
         }),
         layerWorktreeLocation(),
         layerNoTaskFolders,
