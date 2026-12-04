@@ -242,7 +242,7 @@ export function WorkflowInbox({
   // The row itself, not its key: one closed elsewhere stays shown where it was.
   const [picked, setPicked] = useState<WorkflowInboxRow | null>(null);
   // On narrow screens the list and the detail take turns; a link to a run opens on the run.
-  const [reading, setReading] = useState(selectedRunId !== null);
+  const [reading, setReading] = useState(selectedRunId !== null || shownTab !== null);
   // Decisions are kept by question, so a draft or an answer is the same in either scope.
   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -378,8 +378,11 @@ export function WorkflowInbox({
   /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
   // What shows is kept as picked, so the list reordering under it, an answer closing its question
-  // or a switch of scope never moves the detail to another run.
-  if (picked === null && (current ?? selected) !== null) setPicked(current ?? selected);
+  // or a switch of scope never moves the detail to another run, including one a link opened.
+  const shownRow = current ?? selected;
+  if (shownRow !== null && (picked === null || (named !== null && picked.key !== shownRow.key))) {
+    setPicked(shownRow);
+  }
   const ask = selected?.ask ?? null;
   const deciding = askOpen(ask);
   // The run shows as the detail of a row that asks nothing, or in place of the question.
@@ -897,13 +900,15 @@ export function WorkflowInbox({
   const viewerProblem =
     shownReference !== null
       ? null
-      : selectedRunId === null || namedMissing
-        ? gt`This link does not say which run this is from.`
-        : referencesError !== null
-          ? String(referencesError)
-          : referencesLoaded
-            ? gt`This run no longer lists it.`
-            : null;
+      : namedMissing
+        ? gt`This run is not here`
+        : selectedRunId === null
+          ? gt`This link does not say which run this is from.`
+          : referencesError !== null
+            ? String(referencesError)
+            : referencesLoaded
+              ? gt`This run no longer lists it.`
+              : null;
   const viewer =
     shownTab === null ? null : (
       <LinkedViewer
@@ -917,11 +922,32 @@ export function WorkflowInbox({
         onBack={closeLinked}
       />
     );
+  const notHere = (
+    <WorkflowsEmpty
+      title={gt`This run is not here`}
+      description={
+        <T>
+          This environment has no run with that link.{" "}
+          <button
+            type="button"
+            className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+            onClick={() => {
+              setNamed(null);
+              setReading(false);
+            }}
+          >
+            Back to the runs
+          </button>
+        </T>
+      }
+    />
+  );
   if (snapshot !== undefined && snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
-    // A link to an item still shows, saying why it cannot, rather than vanishing.
+    // A link to an item or a run still shows, saying why it cannot, rather than vanishing.
     if (viewer !== null) {
       return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{viewer}</div>;
     }
+    if (namedMissing) return notHere;
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {problemAlert}
@@ -954,7 +980,7 @@ export function WorkflowInbox({
     );
   }
 
-  const listHidden = !wide && reading && (selected !== null || namedMissing);
+  const listHidden = !wide && reading && (selected !== null || namedMissing || shownTab !== null);
   const previewHidden = !wide && !listHidden;
   const linkActions = (
     <LinkActions hasInApp={(links?.inApp.length ?? 0) > 0} external={links?.external ?? []} />
@@ -1185,25 +1211,11 @@ export function WorkflowInbox({
         >
           {snapshot === undefined ? (
             <div className="flex-1" />
+          ) : viewer !== null && (namedMissing || selected === null) ? (
+            // The linked item says why it cannot show, whatever the run or list shows.
+            <div className="relative flex min-h-0 flex-1 flex-col">{viewer}</div>
           ) : namedMissing ? (
-            <WorkflowsEmpty
-              title={gt`This run is not here`}
-              description={
-                <T>
-                  This environment has no run with that link.{" "}
-                  <button
-                    type="button"
-                    className="cursor-pointer underline underline-offset-2 hover:text-foreground"
-                    onClick={() => {
-                      setNamed(null);
-                      setReading(false);
-                    }}
-                  >
-                    Back to the runs
-                  </button>
-                </T>
-              }
-            />
+            notHere
           ) : selected === null ? (
             allRuns ? (
               <div className="flex-1" />

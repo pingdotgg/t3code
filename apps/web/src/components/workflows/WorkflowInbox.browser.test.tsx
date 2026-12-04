@@ -262,10 +262,13 @@ const touched = (subject: WorkflowRunSubject): WorkflowRunReference => ({
 /** The Workflows page's part: the pane state the address holds. */
 function QueueWithPane({
   deepLink = null,
+  linkTo = null,
   scope: initialScope = "needs-you",
   pane: initialPane = {},
 }: {
   readonly deepLink?: string | null;
+  /** A run a link followed later names, as from a notification. */
+  readonly linkTo?: string | null;
   readonly scope?: "needs-you" | "all";
   readonly pane?: WorkflowPaneState;
 }) {
@@ -284,6 +287,9 @@ function QueueWithPane({
         }}
       >
         Switch scope
+      </button>
+      <button type="button" onClick={() => setRunId(linkTo)}>
+        Follow link
       </button>
       <WorkflowInbox
         environmentId={environmentId}
@@ -574,6 +580,23 @@ describe("WorkflowInbox selection", () => {
     state.onAnswer = null;
   });
 
+  it("keeps a run a link opened when the scope then changes", async () => {
+    await using _ = await desktop();
+    state.snapshot = {
+      workflows: [],
+      runs: [run("a", "#1 Older"), run("b", "#2 Newer")],
+      questions: [question("a", 1), question("b", 5)],
+    };
+    state.references = {};
+    await using screen = await render(<QueueWithPane linkTo="b" />);
+    await expect.element(screen.getByText("a: bug or intended?")).toBeVisible();
+    await screen.getByRole("button", { name: "Follow link" }).click();
+    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await screen.getByRole("button", { name: "Switch scope" }).click();
+    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    expect(selectedRow()).toContain("#2 Newer");
+  });
+
   it("shows the run a link names as itself, says so when there is none, and opens it when narrow", async () => {
     state.snapshot = {
       workflows: [],
@@ -654,6 +677,44 @@ describe("WorkflowInbox selection", () => {
       await expect
         .element(screen.getByText("This link does not say which run this is from."))
         .toBeVisible();
+    }
+  });
+});
+
+describe("WorkflowInbox stale links", () => {
+  const url = "https://example.com/spec";
+  const itemPane = { pane: [{ kind: "url", key: url }] } satisfies WorkflowPaneState;
+
+  it("says a linked run is not here, even where nothing has run", async () => {
+    await using _ = await desktop();
+    state.snapshot = { workflows: [], runs: [], questions: [] };
+    state.references = {};
+    await using screen = await render(<QueueWithPane scope="all" deepLink="gone" />);
+    await expect.element(screen.getByText("This run is not here")).toBeVisible();
+    expect(screen.getByText("No workflow runs yet").query()).toBeNull();
+  });
+
+  it("keeps the linked item's viewer, saying why, for a missing run and on a narrow screen", async () => {
+    state.snapshot = { workflows: [], runs: [run("a", "#1 Crash")], questions: [question("a", 1)] };
+    state.references = {};
+    {
+      await using _ = await desktop();
+      await using screen = await render(
+        <QueueWithPane scope="all" deepLink="gone" pane={itemPane} />,
+      );
+      const viewer = screen.getByRole("region", { name: "Linked item" });
+      await expect.element(viewer.getByText("This run is not here")).toBeVisible();
+    }
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    await browserPage.viewport(420, 800);
+    try {
+      await using screen = await render(<QueueWithPane scope="all" pane={itemPane} />);
+      await expect
+        .element(screen.getByText("This link does not say which run this is from."))
+        .toBeVisible();
+    } finally {
+      await browserPage.viewport(width, height);
     }
   });
 });
