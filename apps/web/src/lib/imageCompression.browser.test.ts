@@ -176,3 +176,14 @@ describe("prepareImageForAttachment color", () => {
     }
   });
 });
+
+describe("prepareImageForAttachment empty files", () => {
+  it("rejects an empty PNG", async () => {
+    const empty = new File([], "empty.png", { type: "image/png" });
+
+    expect(await prepareImageForAttachment(empty, 20 * 1024 * 1024)).toEqual({
+      ok: false,
+      reason: "unreadable",
+    });
+  });
+});
