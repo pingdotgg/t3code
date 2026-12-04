@@ -220,8 +220,15 @@ it.each([
   ["/plugin:review-pr 12", { type: "queue_after_active" }],
   ["/home/me/x.ts fails", { type: "steer_active", targetRunId: activeRunId }],
   ["/ context", { type: "steer_active", targetRunId: activeRunId }],
-  ["$skill /context", { type: "steer_active", targetRunId: activeRunId }],
-] as const)("steers %j only when it is not a slash command", (text, expected) => {
+  ["I'll pay $20 tomorrow", { type: "steer_active", targetRunId: activeRunId }],
+  ["Budget is $20k tomorrow", { type: "steer_active", targetRunId: activeRunId }],
+  ["$skill /context", { type: "queue_after_active" }],
+  ["please also do X with $full-send and then Y", { type: "queue_after_active" }],
+  [
+    "if you're not planning to fix the pink stuff, spin up a new thread to fix it with $full-send . Ask it to help",
+    { type: "queue_after_active" },
+  ],
+] as const)("steers %j only when it is not a slash command or skill mention", (text, expected) => {
   const projection = dispatchProjection(baseCapabilities);
   for (const deliveryIntent of ["auto", "steer"] as const) {
     assert.deepEqual(

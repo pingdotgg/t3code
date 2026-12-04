@@ -34,6 +34,12 @@ const SKILL_MENTION_SOURCE =
     .source;
 const SKILL_TOKEN_REGEX = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s)`, "gu");
 export const SKILL_MENTION_PATTERN = new RegExp(`${SKILL_MENTION_SOURCE}(?=\\s|$)`, "gu");
+const HAS_SKILL_MENTION_PATTERN = new RegExp(SKILL_MENTION_SOURCE, "u");
+
+/** A prompt that names a skill with a currency-prefix token such as `$full-send`. */
+export function hasSkillMention(text: string): boolean {
+  return HAS_SKILL_MENTION_PATTERN.test(text);
+}
 const MENTION_TOKEN_REGEX = /(^|\s)@(?:"((?:\\.|[^"\\])*)"|([^\s@"]+))(?=\s)/g;
 // Bound unmatched-bracket rescans to avoid quadratic work; only basenames survive, and common filesystems cap them at 255.
 const MAX_FILE_LINK_LABEL_LENGTH = 512;

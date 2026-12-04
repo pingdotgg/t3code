@@ -5,6 +5,7 @@ import {
   type CollectComposerInlineTokensOptions,
   composerFileLinksToPlainText,
   composerMathRanges,
+  hasSkillMention,
   restoreTrailingTokenSpace,
 } from "./composerInlineTokens.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
@@ -351,6 +352,24 @@ describe("collectComposerInlineTokens", () => {
     expect(composerMathRanges(text, markdownMathRanges).map((formula) => formula.source)).toEqual(
       formulas,
     );
+  });
+});
+
+describe("hasSkillMention", () => {
+  it("detects a mid-prompt skill token that Claude would rewrite to a slash command", () => {
+    expect(hasSkillMention("please also do X with $full-send and then Y")).toBe(true);
+    expect(hasSkillMention("$skill /context")).toBe(true);
+    expect(
+      hasSkillMention("if you're not planning to fix it, use $full-send . Ask it to help"),
+    ).toBe(true);
+  });
+
+  it("ignores prices and compact monetary expressions", () => {
+    expect(hasSkillMention("I'll pay $20 tomorrow")).toBe(false);
+    expect(hasSkillMention("Budget is $20k tomorrow")).toBe(false);
+    expect(hasSkillMention("Cost is $100M total")).toBe(false);
+    expect(hasSkillMention("Limit is $1e6 here")).toBe(false);
+    expect(hasSkillMention("please also do X and then Y")).toBe(false);
   });
 });
 
