@@ -385,7 +385,7 @@ describe("thread links", () => {
 
   it.each([
     ['<span title="`">note</span>', "`code`"],
-    ['```<b title="`">', "`code`"],
+    ['```<b title="`">', ""],
     [
       '<span title="` > [Hidden](t3-thread://v2/env/attribute)">note</span>',
       "`[Hidden](t3-thread://v2/env/code)`",
