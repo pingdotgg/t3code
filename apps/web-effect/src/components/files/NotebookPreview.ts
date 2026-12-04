@@ -109,12 +109,12 @@ export function readNotebook(text: string): Notebook | { readonly code: string }
   const explicit = [record(metadata.language_info).name, kernelspec.language].find(
     (value): value is string => typeof value === "string" && value !== "",
   );
+  const kernelName = typeof kernelspec.name === "string" ? kernelspec.name.toLowerCase() : "";
+  // ipykernel names its kernel "python3"; IJulia writes "julia-<spec>-<debug>-<major>.<minor>".
   const language =
     (
       explicit ??
-      (typeof kernelspec.name === "string" && kernelspec.name.toLowerCase() === "python3"
-        ? "python"
-        : "")
+      (kernelName === "python3" ? "python" : /^julia(?:-|$)/.test(kernelName) ? "julia" : "")
     )
       .replaceAll(/[^a-z\d+#-]/gi, "")
       .slice(0, 40) || "text";

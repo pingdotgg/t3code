@@ -40,3 +40,14 @@ it("hides terminal title commands in saved notebook output", () => {
     "bad input",
   ]);
 });
+
+it("highlights a notebook with a Julia kernel name as Julia", () => {
+  const notebook = readNotebook(
+    JSON.stringify({
+      nbformat: 4,
+      metadata: { kernelspec: { name: "julia-1.10" } },
+      cells: [],
+    }),
+  );
+  expect("language" in notebook && notebook.language).toBe("julia");
+});
