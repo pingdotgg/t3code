@@ -2192,6 +2192,9 @@ it("choice-only pending question keeps keyboard focus in the composer", async ()
 
 it("deleting a side chat with its Delete button does not add it to Reopen Closed Tab history", async () => {
   await page.viewport(1400, 900);
+  // Reconnect with this test's environment rather than a previous app's live lease.
+  appAtomRegistry.reset();
+  using _registry = { [Symbol.dispose]: () => appAtomRegistry.reset() };
   const style = document.createElement("style");
   style.textContent = stylesheet;
   document.head.append(style);
