@@ -200,12 +200,22 @@ function ThreadRowContext({
 }) {
   if (!item.threadSearch || !(item.threadContentMatch || item.matchHint)) return null;
   // A "Project: …" hint already names the project.
-  const context = [item.threadSearch.projectTitle, item.threadSearch.environmentLabel]
-    .filter((part) => part && part !== item.matchHint?.text)
-    .join(" · ");
-  return context ? (
-    <span className="max-w-[45%] shrink-0 truncate text-muted-foreground/70 text-xs">
-      {context}
+  const { projectTitle, environmentLabel } = item.threadSearch;
+  const project = projectTitle === item.matchHint?.text ? null : projectTitle;
+  const environment = environmentLabel === item.matchHint?.text ? null : environmentLabel;
+  return project || environment ? (
+    <span className="flex max-w-[45%] shrink-0 items-baseline gap-1 text-muted-foreground/70 text-xs">
+      {project ? (
+        <bdi className="min-w-0 truncate" dir={textDirection(project)}>
+          {project}
+        </bdi>
+      ) : null}
+      {project && environment ? <span className="shrink-0">·</span> : null}
+      {environment ? (
+        <bdi className="min-w-0 truncate" dir={textDirection(environment)}>
+          {environment}
+        </bdi>
+      ) : null}
     </span>
   ) : null;
 }
