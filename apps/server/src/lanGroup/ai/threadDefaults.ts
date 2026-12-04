@@ -1,0 +1,98 @@
+import { LanGroupError, type ProjectId } from "@t3tools/contracts";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+
+import type * as ThreadLaunch from "../../orchestration-v2/ThreadLaunchService.ts";
+import * as ProjectService from "../../project/ProjectService.ts";
+import * as ProviderRegistry from "../../provider/ProviderRegistry.ts";
+import * as ServerSettings from "../../serverSettings.ts";
+import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
+
+type LanGroupJobLaunchDefaults = Pick<
+  ThreadLaunch.ThreadLaunchInput,
+  "modelSelection" | "runtimeMode" | "interactionMode" | "workspaceStrategy"
+>;
+
+/** How a new thread starts in a project, the way the project starts new threads, in a worktree. */
+export class LanGroupAiThreadDefaults extends Context.Service<
+  LanGroupAiThreadDefaults,
+  {
+    readonly forProject: (
+      projectId: ProjectId,
+      baseBranch: string | null,
+    ) => Effect.Effect<LanGroupJobLaunchDefaults, LanGroupError>;
+  }
+>()("t3/lanGroup/ai/threadDefaults/LanGroupAiThreadDefaults") {}
+
+const failed = (message: string) => (cause: unknown) =>
+  new LanGroupError({
+    message: `${message}: ${cause instanceof Error ? cause.message : String(cause)}`,
+    code: "unavailable",
+  });
+
+export const layer = Layer.effect(
+  LanGroupAiThreadDefaults,
+  Effect.gen(function* () {
+    const projects = yield* ProjectService.ProjectService;
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const providers = yield* ProviderRegistry.ProviderRegistry;
+    const git = yield* GitVcsDriver.GitVcsDriver;
+
+    const forProject = Effect.fn("LanGroupAiThreadDefaults.forProject")(function* (
+      projectId: ProjectId,
+      baseBranch: string | null,
+    ) {
+      const project = yield* projects
+        .getById(projectId)
+        .pipe(Effect.mapError(failed("Could not read the project")));
+      if (Option.isNone(project)) {
+        return yield* new LanGroupError({
+          message: "The project set for group work no longer exists.",
+          code: "not-found",
+        });
+      }
+      const current = yield* settings.getSettings.pipe(
+        Effect.mapError(failed("Could not read settings")),
+      );
+      const defaults = resolveProjectSettings(current, projectId, project.value).settings;
+      const modelSelection = resolveNewThreadModelSelection({
+        defaultSelection: defaults.defaultModelSelection,
+        fallbackSelection: defaults.fallbackModelSelection,
+        providers: yield* providers.getProviders,
+        settings: defaults,
+        projectId,
+        now: DateTime.toEpochMillis(yield* DateTime.now),
+      }).selection;
+      if (modelSelection === null) {
+        return yield* new LanGroupError({
+          message: "The project has no default model for new threads.",
+          code: "invalid",
+        });
+      }
+      // A branch from another member's machine is on the remote; the default branch starts fresh.
+      const cwd = project.value.workspaceRoot;
+      const baseRef =
+        baseBranch ??
+        (yield* git.resolvePrimaryRemoteName(cwd).pipe(
+          Effect.flatMap((remote) => git.resolveDefaultBranchName(cwd, remote)),
+          Effect.orElseSucceed(() => null),
+        ));
+      return {
+        modelSelection,
+        runtimeMode: defaults.defaultRuntimeMode,
+        interactionMode: "default",
+        workspaceStrategy:
+          baseRef === null
+            ? { type: "worktree", baseRef: "HEAD", startFromOrigin: false }
+            : { type: "worktree", baseRef, startFromOrigin: true },
+      } satisfies LanGroupJobLaunchDefaults;
+    });
+
+    return LanGroupAiThreadDefaults.of({ forProject });
+  }),
+);

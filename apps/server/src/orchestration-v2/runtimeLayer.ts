@@ -1,5 +1,6 @@
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
+import * as LanGroup from "../lanGroup/layer.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
@@ -466,6 +467,19 @@ export const layerProduction = Layer.mergeAll(
   BoardService.layer.pipe(Layer.provide(ProjectionStore.layer)),
   BoardBrief.layer.pipe(Layer.provide(TextGeneration.layer)),
   layerFeedbackStoreProvided,
+  // Everything the LAN group lines may need from orchestration, provided once here.
+  LanGroup.layer.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStore.layer,
+        ProjectStore.layer,
+        TextGeneration.layer,
+        layerThreadLaunchProvided,
+        layerThreadManagementProvided,
+        layerOrchestratorProvided,
+      ),
+    ),
+  ),
   GuestShareService.layer.pipe(
     Layer.provide(Layer.merge(layerOrchestratorProvided, layerCommandOutputHubProvided)),
   ),

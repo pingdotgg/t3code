@@ -138,6 +138,16 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.boardDecisions]: AuthOrchestrationReadScope,
   // Writes the day's brief and may ask a paid model, so reading clients do not get it.
   [WS_METHODS.boardBrief]: AuthOrchestrationOperateScope,
+  [WS_METHODS.lanGroupList]: AuthOrchestrationReadScope,
+  [WS_METHODS.lanGroupSubscribe]: AuthOrchestrationReadScope,
+  [WS_METHODS.lanGroupPersonalAiSubscribe]: AuthOrchestrationReadScope,
+  // Joining, writing to a group and deciding what this machine's AI does act as the owner.
+  [WS_METHODS.lanGroupCreate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.lanGroupJoin]: AuthOrchestrationOperateScope,
+  [WS_METHODS.lanGroupLeave]: AuthOrchestrationOperateScope,
+  [WS_METHODS.lanGroupCommand]: AuthOrchestrationOperateScope,
+  [WS_METHODS.lanGroupPersonalAiUpdate]: AuthOrchestrationOperateScope,
+  [WS_METHODS.lanGroupPersonalAiDecide]: AuthOrchestrationOperateScope,
   [WS_METHODS.workflowsSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsCounts]: AuthOrchestrationReadScope,
   [WS_METHODS.workflowsGet]: AuthOrchestrationReadScope,
