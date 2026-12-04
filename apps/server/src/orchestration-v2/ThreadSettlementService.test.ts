@@ -2697,6 +2697,66 @@ describe("ThreadSettlementServiceV2 terminals", () => {
     }),
   );
 
+  it.effect("runs teardown after a restart during settlement terminal cleanup", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const thread = appThread("settled-during-shutdown", "settled", "/worktrees/thread");
+      yield* projections.apply({
+        type: "thread.created",
+        id: EventId.make(`create:${thread.id}`),
+        threadId: thread.id,
+        occurredAt: thread.createdAt,
+        payload: { ...thread, settledOverride: null, settledAt: null },
+      });
+      const resourceRunning = yield* Ref.make(true);
+      const project = {
+        ...makeProject(),
+        scripts: [
+          {
+            id: "teardown",
+            name: "Teardown",
+            command: "node teardown.cjs",
+            icon: "configure",
+            runOnWorktreeCreate: false,
+            runOnSettle: true,
+          },
+        ],
+      } as const;
+      const options = {
+        projections,
+        snapshot: makeSnapshot([], [project]),
+        existingWorktreePaths: ["/worktrees/thread"],
+        onScriptRun: () => Ref.set(resourceRunning, false),
+      } satisfies HarnessOptions;
+      const beforeRestart = yield* makeHarness({ ...options, onCloseIdle: () => Effect.never });
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, beforeRestart.activation, beforeRestart.snapshotReads);
+        const event = settledEvent(thread);
+        yield* projections.apply(event);
+        yield* beforeRestart.publishEvent(event);
+        yield* Queue.take(beforeRestart.closedIdle);
+        assert.deepStrictEqual(yield* Queue.clear(beforeRestart.scriptRuns), []);
+      }).pipe(Effect.provide(beforeRestart.layer), Effect.scoped);
+
+      const afterRestart = yield* makeHarness(options);
+      yield* Effect.gen(function* () {
+        const service = yield* ThreadSettlementService.ThreadSettlementServiceV2;
+        yield* startHarness(service, afterRestart.activation, afterRestart.snapshotReads);
+        yield* TestClock.adjust("0 seconds");
+        assert.equal((yield* projections.getThread(thread.id)).settledOverride, "settled");
+        assert.isFalse(yield* Ref.get(resourceRunning));
+        assert.deepStrictEqual(
+          (yield* Queue.clear(afterRestart.scriptRuns)).map((run) => [
+            run.threadId,
+            run.worktreePath,
+          ]),
+          [[thread.id, "/worktrees/thread"]],
+        );
+      }).pipe(Effect.provide(afterRestart.layer));
+    }).pipe(Effect.provide(projectionStoreSql)),
+  );
+
   it.effect("runs a queued teardown after the server restarts", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
