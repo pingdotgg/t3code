@@ -610,7 +610,7 @@ export const captureViewport = async (
   },
 ) => {
   const timeoutMs = options.timeoutMs ?? SCREENSHOT_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
+  const deadline = performance.now() + timeoutMs;
   const capture = cdp.send("Page.captureScreenshot", {
     format: options.format,
     ...(options.quality === undefined ? {} : { quality: options.quality }),
@@ -649,7 +649,7 @@ export const captureViewport = async (
   if (size.width <= maxWidth && size.height <= maxHeight) {
     return data;
   }
-  const shrinkBudgetMs = Math.min(SHRINK_STILL_TIMEOUT_MS, deadline - Date.now());
+  const shrinkBudgetMs = Math.min(SHRINK_STILL_TIMEOUT_MS, deadline - performance.now());
   if (shrinkBudgetMs <= 0) {
     return data;
   }
