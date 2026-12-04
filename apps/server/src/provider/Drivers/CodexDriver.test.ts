@@ -955,4 +955,70 @@ it.layer(layerTest)("CodexDriver", (it) => {
       yield* Queue.take(probes);
     }),
   );
+
+  it.effect("probes again once a missing Codex home is created", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-missing-home-" });
+      const codexHome = NodePath.join(parent, "fresh");
+      const watchedPath = yield* Deferred.make<string>();
+      const probes = yield* Queue.unbounded<void>();
+      yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-missing-home"),
+        displayName: "Codex missing home",
+        enabled: true,
+        environment: [],
+        config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          // `codex login` creates the home right after the first watch finds it missing.
+          watch: (path) =>
+            Stream.unwrap(
+              fs.exists(path).pipe(
+                Effect.flatMap((exists) =>
+                  exists
+                    ? Deferred.succeed(watchedPath, path).pipe(Effect.as(Stream.never))
+                    : fs.makeDirectory(path).pipe(
+                        Effect.as(
+                          Stream.fail(
+                            PlatformError.systemError({
+                              _tag: "NotFound",
+                              module: "FileSystem",
+                              method: "watch",
+                              pathOrDescriptor: path,
+                            }),
+                          ),
+                        ),
+                      ),
+                ),
+              ),
+            ),
+        }),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
+              ? Queue.offer(probes, undefined)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                PlatformError.badArgument({
+                  module: "ChildProcessSpawner",
+                  method: "spawn",
+                  description: "The fixture has no Codex executable",
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      yield* Queue.take(probes);
+
+      expect(yield* Deferred.await(watchedPath)).toBe(codexHome);
+      yield* TestClock.adjust("250 millis");
+
+      yield* Queue.take(probes);
+    }),
+  );
 });
