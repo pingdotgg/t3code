@@ -48,17 +48,19 @@ const make = Effect.gen(function* () {
       ? [{ threadId: ThreadId.make(row.threadId), settledAt: DateTime.toUtc(settledAt.value) }]
       : [];
   });
-  const awaitingRecovery = new Set(unstarted.map((script) => script.threadId));
+  // Mirrors the table, so a queued script keeps its worktree until it is settled, not just while it runs.
+  const queued = new Map<ThreadId, string>(
+    unstarted.map((script) => [script.threadId, DateTime.formatIso(script.settledAt)]),
+  );
   const counts = new Map<ThreadId, number>();
   return PendingSettleScripts.of({
-    has: (threadId) => counts.has(threadId) || awaitingRecovery.has(threadId),
+    has: (threadId) => counts.has(threadId) || queued.has(threadId),
     track: (threadId) => (effect) =>
       Effect.acquireUseRelease(
         Effect.sync(() => counts.set(threadId, (counts.get(threadId) ?? 0) + 1)),
         () => effect,
         () =>
           Effect.sync(() => {
-            awaitingRecovery.delete(threadId);
             const count = (counts.get(threadId) ?? 1) - 1;
             if (count === 0) counts.delete(threadId);
             else counts.set(threadId, count);
@@ -66,17 +68,21 @@ const make = Effect.gen(function* () {
       ),
     unstarted,
     enqueue: Effect.fn("PendingSettleScripts.enqueue")(function* (threadId, settledAt) {
+      const iso = DateTime.formatIso(settledAt);
+      queued.set(threadId, iso);
       yield* sql`
         INSERT INTO pending_settle_scripts (thread_id, settled_at)
-        VALUES (${threadId}, ${DateTime.formatIso(settledAt)})
+        VALUES (${threadId}, ${iso})
         ON CONFLICT (thread_id) DO UPDATE SET settled_at = excluded.settled_at
       `.pipe(Effect.ignore({ log: true }));
     }),
     // Only the settlement it was queued for: a later settlement of the thread stays queued.
     settle: Effect.fn("PendingSettleScripts.settle")(function* (threadId, settledAt) {
+      const iso = DateTime.formatIso(settledAt);
+      if (queued.get(threadId) === iso) queued.delete(threadId);
       yield* sql`
         DELETE FROM pending_settle_scripts
-        WHERE thread_id = ${threadId} AND settled_at = ${DateTime.formatIso(settledAt)}
+        WHERE thread_id = ${threadId} AND settled_at = ${iso}
       `.pipe(Effect.ignore({ log: true }));
     }),
   });

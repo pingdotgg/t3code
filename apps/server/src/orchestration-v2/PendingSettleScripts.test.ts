@@ -42,7 +42,10 @@ describe("PendingSettleScripts", () => {
       assert.isTrue(afterRestart.has(queued));
       assert.isFalse(afterRestart.has(started));
 
+      // A run that ends without starting the script keeps the worktree until a run settles it.
       yield* afterRestart.track(queued)(Effect.void);
+      assert.isTrue(afterRestart.has(queued));
+      yield* afterRestart.settle(queued, older);
       assert.isFalse(afterRestart.has(queued));
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
   );
