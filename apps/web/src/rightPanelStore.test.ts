@@ -1610,6 +1610,7 @@ describe("rightPanelStore", () => {
         persisted && typeof persisted.state === "object" && persisted.state !== null
           ? (persisted.state as Record<string, unknown>)
           : {};
+      useRightPanelStore.setState(useRightPanelStore.getInitialState());
       await storage!.setItem(name!, {
         ...persisted!,
         state: {
@@ -1623,7 +1624,6 @@ describe("rightPanelStore", () => {
           },
         } as never,
       });
-      useRightPanelStore.setState(useRightPanelStore.getInitialState());
       await useRightPanelStore.persist.rehydrate();
 
       expect(
@@ -1637,6 +1637,9 @@ describe("rightPanelStore", () => {
           revealUrl,
         }),
       );
+      expect(
+        selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB),
+      ).toEqual(expect.objectContaining({ kind: "diff" }));
       expect(sessionStore.size).toBe(0);
     } finally {
       vi.unstubAllGlobals();
