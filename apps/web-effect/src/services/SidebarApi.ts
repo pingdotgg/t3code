@@ -3,6 +3,7 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   THREAD_SEARCH_QUERY_MAX_LENGTH,
   ProjectId,
+  ProjectSearchContentsError,
   type ProviderInstanceId,
   SourceControlProviderKind,
   ScopedThreadRef,
@@ -27,6 +28,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { getOrphanedWorktreePathForThread } from "../lib/worktreeCleanup.ts";
@@ -93,6 +95,15 @@ export interface ContentMatch {
 export interface ContentSearchResult {
   readonly matches: ReadonlyArray<ContentMatch>;
   readonly truncated: boolean;
+  /** The pattern wasn't a valid regular expression, so the server searched for it as text. */
+  readonly invalidRegex: boolean;
+}
+
+/** apps/web's content search toggles. */
+export interface ContentSearchOptions {
+  readonly caseSensitive: boolean;
+  readonly wholeWord: boolean;
+  readonly useRegex: boolean;
 }
 
 /** A thread's worktree that no other thread uses, which deleting the thread may remove. */
@@ -208,6 +219,20 @@ export const SidebarError = Schema.Union([SidebarRequestError, ClientError]);
 export type SidebarError = typeof SidebarError.Type;
 
 /** What the UI shows for a failure, worded as the sidebar always has. */
+const isProjectSearchContentsError = Schema.is(ProjectSearchContentsError);
+
+/** The server's first index scan of a folder outlasted its timeout; apps/web retries these. */
+export const isContentSearchScanTimeout = (error: SidebarError): boolean =>
+  error._tag === "SidebarRequestError" &&
+  error.operation === "searchContents" &&
+  isProjectSearchContentsError(error.cause) &&
+  error.cause.failure === "search_index_scan_timed_out";
+
+/** apps/web's content-search error: the server's own reason, as its query errors show. */
+export const contentSearchErrorText = (error: SidebarError): string =>
+  (error._tag === "SidebarRequestError" ? errorDisplayMessage(error.cause) : null) ??
+  sidebarErrorText(error);
+
 export const sidebarErrorText = (
   error: SidebarError | GuestShareCreateError | ClipboardWriteError,
 ): string => {
@@ -315,10 +340,12 @@ export class SidebarApi extends Context.Service<
       readonly cwd: string;
       readonly query: string;
     }) => Effect.Effect<ReadonlyArray<FileMatch>, SidebarError>;
-    readonly searchContents: (input: {
-      readonly cwd: string;
-      readonly query: string;
-    }) => Effect.Effect<ContentSearchResult, SidebarError>;
+    readonly searchContents: (
+      input: {
+        readonly cwd: string;
+        readonly query: string;
+      } & ContentSearchOptions,
+    ) => Effect.Effect<ContentSearchResult, SidebarError>;
     /**
      * apps/web's delete check: null when another thread, or a failed read, keeps the worktree.
      * Threads in `deleted` (already deleted in the same batch) do not count.
@@ -696,18 +723,24 @@ const make = Effect.gen(function* () {
       );
       return result.entries.map((entry) => ({ path: entry.path, kind: entry.kind }));
     }),
-    searchContents: Effect.fn("SidebarApi.searchContents")(function* ({ cwd, query }) {
-      const empty: ContentSearchResult = { matches: [], truncated: false };
+    searchContents: Effect.fn("SidebarApi.searchContents")(function* ({
+      cwd,
+      query,
+      caseSensitive,
+      wholeWord,
+      useRegex,
+    }) {
+      const empty: ContentSearchResult = { matches: [], truncated: false, invalidRegex: false };
       if (query.trim().length === 0 || cwd.length === 0) return empty;
       const client = yield* rpc.client;
       const result = yield* client[WS_METHODS.projectsSearchContents]({
         cwd,
-        query: query.slice(0, 500),
+        query,
         // apps/web's PROJECT_CONTENT_SEARCH_LIMIT.
         limit: 500,
-        caseSensitive: false,
-        wholeWord: false,
-        useRegex: false,
+        caseSensitive,
+        wholeWord,
+        useRegex,
       }).pipe(
         Effect.mapError((cause) => new SidebarRequestError({ operation: "searchContents", cause })),
       );
@@ -719,6 +752,7 @@ const make = Effect.gen(function* () {
           ranges: match.matchRanges,
         })),
         truncated: result.truncated,
+        invalidRegex: useRegex && result.regexFallbackError !== undefined,
       };
     }),
     orphanedWorktree: Effect.fn("SidebarApi.orphanedWorktree")(function* (

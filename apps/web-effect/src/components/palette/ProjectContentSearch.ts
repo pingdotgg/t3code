@@ -3,6 +3,7 @@ import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import { AsyncResult } from "effect/reactivity";
 import { msg, plural } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
@@ -11,8 +12,9 @@ import {
   splitMatchedLine,
 } from "@t3tools/client-runtime/project-content-search";
 
-import type { ContentMatch } from "../../services/SidebarApi.ts";
-import { PlainButton, ScrollArea, Spinner } from "../../ui/index.ts";
+import { searchLineKey, type SearchLineToken } from "../../queries/HighlightSearchLines.ts";
+import type { ContentMatch, ContentSearchOptions } from "../../services/SidebarApi.ts";
+import { PlainButton, ScrollArea, Spinner, Toggle, Tooltip } from "../../ui/index.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
 
 // apps/web's ProjectContentSearchDialog body: a count line, then matches under sticky file headers.
@@ -54,6 +56,7 @@ export function ContentSearchStatus<Msg>(
   input: {
     readonly searching: boolean;
     readonly error: string | null;
+    readonly invalidRegex: boolean;
     readonly matches: ReadonlyArray<ContentMatch>;
     readonly truncated: boolean;
   },
@@ -71,13 +74,15 @@ export function ContentSearchStatus<Msg>(
             .children(Spinner(h, { resolve: m }), m(msg("Searching…")))
         : input.error !== null
           ? h.span.class("text-destructive").children(input.error)
-          : input.truncated
-            ? m(
-                msg`${{ results }}+ results in ${{ files }} ${plural({ fileCount }, { one: "file", other: "files" })}`,
-              )
-            : m(
-                msg`${{ results }} ${plural({ resultCount: input.matches.length }, { one: "result", other: "results" })} in ${{ files }} ${plural({ fileCount }, { one: "file", other: "files" })}`,
-              ),
+          : input.invalidRegex
+            ? h.span.class("text-destructive").children(m(msg("Invalid regular expression")))
+            : input.truncated
+              ? m(
+                  msg`${{ results }}+ results in ${{ files }} ${plural({ fileCount }, { one: "file", other: "files" })}`,
+                )
+              : m(
+                  msg`${{ results }} ${plural({ resultCount: input.matches.length }, { one: "result", other: "results" })} in ${{ files }} ${plural({ fileCount }, { one: "file", other: "files" })}`,
+                ),
     );
 }
 
@@ -89,12 +94,19 @@ export function ContentSearchResults<Msg>(
     readonly ids: ReadonlyArray<string>;
     readonly activeIndex: number;
     readonly shown: number;
+    /** While a search runs, its last matches show but don't open, as apps/web. */
+    readonly disabled: boolean;
+    readonly tokens: AsyncResult.AsyncResult<
+      ReadonlyMap<string, ReadonlyArray<SearchLineToken>>,
+      never
+    >;
     readonly onHover: (index: number) => Msg;
     readonly onPress: (id: string) => Msg;
     readonly onReachedEnd: Msg;
   },
 ) {
   const groups = groupContentMatches(input.matches.slice(0, input.shown));
+  const colours = AsyncResult.isSuccess(input.tokens) ? input.tokens.value : undefined;
   return ScrollArea.Root(h, {
     key: "content-search-scroll",
     view: (scrollArea) =>
@@ -136,7 +148,10 @@ export function ContentSearchResults<Msg>(
                         const id = input.ids[resultIndex] ?? String(resultIndex);
                         const active = resultIndex === input.activeIndex;
                         return (
-                          PlainButton(h, { onPress: input.onPress(id) })
+                          PlainButton(h, {
+                            onPress: input.onPress(id),
+                            props: { disabled: input.disabled },
+                          })
                             .key(id)
                             .ref(PaletteRowRef.at(id))
                             .attr("id", `palette-item-${id}`)
@@ -146,7 +161,7 @@ export function ContentSearchResults<Msg>(
                             .on("pointermove", input.onHover(resultIndex))
                             // scroll-mt-2 plus the viewport's 1.5rem scroll padding clears the sticky header.
                             .class(
-                              "flex h-7 w-full min-w-0 scroll-mt-2 cursor-pointer items-center gap-3 px-3 text-left font-mono text-xs outline-none hover:bg-accent/60",
+                              "flex h-7 w-full min-w-0 scroll-mt-2 cursor-pointer items-center gap-3 px-3 text-left font-mono text-xs outline-none hover:bg-accent/60 data-disabled:pointer-events-none",
                               active && "bg-accent text-accent-foreground",
                             )
                             .children(
@@ -158,12 +173,19 @@ export function ContentSearchResults<Msg>(
                               h.span
                                 .class("min-w-0 flex-1 truncate whitespace-pre")
                                 .children(
-                                  splitMatchedLine(match.text, match.ranges).map((run) =>
-                                    run.matched
-                                      ? h.mark
-                                          .class("rounded-xs bg-primary/25 text-inherit")
-                                          .children(run.text)
-                                      : run.text,
+                                  splitMatchedLine(
+                                    match.text,
+                                    match.ranges,
+                                    colours?.get(searchLineKey(match)) ?? [
+                                      { content: match.text, offset: 0 },
+                                    ],
+                                  ).map((run) =>
+                                    (run.matched
+                                      ? h.mark.class("rounded-xs bg-primary/25 text-inherit")
+                                      : h.span
+                                    )
+                                      .attr("style", tokenStyle(run.token))
+                                      .children(run.text),
                                   ),
                                 ),
                             )
@@ -182,4 +204,67 @@ export function ContentSearchResults<Msg>(
           ScrollArea.Scrollbar(h, scrollArea),
         ),
   });
+}
+
+/** apps/web's tokenStyle: a token's colour, and its italic, bold and underline bits. */
+const tokenStyle = (token: {
+  readonly color?: string | undefined;
+  readonly fontStyle?: number | undefined;
+}) => {
+  const fontStyle = token.fontStyle ?? 0;
+  const style = [
+    token.color === undefined ? "" : `color:${token.color}`,
+    fontStyle & 1 ? "font-style:italic" : "",
+    fontStyle & 2 ? "font-weight:700" : "",
+    fontStyle & 4 ? "text-decoration:underline" : "",
+  ]
+    .filter((part) => part !== "")
+    .join(";");
+  return style === "" ? undefined : style;
+};
+
+type SearchOption = keyof ContentSearchOptions;
+
+/** apps/web's Match case, Match whole word and Use regular expression toggles in the field. */
+export function ContentSearchOptionToggles<Msg>(
+  h: Html.H<Msg>,
+  m: M,
+  input: {
+    readonly options: ContentSearchOptions;
+    readonly onToggle: (option: SearchOption) => Msg;
+  },
+) {
+  const toggle = (option: SearchOption, label: string, glyph: string) =>
+    Tooltip.Trigger(h, {
+      key: `content-search-${option}`,
+      label,
+      render: (trigger) =>
+        Toggle(h, {
+          pressed: input.options[option],
+          variant: "segmented",
+          size: "segmented",
+          onPressedChange: () => input.onToggle(option),
+          element: trigger(h.button),
+        })
+          .attr("aria-label", label)
+          // Keeps focus in the field, as apps/web's onMouseDown.
+          .on("mousedown", () => undefined, { preventDefault: "always" })
+          .children(
+            h.span
+              .class(
+                "font-mono",
+                option === "wholeWord" && "underline decoration-2 underline-offset-2",
+              )
+              .children(glyph),
+          ),
+    });
+  return h.div
+    .class(
+      "absolute inset-e-0.5 top-1/2 flex shrink-0 -translate-y-1/2 items-center gap-0.5 rounded-lg border bg-muted/30 p-0.5",
+    )
+    .children(
+      toggle("caseSensitive", m(msg("Match case")), "Aa"),
+      toggle("wholeWord", m(msg("Match whole word")), "ab"),
+      toggle("useRegex", m(msg("Use regular expression")), ".*"),
+    );
 }

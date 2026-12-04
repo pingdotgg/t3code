@@ -117,7 +117,7 @@ export const layerMemory = Layer.succeed(SidebarApi, {
   }),
   searchContents: Effect.fn("SidebarApiMemory.searchContents")(function* (_input: unknown) {
     yield* Effect.void;
-    const result: ContentSearchResult = { matches: [], truncated: false };
+    const result: ContentSearchResult = { matches: [], truncated: false, invalidRegex: false };
     return result;
   }),
   // Memory threads have no worktrees on disk.

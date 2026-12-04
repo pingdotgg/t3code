@@ -38,11 +38,15 @@ export function groupContentMatches<A extends { readonly path: string }>(
 export const contentSearchFileCount = (matches: ReadonlyArray<{ readonly path: string }>) =>
   new Set(matches.map((match) => match.path)).size;
 
-/** Sorted, clamped, merged highlight ranges for a matched line, split into plain and matched runs. */
-export function splitMatchedLine(
+/**
+ * A matched line split into runs at token and match boundaries, each run marked matched or not
+ * and carrying the syntax token it came from. Ranges are clamped to the line and merged.
+ */
+export function splitMatchedLine<T extends { readonly content: string; readonly offset: number }>(
   line: string,
   ranges: ReadonlyArray<{ readonly start: number; readonly end: number }>,
-): ReadonlyArray<{ readonly text: string; readonly matched: boolean }> {
+  tokens: ReadonlyArray<T>,
+): ReadonlyArray<{ readonly text: string; readonly matched: boolean; readonly token: T }> {
   const merged: Array<{ start: number; end: number }> = [];
   for (const range of ranges
     .map((range) => ({
@@ -55,13 +59,23 @@ export function splitMatchedLine(
     if (previous && range.start <= previous.end) previous.end = Math.max(previous.end, range.end);
     else merged.push(range);
   }
-  const runs: Array<{ readonly text: string; readonly matched: boolean }> = [];
-  let cursor = 0;
-  for (const range of merged) {
-    if (range.start > cursor) runs.push({ text: line.slice(cursor, range.start), matched: false });
-    runs.push({ text: line.slice(range.start, range.end), matched: true });
-    cursor = range.end;
+  const runs: Array<{ readonly text: string; readonly matched: boolean; readonly token: T }> = [];
+  const push = (start: number, end: number, matched: boolean, token: T) => {
+    if (end > start) runs.push({ text: line.slice(start, end), matched, token });
+  };
+  for (const token of tokens) {
+    const tokenEnd = token.offset + token.content.length;
+    let cursor = token.offset;
+    for (const range of merged) {
+      if (range.end <= cursor) continue;
+      if (range.start >= tokenEnd) break;
+      push(cursor, Math.max(cursor, range.start), false, token);
+      cursor = Math.max(cursor, range.start);
+      const end = Math.min(tokenEnd, range.end);
+      push(cursor, end, true, token);
+      cursor = end;
+    }
+    push(cursor, tokenEnd, false, token);
   }
-  if (cursor < line.length) runs.push({ text: line.slice(cursor), matched: false });
   return runs;
 }

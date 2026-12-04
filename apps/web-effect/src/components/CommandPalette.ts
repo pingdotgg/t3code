@@ -37,6 +37,7 @@ import {
   AuthTerminalOperateScope,
   DesktopPortForwardSchema,
   EnvironmentId,
+  PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH,
   ProviderInstanceId,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -51,6 +52,7 @@ import * as ComposerApi from "../services/ComposerApi.ts";
 import * as Environments from "../services/Environments.ts";
 import * as PortForwards from "../services/desktop/PortForwards.ts";
 import { LivePreviewServers } from "../queries/LivePreviewServers.ts";
+import { HighlightSearchLines } from "../queries/HighlightSearchLines.ts";
 import { OpenExternal } from "./pullRequest/listShared.ts";
 import { THREAD_DRAG_TYPE } from "./sidebar/SidebarRows.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
@@ -113,6 +115,7 @@ import {
 import { GuestShareDialog } from "./palette/GuestShareDialog.ts";
 import {
   CONTENT_SEARCH_WINDOW,
+  ContentSearchOptionToggles,
   ContentSearchResults,
   ContentSearchStatus,
   contentSearchShown,
@@ -205,6 +208,13 @@ import {
   SidebarOperation,
   ThreadMessageMatch,
 } from "./sidebar/sidebarSchema.ts";
+
+const SearchOptions = Schema.Struct({
+  caseSensitive: Schema.Boolean,
+  wholeWord: Schema.Boolean,
+  useRegex: Schema.Boolean,
+});
+const NO_SEARCH_OPTIONS = { caseSensitive: false, wholeWord: false, useRegex: false } as const;
 
 export const CommandPaletteProps = Schema.Struct({
   open: Schema.Boolean,
@@ -318,6 +328,10 @@ export const CommandPaletteModel = Schema.Struct({
   searchTruncated: Schema.Boolean,
   /** How many content matches render before scrolling reaches the end and shows more. */
   searchVisible: Schema.Number,
+  /** apps/web's Match case, Match whole word and Use regular expression toggles. */
+  searchOptions: SearchOptions,
+  /** The regex toggle is on and the pattern isn't one, so the server searched for it as text. */
+  searchInvalidRegex: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   features: Schema.NullOr(EnvironmentFeatures),
   /** The thread whose Link pull request dialog is open; it outlives the palette. */
@@ -386,10 +400,19 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
       }),
     ),
     truncated: Schema.Boolean,
+    invalidRegex: Schema.Boolean,
   },
+  ToggledSearchOption: { option: Schema.Literals(["caseSensitive", "wholeWord", "useRegex"]) },
   /** Content search's rows scrolled to the end of what renders. */
   ReachedContentSearchEnd: {},
-  FailedProjectSearch: { query: Schema.String, message: Schema.String },
+  /** `scanTimedOut`: the server's first index scan outlasted its timeout, so it's worth a retry. */
+  FailedProjectSearch: {
+    query: Schema.String,
+    message: Schema.String,
+    scanTimedOut: Schema.Boolean,
+  },
+  /** The wait after a scan timeout ended; the search for `query` runs again if it still failed. */
+  ElapsedSearchScanWait: { query: Schema.String },
   ReceivedEnvironmentFeatures: { features: EnvironmentFeatures },
   ReceivedEnvironments: { environments: Schema.Array(PaletteEnvironmentSchema) },
   ReceivedPortForwards: { forwards: Schema.Array(DesktopPortForwardSchema) },
@@ -755,6 +778,9 @@ export class RunPortForward extends Command.Service<RunPortForward>()(
   );
 }
 
+/** apps/web's PROJECT_CONTENT_SEARCH_DEBOUNCE_MS. */
+const CONTENT_SEARCH_DEBOUNCE = "120 millis";
+
 export class SearchProjectFiles extends Command.Service<SearchProjectFiles>()(
   "commandPalette/SearchProjectFiles",
   {
@@ -762,6 +788,7 @@ export class SearchProjectFiles extends Command.Service<SearchProjectFiles>()(
       mode: Schema.Literals(["files", "contents"]),
       cwd: Schema.String,
       query: Schema.String,
+      options: SearchOptions,
     },
     success: CommandPaletteMessage,
     mode: "switch",
@@ -770,7 +797,9 @@ export class SearchProjectFiles extends Command.Service<SearchProjectFiles>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SidebarApi.SidebarApi;
-      return ({ mode, cwd, query }) =>
+      return ({ mode, cwd, query, options }) =>
+        // A newer keystroke replaces this command, so content search waits out apps/web's
+        // debounce before it asks the server.
         (mode === "files"
           ? api.searchFiles({ cwd, query }).pipe(
               Effect.map((files) =>
@@ -778,21 +807,53 @@ export class SearchProjectFiles extends Command.Service<SearchProjectFiles>()(
                   .filter((file) => file.kind === "file")
                   .map((file) => ({ path: file.path, line: 0, text: "", ranges: [] })),
               ),
-              Effect.map((matches) => ({ matches, truncated: false })),
+              Effect.map((matches) => ({ matches, truncated: false, invalidRegex: false })),
             )
-          : api.searchContents({ cwd, query })
+          : Effect.sleep(CONTENT_SEARCH_DEBOUNCE).pipe(
+              Effect.andThen(api.searchContents({ cwd, query, ...options })),
+            )
         ).pipe(
           Effect.match({
-            onSuccess: ({ matches, truncated }) =>
-              CommandPaletteMessage.FoundProjectMatches({ query, results: matches, truncated }),
+            onSuccess: ({ matches, truncated, invalidRegex }) =>
+              CommandPaletteMessage.FoundProjectMatches({
+                query,
+                results: matches,
+                truncated,
+                invalidRegex,
+              }),
             onFailure: (error) =>
               CommandPaletteMessage.FailedProjectSearch({
                 query,
-                message: SidebarApi.sidebarErrorText(error),
+                message:
+                  mode === "contents"
+                    ? SidebarApi.contentSearchErrorText(error)
+                    : SidebarApi.sidebarErrorText(error),
+                scanTimedOut: SidebarApi.isContentSearchScanTimeout(error),
               }),
           }),
         );
     }),
+  );
+}
+
+/**
+ * apps/web's PROJECT_CONTENT_SEARCH_SCAN_RETRY_MS: nothing tells the client when the server's
+ * first scan ends, so a timed-out search tries again after this, for as long as it times out.
+ */
+export class WaitForSearchScan extends Command.Service<WaitForSearchScan>()(
+  "commandPalette/WaitForSearchScan",
+  {
+    args: { query: Schema.String },
+    success: CommandPaletteMessage,
+    mode: "switch",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(({ query }) =>
+      Effect.sleep("30 seconds").pipe(
+        Effect.as(CommandPaletteMessage.ElapsedSearchScanWait({ query })),
+      ),
+    ),
   );
 }
 
@@ -816,23 +877,41 @@ function searchTarget(props: CommandPaletteProps) {
 export const paletteSearchRoot = (props: CommandPaletteProps): string | null =>
   searchTarget(props).cwd;
 
-/** Starts a search for `query`; the file picker lists files with an empty query, as apps/web's. */
+/**
+ * Starts a search for `query`; the file picker lists files with an empty query, as apps/web's.
+ * A content query over the server's limit doesn't search, and `tooLong` says why.
+ */
 const searchStep = (
   props: CommandPaletteProps,
   mode: "files" | "contents",
   query: string,
+  options: typeof SearchOptions.Type = NO_SEARCH_OPTIONS,
 ): {
   readonly searching: boolean;
+  readonly tooLong: boolean;
   readonly command: ReturnType<typeof SearchProjectFiles.make> | null;
 } => {
   const cwd = paletteSearchRoot(props);
-  return cwd === null || (mode === "contents" && query.trim().length === 0)
-    ? { searching: false, command: null }
-    : { searching: true, command: SearchProjectFiles.make({ mode, cwd, query }) };
+  const tooLong = mode === "contents" && query.length > PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH;
+  return cwd === null || tooLong || (mode === "contents" && query.trim().length === 0)
+    ? { searching: false, tooLong, command: null }
+    : {
+        searching: true,
+        tooLong,
+        command: SearchProjectFiles.make({ mode, cwd, query, options }),
+      };
 };
+
+const queryTooLongText = (m: M) =>
+  m(msg`Search is limited to ${{ count: PROJECT_SEARCH_CONTENTS_QUERY_MAX_LENGTH }} characters.`);
 
 const isSearchMode = (submenu: string | null): submenu is "files" | "contents" =>
   submenu === "files" || submenu === "contents";
+
+const contentSearchBusy = (model: {
+  readonly submenu: string | null;
+  readonly searching: boolean;
+}) => model.submenu === "contents" && model.searching;
 
 function searchModeGroups(
   props: CommandPaletteProps,
@@ -841,10 +920,12 @@ function searchModeGroups(
   m: M,
 ): ReadonlyArray<PaletteGroup> {
   const cwd = paletteSearchRoot(props);
+  // Content search keeps the last matches on screen while the next query runs, as apps/web.
   if (
     cwd === null ||
-    model.searchQuery !== model.query.trim() ||
-    (mode === "contents" && model.query.trim() === "")
+    (mode === "files"
+      ? model.searchQuery !== model.query.trim()
+      : model.query.trim() === "" || model.error !== null)
   ) {
     return [];
   }
@@ -960,6 +1041,10 @@ interface PaletteResults {
   readonly configs: Component.KeyedResults<typeof LiveServerConfig>;
   readonly favicons: Component.KeyedResults<typeof LiveProjectFavicon>;
   readonly draft: AsyncResult.AsyncResult<StoredDraft | null, never>;
+  readonly highlighted: AsyncResult.AsyncResult<
+    Query.Query.Success<typeof HighlightSearchLines>,
+    never
+  >;
   readonly browse: AsyncResult.AsyncResult<
     FilesystemBrowseResult,
     Query.Query.Error<typeof BrowseFilesystem>
@@ -1634,6 +1719,8 @@ const reset = {
   searching: false,
   searchTruncated: false,
   searchVisible: CONTENT_SEARCH_WINDOW,
+  searchOptions: NO_SEARCH_OPTIONS,
+  searchInvalidRegex: false,
   error: null,
   workspaceFolder: null,
   workspaceFolderPending: false,
@@ -2031,6 +2118,24 @@ const CommandPaletteDef = Html.component({
       },
       restore: false,
     },
+    // Syntax colours for the content-search rows on screen.
+    highlighted: {
+      query: HighlightSearchLines,
+      args: ({ props, model }) =>
+        props.open &&
+        model.submenu === "contents" &&
+        model.query.trim().length > 0 &&
+        model.error === null &&
+        model.searchResults.length > 0
+          ? {
+              appearance: props.theme,
+              lines: model.searchResults
+                .slice(0, contentSearchShown(model.searchVisible, model.activeIndex))
+                .map(({ path, text }) => ({ path, text })),
+            }
+          : undefined,
+      restore: false,
+    },
     // The open thread's saved draft, which its prompt links carry.
     draft: {
       query: GetStoredDraft,
@@ -2370,11 +2475,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     UpdatedQuery: ($, { value }) => {
       const submenu = $.model.submenu;
       if (isSearchMode(submenu)) {
-        const search = searchStep($.props, submenu, value);
+        const search = searchStep($.props, submenu, value, $.model.searchOptions);
         const step = $.evolve({
           query: value,
           activeIndex: 0,
-          error: null,
+          error: search.tooLong ? queryTooLongText(messagesFor($.reads.i18n.locale)) : null,
           searching: search.searching,
         });
         return search.command === null ? step : step.run(search.command);
@@ -2412,6 +2517,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       return $.evolve({ activeIndex }).run(...revealRow(items[activeIndex]?.id));
     },
     PressedEnter: ($, { primaryModifier }) => {
+      // apps/web opens no match until the search answers, so Enter can't open a stale one.
+      if (contentSearchBusy($.model)) return $.model;
       const mode = $.model.inputMode;
       const m = messagesFor($.reads.i18n.locale);
       const environmentId = $.model.inputEnvironment ?? $.props.primaryEnvironmentId ?? null;
@@ -2474,7 +2581,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       return $.combine(choose(items[Math.min($.model.activeIndex, items.length - 1)] ?? items[0]));
     },
     PressedItem: ($, { paletteItemId }) =>
-      $.combine(choose(itemsOf($).find((item) => item.id === paletteItemId))),
+      contentSearchBusy($.model)
+        ? $.model
+        : $.combine(choose(itemsOf($).find((item) => item.id === paletteItemId))),
     PressedBack: ($) => $.combine(back),
     PressedBackspaceOnEmpty: ($) =>
       $.model.submenu !== null || $.model.inputMode !== null ? $.combine(back) : $.model,
@@ -2666,23 +2775,53 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.model.previewInFront === preview ? $ : $.evolve({ previewInFront: preview }),
     OpenedWithQuery: ($, { query }) =>
       $.evolve({ ...reset, query }).run(HtmlCommand.focus(PaletteInput, () => Component.noop)),
-    FoundProjectMatches: ($, { query, results, truncated }) =>
+    FoundProjectMatches: ($, { query, results, truncated, invalidRegex }) =>
       query === $.model.query
         ? $.evolve({
             searchResults: results,
             searchQuery: query.trim(),
             searching: false,
             searchTruncated: truncated,
+            searchInvalidRegex: invalidRegex,
             searchVisible: CONTENT_SEARCH_WINDOW,
+            error: null,
           })
         : $.model,
+    // Other options are another search: their old matches don't stay on screen, as apps/web.
+    ToggledSearchOption: ($, { option }) => {
+      const options = { ...$.model.searchOptions, [option]: !$.model.searchOptions[option] };
+      const search = searchStep($.props, "contents", $.model.query, options);
+      const step = $.evolve({
+        searchOptions: options,
+        searchResults: [],
+        searchTruncated: false,
+        searchInvalidRegex: false,
+        activeIndex: 0,
+        searching: search.searching,
+        error: search.tooLong ? queryTooLongText(messagesFor($.reads.i18n.locale)) : null,
+      });
+      return search.command === null ? step : step.run(search.command);
+    },
     ReachedContentSearchEnd: ($) =>
       $.evolve({
         searchVisible:
           contentSearchShown($.model.searchVisible, $.model.activeIndex) + CONTENT_SEARCH_WINDOW,
       }),
-    FailedProjectSearch: ($, { query, message }) =>
-      query === $.model.query ? $.evolve({ error: message, searching: false }) : $.model,
+    FailedProjectSearch: ($, { query, message, scanTimedOut }) => {
+      if (query !== $.model.query) return $.model;
+      const step = $.evolve({ error: message, searching: false });
+      return scanTimedOut && $.model.submenu === "contents"
+        ? step.run(WaitForSearchScan.make({ query }))
+        : step;
+    },
+    // apps/web keeps the failure on screen while the retry runs.
+    ElapsedSearchScanWait: ($, { query }) => {
+      if ($.model.submenu !== "contents" || query !== $.model.query || $.model.error === null) {
+        return $.model;
+      }
+      const search = searchStep($.props, "contents", query, $.model.searchOptions);
+      return search.command === null ? $.model : $.evolve({ searching: true }).run(search.command);
+    },
     ReceivedEnvironmentFeatures: ($, { features }) => $.evolve({ features }),
     StartedTriage: ($, { thread }) => $.emit(CommandPaletteEvents.SelectedThread({ thread })),
     FailedTriage: ($, { description }) => {
@@ -2972,10 +3111,9 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
         // apps/web's content search: a fixed-height panel, a count line, matches under file headers.
         const contentSearch = model.submenu === "contents" && paletteSearchRoot(h.props) !== null;
         const contentTyped = model.query.trim().length > 0;
+        // The last matches stay while the next query runs; a refused query shows none.
         const contentMatches =
-          contentSearch && model.searchQuery === model.query.trim() && contentTyped
-            ? model.searchResults
-            : [];
+          contentSearch && contentTyped && model.error === null ? model.searchResults : [];
         return Dialog.Content(h, dialog, {
           position: "top",
           size: "xl",
@@ -3014,7 +3152,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       activeId ? `palette-item-${activeId}` : undefined,
                     )
                     .class(
-                      "h-9.5 w-full min-w-0 rounded-lg bg-transparent ps-9 pe-3 text-base text-foreground outline-none placeholder:text-placeholder sm:h-8.5 sm:ps-[calc(0.5rem+1.5rem)] sm:text-sm",
+                      contentSearch ? "pe-36" : "pe-3",
+                      "h-9.5 w-full min-w-0 rounded-lg bg-transparent ps-9 text-base text-foreground outline-none placeholder:text-placeholder sm:h-8.5 sm:ps-[calc(0.5rem+1.5rem)] sm:text-sm",
                     )
                     .value(model.query)
                     .on("input", ({ value }) => CommandPaletteMessage.UpdatedQuery({ value }))
@@ -3067,6 +3206,11 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       },
                       { preventDefault: true },
                     ),
+                  contentSearch &&
+                    ContentSearchOptionToggles(h, m, {
+                      options: model.searchOptions,
+                      onToggle: (option) => CommandPaletteMessage.ToggledSearchOption({ option }),
+                    }),
                 ),
               ),
               model.error !== null &&
@@ -3093,6 +3237,7 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                 ContentSearchStatus(h, m, {
                   searching: model.searching,
                   error: model.error,
+                  invalidRegex: model.searchInvalidRegex,
                   matches: contentMatches,
                   truncated: model.searchTruncated,
                 }),
@@ -3112,6 +3257,8 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
                       ids: items.map((item) => item.id),
                       activeIndex,
                       shown: contentSearchShown(model.searchVisible, activeIndex),
+                      disabled: model.searching,
+                      tokens: h.queries.highlighted,
                       onHover: (index) => CommandPaletteMessage.HoveredItem({ index }),
                       onPress: (paletteItemId) =>
                         CommandPaletteMessage.PressedItem({ paletteItemId }),
@@ -3241,8 +3388,10 @@ export const CommandPalette = CommandPaletteNoDeps.pipe(
   Component.provide(LiveServerConfig.layer),
   Component.provide(LiveProjectFavicon.layer),
   Component.provide(SearchProjectFiles.layer),
+  Component.provide(WaitForSearchScan.layer),
   Component.provide(StartTriage.layer),
   Component.provide(SelectInstalledTheme.layer),
   Component.provide(GetStoredDraft.layer),
+  Component.provide(HighlightSearchLines.layer),
   Component.provide(MoveThreadWorkspace.layer),
 );
