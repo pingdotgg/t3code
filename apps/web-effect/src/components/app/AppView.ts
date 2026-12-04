@@ -57,6 +57,7 @@ import {
   threadContextOf,
 } from "./appState.ts";
 import { environmentUnreachable } from "./appRouting.ts";
+import { projectDisplayTitle } from "../../lib/projectGroups.ts";
 import type { EnvironmentEntry } from "../../services/Environments.ts";
 import { isElectron } from "../../lib/desktop.ts";
 import { DesktopWindowChrome } from "./DesktopWindowChrome.ts";
@@ -330,7 +331,12 @@ export function AppView(
       threadId: ref.threadId,
       environmentId: ref.environmentId,
       fallbackThread: context.item,
-      projectTitle: project?.title ?? (resolved ? m(msg("No project")) : ""),
+      projectTitle:
+        project === null
+          ? resolved
+            ? m(msg("No project"))
+            : ""
+          : projectDisplayTitle(project, model.projects, model.projectGrouping),
       environmentLabel: environment?.label ?? model.serverSummary?.environmentLabel,
       cwd: project?.workspaceRoot ?? (resolved ? (model.serverSummary?.cwd ?? "") : ""),
       ...(project?.faviconPath ? { projectFaviconPath: project.faviconPath } : {}),

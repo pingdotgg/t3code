@@ -1,11 +1,16 @@
 import {
   deriveLogicalProjectKeyFromSettings,
   deriveProjectGroupLabel,
+  isRepositoryRootProject,
   selectGroupDefaultProject,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
-import type { EnvironmentId, ScopedProjectRef } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  repositoryGroupingKeyOf,
+  type ScopedProjectRef,
+} from "@t3tools/contracts";
 
 import { type ProjectItem, projectRefOf, type ThreadItem } from "../model.ts";
 
@@ -119,4 +124,51 @@ function computeGroups<P extends ProjectItem, T extends ThreadItem>(
       return { ...thread, groupProject: target, ...(own ? { memberProject: own } : {}) };
     }),
   };
+}
+
+const logicalKeyOf = (project: ProjectItem, settings: ProjectGroupingSettings) =>
+  deriveLogicalProjectKeyFromSettings(
+    {
+      environmentId: project.environmentId,
+      id: project.id,
+      workspaceRoot: project.workspaceRoot,
+      repositoryIdentity: project.repositoryIdentity ?? null,
+    },
+    settings,
+  );
+
+const isRepositorySubfolderOf = (groupKey: string, project: ProjectItem) => {
+  const identity = project.repositoryIdentity ?? null;
+  return (
+    identity !== null &&
+    Boolean(identity.rootPath?.trim()) &&
+    groupKey === repositoryGroupingKeyOf(identity) &&
+    !isRepositoryRootProject({ workspaceRoot: project.workspaceRoot, repositoryIdentity: identity })
+  );
+};
+
+/**
+ * The name a thread header or draft shows for `project`, as client-runtime's
+ * `resolveProjectDisplayTitle`: a checkout added after its group was renamed takes the rename.
+ */
+export function projectDisplayTitle(
+  project: ProjectItem,
+  projects: ReadonlyArray<ProjectItem>,
+  settings: ProjectGroupingSettings,
+): string {
+  if (project.hasCustomTitle === true || projects.length <= 1) return project.title;
+  const groupKey = logicalKeyOf(project, settings);
+  if (isRepositorySubfolderOf(groupKey, project)) return project.title;
+  const members = projects.filter((candidate) => logicalKeyOf(candidate, settings) === groupKey);
+  if (members.length <= 1) return project.title;
+  const renamed = new Set(
+    members
+      .filter(
+        (member) => member.hasCustomTitle === true && !isRepositorySubfolderOf(groupKey, member),
+      )
+      .map((member) => member.title.trim())
+      .filter((title) => title.length > 0),
+  );
+  const [only, ...rest] = renamed;
+  return only !== undefined && rest.length === 0 ? only : project.title;
 }

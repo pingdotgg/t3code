@@ -56,6 +56,7 @@ import {
   deriveLogicalProjectKeyFromSettings,
   deriveProjectGroupLabel,
   selectGroupDefaultProject,
+  selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -73,7 +74,7 @@ import {
   ProviderModelOption,
   UploadedAttachment,
 } from "../model.ts";
-import { DEFAULT_PROJECT_GROUPING } from "../lib/projectGroups.ts";
+import { DEFAULT_PROJECT_GROUPING, projectDisplayTitle } from "../lib/projectGroups.ts";
 import {
   type KeybindingCommand,
   keybindingsOf,
@@ -2822,6 +2823,18 @@ export const NewThreadViewNoDeps = Html.component({
     };
     const project = projectOf(model, h.props, facts);
     const scratchDraft = isScratchDraft(model, project, facts);
+    const clientSettings = Option.getOrNull(AsyncResult.value(h.queries.clientSettings));
+    // apps/web DraftHeroHeadline: a checkout added after its group was renamed shows the rename.
+    const projectTitle =
+      project === undefined
+        ? undefined
+        : projectDisplayTitle(
+            project,
+            h.props.projects,
+            clientSettings === null
+              ? DEFAULT_PROJECT_GROUPING
+              : selectProjectGroupingSettings(clientSettings),
+          );
     const modelOptions = modelOptionsOf(model, h.props, facts);
     const extraModels = extraModelsOf(model, facts);
     const environments = labelledEnvironments(h.props.environments ?? []);
@@ -3015,7 +3028,7 @@ export const NewThreadViewNoDeps = Html.component({
 
     const projectTriggerLabel = scratchDraft
       ? m(msg("No project"))
-      : (project?.title ?? m(msg("Choose a project")));
+      : (projectTitle ?? m(msg("Choose a project")));
     const projectPicker = Popover.Root(h, {
       key: "project",
       props: { open: model.picker === "project", side: "bottom", align: "center" },
@@ -3039,7 +3052,7 @@ export const NewThreadViewNoDeps = Html.component({
           project !== undefined && !scratchDraft
             ? Tooltip.Trigger(h, {
                 key: "project-name",
-                label: project.title,
+                label: projectTitle ?? project.title,
                 side: "top",
                 render: (tooltip) => tooltip(trigger),
               })
@@ -3858,7 +3871,7 @@ export const NewThreadViewNoDeps = Html.component({
                 .children(
                   h.span.children(before.trim()),
                   h.span.children(
-                    h.span.class("font-medium").children(project?.title ?? ""),
+                    h.span.class("font-medium").children(projectTitle ?? ""),
                     after.trimEnd(),
                   ),
                 ),

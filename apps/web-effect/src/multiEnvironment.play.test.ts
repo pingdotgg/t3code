@@ -8,7 +8,7 @@ import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import { AppNoDeps } from "./components/App.ts";
 import type { ShellState } from "./model.ts";
-import { AppRoute } from "./routes.ts";
+import { AppRoute, threadRoute } from "./routes.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
@@ -28,12 +28,14 @@ const shellOn = (
   project: string,
   title: string,
   threadTitle: string,
+  hasCustomTitle?: boolean,
 ): ShellState => ({
   projects: [
     {
       id: ProjectId.make(project),
       environmentId,
       title,
+      ...(hasCustomTitle === undefined ? {} : { hasCustomTitle }),
       repositoryIdentity: repository,
       workspaceRoot: `/workspace/${title}`,
       defaultProvider: ProviderInstanceId.make("devReplay"),
@@ -114,6 +116,48 @@ it.effect("groups one repository across machines and filters pull requests by se
           },
         },
         server: { shell: shellOn(memoryEnvironmentId, "proj-local", "t3code", "Local thread") },
+      }),
+    ),
+  );
+});
+
+it.effect("a thread on a checkout added after the rename heads with the renamed name", () => {
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* router.push(
+      threadRoute({
+        environmentId: EnvironmentId.make("remote-env"),
+        threadId: ThreadId.make("proj-box-thread"),
+      }),
+    );
+    yield* play.expect(HtmlLocator.role("button", { name: "New thread in T3" })).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTest({
+        url: "/",
+        environments: [
+          LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+          {
+            environmentId: EnvironmentId.make("remote-env"),
+            label: "Build box",
+            primary: false,
+            phase: "connected",
+            error: null,
+            address: "https://build-box.example",
+          },
+        ],
+        seeds: {
+          "remote-env": {
+            shell: shellOn(
+              EnvironmentId.make("remote-env"),
+              "proj-box",
+              "t3code-box",
+              "Build box thread",
+            ),
+          },
+        },
+        server: { shell: shellOn(memoryEnvironmentId, "proj-local", "T3", "Local thread", true) },
       }),
     ),
   );
