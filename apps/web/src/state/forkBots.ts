@@ -25,6 +25,7 @@ import { useEnvironmentQuery } from "./query";
 import { serverEnvironment } from "./server";
 import { environmentThreadShells, threadEnvironment } from "./threads";
 import { useOrchestrationCommand } from "./use-orchestration-command";
+import { forkQuestionsPrompt } from "../components/chat/ForkQuestionsButton";
 
 const botIdsKeyAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.make((get) => {
@@ -149,6 +150,45 @@ export function readForkBotMenuState(
   if (!settings?.forkBotsDirectory) return { current, list: { directory: null, bots: [] } };
   const list = AsyncResult.getOrElse(appAtomRegistry.get(botsListAtom(environmentId)), () => null);
   return { current, list };
+}
+
+/** Sends `/here` to each bot thread at once, so every bot opens a session; reports failures once. */
+export function useStartForkBotSessions() {
+  const startTurn = useOrchestrationCommand(threadEnvironment.startTurn, { reportFailure: false });
+  return async (threads: readonly EnvironmentThreadShell[]) => {
+    const results = await Promise.all(
+      threads.map((thread) =>
+        startTurn({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            message: {
+              messageId: newMessageId(),
+              role: "user",
+              text: forkQuestionsPrompt(thread.botId),
+              attachments: [],
+            },
+            runtimeMode: thread.runtimeMode,
+            interactionMode: thread.interactionMode,
+            dispatchMode: "queue",
+          },
+        }),
+      ),
+    );
+    const failed = results.filter(
+      (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
+    ).length;
+    if (failed > 0) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: m(
+            msg`Couldn't start /here with ${{ count: failed }} of ${{ total: threads.length }} bots`,
+          ),
+        }),
+      );
+    }
+  };
 }
 
 /** Runs a Bot submenu pick and reports a failure as a toast; false for any other menu id. */

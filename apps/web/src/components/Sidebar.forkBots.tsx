@@ -8,6 +8,7 @@ import {
   CalendarClockIcon,
   ChevronRightIcon,
   CircleAlertIcon,
+  DoorOpenIcon,
   EyeIcon,
   EyeOffIcon,
   HistoryIcon,
@@ -25,7 +26,9 @@ import {
   useForkBotNextRuns,
   useForkBotsLookup,
   useForkBotsPrefetch,
+  useStartForkBotSessions,
 } from "../state/forkBots";
+import { requestConfirmDialog } from "../confirmDialog";
 import {
   type BotGrouping,
   type BotGroupView,
@@ -38,6 +41,7 @@ import {
   botNotice,
   botRowState,
   resolveBotsSection,
+  forkBotSessionTargets,
 } from "./Sidebar.forkBots.logic";
 import type { SidebarListItem, SidebarListMarker } from "./Sidebar.logic";
 import { ScheduledRelativeLabel } from "./settings/ScheduledTasksSettings";
@@ -160,6 +164,14 @@ export function BotsHeader(props: {
     ? gt({ context: "sidebar bots section" })`Hide quiet bots`
     : gt({ context: "sidebar bots section" })`Show all bots`;
   const mapLabel = gt({ context: "sidebar bots section" })`Open the bots map`;
+  const sessionLabel = gt({ context: "sidebar bots section" })`Start /here with every bot`;
+  const startSessions = useStartForkBotSessions();
+  const sessionTargets = forkBotSessionTargets(section.threads);
+  const startAllSessions = async () => {
+    const message = `${gt`Start /here with ${{ count: sessionTargets.length }} bots?`}\n${gt`Each bot starts a live session in its own thread.`}`;
+    const confirmed = (await requestConfirmDialog(message)) ?? window.confirm(message);
+    if (confirmed) await startSessions(sessionTargets);
+  };
   const dock = section.expanded ? [] : section.needsYou;
   return (
     <SortableSidebarMarker
@@ -196,6 +208,23 @@ export function BotsHeader(props: {
             </span>
           ) : null}
         </div>
+      ) : null}
+      {sessionTargets.length > 0 ? (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <button
+                type="button"
+                aria-label={sessionLabel}
+                onClick={() => void startAllSessions()}
+                className="inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground hover:text-sidebar-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring/70"
+              />
+            }
+          >
+            <DoorOpenIcon className="size-3" />
+          </TooltipTrigger>
+          <TooltipPopup side="top">{sessionLabel}</TooltipPopup>
+        </Tooltip>
       ) : null}
       <Tooltip>
         <TooltipTrigger

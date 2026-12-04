@@ -14,6 +14,7 @@ import {
   botNotice,
   botOwed,
   botRowOwed,
+  forkBotSessionTargets,
   resolveBotsSection,
   botRowAsks,
   botRowState,
@@ -514,5 +515,15 @@ describe("bots block while dragging", () => {
     expect(transform("bot")).toMatchObject({ y: 0, scaleY: 1 });
     expect(transform(sidebarMarkerId("bots-end"))).toMatchObject({ y: 0, scaleY: 1 });
     expect(transform("pinned")?.y).toBeGreaterThan(0);
+  });
+});
+
+describe("forkBotSessionTargets", () => {
+  it("picks one thread per bot, its live thread over a settled helper, and skips plain threads", () => {
+    const helper = bot("Helper", { botId: "cfo", settledOverride: "settled" });
+    const live = bot("CFO", { botId: "cfo" });
+    const doctor = bot("Doctor", { botId: "bot-doctor" });
+    const plain = bot("Plain", { botId: null });
+    expect(forkBotSessionTargets([helper, doctor, live, plain])).toEqual([live, doctor]);
   });
 });

@@ -7469,6 +7469,9 @@
   "be1a9677757c2b56": "Hide quiet bots",
   "bad214bc0e98fd75": "Show all bots",
   "a5fe158d1e9cb647": "Open the bots map",
+  "a09f3a8ce4cbd60b": "Start /here with every bot",
+  "9650172f1e4995ca": ["Start /here with ", ["count"], " bots?"],
+  "03371ba3433d3381": "Each bot starts a live session in its own thread.",
   "f2c2d92538d121a6": "Failed",
   "834125b5ab2a8c26": [
     [
@@ -8802,6 +8805,7 @@
   "8911e168161fd65e": "Desktop WSL state is unavailable.",
   "540fd44cfe628730": "Failed to load WSL state.",
   "857a246a038cdef7": "The project did not appear in the desktop app.",
+  "c2a942018cc33595": ["Couldn't start /here with ", ["count"], " of ", ["total"], " bots"],
   "5be44c86f5fa8a34": "Failed to change bot",
   "8bf07c28c32115d9": ["Failed to send ", ["command"]],
   "408c27891222a45e": [["organization"], " turned off product usage data."],
