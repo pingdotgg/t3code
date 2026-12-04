@@ -612,17 +612,31 @@ export const make = Effect.gen(function* () {
           ignored.add(ignoredPath);
         }
         const ignoredGlobPaths = yield* collectIgnored(paths.filter(isGlobPath), true);
-        if (ignoredGlobPaths.length > 0) {
+        // Pathspecs go in arguments, so batches stay well under Windows' command-line limit.
+        const batches: Array<Array<string>> = [];
+        let batchLength = Infinity;
+        for (const ignoredPath of ignoredGlobPaths) {
+          const gitPath = ignoredPath.slice(gitPrefix.length);
+          if (batchLength + gitPath.length > 16_000) {
+            batches.push([]);
+            batchLength = 0;
+          }
+          batches.at(-1)?.push(gitPath);
+          batchLength += gitPath.length + 1;
+        }
+        for (const batch of batches) {
           const tracked = yield* vcsProcess
             .run({
               operation: "WorkspaceEntries.list",
               command: "git",
               args: [
                 "--literal-pathspecs",
+                "-c",
+                "core.fsmonitor=false",
                 "ls-files",
                 "-z",
                 "--",
-                ...ignoredGlobPaths.map((entryPath) => entryPath.slice(gitPrefix.length)),
+                ...batch,
               ],
               cwd: path.join(normalizedCwd, gitRoot),
               allowNonZeroExit: true,
@@ -630,12 +644,11 @@ export const make = Effect.gen(function* () {
               maxOutputBytes: 16 * 1024 * 1024,
             })
             .pipe(Effect.orElseSucceed(() => undefined));
-          if (tracked?.exitCode === 0) {
-            const trackedPaths = tracked.stdout.split("\0").map((p) => gitPrefix + p);
-            for (const ignoredPath of ignoredGlobPaths) {
-              if (!trackedPaths.some((p) => p === ignoredPath || p.startsWith(`${ignoredPath}/`))) {
-                ignored.add(ignoredPath);
-              }
+          if (tracked?.exitCode !== 0) break;
+          const trackedPaths = tracked.stdout.split("\0");
+          for (const gitPath of batch) {
+            if (!trackedPaths.some((p) => p === gitPath || p.startsWith(`${gitPath}/`))) {
+              ignored.add(gitPrefix + gitPath);
             }
           }
         }
