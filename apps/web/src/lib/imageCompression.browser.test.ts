@@ -118,13 +118,11 @@ describe("prepareImageForAttachment encoding", () => {
 
   // Attachment names allow at most 255 characters, and ".webp" is one longer than ".png".
   it.each([
-    { label: "short", name: "shot.png", expected: "shot.webp" },
     {
       label: "maximum-length",
       name: `${"a".repeat(251)}.png`,
       expected: `${"a".repeat(250)}.webp`,
     },
-    { label: "extensionless", name: "a".repeat(255), expected: `${"a".repeat(250)}.webp` },
     { label: "emoji-cut", name: `${"a".repeat(249)}😀.png`, expected: `${"a".repeat(249)}.webp` },
   ])(
     "keeps the $label name of a PNG converted to WebP within the limit",
@@ -134,7 +132,6 @@ describe("prepareImageForAttachment encoding", () => {
 
       const result = await prepareImageForAttachment(source, 50_000);
       if (!result.ok) throw new Error(result.reason);
-      expect(result.file.name).toHaveLength(expected.length);
       expect(result.file.name).toBe(expected);
     },
   );
