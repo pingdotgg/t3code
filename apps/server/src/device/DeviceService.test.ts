@@ -1801,6 +1801,121 @@ describe("locating a device id across hosts", () => {
       Effect.scoped,
     ),
   );
+
+  it.effect(
+    "records listing failures from open and preserves them if agent configuration fails",
+    () =>
+      Effect.gen(function* () {
+        const local = listingHost(thisMachine, []);
+        let failList = false;
+        const flakyLocal: DeviceHost.DeviceHost["Service"] = {
+          ...local,
+          ensureReady: (...args) =>
+            local.ensureReady(...args).pipe(
+              Effect.map((ready): DeviceHost.DeviceHostReady => ({
+                ...ready,
+                devices: {
+                  ...ready.devices,
+                  list: Effect.suspend(() =>
+                    failList
+                      ? Effect.fail(
+                          new DeviceOperationError({
+                            operation: "list devices",
+                            reason: "request_failed",
+                            cause: null,
+                          }),
+                        )
+                      : ready.devices.list,
+                  ),
+                },
+              })),
+            ),
+          ensureAgentReady: () =>
+            Effect.fail(
+              new DeviceHost.DeviceHostError({
+                hostId: LOCAL_DEVICE_HOST_ID,
+                step: "agent",
+                cause: new Error("agent daemon down"),
+              }),
+            ),
+        };
+        const service = yield* DeviceService.makeWithHosts(
+          new Map([
+            [thisMachine.id, flakyLocal],
+            [macMini.id, listingHost(macMini, [{ id: "emulator-5554", name: "Medium_Phone" }])],
+          ]),
+        ).pipe(Effect.provide(NodeCrypto.layer));
+        yield* service.list;
+        failList = true;
+        expect(
+          yield* service
+            .open({
+              threadId,
+              hostId: LOCAL_DEVICE_HOST_ID,
+              deviceId: DeviceId.make("Medium_Phone"),
+              platform: "android",
+            })
+            .pipe(Effect.flip),
+        ).toMatchObject({ _tag: "DeviceOperationError" });
+        expect(
+          yield* service
+            .locateDevice({ deviceId: DeviceId.make("Medium_Phone") })
+            .pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "DeviceListFailedError",
+          hosts: [{ id: LOCAL_DEVICE_HOST_ID }],
+        });
+        yield* service.configure({ agentAccessEnabled: true }).pipe(Effect.ignore);
+        expect(
+          yield* service
+            .locateDevice({ deviceId: DeviceId.make("Medium_Phone") })
+            .pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "DeviceListFailedError",
+          hosts: [{ id: LOCAL_DEVICE_HOST_ID }],
+        });
+      }).pipe(
+        Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })),
+        Effect.scoped,
+      ),
+  );
+
+  it.effect("reports incomplete listings even when the host provides no detail string", () =>
+    Effect.gen(function* () {
+      const local = listingHost(thisMachine, []);
+      const incompleteLocal: DeviceHost.DeviceHost["Service"] = {
+        ...local,
+        ensureReady: (...args) =>
+          local.ensureReady(...args).pipe(
+            Effect.map((ready): DeviceHost.DeviceHostReady => ({
+              ...ready,
+              devices: {
+                ...ready.devices,
+                list: Effect.succeed({
+                  devices: [],
+                  detail: undefined,
+                  androidDiscoveryIncomplete: true,
+                }),
+              },
+            })),
+          ),
+      };
+      const service = yield* DeviceService.makeWithHosts(
+        new Map([
+          [thisMachine.id, incompleteLocal],
+          [macMini.id, listingHost(macMini, [{ id: "emulator-5554", name: "Medium_Phone" }])],
+        ]),
+      ).pipe(Effect.provide(NodeCrypto.layer));
+      yield* service.list;
+      expect(
+        yield* service.locateDevice({ deviceId: DeviceId.make("Medium_Phone") }).pipe(Effect.flip),
+      ).toMatchObject({
+        _tag: "DeviceListFailedError",
+        hosts: [{ id: LOCAL_DEVICE_HOST_ID, detail: "Device listing was incomplete." }],
+      });
+    }).pipe(Effect.provide(ServerSettings.layerTest({ enableDeviceSupport: true })), Effect.scoped),
+  );
+
   it.effect("finds an open device by id on whichever host it is on", () =>
     withTwoHosts((service) =>
       Effect.gen(function* () {
