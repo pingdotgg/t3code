@@ -77,6 +77,13 @@ mapfile -t workspaces < <(node -e '
   }')
 [ ${#workspaces[@]} -gt 20 ] || { echo "only ${#workspaces[@]} workspaces with tests listed" >&2; exit 1; }
 export -f run; export OUT NICE NET NET_SUITES TMPDIR
+# What is to run, before anything does: fork/ultra/gate.sh wants each in `complete`, so a suite that died before writing its exit
+# (a shard killed, say) fails the gate instead of going unlisted.
+{
+  echo ready
+  for dir in "${workspaces[@]}"; do echo "pkg-$(echo "$dir" | tr / -)"; done
+  echo web; seq -f 'server%g' 1 "$SHARDS"; echo types; echo fork; echo verdict
+} > "$OUT/expected"
 # The web's browser tests first, alone, as before: beside the workspaces' tests one timed out (VoiceSettingsPanel's benchmark
 # tier, 23 s against a 15 s limit, where alone it takes 4), and beside the server's shards it took 11.5 s (4 Dec).
 run web apps/web pnpm run --silent test
