@@ -7,7 +7,7 @@ import {
   type SearchMatchHint,
   type SearchRange,
 } from "@t3tools/shared/paletteSearch";
-import { textDirection } from "~/textDirection";
+import { markdownProseDirection, textDirection } from "~/textDirection";
 
 /** `text` with each range in semibold foreground. */
 function HighlightedSearchText(props: { text: string; ranges: ReadonlyArray<SearchRange> }) {
@@ -27,12 +27,13 @@ function SearchMatchLine(props: {
   label: ReactNode;
   labelClassName: string;
   text: string;
+  direction: ReturnType<typeof textDirection>;
   ranges: ReadonlyArray<SearchRange>;
 }) {
   return (
     <span className="flex min-w-0 items-baseline gap-1 text-xs text-muted-foreground/85">
       <span className={`shrink-0 ${props.labelClassName}`}>{props.label}</span>
-      <bdi className="min-w-0 truncate text-start" dir={textDirection(props.text)}>
+      <bdi className="min-w-0 truncate text-start" dir={props.direction}>
         <HighlightedSearchText text={props.text} ranges={props.ranges} />
       </bdi>
     </span>
@@ -48,6 +49,7 @@ export function SearchMatchHintLine(props: { hint: SearchMatchHint }) {
       label={gt`${{ label: searchMatchHintLabel(props.hint.field, messages) }}:`}
       labelClassName="text-muted-foreground/70"
       text={props.hint.text}
+      direction={textDirection(props.hint.text)}
       ranges={props.hint.ranges}
     />
   );
@@ -66,6 +68,7 @@ export function ThreadSearchMatchExcerpt(props: {
       label={isUser ? <T>You:</T> : <T>Agent:</T>}
       labelClassName={isUser ? "text-info-foreground" : "text-success-foreground"}
       text={props.match.snippet}
+      direction={markdownProseDirection(props.match.snippet)}
       ranges={findSearchTokenRanges(props.match.snippet, props.match.query)}
     />
   );

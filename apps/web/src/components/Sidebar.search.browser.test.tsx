@@ -44,6 +44,16 @@ function wordBounds(container: Element, word: string): DOMRect {
   throw new Error(`Could not find "${word}" in search result`);
 }
 
+it("uses the message prose direction without counting its URL", async () => {
+  const snippet = "Review https://example.com/foo בבקשה בדוק";
+  await using screen = await render(
+    <ThreadSearchMatchExcerpt match={{ source: "user", query: "בבקשה", snippet }} />,
+  );
+  const hit = screen.getByText("בבקשה", { exact: true }).element();
+  expect(hit.tagName).toBe("MARK");
+  expect(getComputedStyle(hit).direction).toBe("rtl");
+});
+
 it.each(["excerpt", "hint"] as const)(
   "keeps the label and beginning of a clipped RTL %s visible",
   async (kind) => {
