@@ -546,3 +546,102 @@ it("shares the hover tooltip between Remove and Edit and keeps it when Edit is d
   expect(page.getByText("Edit in the composer").element()).toBeVisible();
   expect(page.getByText("Remove from queue").query()).toBeNull();
 });
+
+it("describes Send now for queued commands from promotionAction and hides blocked rows", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:cmd-stop", userMessageId: "message:cmd-stop" },
+        text: "/ce-plan fix it",
+        attachments: [],
+        stopBlocksPromotion: false,
+        promotionAction: "interrupt_and_run",
+      },
+      {
+        run: { id: "run:cmd-move", userMessageId: "message:cmd-move" },
+        text: "/context",
+        attachments: [],
+        stopBlocksPromotion: false,
+        promotionAction: "move_first",
+      },
+    ],
+  };
+  await using screen = await renderUi(
+    <SharedTooltipProvider>
+      <QueuedRunsControl {...baseProps} steerShortcutLabel="⌘↩" />
+    </SharedTooltipProvider>,
+  );
+  using _timers = fakeTimers();
+
+  const sendButtons = screen.getByRole("button", { name: "Send now", exact: true }).all();
+  expect(sendButtons).toHaveLength(2);
+
+  await userEvent.hover(sendButtons[0]!);
+  await act(() => vi.advanceTimersByTime(600));
+  expect(
+    page.getByText("Stop the current turn and send this command (⌘↩)").element(),
+  ).toBeVisible();
+
+  await userEvent.hover(sendButtons[1]!);
+  await act(() => vi.advanceTimersByTime(1));
+  expect(page.getByText("Move this command to the front of the queue").element()).toBeVisible();
+
+  await sendButtons[0]!.click();
+  expect(state.commandCalls).toBe(1);
+});
+
+it("hides Send now and swallows the shortcut when a queued command row is blocked", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: "run:cmd-blocked", userMessageId: "message:cmd-blocked" },
+        text: "/review",
+        attachments: [],
+        stopBlocksPromotion: true,
+        promotionAction: "blocked",
+      },
+    ],
+  };
+  const ref = createRef<QueuedRunsControlHandle>();
+  await using screen = await renderQueue({ ref });
+
+  expect(screen.getByRole("button", { name: "Send now", exact: true }).query()).toBeNull();
+  expect(ref.current?.steerNext(false)).toBe(true);
+  expect(state.commandCalls).toBe(0);
+});
+
+it("offers Send now for queued commands even when canPromoteToSteer is false on interrupt-only providers", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: "run:cmd", userMessageId: "message:cmd" },
+        text: "/ce-plan fix it",
+        attachments: [],
+        stopBlocksPromotion: false,
+        promotionAction: "interrupt_and_run",
+      },
+      {
+        run: { id: "run:plain", userMessageId: "message:plain" },
+        text: "Ordinary follow up",
+        attachments: [],
+        stopBlocksPromotion: false,
+        promotionAction: "blocked",
+      },
+    ],
+  };
+  await using screen = await renderQueue();
+
+  const sendButtons = screen.getByRole("button", { name: "Send now", exact: true }).all();
+  expect(sendButtons).toHaveLength(1);
+  await sendButtons[0]!.click();
+  expect(state.commandCalls).toBe(1);
+});

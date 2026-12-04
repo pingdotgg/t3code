@@ -485,6 +485,68 @@ it("blocks promoting a queued message when only the Stop marker arrives", () => 
   registry.dispose();
 });
 
+it("updates the memoized queue atom when only stopRequested or promotionAction changes", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const runningEmpty = {
+    ...v2Projection,
+    thread: {
+      ...v2Projection.thread,
+      activeProviderThreadId: "provider-thread",
+      worktreePath: "/repo",
+    },
+    runs: [
+      { id: "active", ordinal: 1, status: "running", userMessageId: "first", activeAttemptId: "a" },
+    ],
+    messages: [{ id: "first", text: "First", attachments: [] }],
+    providerThreads: [{ id: "provider-thread", providerSessionId: "session" }],
+    providerSessions: [
+      {
+        id: "session",
+        status: "running",
+        capabilities: { turns: { supportsActiveSteering: true, supportsInterrupt: true } },
+      },
+    ],
+    providerTurns: [{ runAttemptId: "a", status: "running" }],
+  } as unknown as OrchestrationV2ThreadProjection;
+  const state = (projection: OrchestrationV2ThreadProjection) =>
+    AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) });
+  const stateAtom = Atom.make(state(runningEmpty));
+  const queue = createEnvironmentThreadDetailAtoms(() => stateAtom).queueWorkflowAtom(ref);
+  const registry = AtomRegistry.make();
+  registry.mount(queue);
+  expect(registry.get(queue)?.stopRequested).toBe(false);
+
+  const stop = {
+    runId: "active",
+    type: "run_interrupt_request",
+  } as unknown as OrchestrationV2TurnItem;
+  registry.set(stateAtom, state({ ...runningEmpty, turnItems: [stop] }));
+  expect(registry.get(queue)?.stopRequested).toBe(true);
+
+  const twoCommands = {
+    ...runningEmpty,
+    runs: [
+      ...runningEmpty.runs,
+      { id: "cmd1", ordinal: 2, status: "queued", userMessageId: "m1" },
+      { id: "cmd2", ordinal: 3, status: "queued", userMessageId: "m2" },
+    ],
+    messages: [
+      ...runningEmpty.messages,
+      { id: "m1", text: "/first", attachments: [] },
+      { id: "m2", text: "/second", attachments: [] },
+    ],
+    turnItems: [],
+  } as unknown as OrchestrationV2ThreadProjection;
+  registry.set(stateAtom, state(twoCommands));
+  expect(registry.get(queue)?.queuedRuns[1]?.stopBlocksPromotion).toBe(false);
+  expect(registry.get(queue)?.queuedRuns[1]?.promotionAction).toBe("interrupt_and_run");
+
+  registry.set(stateAtom, state({ ...twoCommands, turnItems: [stop] }));
+  expect(registry.get(queue)?.queuedRuns[1]?.stopBlocksPromotion).toBe(false);
+  expect(registry.get(queue)?.queuedRuns[1]?.promotionAction).toBe("move_first");
+  registry.dispose();
+});
+
 function replaceItem(projection: OrchestrationV2ThreadProjection, item: OrchestrationV2TurnItem) {
   return applyOrchestrationV2ProjectionEvent(projection, {
     id: EventId.make(`event-${item.id}`),

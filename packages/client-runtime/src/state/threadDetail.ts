@@ -104,11 +104,13 @@ function queueWorkflowStatesEqual(
     left.canSendNow === right.canSendNow &&
     left.canPromoteToSteer === right.canPromoteToSteer &&
     left.promoteSkipsCompaction === right.promoteSkipsCompaction &&
+    left.stopRequested === right.stopRequested &&
     left.queuedRuns.length === right.queuedRuns.length &&
     left.queuedRuns.every(
       (queued, index) =>
         queued.run === right.queuedRuns[index]!.run &&
         queued.stopBlocksPromotion === right.queuedRuns[index]!.stopBlocksPromotion &&
+        queued.promotionAction === right.queuedRuns[index]!.promotionAction &&
         queued.message === right.queuedRuns[index]!.message,
     )
   );

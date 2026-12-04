@@ -12929,9 +12929,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         cause: "A message that asks for a result can't steer the current turn.",
       });
     }
-    // A steered command replaces the turn's task, so promoting one only moves it first.
+    // A steered command replaces the turn's task, so promoting one stops the active turn to run next.
     const isCommand = goalCommand !== null || isSlashCommand(queuedMessage);
-    // The agent would decline this steer and queue it again, so it runs next like a command.
+    // The agent would decline this steer and queue it again, so promoting it stops the active turn too.
     const needsOwnTurn =
       !isCommand && target !== undefined && isLiveRun(target)
         ? yield* providerAdapters.get(target.providerInstanceId).pipe(
@@ -12951,16 +12951,26 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (goalCommand !== null) {
         yield* ensureGoalCommandSupported(command, queuedMessage, modelSelection.instanceId);
       }
-      const goal = projection.providerThreads.find(
-        (candidate) => candidate.id === target?.providerThreadId,
-      )?.goal;
+      const targetTurns =
+        target !== undefined && isLiveRun(target)
+          ? providerTurnCapabilities(projection, target)
+          : undefined;
+      const targetCanInterrupt = targetTurns === undefined || targetTurns.supportsInterrupt;
+      const targetIsMaintenance =
+        targetMessage !== undefined && isNativeMaintenanceCommand(targetMessage);
+      const targetPreparingWorktree =
+        target?.status === "preparing" &&
+        projection.thread.worktreePath === null &&
+        target.workspacePreparation?.type === "worktree";
+      const stopAlreadyReached =
+        target !== undefined && (yield* stopReachedRun(command, command.threadId, target.id));
       const stops =
-        goalCommand !== null &&
         target !== undefined &&
         isLiveRun(target) &&
-        goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
-        (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
-        !(yield* stopReachedRun(command, command.threadId, target.id));
+        targetCanInterrupt &&
+        !targetIsMaintenance &&
+        !targetPreparingWorktree &&
+        !stopAlreadyReached;
       const alreadyFirst =
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
@@ -12969,28 +12979,40 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
-          cause: isCommand
-            ? "Commands can't be sent into a running turn; it will run next."
-            : "Skills can't join a running turn; this message will run when the turn ends.",
+          cause: targetIsMaintenance
+            ? "Wait for sign-out to finish before sending this command."
+            : targetPreparingWorktree
+              ? "Wait for the workspace to finish preparing; this message will run next."
+              : stopAlreadyReached
+                ? queuedRun.queueHeld === true
+                  ? "The current turn is stopping; resume the queue once it stops."
+                  : "The current turn is already stopping; this message will run next."
+                : !targetCanInterrupt
+                  ? "This provider can't interrupt a running turn; this message will run next."
+                  : isCommand
+                    ? "Commands can't be sent into a running turn; it will run next."
+                    : "Skills can't join a running turn; this message will run when the turn ends.",
         });
       }
-      yield* emitEvent({
-        type: "run.updated",
-        threadId: command.threadId,
-        runId: queuedRun.id,
-        nodeId: queuedRootNode.id,
-        providerInstanceId: queuedRun.providerInstanceId,
-        occurredAt: now,
-        payload: { ...queuedRun, queuePosition: 1 },
-      });
       return yield* stopRunForQueuedCommand({
         command,
         events,
         effects,
         projection,
         queuedRunId: queuedRun.id,
+        promoteQueuedRun: {
+          run: queuedRun,
+          rootNodeId: queuedRootNode.id,
+          releaseHold: stops && queuedRun.queueHeld === true,
+        },
         targetRunId: stops ? target.id : undefined,
-        reason: "Stopped to apply /goal",
+        failOnInterruptError: stops,
+        reason:
+          goalCommand !== null
+            ? "Stopped to apply /goal"
+            : isCommand
+              ? "Stopped to send a queued command"
+              : "Stopped to send a queued message",
         now,
       });
     }
@@ -15444,31 +15466,61 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
       readonly projection: Pick<OrchestrationV2ThreadProjection, "runs" | "messages">;
       readonly queuedRunId: RunId;
+      readonly promoteQueuedRun?: {
+        readonly run: OrchestrationV2Run;
+        readonly rootNodeId: NodeId;
+        readonly releaseHold: boolean;
+      };
       readonly targetRunId: RunId | undefined;
+      readonly failOnInterruptError?: boolean;
       readonly reason: string;
       readonly now: DateTime.Utc;
     }) {
       const { command, events, effects, projection, now, targetRunId } = input;
-      const others = queuedRunsInDeliveryOrder(projection).filter(
-        (run) => run.id !== input.queuedRunId && !isAutomaticCompletionRun(projection, run),
-      );
-      for (const [index, run] of others.entries()) {
-        const queuePosition = index + 2;
-        if (run.queuePosition === queuePosition) continue;
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "run.updated",
-          threadId: command.threadId,
-          runId: run.id,
-          ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
-          providerInstanceId: run.providerInstanceId,
-          occurredAt: now,
-          payload: { ...run, queuePosition },
-        });
+      const emitPromotion = Effect.gen(function* () {
+        if (input.promoteQueuedRun !== undefined) {
+          const { run, rootNodeId, releaseHold } = input.promoteQueuedRun;
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            nodeId: rootNodeId,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: {
+              ...run,
+              queuePosition: 1,
+              ...(releaseHold ? { queueHeld: false } : {}),
+            },
+          });
+        }
+        const others = queuedRunsInDeliveryOrder(projection).filter(
+          (run) => run.id !== input.queuedRunId && !isAutomaticCompletionRun(projection, run),
+        );
+        for (const [index, run] of others.entries()) {
+          const queuePosition = index + 2;
+          if (run.queuePosition === queuePosition) continue;
+          yield* emit(
+            events,
+            command,
+          )({
+            type: "run.updated",
+            threadId: command.threadId,
+            runId: run.id,
+            ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+            payload: { ...run, queuePosition },
+          });
+        }
+      });
+      if (targetRunId === undefined) {
+        yield* emitPromotion;
+        return undefined;
       }
-      if (targetRunId === undefined) return undefined;
       const interruptEvents = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
       const interruptEffects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
       const interrupted = yield* Effect.exit(
@@ -15485,8 +15537,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
       // A failed interrupt may have written part of its events, so they are kept apart.
-      // The queued command then waits for the turn to end.
+      // Explicit promotion fails without releasing queueHeld; message dispatch waits for turn end.
       if (Exit.isFailure(interrupted)) {
+        if (input.failOnInterruptError === true) {
+          return yield* Effect.failCause(interrupted.cause);
+        }
+        yield* emitPromotion;
         yield* Effect.logWarning("queued command could not stop the running turn", {
           threadId: command.threadId,
           runId: targetRunId,
@@ -15494,6 +15550,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
         return undefined;
       }
+      yield* emitPromotion;
       const written = yield* Ref.get(interruptEvents);
       const enqueued = yield* Ref.get(interruptEffects);
       yield* Ref.update(events, (existing) => [...existing, ...written]);

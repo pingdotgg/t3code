@@ -196,12 +196,13 @@ describe("thread workflows", () => {
   });
 
   it.each([
-    ["a message before Stop", "Follow up", false, false],
-    ["a message once Stop reaches the run", "Follow up", true, true],
-    ["a command once Stop reaches the run", "/review", true, false],
-  ] as const)("gates promoting %s", (_, text, stopped, blocked) => {
+    ["a message before Stop", "Follow up", false, false, "steer"],
+    ["a message once Stop reaches the run", "Follow up", true, true, "blocked"],
+    ["a command before Stop", "/review", false, false, "interrupt_and_run"],
+    ["a position-1 command once Stop reaches the run", "/review", true, true, "blocked"],
+  ] as const)("gates promoting %s", (_, text, stopped, blocked, action) => {
     const state = deriveThreadQueueWorkflowState({
-      thread: { id: "thread", activeProviderThreadId: "provider-thread" },
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
       runs: [
         {
           id: "active",
@@ -213,23 +214,212 @@ describe("thread workflows", () => {
         { id: "queued", ordinal: 2, status: "queued", userMessageId: "second" },
       ],
       messages: [
-        { id: "first", text: "First" },
+        { id: "first", text: "First", attachments: [] },
         { id: "second", text, attachments: [] },
       ],
       providerThreads: [
         { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
       ],
       providerSessions: [
-        { id: "session", status: "running", capabilities: capabilities({ steer: true }) },
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, interrupt: true }),
+        },
       ],
       providerTurns: [{ runAttemptId: "attempt", status: "running" }],
       turnItems: stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
     } as never);
 
     expect(state.canPromoteToSteer).toBe(true);
+    expect(state.stopRequested).toBe(stopped);
     expect(
-      state.queuedRuns.map(({ run, stopBlocksPromotion }) => [run.id, stopBlocksPromotion]),
-    ).toEqual([["queued", blocked]]);
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([["queued", blocked, action]]);
+  });
+
+  it.each([
+    [
+      "Stop already requested",
+      {
+        worktreePath: "/repo",
+        activeStatus: "running" as const,
+        activeText: "First",
+        interrupt: true,
+        stopped: true,
+      },
+    ],
+    [
+      "active /logout turn",
+      {
+        worktreePath: "/repo",
+        activeStatus: "running" as const,
+        activeText: "/logout",
+        interrupt: true,
+        stopped: false,
+      },
+    ],
+    [
+      "provider with supportsInterrupt: false",
+      {
+        worktreePath: "/repo",
+        activeStatus: "running" as const,
+        activeText: "First",
+        interrupt: false,
+        stopped: false,
+      },
+    ],
+    [
+      "active worktree preparation",
+      {
+        worktreePath: null,
+        activeStatus: "preparing" as const,
+        activeText: "First",
+        interrupt: true,
+        stopped: false,
+        workspacePreparation: { type: "worktree" as const, baseRef: "main" },
+      },
+    ],
+  ])("blocks position-1 command promotion and offers move_first at position 2 for %s", (_, cfg) => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: {
+        id: "thread",
+        activeProviderThreadId: "provider-thread",
+        worktreePath: cfg.worktreePath,
+      },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: cfg.activeStatus,
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+          ...("workspacePreparation" in cfg
+            ? { workspacePreparation: cfg.workspacePreparation }
+            : {}),
+        },
+        { id: "cmd1", ordinal: 2, status: "queued", userMessageId: "m1" },
+        { id: "cmd2", ordinal: 3, status: "queued", userMessageId: "m2" },
+      ],
+      messages: [
+        { id: "first", text: cfg.activeText, attachments: [] },
+        { id: "m1", text: "/first", attachments: [] },
+        { id: "m2", text: "/second", attachments: [] },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          capabilities: capabilities({ steer: true, interrupt: cfg.interrupt }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: cfg.stopped ? [{ runId: "active", type: "run_interrupt_request" }] : [],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(true);
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([
+      ["cmd1", true, "blocked"],
+      ["cmd2", false, "move_first"],
+    ]);
+  });
+
+  it("marks queued commands and fresh-context runs as interrupt_and_run during compaction", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+      runs: [
+        { id: "compact", ordinal: 1, status: "running", userMessageId: "m-compact" },
+        { id: "cmd", ordinal: 2, status: "queued", userMessageId: "m-cmd" },
+        {
+          id: "fresh",
+          ordinal: 3,
+          status: "queued",
+          userMessageId: "m-fresh",
+          freshContext: true,
+        },
+      ],
+      messages: [
+        { id: "m-compact", role: "user", text: "/compact", attachments: [] },
+        { id: "m-cmd", role: "user", text: "/ce-plan fix", attachments: [] },
+        { id: "m-fresh", role: "user", text: "Start fresh", attachments: [] },
+      ],
+      providerThreads: [],
+      providerSessions: [],
+      providerTurns: [],
+      turnItems: [],
+    } as never);
+
+    expect(state.promoteSkipsCompaction).toBe(true);
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([
+      ["cmd", false, "interrupt_and_run"],
+      ["fresh", false, "interrupt_and_run"],
+    ]);
+  });
+
+  it("offers Send now for queued commands but not ordinary text on interrupt-only providers", () => {
+    const state = deriveThreadQueueWorkflowState({
+      thread: { id: "thread", activeProviderThreadId: "provider-thread", worktreePath: "/repo" },
+      runs: [
+        {
+          id: "active",
+          ordinal: 1,
+          status: "running",
+          userMessageId: "first",
+          activeAttemptId: "attempt",
+        },
+        { id: "cmd", ordinal: 2, status: "queued", userMessageId: "m-cmd" },
+        { id: "plain", ordinal: 3, status: "queued", userMessageId: "m-plain" },
+      ],
+      messages: [
+        { id: "first", text: "First", attachments: [] },
+        { id: "m-cmd", text: "/ce-plan fix it", attachments: [] },
+        { id: "m-plain", text: "Ordinary follow up", attachments: [] },
+      ],
+      providerThreads: [
+        { id: "provider-thread", appThreadId: "thread", providerSessionId: "session" },
+      ],
+      providerSessions: [
+        {
+          id: "session",
+          status: "running",
+          // GitHub Copilot CLI: supports interrupt, but cannot steer active turns.
+          capabilities: capabilities({ queued: true, interrupt: true, steer: false }),
+        },
+      ],
+      providerTurns: [{ runAttemptId: "attempt", status: "running" }],
+      turnItems: [],
+    } as never);
+
+    expect(state.canPromoteToSteer).toBe(false);
+    expect(
+      state.queuedRuns.map(({ run, stopBlocksPromotion, promotionAction }) => [
+        run.id,
+        stopBlocksPromotion,
+        promotionAction,
+      ]),
+    ).toEqual([
+      ["cmd", false, "interrupt_and_run"],
+      ["plain", false, "blocked"],
+    ]);
   });
 
   it.each(["completed", "interrupted", "cancelled", "failed"])(

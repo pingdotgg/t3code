@@ -10,7 +10,7 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isNativeMaintenanceCommand, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -71,16 +71,7 @@ export function isProviderSignOutPrompt(message: {
   return message.attachments.length === 0 && message.text.trim().toLowerCase() === "/logout";
 }
 
-export function isNativeMaintenanceCommand(message: {
-  readonly text: string;
-  readonly attachments: ReadonlyArray<ChatAttachment>;
-  readonly context?: import("@t3tools/contracts").OrchestrationMessageContext | undefined;
-}): boolean {
-  return (
-    message.attachments.length === 0 &&
-    ["/compact", "/logout"].includes(message.text.trim().toLowerCase())
-  );
-}
+export { isNativeMaintenanceCommand };
 
 /**
  * A goal command sent into active work stops that work when it starts or
@@ -188,7 +179,7 @@ export function providerSwitchWaitsForTurn(
 }
 
 export function providerTurnCapabilities(
-  projection: OrchestrationV2ThreadProjection,
+  projection: Pick<OrchestrationV2ThreadProjection, "providerThreads" | "providerSessions">,
   run: OrchestrationV2Run,
 ) {
   const providerThread = projection.providerThreads.find(

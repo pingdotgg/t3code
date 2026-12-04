@@ -5,7 +5,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { isNativeMaintenanceCommand, isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { mFallback, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
@@ -25,14 +25,18 @@ const MERGE_BACK_BLOCKING_RUN_STATUSES = new Set<Run["status"]>([
   "running",
 ]);
 
+export type QueuedRunPromotionAction = "steer" | "interrupt_and_run" | "move_first" | "blocked";
+
 export interface QueuedThreadRun {
   readonly run: Run;
   readonly text: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly messageId: Message["id"];
   readonly context?: Message["context"];
-  /** After Stop the server still moves a queued command first, but rejects a steer. */
+  /** True when the active turn's state prevents promoting this queued row (except fresh-context rows). */
   readonly stopBlocksPromotion: boolean;
+  /** What Send now will do for this queued row while an active turn is running. */
+  readonly promotionAction: QueuedRunPromotionAction;
   /** Carries the attribution a sent message shows: automation, agent sender, or guest. */
   readonly message?: Message;
 }
@@ -44,6 +48,7 @@ export interface ThreadQueueWorkflowState {
   readonly canPromoteToSteer: boolean;
   /** The active run is a compaction, so promoting a queued message stops it instead of steering. */
   readonly promoteSkipsCompaction: boolean;
+  readonly stopRequested: boolean;
   readonly canSendNow: boolean;
 }
 
@@ -203,21 +208,65 @@ export function deriveThreadQueueWorkflowState(
     projection.providerTurns.some(
       (turn) => turn.runAttemptId === activeRun.activeAttemptId && turn.status === "running",
     );
+  const canPromoteToSteer =
+    promoteSkipsCompaction ||
+    ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
+      (capabilities === undefined || canSteer)) ||
+    (hasSteerableProviderTurn && canSteer);
+  const hasPromotableActiveRun =
+    promoteSkipsCompaction ||
+    activeRun?.status === "preparing" ||
+    activeRun?.status === "starting" ||
+    hasSteerableProviderTurn;
   const stopRequested = runStopRequested(projection, activeRun?.id) && !promoteSkipsCompaction;
+  const activeIsMaintenance =
+    activeMessage !== undefined &&
+    isNativeMaintenanceCommand(activeMessage) &&
+    !promoteSkipsCompaction;
+  const activeSupportsInterrupt =
+    capabilities === undefined || capabilities.supportsInterrupt !== false;
+  const activePreparingWorktree =
+    activeRun?.status === "preparing" &&
+    projection.thread.worktreePath === null &&
+    activeRun.workspacePreparation?.type === "worktree";
+  const canInterruptForCommand =
+    !stopRequested && !activeIsMaintenance && activeSupportsInterrupt && !activePreparingWorktree;
   const queuedRuns = copySorted(
     getUserQueuedThreadRuns(projection),
     (left, right) =>
       (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal) ||
       left.ordinal - right.ordinal,
-  ).map((run) => {
+  ).map((run, index) => {
     const message = projection.messages.find((candidate) => candidate.id === run.userMessageId);
+    const isCommand = message !== undefined && isSlashCommand(message);
+    const promotionAction: QueuedRunPromotionAction = !hasPromotableActiveRun
+      ? "blocked"
+      : promoteSkipsCompaction
+        ? "interrupt_and_run"
+        : run.freshContext === true
+          ? "blocked"
+          : isCommand
+            ? canInterruptForCommand
+              ? "interrupt_and_run"
+              : index > 0
+                ? "move_first"
+                : "blocked"
+            : canPromoteToSteer && !stopRequested
+              ? "steer"
+              : "blocked";
+    const stopBlocksPromotion =
+      hasPromotableActiveRun &&
+      promotionAction === "blocked" &&
+      (run.freshContext !== true || promoteSkipsCompaction) &&
+      (isCommand || canPromoteToSteer);
     return {
       run,
       // A queued guest message shows the guest's words; the agent still gets the attributed text.
       text: message?.context?.guest?.text ?? message?.text ?? resolve(msg("Queued message")),
       attachments: message?.attachments ?? [],
       messageId: run.userMessageId,
-      stopBlocksPromotion: stopRequested && !(message !== undefined && isSlashCommand(message)),
+      stopBlocksPromotion,
+      promotionAction,
       ...(message?.context ? { context: message.context } : {}),
       ...(message ? { message } : {}),
     };
@@ -231,12 +280,9 @@ export function deriveThreadQueueWorkflowState(
       activeRun === null &&
       projection.thread.archivedAt == null &&
       projection.thread.deletedAt == null,
-    canPromoteToSteer:
-      promoteSkipsCompaction ||
-      ((activeRun?.status === "preparing" || activeRun?.status === "starting") &&
-        (capabilities === undefined || canSteer)) ||
-      (hasSteerableProviderTurn && canSteer),
+    canPromoteToSteer,
     promoteSkipsCompaction,
+    stopRequested,
   };
 }
 

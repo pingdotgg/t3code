@@ -10148,10 +10148,12 @@
     ["shortcut"],
     ")"
   ],
+  "2e30ada128b52c98": ["Aktuelle Runde stoppen und diesen Befehl senden (", ["shortcut"], ")"],
   "a2ec16acb81847b5": ["In die aktuelle Runde senden (", ["shortcut"], ")"],
   "4c6daf4dc3fc84a8": "Eine Runde mit dieser Nachricht starten",
   "181c55b9cc91f9b9": "Komprimierung überspringen und diese Nachricht senden",
   "145ee126152c5479": "Diesen Befehl an den Anfang der Warteschlange verschieben",
+  "7bd0dbfdeae9ca4b": "Aktuelle Runde stoppen und diesen Befehl senden",
   "e22cc8c6ea3fcab1": "In die aktuelle Runde senden",
   "916d94493a523a44": "Bearbeiten der eingereihten Nachricht abbrechen",
   "a9c0add2f73225a3": ["Im Eingabefeld bearbeiten (", ["shortcut"], ")"],

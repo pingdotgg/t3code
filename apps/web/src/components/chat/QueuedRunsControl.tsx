@@ -8,19 +8,17 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
-import {
-  parseGoalCommand,
-  type ChatAttachment as ContractChatAttachment,
-  type EnvironmentId,
-  type MessageId,
-  type RunId,
-  type ThreadId,
+import type {
+  ChatAttachment as ContractChatAttachment,
+  EnvironmentId,
+  MessageId,
+  RunId,
+  ThreadId,
 } from "@t3tools/contracts";
 import { resolveUserMessagePresentation } from "@t3tools/client-runtime/user-message";
 import { Link } from "@tanstack/react-router";
@@ -130,12 +128,18 @@ export function QueuedRunsControl({
   const queued = workflow?.queuedRuns ?? [];
   const activeRun = workflow?.activeRun ?? null;
   // A fresh message starts its own turn: it may skip compaction, but not steer into a turn.
-  const canSendRun = (freshContext: boolean, stopBlocksPromotion = false) =>
+  const canSendRun = (
+    freshContext: boolean,
+    stopBlocksPromotion = false,
+    promotionAction?: (typeof queued)[number]["promotionAction"],
+  ) =>
     !props.workspaceMissing &&
     (workflow?.canSendNow === true ||
-      (workflow?.canPromoteToSteer === true &&
-        !stopBlocksPromotion &&
-        (!freshContext || workflow.promoteSkipsCompaction === true)));
+      (promotionAction !== undefined
+        ? promotionAction !== "blocked"
+        : workflow?.canPromoteToSteer === true &&
+          !stopBlocksPromotion &&
+          (!freshContext || workflow.promoteSkipsCompaction === true)));
   const queuedImageUrlById = new Map(
     queuedImageAttachmentUrls.flatMap((url, index) => {
       const resource = queuedImageAttachmentResources[index];
@@ -146,28 +150,34 @@ export function QueuedRunsControl({
     (message) => message.inputIntent === "queued_turn" && !acknowledgedMessageIds.has(message.id),
   );
   const items = [
-    ...queued.map(({ run, text, attachments, context, message }, serverIndex) => ({
-      key: run.id,
-      message,
-      runId: run.id,
-      messageId: run.userMessageId,
-      freshContext: run.freshContext === true,
-      stopBlocksPromotion: queued[serverIndex]!.stopBlocksPromotion,
-      serverIndex,
-      text,
-      // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
-      editable: context?.guest === undefined,
-      attachments,
-      thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
-        const previewUrl = queuedImageUrlById.get(attachment.id);
-        return {
-          ...attachment,
-          type: "image",
-          ...(previewUrl ? { previewUrl } : {}),
-        };
+    ...queued.map(
+      (
+        { run, text, attachments, context, message, stopBlocksPromotion, promotionAction },
+        serverIndex,
+      ) => ({
+        key: run.id,
+        message,
+        runId: run.id,
+        messageId: run.userMessageId,
+        freshContext: run.freshContext === true,
+        stopBlocksPromotion,
+        promotionAction,
+        serverIndex,
+        text,
+        // A guest's message keeps the guest's words; the owner can cancel it, not rewrite it.
+        editable: context?.guest === undefined,
+        attachments,
+        thumbnails: attachments.filter(isImageAttachment).map<ChatImageAttachment>((attachment) => {
+          const previewUrl = queuedImageUrlById.get(attachment.id);
+          return {
+            ...attachment,
+            type: "image",
+            ...(previewUrl ? { previewUrl } : {}),
+          };
+        }),
+        pending: false,
       }),
-      pending: false,
-    })),
+    ),
     ...optimisticQueued.map((message) => ({
       key: message.id,
       message: undefined,
@@ -175,6 +185,7 @@ export function QueuedRunsControl({
       messageId: null,
       freshContext: false,
       stopBlocksPromotion: false,
+      promotionAction: "steer" as const,
       serverIndex: null,
       text: message.text,
       editable: true,
@@ -185,10 +196,13 @@ export function QueuedRunsControl({
   ];
 
   const sendQueuedMessage = async (queuedRunId: RunId) => {
-    const freshContext = queued.some(
-      ({ run }) => run.id === queuedRunId && run.freshContext === true,
-    );
-    if (!canSendRun(freshContext) || steerInFlightRef.current) return;
+    const queuedRow = queued.find(({ run }) => run.id === queuedRunId);
+    const freshContext = queuedRow?.run.freshContext === true;
+    if (
+      !canSendRun(freshContext, queuedRow?.stopBlocksPromotion, queuedRow?.promotionAction) ||
+      steerInFlightRef.current
+    )
+      return;
     steerInFlightRef.current = true;
     setBusyRunId(queuedRunId);
     const result = workflow?.canSendNow
@@ -220,9 +234,16 @@ export function QueuedRunsControl({
   useImperativeHandle(ref, () => ({
     steerNext(repeat) {
       const next = queued[0];
-      if (!next || !canSendRun(next.run.freshContext === true)) return false;
+      if (!next) return false;
+      if (!canSendRun(next.run.freshContext === true, false, next.promotionAction)) {
+        // Keep the chord while Stop settles, or the composer takes it as a line break.
+        return next.stopBlocksPromotion;
+      }
       // Keep the chord while Stop settles, or the composer takes it as a line break.
-      if (!canSendRun(next.run.freshContext === true, next.stopBlocksPromotion)) return true;
+      if (
+        !canSendRun(next.run.freshContext === true, next.stopBlocksPromotion, next.promotionAction)
+      )
+        return true;
       if (!repeat && busyRunId === null) void sendQueuedMessage(next.run.id);
       return true;
     },
@@ -295,9 +316,6 @@ export function QueuedRunsControl({
                 replaceComposerContextReferences(item.text, (reference) => reference.label),
               ).trim();
           const isEditing = item.runId !== null && item.runId === props.editingRunId;
-          // The server decides on the agent's text, and a goal command can stop the turn.
-          const sentText = { text: item.message?.text ?? item.text, attachments: item.attachments };
-          const movesCommandFirst = isSlashCommand(sentText) && parseGoalCommand(sentText) === null;
           return (
             <li
               key={item.key}
@@ -317,7 +335,8 @@ export function QueuedRunsControl({
                 onOpenThread={props.onOpenThread}
                 onImageExpand={props.onImageExpand}
               >
-                {canSendRun(item.freshContext, item.stopBlocksPromotion) && !isEditing ? (
+                {canSendRun(item.freshContext, item.stopBlocksPromotion, item.promotionAction) &&
+                !isEditing ? (
                   <>
                     <SharedTooltipTrigger
                       render={<span className="flex shrink-0" />}
@@ -327,16 +346,20 @@ export function QueuedRunsControl({
                             ? gt`Start a turn with this message (${{ shortcut: props.steerShortcutLabel }})`
                             : workflow?.promoteSkipsCompaction
                               ? gt`Skip compaction and send this message (${{ shortcut: props.steerShortcutLabel }})`
-                              : movesCommandFirst
+                              : item.promotionAction === "move_first"
                                 ? gt`Move this command to the front of the queue (${{ shortcut: props.steerShortcutLabel }})`
-                                : gt`Send into the current turn (${{ shortcut: props.steerShortcutLabel }})`
+                                : item.promotionAction === "interrupt_and_run"
+                                  ? gt`Stop the current turn and send this command (${{ shortcut: props.steerShortcutLabel }})`
+                                  : gt`Send into the current turn (${{ shortcut: props.steerShortcutLabel }})`
                           : workflow?.canSendNow
                             ? gt`Start a turn with this message`
                             : workflow?.promoteSkipsCompaction
                               ? gt`Skip compaction and send this message`
-                              : movesCommandFirst
+                              : item.promotionAction === "move_first"
                                 ? gt`Move this command to the front of the queue`
-                                : gt`Send into the current turn`
+                                : item.promotionAction === "interrupt_and_run"
+                                  ? gt`Stop the current turn and send this command`
+                                  : gt`Send into the current turn`
                       }
                     >
                       <Button
