@@ -150,6 +150,11 @@ export default function BinaryViewer(props: {
     workerRef.current?.postMessage(request);
   };
   const renewSrc = useEffectEvent(async () => (props.renewSrc ? props.renewSrc() : null));
+  const reopen = useEffectEvent(() => {
+    if (!props.onRetry) return false;
+    props.onRetry();
+    return true;
+  });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the binary fetch, archive or database worker, message subscription, and request timeout for this file.
   useEffect(() => {
     const controller = new AbortController();
@@ -181,6 +186,14 @@ export default function BinaryViewer(props: {
           (src) => worker.postMessage({ type: "renewed", src } satisfies BinaryWorkerRequest),
           () => worker.postMessage({ type: "renewed", src: null } satisfies BinaryWorkerRequest),
         );
+        return;
+      }
+      // Reopening lists the new file; the failed read's reply is left unshown.
+      if (result.type === "changed") {
+        if (reopen()) {
+          controller.abort();
+          if (timerRef.current) clearTimeout(timerRef.current);
+        }
         return;
       }
       const replies = entryRepliesRef.current;

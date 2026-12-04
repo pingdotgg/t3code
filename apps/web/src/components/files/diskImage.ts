@@ -47,35 +47,49 @@ async function readBody(response: Response, limit: number, tooLarge: () => Previ
 
 /**
  * Reads ranges over HTTP. A server that ignores Range gets one bounded full download instead.
- * `renew` mints a fresh URL when a later read is refused, since a preview outlives its grant.
+ * `renew` mints a fresh URL when a later read is refused, since a preview outlives its grant. A
+ * fresh URL may serve a rebuilt file at the same path, which this catalog would misread, so
+ * its trailer must match; otherwise `changed` is called and the read fails.
  */
 export async function httpByteSource(
   src: string,
   fullDownloadLimit: number,
-  options: { signal?: AbortSignal; renew?: () => Promise<string | null> } = {},
+  options: {
+    signal?: AbortSignal;
+    renew?: () => Promise<string | null>;
+    changed?: () => void;
+  } = {},
 ): Promise<ByteSource> {
   let url = src;
   let fetched = 0;
-  const request = (range: string) =>
-    fetch(url, { headers: { Range: range }, cache: "no-store", signal: options.signal ?? null });
-  const get = async (range: string) => {
-    let response = await request(range);
-    if (!response.ok && options.renew) {
-      await response.body?.cancel();
-      const renewed = await options.renew();
-      if (renewed) {
-        url = renewed;
-        response = await request(range);
-      }
-    }
-    if (!response.ok) throw new PreviewError({ code: "file-load-failed" });
-    return response;
-  };
-  const probe = await get("bytes=-512");
+  const request = (target: string, range: string) =>
+    fetch(target, { headers: { Range: range }, cache: "no-store", signal: options.signal ?? null });
+  const totalSize = (response: Response) =>
+    Number(response.headers.get("content-range")?.split("/")[1]);
+  const probe = await request(url, "bytes=-512");
+  if (!probe.ok) throw new PreviewError({ code: "file-load-failed" });
   if (probe.status === 206) {
-    const size = Number(probe.headers.get("content-range")?.split("/")[1]);
+    const size = totalSize(probe);
     if (!Number.isSafeInteger(size) || size < SECTOR) throw damaged();
     const tail = await readBody(probe, SECTOR, damaged);
+    const failed = () => new PreviewError({ code: "file-load-failed" });
+    const renew = async () => {
+      const renewed = await options.renew?.();
+      if (!renewed) return false;
+      const check = await request(renewed, "bytes=-512");
+      if (check.status !== 206 || totalSize(check) !== size) {
+        await check.body?.cancel();
+        if (check.ok) options.changed?.();
+        throw failed();
+      }
+      const checkTail = await readBody(check, SECTOR, failed);
+      if (checkTail.length !== tail.length || checkTail.some((byte, at) => byte !== tail[at])) {
+        options.changed?.();
+        throw failed();
+      }
+      url = renewed;
+      return true;
+    };
     return {
       size,
       async read(offset, length) {
@@ -85,8 +99,12 @@ export async function httpByteSource(
         fetched += length;
         if (fetched > DISK_IMAGE_MAX_FETCH_BYTES)
           throw new PreviewError({ code: "disk-image-too-large" });
-        const response = await get(`bytes=${offset}-${offset + length - 1}`);
-        const failed = () => new PreviewError({ code: "file-load-failed" });
+        const range = `bytes=${offset}-${offset + length - 1}`;
+        let response = await request(url, range);
+        if (!response.ok && options.renew) {
+          await response.body?.cancel();
+          if (await renew()) response = await request(url, range);
+        }
         if (response.status !== 206) {
           await response.body?.cancel();
           throw failed();

@@ -301,6 +301,7 @@ async function handle(
   if ("src" in input) {
     const source = await httpByteSource(input.src, BINARY_PREVIEW_MAX_BYTES, {
       renew: renewSource,
+      changed: () => reply({ type: "changed" }),
     });
     diskImage = await listDiskImage(source);
     reply({

@@ -56,6 +56,8 @@ export type BinaryWorkerResult =
   | ({ type: "error" } & PreviewFailure)
   /** The disk image URL was refused, so the viewer should mint a fresh one. */
   | { type: "renew" }
+  /** The renewed URL serves a different disk image, so the preview must reopen. */
+  | { type: "changed" }
   | { type: "archive"; entries: ArchiveEntry[]; volume?: string; sizeBytes?: number }
   | { type: "entry"; path: string; bytes: Uint8Array<ArrayBuffer> }
   | { type: "sqlite"; tables: { name: string; count: number }[] }
