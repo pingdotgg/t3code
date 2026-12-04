@@ -1565,9 +1565,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       }),
   );
 
-  it.effect.each(["startup", "link"] as const)(
-    "a settled thread on the shared checkout drops a branch PR another thread linked (on $0)",
-    (trigger) =>
+  it.effect.each([
+    { trigger: "startup", bystanderState: "settled" },
+    { trigger: "link", bystanderState: "settled" },
+    { trigger: "startup", bystanderState: "lookup-failed" },
+  ] as const)(
+    "a shared-checkout thread drops a branch PR another thread linked (on $trigger, $bystanderState)",
+    ({ trigger, bystanderState }) =>
       Effect.gen(function* () {
         const reference = {
           projectId: ProjectId.make("project-1"),
@@ -1591,8 +1595,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           branch: "staging",
           pullRequests: trigger === "startup" ? [link] : [],
         };
-        // The sweep never reads settled threads, so only a release reaches these.
-        const bystander = { ...threadShell("bystander-thread"), branch: "staging", ...settled };
+        // Discovery never reads settled threads or corrects one whose lookup fails.
+        let bystander: OrchestrationV2ThreadShell = {
+          ...threadShell("bystander-thread"),
+          branch: "staging",
+          ...settled,
+          ...(bystanderState === "lookup-failed" ? { settledAt: null } : {}),
+        };
         const worktree = {
           ...threadShell("worktree-thread"),
           branch: "staging",
@@ -1659,6 +1668,12 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             dispatch: (command) =>
               Effect.sync(() => {
                 commands.push(command);
+                if (
+                  command.type === "thread.pull-request.sync" &&
+                  command.threadId === bystander.id
+                ) {
+                  bystander = { ...bystander, branchPullRequest: command.branchPullRequest };
+                }
                 return { sequence: 2, storedEvents: [] };
               }),
           }),
@@ -1667,7 +1682,10 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             getShell: () => Effect.succeedSome(project),
           }),
           Layer.mock(GitManager.GitManager)({
-            branchPullRequest: () => Effect.succeed(null),
+            branchPullRequest: () =>
+              bystanderState === "lookup-failed"
+                ? Effect.die(new Error("git is unavailable"))
+                : Effect.succeed(null),
           }),
           Layer.mock(PullRequestService.PullRequestService)({
             notifyLinkedThreadsChanged: Effect.void,

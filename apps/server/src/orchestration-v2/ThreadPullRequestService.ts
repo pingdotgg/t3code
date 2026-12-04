@@ -232,13 +232,12 @@ export const make = Effect.gen(function* () {
   // including settled ones, which the sweep never reads.
   const releaseClaimedBranchPullRequests = Effect.fn(
     "ThreadPullRequestServiceV2.releaseClaimedBranchPullRequests",
-  )(function* (snapshot: PullRequestSnapshot, skip: ReadonlySet<ThreadId> = new Set()) {
+  )(function* (snapshot: PullRequestSnapshot) {
     const holders = snapshot.threads.filter(
       (thread) =>
         thread.archivedAt === null &&
         thread.worktreePath === null &&
-        thread.branchPullRequest != null &&
-        !skip.has(thread.id),
+        thread.branchPullRequest != null,
     );
     const linkers = snapshot.threads.flatMap((thread) => {
       const links = visibleThreadPullRequests(thread.pullRequests ?? []);
@@ -637,12 +636,10 @@ export const make = Effect.gen(function* () {
       );
     }
     if (request.threadId === null) noPullRequestRechecks.retain(groups);
-    // Threads synced above already dropped a PR another thread linked; this reaches the rest.
+    // Read again after discovery, so threads it cleared are not cleared twice, and ones whose
+    // lookup failed or that the sweep skips (settled) are still released.
     if (request.backfill) {
-      yield* releaseClaimedBranchPullRequests(
-        threadSnapshot,
-        new Set(threads.map((thread) => thread.id)),
-      );
+      yield* releaseClaimedBranchPullRequests(yield* orchestrator.getPullRequestSnapshot({}));
     }
   });
 
