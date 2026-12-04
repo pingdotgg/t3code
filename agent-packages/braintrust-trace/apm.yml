@@ -1,0 +1,4 @@
+name: plana-braintrust-trace
+version: 1.0.0
+description: Configure Braintrust bt trace hooks and EU braintrust.json routing for Claude Code and Codex.
+type: hybrid

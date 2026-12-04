@@ -171,6 +171,31 @@ A top-level `clientSettings` map sets defaults or locks browser/client preferenc
 
 In the `plana` shell, preferences a user has not set default to Swedish, compact tool calls, and Plana's interface font (`fontFamilySans`: `"Instrument Sans Variable"`). Set any of them here to choose a different default.
 
+## Braintrust prompts and tracing
+
+An optional top-level `braintrust` block configures non-secret Braintrust settings for server-injected system prompts and `bt trace` agent tracing. Keep `BRAINTRUST_API_KEY` in the server environment—never put API keys in `policy.json`.
+
+```json
+{
+  "braintrust": {
+    "apiUrl": "https://api-eu.braintrust.dev",
+    "project": "plana-development",
+    "environment": "development",
+    "prompts": {
+      "defaultSlug": "t3-plana-system",
+      "portfolioSlug": "t3-plana-portfolio",
+      "propertySlug": "t3-plana-property"
+    },
+    "tracing": {
+      "enabled": true,
+      "agents": ["claude", "codex"]
+    }
+  }
+}
+```
+
+See [Braintrust](braintrust.md) for environment variables and `t3 braintrust` commands.
+
 ## What a policy does not cover
 
 - **Provider CLIs**: Restrict underlying CLIs with their own managed settings (e.g., Claude Code managed settings).

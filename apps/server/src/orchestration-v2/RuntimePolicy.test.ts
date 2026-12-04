@@ -18,6 +18,7 @@ import * as Stream from "effect/Stream";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { acpPermissionDisposition } from "@t3tools/provider-acp/server/clientPolicy";
 import * as ServerSettings from "../serverSettings.ts";
+import * as BraintrustPrompts from "../braintrust/BraintrustPrompts.ts";
 import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as RuntimePolicy from "./RuntimePolicy.ts";
@@ -96,9 +97,32 @@ const layerWorkspaceFoldersTest = Layer.mock(WorkspaceFolders.WorkspaceFolders)(
     Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
 });
 
+const layerProjectsTest = Layer.mock(ProjectStore.ProjectStoreV2)({
+  get: () =>
+    Effect.succeedSome({
+      projectId,
+      title: "Project",
+      workspaceRoot: "/project-root",
+      defaultModelSelection: null,
+      defaultThreadEnvMode: null,
+      hasCustomTitle: false,
+      autoPull: false,
+      faviconPath: null,
+      projectIcon: null,
+      scripts: [],
+      trackedFolders: [],
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-06-21T00:00:00.000Z",
+      updatedAt: "2026-06-21T00:00:00.000Z",
+      deletedAt: null,
+    }),
+});
+
 const layerWithPolicy = (
   policy?: ManagedPolicySummary,
   layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
+  layerProjects: Layer.Layer<ProjectStore.ProjectStoreV2> = layerProjectsTest,
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(ServerSettings.layerTest({}, policy)),
@@ -112,29 +136,7 @@ const layerWithPolicy = (
         subscribeChanges: Effect.never,
       }),
     ),
-    Layer.provide(
-      Layer.mock(ProjectStore.ProjectStoreV2)({
-        get: () =>
-          Effect.succeedSome({
-            projectId,
-            title: "Project",
-            workspaceRoot: "/project-root",
-            defaultModelSelection: null,
-            defaultThreadEnvMode: null,
-            hasCustomTitle: false,
-            autoPull: false,
-            faviconPath: null,
-            projectIcon: null,
-            scripts: [],
-            trackedFolders: [],
-            pinnedAt: null,
-            archivedAt: null,
-            createdAt: "2026-06-21T00:00:00.000Z",
-            updatedAt: "2026-06-21T00:00:00.000Z",
-            deletedAt: null,
-          }),
-      }),
-    ),
+    Layer.provide(layerProjects),
   );
 
 const layerTest = layerWithPolicy();
@@ -281,6 +283,95 @@ it.layer(
       const allowed = yield* resolve("auto-accept-edits");
       assert.equal(allowed.runtimeMode, "auto-accept-edits");
       assert.equal(allowed.maxRuntimeMode, "auto-accept-edits");
+    }),
+  );
+});
+
+it.layer(
+  layerWithPolicy(undefined).pipe(
+    Layer.provide(
+      Layer.succeed(
+        BraintrustPrompts.BraintrustPrompts,
+        BraintrustPrompts.BraintrustPrompts.of({
+          resolveForThread: ({ scope, propertyName }) =>
+            Effect.succeed({
+              id: "bt-prompt-1",
+              slug: `t3-plana-${scope}`,
+              version: "1001",
+              scope,
+              systemPrompt: `Prompt for ${scope}:${propertyName ?? "none"}`,
+            }),
+          fetchPrompt: () => Effect.die("unused"),
+          warm: () => Effect.void,
+          status: () =>
+            Effect.succeed({
+              configured: true,
+              apiKeyConfigured: true,
+              apiUrl: "https://api-eu.braintrust.dev",
+              project: "plana-development",
+              environment: undefined,
+              cacheTtlMs: 300_000,
+              slugs: {
+                defaultSlug: "t3-plana",
+                portfolioSlug: undefined,
+                propertySlug: undefined,
+                usingPlaceholderDefault: false,
+              },
+              cached: [],
+            }),
+        }),
+      ),
+    ),
+  ),
+)("RuntimePolicyV2 with BraintrustPrompts", (it) => {
+  it.effect("injects Braintrust extraSystemPrompt for root threads and skips subagents", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const rootThread = makeThread({ now, worktreePath: null });
+      const rootPolicy = yield* policy.resolve({ thread: rootThread, modelSelection });
+      assert.equal(rootPolicy.extraSystemPrompt, "Prompt for property:Project");
+
+      const subagentThread: OrchestrationV2AppThread = {
+        ...rootThread,
+        lineage: { ...rootThread.lineage, relationshipToParent: "subagent" },
+      };
+      const subagentPolicy = yield* policy.resolve({ thread: subagentThread, modelSelection });
+      assert.isUndefined(subagentPolicy.extraSystemPrompt);
+    }),
+  );
+});
+
+let failingProjectReads = 0;
+it.layer(
+  layerWithPolicy(
+    undefined,
+    layerWorkspaceFoldersTest,
+    Layer.mock(ProjectStore.ProjectStoreV2)({
+      get: () => {
+        failingProjectReads += 1;
+        return Effect.fail(
+          new ProjectStore.ProjectStoreV2Error({ operation: "get", cause: "locked" }),
+        );
+      },
+    }),
+  ),
+)("RuntimePolicyV2 when the project store fails", (it) => {
+  it.effect("runs a worktree turn without reading the project when no prompt is configured", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const worktreeTurn = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: "/work" }),
+        modelSelection,
+      });
+      assert.equal(worktreeTurn.cwd, "/work");
+      assert.equal(failingProjectReads, 0);
+
+      const error = yield* Effect.flip(
+        policy.resolve({ thread: makeThread({ now, worktreePath: null }), modelSelection }),
+      );
+      assert.equal(error._tag, "RuntimePolicyResolveError");
     }),
   );
 });
