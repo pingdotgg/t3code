@@ -2839,7 +2839,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
           flavor.extractSubagentSessionEvent !== undefined && !followsAgentWorkState
             ? undefined
             : flavor.extractSubagentUpdate?.(tool);
-        let turnAttached = yield* Deferred.make<boolean>();
+        let turnAttached = yield* Deferred.make<"attached" | "unattached" | "cancelled">();
+        const resolveTurnAttached = Effect.fnUntraced(function* (
+          outcome: "attached" | "unattached" | "cancelled",
+        ) {
+          const next = yield* Deferred.make<"attached" | "unattached" | "cancelled">();
+          const waiting = turnAttached;
+          turnAttached = next;
+          yield* Deferred.succeed(waiting, outcome);
+        });
         const activeSessionId = yield* Ref.make<string | null>(null);
         // Reported through hasPendingBackgroundWorkForThread so the run keeps ingesting their replies.
         const trailingTranscriptDrains = new Set<ActiveAcpSubagent>();
@@ -6746,28 +6754,26 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
           });
+          const clearIfOwner = Effect.gen(function* () {
+            if ((yield* Ref.get(continuationGeneration)) === generation) {
+              yield* Ref.set(continuationRequested, false);
+              yield* resolveTurnAttached(
+                (yield* Ref.get(stoppedRunQuarantine)) ? "cancelled" : "unattached",
+              );
+            }
+          });
+          const clearIfCurrent = () => continuationPermit.withPermit(clearIfOwner);
           yield* continuationRequests.offer({
             threadId: route.threadId,
             providerThreadId: route.providerThreadId,
             driver,
             detail: null,
             ...(notification === null ? {} : { notification }),
-            clearIfCurrent: () =>
-              continuationPermit.withPermit(
-                Effect.gen(function* () {
-                  if ((yield* Ref.get(continuationGeneration)) === generation) {
-                    yield* Ref.set(continuationRequested, false);
-                  }
-                }),
-              ),
+            clearIfCurrent,
+            onRunEndedWithoutStarting: clearIfCurrent,
             dispatchIfCurrent: (effect) =>
               continuationPermit.withPermit(
                 Effect.gen(function* () {
-                  const clearIfOwner = Effect.gen(function* () {
-                    if ((yield* Ref.get(continuationGeneration)) === generation) {
-                      yield* Ref.set(continuationRequested, false);
-                    }
-                  });
                   if (yield* Ref.get(stoppedRunQuarantine)) {
                     yield* clearIfOwner;
                     return Option.none();
@@ -7155,22 +7161,37 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             !followsAgentWorkState &&
             !(postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
           )
-            return true;
+            return "attached" as const;
           while (true) {
             const waiting = yield* runRuntimeCallbackAtGeneration(
               generation,
               Effect.gen(function* () {
-                if (yield* Ref.get(stoppedRunQuarantine)) return false;
-                if ((yield* Ref.get(activeTurn)) !== null) return null;
+                if (
+                  (yield* Ref.get(stoppedRunQuarantine)) ||
+                  (yield* Ref.get(continuationClosed))
+                ) {
+                  return "cancelled" as const;
+                }
+                if ((yield* Ref.get(activeTurn)) !== null) return "attached" as const;
+                const pendingAttach = turnAttached;
                 const sessionId = yield* Ref.get(activeSessionId);
                 if (sessionId !== null) yield* offerContinuationRun(sessionId);
-                return turnAttached;
+                if ((yield* Ref.get(activeTurn)) !== null) return "attached" as const;
+                if (
+                  !followsAgentWorkState &&
+                  (continuationRequests === undefined ||
+                    sessionId === null ||
+                    (yield* Ref.get(lastTurnRoute)) === null)
+                ) {
+                  return "unattached" as const;
+                }
+                return pendingAttach;
               }),
             );
             if (Option.isNone(waiting)) return yield* Effect.never;
-            if (waiting.value === false) return false;
-            if (waiting.value === null) return true;
-            if (!(yield* Deferred.await(waiting.value))) return false;
+            if (typeof waiting.value === "string") return waiting.value;
+            const result = yield* Deferred.await(waiting.value);
+            if (result !== "attached") return result;
           }
         });
 
@@ -8090,7 +8111,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             makeRequest: (context: ActiveAcpTurn) => Effect.Effect<AcpAdapterV2UserInputRequest>,
             transportRequestId: string,
           ) {
-            if (!(yield* awaitRequestTurn(generation))) {
+            if ((yield* awaitRequestTurn(generation)) !== "attached") {
               return { answers: null, acknowledgeNativeResponse: Effect.void };
             }
             return yield* runRuntimeCallbackAtGeneration(
@@ -8142,9 +8163,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
         const cancelPendingRuntimeRequests = Effect.fnUntraced(function* (
           options: { readonly stopMcpCalls: boolean } = { stopMcpCalls: true },
         ) {
-          const waiting = turnAttached;
-          turnAttached = yield* Deferred.make<boolean>();
-          yield* Deferred.succeed(waiting, false);
+          yield* resolveTurnAttached("cancelled");
           // session/cancel does not end the agent's MCP calls; T3 runs them, so it stops them.
           if (options.stopMcpCalls && runtimeMcpBridge !== undefined) {
             yield* runtimeMcpBridge.stopCalls;
@@ -8887,75 +8906,68 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                   dispositionFor(latestRuntimePolicy, policyRequest(arrivalTool)) === "ask") ||
                 (postSettleContinuationEnabled && flavor.wakeOnDetachedRequest)
               ) {
-                if (!(yield* awaitRequestTurn(handlerGeneration)))
+                if ((yield* awaitRequestTurn(handlerGeneration)) === "cancelled")
                   return { outcome: { outcome: "cancelled" } } as const;
               }
               const admitted = yield* runRuntimeCallbackAtGeneration(
                 handlerGeneration,
                 Effect.gen(function* () {
-                  const context = followsAgentWorkState
-                    ? yield* Ref.get(activeTurn)
-                    : yield* activeContext;
-                  const disposition = dispositionFor(
-                    context?.input.runtimePolicy ?? latestRuntimePolicy,
-                    policyRequest(
-                      params.sessionId === (yield* Ref.get(activeSessionId))
-                        ? context?.tools.get(params.toolCall.toolCallId)
-                        : undefined,
-                    ),
+                  let immediateResponse: EffectAcpSchema.RequestPermissionResponse | undefined;
+                  if (yield* Ref.get(stoppedRunQuarantine)) {
+                    immediateResponse = { outcome: { outcome: "cancelled" } };
+                  } else {
+                    const context = yield* Ref.get(activeTurn);
+                    const disposition = dispositionFor(
+                      context?.input.runtimePolicy ?? latestRuntimePolicy,
+                      policyRequest(
+                        params.sessionId === (yield* Ref.get(activeSessionId))
+                          ? context?.tools.get(params.toolCall.toolCallId)
+                          : undefined,
+                      ),
+                    );
+                    if (disposition === "allow") {
+                      const optionId = selectAutoApprovedPermissionOption(answerableParams);
+                      immediateResponse =
+                        optionId === undefined
+                          ? { outcome: { outcome: "cancelled" } }
+                          : { outcome: { outcome: "selected", optionId } };
+                    } else if (disposition === "deny") {
+                      const optionId = selectPermissionOptionId(answerableParams, "decline");
+                      immediateResponse =
+                        optionId === undefined
+                          ? { outcome: { outcome: "cancelled" } }
+                          : { outcome: { outcome: "selected", optionId } };
+                    } else if (context === null) {
+                      immediateResponse = { outcome: { outcome: "cancelled" } };
+                    } else {
+                      return {
+                        _tag: "Pending" as const,
+                        pending: yield* beginApprovalRequest(
+                          context,
+                          params,
+                          handlerGeneration,
+                          transportRequestId,
+                        ),
+                      };
+                    }
+                  }
+                  const nativeResponseAcknowledgement = yield* Deferred.make<
+                    void,
+                    EffectAcpErrors.AcpError
+                  >();
+                  yield* registerNativeResponseAcknowledgement(
+                    handlerGeneration,
+                    transportRequestId,
+                    nativeResponseAcknowledgement,
                   );
-                  if (disposition === "allow") {
-                    const optionId = selectAutoApprovedPermissionOption(answerableParams);
-                    return {
-                      _tag: "Immediate" as const,
-                      response:
-                        optionId === undefined
-                          ? ({ outcome: { outcome: "cancelled" } } as const)
-                          : ({ outcome: { outcome: "selected", optionId } } as const),
-                    };
-                  }
-                  if (disposition === "deny") {
-                    const optionId = selectPermissionOptionId(answerableParams, "decline");
-                    return {
-                      _tag: "Immediate" as const,
-                      response:
-                        optionId === undefined
-                          ? ({ outcome: { outcome: "cancelled" } } as const)
-                          : ({ outcome: { outcome: "selected", optionId } } as const),
-                    };
-                  }
-                  return {
-                    _tag: "Pending" as const,
-                    pending: yield* beginApprovalRequest(
-                      yield* activeContext,
-                      params,
-                      handlerGeneration,
-                      transportRequestId,
-                    ),
-                  };
+                  return { _tag: "Immediate" as const, response: immediateResponse };
                 }),
               );
               if (Option.isNone(admitted)) {
                 return yield* Effect.never;
               }
               if (admitted.value._tag === "Immediate") {
-                const response = admitted.value.response;
-                const checked = yield* runRuntimeCallbackAtGeneration(
-                  handlerGeneration,
-                  Effect.gen(function* () {
-                    const nativeResponseAcknowledgement = yield* Deferred.make<
-                      void,
-                      EffectAcpErrors.AcpError
-                    >();
-                    yield* registerNativeResponseAcknowledgement(
-                      handlerGeneration,
-                      transportRequestId,
-                      nativeResponseAcknowledgement,
-                    );
-                    return response;
-                  }),
-                );
-                return Option.isSome(checked) ? checked.value : yield* Effect.never;
+                return admitted.value.response;
               }
               const {
                 context,
@@ -11387,9 +11399,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
                 reconcileOutlivingSubagents(context, { allowIdle: false }),
               );
             }
-            const attached = turnAttached;
-            turnAttached = yield* Deferred.make<boolean>();
-            yield* Deferred.succeed(attached, true);
+            yield* resolveTurnAttached("attached");
             // Every attach ends the deferred-terminal contract, but only the
             // queued provider continuation owns wake traffic. A user turn may
             // start before that continuation and must leave its buffer intact.

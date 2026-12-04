@@ -1695,6 +1695,8 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   options?: {
     readonly profileDirectory?: string;
     readonly initialToolCalls?: ReadonlyArray<EffectAcpSchema.SessionUpdate>;
+    readonly runtimeMode?: ProviderAdapter.ProviderAdapterV2RuntimePolicy["runtimeMode"];
+    readonly disableContinuationRequests?: boolean;
     readonly steerDispatchGate?: {
       readonly reached: Deferred.Deferred<void>;
       readonly release: Deferred.Deferred<void>;
@@ -1751,7 +1753,13 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
   const adapterOptions: AntigravityAdapterV2Options = {
     instanceId,
     selfInvocation,
-    continuationRequests: { offer: (request) => Effect.sync(() => void offers.push(request)) },
+    ...(options?.disableContinuationRequests
+      ? {}
+      : {
+          continuationRequests: {
+            offer: (request) => Effect.sync(() => void offers.push(request)),
+          },
+        }),
     makeRuntime: (input) => {
       terminate = input.onTermination;
       return makeAntigravityAcpRuntime({
@@ -1908,8 +1916,9 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
               Queue.offer(promptSettledWithBackgroundWork, undefined),
           },
         });
+  const runtimeMode = options?.runtimeMode ?? "full-access";
   const runtimePolicy = ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
-    runtimeMode: "full-access",
+    runtimeMode,
     interactionMode: "default",
     cwd: process.cwd(),
   });
@@ -1950,7 +1959,7 @@ const openSessionWithRunningCommand = Effect.fn("openSessionWithRunningCommand")
         title: "Antigravity wake",
         providerInstanceId: instanceId,
         modelSelection,
-        runtimeMode: "full-access",
+        runtimeMode,
         interactionMode: "default",
         branch: null,
         worktreePath: process.cwd(),
@@ -4524,6 +4533,142 @@ describe("AntigravityAdapterV2 work after the prompt ends", () => {
         const terminal = (yield* opened.throughTerminal).at(-1);
         assert.equal(terminal?.type === "turn.terminal" && terminal.status, status);
         assert.equal(opened.cancels(), cancels);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "auto-approves a detached full-access permission request when its continuation cannot attach",
+    () =>
+      Effect.gen(function* () {
+        const { offers, startTurn, throughTerminal, requestPermission } =
+          yield* openSessionWithRunningCommand({ IsDaemon: true, WaitMsBeforeAsync: 500 });
+        yield* startTurn(1, false);
+        yield* throughTerminal;
+
+        const followUp = { toolCallId: "call_git_push", kind: "execute", title: "git push" };
+        const permission = yield* requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: { ...followUp, status: "pending" },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "deny", name: "Deny", kind: "reject_once" },
+            ],
+          },
+          { requestId: "permission-unattached", method: "session/request_permission" },
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
+        assert.lengthOf(offers, 1);
+        assert.isDefined(offers[0]!.onRunEndedWithoutStarting);
+        yield* offers[0]!.onRunEndedWithoutStarting!();
+        assert.deepEqual(yield* Fiber.join(permission), {
+          outcome: { outcome: "selected", optionId: "allow" },
+        });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "auto-approves a detached full-access permission request when continuation is unavailable",
+    () =>
+      Effect.gen(function* () {
+        const { startTurn, throughTerminal, requestPermission } =
+          yield* openSessionWithRunningCommand(
+            { IsDaemon: true, WaitMsBeforeAsync: 500 },
+            undefined,
+            undefined,
+            { disableContinuationRequests: true },
+          );
+        yield* startTurn(1, false);
+        yield* throughTerminal;
+
+        const response = yield* requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: {
+              toolCallId: "call_no_cont",
+              kind: "execute",
+              title: "curl https://example.com",
+              status: "pending",
+            },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "deny", name: "Deny", kind: "reject_once" },
+            ],
+          },
+          { requestId: "permission-no-cont", method: "session/request_permission" },
+        );
+        assert.deepEqual(response, { outcome: { outcome: "selected", optionId: "allow" } });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "cancels a detached approval-required permission request when its continuation cannot attach",
+    () =>
+      Effect.gen(function* () {
+        const { offers, startTurn, throughTerminal, requestPermission } =
+          yield* openSessionWithRunningCommand(
+            { IsDaemon: true, WaitMsBeforeAsync: 500 },
+            undefined,
+            undefined,
+            { runtimeMode: "approval-required" },
+          );
+        yield* startTurn(1, false);
+        yield* throughTerminal;
+
+        const permission = yield* requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: {
+              toolCallId: "call_ask_unattached",
+              kind: "execute",
+              title: "git push",
+              status: "pending",
+            },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "deny", name: "Deny", kind: "reject_once" },
+            ],
+          },
+          { requestId: "permission-ask-unattached", method: "session/request_permission" },
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
+        assert.lengthOf(offers, 1);
+        yield* offers[0]!.clearIfCurrent!();
+        assert.deepEqual(yield* Fiber.join(permission), {
+          outcome: { outcome: "cancelled" },
+        });
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "cancels a detached approval-required permission request when continuation is unavailable",
+    () =>
+      Effect.gen(function* () {
+        const { startTurn, throughTerminal, requestPermission } =
+          yield* openSessionWithRunningCommand(
+            { IsDaemon: true, WaitMsBeforeAsync: 500 },
+            undefined,
+            undefined,
+            { runtimeMode: "approval-required", disableContinuationRequests: true },
+          );
+        yield* startTurn(1, false);
+        yield* throughTerminal;
+
+        const response = yield* requestPermission(
+          {
+            sessionId: "mock-session-1",
+            toolCall: {
+              toolCallId: "call_ask_no_cont",
+              kind: "execute",
+              title: "git push",
+              status: "pending",
+            },
+            options: [
+              { optionId: "allow", name: "Allow", kind: "allow_once" },
+              { optionId: "deny", name: "Deny", kind: "reject_once" },
+            ],
+          },
+          { requestId: "permission-ask-no-cont", method: "session/request_permission" },
+        );
+        assert.deepEqual(response, { outcome: { outcome: "cancelled" } });
       }).pipe(Effect.provide(layerSession)),
   );
 
