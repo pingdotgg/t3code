@@ -19,14 +19,16 @@ import {
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
+  TrimmedNonEmptyString,
   TurnItemId,
-  type OrchestrationV2Command,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ProviderFailure,
   type OrchestrationV2ProviderTurn,
   type OrchestrationV2Run,
   type OrchestrationV2RuntimeRequest,
+  type OrchestrationV2ServerCommand,
+  type OrchestrationV2ThreadHandoff,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
@@ -63,7 +65,9 @@ import * as VcsDriverRegistry from "../../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import * as WorkspacePaths from "../../workspace/WorkspacePaths.ts";
 import {
+  buildTransientRetryCommand,
   MAX_FAILURE_AGE_MS,
+  SNOOZE_WAKE_MARGIN_MS,
   TRANSIENT_RETRY_PREFIX,
   transientFailureRecoveryDecision,
 } from "./TransientFailureRecovery.ts";
@@ -202,14 +206,15 @@ const decide = (projection: OrchestrationV2ThreadProjection, second: number) =>
   transientFailureRecoveryDecision(projection, startMs + second * 1_000);
 
 describe("transientFailureRecoveryDecision", () => {
-  it("waits 10s after a retryable provider error, then sends a retry with a fresh commandId", () => {
+  it("waits 10s after a retryable provider error, then returns a dispatch decision and builds a retry command", () => {
     assert.deepStrictEqual(decide(failed(), 5), { kind: "wait", dueAtMs: startMs + 10_000 });
     const decision = decide(failed(), 10);
-    assert.strictEqual(decision.kind, "dispatch");
+    assert.deepStrictEqual(decision, { kind: "dispatch", messageId: retryId(1) });
     if (decision.kind !== "dispatch") return;
-    assert.deepStrictEqual(decision.command, {
+    const commandId = CommandId.make(`${decision.messageId}:attempt-1`);
+    assert.deepStrictEqual(buildTransientRetryCommand({ threadId, decision, commandId }), {
       type: "message.dispatch",
-      commandId: decision.command.commandId,
+      commandId,
       messageId: retryId(1),
       threadId,
       text: "Continue where you left off.",
@@ -218,20 +223,8 @@ describe("transientFailureRecoveryDecision", () => {
       createdBy: "agent",
       creationSource: "server",
     });
-    assert.isTrue(decision.command.commandId.startsWith(`${retryId(1)}:`));
     const again = decide(failed(), 11);
-    assert.strictEqual(again.kind, "dispatch");
-    if (again.kind !== "dispatch") return;
-    assert.strictEqual(
-      again.command.messageId,
-      retryId(1),
-      "the same failed run, the same message",
-    );
-    assert.notStrictEqual(
-      again.command.commandId,
-      decision.command.commandId,
-      "each dispatch attempt uses a fresh commandId",
-    );
+    assert.deepStrictEqual(again, decision, "the same failed run produces the same decision");
   });
 
   it("waits 30s after a failed first retry, and stops after the second", () => {
@@ -241,7 +234,7 @@ describe("transientFailureRecoveryDecision", () => {
     });
     assert.deepStrictEqual(decide(retry1, 49), { kind: "wait", dueAtMs: startMs + 50_000 });
     const second = decide(retry1, 50);
-    assert.strictEqual(second.kind === "dispatch" && second.command.messageId, retryId(2));
+    assert.strictEqual(second.kind === "dispatch" && second.messageId, retryId(2));
     const retry2 = projectionOf({
       runs: [...retry1.runs, run(3, "failed", 60, retryId(2))],
       turnItems: [...retry1.turnItems, errorItem(3, 60)],
@@ -261,7 +254,7 @@ describe("transientFailureRecoveryDecision", () => {
     });
     assert.deepStrictEqual(decide(projection, 64), { kind: "wait", dueAtMs: startMs + 65_000 });
     const decision = decide(projection, 65);
-    assert.strictEqual(decision.kind === "dispatch" && decision.command.messageId, retryId(4));
+    assert.strictEqual(decision.kind === "dispatch" && decision.messageId, retryId(4));
   });
 
   it("counts only consecutive retries, so a later user turn starts over", () => {
@@ -295,7 +288,7 @@ describe("transientFailureRecoveryDecision", () => {
       turnItems: [errorItem(1, 0, providerError(true, "transport_error"))],
     });
     const decision = decide(projection, 10);
-    assert.strictEqual(decision.kind === "dispatch" && decision.command.messageId, retryId(1));
+    assert.strictEqual(decision.kind === "dispatch" && decision.messageId, retryId(1));
   });
 
   it("skips a restart continuation that failed before prompt delivery, retries one that failed mid-turn, and preserves outputSchema", () => {
@@ -349,7 +342,13 @@ describe("transientFailureRecoveryDecision", () => {
     const decision = decide(structured, 10);
     assert.strictEqual(decision.kind, "dispatch");
     if (decision.kind === "dispatch") {
-      assert.deepStrictEqual(decision.command.outputSchema, outputSchema);
+      assert.deepStrictEqual(decision.outputSchema, outputSchema);
+      const command = buildTransientRetryCommand({
+        threadId,
+        decision,
+        commandId: CommandId.make(`${decision.messageId}:structured`),
+      });
+      assert.deepStrictEqual(command.outputSchema, outputSchema);
     }
   });
 
@@ -372,13 +371,26 @@ describe("transientFailureRecoveryDecision", () => {
     assert.deepStrictEqual(decide(failed({ turnItems: [offRoot] }), 60), { kind: "skip" });
   });
 
-  it("skips deleted, archived, settled, subagent, delegated and workflow threads", () => {
+  it("skips deleted, archived, settled, handing-off, subagent, delegated and workflow threads, but retries after a failed handoff", () => {
     const environmentId = EnvironmentId.make("environment:transient");
     const parentThreadId = ThreadId.make("thread:parent");
+    const handoffId = TrimmedNonEmptyString.make("handoff:1");
+    const handoffs: ReadonlyArray<OrchestrationV2ThreadHandoff> = [
+      { state: "pending", handoffId, environmentId, label: "remote" },
+      { state: "departing", handoffId, environmentId, label: "remote" },
+      {
+        state: "departed",
+        handoffId,
+        environmentId,
+        label: "remote",
+        threadId: ThreadId.make("thread:remote"),
+      },
+    ];
     for (const thread of [
       { deletedAt: at(1) },
       { archivedAt: at(1) },
       { settledOverride: "settled" as const },
+      ...handoffs.map((handoff) => ({ handoff })),
       {
         lineage: {
           parentThreadId,
@@ -395,44 +407,63 @@ describe("transientFailureRecoveryDecision", () => {
         Object.keys(thread)[0],
       );
     }
+    const failedHandoff: OrchestrationV2ThreadHandoff = {
+      state: "failed",
+      handoffId,
+      environmentId,
+      label: "remote",
+      lastError: "peer unreachable",
+    };
+    assert.strictEqual(
+      decide(failed({ thread: { handoff: failedHandoff } }), 60).kind,
+      "dispatch",
+      "failed handoff stays eligible for recovery",
+    );
   });
 
-  it("waits out a snooze that ends within 5 minutes of the failure, including near the cutoff, and skips a longer one", () => {
+  it("waits out a snooze with 30s of runway before the 5-minute cutoff, skips near-cutoff snoozes, and ignores lastSnoozeWakeAt", () => {
     const snoozed = (second: number) => failed({ thread: { snoozedUntil: at(second) } });
+    const latestEligibleSnoozeSecond = (MAX_FAILURE_AGE_MS - SNOOZE_WAKE_MARGIN_MS) / 1_000;
     assert.deepStrictEqual(decide(snoozed(60), 5), { kind: "wait", dueAtMs: startMs + 60_000 });
     assert.deepStrictEqual(decide(snoozed(5), 2), { kind: "wait", dueAtMs: startMs + 10_000 });
-    assert.deepStrictEqual(decide(snoozed(300), 30), { kind: "wait", dueAtMs: startMs + 300_000 });
+    assert.deepStrictEqual(decide(snoozed(latestEligibleSnoozeSecond), 30), {
+      kind: "wait",
+      dueAtMs: startMs + latestEligibleSnoozeSecond * 1_000,
+    });
     assert.strictEqual(
       decide(snoozed(60), 60).kind,
       "dispatch",
       "an ended snooze no longer holds it",
     );
     assert.strictEqual(
-      decide(snoozed(299), 302).kind,
+      decide(snoozed(latestEligibleSnoozeSecond), latestEligibleSnoozeSecond + 2).kind,
       "dispatch",
-      "the first scheduler tick after a snooze expiring near the 5m cutoff still dispatches",
+      "a snooze with 30s of runway dispatches on the first tick after wake",
     );
     assert.deepStrictEqual(
-      decide(snoozed(299), 335),
+      decide(snoozed(latestEligibleSnoozeSecond + 1), 30),
       { kind: "skip" },
-      "well past the snooze-expiry grace window, the failure stays skipped",
+      "a snooze ending within 30s of the 5-minute cutoff is skipped up front",
     );
-    const retiredSnooze = (second: number) =>
-      failed({ thread: { snoozedUntil: null, lastSnoozeWakeAt: at(second) } });
+    assert.deepStrictEqual(
+      decide(snoozed(299), 30),
+      { kind: "skip" },
+      "a near-cutoff snooze is skipped before wake",
+    );
+    assert.deepStrictEqual(
+      decide(snoozed(299), 302),
+      { kind: "skip" },
+      "past the 5-minute cutoff, no snooze grace applies",
+    );
+    assert.deepStrictEqual(
+      decide(failed({ thread: { snoozedUntil: null, lastSnoozeWakeAt: at(299) } }), 301),
+      { kind: "skip" },
+      "lastSnoozeWakeAt never extends expiry past the 5-minute cutoff",
+    );
     assert.strictEqual(
-      decide(retiredSnooze(299), 302).kind,
+      decide(failed({ thread: { snoozedUntil: null, lastSnoozeWakeAt: at(100) } }), 100).kind,
       "dispatch",
-      "retiring a near-cutoff snooze to lastSnoozeWakeAt keeps the grace window",
-    );
-    assert.deepStrictEqual(
-      decide(retiredSnooze(299), 335),
-      { kind: "skip" },
-      "a retired near-cutoff snooze still expires past the grace window",
-    );
-    assert.deepStrictEqual(
-      decide(retiredSnooze(-5), 302),
-      { kind: "skip" },
-      "a pre-failure lastSnoozeWakeAt grants no grace",
+      "unsnooze or pin before the 5-minute cutoff leaves the failure eligible",
     );
     assert.deepStrictEqual(decide(snoozed(301), 30), { kind: "skip" });
     assert.deepStrictEqual(decide(snoozed(301), 302), { kind: "skip" });
@@ -459,18 +490,36 @@ describe("transientFailureRecoveryDecision", () => {
       ],
     });
     assert.deepStrictEqual(decide(asking, 60), { kind: "skip" });
-    const stopped = failed({
+    for (const stopStatus of ["pending", "completed"] as const) {
+      const stopped = failed({
+        turnItems: [
+          errorItem(1, 0),
+          {
+            ...itemBase(1, 0, `stop-${stopStatus}`),
+            type: "run_interrupt_request",
+            status: stopStatus,
+            message: "Stopped by user",
+          },
+        ],
+      });
+      assert.deepStrictEqual(decide(stopped, 60), { kind: "skip" }, stopStatus);
+    }
+    const cancelledStop = failed({
       turnItems: [
         errorItem(1, 0),
         {
-          ...itemBase(1, 0, "stop"),
+          ...itemBase(1, 0, "stop-cancelled"),
           type: "run_interrupt_request",
-          status: "completed",
-          message: "Stopped by user",
+          status: "cancelled",
+          message: "Cancelled stop request",
         },
       ],
     });
-    assert.deepStrictEqual(decide(stopped, 60), { kind: "skip" });
+    assert.strictEqual(
+      decide(cancelledStop, 60).kind,
+      "dispatch",
+      "cancelled interrupt request does not block retry",
+    );
     const compaction = failed({
       messages: [
         {
@@ -489,7 +538,7 @@ describe("transientFailureRecoveryDecision", () => {
   it("retries past follow-ups the failure held, but not past a waiting queue", () => {
     const held = { ...run(2, "queued", 5), startedAt: null, completedAt: null, queueHeld: true };
     const decision = decide(failed({ runs: [run(1, "failed", 0), held] }), 10);
-    assert.strictEqual(decision.kind === "dispatch" && decision.command.messageId, retryId(1));
+    assert.strictEqual(decision.kind === "dispatch" && decision.messageId, retryId(1));
     for (const queueHeld of [false, undefined]) {
       const waiting = failed({ runs: [run(1, "failed", 0), { ...held, queueHeld }] });
       assert.deepStrictEqual(decide(waiting, 10), { kind: "skip" }, String(queueHeld));
@@ -577,11 +626,7 @@ describe("transientFailureRecoveryDecision", () => {
         ] satisfies ReadonlyArray<OrchestrationV2TurnItem>,
       };
       const decision = decide(projection, 10);
-      assert.strictEqual(
-        decision.kind === "dispatch" && decision.command.messageId,
-        retryId(2),
-        instance,
-      );
+      assert.strictEqual(decision.kind === "dispatch" && decision.messageId, retryId(2), instance);
     }
   });
 });
@@ -787,21 +832,37 @@ it.effect("the worker creates and uses a fork partial index for failed-run candi
   ),
 );
 
-it.effect("the worker dispatches a snooze expiring right before the 5-minute cutoff", () =>
+it.effect("the worker dispatches a snooze with 30s of runway before the 5-minute cutoff", () =>
   withWorker(
     0,
     ({ dispatched }) =>
       Effect.gen(function* () {
-        yield* TestClock.adjust("295 seconds");
-        assert.strictEqual(yield* Queue.size(dispatched), 0, "still snoozed at 297s");
+        yield* TestClock.adjust("265 seconds");
+        assert.strictEqual(yield* Queue.size(dispatched), 0, "still snoozed at 267s");
         yield* TestClock.adjust("5 seconds");
         assert.deepStrictEqual(
           (yield* Queue.clear(dispatched)).map((entry) => entry.messageId),
           [retryId(1)],
-          "dispatches on the first tick after snooze expires at 302s",
+          "dispatches on the first tick after snooze expires at 270s",
         );
       }),
-    { startOffsetSeconds: 2, snoozedUntilSecond: 299 },
+    { startOffsetSeconds: 2, snoozedUntilSecond: 270 },
+  ),
+);
+
+it.effect("the worker skips a snooze ending within 30s of the 5-minute cutoff", () =>
+  withWorker(
+    0,
+    ({ dispatched }) =>
+      Effect.gen(function* () {
+        yield* TestClock.adjust("310 seconds");
+        assert.deepStrictEqual(
+          yield* Queue.clear(dispatched),
+          [],
+          "near-cutoff snooze is skipped up front",
+        );
+      }),
+    { startOffsetSeconds: 2, snoozedUntilSecond: 271 },
   ),
 );
 
@@ -875,7 +936,7 @@ const layerOrchestratorTest = Layer.mergeAll(
     ),
   ),
   Layer.provide(layerServerConfig),
-  Layer.provide(ServerSettings.layerTest()),
+  Layer.provideMerge(ServerSettings.layerTest()),
   Layer.provide(ModelManifest.layerTest),
   Layer.provide(
     Layer.succeed(ProviderInstanceRegistry.ProviderInstanceRegistry, {
@@ -1025,7 +1086,17 @@ it.layer(layerOrchestratorTest)("a transient retry dispatched through the orches
         DateTime.toEpochMillis(yield* DateTime.now),
       );
       assert.strictEqual(decision.kind, "dispatch", name);
-      return { id, retry: decision.kind === "dispatch" ? decision.command : undefined! };
+      return {
+        id,
+        retry:
+          decision.kind === "dispatch"
+            ? buildTransientRetryCommand({
+                threadId: id,
+                decision,
+                commandId: CommandId.make(`${decision.messageId}:1`),
+              })
+            : undefined!,
+      };
     });
 
   const retryRuns = (id: ThreadId) =>
@@ -1089,11 +1160,66 @@ it.layer(layerOrchestratorTest)("a transient retry dispatched through the orches
           },
         ],
       });
-      yield* orchestrator.dispatch(stopped.retry);
+      const seqBeforeStop = yield* sink.latestSequence({ threadId: stopped.id });
+      const stoppedResult = yield* orchestrator.dispatch(stopped.retry);
+      assert.deepStrictEqual(
+        stoppedResult.storedEvents,
+        [],
+        "a stale stopped retry writes zero events",
+      );
+      assert.strictEqual(stoppedResult.sequence, seqBeforeStop, "stopped retry keeps sequence");
+      assert.strictEqual(
+        yield* sink.latestSequence({ threadId: stopped.id }),
+        seqBeforeStop,
+        "stopped retry writes no metadata event",
+      );
       assert.deepStrictEqual(yield* retryRuns(stopped.id), [], "a stop wins over the retry");
 
+      // A cancelled stop request on the failed run does not block recovery under lock.
+      const cancelledStop = yield* failedThread("cancelled-stop");
+      const cancelledFailedRun = (yield* orchestrator.getThreadProjection(
+        cancelledStop.id,
+      )).runs.at(-1)!;
+      const cancelledAt = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`event:${cancelledFailedRun.id}:cancelled-stop`),
+            type: "turn-item.updated",
+            threadId: cancelledStop.id,
+            runId: cancelledFailedRun.id,
+            providerInstanceId: codex,
+            occurredAt: cancelledAt,
+            payload: {
+              id: TurnItemId.make(`item:${cancelledFailedRun.id}:cancelled-stop`),
+              threadId: cancelledStop.id,
+              runId: cancelledFailedRun.id,
+              nodeId: cancelledFailedRun.rootNodeId!,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1_001,
+              title: null,
+              startedAt: cancelledAt,
+              completedAt: cancelledAt,
+              updatedAt: cancelledAt,
+              type: "run_interrupt_request",
+              status: "cancelled",
+              message: "Cancelled stop request",
+            },
+          },
+        ],
+      });
+      yield* orchestrator.dispatch(cancelledStop.retry);
+      assert.strictEqual(
+        (yield* retryRuns(cancelledStop.id)).length,
+        1,
+        "a cancelled stop marker does not block the retry under lock",
+      );
+
       const stale: ReadonlyArray<
-        readonly [string, (id: ThreadId, nowMs: number) => OrchestrationV2Command]
+        readonly [string, (id: ThreadId, nowMs: number) => OrchestrationV2ServerCommand]
       > = [
         [
           "settled",
@@ -1161,19 +1287,42 @@ it.layer(layerOrchestratorTest)("a transient retry dispatched through the orches
             dispatchMode: { type: "start_immediately" },
           }),
         ],
+        [
+          "handoff pending",
+          (id) => ({
+            type: "thread.handoff.update",
+            commandId: CommandId.make(`handoff:${id}`),
+            threadId: id,
+            expected: null,
+            handoff: {
+              state: "pending",
+              handoffId: TrimmedNonEmptyString.make(`handoff:${id}`),
+              environmentId: EnvironmentId.make("environment:remote"),
+              label: "remote",
+            },
+          }),
+        ],
       ];
       for (const [name, change] of stale) {
         const { id, retry } = yield* failedThread(name);
         yield* orchestrator.dispatch(change(id, DateTime.toEpochMillis(yield* DateTime.now)));
         const before = yield* orchestrator.getThreadProjection(id);
+        const seqBefore = yield* sink.latestSequence({ threadId: id });
         if (name === "snoozed briefly")
           assert.strictEqual(
             transientFailureRecoveryDecision(before, DateTime.toEpochMillis(yield* DateTime.now))
               .kind,
             "wait",
           );
-        yield* orchestrator.dispatch(retry);
+        const result = yield* orchestrator.dispatch(retry);
         const after = yield* orchestrator.getThreadProjection(id);
+        assert.deepStrictEqual(result.storedEvents, [], `${name}: zero stored events`);
+        assert.strictEqual(result.sequence, seqBefore, `${name}: sequence unchanged`);
+        assert.strictEqual(
+          yield* sink.latestSequence({ threadId: id }),
+          seqBefore,
+          `${name}: zero persisted events`,
+        );
         assert.deepStrictEqual(yield* retryRuns(id), [], `${name}: no retry turn`);
         assert.strictEqual(after.runs.length, before.runs.length, `${name}: nothing queued`);
         assert.strictEqual(after.thread.settledOverride, before.thread.settledOverride, name);
@@ -1182,6 +1331,248 @@ it.layer(layerOrchestratorTest)("a transient retry dispatched through the orches
         assert.deepStrictEqual(after.thread.deletedAt, before.thread.deletedAt, name);
       }
     }),
+  );
+
+  it.effect(
+    "stale retry before an unheld queued run writes zero events and leaves the queue unheld",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* ensureProject;
+
+        // Start with a failed thread + held follow-up, then clear queueHeld to simulate an unheld
+        // queued run waiting to start before the stale retry acquires the thread lock.
+        const { id, retry } = yield* failedThread("unheld-queue-race", true);
+        const queuedRun = (yield* orchestrator.getThreadProjection(id)).runs.find(
+          (candidate) => candidate.status === "queued",
+        )!;
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`event:${queuedRun.id}:unheld`),
+              type: "run.updated",
+              threadId: id,
+              runId: queuedRun.id,
+              providerInstanceId: codex,
+              occurredAt: now,
+              payload: { ...queuedRun, queueHeld: false },
+            },
+          ],
+        });
+
+        const seqBefore = yield* sink.latestSequence({ threadId: id });
+        const result = yield* orchestrator.dispatch(retry);
+        const after = yield* orchestrator.getThreadProjection(id);
+        const afterQueued = after.runs.find((candidate) => candidate.id === queuedRun.id)!;
+
+        assert.deepStrictEqual(result.storedEvents, [], "stale retry emits zero events");
+        assert.strictEqual(result.sequence, seqBefore, "stale retry returns unchanged sequence");
+        assert.strictEqual(
+          yield* sink.latestSequence({ threadId: id }),
+          seqBefore,
+          "stale retry writes zero events and zero queue holds",
+        );
+        assert.deepStrictEqual(yield* retryRuns(id), [], "no retry run started");
+        assert.strictEqual(afterQueued.status, "queued", "queued follow-up stays queued");
+        assert.strictEqual(
+          afterQueued.queueHeld,
+          false,
+          "unheld queued run is not flipped to held",
+        );
+      }),
+  );
+
+  it.effect(
+    "valid retry safely requeues a lagged unread steer as held while starting recovery",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* ensureProject;
+
+        const { id, retry } = yield* failedThread("lagged-steer");
+        const beforeSteer = yield* orchestrator.getThreadProjection(id);
+        const started = beforeSteer.runs.at(-1)!;
+        const firstMessage = beforeSteer.messages.at(-1)!;
+        const steerMessageId = MessageId.make(`steer:${id}`);
+
+        // Write a pending unread steer on the failed run after its run-end reaction already ran,
+        // simulating a retry that enters dispatchCommandWithReceipt ahead of run-end requeue.
+        const now = yield* DateTime.now;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`event:${started.id}:steer-msg`),
+              type: "message.updated",
+              threadId: id,
+              runId: started.id,
+              providerInstanceId: codex,
+              occurredAt: now,
+              payload: {
+                ...firstMessage,
+                id: steerMessageId,
+                runId: started.id,
+                text: "Also check edge cases",
+                createdAt: now,
+                updatedAt: now,
+              },
+            },
+            {
+              id: EventId.make(`event:${started.id}:steer-item`),
+              type: "turn-item.updated",
+              threadId: id,
+              runId: started.id,
+              providerInstanceId: codex,
+              occurredAt: now,
+              payload: {
+                id: TurnItemId.make(`item:${started.id}:steer`),
+                threadId: id,
+                runId: started.id,
+                nodeId: started.rootNodeId!,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 999,
+                title: null,
+                startedAt: now,
+                completedAt: null,
+                updatedAt: now,
+                type: "user_message",
+                status: "pending",
+                messageId: steerMessageId,
+                inputIntent: "steer",
+                text: "Also check edge cases",
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+              },
+            },
+          ],
+        });
+
+        yield* orchestrator.dispatch(retry);
+
+        const after = yield* orchestrator.getThreadProjection(id);
+        const retries = after.runs.filter((candidate) =>
+          candidate.userMessageId.startsWith(TRANSIENT_RETRY_PREFIX),
+        );
+        const requeuedSteer = after.runs.find(
+          (candidate) => candidate.userMessageId === steerMessageId,
+        );
+        assert.strictEqual(retries.length, 1, "retry starts immediately");
+        assert.notStrictEqual(retries[0]!.status, "queued", "retry is not queued behind steer");
+        assert.isDefined(requeuedSteer, "unread steer is preserved as a queued follow-up");
+        assert.strictEqual(requeuedSteer?.status, "queued");
+        assert.strictEqual(requeuedSteer?.queueHeld, true, "requeued steer stays held");
+      }),
+  );
+
+  it.effect(
+    "suppresses a stale retry atomically when the provider is disabled before lock acquisition",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const settings = yield* ServerSettings.ServerSettingsService;
+        yield* ensureProject;
+
+        const { id, retry } = yield* failedThread("provider-disabled");
+        yield* settings.updateSettings({
+          projectSettingsOverrides: {
+            [projectId]: { providerInstances: { [codex]: { enabled: false } } },
+          },
+        });
+        const seqBefore = yield* sink.latestSequence({ threadId: id });
+        const result = yield* orchestrator.dispatch(retry).pipe(
+          Effect.ensuring(
+            settings
+              .updateSettings({
+                projectSettingsOverrides: {
+                  [projectId]: { providerInstances: { [codex]: { enabled: true } } },
+                },
+              })
+              .pipe(Effect.ignore),
+          ),
+        );
+        assert.deepStrictEqual(
+          result.storedEvents,
+          [],
+          "disabled provider suppresses retry with zero events",
+        );
+        assert.strictEqual(result.sequence, seqBefore);
+        assert.strictEqual(yield* sink.latestSequence({ threadId: id }), seqBefore);
+        assert.deepStrictEqual(yield* retryRuns(id), [], "no retry run when provider disabled");
+      }),
+  );
+
+  it.effect(
+    "unsnooze and pin keep retry eligibility consistent before and after the 5-minute cutoff",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* ensureProject;
+
+        for (const action of ["unsnooze", "pin"] as const) {
+          const { id, retry } = yield* failedThread(`early-${action}`);
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          yield* orchestrator.dispatch({
+            type: "thread.snooze",
+            commandId: CommandId.make(`snooze:${id}`),
+            threadId: id,
+            snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 250_000)),
+          });
+          yield* orchestrator.dispatch(
+            action === "unsnooze"
+              ? {
+                  type: "thread.unsnooze",
+                  commandId: CommandId.make(`unsnooze:${id}`),
+                  threadId: id,
+                  reason: "user",
+                }
+              : {
+                  type: "thread.pin",
+                  commandId: CommandId.make(`pin:${id}`),
+                  threadId: id,
+                },
+          );
+          yield* orchestrator.dispatch(retry);
+          assert.strictEqual(
+            (yield* retryRuns(id)).length,
+            1,
+            `${action} before the 5-minute cutoff allows retry immediately`,
+          );
+        }
+
+        const expired = yield* failedThread("unsnooze-expired");
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make(`snooze:${expired.id}`),
+          threadId: expired.id,
+          snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 250_000)),
+        });
+        yield* TestClock.adjust("240 seconds");
+        yield* orchestrator.dispatch({
+          type: "thread.unsnooze",
+          commandId: CommandId.make(`unsnooze:${expired.id}`),
+          threadId: expired.id,
+          reason: "user",
+        });
+        yield* TestClock.adjust("60 seconds");
+        const seqBefore = yield* sink.latestSequence({ threadId: expired.id });
+        const expiredResult = yield* orchestrator.dispatch(expired.retry);
+        assert.deepStrictEqual(
+          expiredResult.storedEvents,
+          [],
+          "unsnooze sets lastSnoozeWakeAt without granting grace past 5 minutes",
+        );
+        assert.strictEqual(yield* sink.latestSequence({ threadId: expired.id }), seqBefore);
+        assert.deepStrictEqual(yield* retryRuns(expired.id), []);
+      }),
   );
 
   it.effect("preserves outputSchema on the retry run", () =>
@@ -1228,7 +1619,13 @@ it.layer(layerOrchestratorTest)("a transient retry dispatched through the orches
       );
       assert.strictEqual(nextAttempt.kind, "dispatch", "next attempt is still due");
       if (nextAttempt.kind === "dispatch") {
-        yield* orchestrator.dispatch(nextAttempt.command);
+        yield* orchestrator.dispatch(
+          buildTransientRetryCommand({
+            threadId: rejected.id,
+            decision: nextAttempt,
+            commandId: CommandId.make(`${nextAttempt.messageId}:2`),
+          }),
+        );
       }
       assert.strictEqual(
         (yield* retryRuns(rejected.id)).length,
@@ -1238,34 +1635,79 @@ it.layer(layerOrchestratorTest)("a transient retry dispatched through the orches
     }),
   );
 
-  it.effect("retries with a fresh commandId after a racing brief snooze expires", () =>
+  it.effect(
+    "writes zero receipt on a racing brief snooze so retry succeeds once the snooze expires",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* ensureProject;
+        const { id, retry } = yield* failedThread("brief-snooze-race");
+        const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+        yield* orchestrator.dispatch({
+          type: "thread.snooze",
+          commandId: CommandId.make(`snooze-race:${id}`),
+          threadId: id,
+          snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 60_000)),
+        });
+        const seqBefore = yield* sink.latestSequence({ threadId: id });
+        const staleResult = yield* orchestrator.dispatch(retry);
+        assert.deepStrictEqual(staleResult.storedEvents, [], "stale retry writes zero events");
+        assert.strictEqual(yield* sink.latestSequence({ threadId: id }), seqBefore);
+        assert.deepStrictEqual(yield* retryRuns(id), [], "racing brief snooze holds back retry");
+        yield* TestClock.adjust("60 seconds");
+        // Reusing the same retry command succeeds because the stale dispatch wrote zero receipt.
+        yield* orchestrator.dispatch(retry);
+        assert.strictEqual(
+          (yield* retryRuns(id)).length,
+          1,
+          "a racing brief snooze leaves zero receipt and allows retry once the snooze ends",
+        );
+      }),
+  );
+
+  it.effect(
+    "starts at most one retry run when two distinct commandIds race for the same failed run",
+    () =>
+      Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* ensureProject;
+        const { id, retry } = yield* failedThread("concurrent-retries");
+        const secondRetry = {
+          ...retry,
+          commandId: CommandId.make(`${retry.messageId}:2`),
+        };
+        const [firstResult, secondResult] = yield* Effect.all(
+          [orchestrator.dispatch(retry), orchestrator.dispatch(secondRetry)],
+          { concurrency: "unbounded" },
+        );
+        const storedCounts = [
+          firstResult.storedEvents.length,
+          secondResult.storedEvents.length,
+        ].toSorted((a, b) => a - b);
+        assert.strictEqual(storedCounts[0], 0, "the losing retry exits stale with zero events");
+        assert.isAbove(storedCounts[1]!, 0, "the winning retry commits its run");
+        assert.strictEqual(
+          (yield* retryRuns(id)).length,
+          1,
+          "concurrent retries start at most one retry run",
+        );
+      }),
+  );
+
+  it.effect("treats a transient retry for a missing thread as stale with zero events", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      yield* ensureProject;
-      const { id, retry } = yield* failedThread("brief-snooze-race");
-      const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
-      yield* orchestrator.dispatch({
-        type: "thread.snooze",
-        commandId: CommandId.make(`snooze-race:${id}`),
-        threadId: id,
-        snoozedUntil: DateTime.formatIso(DateTime.makeUnsafe(nowMs + 60_000)),
-      });
-      yield* orchestrator.dispatch(retry);
-      assert.deepStrictEqual(yield* retryRuns(id), [], "racing brief snooze holds back retry");
-      yield* TestClock.adjust("60 seconds");
-      const afterSnooze = transientFailureRecoveryDecision(
-        yield* orchestrator.getThreadProjection(id),
-        DateTime.toEpochMillis(yield* DateTime.now),
+      const missingThreadId = ThreadId.make("thread:transient-gate:missing");
+      const messageId = MessageId.make(`${TRANSIENT_RETRY_PREFIX}${missingThreadId}:run:1`);
+      const result = yield* orchestrator.dispatch(
+        buildTransientRetryCommand({
+          threadId: missingThreadId,
+          decision: { kind: "dispatch", messageId },
+          commandId: CommandId.make(`${messageId}:1`),
+        }),
       );
-      assert.strictEqual(afterSnooze.kind, "dispatch", "due again after brief snooze expires");
-      if (afterSnooze.kind === "dispatch") {
-        yield* orchestrator.dispatch(afterSnooze.command);
-      }
-      assert.strictEqual(
-        (yield* retryRuns(id)).length,
-        1,
-        "a racing brief snooze receipt does not block the retry once the snooze ends",
-      );
+      assert.deepStrictEqual(result, { sequence: 0, storedEvents: [] });
     }),
   );
 });

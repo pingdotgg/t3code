@@ -216,10 +216,7 @@ import {
   IDLE_ONLY_PROJECTION_FILTER,
   OrchestratorIdleOnlySkippedError,
 } from "../fork/threadSend/threadSend.ts";
-import {
-  isStaleTransientRetry,
-  isTransientRetry,
-} from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
+import { isStaleTransientRetryUnderLock } from "../fork/transientFailureRecovery/TransientFailureRecovery.ts";
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
@@ -7920,26 +7917,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: projection.thread,
       });
       return;
-    }
-    if (isTransientRetry(command)) {
-      // The command read leaves out stop requests, so one landing since the sweep's read is read here.
-      const now = yield* DateTime.now;
-      const retriedRun = latestExecutedRun(projection.runs);
-      if (
-        isStaleTransientRetry(command, projection, DateTime.toEpochMillis(now)) ||
-        (retriedRun !== null && (yield* stopReachedRun(command, command.threadId, retriedRun.id)))
-      ) {
-        yield* emit(
-          events,
-          command,
-        )({
-          type: "thread.metadata-updated",
-          threadId: command.threadId,
-          occurredAt: now,
-          payload: projection.thread,
-        });
-        return;
-      }
     }
 
     if (projection.thread.lastVisitedAt === null && !isNativeMaintenanceCommand(command)) {
@@ -17534,6 +17511,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
         isWorktreeHeld: worktreeSetupTracker.workspaceIsHeld,
       });
+    }
+
+    if (
+      yield* isStaleTransientRetryUnderLock(command, { projectionStore, serverSettings }).pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: commandThreadId(command), cause }),
+        ),
+      )
+    ) {
+      return {
+        sequence: yield* mapDispatchError(command)(
+          eventSink.latestSequence({ threadId: commandThreadId(command) }),
+        ),
+        storedEvents: [],
+      } satisfies OrchestratorV2DispatchResult;
     }
 
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.

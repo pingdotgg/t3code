@@ -20,8 +20,8 @@ import * as Scheduler from "../../scheduling/Scheduler.ts";
 import { forkParked } from "../../serverActivation.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import {
+  buildTransientRetryCommand,
   MAX_FAILURE_AGE_MS,
-  SNOOZE_EXPIRY_GRACE_MS,
   transientFailureRecoveryDecision,
 } from "./TransientFailureRecovery.ts";
 
@@ -77,7 +77,7 @@ const makeSweep = Effect.gen(function* () {
       const preferences = yield* settings.getSettings;
       const cutoffIso = DateTime.formatIso(
         DateTime.subtract(now, {
-          milliseconds: MAX_FAILURE_AGE_MS + SNOOZE_EXPIRY_GRACE_MS + CLOCK_MARGIN_MS,
+          milliseconds: MAX_FAILURE_AGE_MS + CLOCK_MARGIN_MS,
         }),
       );
       const candidates = yield* sql<{ readonly thread_id: ThreadId }>`
@@ -103,10 +103,13 @@ const makeSweep = Effect.gen(function* () {
           if (decision.kind === "wait") nextDueMs = Math.min(nextDueMs, decision.dueAtMs);
           if (decision.kind === "dispatch") {
             acted = true;
-            yield* threads.dispatch({
-              ...decision.command,
-              commandId: CommandId.make(`${decision.command.messageId}:${yield* nextAttemptId}`),
-            });
+            yield* threads.dispatch(
+              buildTransientRetryCommand({
+                threadId: thread_id,
+                decision,
+                commandId: CommandId.make(`${decision.messageId}:${yield* nextAttemptId}`),
+              }),
+            );
           }
         }).pipe(
           Effect.catchCause((cause) => {
