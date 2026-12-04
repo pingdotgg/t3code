@@ -926,8 +926,12 @@ export function WorkflowInbox({
         </Button>
       </div>
     );
+  // Only the server's answer says there is no such run; a dropped connection says why.
+  const lookupFailed = unlisted.error !== null && !isWorkflowRequestError(unlisted.failure);
   const runProblem = namedMissing
-    ? gt`This run is not here`
+    ? lookupFailed
+      ? unlisted.error
+      : gt`This run is not here`
     : selectedRunId === null
       ? gt`This link does not say which run this is from.`
       : null;
@@ -964,8 +968,7 @@ export function WorkflowInbox({
     <WorkflowsEmpty
       title={gt`This run is not here`}
       description={
-        // Only the server's answer says there is no such run; a dropped connection says why.
-        unlisted.error === null || isWorkflowRequestError(unlisted.failure) ? (
+        !lookupFailed ? (
           <T>
             This environment has no run with that link.{" "}
             <button
