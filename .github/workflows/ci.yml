@@ -287,11 +287,17 @@ jobs:
     permissions:
       contents: read
       id-token: write
-    name: Test
+    name: Test ${{ matrix.part }}
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.test != 'false' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    # Fork: three jobs on 4 vCPUs (upstream's runners have 8). As one it took 8-10 minutes, the mobile app's tests almost 6 of
+    # them: those run alone, the slowest of the rest in a second job, and every other package, a new one too, in a third.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [mobile, slow, rest]
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -356,12 +362,34 @@ jobs:
       - name: Test
         env:
           TEST_PACKAGES: ${{ needs.changes.outputs.test_packages }}
+          PART: ${{ matrix.part }}
         run: |
           set -o pipefail
-          filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web')
-          if [[ -n "$TEST_PACKAGES" ]]; then
-            filters=()
-            for package in $TEST_PACKAGES; do filters+=(--filter "$package"); done
+          # The slowest after the mobile app's, in seconds on 4 vCPUs (3 Dec): 149, 69, 65, 59, 49, 34.
+          slow=(@t3tools/oxlint-plugin-t3code @t3tools/scripts @t3tools/shared t3code-relay @t3tools/ssh @t3tools/evals)
+          case "$PART" in
+            mobile) mine=(@t3tools/mobile) ;;
+            slow) mine=("${slow[@]}") ;;
+            *) mine=() ;;
+          esac
+          filters=()
+          if [[ -z "$TEST_PACKAGES" && "$PART" == rest ]]; then
+            filters=(--filter '!t3' --filter '!@t3tools/monorepo' --filter '!@t3tools/web' --filter '!@t3tools/mobile')
+            for package in "${slow[@]}"; do filters+=(--filter "!$package"); done
+          elif [[ -z "$TEST_PACKAGES" ]]; then
+            for package in "${mine[@]}"; do filters+=(--filter "$package"); done
+          else
+            for package in $TEST_PACKAGES; do
+              if [[ "$PART" == rest ]]; then
+                if [[ " @t3tools/mobile ${slow[*]} " != *" $package "* ]]; then filters+=(--filter "$package"); fi
+              elif [[ " ${mine[*]} " == *" $package "* ]]; then
+                filters+=(--filter "$package")
+              fi
+            done
+          fi
+          if [[ ${#filters[@]} -eq 0 ]]; then
+            echo "No package of this part ($PART) changed."
+            exit 0
           fi
           # The runner's trace writer can crash on surrogate pairs in test output.
           vp run --parallel --concurrency-limit 2 "${filters[@]}" test 2>&1 | python3 -u -c '
