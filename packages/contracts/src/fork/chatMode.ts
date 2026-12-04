@@ -28,6 +28,15 @@ export function isChatThread(
   return thread?.tags?.includes(CHAT_THREAD_TAG) === true;
 }
 
+export function withoutChatThreadTag(tags: ReadonlyArray<string> | undefined): {
+  readonly tags?: ReadonlyArray<string>;
+} {
+  if (tags === undefined) return {};
+  if (!tags.includes(CHAT_THREAD_TAG)) return { tags };
+  const remaining = tags.filter((tag) => tag !== CHAT_THREAD_TAG);
+  return remaining.length === 0 ? {} : { tags: remaining };
+}
+
 export function isChatReplyMessageId(messageId: string | null | undefined): boolean {
   return typeof messageId === "string" && messageId.startsWith(CHAT_REPLY_MESSAGE_ID_PREFIX);
 }
