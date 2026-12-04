@@ -3455,7 +3455,6 @@
   "82c158f932fbb0db": "Choose a project with the filter above to manage its name, checkouts and removal.",
   "fa38c677c3af4f00": "This project has no checkout on the selected connected environments. Change the filter above.",
   "4614a422f1430cd7": "Name",
-  "eb32bab7c8c3a304": "Linked folders",
   "89c5ab924f851b78": "Remove checkout",
   "c165e95dd1b35bfd": "This session can view {environment}''s providers but can't change their settings.",
   "d94f2f73976440c1": "Could not update provider sign-in.",

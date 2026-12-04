@@ -7,7 +7,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
-import { scopeProjectRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
@@ -35,9 +35,7 @@ import {
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import { resolveThreadDetailsVisibility, THREAD_DETAILS_ITEMS } from "./threadDetailsItems";
 import { useClientSettings } from "../../hooks/useSettings";
-import { useProject, useQuietThreadShell, useServerConfigs } from "../../state/entities";
-import { useThreadRepoSelection } from "../../threadRepoSelection";
-import { RepoSwitcher } from "../RepoSwitcher";
+import { useProject, useServerConfigs } from "../../state/entities";
 import { ThreadDetailsThreadPrRows } from "./ThreadDetailsPrRows";
 import { cn } from "../../lib/utils";
 import { SlidersHorizontalIcon } from "lucide-react";
@@ -105,18 +103,6 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
   const serverConfig = useServerConfigs().get(props.environmentId);
-  const threadShell = useQuietThreadShell(props.isServerThread ? activeThreadRef : null);
-  const threadKey = props.isServerThread ? scopedThreadKey(activeThreadRef) : null;
-  const repoSelection = useThreadRepoSelection({
-    threadKey,
-    project,
-    thread: threadShell,
-    primaryCwd: props.gitCwd,
-  });
-  // Branch and worktree controls belong to the thread's own checkout, so a linked repo hides them.
-  const linkedRepoSelected =
-    repoSelection.selected !== null && repoSelection.selected.root !== null;
-  const gitActionsCwd = repoSelection.selected?.cwd ?? props.gitCwd;
   // A No project thread's folder sits inside the shared scratch root, so it must never get git.
   // Until the config and project load, a No project thread looks like any other folder.
   const offersGit =
@@ -252,8 +238,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   separated={density === "full"}
                 >
                   <div className="flex flex-col">
-                    <RepoSwitcher threadKey={threadKey} selection={repoSelection} />
-                    {show.branch && !linkedRepoSelected ? (
+                    {show.branch ? (
                       <BranchToolbar layout="panel" panelSection="branch" {...branchToolbarProps} />
                     ) : null}
                     {show.pullRequests ? (
@@ -263,13 +248,12 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                         composerTarget={props.composerDraftTarget}
                       />
                     ) : null}
-                    {show.git && gitActionsCwd ? (
+                    {show.git && props.gitCwd ? (
                       <GitActionsControl
-                        key={gitActionsCwd}
                         compact={density !== "full"}
                         showActions={visible.gitActions}
                         showChanges={visible.changes}
-                        gitCwd={gitActionsCwd}
+                        gitCwd={props.gitCwd}
                         workspaceMutationId={props.workspaceMutationId}
                         activeThreadRef={activeThreadRef}
                         {...(props.draftId ? { draftId: props.draftId } : {})}
