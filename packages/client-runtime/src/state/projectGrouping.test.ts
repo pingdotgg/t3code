@@ -11,6 +11,7 @@ import {
   pickableProjectGroups,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
+  resolveProjectDisplayTitle,
   resolveScratchProjectScopeKey,
   sortProjectsByGroupOrder,
   type ProjectGroupingSettings,
@@ -657,5 +658,61 @@ describe("memberIconFallbacks", () => {
     const members = [web, server, root, remoteRoot];
     expect(memberIconFallbacks(members, root, server)).toEqual([root, web, remoteRoot]);
     expect(memberIconFallbacks(members, root, root)).toEqual([web, server, remoteRoot]);
+  });
+});
+
+describe("resolveProjectDisplayTitle", () => {
+  it("uses a group's single rename for a later-joined checkout while preserving unrenamed groups and subfolders", () => {
+    const remote = EnvironmentId.make("remote");
+    const checkout = (id: string, root: string, overrides: Partial<EnvironmentProject> = {}) =>
+      makeProject(id, root, {
+        title: "t3code",
+        repositoryIdentity: { ...repositoryIdentity, rootPath: root },
+        ...overrides,
+      });
+    const renamed = checkout("renamed", "/work/t3code", { title: "T3", hasCustomTitle: true });
+    const otherRename = checkout("other-rename", "/work/t3code-other", {
+      title: "Other",
+      hasCustomTitle: true,
+    });
+    const joined = checkout("joined", "/remote/t3code", { environmentId: remote });
+    const renamedSubfolder = makeProject("web", "/remote/t3code/apps/web", {
+      environmentId: remote,
+      title: "Web",
+      hasCustomTitle: true,
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/remote/t3code" },
+    });
+    const joinedSubfolder = makeProject("web", "/work/t3code/apps/web", {
+      title: "web",
+      repositoryIdentity: { ...repositoryIdentity, rootPath: "/work/t3code" },
+    });
+
+    expect(resolveProjectDisplayTitle(joined, [renamed, joined], settings("repository"))).toBe(
+      "T3",
+    );
+    expect(
+      resolveProjectDisplayTitle(
+        joinedSubfolder,
+        [renamedSubfolder, joinedSubfolder],
+        settings("repository_path"),
+      ),
+    ).toBe("Web");
+    const unrenamed = checkout("unrenamed", "/work/alt-folder", { title: "alt-folder" });
+    expect(resolveProjectDisplayTitle(joined, [unrenamed, joined], settings("repository"))).toBe(
+      "t3code",
+    );
+    expect(
+      resolveProjectDisplayTitle(
+        joinedSubfolder,
+        [renamed, joinedSubfolder],
+        settings("repository"),
+      ),
+    ).toBe("web");
+    expect(
+      resolveProjectDisplayTitle(joined, [renamed, otherRename, joined], settings("repository")),
+    ).toBe("t3code");
+    expect(resolveProjectDisplayTitle(joined, [renamed, joined], settings("separate"))).toBe(
+      "t3code",
+    );
   });
 });
