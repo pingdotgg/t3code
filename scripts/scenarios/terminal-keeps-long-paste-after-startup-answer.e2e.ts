@@ -1,7 +1,7 @@
-/// <reference lib="dom" />
 import { DEFAULT_TERMINAL_ID, ThreadId } from "@t3tools/contracts";
 import { expect } from "e2e";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 
 import { T3_HOME } from "../e2e.config.ts";
@@ -24,6 +24,8 @@ process.stdin.on("data", (chunk) => {
     } else if (line.startsWith("echo ")) {
       writeFileSync(file("received"), String(line.length));
       process.stdout.write("\r\nReceived " + line.length + " characters\r\n");
+    } else if (line === "marker") {
+      writeFileSync(file("marker"), line);
     }
   }
 });
@@ -88,24 +90,22 @@ test(
       })
       .toBe("y");
 
-    await browser.evaluate((text) => {
-      const input = document.querySelector('[aria-label="Terminal input"]');
-      if (!input) throw new Error("no terminal input");
-      const clipboardData = new DataTransfer();
-      clipboardData.setData("text/plain", text);
-      input.dispatchEvent(
-        new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }),
-      );
-      return null;
-    }, `${LINE}\n`);
-    // The startup program can still read a complete canonical line before its line editor is ready.
-    // Let it do that if bytes arrive early, then allow startup to finish in either case.
-    try {
-      await expect.poll(() => read("received"), { timeout: 5_000 }).not.toBe("");
-    } catch {
-      // While the terminal queues the paste, the startup program has no line to read.
-    }
-    await withFs((fs) => fs.writeFileString(`${cwd}/enable-line-editor`, "ready"));
+    await runPromise(
+      Effect.gen(function* () {
+        const client = yield* rpcClient(T3_HOME, app.baseUrl ?? "");
+        const target = { threadId, terminalId: DEFAULT_TERMINAL_ID };
+        const long = yield* client["terminal.write"]({ ...target, data: `${LINE}\r` }).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        // Short input is never held, so once the marker is read the server has handled the long
+        // line: written while the shell still reads whole lines, or held until it reads raw.
+        yield* client["terminal.write"]({ ...target, data: "marker\r" });
+        yield* Effect.promise(() => expect.poll(() => read("marker")).toBe("marker"));
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.writeFileString(`${cwd}/enable-line-editor`, "ready");
+        yield* Fiber.join(long);
+      }).pipe(Effect.scoped),
+    );
     await expect.poll(() => read("received")).not.toBe("");
     await app.screenshot("paste-after-startup-prompt");
     expect(await read("received")).toBe(String(LINE.length));
