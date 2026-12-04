@@ -25,6 +25,7 @@ import {
   createRef,
   Profiler,
   StrictMode,
+  useRef,
   useState,
   type ComponentProps,
   type ReactElement,
@@ -41,6 +42,8 @@ import { serverEnvironment } from "../../state/server";
 import { environmentThreadDetails, environmentThreadShells } from "../../state/threads";
 import { act, fakeTimers, render, stubGlobal } from "../../../test/render";
 import { MessagesTimeline } from "./MessagesTimeline";
+import { ScrollToEndButton } from "./TimelineOverlays";
+import { useTimelineFollow } from "./useTimelineFollow";
 import { V2LifecycleRow } from "./V2LifecycleRow";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../../lib/workspaceFocus";
 import { resolveTimelineIsAtEnd } from "./MessagesTimeline.logic";
@@ -2343,6 +2346,162 @@ describe("MessagesTimeline citations", () => {
     );
     await expect.element(screen.getByText("the cited answer")).toBeVisible();
     expect(toast).not.toHaveBeenCalled();
+  });
+
+  function longCitationThreadEntries(): Entry[] {
+    return Array.from({ length: 22 }, (_, index) => {
+      const id =
+        index === 1 ? "cited-early" : index === 21 ? "cited-late" : `turn-message-${index}`;
+      const text =
+        index === 1
+          ? "the early cited answer near the top"
+          : index === 21
+            ? "the latest cited answer at the bottom"
+            : `Message ${index} with enough text to push the timeline past the viewport height.`;
+      return message(text, { role: index % 2 === 0 ? "user" : "assistant" }, id);
+    });
+  }
+
+  function citationRequestFor(
+    messageId: string,
+    text: string,
+    key: string,
+  ): NonNullable<TimelineProps["citationRequest"]> {
+    return {
+      key,
+      citation: {
+        version: 1,
+        environmentId: ENVIRONMENT_ID,
+        threadId: ThreadId.make("thread-cited"),
+        messageId: MessageId.make(messageId),
+        text,
+        start: 0,
+        end: text.length,
+        prefix: "",
+        suffix: "",
+      },
+    };
+  }
+
+  function CitationFollowTimeline({
+    entries,
+    routeThreadKey,
+    citationRequest,
+  }: {
+    entries: Entry[];
+    routeThreadKey: string;
+    citationRequest: NonNullable<TimelineProps["citationRequest"]> | null;
+  }) {
+    const [staticProps] = useState(baseProps);
+    const listRef = useRef<LegendListRef | null>(null);
+    const [, setTimelineAnchor] = useState<{
+      readonly threadKey: string | null;
+      readonly messageId: MessageId | null;
+    }>({ threadKey: routeThreadKey, messageId: null });
+    const follow = useTimelineFollow({
+      legendListRef: listRef,
+      composerTimelineInset: 0,
+      routeThreadKey,
+      activeThreadKey: routeThreadKey,
+      isServerThread: false,
+      serverProjection: null,
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: entries,
+      timelineAnchorMessageId: null,
+      setTimelineAnchor,
+    });
+    return (
+      <div className="relative flex h-80 w-[640px] flex-col">
+        <MessagesTimeline
+          {...staticProps}
+          listRef={listRef}
+          routeThreadKey={routeThreadKey}
+          displayThreadKey={routeThreadKey}
+          timelineEntries={entries}
+          citationRequest={citationRequest}
+          citationHistory={{ _tag: "found" }}
+          liveFollowEnabled={follow.timelineLiveFollowEnabled}
+          onIsAtEndChange={follow.onIsAtEndChangeStable}
+          onViewportAttach={follow.attachTimelineViewport}
+        />
+        {follow.showScrollToBottom ? (
+          <ScrollToEndButton
+            summary={null}
+            bottom={4}
+            onScrollToEnd={() => follow.scrollToEnd(true)}
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  it("updates Scroll to end where a citation jump lands", async () => {
+    const entries = longCitationThreadEntries();
+    const routeThreadKey = `environment-local:thread-${Math.random().toString(36).slice(2)}`;
+    const session = cdp();
+    await session.send("Emulation.setEmulatedMedia", {
+      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
+    });
+    try {
+      await using screen = await renderElement(
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={null}
+        />,
+      );
+      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
+      await vi.waitFor(() => {
+        expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 3);
+        expect(viewport.scrollTop).toBeGreaterThan(viewport.clientHeight);
+      });
+      await expect
+        .element(screen.getByRole("button", { name: "Scroll to end" }))
+        .not.toBeInTheDocument();
+
+      await screen.rerender(
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={citationRequestFor(
+            "cited-early",
+            "the early cited answer near the top",
+            "jump-early",
+          )}
+        />,
+      );
+      await vi.waitFor(() => {
+        expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+          "the early cited answer near the top",
+        );
+        expect(viewport.scrollTop).toBeLessThan(viewport.clientHeight);
+      });
+      await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
+
+      await screen.rerender(
+        <CitationFollowTimeline
+          entries={entries}
+          routeThreadKey={routeThreadKey}
+          citationRequest={citationRequestFor(
+            "cited-late",
+            "the latest cited answer at the bottom",
+            "jump-late",
+          )}
+        />,
+      );
+      await vi.waitFor(() =>
+        expect(document.querySelector("[data-citation-highlighted]")?.textContent).toContain(
+          "the latest cited answer at the bottom",
+        ),
+      );
+      await expect
+        .element(screen.getByRole("button", { name: "Scroll to end" }))
+        .not.toBeInTheDocument();
+    } finally {
+      await session.send("Emulation.setEmulatedMedia", { features: [] });
+    }
   });
 });
 
