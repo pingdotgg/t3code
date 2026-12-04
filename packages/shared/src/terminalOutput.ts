@@ -1128,7 +1128,7 @@ function lastFrame(line: string): string {
     leadingMarks = LEADING_MARKS.exec(frame)![0] + leadingMarks;
     const frameWidth = textWidth(frame);
     if (frameWidth <= width) continue;
-    row += sliceLine([{ pen: "", text: frame }], width, frameWidth)[0]?.text ?? "";
+    row += sliceLine([{ pen: "", text: frame }], width, frameWidth, false)[0]?.text ?? "";
     width = frameWidth;
   }
   return leadingMarks + row;
