@@ -7601,18 +7601,38 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     "GitVcsDriver.fetchRefCommit",
   )(function* (input) {
     const remoteName = yield* resolvePrimaryRemoteName(input.cwd);
-    // No refspec destination: the ref lands in FETCH_HEAD (per worktree) instead of a branch,
-    // which is the only way to read it while that branch is checked out somewhere.
-    yield* executeGit(
-      "GitVcsDriver.fetchRefCommit",
-      input.cwd,
-      ["fetch", "--quiet", "--no-tags", "--", remoteName, input.ref],
-      {
-        fallbackErrorDetail: "git fetch ref failed",
-      },
+    // A fetch in the same worktree can replace FETCH_HEAD before we read it.
+    const fetchedRef = `refs/t3code/pr-fetch/${yield* random.uuidV4()}`;
+    const fetch = (options: readonly string[]) =>
+      executeGit(
+        "GitVcsDriver.fetchRefCommit",
+        input.cwd,
+        [
+          "fetch",
+          "--quiet",
+          "--no-tags",
+          ...options,
+          "--",
+          remoteName,
+          `${input.ref}:${fetchedRef}`,
+        ],
+        { fallbackErrorDetail: "git fetch ref failed" },
+      );
+    return yield* fetch(["--no-write-fetch-head"]).pipe(
+      // Older Git rejects --no-write-fetch-head with a usage error; the private ref still works.
+      Effect.catchIf(
+        (error) => error.exitCode === 129,
+        () => fetch([]),
+      ),
+      Effect.andThen(resolveCommit({ cwd: input.cwd, revision: fetchedRef })),
+      Effect.ensuring(
+        runGit("GitVcsDriver.fetchRefCommit.cleanup", input.cwd, [
+          "update-ref",
+          "-d",
+          fetchedRef,
+        ]).pipe(Effect.ignore({ log: "Warn" })),
+      ),
     );
-
-    return yield* resolveCommit({ cwd: input.cwd, revision: "FETCH_HEAD" });
   });
 
   const refreshCheckedOutBranch: GitVcsDriver.GitVcsDriver["Service"]["refreshCheckedOutBranch"] =
