@@ -979,12 +979,30 @@ export function toolGroupSummaryKind(
   return fallbackKinds.size === 1 ? fallbackKinds.values().next().value! : "mixed";
 }
 
+function stripBoldMarkers(text: string): string {
+  if (!text.includes("**")) return text;
+  return text.replace(/[^\n]+/g, (line) => {
+    let open = false;
+    return line.replace(/(?<!\*)\*{2,3}(?!\*)/g, (run, i: number) => {
+      const prev = line[i - 1] ?? "";
+      const next = line[i + run.length] ?? "";
+      const closes = open && /\S/.test(prev) && !/[A-Za-z0-9(]/.test(next);
+      const nextOk = /[/\\]/.test(prev) ? /[\p{L}\p{N}]/u.test(next) : !/[\s/\\]/.test(next);
+      const opens = !closes && !/[A-Za-z0-9)\]]/.test(prev) && nextOk;
+      if (!closes && !opens) return run;
+      open = opens;
+      return run.slice(2);
+    });
+  });
+}
+
 export function liveThoughtLine(markdown: string): string {
-  const heading = /^\s*\*\*([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
-  const text = (heading ?? markdown)
+  const heading = /^\s*\*\*(?![/\\])([^*\r\n]+)\*\*[ \t]*\r?(?:\n|$)/.exec(markdown)?.[1];
+  const cleaned = (heading ?? markdown)
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/^[ \t]*(?:#{1,6}|[-*+]|\d+\.)[ \t]+/gm, "")
-    .replace(/`+|\*\*|~~/g, "")
+    .replace(/`+|~~/g, "");
+  const text = stripBoldMarkers(cleaned)
     .replace(/(^|[^\w*])[*_](?!\s)([^*_\n]+)(?<!\s)[*_](?![\w*])/g, "$1$2")
     .replace(/\s+/g, " ")
     .trim();
