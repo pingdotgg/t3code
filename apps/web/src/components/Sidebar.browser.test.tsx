@@ -614,9 +614,66 @@ describe("sidebar project folder drops", () => {
   });
 });
 
+it("opens settled conversations from their own project, including beyond the recent rows", async () => {
+  using stack = new DisposableStack();
+  const initialUiState = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(initialUiState, true));
+  useUiStateStore.setState({ sidebarProjectScopeKeys: [], projectExpandedById: {} });
+  const previousSettings = getClientSettings();
+  stack.defer(() => __setClientSettingsForTests(previousSettings));
+  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "projects" });
+  const atlas = project("Atlas");
+  const beacon = project("Beacon");
+  const threads = [
+    ...Array.from({ length: 4 }, (_, index) =>
+      makeThreadFixture({
+        ...threadShell(atlas.id, index),
+        title: index === 3 ? "Review release" : `Atlas release ${index}`,
+        settledOverride: "settled",
+        settledAt: `2026-01-0${index + 1}T00:00:00.000Z`,
+      }),
+    ),
+    makeThreadFixture({
+      ...threadShell(beacon.id, 4),
+      title: "Review release",
+      settledOverride: "settled",
+      settledAt: "2026-01-05T00:00:00.000Z",
+    }),
+  ];
+  vi.mocked(useProjects).mockReturnValue([atlas, beacon]);
+  vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+  vi.mocked(useServerConfigs).mockReturnValue(
+    new Map([
+      [atlas.environmentId, { scratchWorkspaceRoot: null } as unknown as EnvironmentServerConfig],
+    ]),
+  );
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+
+  const recent = screen.getByRole("button", { name: /^Review release,.*Atlas/ });
+  await expect.element(recent).toBeVisible();
+  await expect
+    .element(screen.getByText("Atlas release 0", { exact: true }))
+    .not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "All conversations in Atlas" }));
+  const history = page.getByRole("dialog", { name: "All conversations in Atlas" });
+  const matching = history.getByRole("button", { name: /Review release/ });
+  await expect.element(matching).toBeVisible();
+  expect(matching.all()).toHaveLength(1);
+  await userEvent.click(history.getByRole("button", { name: /Atlas release 0/ }));
+  await expect.element(history).not.toBeInTheDocument();
+});
+
 describe("sidebar settled pagination", () => {
   it("keeps the viewport in place when showing more settled threads", async () => {
     using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarLayout: "list" });
     const style = document.createElement("style");
     style.textContent = appCss;
     document.head.append(style);

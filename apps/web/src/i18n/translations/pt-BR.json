@@ -13128,5 +13128,7 @@
   "a47b4493cfad3433": "Remover do T3 Code em {environment}…",
   "0ad8139b912ad4fa": "Remover do T3 Code…",
   "aed763efb0a6d555": "Nova thread",
-  "6e84ecf5a4e51f07": "{count, plural, one {Pelo menos {count} thread} other {Pelo menos {count} threads}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Pelo menos {count} thread} other {Pelo menos {count} threads}}",
+  "63c9c5d51a923eee": "Todas as conversas",
+  "a7133a04c11b724c": "Todas as conversas em {project}"
 }

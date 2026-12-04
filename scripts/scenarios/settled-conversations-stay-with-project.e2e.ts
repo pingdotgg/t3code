@@ -1,0 +1,106 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { CommandId, ProviderInstanceId, ThreadId, type ProjectId } from "@t3tools/contracts";
+import { expect } from "e2e";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+
+import { T3_HOME } from "../e2e.config.ts";
+import { ScenarioError } from "./shell.ts";
+import { rpcClient, runPromise, test, WEB } from "./t3.ts";
+
+const uuid = Effect.flatMap(SecureRandom.SecureRandom, (random) => random.uuidV4());
+
+const seed = Effect.fn("scenario.seedProjectHistory")(
+  function* (origin: string, atlasPath: string, beaconPath: string) {
+    const client = yield* rpcClient(T3_HOME, origin);
+    const shell = yield* client["orchestration.subscribeShell"]({}).pipe(Stream.runHead);
+    const projects = Option.match(shell, {
+      onNone: () => [],
+      onSome: (item) => (item.kind === "snapshot" ? item.snapshot.projects : []),
+    });
+    const atlas = projects.find((project) => project.workspaceRoot === atlasPath);
+    const beacon = projects.find((project) => project.workspaceRoot === beaconPath);
+    if (atlas === undefined || beacon === undefined) {
+      return yield* new ScenarioError({ message: "Could not find the two project fixtures" });
+    }
+    const create = Effect.fn("scenario.createConversation")(function* (
+      projectId: ProjectId,
+      title: string,
+    ) {
+      const threadId = ThreadId.make(yield* uuid);
+      yield* client["orchestration.dispatchCommand"]({
+        type: "thread.create",
+        commandId: CommandId.make(yield* uuid),
+        threadId,
+        projectId,
+        title,
+        modelSelection: { instanceId: ProviderInstanceId.make("devReplay"), model: "multi-turn" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      return threadId;
+    });
+    const settle = Effect.fn("scenario.settleConversation")(function* (threadId: ThreadId) {
+      yield* client["orchestration.dispatchCommand"]({
+        type: "thread.settle",
+        commandId: CommandId.make(yield* uuid),
+        threadId,
+      });
+    });
+    const earlier = yield* create(atlas.id, "Earlier release");
+    yield* settle(earlier);
+    // The shell keeps the 25 most recently settled threads in the environment.
+    for (let index = 1; index <= 25; index += 1) {
+      yield* settle(yield* create(beacon.id, `Beacon release ${index}`));
+    }
+    const atlasThread = yield* create(atlas.id, "Review release");
+    const beaconThread = yield* create(beacon.id, "Review release");
+    return { earlier, atlasThread, beaconThread };
+  },
+  Effect.scoped,
+  Effect.provide(NodeCrypto.layer),
+);
+
+test(
+  "Settling an open conversation keeps it readable and reachable with its project",
+  WEB,
+  async ({ t3, app, browser, screen }) => {
+    const atlas = await t3.project("Atlas");
+    const beacon = await t3.project("Beacon");
+    const { earlier, atlasThread, beaconThread } = await runPromise(
+      seed(app.baseUrl ?? "", atlas, beacon),
+    );
+    await t3.open({ threadId: atlasThread });
+
+    const atlasRow = screen.getByRole("button", /^Review release,.*Atlas$/);
+    const beaconRow = screen.getByRole("button", /^Review release,.*Beacon$/);
+    await atlasRow.hover();
+    await atlasRow.getByRole("button", "Settle thread", { exact: true }).tap();
+    await screen.getByRole("button", /to undo|^Undo$/).waitFor();
+    await app.screenshot("settled-conversation");
+    await expect(screen.getByRole("button", "Un-settle", { exact: true })).toBeVisible();
+    await expect(browser).toHaveURL(new RegExp(`/${atlasThread}$`));
+
+    await beaconRow.tap();
+    await expect(browser).toHaveURL(new RegExp(`/${beaconThread}$`));
+    await expect(atlasRow).toBeVisible();
+    await atlasRow.tap();
+    await expect(browser).toHaveURL(new RegExp(`/${atlasThread}$`));
+
+    await screen.getByRole("button", "All conversations in Atlas").tap();
+    const history = screen.getByRole("dialog", "All conversations in Atlas");
+    await expect(history.getByRole("button", /^Review release/)).toHaveCount(1);
+    await expect(history.getByRole("button", /^Beacon release/)).toHaveCount(0);
+    const earlierRow = history.getByRole("button", /^Earlier release/);
+    await expect(earlierRow).toBeVisible();
+    await earlierRow.tap();
+    await expect(browser).toHaveURL(new RegExp(`/${earlier}$`));
+    await expect(screen.getByRole("heading", "Earlier release")).toBeVisible();
+  },
+);

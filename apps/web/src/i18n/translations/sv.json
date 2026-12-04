@@ -13135,5 +13135,7 @@
   "a47b4493cfad3433": "Ta bort från T3 Code på {environment}…",
   "0ad8139b912ad4fa": "Ta bort från T3 Code…",
   "aed763efb0a6d555": "Ny tråd",
-  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}"
+  "6e84ecf5a4e51f07": "{count, plural, one {Minst {count} tråd} other {Minst {count} trådar}}",
+  "63c9c5d51a923eee": "Alla konversationer",
+  "a7133a04c11b724c": "Alla konversationer i {project}"
 }
