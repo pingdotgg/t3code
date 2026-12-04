@@ -8,6 +8,7 @@ import {
   FetchDiagnostics,
   FetchResourceHistory,
   FetchTimeline,
+  formatShortProcessName,
 } from "./DiagnosticsSettings.ts";
 
 const props = { serverSummary: null, projects: [], environmentId: null };
@@ -45,4 +46,11 @@ describe("DiagnosticsSettings resource history", () => {
       );
     }),
   );
+});
+
+describe("DiagnosticsSettings process names", () => {
+  it("keeps a flag whole when a long name is shortened", () => {
+    const prefix = "n".repeat(37);
+    assert.strictEqual(formatShortProcessName(`/tmp/${prefix}🇨🇦-longer`), `${prefix}...`);
+  });
 });
