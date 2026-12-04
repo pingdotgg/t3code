@@ -3,6 +3,8 @@ import type {
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 
 import { scopedProjectKey } from "../../lib/scopedEntities";
 import {
@@ -41,12 +43,53 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
 }
 
+function compactThreadSource(thread: EnvironmentThreadShell): Record<string, unknown> {
+  const raw = isRecord(thread.source) ? thread.source : null;
+  const rawSettledAt = raw?.settledAt;
+  const settledAt = DateTime.isDateTime(rawSettledAt)
+    ? DateTime.formatIso(rawSettledAt)
+    : typeof rawSettledAt === "string"
+      ? rawSettledAt
+      : null;
+  return {
+    id: typeof raw?.id === "string" ? raw.id : thread.id,
+    projectId: typeof raw?.projectId === "string" ? raw.projectId : thread.projectId,
+    lineage: isRecord(raw?.lineage) ? raw.lineage : { relationshipToParent: null },
+    delegatedFrom: raw?.delegatedFrom ?? null,
+    settledOverride: raw?.settledOverride ?? null,
+    settledAt,
+  };
+}
+
+function hydrateThreadSource(
+  raw: unknown,
+  fallbackId: string,
+  fallbackProjectId: string,
+): EnvironmentThreadShell["source"] {
+  const record = isRecord(raw) ? raw : null;
+  const rawSettledAt = record?.settledAt;
+  const settledAt = DateTime.isDateTime(rawSettledAt)
+    ? rawSettledAt
+    : typeof rawSettledAt === "string"
+      ? Option.getOrNull(DateTime.make(rawSettledAt))
+      : null;
+  return {
+    id: typeof record?.id === "string" ? record.id : fallbackId,
+    projectId: typeof record?.projectId === "string" ? record.projectId : fallbackProjectId,
+    lineage: isRecord(record?.lineage) ? record.lineage : { relationshipToParent: null },
+    delegatedFrom: record?.delegatedFrom ?? null,
+    settledOverride: record?.settledOverride ?? null,
+    settledAt,
+  } as unknown as EnvironmentThreadShell["source"];
+}
+
 function compactThreadShell(thread: EnvironmentThreadShell): EnvironmentThreadShell {
-  // Strip live connectionPhase (avoid stale "offline" on Frame 1) and heavy source payload.
+  // Strip live connectionPhase (avoid stale "offline" on Frame 1) and heavy source payload,
+  // keeping only the scalar OlderSettledRow fields needed by settled-shelf predicates.
   const { connectionPhase: _connectionPhase, source: _source, ...rest } = thread;
   return {
     ...rest,
-    source: {} as EnvironmentThreadShell["source"],
+    source: compactThreadSource(thread) as unknown as EnvironmentThreadShell["source"],
   };
 }
 
@@ -82,7 +125,7 @@ function parseThreadShell(value: unknown): EnvironmentThreadShell | null {
     pullRequests: Array.isArray(value.pullRequests)
       ? (value.pullRequests as EnvironmentThreadShell["pullRequests"])
       : [],
-    source: (isRecord(value.source) ? value.source : {}) as EnvironmentThreadShell["source"],
+    source: hydrateThreadSource(value.source, value.id, value.projectId),
   };
 }
 
@@ -331,37 +374,58 @@ export function applyBootFirstScreenShelfCounts(
     return item;
   });
 
-  const extra: ThreadListV2ListItem[] = [];
+  const result = [...updated];
+  let inserted = false;
   if (!hasWorking && shelfPrefs.workingShelfEnabled && shelfCounts.working > 0) {
-    extra.push({
+    const workingHeader: ThreadListV2ListItem = {
       type: "v2-working-shelf",
       key: "v2-working-shelf",
       count: shelfCounts.working,
       expanded: shelfPrefs.workingShelfExpanded,
       disabled: false,
-    });
+    };
+    const insertAt = result.findIndex(
+      (item) => item.type === "v2-snoozed-shelf" || item.type === "v2-settled-shelf",
+    );
+    if (insertAt < 0) result.push(workingHeader);
+    else result.splice(insertAt, 0, workingHeader);
+    inserted = true;
   }
   if (!hasSnoozed && shelfCounts.snoozed > 0) {
-    extra.push({
+    const snoozedHeader: ThreadListV2ListItem = {
       type: "v2-snoozed-shelf",
       key: "v2-snoozed-shelf",
       count: shelfCounts.snoozed,
       expanded: shelfPrefs.snoozedShelfExpanded,
       disabled: false,
-    });
+    };
+    const insertAt = result.findIndex((item) => item.type === "v2-settled-shelf");
+    if (insertAt < 0) result.push(snoozedHeader);
+    else result.splice(insertAt, 0, snoozedHeader);
+    inserted = true;
   }
   if (!hasSettled && shelfCounts.settled > 0) {
-    extra.push({
+    result.push({
       type: "v2-settled-shelf",
       key: "v2-settled-shelf",
       count: shelfCounts.settled,
       expanded: shelfPrefs.settledShelfExpanded,
       disabled: false,
     });
+    inserted = true;
   }
 
-  if (!changed && extra.length === 0) return items;
-  return extra.length === 0 ? updated : [...updated, ...extra];
+  if (!changed && !inserted) return items;
+  if (!inserted) return updated;
+  return result.map((entry, index) => {
+    if (entry.type !== "v2-thread" && entry.type !== "v2-pending") return entry;
+    const next = result[index + 1];
+    const showTrailingDivider =
+      next?.type === "v2-thread" || (next?.type === "v2-pending" && !next.showPendingDivider);
+    return showTrailingDivider === entry.showTrailingDivider
+      ? entry
+      : { ...entry, showTrailingDivider };
+  });
 }
 
 export function resetHomeBootFirstScreenCacheForTests(): void {

@@ -159,23 +159,46 @@ it("measures cold reopen from min(jsStart, bundleStart) with pre-JS native time 
     freshMs: 640,
   });
 
-  // Falls back to home-rows-committed when home-rows-loaded is absent.
-  const withoutLoaded = reopenOf(
+  // Keeps homeRowsMs null until home-rows-loaded arrives instead of aliasing home-rows-committed.
+  const atCommitOnly = reopenOf(
     {
       marks: [
-        { at: 200, mark: "js-start" },
-        { at: 320, mark: "home-rows-committed" },
-        { at: 400, mark: "shell:env1:live" },
+        { at: 0, mark: "js-start" },
+        { at: 215, mark: "connection:env1:connected" },
+        { at: 218, mark: "shell:env1:live" },
+        { at: 358, mark: "home-rows-committed" },
       ],
     },
     { case: "reopen-cold", round: 1 },
     { thread: "t1" },
   );
-  expect(withoutLoaded).toMatchObject({
+  expect(atCommitOnly).toMatchObject({
     nativePreJsMs: null,
-    homeRowsCommittedMs: 120,
-    homeRowsMs: 120,
-    shellMs: 200,
+    splashMs: null,
+    homeRowsCommittedMs: 358,
+    homeRowsMs: null,
+    shellMs: 218,
+  });
+
+  const afterLoaded = reopenOf(
+    {
+      marks: [
+        { at: 0, mark: "js-start" },
+        { at: 215, mark: "connection:env1:connected" },
+        { at: 218, mark: "shell:env1:live" },
+        { at: 358, mark: "home-rows-committed" },
+        { at: 475, mark: "home-rows-loaded" },
+        { at: 476, mark: "splash-hidden" },
+      ],
+    },
+    { case: "reopen-cold", round: 1 },
+    { thread: "t1" },
+  );
+  expect(afterLoaded).toMatchObject({
+    shellMs: 218,
+    homeRowsCommittedMs: 358,
+    homeRowsMs: 475,
+    splashMs: 476,
   });
 });
 

@@ -724,4 +724,25 @@ describe("workspace-selection-store", () => {
     clearLiveWorkspaceSelectionsForEnvironment(ENV_B);
     expect(currentWorkspaceSelections().threadsDraft).toBeUndefined();
   });
+
+  it("strips removed environments from the sync boot seed and clears stale boot selections when preferences have none", async () => {
+    mocks.bootSnapshot = {
+      preferences: {
+        workspaceSelections: {
+          threads: { environmentId: ENVIRONMENT_ID, threadId: MCP_THREAD_ID },
+        },
+      },
+    };
+    mocks.loadPreferences.mockResolvedValue({});
+
+    // Environment removed before hydration starts: sync seed must not reopen its thread.
+    clearLiveWorkspaceSelectionsForEnvironment(ENVIRONMENT_ID);
+    await hydrateWorkspaceSelections();
+
+    expect(mocks.startOpeningEnvironmentThread).not.toHaveBeenCalled();
+    expect(currentWorkspaceSelections()).toEqual({});
+    expect(mocks.updateBootSnapshot).toHaveBeenCalledWith({
+      preferences: { workspaceSelections: {} },
+    });
+  });
 });

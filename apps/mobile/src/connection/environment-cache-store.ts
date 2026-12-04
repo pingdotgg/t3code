@@ -22,6 +22,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import {
   clearBootSnapshotEnvironment,
@@ -396,12 +397,26 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
   });
   const threadWriteOrder = makeThreadCacheWriteOrder();
   const memoryServerConfigDigests = new Map<EnvironmentId, CachedServerConfigEntry>();
+  const configDigestWriteGeneration = new Map<EnvironmentId, number>();
+  const configDigestWriteLocks = new Map<EnvironmentId, Semaphore.Semaphore>();
+  const withConfigDigestWriteLock = <A, E, R>(
+    environmentId: EnvironmentId,
+    effect: Effect.Effect<A, E, R>,
+  ): Effect.Effect<A, E, R> => {
+    let lock = configDigestWriteLocks.get(environmentId);
+    if (lock === undefined) {
+      lock = Semaphore.makeUnsafe(1);
+      configDigestWriteLocks.set(environmentId, lock);
+    }
+    return lock.withPermits(1)(effect);
+  };
 
   const serverConfigDigestCache: Context.Service.Shape<typeof ServerConfigDigestCache> = {
     getSync: (environmentId) => memoryServerConfigDigests.get(environmentId),
     get: Effect.fn("MobileServerConfigDigestCache.get")(function* (environmentId: EnvironmentId) {
       const cached = memoryServerConfigDigests.get(environmentId);
       if (cached !== undefined) return Option.some(cached);
+      const generationAtStart = configDigestWriteGeneration.get(environmentId) ?? 0;
       const loaded = yield* loadDecodedCache({
         database,
         environmentId,
@@ -417,6 +432,11 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
               })
             : Option.none(),
       }).pipe(Effect.orElseSucceed(() => Option.none<CachedServerConfigEntry>()));
+      const live = memoryServerConfigDigests.get(environmentId);
+      if (live !== undefined) return Option.some(live);
+      if ((configDigestWriteGeneration.get(environmentId) ?? 0) !== generationAtStart) {
+        return Option.none();
+      }
       if (Option.isSome(loaded)) {
         memoryServerConfigDigests.set(environmentId, loaded.value);
       }
@@ -426,8 +446,11 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
       environmentId: EnvironmentId,
       entry: CachedServerConfigEntry,
     ) {
+      const generation = (configDigestWriteGeneration.get(environmentId) ?? 0) + 1;
+      configDigestWriteGeneration.set(environmentId, generation);
       memoryServerConfigDigests.set(environmentId, entry);
       yield* waitUntilScrollIdle;
+      if (configDigestWriteGeneration.get(environmentId) !== generation) return;
       const payload = yield* serverConfigEncoder
         .encodeDigest({
           schemaVersion: SERVER_CONFIG_DIGEST_CACHE_SCHEMA_VERSION,
@@ -436,39 +459,49 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
           config: entry.config,
         })
         .pipe(Effect.orElseSucceed(() => undefined));
-      if (payload === undefined) return;
-      yield* waitUntilScrollIdle;
-      const saved = yield* database
-        .saveCache(
-          environmentId,
-          "server-config",
-          "config-digest",
-          SERVER_CONFIG_DIGEST_CACHE_SCHEMA_VERSION,
-          payload,
-        )
-        .pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
-        );
-      if (!saved || memoryServerConfigDigests.get(environmentId)?.digest !== entry.digest) {
+      if (payload === undefined || configDigestWriteGeneration.get(environmentId) !== generation) {
         return;
       }
-      // Publish knownConfigDigest only after SQLite durably stores the matching payload so a
-      // crash before save never leaves a boot cursor that misses SQLite on the next cold start.
-      const existingCursor = readBootSnapshotSync()?.syncCursors?.[environmentId];
-      updateBootSnapshot({
-        syncCursors: {
-          [environmentId]: {
-            ...existingCursor,
-            knownConfigDigest: entry.digest,
-          },
-        },
-      });
-      refreshLaunchHintForEnvironment(environmentId);
+      yield* waitUntilScrollIdle;
+      yield* withConfigDigestWriteLock(
+        environmentId,
+        Effect.gen(function* () {
+          if (configDigestWriteGeneration.get(environmentId) !== generation) return;
+          const saved = yield* database
+            .saveCache(
+              environmentId,
+              "server-config",
+              "config-digest",
+              SERVER_CONFIG_DIGEST_CACHE_SCHEMA_VERSION,
+              payload,
+            )
+            .pipe(
+              Effect.as(true),
+              Effect.orElseSucceed(() => false),
+            );
+          if (!saved || configDigestWriteGeneration.get(environmentId) !== generation) {
+            return;
+          }
+          // Publish knownConfigDigest only after SQLite durably stores the matching payload so a
+          // crash before save never leaves a boot cursor that misses SQLite on the next cold start.
+          const existingCursor = readBootSnapshotSync()?.syncCursors?.[environmentId];
+          updateBootSnapshot({
+            syncCursors: {
+              [environmentId]: {
+                ...existingCursor,
+                knownConfigDigest: entry.digest,
+              },
+            },
+          });
+          refreshLaunchHintForEnvironment(environmentId);
+        }),
+      );
     }),
     delete: Effect.fn("MobileServerConfigDigestCache.delete")(function* (
       environmentId: EnvironmentId,
     ) {
+      const generation = (configDigestWriteGeneration.get(environmentId) ?? 0) + 1;
+      configDigestWriteGeneration.set(environmentId, generation);
       memoryServerConfigDigests.delete(environmentId);
       const existingCursor = readBootSnapshotSync()?.syncCursors?.[environmentId];
       if (existingCursor?.knownConfigDigest !== undefined) {
@@ -480,9 +513,15 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
         });
         refreshLaunchHintForEnvironment(environmentId);
       }
-      yield* database
-        .removeCache(environmentId, "server-config", "config-digest")
-        .pipe(Effect.ignore);
+      yield* withConfigDigestWriteLock(
+        environmentId,
+        Effect.gen(function* () {
+          if (configDigestWriteGeneration.get(environmentId) !== generation) return;
+          yield* database
+            .removeCache(environmentId, "server-config", "config-digest")
+            .pipe(Effect.ignore);
+        }),
+      );
     }),
   };
 
@@ -607,6 +646,7 @@ const makeInternal = Effect.fn("MobileEnvironmentCacheStore.make")(function* () 
             encoded,
           ),
       }).pipe(Effect.mapError(mapDatabaseError("save-thread")));
+      if (!isLatest()) return;
       if (Option.isNone(payload)) {
         clearBootThreadCursor(environmentId, threadId);
         return;

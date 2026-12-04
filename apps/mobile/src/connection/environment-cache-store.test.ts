@@ -885,11 +885,24 @@ describe("mobile SQLite environment cache store", () => {
           expect(digestCache.getSync?.(ENVIRONMENT_ID)?.digest).toBe("digest-atomic-1");
           expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownConfigDigest).toBeUndefined();
 
+          // A superseding set while the first save is blocked must win both SQLite and boot cursor.
+          const secondSaveFiber = yield* digestCache.set!(ENVIRONMENT_ID, {
+            digest: "digest-atomic-2",
+            config: serverConfig,
+          }).pipe(Effect.forkChild({ startImmediately: true }));
           yield* Deferred.succeed(releaseConfigSave, undefined);
           yield* Fiber.join(saveFiber);
+          yield* Fiber.join(secondSaveFiber);
+          expect(digestCache.getSync?.(ENVIRONMENT_ID)?.digest).toBe("digest-atomic-2");
           expect(store.readBootSyncCursorSync?.(ENVIRONMENT_ID)?.knownConfigDigest).toBe(
-            "digest-atomic-1",
+            "digest-atomic-2",
           );
+          const persistedDigest = yield* memory.database.loadCache(
+            ENVIRONMENT_ID,
+            "server-config",
+            "config-digest",
+          );
+          expect(JSON.parse(Option.getOrThrow(persistedDigest)).digest).toBe("digest-atomic-2");
 
           // Saving a shell without origin must strip any stale origin / knownProjectIdentities.
           yield* store.saveShell(ENVIRONMENT_ID, SHELL_SNAPSHOT, {

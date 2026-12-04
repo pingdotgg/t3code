@@ -290,9 +290,7 @@ export function reopenOf(
       ? round(timeline.bundleStart - timeline.nativeStart, 0)
       : null;
   const homeRowsCommittedMs = warm ? null : since((mark) => mark === "home-rows-committed");
-  const homeRowsMs = warm
-    ? null
-    : (since((mark) => mark === "home-rows-loaded") ?? homeRowsCommittedMs);
+  const homeRowsMs = warm ? null : since((mark) => mark === "home-rows-loaded");
   const targetThread = input.thread ?? null;
   return {
     ...reopen,

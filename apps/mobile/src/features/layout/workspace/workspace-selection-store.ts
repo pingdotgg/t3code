@@ -295,7 +295,10 @@ export function hydrateWorkspaceSelections() {
   if (!hydrated) {
     const snapshotSelections = readBootSnapshotSync()?.preferences?.workspaceSelections;
     if (snapshotSelections !== undefined) {
-      selections = { ...withoutRouteKeys(snapshotSelections), ...sessionSelections };
+      selections = {
+        ...stripRemovedEnvironments(withoutRouteKeys(snapshotSelections)),
+        ...sessionSelections,
+      };
       saved = selections;
       hydrated = true;
       installBackgroundSaveListener();
@@ -313,7 +316,10 @@ export function hydrateWorkspaceSelections() {
       hydrated = true;
       installBackgroundSaveListener();
       maybeStartOpeningLaunchThread(selections.threads);
-      if (preferences.workspaceSelections !== undefined) {
+      if (
+        preferences.workspaceSelections !== undefined ||
+        readBootSnapshotSync()?.preferences?.workspaceSelections !== undefined
+      ) {
         updateBootSnapshot({
           preferences: { workspaceSelections: withoutRouteKeys(selections) },
         });

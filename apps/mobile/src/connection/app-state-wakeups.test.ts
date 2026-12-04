@@ -62,4 +62,42 @@ describe("createMobileAppStateWakeupTracker", () => {
       "wakeup:application-active-long",
     ]);
   });
+
+  it("counts only time spent in background, not active time before the first background", () => {
+    const wakeups: Array<string> = [];
+    let nowMs = 0;
+    const tracker = createMobileAppStateWakeupTracker({
+      initialState: "active",
+      now: () => nowMs,
+      onWakeup: (wakeup) => wakeups.push(wakeup),
+    });
+
+    // Active for 30 s, then away for 1 s -> short probe (not long).
+    nowMs = 30_000;
+    tracker.handleAppStateChange("background");
+    nowMs = 31_000;
+    tracker.handleAppStateChange("active");
+
+    // Active until 50 s, then away for 1 s -> short probe again.
+    nowMs = 50_000;
+    tracker.handleAppStateChange("background");
+    nowMs = 51_000;
+    tracker.handleAppStateChange("active");
+
+    expect(wakeups).toEqual(["application-active-probe", "application-active-probe"]);
+  });
+
+  it("measures background duration from initialization when launched in background", () => {
+    const wakeups: Array<string> = [];
+    let nowMs = 5_000;
+    const tracker = createMobileAppStateWakeupTracker({
+      initialState: "background",
+      now: () => nowMs,
+      onWakeup: (wakeup) => wakeups.push(wakeup),
+    });
+
+    nowMs = 15_000;
+    tracker.handleAppStateChange("active");
+    expect(wakeups).toEqual(["application-active-long"]);
+  });
 });
