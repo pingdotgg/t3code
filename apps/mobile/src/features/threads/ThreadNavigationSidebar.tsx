@@ -358,6 +358,11 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     bootFirstScreen && settlementEnvironmentIds.size === 0
       ? bootFirstScreen.settlementEnvironmentIds
       : settlementEnvironmentIds;
+  // The boot snapshot saves one set for both: the environments whose config had loaded.
+  const effectiveSnoozeEnvironmentIds =
+    bootFirstScreen && snoozeEnvironmentIds.size === 0
+      ? bootFirstScreen.settlementEnvironmentIds
+      : snoozeEnvironmentIds;
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListV2SnoozePresets(
       firstPaintReady ? snoozePresetsByEnvironmentId : EMPTY_SNOOZE_PRESETS,
@@ -378,7 +383,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     settlementEnvironmentIds: effectiveSettlementEnvironmentIds,
-    snoozeEnvironmentIds,
+    snoozeEnvironmentIds: effectiveSnoozeEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     queuedThreadKeys,

@@ -294,6 +294,7 @@ function ProjectFaviconImage(props: {
             isDataUri
               ? undefined
               : () => {
+                  if (status === "error" && resolvedCachedDataUrl !== null) return;
                   if (!markProjectFaviconLoaded(faviconRequest)) return;
                   setStatus("loaded");
                 }

@@ -317,12 +317,6 @@ const appServiceDisposers: Array<() => void> = [
     mode: "idle",
   }),
   installPostLaunchIdleTrigger(),
-  onPostLaunchIdleReady(() => {
-    installDeferredAppServices();
-    const { reconcileMobilePreferencesFallback } =
-      require("./state/preferences") as typeof import("./state/preferences");
-    void reconcileMobilePreferencesFallback();
-  }),
 ];
 if (outboxNeededAtBoot) {
   const outbox =
@@ -332,6 +326,16 @@ if (outboxNeededAtBoot) {
 
 let appServicesDisposed = false;
 let deferredAppServicesInstalled = false;
+// Fast Refresh evaluates this module again while the idle gate stays ready, and a ready gate
+// calls back at once. The callback reads the bindings above, so it registers after them.
+appServiceDisposers.push(
+  onPostLaunchIdleReady(() => {
+    installDeferredAppServices();
+    const { reconcileMobilePreferencesFallback } =
+      require("./state/preferences") as typeof import("./state/preferences");
+    void reconcileMobilePreferencesFallback();
+  }),
+);
 disposeOnFoundationReplace(typeof module === "undefined" ? undefined : module.hot, () => {
   appServicesDisposed = true;
   deferredNavStateHandler = null;

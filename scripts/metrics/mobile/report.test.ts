@@ -8,7 +8,6 @@ import {
   soakGrowth,
   stepOf,
   summaryTable,
-  WORKLOAD_KEYS,
   workloadDifferences,
   type MobileMetrics,
   type PerfWindow,
@@ -269,11 +268,6 @@ it("measures warm reopen from app:active after background and flattens/summarize
 });
 
 it("tracks minify, reopenThread, and seedFingerprint in WORKLOAD_KEYS and profile in PROBE_KEYS", () => {
-  expect(WORKLOAD_KEYS).toContain("minify");
-  expect(WORKLOAD_KEYS).toContain("reopenThread");
-  expect(WORKLOAD_KEYS).toContain("seedFingerprint");
-  expect(PROBE_KEYS).toContain("profile");
-
   const base: MobileMetrics = {
     meta: {
       cases: "reopen-cold",

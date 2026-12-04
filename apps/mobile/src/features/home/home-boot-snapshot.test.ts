@@ -263,8 +263,20 @@ describe("home-boot-snapshot", () => {
       settlementEnvironmentIds: new Set([envId]),
     });
 
+    const renamedProject = { ...project, title: "Renamed" };
+    const d = captureHomeFirstScreenSnapshot({
+      filterKey: "all:all",
+      items: [makeThreadListItem(thread)],
+      layout: { workingCount: 1, snoozedCount: 0, settledCount: 5 },
+      projectByKey: new Map([
+        [scopedProjectKey(project.environmentId, project.id), renamedProject],
+      ]),
+      settlementEnvironmentIds: new Set([envId]),
+    });
+
     expect(homeFirstScreenSignature(a)).toBe(homeFirstScreenSignature(b));
     expect(homeFirstScreenSignature(a)).not.toBe(homeFirstScreenSignature(c));
+    expect(homeFirstScreenSignature(a)).not.toBe(homeFirstScreenSignature(d));
   });
 
   it("inserts missing collapsed Working and Snoozed headers before Settled in canonical order", () => {

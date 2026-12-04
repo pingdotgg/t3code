@@ -37,7 +37,7 @@ import { vi } from "vite-plus/test";
 
 vi.mock("expo-sqlite", () => ({ openDatabaseSync: vi.fn() }));
 
-import * as MobileDatabase from "../persistence/mobile-database";
+import * as MobileDatabase from "../persistence/mobile-database-service";
 import {
   resetBootSnapshotMemoryCacheForTests,
   updateBootSnapshot,

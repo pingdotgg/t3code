@@ -216,6 +216,11 @@ describe("fast single-pass inline file link rewriting", () => {
     expect(rewrittenEmphasized).toContain("[/tmp/y.log](</tmp/y.log>)");
   });
 
+  it("leaves inline code that a bare URL autolink absorbs unchanged, like the AST parser", () => {
+    const markdown = "See https://example.com`src/app.ts:42` now";
+    expect(markdownWithInlineFileLinks(markdown, ENRICHED_INLINE_FILE_LINK_REGEX)).toBe(markdown);
+  });
+
   it("leaves plain prose with no link candidates completely unchanged", () => {
     const plain = "No file paths or tables here, just regular text.";
     expect(render(plain)).toBe(plain);

@@ -218,6 +218,7 @@ export function recordValidatedHeaderSocket(input: ValidatedHeaderSocket): void 
     const existingTlsHint = validatedSockets.get(input.prepared.environmentId);
     if (existingTlsHint !== undefined) {
       // A temporary plain-HTTP fallback must not write an insecure hint or wipe a validated TLS hint.
+      activeHintEnvironmentId = input.prepared.environmentId;
       writeHintForValidated(existingTlsHint);
       return;
     }

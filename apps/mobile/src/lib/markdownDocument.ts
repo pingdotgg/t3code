@@ -636,7 +636,11 @@ function scanNativeMarkdownFast(
         fastRewriteEligible = false;
       }
       const matches = absoluteFilePathMatches(segment);
-      if (matches.length === 0) return;
+      if (matches.length === 0) {
+        // A bare URL can run into a following code span, which then is not inline code.
+        if (CONTAINS_BARE_AUTOLINK.test(segment)) fastRewriteEligible = false;
+        return;
+      }
       hasAnyCandidate = true;
       if (!fastRewriteEligible || /[\\&]/.test(segment) || CONTAINS_BARE_AUTOLINK.test(segment)) {
         fastRewriteEligible = false;

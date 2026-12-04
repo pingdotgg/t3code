@@ -140,6 +140,24 @@ describe("mobile database", () => {
     }),
   );
 
+  it.effect("closes the async handle when its migration fails", () =>
+    Effect.gen(function* () {
+      useAsyncOpen.value = true;
+      const closeAsync = vi.fn(async () => undefined);
+      openDatabaseAsync.mockResolvedValueOnce({
+        execAsync: vi.fn(async () => {
+          throw new Error("disk full");
+        }),
+        closeAsync,
+      });
+
+      const database = yield* MobileDatabase.make;
+      const error = yield* Effect.flip(database.loadPreferencesJson);
+      expect(error.operation).toBe("migrate");
+      expect(closeAsync).toHaveBeenCalledTimes(1);
+    }),
+  );
+
   it.effect(
     "keeps managedDatabase guarded until closeAsync settles so no concurrent handle opens",
     () =>

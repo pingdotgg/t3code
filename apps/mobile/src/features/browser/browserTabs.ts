@@ -102,24 +102,8 @@ function mightBeLoopbackAuthority(value: string, authorityStart: number): boolea
     );
   }
 
-  if (first === 49) {
-    return (
-      hostLen >= 5 &&
-      value.charCodeAt(hostStart + 1) === 50 &&
-      value.charCodeAt(hostStart + 2) === 55 &&
-      value.charCodeAt(hostStart + 3) === 46
-    );
-  }
-
-  if (first === 48) {
-    for (let i = hostStart + 1; i < hostEnd; i++) {
-      const ch = value.charCodeAt(i);
-      if (ch !== 48 && ch !== 46) return false;
-    }
-    return true;
-  }
-
-  return false;
+  // IPv4 hosts may be decimal, hex, or octal (`2130706433`, `0x7f000001`); let URL normalize them.
+  return first >= 48 && first <= 57;
 }
 
 /** The tab's URL for this device's tunnelled webview, when it is one of the environment's loopback pages. */

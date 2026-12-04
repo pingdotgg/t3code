@@ -401,18 +401,30 @@ const markFirstProof = Effect.sync(() => {
   markPerfProbe("dpop-proof-ready");
 });
 
-const signError = (cause: unknown) =>
-  new DpopProof.DpopProofError({ message: m(msg("Could not sign DPoP proof.")), cause });
-
 const signWithNativeKey = (privateKey: Uint8Array, signingInput: Uint8Array) =>
-  Effect.try({ try: nativeDpopKeys, catch: signError }).pipe(
+  Effect.try({
+    try: nativeDpopKeys,
+    catch: (cause) =>
+      new DpopProof.DpopProofError({ message: m(msg("Could not sign DPoP proof.")), cause }),
+  }).pipe(
     Effect.flatMap((keys) => {
       const signSync = keys?.signDpopSync;
       return typeof signSync === "function"
-        ? Effect.try({ try: () => signSync(privateKey, signingInput), catch: signError })
+        ? Effect.try({
+            try: () => signSync(privateKey, signingInput),
+            catch: (cause) =>
+              new DpopProof.DpopProofError({
+                message: m(msg("Could not sign DPoP proof.")),
+                cause,
+              }),
+          })
         : Effect.tryPromise({
             try: () => keys.signDpop(privateKey, signingInput),
-            catch: signError,
+            catch: (cause) =>
+              new DpopProof.DpopProofError({
+                message: m(msg("Could not sign DPoP proof.")),
+                cause,
+              }),
           });
     }),
     Effect.tap(markFirstProof),

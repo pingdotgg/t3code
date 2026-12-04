@@ -170,6 +170,12 @@ it("renders cached data URI synchronously on Home Frame 1 without subscribing to
     expect(container.querySelector("img")).toBe(frame1Img);
     expect(container.querySelector("img")?.getAttribute("src")).toBe(cachedDataUrl);
     expect(container.querySelector("span")).toBeNull();
+
+    // The cached fallback's own load must not mark the failed remote URL loaded and retry it.
+    await act(async () => {
+      if (typeof harness.lastImageOnLoad === "function") harness.lastImageOnLoad();
+    });
+    expect(container.querySelector("img")?.getAttribute("src")).toBe(cachedDataUrl);
   } finally {
     resetProjectFaviconSyncCacheForTests();
     await act(async () => root.unmount());

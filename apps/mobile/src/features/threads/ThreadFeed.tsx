@@ -1263,7 +1263,7 @@ const THREAD_MEDIA_VIEWABILITY_CONFIG = { itemVisiblePercentThreshold: 0 };
 
 const HTML_IMAGE_TAG = /<img\b/i;
 const PLAYABLE_MEDIA_HINT =
-  /\.(?:mp4|mov|m4v|webm|avi|mkv|ogv|mp3|wav|m4a|aac|ogg|oga|flac|opus|weba)(?:[?#\s)"'>]|$)|data:(?:video|audio)\//i;
+  /\.(?:mp4|mov|m4v|webm|avi|mkv|ogv|mp3|wav|m4a|aac|ogg|oga|flac|opus|aiff|weba|webm-audio)(?:[?#\s)"'>]|$)|data:(?:video|audio)\//i;
 
 const HTML_DETAILS_TAG = /<details\b/i;
 
@@ -1284,6 +1284,7 @@ function rowMayHavePlayableMedia(entry: ThreadFeedRow): boolean {
     if (entry.pendingMessage?.attachments.some(attachmentIsPlayableMedia)) return true;
     return markdownMayHavePlayableMedia(entry.message.text);
   }
+  if (entry.type === "sent-message") return markdownMayHavePlayableMedia(entry.text);
   if (entry.type === "guest-pending") {
     return (entry.message.attachments ?? []).some(attachmentIsPlayableMedia);
   }

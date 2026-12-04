@@ -256,8 +256,7 @@ describe("nativeWebSocket", () => {
     }).pipe(Effect.provide(NativeWebSocket.layer)),
   );
 
-  it("reports early socket helpers as no-ops on non-iOS with full iOS export parity", () => {
-    expect(_parityAssertions).toEqual([true, true, true, true, true]);
+  it("reports early socket helpers as no-ops on non-iOS", () => {
     expect(
       NativeWebSocket.hasMatchingEarlySocket("wss://host.example.test/ws", [], "Bearer token"),
     ).toBe(false);

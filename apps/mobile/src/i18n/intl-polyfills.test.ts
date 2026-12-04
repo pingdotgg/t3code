@@ -89,11 +89,15 @@ describe("intl-polyfills", () => {
   it("selects the plural category each set of options gives and caches 0..100", () => {
     ensurePluralRulesLocaleData("ru");
     ensurePluralRulesLocaleData("pl");
-    const cases: ReadonlyArray<readonly [string, Intl.PluralRulesOptions?]> = [
+    // TypeScript's lib does not list trailingZeroDisplay for PluralRules yet.
+    type Options = Intl.PluralRulesOptions & { trailingZeroDisplay?: "auto" | "stripIfInteger" };
+    const cases: ReadonlyArray<readonly [string, Options?]> = [
       ["en"],
       ["en", { type: "ordinal" }],
       // English "1.0" is `other`; the count 1 alone would say `one`.
       ["en", { minimumFractionDigits: 1 }],
+      // Same resolved options as above, but 1 strips to "1" and is `one`.
+      ["en", { minimumFractionDigits: 1, trailingZeroDisplay: "stripIfInteger" }],
       ["ru"],
       ["pl"],
     ];

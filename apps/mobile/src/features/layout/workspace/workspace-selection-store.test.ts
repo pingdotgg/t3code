@@ -463,6 +463,57 @@ describe("workspace-selection-store", () => {
     });
   });
 
+  it.each([
+    { name: "another thread", threadId: "user-picked-thread" },
+    { name: "the boot-seeded thread", threadId: "boot-thread" },
+  ])("drops a draft left for $name before loadPreferences resolves", async ({ threadId }) => {
+    let resolvePreferences!: (value: {
+      readonly workspaceSelections?: {
+        readonly threads?: { readonly environmentId: string; readonly threadId: string };
+      };
+    }) => void;
+    mocks.bootSnapshot = {
+      preferences: {
+        workspaceSelections: {
+          threads: { environmentId: ENVIRONMENT_ID, threadId: "boot-thread" },
+        },
+      },
+    };
+    mocks.loadPreferences.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolvePreferences = resolve;
+      }),
+    );
+    const showThreadRoute = (key: string, params: object) =>
+      recordWorkspaceSelections({
+        index: 1,
+        key: "stack",
+        routeNames: ["Home", "Thread"],
+        routes: [
+          { key: "home-1", name: "Home" },
+          { key, name: "Thread", params },
+        ],
+        stale: false,
+        type: "stack",
+      });
+
+    const hydration = hydrateWorkspaceSelections();
+    showThreadRoute("draft-1", {
+      draft: { environmentId: ENVIRONMENT_ID, projectId: "project-1" },
+    });
+    showThreadRoute("thread-2", { environmentId: ENVIRONMENT_ID, threadId });
+    resolvePreferences({
+      workspaceSelections: {
+        threads: { environmentId: ENVIRONMENT_ID, threadId: "db-thread" },
+      },
+    });
+    await hydration;
+
+    expect(currentWorkspaceSelections()).toEqual({
+      threads: { environmentId: ENVIRONMENT_ID, threadId, key: "thread-2" },
+    });
+  });
+
   it("clears removed-environment selections from live state and prevents in-flight hydration from restoring them", async () => {
     let resolvePreferences!: (value: {
       readonly workspaceSelections?: {

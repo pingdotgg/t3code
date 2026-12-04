@@ -41,14 +41,18 @@ import {
 const ENV_ID = EnvironmentId.make("env-launch-1");
 const NOW_MS = 1_750_000_000_000;
 
-function makePrepared(httpBaseUrl: string, socketUrl: string): PreparedConnection {
+function makePrepared(
+  httpBaseUrl: string,
+  socketUrl: string,
+  environmentId = ENV_ID,
+): PreparedConnection {
   const target = new BearerConnectionTarget({
     connectionId: "conn-1",
-    environmentId: ENV_ID,
+    environmentId,
     label: "Dev Host",
   });
   return {
-    environmentId: ENV_ID,
+    environmentId,
     label: "Dev Host",
     httpBaseUrl,
     socketUrl,
@@ -247,6 +251,38 @@ describe("launch-hint", () => {
 
     forgetEnvironmentLaunchHint(ENV_ID);
     expect(forgetLaunchHintMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps refreshing an environment whose TLS hint an HTTP fallback rewrote over another's", () => {
+    const otherEnvId = EnvironmentId.make("env-launch-2");
+    const socketUrl = "wss://host.example.test/ws?t3_frame_parts=1";
+    const otherSocketUrl = "wss://other.example.test/ws?t3_frame_parts=1";
+    recordValidatedHeaderSocket({
+      prepared: makePrepared("https://host.example.test", socketUrl),
+      socketUrl,
+    });
+    recordValidatedHeaderSocket({
+      prepared: makePrepared("https://other.example.test", otherSocketUrl, otherEnvId),
+      socketUrl: otherSocketUrl,
+    });
+
+    const lanSocketUrl = "ws://192.168.1.40:3773/ws?t3_frame_parts=1";
+    recordValidatedHeaderSocket({
+      prepared: makePrepared("http://192.168.1.40:3773", lanSocketUrl),
+      socketUrl: lanSocketUrl,
+    });
+    expect(setLaunchHintMock).toHaveBeenCalledTimes(3);
+    expect(JSON.parse(setLaunchHintMock.mock.calls[2]![0] as string).environmentId).toBe(ENV_ID);
+
+    mockBootSnapshot = {
+      syncCursors: { [ENV_ID]: { knownConfigDigest: "sha256:fresh" } },
+    };
+    refreshLaunchHintForEnvironment(ENV_ID);
+    refreshActiveLaunchHint();
+    expect(setLaunchHintMock).toHaveBeenCalledTimes(4);
+    const refreshed = JSON.parse(setLaunchHintMock.mock.calls[3]![0] as string);
+    expect(refreshed.environmentId).toBe(ENV_ID);
+    expect(JSON.parse(refreshed.bootstrapFrames[0]).payload.knownConfigDigest).toBe("sha256:fresh");
   });
 
   it("forgets relay launch hints synchronously on sign-out while preserving direct DPoP hints", () => {

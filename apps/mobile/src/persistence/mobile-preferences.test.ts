@@ -19,13 +19,14 @@ import {
   resetBootSnapshotMemoryCacheForTests,
   updateBootSnapshot,
 } from "./boot-snapshot";
-import * as MobileDatabase from "./mobile-database";
+import { resetSharedMobileDatabaseForTests } from "./mobile-database";
+import * as MobileDatabase from "./mobile-database-service";
 import * as MobilePreferences from "./mobile-preferences";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 
 afterEach(() => {
   resetBootSnapshotMemoryCacheForTests();
-  MobileDatabase.resetSharedMobileDatabaseForTests();
+  resetSharedMobileDatabaseForTests();
   openDatabaseSync.mockReset();
 });
 

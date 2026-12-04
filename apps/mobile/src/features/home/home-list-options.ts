@@ -2,7 +2,14 @@ import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contrac
 import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@t3tools/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import { createContext, createElement, useContext, useState, type PropsWithChildren } from "react";
+import {
+  createContext,
+  createElement,
+  useContext,
+  useMemo,
+  useState,
+  type PropsWithChildren,
+} from "react";
 
 import type { ThreadListFilters } from "../../persistence/mobile-preferences";
 import { saveMobilePreferences } from "../../state/preferences";
@@ -47,15 +54,19 @@ export function HomeListOptionsProvider({
   readonly savedFilters?: ThreadListFilters | undefined;
 }>) {
   const registry = useContext(RegistryContext);
-  const [optionsAtom] = useState(() => Atom.make(defaultHomeListOptions(savedFilters)));
-  const options = useAtomValue(optionsAtom);
+  // Null until the user picks an option. A cold launch mounts before the saved filters are
+  // read, so the options follow `savedFilters` until then.
+  const [pickedOptionsAtom] = useState(() => Atom.make<HomeListOptions | null>(null));
+  const pickedOptions = useAtomValue(pickedOptionsAtom);
+  const savedOptions = useMemo(() => defaultHomeListOptions(savedFilters), [savedFilters]);
+  const options = pickedOptions ?? savedOptions;
   const savePreferences = useAtomCommand(saveMobilePreferences);
   // Only the scope persists; the sort order is per session. Updates read the
   // registry, so several in one event each build on the last and save it.
   const updateOptions = (patch: Partial<HomeListOptions>) => {
-    const current = registry.get(optionsAtom);
+    const current = registry.get(pickedOptionsAtom) ?? savedOptions;
     const next = { ...current, ...patch };
-    registry.set(optionsAtom, next);
+    registry.set(pickedOptionsAtom, next);
     if (
       next.selectedEnvironmentId !== current.selectedEnvironmentId ||
       next.selectedProjectKey !== current.selectedProjectKey

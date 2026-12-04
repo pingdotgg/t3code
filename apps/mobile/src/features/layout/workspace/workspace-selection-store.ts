@@ -453,7 +453,9 @@ export function recordWorkspaceSelections(state: NavigationState | undefined) {
           settingsKey?: WorkspaceSelections["settingsKey"];
           threadsDraft?: WorkspaceSelections["threadsDraft"];
         } = { ...bootSeedSelections };
-        if (userDelta.threads !== undefined) delete remainingSeed.threads;
+        if (userDelta.threads !== undefined || userDelta.threadsDraft !== undefined) {
+          delete remainingSeed.threads;
+        }
         if (userDelta.pullRequests !== undefined) delete remainingSeed.pullRequests;
         if (userDelta.issues !== undefined) delete remainingSeed.issues;
         if (userDelta.settings !== undefined) {
@@ -461,7 +463,10 @@ export function recordWorkspaceSelections(state: NavigationState | undefined) {
           delete remainingSeed.settingsKey;
         }
         bootSeedSelections = remainingSeed;
-        return { ...sessionSelections, ...userDelta };
+        if (userDelta.threads === undefined) return { ...sessionSelections, ...userDelta };
+        // A chat replaces the draft, as workspaceSelectionsIn does for `selections`.
+        const { threadsDraft: _, ...sessionWithoutDraft } = sessionSelections;
+        return { ...sessionWithoutDraft, ...userDelta };
       })();
   const next = workspaceSelectionsIn(routes, selections);
   if (nextSession === sessionSelections && next === selections) return;

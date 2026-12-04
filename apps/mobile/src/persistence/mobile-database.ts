@@ -9,28 +9,13 @@ import type { SQLiteDatabase } from "expo-sqlite";
 
 import { setProjectFaviconDatabaseProvider } from "../lib/projectFaviconDatabaseCache";
 import { setBootSnapshotDatabaseProvider } from "./boot-snapshot";
-import {
-  ClientCacheSummaryRows,
-  MobileDatabase,
-  MobileDatabaseError,
-  MobileDatabaseOperation,
-  type ClientCacheSummaryRow,
-  type StoredPreferencesJson,
-} from "./mobile-database-service";
-
-export {
-  ClientCacheKind,
-  MobileDatabase,
-  MobileDatabaseError,
-  type ClientCacheSummaryRow,
-  type StoredPreferencesJson,
-} from "./mobile-database-service";
+import * as MobileDatabase from "./mobile-database-service";
 
 const DATABASE_NAME = "t3code-client.db";
 export const MOBILE_DATABASE_SCHEMA_VERSION = 2;
 
-function databaseError(operation: typeof MobileDatabaseOperation.Type) {
-  return (cause: unknown) => new MobileDatabaseError({ operation, cause });
+function databaseError(operation: typeof MobileDatabase.MobileDatabaseOperation.Type) {
+  return (cause: unknown) => new MobileDatabase.MobileDatabaseError({ operation, cause });
 }
 
 const SCHEMA_SQL = `
@@ -191,7 +176,15 @@ const acquireDatabase = Effect.gen(function* () {
   yield* Effect.tryPromise({
     try: () => migrateDatabaseAsync(asyncDatabase),
     catch: databaseError("migrate"),
-  });
+  }).pipe(
+    // acquireRelease only releases a handle this effect returns, so a failed migration closes it here.
+    Effect.tapError(() =>
+      Effect.tryPromise({
+        try: () => asyncDatabase.closeAsync(),
+        catch: databaseError("close"),
+      }).pipe(Effect.ignore),
+    ),
+  );
   return asyncDatabase;
 });
 
@@ -232,7 +225,7 @@ const makeAvailable = Effect.gen(function* () {
                  FROM client_preferences
                  WHERE singleton = 1`;
 
-  return MobileDatabase.of({
+  return MobileDatabase.MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(function* (environmentId, kind, cacheKey) {
       const now = yield* Clock.currentTimeMillis;
       const sql = `SELECT payload
@@ -379,9 +372,9 @@ const makeAvailable = Effect.gen(function* () {
               `),
       catch: databaseError("inspect-caches"),
     }).pipe(
-      Effect.flatMap(Schema.decodeUnknownEffect(ClientCacheSummaryRows)),
+      Effect.flatMap(Schema.decodeUnknownEffect(MobileDatabase.ClientCacheSummaryRows)),
       Effect.mapError(databaseError("inspect-caches")),
-      Effect.map((rows): ReadonlyArray<ClientCacheSummaryRow> =>
+      Effect.map((rows): ReadonlyArray<MobileDatabase.ClientCacheSummaryRow> =>
         rows.map((row) => ({
           environmentId: row.environmentId as EnvironmentId,
           kind: row.kind,
@@ -393,11 +386,13 @@ const makeAvailable = Effect.gen(function* () {
     loadPreferencesJson: Effect.suspend(() =>
       typeof database.getFirstSync === "function"
         ? Effect.try({
-            try: () => database.getFirstSync<StoredPreferencesJson>(loadPreferencesSql),
+            try: () =>
+              database.getFirstSync<MobileDatabase.StoredPreferencesJson>(loadPreferencesSql),
             catch: databaseError("load-preferences"),
           })
         : Effect.tryPromise({
-            try: () => database.getFirstAsync<StoredPreferencesJson>(loadPreferencesSql),
+            try: () =>
+              database.getFirstAsync<MobileDatabase.StoredPreferencesJson>(loadPreferencesSql),
             catch: databaseError("load-preferences"),
           }),
     ).pipe(Effect.map(Option.fromNullishOr)),
@@ -419,9 +414,11 @@ const makeAvailable = Effect.gen(function* () {
   });
 });
 
-function makeUnavailable(error: MobileDatabaseError): MobileDatabase["Service"] {
+function makeUnavailable(
+  error: MobileDatabase.MobileDatabaseError,
+): MobileDatabase.MobileDatabase["Service"] {
   const fail = Effect.fail(error);
-  return MobileDatabase.of({
+  return MobileDatabase.MobileDatabase.of({
     loadCache: Effect.fn("MobileDatabase.loadCache")(() => fail),
     listCache: Effect.fn("MobileDatabase.listCache")(() => fail),
     saveCache: Effect.fn("MobileDatabase.saveCache")(() => fail),
@@ -441,4 +438,4 @@ export const make = Effect.result(makeAvailable).pipe(
   ),
 );
 
-export const layer = Layer.effect(MobileDatabase, make);
+export const layer = Layer.effect(MobileDatabase.MobileDatabase, make);

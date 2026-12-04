@@ -525,6 +525,11 @@ export function HomeScreen(props: HomeScreenProps) {
     props.bootFirstScreen && settlementEnvironmentIds.size === 0
       ? props.bootFirstScreen.settlementEnvironmentIds
       : settlementEnvironmentIds;
+  // The boot snapshot saves one set for both: the environments whose config had loaded.
+  const effectiveSnoozeEnvironmentIds =
+    props.bootFirstScreen && snoozeEnvironmentIds.size === 0
+      ? props.bootFirstScreen.settlementEnvironmentIds
+      : snoozeEnvironmentIds;
   const { locale: snoozeMenuLocale, presetsByEnvironment: resolvedSnoozePresets } =
     useThreadListV2SnoozePresets(
       firstPaintReady ? snoozePresetsByEnvironmentId : EMPTY_SNOOZE_PRESETS,
@@ -545,7 +550,7 @@ export function HomeScreen(props: HomeScreenProps) {
     searchQuery: props.searchQuery,
     searchMatches: threadSearchMatchByKey,
     settlementEnvironmentIds: effectiveSettlementEnvironmentIds,
-    snoozeEnvironmentIds,
+    snoozeEnvironmentIds: effectiveSnoozeEnvironmentIds,
     pinReorderEnvironmentIds,
     activeReorderEnvironmentIds,
     queuedThreadKeys,

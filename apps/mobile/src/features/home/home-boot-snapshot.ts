@@ -242,6 +242,10 @@ export function homeFirstScreenSignature(snapshot: BootSnapshotHomeFirstScreen):
       latestRun?.status ?? "",
     ].join(":");
   });
+  const projects = Array.isArray(snapshot.projects) ? snapshot.projects : [];
+  const projectKeys = projects.map((raw) =>
+    isRecord(raw) ? [raw.environmentId, raw.id, raw.title, raw.updatedAt].join(":") : "",
+  );
   return [
     snapshot.filterKey ?? "all:all",
     counts?.working ?? 0,
@@ -249,6 +253,7 @@ export function homeFirstScreenSignature(snapshot: BootSnapshotHomeFirstScreen):
     counts?.settled ?? 0,
     (snapshot.settlementEnvironmentIds ?? []).join(","),
     rowKeys.join("|"),
+    projectKeys.join("|"),
   ].join("#");
 }
 

@@ -74,7 +74,9 @@ export function SymbolView({
   const resolvedTint = useResolveClassNames(
     tintColor === undefined && tintColorClassName ? tintColorClassName : "",
   );
-  const effectiveTintColor = tintColor ?? resolvedTint.accentColor;
+  // useResolveClassNames keeps its last styles when given "", so a cleared class must not reuse them.
+  const effectiveTintColor =
+    tintColor ?? (tintColorClassName ? resolvedTint.accentColor : undefined);
   if (className !== undefined) {
     return (
       <SymbolViewWithClassName

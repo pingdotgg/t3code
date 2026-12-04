@@ -116,17 +116,23 @@ function installPluralRulesPolyfill(): typeof Intl.PluralRules {
     require("@formatjs/intl-pluralrules/locale-data/en");
     // The polyfilled select runs decimal arithmetic on every call, and each Markdown view asks for
     // 0 to 100 when it mounts: about 30 ms on a cold open of a thread. A category depends only on
-    // the resolved options and the number, so small counts are kept per set of options.
+    // the resolved options and the number, so small counts are kept per set of options. With
+    // fraction or significant digits, unresolved options like trailingZeroDisplay matter too.
     const selectPlural = Intl.PluralRules.prototype.select;
-    const pluralOptionKeys = new WeakMap<Intl.PluralRules, string>();
+    const pluralOptionKeys = new WeakMap<Intl.PluralRules, string | null>();
     const pluralCategories = new Map<string, Array<Intl.LDMLPluralRule | undefined>>();
     Intl.PluralRules.prototype.select = function (this: Intl.PluralRules, n: number) {
       if (!Number.isInteger(n) || n < 0 || n > 100) return selectPlural.call(this, n);
       let key = pluralOptionKeys.get(this);
       if (key === undefined) {
-        key = JSON.stringify(this.resolvedOptions());
+        const options = this.resolvedOptions();
+        key =
+          options.minimumFractionDigits === 0 && options.minimumSignificantDigits === undefined
+            ? JSON.stringify(options)
+            : null;
         pluralOptionKeys.set(this, key);
       }
+      if (key === null) return selectPlural.call(this, n);
       let categories = pluralCategories.get(key);
       if (!categories) pluralCategories.set(key, (categories = []));
       return (categories[n] ??= selectPlural.call(this, n));
