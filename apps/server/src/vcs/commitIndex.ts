@@ -63,7 +63,7 @@ export const prepareCommitAllIndex = Effect.fn("GitVcsDriver.commit.prepareIndex
       });
     // Each path maps to its NUL-terminated `ls-files --stage` records, one per conflict stage.
     const readEntries = (file: string) =>
-      git(["ls-files", "--stage", "-z"], file, {
+      git(["ls-files", "--stage", "-z", "--full-name", "--", ":(top)"], file, {
         maxOutputBytes: Number.POSITIVE_INFINITY,
       }).pipe(
         Effect.map(({ stdout }) => {

@@ -10659,12 +10659,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect.each([
-      { externalPath: "notes.txt", overlaps: false, splitIndex: false },
-      { externalPath: "notes.txt", overlaps: false, splitIndex: true },
-      { externalPath: "README.md", overlaps: true, splitIndex: false },
+      { externalPath: "notes.txt", overlaps: false, splitIndex: false, fromSubdirectory: false },
+      { externalPath: "notes.txt", overlaps: false, splitIndex: true, fromSubdirectory: false },
+      { externalPath: "notes.txt", overlaps: false, splitIndex: false, fromSubdirectory: true },
+      { externalPath: "README.md", overlaps: true, splitIndex: false, fromSubdirectory: false },
     ])(
-      "keeps a concurrent add of $externalPath when commit-all succeeds (split index: $splitIndex)",
-      ({ externalPath, overlaps, splitIndex }) =>
+      "keeps a concurrent add of $externalPath when commit-all succeeds (split index: $splitIndex, subdirectory: $fromSubdirectory)",
+      ({ externalPath, overlaps, splitIndex, fromSubdirectory }) =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           yield* writeTextFile(cwd, "notes.txt", "baseline\n");
@@ -10695,7 +10696,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           );
           yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
 
-          const result = yield* driver.commit(cwd, "Commit all", "", { stage: {} });
+          yield* writeTextFile(cwd, "src/main.ts", "export {};\n");
+          const result = yield* driver.commit(
+            fromSubdirectory ? path.join(cwd, "src") : cwd,
+            "Commit all",
+            "",
+            { stage: {} },
+          );
 
           assert.equal(result.commitSha, yield* git(cwd, ["rev-parse", "HEAD"]));
           assert.equal(yield* git(cwd, ["show", "HEAD:README.md"]), "commit this\nformatted");
