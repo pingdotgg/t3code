@@ -22,6 +22,13 @@ let files = new Map<string, Uint8Array<ArrayBuffer> | number>();
 let diskImage: DiskImageListing | null = null;
 let diskImageEntries: Promise<unknown> = Promise.resolve();
 const reply = (result: BinaryWorkerResult) => self.postMessage(result, { transfer: [] });
+let renewal: ((src: string | null) => void) | null = null;
+const renewSource = () =>
+  new Promise<string | null>((resolve) => {
+    renewal?.(null);
+    renewal = resolve;
+    reply({ type: "renew" });
+  });
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`;
 
 async function gunzipMember(bytes: Uint8Array<ArrayBuffer>, limit: number) {
@@ -238,7 +245,10 @@ function tarEntries(bytes: Uint8Array<ArrayBuffer>) {
   return listed;
 }
 
-async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, password?: string) {
+async function handle(
+  input: Exclude<BinaryWorkerRequest, { type: "unlock" | "renewed" }>,
+  password?: string,
+) {
   if (input.type === "entry" && diskImage) {
     // Reads finish out of order, but the viewer matches replies to requests by arrival order.
     const image = diskImage;
@@ -289,7 +299,10 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
     return;
   }
   if ("src" in input) {
-    const source = await httpByteSource(input.src, BINARY_PREVIEW_MAX_BYTES);
+    const source = await httpByteSource(input.src, BINARY_PREVIEW_MAX_BYTES, {
+      renew: renewSource,
+      changed: () => reply({ type: "changed" }),
+    });
     diskImage = await listDiskImage(source);
     reply({
       type: "archive",
@@ -378,5 +391,10 @@ async function handle(input: Exclude<BinaryWorkerRequest, { type: "unlock" }>, p
 
 const receive = previewUnlock(handle, reply, "preview-failed");
 self.addEventListener("message", (event: MessageEvent<BinaryWorkerRequest>) => {
+  if (event.data.type === "renewed") {
+    renewal?.(event.data.src);
+    renewal = null;
+    return;
+  }
   void receive(event.data);
 });
