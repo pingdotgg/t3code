@@ -12997,7 +12997,7 @@
   "1842ce4007861b8b": "Warte, bis sie startet. Öffne den Thread, wenn sie nicht startet.",
   "87b7716c683c41cc": "Warte auf die Meldung der Beobachtung oder beende sie im Thread.",
   "cfe3712014be9ef2": "Ein Thread unter diesem ist nicht als abgeschlossen bestätigt.",
-  "29f9ff41ceed2e9c": "Prüfe diesen Thread. Erledige ihn, wenn er abgeschlossen ist.",
   "bf7800cce6044e8c": "In diesem Thread ist kein Lauf aufgezeichnet.",
-  "db70ffa49219476e": "Lies die Nachrichten und entscheide, ob Arbeit nötig ist."
+  "db70ffa49219476e": "Lies die Nachrichten und entscheide, ob Arbeit nötig ist.",
+  "d0ded0b475de26ae": "Prüfe die Threads darunter."
 }

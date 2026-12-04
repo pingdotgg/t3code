@@ -12960,7 +12960,7 @@
   "1842ce4007861b8b": "Espera a que empiece. Abre el hilo si no empieza.",
   "87b7716c683c41cc": "Espera a que el seguimiento informe, o detenlo en el hilo.",
   "cfe3712014be9ef2": "Un hilo bajo este no está confirmado como terminado.",
-  "29f9ff41ceed2e9c": "Revisa ese hilo. Resuélvelo cuando haya terminado.",
   "bf7800cce6044e8c": "No hay ninguna ejecución registrada en este hilo.",
-  "db70ffa49219476e": "Lee los mensajes y decide si hace falta trabajo."
+  "db70ffa49219476e": "Lee los mensajes y decide si hace falta trabajo.",
+  "d0ded0b475de26ae": "Revisa los hilos que tiene debajo."
 }

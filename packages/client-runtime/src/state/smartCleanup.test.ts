@@ -71,6 +71,21 @@ const row = (
   pullRequests: [],
 });
 
+/** `heldThreadKeys`, with each thread list given as an array. */
+const heldKeys = (
+  environments: ReadonlyArray<
+    Omit<Parameters<typeof heldThreadKeys>[0][number], "threads"> & {
+      readonly threads: ReadonlyArray<OrchestrationV2ThreadShell>;
+    }
+  >,
+) =>
+  heldThreadKeys(
+    environments.map((environment) => ({
+      ...environment,
+      threads: new Map(environment.threads.map((entry) => [entry.id, entry] as const)),
+    })),
+  );
+
 const scanned = (
   environmentId: EnvironmentId,
   rows: ReadonlyArray<SmartCleanupRow>,
@@ -243,14 +258,13 @@ describe("withholdForThreadsUnder", () => {
     const parentKeys = (ids: ReadonlyArray<string>) =>
       new Set(ids.map((id) => threadKey({ environmentId: desk, threadId: ThreadId.make(id) })));
     const rows = taskRows;
-    const working = heldThreadKeys([
-      { environmentId: laptop, threads: tasks, rows, current: true },
-    ]);
+    const working = heldKeys([{ environmentId: laptop, threads: tasks, rows, current: true }]);
     expect(working).toEqual(parentKeys(["ready", "asks", "unassessed"]));
-    // With no report (it loads, it failed, or Smart cleanup is off there), no task is known done.
-    expect(
-      heldThreadKeys([{ environmentId: laptop, threads: tasks, rows, current: false }]),
-    ).toEqual(parentKeys(["ready", "asks", "unassessed", "idle"]));
+    // With no current report (it loads, it failed, or Smart cleanup is off there), nothing is
+    // known: not a task, and not what is under a settled task, which the list can leave out.
+    expect(heldKeys([{ environmentId: laptop, threads: tasks, rows, current: false }])).toEqual(
+      parentKeys(["ready", "asks", "unassessed", "idle", "settled"]),
+    );
 
     const parents = new Map(
       [
@@ -283,7 +297,7 @@ describe("heldThreadKeys", () => {
     const first = ThreadId.make("first");
     const second = ThreadId.make("second");
     const third = ThreadId.make("third");
-    const keys = heldThreadKeys([
+    const keys = heldKeys([
       { environmentId: desk, threads: [thread({ id: first })], rows: null, current: true },
       {
         environmentId: laptop,
@@ -332,7 +346,7 @@ describe("heldThreadKeys with a local subagent in the chain", () => {
       rootThreadId: top,
     };
     const held = (deskThreads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
-      heldThreadKeys([
+      heldKeys([
         {
           environmentId: desk,
           threads: deskThreads,
@@ -382,7 +396,7 @@ describe("heldThreadKeys with a nested thread that needs the user", () => {
         row("idle-child", "follows_parent", "alone"),
       ].map((entry) => [entry.threadId, entry] as const),
     );
-    const held = heldThreadKeys([{ environmentId: desk, threads: [], rows, current: true }]);
+    const held = heldKeys([{ environmentId: desk, threads: [], rows, current: true }]);
     const next = withholdForThreadsUnder(rows, (threadId) =>
       held.has(threadKey({ environmentId: desk, threadId })),
     );
@@ -396,6 +410,33 @@ describe("heldThreadKeys with a nested thread that needs the user", () => {
       alone: "pull_request_merged",
       "idle-child": "follows_parent",
     });
+  });
+});
+
+describe("heldThreadKeys with a row from before its thread was settled", () => {
+  it("does not hold the thread above a nested thread the server has settled", () => {
+    const rows = new Map(
+      [row("parent", "pull_request_merged"), row("nested", "failed", "parent")].map(
+        (entry) => [entry.threadId, entry] as const,
+      ),
+    );
+    const nested = (overrides: Partial<OrchestrationV2ThreadShell>) =>
+      thread({
+        id: ThreadId.make("nested"),
+        lineage: {
+          parentThreadId: ThreadId.make("parent"),
+          relationshipToParent: "subagent",
+          rootThreadId: ThreadId.make("parent"),
+        },
+        ...overrides,
+      });
+    const held = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+      heldKeys([{ environmentId: desk, threads, rows, current: true }]).size;
+
+    // The list leaves an idle nested thread out, so its row is what is known.
+    expect(held([])).toBe(1);
+    expect(held([nested({ status: "failed" })])).toBe(1);
+    expect(held([nested({ settledOverride: "settled", settledAt: assessedAt })])).toBe(0);
   });
 });
 

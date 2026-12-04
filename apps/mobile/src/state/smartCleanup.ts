@@ -8,7 +8,7 @@ import {
   environmentIdsAtom,
   environmentPresentations,
 } from "./presentation";
-import type { EnvironmentId, OrchestrationV2ThreadShell } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 
 import { environmentShell } from "./shell";
 import { environmentThreadShells, threadFamilies } from "./threads";
@@ -20,19 +20,25 @@ const threadListStatusAtom = Atom.family((environmentId: EnvironmentId) =>
   }),
 );
 
-const NO_THREADS: ReadonlyArray<OrchestrationV2ThreadShell> = [];
-// The list before the settles and snoozes this client shows ahead of the server's answer.
+// The list before the settles, snoozes and unpins this client shows ahead of the server's
+// answer. The index keeps its identity while the snapshot does.
 const confirmedThreadsAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get) => get(threadFamilies.snapshotAtom(environmentId))?.threads ?? NO_THREADS),
+  Atom.make(
+    (get) =>
+      new Map(
+        (get(threadFamilies.snapshotAtom(environmentId))?.threads ?? []).map(
+          (thread) => [thread.id, thread] as const,
+        ),
+      ),
+  ),
 );
 
 export const smartCleanup = createSmartCleanupAtoms(connectionAtomRuntime, {
   environmentIdsAtom,
   connectedEnvironmentIdsAtom,
   serverConfigsAtom: environmentPresentations.serverConfigsAtom,
-  liveThreadsAtom: environmentThreadShells.environmentThreadIndexAtom,
+  liveThreadsAtom: confirmedThreadsAtom,
   threadListStatusAtom,
-  confirmedThreadsAtom,
   hiddenThreadKeysAtom: environmentThreadShells.hiddenThreadKeysAtom,
   tagFilterActiveAtom: environmentThreadShells.anyEnvironmentHidingAtom,
 });

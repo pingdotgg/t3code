@@ -22290,7 +22290,7 @@
   "1842ce4007861b8b": "Wait for it to start. Open the thread if it does not.",
   "87b7716c683c41cc": "Wait for the watch to report, or stop it in the thread.",
   "cfe3712014be9ef2": "A thread under this one is not confirmed as done.",
-  "29f9ff41ceed2e9c": "Check that thread. Settle it when it is done.",
   "bf7800cce6044e8c": "No run is recorded in this thread.",
-  "db70ffa49219476e": "Read the messages and decide if work is needed."
+  "db70ffa49219476e": "Read the messages and decide if work is needed.",
+  "d0ded0b475de26ae": "Check the threads under it."
 }

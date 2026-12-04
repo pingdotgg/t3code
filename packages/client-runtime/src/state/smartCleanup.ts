@@ -149,15 +149,14 @@ export function visibleSmartCleanupRows(
 
 /**
  * Keys of the threads with a thread under them that is not known to be done: a nested thread, or
- * a task on this or another environment. A thread is done only when it has a row with no reason
- * of its own (`follows_parent`) and has not changed since. The report sees what the thread list
- * does not (a held message), so a missing report, row or match all count as not done.
+ * a task on this or another environment. A thread is done only when a current report has a row
+ * for it with no reason of its own (`follows_parent`) and it has not changed since. The report
+ * sees what the thread list does not (a held message), so anything less counts as not done.
  */
 export function heldThreadKeys(
   environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
-    /** As the server has confirmed them: a settle shown before its answer proves nothing. */
-    readonly threads: Iterable<OrchestrationV2ThreadShell>;
+    readonly threads: ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>;
     /** The rows listed for the environment, or null when it has none to list. */
     readonly rows: ReadonlyMap<ThreadId, SmartCleanupRow> | null;
     /** False while the rows are from before a rescan that runs or failed. */
@@ -173,9 +172,14 @@ export function heldThreadKeys(
       if (row.parentThreadId === null) continue;
       const parentKey = threadKey({ environmentId, threadId: row.parentThreadId });
       above.set(threadKey({ environmentId, threadId: row.threadId }), parentKey);
-      if (row.reason !== "follows_parent") keys.add(parentKey);
+      // A row with a reason of its own holds its parent, also a row from before a rescan. A
+      // thread the server has since settled asks nothing more.
+      const thread = threads.get(row.threadId);
+      if (row.reason !== "follows_parent" && (thread === undefined || isActive(thread))) {
+        keys.add(parentKey);
+      }
     }
-    for (const thread of threads) {
+    for (const thread of threads.values()) {
       const task = thread.delegatedFrom;
       const nestedUnder = isListedThreadLineage(thread.lineage)
         ? null
@@ -188,12 +192,15 @@ export function heldThreadKeys(
             : threadKey({ environmentId, threadId: nestedUnder });
       if (parentKey === null) continue;
       above.set(threadKey({ environmentId, threadId: thread.id }), parentKey);
+      // Without a current report, nothing on this machine vouches for a thread on another one:
+      // a settled task can have a thread under it that the list leaves out.
+      if (task !== undefined && task.environmentId !== environmentId && !current) {
+        keys.add(parentKey);
+        continue;
+      }
       // A settled thread still passes a hold up, but does not start one.
       if (!isActive(thread)) continue;
-      // Rows from before a rescan are what the environment still lists, so they serve for its
-      // own threads. They do not vouch for a task that another environment's row waits on.
-      const remote = task !== undefined && task.environmentId !== environmentId;
-      const row = remote && !current ? undefined : rows?.get(thread.id);
+      const row = current ? rows?.get(thread.id) : undefined;
       if (row?.reason !== "follows_parent" || liveRevision(thread) !== row.revision) {
         keys.add(parentKey);
       }
@@ -338,6 +345,10 @@ export function createSmartCleanupAtoms<R, E>(
         }
       >
     >;
+    /**
+     * The environment's threads as its server last confirmed them. A settle, snooze or unpin
+     * that a client shows before the answer must not release a row.
+     */
     readonly liveThreadsAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>;
@@ -348,13 +359,6 @@ export function createSmartCleanupAtoms<R, E>(
     readonly threadListStatusAtom: (
       environmentId: EnvironmentId,
     ) => Atom.Atom<"live" | "pending" | "failed">;
-    /**
-     * The environment's threads as its server last confirmed them, without the settles and
-     * snoozes a client shows before the answer.
-     */
-    readonly confirmedThreadsAtom: (
-      environmentId: EnvironmentId,
-    ) => Atom.Atom<ReadonlyArray<OrchestrationV2ThreadShell>>;
     /** Keys of the loaded threads the tag filter hides. The report lists none of them. */
     readonly hiddenThreadKeysAtom: Atom.Atom<ReadonlySet<string>>;
     /** Some environment hides tags, so a thread that is not loaded can be a hidden one. */
@@ -569,7 +573,7 @@ export function createSmartCleanupAtoms<R, E>(
         .filter((environmentId) => get(liveListAtom(environmentId)))
         .map((environmentId) => ({
           environmentId,
-          threads: get(options.confirmedThreadsAtom(environmentId)),
+          threads: get(options.liveThreadsAtom(environmentId)),
           // Only a machine with Smart cleanup on has a report to read.
           rows: scanned.has(environmentId) ? get(mergedRowsAtom(environmentId)) : null,
           current:

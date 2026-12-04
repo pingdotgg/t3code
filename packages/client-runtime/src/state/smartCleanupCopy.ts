@@ -97,7 +97,7 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
   },
   delegated_work: {
     why: msg("A thread under this one is not confirmed as done."),
-    next: msg("Check that thread. Settle it when it is done."),
+    next: msg("Check the threads under it."),
   },
   pull_request_open: {
     why: msg("The linked pull request is open."),

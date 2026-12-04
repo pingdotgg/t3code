@@ -12952,7 +12952,7 @@
   "1842ce4007861b8b": "Aguarde ela começar. Abra a thread se ela não começar.",
   "87b7716c683c41cc": "Aguarde o acompanhamento informar, ou pare-o na thread.",
   "cfe3712014be9ef2": "Uma thread abaixo desta não está confirmada como concluída.",
-  "29f9ff41ceed2e9c": "Verifique essa thread. Conclua-a quando ela terminar.",
   "bf7800cce6044e8c": "Nenhuma execução está registrada nesta thread.",
-  "db70ffa49219476e": "Leia as mensagens e decida se é preciso trabalhar."
+  "db70ffa49219476e": "Leia as mensagens e decida se é preciso trabalhar.",
+  "d0ded0b475de26ae": "Verifique as threads abaixo dela."
 }
