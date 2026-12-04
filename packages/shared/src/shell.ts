@@ -127,7 +127,8 @@ async function resolveSpawnExecutableWithNode(
         : undefined;
     for (const candidate of candidates) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
-      const candidatePath = path.join(normalizedPathEntry, candidate);
+      const cased = listedCandidateName(listing?.casedNames, candidate);
+      const candidatePath = path.join(normalizedPathEntry, cased);
       // Anchored before the probe: callers may launch it from another cwd or through a wrapper,
       // and the cwd can change while the probe waits.
       let probePath = candidatePath;
@@ -138,10 +139,7 @@ async function resolveSpawnExecutableWithNode(
           continue;
         }
       }
-      if (await isExecutable(probePath)) {
-        const cased = listedCandidateName(listing?.casedNames, candidate);
-        return cased === candidate ? probePath : path.join(normalizedPathEntry, cased);
-      }
+      if (await isExecutable(probePath)) return probePath;
     }
   }
   return undefined;
@@ -669,7 +667,8 @@ function isAbsentFromListing(names: ReadonlySet<string> | undefined, candidate: 
   );
 }
 
-// A case-folded probe can succeed under a spelling the directory does not hold.
+// Probe the directory's spelling: a case-sensitive directory holds only that one, and a
+// case-folded probe would otherwise return a spelling the directory does not hold.
 function listedCandidateName(
   casedNames: ReadonlySet<string> | undefined,
   candidate: string,
@@ -912,22 +911,14 @@ const findOnPath = Effect.fnUntraced(function* (
     }
     for (const candidate of commandCandidates) {
       if (isAbsentFromListing(listing?.names, candidate)) continue;
+      const cased = listedCandidateName(listing?.casedNames, candidate);
       // Probe what is returned: other relative entries stay relative, since the cached cwd
       // spelling goes stale when the directory is renamed.
       const match =
-        anchorsCwd && pathEntry === "."
-          ? path.join(cwd, candidate)
-          : path.join(pathEntry, candidate);
+        anchorsCwd && pathEntry === "." ? path.join(cwd, cased) : path.join(pathEntry, cased);
       if (yield* isExecutableFile(match, platform, windowsPathExtensions)) {
-        const cased = listedCandidateName(listing?.casedNames, candidate);
-        const returned =
-          cased === candidate
-            ? match
-            : anchorsCwd && pathEntry === "."
-              ? path.join(cwd, cased)
-              : path.join(pathEntry, cased);
-        matches.push(returned);
-        if (isLast(returned)) return matches;
+        matches.push(match);
+        if (isLast(match)) return matches;
         break;
       }
     }
