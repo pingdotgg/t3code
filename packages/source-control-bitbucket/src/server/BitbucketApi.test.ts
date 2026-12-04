@@ -996,7 +996,7 @@ it.effect("cuts a response short rather than reading an unbounded diff into memo
   ),
 );
 
-it.effect.each([401, 403, 429] as const)(
+it.effect.each([401, 403] as const)(
   "reports anonymous HTTP %s as authentication required without pausing public reads",
   (status) => {
     const { execute, layer } = makeLayer({
@@ -1010,7 +1010,13 @@ it.effect.each([401, 403, 429] as const)(
     return Effect.gen(function* () {
       const bitbucket = yield* BitbucketApi.BitbucketApi;
       const error = yield* Effect.flip(bitbucket.request({ method: "GET", url: "/private" }));
-      assert.deepInclude(error, { _tag: "BitbucketAuthenticationError", status });
+      assert.deepInclude(error, {
+        _tag: "BitbucketAuthenticationError",
+        status,
+        credentialed: false,
+        detail:
+          "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.",
+      });
       assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
       assert.deepStrictEqual(yield* bitbucket.request({ method: "GET", url: "/public" }), {
         body: '{"id":42}',
@@ -1020,14 +1026,71 @@ it.effect.each([401, 403, 429] as const)(
   },
 );
 
-it.effect.each([401, 403] as const)(
-  "reports authenticated HTTP %s as authentication required",
-  (status) =>
-    Effect.gen(function* () {
+it.effect.each([
+  [
+    401,
+    "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.",
+  ],
+  [403, "Your Bitbucket token can't access this repository or action."],
+] as const)("reports distinct failures for HTTP %s when a token was sent", ([status, detail]) =>
+  Effect.gen(function* () {
+    const bitbucket = yield* BitbucketApi.BitbucketApi;
+    const error = yield* Effect.flip(bitbucket.request({ method: "GET", url: "/private" }));
+    assert.deepInclude(error, {
+      _tag: "BitbucketAuthenticationError",
+      status,
+      credentialed: true,
+      detail,
+    });
+  }).pipe(Effect.provide(makeLayer({ response: () => new Response(null, { status }) }).layer)),
+);
+
+it.effect(
+  "pauses background reads after an anonymous 429 and keeps the authentication error",
+  () => {
+    const { execute, layer } = makeLayer({
+      env: { T3CODE_BITBUCKET_API_BASE_URL: "https://api.test.local/2.0" },
+      response: (request) =>
+        request.url.endsWith("/public")
+          ? Response.json({ id: 42 })
+          : new Response(null, { status: 429, headers: { "retry-after": "60" } }),
+    });
+
+    return Effect.gen(function* () {
       const bitbucket = yield* BitbucketApi.BitbucketApi;
-      const error = yield* Effect.flip(bitbucket.request({ method: "GET", url: "/private" }));
-      assert.deepInclude(error, { _tag: "BitbucketAuthenticationError", status });
-    }).pipe(Effect.provide(makeLayer({ response: () => new Response(null, { status }) }).layer)),
+      const privateRead = bitbucket.request({ method: "GET", url: "/private" });
+      const publicRead = bitbucket.request({ method: "GET", url: "/public" });
+      const authFailure: Partial<BitbucketApi.BitbucketAuthenticationError> = {
+        _tag: "BitbucketAuthenticationError",
+        status: 429,
+        credentialed: false,
+        retryAt: 60_000,
+        detail:
+          "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.",
+      };
+
+      assert.deepInclude(yield* Effect.flip(privateRead), authFailure);
+      assert.isUndefined(execute.mock.calls[0]?.[0].headers.authorization);
+      assert.deepInclude(yield* Effect.flip(publicRead), authFailure);
+      assert.strictEqual(execute.mock.calls.length, 1);
+
+      assert.deepInclude(
+        yield* Effect.flip(
+          privateRead.pipe(Effect.provideService(SourceControlRateLimit.Interactive, true)),
+        ),
+        authFailure,
+      );
+      assert.strictEqual(execute.mock.calls.length, 2);
+
+      yield* TestClock.adjust("59 seconds");
+      assert.deepInclude(yield* Effect.flip(publicRead), authFailure);
+      assert.strictEqual(execute.mock.calls.length, 2);
+
+      yield* TestClock.adjust("1 second");
+      assert.deepStrictEqual(yield* publicRead, { body: '{"id":42}', truncated: false });
+      assert.strictEqual(execute.mock.calls.length, 3);
+    }).pipe(Effect.provide(layer));
+  },
 );
 
 it.effect("pauses background reads after an authenticated 429 until retry-after passes", () => {

@@ -1,7 +1,10 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { heldPullRequestListEntriesAtom } from "@t3tools/client-runtime/state/pull-requests";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import {
   applyPullRequestFilterChange,
   pullRequestMenuFilters,
@@ -1299,6 +1302,9 @@ export function PullRequestsPage() {
   const listError = listQuery.error
     ? `${environmentLabels.get(listQuery.error.environmentId) || gt`Environment`}: ${listQuery.error.message}`
     : null;
+  const settingsEnvironmentId = pullRequestAuthenticationSettingsProvider(listQuery.error?.failure)
+    ? listQuery.error?.environmentId
+    : undefined;
   const carriedToNothing =
     shownCount === 0 &&
     typedQuery.length === 0 &&
@@ -1317,6 +1323,7 @@ export function PullRequestsPage() {
       ) : listError && shownCount === 0 ? (
         <PullRequestsUnavailableState
           error={listError}
+          {...(settingsEnvironmentId === undefined ? {} : { settingsEnvironmentId })}
           refreshing={listQuery.isPending}
           onRetry={listQuery.retry}
         />

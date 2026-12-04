@@ -4,6 +4,7 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
+  PullRequestOperationError,
   PullRequestUnavailableError,
   SourceControlProviderKind,
   ThreadId,
@@ -28,7 +29,7 @@ const { command, newThread, permissions, prepareThread, reads, shown } = vi.hois
   reads: { diff: [] as unknown[] },
   shown: {
     detail: null as PullRequestDetailView | null,
-    failure: null as PullRequestUnavailableError | null,
+    failure: null as PullRequestUnavailableError | PullRequestOperationError | null,
   },
 }));
 
@@ -198,13 +199,27 @@ it("links to the current machine's settings when Bitbucket authentication is req
     reason: "cli-unauthenticated",
     provider: SourceControlProviderKind.make("bitbucket"),
     requirement:
-      "Bitbucket isn't connected or your token lacks access. Add or update your Bitbucket token in Settings → Source control & issues.",
+      "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.",
   });
   await using screen = await render(panel(false, { ...detail, host: "bitbucket.org" }));
   await expect.element(screen.getByText(/Bitbucket isn't connected/)).toBeVisible();
   await expect
     .element(screen.getByRole("link", { name: "Open settings" }))
     .toHaveAttribute("href", "/settings/source-control?machine=environment");
+});
+
+it("shows the access error without a settings action when the Bitbucket token is forbidden", async () => {
+  setup();
+  shown.detail = null;
+  shown.failure = new PullRequestOperationError({
+    operation: "detail",
+    detail: "Your Bitbucket token can't access this repository or action.",
+  });
+  await using screen = await render(panel(false, { ...detail, host: "bitbucket.org" }));
+  await expect
+    .element(screen.getByText(/Your Bitbucket token can't access this repository or action\./))
+    .toBeVisible();
+  await expect.element(screen.getByRole("link", { name: "Open settings" })).not.toBeInTheDocument();
 });
 
 it.each([AuthSourceControlWriteScope, AuthOrchestrationOperateScope])(

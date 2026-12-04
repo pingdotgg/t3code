@@ -41,7 +41,7 @@ const CAPABILITIES: PullRequestCapabilities = {
 const UNAVAILABLE_REQUIREMENT = {
   missing:
     "Bitbucket needs API credentials on the server. Add them in Settings → Source control & issues.",
-  unauthenticated: BitbucketApi.BitbucketAuthenticationError.detail,
+  unauthenticated: (error: PullRequestProviderError) => error.detail,
 };
 
 /**
@@ -64,14 +64,16 @@ export function bitbucketViewerPermissions(input: {
 export function bitbucketProviderFailure(
   error: BitbucketPullRequestApi.BitbucketPullRequestApiError,
 ): PullRequestProviderFailure {
-  if (
-    error._tag === "BitbucketAuthenticationError" ||
-    error._tag === "SettingsSecretUnresolvedError"
-  ) {
+  if (error._tag === "BitbucketAuthenticationError") {
+    return { reason: error.credentialed && error.status === 403 ? "forbidden" : "unauthenticated" };
+  }
+  if (error._tag === "SettingsSecretUnresolvedError") {
     return { reason: "unauthenticated" };
   }
   if (error._tag === "SourceControlRateLimitPausedError") {
-    return { reason: "rate-limited", retryAt: error.retryAt };
+    return error.unauthenticatedDetail === undefined
+      ? { reason: "rate-limited", retryAt: error.retryAt }
+      : { reason: "unauthenticated" };
   }
   if (
     (error._tag === "BitbucketResponseError" || error._tag === "BitbucketResponseBodyReadError") &&
@@ -151,7 +153,8 @@ export const make = Effect.gen(function* () {
   ) => {
     const recover = () => Effect.succeed(fallback);
     return Effect.catchTags(read, {
-      BitbucketAuthenticationError: recover,
+      BitbucketAuthenticationError: (error) =>
+        error.status === 429 ? Effect.fail(error) : recover(),
       BitbucketResponseError: (error) => (error.status === 429 ? Effect.fail(error) : recover()),
       BitbucketUntrustedUrlError: recover,
       BitbucketRepositoryLocatorError: recover,

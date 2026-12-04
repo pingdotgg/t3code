@@ -2,6 +2,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
 import {
   EnvironmentId,
   ProjectId,
+  PullRequestUnavailableError,
   SourceControlProviderKind,
   type PullRequestListResult,
 } from "@t3tools/contracts";
@@ -39,7 +40,11 @@ const prPageState = vi.hoisted(() => ({
       truncatedEnvironments: [],
       refinedProjectKeys: new Set<string>(),
     } as MergedPullRequestList,
-    error: null,
+    error: null as {
+      environmentId: EnvironmentId;
+      message: string;
+      failure: unknown;
+    } | null,
     isPending: false,
     observations: [],
     refresh: () => {},
@@ -367,6 +372,33 @@ describe("PullRequestsPage shortcuts", () => {
       expect(panel.surfaces).toHaveLength(1);
     });
   });
+});
+
+it("opens the failed list environment's settings for a Bitbucket authentication error", async () => {
+  const previousError = prPageState.hostList.error;
+  using _restore = {
+    [Symbol.dispose]: () => {
+      prPageState.hostList.error = previousError;
+    },
+  };
+  const failure = new PullRequestUnavailableError({
+    reason: "cli-unauthenticated",
+    provider: SourceControlProviderKind.make("bitbucket"),
+    requirement:
+      "Bitbucket rejected the configured credentials. Check them in Settings → Source control & issues.",
+  });
+  prPageState.hostList.error = {
+    environmentId: EnvironmentId.make("env-1"),
+    message: failure.message,
+    failure,
+  };
+  await using screen = await render(<PullRequestsPage />);
+  await expect
+    .element(screen.getByText(/Bitbucket rejected the configured credentials/))
+    .toBeVisible();
+  await expect
+    .element(screen.getByRole("link", { name: "Open settings" }))
+    .toHaveAttribute("href", "/settings/source-control?machine=env-1");
 });
 
 describe("PullRequestsPage host filter", () => {

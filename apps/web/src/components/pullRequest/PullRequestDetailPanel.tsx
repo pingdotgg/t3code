@@ -16,7 +16,6 @@ import {
 import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
-  PullRequestUnavailableError,
   type EnvironmentId,
   type PullRequestAction,
   type PullRequestDetail,
@@ -50,7 +49,6 @@ import {
   useState,
 } from "react";
 import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from "gt-react";
-import * as Schema from "effect/Schema";
 
 import { m } from "~/i18n/messages";
 
@@ -82,7 +80,10 @@ import { useAtomCommand } from "~/state/use-atom-command";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
 import { pullRequestCompletionScope } from "./PullRequestMarkdownTextarea";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
-import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import {
+  pullRequestAuthenticationSettingsProvider,
+  sourceControlClients,
+} from "@t3tools/client-runtime/source-control-clients";
 import { PullRequestThreadLinks } from "./PullRequestThreadLinks";
 import { vcsEnvironment } from "~/state/vcs";
 import { RelativeTime } from "~/components/RelativeTime";
@@ -374,8 +375,6 @@ function linkedTab(anchor: PullRequestAnchor | null): PullRequestDetailTab | nul
       return null;
   }
 }
-
-const isPullRequestUnavailable = Schema.is(PullRequestUnavailableError);
 
 // The Summary restores its scroll on remount; a header left expanded would condense over the
 // restored position and its scroll compensation would move the view.
@@ -1663,10 +1662,7 @@ export function PullRequestDetailPanel({
   }
 
   const detailFailure = detailQuery.failure;
-  const needsBitbucketSettings =
-    isPullRequestUnavailable(detailFailure) &&
-    detailFailure.provider === "bitbucket" &&
-    detailFailure.reason === "cli-unauthenticated";
+  const settingsProvider = pullRequestAuthenticationSettingsProvider(detailFailure);
 
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col bg-background">
@@ -2253,7 +2249,7 @@ export function PullRequestDetailPanel({
                   )}, or this account can't see it.`,
                 }
               : { error: detailQuery.error })}
-            {...(needsBitbucketSettings ? { settingsEnvironmentId: environmentId } : {})}
+            {...(settingsProvider === undefined ? {} : { settingsEnvironmentId: environmentId })}
             refreshing={detailQuery.isPending}
             onRetry={refreshDetail}
             {...(unavailableHostUrl

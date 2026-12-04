@@ -328,6 +328,7 @@ function makeService(input: {
   readonly resolveHandle?: SourceControlProviderRegistry.SourceControlProviderRegistry["Service"]["resolveHandle"];
   readonly resolveRepositoryIdentity?: RepositoryIdentityResolver.RepositoryIdentityResolver["Service"]["resolve"];
   readonly onProjectRead?: () => void;
+  readonly rateLimits?: SourceControlRateLimit.SourceControlRateLimit["Service"];
 }) {
   // Build in the test scope; per-call Effect.provide would close the marks database on service acquisition.
   return Effect.flatMap(
@@ -366,7 +367,9 @@ function makeService(input: {
         Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
           resolve: input.resolveRepositoryIdentity ?? (() => Effect.succeed(null)),
         }),
-        SourceControlRateLimit.layer,
+        input.rateLimits === undefined
+          ? SourceControlRateLimit.layer
+          : Layer.succeed(SourceControlRateLimit.SourceControlRateLimit, input.rateLimits),
         PullRequestFilesViewed.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
         Layer.effect(PullRequestReadCache.PullRequestReadCache, PullRequestReadCache.make).pipe(
           Layer.provide(KeyValueStore.layerMemory),
@@ -5594,6 +5597,63 @@ it.effect("pauses uncached activity on a host after one activity read is rate li
     });
     assert.strictEqual(activityReads, 1);
   }),
+);
+
+it.effect(
+  "keeps the authentication error when background reads are paused after an anonymous 429",
+  () =>
+    Effect.gen(function* () {
+      const provider = SourceControlProviderKind.make("bitbucket");
+      const host = "bitbucket.org";
+      const detail =
+        "Bitbucket isn't connected. Add your Bitbucket token in Settings → Source control & issues.";
+      const rateLimits = yield* SourceControlRateLimit.make;
+      yield* rateLimits.recordRateLimit({
+        provider,
+        host,
+        lease: 0,
+        retryAt: 60_000,
+        unauthenticatedDetail: detail,
+      });
+      const service = yield* makeService({
+        projects: [
+          project({
+            id: "p1",
+            title: "web",
+            workspaceRoot: "/repo",
+            repository: "acme/web",
+            provider: "bitbucket",
+            host,
+          }),
+        ],
+        providers: [
+          fakePullRequestProvider(provider, {
+            unavailableRequirement: {
+              missing: "Bitbucket needs credentials.",
+              unauthenticated: (error) => error.detail,
+            },
+            getChangeRequestActivity: () => Effect.die("A paused read must not call the provider"),
+            getViewer: () => Effect.die("A paused viewer read must not call the provider"),
+          }),
+        ],
+        rateLimits,
+      });
+      const failure = yield* Effect.flip(
+        service.activity({ projectId: "p1" as ProjectId, repository: "acme/web", number: 1 }),
+      );
+      expect(failure).toMatchObject({
+        _tag: "PullRequestUnavailableError",
+        reason: "cli-unauthenticated",
+        provider,
+        requirement: detail,
+      });
+      expect(yield* Effect.flip(service.list({ state: "open" }))).toMatchObject({
+        _tag: "PullRequestUnavailableError",
+        reason: "cli-unauthenticated",
+        provider,
+        requirement: detail,
+      });
+    }),
 );
 
 it.effect("authorizes cold source reads with paginated paths without fetching patch hunks", () =>
