@@ -103,6 +103,7 @@ function makeTestAdapter(input: {
   readonly capabilities: OrchestrationV2ProviderCapabilities;
   readonly modelSelection: ModelSelection;
   readonly responseByRunOrdinal: Readonly<Record<number, string>>;
+  readonly initialCommandOutputs?: ReadonlyArray<string>;
   readonly responseByThreadId?: Readonly<Record<string, Readonly<Record<number, string>>>>;
   readonly capturedTurns: Ref.Ref<ReadonlyArray<CapturedTurn>>;
   readonly injectedHistory?: Ref.Ref<ReadonlyArray<unknown>>;
@@ -487,6 +488,34 @@ function makeTestAdapter(input: {
                     streaming: false,
                   },
                 },
+                ...(turnInput.runOrdinal === 1
+                  ? (input.initialCommandOutputs ?? []).map(
+                      (output, index): ProviderAdapter.ProviderAdapterV2Event => ({
+                        type: "turn_item.updated",
+                        driver: input.driver,
+                        turnItem: {
+                          id: TurnItemId.make(`turn-item:${turnInput.threadId}:command:${index}`),
+                          threadId: turnInput.threadId,
+                          runId: turnInput.runId,
+                          nodeId: turnInput.rootNodeId,
+                          providerThreadId: turnInput.providerThread.id,
+                          providerTurnId,
+                          nativeItemRef: null,
+                          parentItemId: null,
+                          ordinal: turnInput.runOrdinal * 100 + 10 + index,
+                          status: "completed",
+                          title: "Command output",
+                          startedAt: eventTime,
+                          completedAt: eventTime,
+                          updatedAt: eventTime,
+                          type: "command_execution",
+                          input: `check-component ${index}`,
+                          output,
+                          exitCode: 0,
+                        },
+                      }),
+                    )
+                  : []),
                 {
                   type: "turn.terminal",
                   driver: input.driver,
@@ -1213,6 +1242,8 @@ describe("orchestration v2 provider switching", () => {
     "turn-start",
     "injection",
     "large-missed-request",
+    "trimmed-command-history",
+    "untrimmed-handoff-target-retry",
     "exhausted-target-retry",
   ] as const)(
     "recovers %s failure without duplicating history in the same native thread",
@@ -1223,6 +1254,8 @@ describe("orchestration v2 provider switching", () => {
         const injectedHistory = yield* Ref.make<ReadonlyArray<unknown>>([]);
         const failOnce = yield* Ref.make(true);
         const generation = yield* Ref.make(0);
+        const verbose = failure === "trimmed-command-history";
+        const commandOutput = `${"build output\n".repeat(2_500)}\nComponent checks passed`;
         const layerRegistry = ProviderAdapterRegistry.layerFromAdapters([
           makeTestAdapter({
             instanceId: CODEX_MODEL_SELECTION.instanceId,
@@ -1230,6 +1263,7 @@ describe("orchestration v2 provider switching", () => {
             capabilities: CodexProviderCapabilitiesV2,
             modelSelection: CODEX_MODEL_SELECTION,
             responseByRunOrdinal: { 1: "Original partial work" },
+            ...(verbose ? { initialCommandOutputs: Array<string>(24).fill(commandOutput) } : {}),
             capturedTurns,
           }),
           makeTestAdapter({
@@ -1241,7 +1275,7 @@ describe("orchestration v2 provider switching", () => {
             capturedTurns,
             injectedHistory,
             nativeThreadGeneration: generation,
-            getModelContextWindow: () => 32_000,
+            getModelContextWindow: () => (verbose ? 200_000 : 32_000),
             ...(failure !== "injection"
               ? { failStartOnce: failOnce }
               : { failInjectionOnce: failOnce }),
@@ -1311,6 +1345,28 @@ describe("orchestration v2 provider switching", () => {
             failure !== "injection" ? "injected" : "pending",
           );
           const historyBeforeRetry = (yield* Ref.get(injectedHistory)).length;
+          if (verbose) {
+            const deliveredHistory = yield* encodeJson(yield* Ref.get(injectedHistory));
+            assert.include(deliveredHistory, "Component checks passed");
+            assert.notInclude(deliveredHistory, "build output\\n".repeat(200));
+          }
+          if (failure === "untrimmed-handoff-target-retry") {
+            const history = failedHandoff.history!;
+            const text = commandOutput.repeat(4);
+            const messages = history.messages.map((m) => ({ ...m, text: m.text + text }));
+            yield* (yield* EventSink.EventSinkV2).write({
+              events: [
+                {
+                  id: EventId.make("untrimmed-stored-handoff"),
+                  type: "context-handoff.updated",
+                  threadId,
+                  runId: failedHandoff.targetRunId,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...failedHandoff, history: { ...history, messages } },
+                },
+              ],
+            });
+          }
           if (failure === "exhausted-target-retry") {
             const target = failed.providerThreads.find(
               (thread) => thread.providerInstanceId === CLAUDE_MODEL_SELECTION.instanceId,
@@ -1334,7 +1390,10 @@ describe("orchestration v2 provider switching", () => {
           const retried = yield* orchestrator.getThreadProjection(threadId);
           const lastTurn = (yield* Ref.get(capturedTurns)).at(-1)!;
           assert.equal(lastTurn.text, retryText);
-          if (failure !== "injection" && failure !== "exhausted-target-retry") {
+          if (verbose) {
+            assert.equal(lastTurn.nativeThreadId, failedHandoff.delivery?.nativeThreadId);
+          }
+          if (failure !== "injection" && !failure.endsWith("target-retry")) {
             const delta = yield* encodeJson(
               (yield* Ref.get(injectedHistory)).slice(historyBeforeRetry),
             );
