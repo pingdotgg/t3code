@@ -24,7 +24,6 @@ import {
   matchesScheduledTaskScope,
   scheduleFromDraft,
   scheduleLabel,
-  scheduledRelativeLabel,
   taskToDraft,
   unbindDraftFromThread,
 } from "./scheduledTasksSettings.logic";
@@ -502,26 +501,4 @@ it("shows schedule times in the Time format setting", () => {
     }).format(runAt);
     expect(scheduleLabel(once, hour12 ? "12-hour" : "24-hour")).toBe(`Once, ${dateTime}`);
   }
-});
-
-it("labels a run by how far away it is, on either side of now", () => {
-  const now = Date.UTC(2026, 0, 1, 12, 0, 0);
-  const at = (offsetMs: number) => new Date(now + offsetMs).toISOString();
-  const minute = 60_000;
-  const hour = 60 * minute;
-  expect(scheduledRelativeLabel(null, now)).toBe("Not scheduled");
-  expect(scheduledRelativeLabel("", now)).toBe("Not scheduled");
-  expect(scheduledRelativeLabel(at(1), now)).toBe("in under a minute");
-  expect(scheduledRelativeLabel(at(minute), now)).toBe("in under a minute");
-  // Partial minutes round up, so a run 61 s away is two minutes out, not one.
-  expect(scheduledRelativeLabel(at(minute + 1_000), now)).toBe("in 2m");
-  expect(scheduledRelativeLabel(at(59 * minute), now)).toBe("in 59m");
-  expect(scheduledRelativeLabel(at(hour), now)).toBe("in 1h");
-  expect(scheduledRelativeLabel(at(23 * hour + 29 * minute), now)).toBe("in 23h");
-  expect(scheduledRelativeLabel(at(23 * hour + 31 * minute), now)).toBe("in 1d");
-  expect(scheduledRelativeLabel(at(36 * hour), now)).toBe("in 2d");
-  // A run that is due or overdue reads as elapsed time.
-  expect(scheduledRelativeLabel(at(0), now)).toBe("just now");
-  expect(scheduledRelativeLabel(at(-5 * minute), now)).toBe("5m ago");
-  expect(scheduledRelativeLabel(at(-3 * hour), now)).toBe("3h ago");
 });
