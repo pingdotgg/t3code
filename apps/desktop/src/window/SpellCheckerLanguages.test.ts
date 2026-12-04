@@ -21,6 +21,7 @@ describe("resolveSpellCheckerLanguages", () => {
     expect(resolveSpellCheckerLanguages(["en-US"], ["fr-CA", "de-AT"], AVAILABLE)).toEqual([
       "fr",
       "de-DE",
+      "en-US",
     ]);
   });
 
@@ -33,14 +34,23 @@ describe("resolveSpellCheckerLanguages", () => {
     ]);
   });
 
-  it("keeps a list the user already changed", () => {
-    expect(resolveSpellCheckerLanguages(["en-AU"], ["en-GB"], AVAILABLE)).toBeUndefined();
-    expect(resolveSpellCheckerLanguages(["en-US", "fr"], ["en-GB"], AVAILABLE)).toBeUndefined();
+  it("follows the OS languages when they change after an earlier launch", () => {
+    expect(resolveSpellCheckerLanguages(["sv"], ["sv-SE", "en-US"], ["en-US", "sv"])).toEqual([
+      "sv",
+      "en-US",
+    ]);
+    expect(resolveSpellCheckerLanguages(["fr", "en-US"], ["en-US"], AVAILABLE)).toEqual(["en-US"]);
   });
 
   it("leaves the session alone when nothing changes or matches", () => {
     expect(resolveSpellCheckerLanguages(["en-US"], ["en-US"], AVAILABLE)).toBeUndefined();
     expect(resolveSpellCheckerLanguages(["en-US"], ["tlh"], AVAILABLE)).toBeUndefined();
     expect(resolveSpellCheckerLanguages(["en-US"], [], AVAILABLE)).toBeUndefined();
+    expect(resolveSpellCheckerLanguages(["fr", "en-US"], ["fr-FR"], AVAILABLE)).toBeUndefined();
+  });
+
+  it("keeps English spellcheck when the OS lists only a non-English language", () => {
+    // Windows set to Swedish only with the app in English; Chromium has en-US and sv.
+    expect(resolveSpellCheckerLanguages(["en-US"], ["sv-SE"], ["en-US", "sv"])).toContain("en-US");
   });
 });
