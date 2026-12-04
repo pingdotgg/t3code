@@ -1,15 +1,19 @@
+import {
+  managedNightlyDeniedMessage,
+  managedUpdatesDenial,
+} from "@t3tools/client-runtime/contract-labels";
 import type { ServerUpdateState } from "@t3tools/client-runtime/state/server";
 import {
   type DesktopUpdateChannel,
   type EnvironmentId,
-  managedNightlyDeniedMessage,
-  managedUpdatesDenial,
   type ServerConfig,
   type ServerSelfUpdateCapability,
 } from "@t3tools/contracts";
 import { cliReleaseChannelOf, desktopUpdateChannelOf } from "@t3tools/shared/cliRelease";
 import { compareSemverVersions } from "@t3tools/shared/semver";
+import { msg, plural, part } from "gt-react";
 
+import { m, type MessageResolver } from "~/i18n/messages";
 import {
   resolveServerSelfUpdateCapability,
   resolveVersionMismatch,
@@ -26,6 +30,10 @@ export interface UpdateEverythingMachine {
     readonly managedPolicy?: ServerConfig["managedPolicy"];
   } | null;
   readonly connected: boolean;
+  /** Why the connection is down, when it says, in the active language. */
+  readonly connectionError?: string | null;
+  /** The saved connection is switched off in Settings, so it never connects. */
+  readonly turnedOff?: boolean;
   readonly hostedByThisApp: boolean;
   readonly canMaintain: boolean;
   readonly updateState: ServerUpdateState;
@@ -66,12 +74,30 @@ export interface SkippedMachine {
   readonly reason: string;
 }
 
+// Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
+// fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
+const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
+
+/** The registry can know a release this app's own check has not found yet. Only a newer release on
+ * the app's track raises the version servers move to. */
+export function resolveFleetTargetVersion(
+  appTarget: string,
+  registryVersion: string | null,
+): string {
+  return registryVersion !== null &&
+    cliReleaseChannelOf(registryVersion) === cliReleaseChannelOf(appTarget) &&
+    compareSemverVersions(registryVersion, appTarget) > 0
+    ? registryVersion
+    : appTarget;
+}
+
 /** Skip current and app-hosted servers; the latter update with the app and would relaunch mid-run.
  * Desktop-managed servers use their own feed. Each server's updater checks that it can install the
  * release before it restarts, so no registry precheck runs here. */
 export function collectServerUpdateTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   targetVersion: string,
+  resolve: MessageResolver = m,
 ): {
   readonly targets: ServerUpdateTarget[];
   readonly skipped: SkippedMachine[];
@@ -89,15 +115,16 @@ export function collectServerUpdateTargets(
     }
     const skip = (reason: string) =>
       skipped.push({ environmentId: machine.environmentId, label: machine.label, reason });
-    const unavailable = unavailableReason(machine);
+    const unavailable = unavailableReason(machine, resolve);
     if (config === null || unavailable !== null) {
-      skip(unavailable ?? "not connected");
+      skip(unavailable ?? resolve(msg("not connected")));
       continue;
     }
     const selfUpdate = resolveServerSelfUpdateCapability(config);
     const managedDenial = managedMachineUpdateDenial(
       config,
       selfUpdate === "desktop-managed" ? undefined : targetVersion,
+      resolve,
     );
     if (managedDenial !== undefined) {
       skip(managedDenial);
@@ -105,11 +132,11 @@ export function collectServerUpdateTargets(
     }
     const desktopAppUpdate = supportsDesktopAppUpdate(config);
     if (selfUpdate === null) {
-      skip("needs a manual update");
+      skip(resolve(msg("needs a manual update")));
       continue;
     }
     if (selfUpdate === "desktop-managed" && !desktopAppUpdate) {
-      skip("needs a newer desktop app");
+      skip(resolve(UPDATE_ON_THAT_MACHINE));
       continue;
     }
     const serverChannel = cliReleaseChannelOf(config.environment.serverVersion);
@@ -119,7 +146,7 @@ export function collectServerUpdateTargets(
       serverChannel !== cliReleaseChannelOf(targetVersion) &&
       (selfUpdate !== "desktop-managed" || serverChannel === "stable")
     ) {
-      skip(`on the ${serverChannel} channel`);
+      skip(resolve(msg`on the ${{ channel: serverChannel }} channel`));
       continue;
     }
     const target: ServerUpdateTarget = {
@@ -135,10 +162,24 @@ export function collectServerUpdateTargets(
   return { targets, skipped };
 }
 
-function unavailableReason(machine: UpdateEverythingMachine): string | null {
-  if (machine.serverConfig === null || !machine.connected) return "not connected";
-  if (!machine.canMaintain) return "no permission";
-  if (machine.updateState.status === "running") return "already updating";
+function unavailableReason(
+  machine: UpdateEverythingMachine,
+  resolve: MessageResolver,
+): string | null {
+  if (machine.turnedOff === true) {
+    return resolve(
+      msg({ context: "why a server update was skipped: its saved connection is off" })`turned off`,
+    );
+  }
+  if (!machine.connected) return machine.connectionError ?? resolve(msg("not connected"));
+  if (machine.serverConfig === null)
+    return resolve(
+      msg({
+        context: "why a server update was skipped: its settings have not arrived yet",
+      })`still loading`,
+    );
+  if (!machine.canMaintain) return resolve(msg("no permission"));
+  if (machine.updateState.status === "running") return resolve(msg("already updating"));
   return null;
 }
 
@@ -149,31 +190,79 @@ export interface ChannelSwitchRelease {
   readonly databaseMigration: number | undefined;
 }
 
-export const channelSwitchLabel = (channel: DesktopUpdateChannel) =>
-  channel === "nightly" ? "Nightly" : "Stable";
+/** Components pass `useMessages()` so labels follow a language switch. */
+export const channelSwitchLabel = (channel: DesktopUpdateChannel, resolve: MessageResolver = m) =>
+  channel === "nightly"
+    ? resolve(msg({ context: "release track" })`Nightly`)
+    : resolve(msg({ context: "release track" })`Stable`);
 
 /** Stable and Nightly each build their own commits, so either can hold migrations the other lacks.
  * Crossing tracks needs proof that the target release knows every migration the database holds. */
 const crossesTrack = (fromVersion: string, release: ChannelSwitchRelease) =>
   desktopUpdateChannelOf(fromVersion) !== release.channel;
 
+type ChannelSwitchBlock = "server-predates-checks" | "release-predates-checks" | "unsupported";
+
+function channelSwitchBlock(
+  fromVersion: string,
+  release: ChannelSwitchRelease,
+  currentMigration: number | undefined,
+): ChannelSwitchBlock | null {
+  if (!crossesTrack(fromVersion, release)) return null;
+  // Servers and releases from before this check report no migration number.
+  if (currentMigration === undefined) return "server-predates-checks";
+  if (release.databaseMigration === undefined) return "release-predates-checks";
+  return currentMigration > release.databaseMigration ? "unsupported" : null;
+}
+
 function channelSwitchBlockReason(
   fromVersion: string,
   release: ChannelSwitchRelease,
   currentMigration: number | undefined,
+  resolve: MessageResolver,
 ): string | null {
-  if (!crossesTrack(fromVersion, release)) return null;
-  const from = channelSwitchLabel(desktopUpdateChannelOf(fromVersion));
-  // Servers and releases from before this check report no migration number.
-  if (currentMigration === undefined) {
-    return `its server predates database checks; update it on ${from} first`;
+  const block = channelSwitchBlock(fromVersion, release, currentMigration);
+  if (block === null) return null;
+  const from = channelSwitchLabel(desktopUpdateChannelOf(fromVersion), resolve);
+  const to = channelSwitchLabel(release.channel, resolve);
+  const version = release.version;
+  switch (block) {
+    case "server-predates-checks":
+      return resolve(msg`its server predates database checks; update it on ${{ from }} first`);
+    case "release-predates-checks":
+      return resolve(
+        msg`${{ version }} predates database checks; wait for a newer ${{ to }} release`,
+      );
+    case "unsupported":
+      return resolve(
+        msg`its database has changes ${{ version }} does not support yet; stay on ${{ from }} until ${{ to }} has them`,
+      );
   }
-  if (release.databaseMigration === undefined) {
-    return `${release.version} predates database checks; wait for a newer ${channelSwitchLabel(release.channel)} release`;
+}
+
+function localChannelSwitchBlockReason(
+  fromVersion: string,
+  release: ChannelSwitchRelease,
+  block: ChannelSwitchBlock,
+  resolve: MessageResolver,
+): string {
+  const from = channelSwitchLabel(desktopUpdateChannelOf(fromVersion), resolve);
+  const to = channelSwitchLabel(release.channel, resolve);
+  const version = release.version;
+  switch (block) {
+    case "server-predates-checks":
+      return resolve(
+        msg`This app cannot switch: its server predates database checks; update it on ${{ from }} first.`,
+      );
+    case "release-predates-checks":
+      return resolve(
+        msg`This app cannot switch: ${{ version }} predates database checks; wait for a newer ${{ to }} release.`,
+      );
+    case "unsupported":
+      return resolve(
+        msg`This app cannot switch: its database has changes ${{ version }} does not support yet; stay on ${{ from }} until ${{ to }} has them.`,
+      );
   }
-  return currentMigration > release.databaseMigration
-    ? `its database has changes ${release.version} does not support yet; stay on ${from} until ${channelSwitchLabel(release.channel)} has them`
-    : null;
 }
 
 /** This app's reinstall restarts every server it hosts, so each of their databases must allow the
@@ -189,6 +278,7 @@ export function localSwitchBlockReason(
   }>,
   backendCount: number,
   localEnvironmentEnabled: boolean,
+  resolve: MessageResolver = m,
 ): string | null {
   if (!localEnvironmentEnabled || !crossesTrack(appVersion, release)) return null;
   if (
@@ -196,13 +286,18 @@ export function localSwitchBlockReason(
     hosted.length < backendCount ||
     hosted.some((server) => !server.connected)
   ) {
-    return "its server is not connected, so its database cannot be checked";
+    return resolve(
+      msg(
+        "This app cannot switch: its server is not connected, so its database cannot be checked.",
+      ),
+    );
   }
-  return (
-    hosted
-      .map((server) => channelSwitchBlockReason(appVersion, release, server.databaseMigration))
-      .find((reason) => reason !== null) ?? null
-  );
+  const block = hosted
+    .map((server) => channelSwitchBlock(appVersion, release, server.databaseMigration))
+    .find((reason): reason is ChannelSwitchBlock => reason !== null);
+  return block === undefined
+    ? null
+    : localChannelSwitchBlockReason(appVersion, release, block, resolve);
 }
 
 /**
@@ -212,15 +307,16 @@ export function localSwitchBlockReason(
 function managedMachineUpdateDenial(
   config: NonNullable<UpdateEverythingMachine["serverConfig"]>,
   targetVersion: string | undefined,
+  resolve: MessageResolver,
 ): string | undefined {
   const policy = config.managedPolicy;
   return (
-    managedUpdatesDenial(policy) ??
+    managedUpdatesDenial(policy, resolve) ??
     (policy !== undefined &&
     policy.limits?.updates?.allowNightly === false &&
     targetVersion !== undefined &&
     cliReleaseChannelOf(targetVersion) !== "stable"
-      ? managedNightlyDeniedMessage(policy.organization)
+      ? managedNightlyDeniedMessage(policy.organization, resolve)
       : undefined)
   );
 }
@@ -230,6 +326,7 @@ function managedMachineUpdateDenial(
 export function collectChannelSwitchTargets(
   machines: ReadonlyArray<UpdateEverythingMachine>,
   release: ChannelSwitchRelease,
+  resolve: MessageResolver = m,
 ): { readonly targets: ServerUpdateTarget[]; readonly skipped: SkippedMachine[] } {
   const targets: ServerUpdateTarget[] = [];
   const skipped: SkippedMachine[] = [];
@@ -260,28 +357,28 @@ export function collectChannelSwitchTargets(
       sameTrack &&
       resolveVersionMismatch(serverVersion, release.version) === null
     ) {
-      const move = trackSwitchMove(config, true);
+      const move = trackSwitchMove(config, true, resolve);
       if (
         !("skip" in move) &&
         move.selfUpdate === "desktop-managed" &&
-        unavailableReason(machine) === null &&
-        managedMachineUpdateDenial(config, release.version) === undefined
+        unavailableReason(machine, resolve) === null &&
+        managedMachineUpdateDenial(config, release.version, resolve) === undefined
       ) {
         targets.push({ ...target(move.selfUpdate, serverVersion), trackOnly: true });
       }
       continue;
     }
-    const unavailable = unavailableReason(machine);
+    const unavailable = unavailableReason(machine, resolve);
     if (config === null || serverVersion === undefined || unavailable !== null) {
-      skip(unavailable ?? "not connected");
+      skip(unavailable ?? resolve(msg("not connected")));
       continue;
     }
-    const managedDenial = managedMachineUpdateDenial(config, release.version);
+    const managedDenial = managedMachineUpdateDenial(config, release.version, resolve);
     if (managedDenial !== undefined) {
       skip(managedDenial);
       continue;
     }
-    const move = trackSwitchMove(config, sameTrack);
+    const move = trackSwitchMove(config, sameTrack, resolve);
     if ("skip" in move) {
       skip(move.skip);
       continue;
@@ -290,6 +387,7 @@ export function collectChannelSwitchTargets(
       serverVersion,
       release,
       config.environment.databaseMigration,
+      resolve,
     );
     if (blocked !== null) {
       skip(blocked);
@@ -301,7 +399,9 @@ export function collectChannelSwitchTargets(
       compareSemverVersions(release.version, serverVersion) <= 0
     ) {
       skip(
-        `run \`t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade\` there`,
+        resolve(
+          msg`run \`${{ command: `t3 update --channel ${release.channel === "nightly" ? "nightly" : "stable"} --allow-downgrade` }}\` there`,
+        ),
       );
       continue;
     }
@@ -320,7 +420,7 @@ export function awaitsTrackSwitch(
     !machine.hostedByThisApp &&
     config !== null &&
     !isOnTrack(config.environment.serverVersion, channel) &&
-    !("skip" in trackSwitchMove(config, false))
+    !("skip" in trackSwitchMove(config, false, m))
   );
 }
 
@@ -332,19 +432,24 @@ function isOnTrack(version: string, channel: DesktopUpdateChannel): boolean {
 function trackSwitchMove(
   config: NonNullable<UpdateEverythingMachine["serverConfig"]>,
   sameTrack: boolean,
+  resolve: MessageResolver,
 ): { readonly selfUpdate: ServerSelfUpdateCapability } | { readonly skip: string } {
   if (cliReleaseChannelOf(config.environment.serverVersion) === "preview") {
-    return { skip: "runs a preview build" };
+    return { skip: resolve(msg("runs a preview build")) };
   }
   const selfUpdate = resolveServerSelfUpdateCapability(config);
-  if (selfUpdate === null) return { skip: "needs a manual update" };
+  if (selfUpdate === null) return { skip: resolve(msg("needs a manual update")) };
   if (selfUpdate !== "desktop-managed") return { selfUpdate };
   if (config.environment.capabilities.desktopAppChannelSwitch !== true) {
-    return { skip: "needs a newer desktop app" };
+    return {
+      skip: resolve(
+        sameTrack ? UPDATE_ON_THAT_MACHINE : msg("change the update track on that machine"),
+      ),
+    };
   }
   // Squirrel.Mac renames the bundle for the new track and then cannot relaunch it.
   if (!sameTrack && config.environment.platform.os === "darwin") {
-    return { skip: "switch the Mac app on that Mac" };
+    return { skip: resolve(msg("switch the Mac app on that Mac")) };
   }
   return { selfUpdate };
 }
@@ -423,6 +528,30 @@ export function resolveUpdateRunMachineStatus(
   return "waiting";
 }
 
+/** "current": the server already runs the target, so retrying it only settles the row. */
+export type RestoredRetry = ServerUpdateTarget | "current";
+
+/** A row restored after this app relaunched keeps only its target version, so its retry is
+ * rebuilt from the server as it is now, as the dialog would. Null when there is nothing to retry. */
+export function resolveRestoredRetry(
+  machine: UpdateRunMachine,
+  machines: ReadonlyArray<UpdateEverythingMachine>,
+): RestoredRetry | null {
+  const targetVersion = machine.handedOffVersion;
+  if (machine.result !== "failed" || machine.server !== null || targetVersion === null) return null;
+  const current = machines.find(({ environmentId }) => environmentId === machine.environmentId);
+  if (current === undefined) return null;
+  const config = current.serverConfig;
+  if (
+    current.connected &&
+    config !== null &&
+    resolveVersionMismatch(config.environment.serverVersion, targetVersion) === null
+  ) {
+    return "current";
+  }
+  return collectServerUpdateTargets([current], targetVersion).targets[0] ?? null;
+}
+
 export function isServerUpdateHandedOff(state: ServerUpdateState): boolean {
   return state.status === "running" && state.stage === "resuming";
 }
@@ -437,16 +566,17 @@ export function closeFinishedUpdateRun(run: UpdateEverythingRun): UpdateEverythi
 
 const UPDATE_SLOW_AFTER_MS = 3 * 60 * 1000;
 
-export function formatUpdateElapsed(ms: number): string {
+export function formatUpdateElapsed(ms: number, resolve: MessageResolver = m): string {
   const minutes = Math.floor(ms / 60_000);
-  if (minutes < 1) return "<1m";
-  if (minutes < 60) return `${minutes}m`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  if (minutes < 1) return resolve(msg("<1m"));
+  if (minutes < 60) return resolve(msg`${{ minutes }}m`);
+  return resolve(msg`${{ hours: Math.floor(minutes / 60) }}h ${{ minutes: minutes % 60 }}m`);
 }
 
 export interface UpdateRunMachineView {
   readonly machine: UpdateRunMachine;
   readonly status: UpdateRunMachineStatus;
+  readonly restoredRetry: RestoredRetry | null;
 }
 
 export type UpdateRunLocalState =
@@ -468,13 +598,18 @@ export function describeUpdateCapsule(
   machines: ReadonlyArray<UpdateRunMachineView>,
   local: UpdateRunLocalState,
   now: number,
+  resolve: MessageResolver = m,
 ): UpdateCapsuleView {
   if (run.phase === "countdown" && run.restartAt !== null) {
     const seconds = Math.max(0, Math.ceil((run.restartAt - now) / 1000));
-    return { tone: "default", label: `Restart in ${seconds}s`, action: "later" };
+    return {
+      tone: "default",
+      label: resolve(msg`Restart in ${{ seconds }}s`),
+      action: "later",
+    };
   }
   if (run.phase === "installing") {
-    return { tone: "default", label: "Restarting…", action: null };
+    return { tone: "default", label: resolve(msg("Restarting…")), action: null };
   }
   const active = machines.filter(({ status }) => isActive(status) && status !== "waiting");
   const slowest = active.toSorted((a, b) => a.machine.startedAt - b.machine.startedAt)[0];
@@ -483,20 +618,27 @@ export function describeUpdateCapsule(
       tone: "slow",
       label: slowest.machine.label,
       slow: {
-        status: RUN_STATUS_LABELS[slowest.status],
-        elapsed: formatUpdateElapsed(now - slowest.machine.startedAt),
+        status: resolve(RUN_STATUS_LABELS[slowest.status]),
+        elapsed: formatUpdateElapsed(now - slowest.machine.startedAt, resolve),
       },
       action: null,
     };
   }
   const done = machines.filter(({ status }) => status === "done").length;
   if (machines.some(({ status }) => isActive(status))) {
-    return { tone: "default", label: `${done} of ${machines.length} updated`, action: null };
+    return {
+      tone: "default",
+      label: resolve(msg`${{ done }} of ${{ total: machines.length }} updated`),
+      action: null,
+    };
   }
   if (local?.status === "downloading") {
     return {
       tone: "default",
-      label: `Downloading${local.percent === null ? "" : ` ${Math.floor(local.percent)}%`}`,
+      label:
+        local.percent === null
+          ? resolve(msg("Downloading"))
+          : resolve(msg`Downloading ${{ percent: Math.floor(local.percent) }}%`),
       action: null,
     };
   }
@@ -504,23 +646,42 @@ export function describeUpdateCapsule(
   if (failed.length > 0) {
     return {
       tone: "failed",
-      label: failed.length === 1 ? `${failed[0]!.machine.label} failed` : `${failed.length} failed`,
+      label:
+        failed.length === 1
+          ? resolve(msg`${{ machine: failed[0]!.machine.label }} failed`)
+          : resolve(
+              msg`${plural(
+                { count: failed.length },
+                {
+                  one: part`${{ count: failed.length }} failed`,
+                  other: part`${{ count: failed.length }} failed`,
+                },
+              )}`,
+            ),
       action:
-        !run.trackSwitch && failed.some(({ machine }) => machine.server !== null)
+        !run.trackSwitch &&
+        failed.some(
+          ({ machine, restoredRetry }) => machine.server !== null || restoredRetry !== null,
+        )
           ? "retry"
           : "dismiss",
     };
   }
-  return { tone: "default", label: `${done} of ${machines.length} updated`, action: null };
+  return {
+    tone: "default",
+    label: resolve(msg`${{ done }} of ${{ total: machines.length }} updated`),
+    action: null,
+  };
 }
 
+/** `msg()` strings: resolve them with `m` or `useMessages()` where they show. */
 export const RUN_STATUS_LABELS: Record<UpdateRunMachineStatus, string> = {
-  providers: "updating providers",
-  waiting: "waiting",
-  downloading: "downloading",
-  restarting: "restarting",
-  done: "done",
-  failed: "failed",
+  providers: msg("updating providers"),
+  waiting: msg("waiting"),
+  downloading: msg("downloading"),
+  restarting: msg("restarting"),
+  done: msg("done"),
+  failed: msg("failed"),
 };
 
 export interface UpdateEverythingResult {
@@ -549,7 +710,7 @@ export function collectUpdateEverythingResult(input: {
     updatedProviders: input.providers.filter((outcome) => outcome.status === "updated").length,
     restarting: [],
     failures: [
-      ...input.localFailures.map((failure) => `This app: ${failure}`),
+      ...input.localFailures.map((failure) => m(msg`This app: ${{ failure }}`)),
       ...input.servers.flatMap(({ label, outcome }) =>
         outcome.status === "failed" ? [`${label}: ${outcome.message}`] : [],
       ),
@@ -566,28 +727,41 @@ export function getUpdateEverythingToastView(
   readonly title: string;
   readonly description?: string;
 } | null {
-  const parts = [
-    result.localVersion !== null && result.localVersion === appVersion ? "this app" : null,
-    countLabel(result.updatedServers, "server"),
-    countLabel(result.updatedProviders, "provider"),
-  ].filter((part) => part !== null);
+  const updated = updateTargetsSentence(
+    "updated",
+    {
+      app: result.localVersion !== null && result.localVersion === appVersion,
+      servers: result.updatedServers,
+      providers: result.updatedProviders,
+    },
+    m,
+  );
+  const machines = result.restarting.length === 0 ? "" : joinList(result.restarting, m);
   const restarting =
     result.restarting.length === 0
       ? []
       : [
-          `${joinList(result.restarting)} ${result.restarting.length === 1 ? "is" : "are"} still restarting.`,
+          m(
+            msg`${plural(
+              { count: result.restarting.length },
+              {
+                one: part`${{ machines }} is still restarting.`,
+                other: part`${{ machines }} are still restarting.`,
+              },
+            )}`,
+          ),
         ];
   if (result.failures.length === 0) {
-    if (parts.length === 0) return null;
+    if (updated === null) return null;
     return {
       type: "success",
-      title: `Updated ${joinList(parts)}`,
+      title: updated,
       ...(restarting.length === 0 ? {} : { description: restarting.join("\n") }),
     };
   }
   return {
     type: "error",
-    title: parts.length === 0 ? "Update failed" : `Updated ${joinList(parts)}`,
+    title: updated === null ? m(msg("Update failed")) : updated,
     description: [...result.failures, ...restarting].join("\n"),
   };
 }
@@ -618,17 +792,181 @@ export interface UpdateEverythingRow {
   readonly providers: ReadonlyArray<string>;
 }
 
-function countLabel(count: number, noun: string): string | null {
-  return count === 0 ? null : `${count} ${noun}${count === 1 ? "" : "s"}`;
+/** "Update this app, 2 servers, and 3 providers" as one sentence per combination; null when nothing. */
+function updateTargetsSentence(
+  verb: "update" | "updated",
+  targets: { readonly app: boolean; readonly servers: number; readonly providers: number },
+  resolve: MessageResolver,
+): string | null {
+  const { app, servers, providers } = targets;
+  const update = verb === "update";
+  if (app && servers > 0 && providers > 0) {
+    return update
+      ? resolve(
+          msg`Update this app, ${plural(
+            { servers },
+            {
+              one: part`${{ servers }} server`,
+              other: part`${{ servers }} servers`,
+            },
+          )}, and ${plural(
+            { providers },
+            {
+              one: part`${{ providers }} provider`,
+              other: part`${{ providers }} providers`,
+            },
+          )}`,
+        )
+      : resolve(
+          msg`Updated this app, ${plural(
+            { servers },
+            {
+              one: part`${{ servers }} server`,
+              other: part`${{ servers }} servers`,
+            },
+          )}, and ${plural(
+            { providers },
+            {
+              one: part`${{ providers }} provider`,
+              other: part`${{ providers }} providers`,
+            },
+          )}`,
+        );
+  }
+  if (app && servers > 0) {
+    return update
+      ? resolve(
+          msg`Update this app and ${plural(
+            { servers },
+            {
+              one: part`${{ servers }} server`,
+              other: part`${{ servers }} servers`,
+            },
+          )}`,
+        )
+      : resolve(
+          msg`Updated this app and ${plural(
+            { servers },
+            {
+              one: part`${{ servers }} server`,
+              other: part`${{ servers }} servers`,
+            },
+          )}`,
+        );
+  }
+  if (app && providers > 0) {
+    return update
+      ? resolve(
+          msg`Update this app and ${plural(
+            { providers },
+            {
+              one: part`${{ providers }} provider`,
+              other: part`${{ providers }} providers`,
+            },
+          )}`,
+        )
+      : resolve(
+          msg`Updated this app and ${plural(
+            { providers },
+            {
+              one: part`${{ providers }} provider`,
+              other: part`${{ providers }} providers`,
+            },
+          )}`,
+        );
+  }
+  if (servers > 0 && providers > 0) {
+    return update
+      ? resolve(
+          msg`Update ${plural(
+            { servers },
+            {
+              one: part`${{ servers }} server`,
+              other: part`${{ servers }} servers`,
+            },
+          )} and ${plural(
+            { providers },
+            {
+              one: part`${{ providers }} provider`,
+              other: part`${{ providers }} providers`,
+            },
+          )}`,
+        )
+      : resolve(
+          msg`Updated ${plural(
+            { servers },
+            {
+              one: part`${{ servers }} server`,
+              other: part`${{ servers }} servers`,
+            },
+          )} and ${plural(
+            { providers },
+            {
+              one: part`${{ providers }} provider`,
+              other: part`${{ providers }} providers`,
+            },
+          )}`,
+        );
+  }
+  if (app) return update ? resolve(msg("Update this app")) : resolve(msg("Updated this app"));
+  if (servers > 0) {
+    return update
+      ? resolve(
+          msg`Update ${plural(
+            { servers },
+            {
+              one: part`${{ servers }} server`,
+              other: part`${{ servers }} servers`,
+            },
+          )}`,
+        )
+      : resolve(
+          msg`Updated ${plural(
+            { servers },
+            {
+              one: part`${{ servers }} server`,
+              other: part`${{ servers }} servers`,
+            },
+          )}`,
+        );
+  }
+  if (providers > 0) {
+    return update
+      ? resolve(
+          msg`Update ${plural(
+            { providers },
+            {
+              one: part`${{ providers }} provider`,
+              other: part`${{ providers }} providers`,
+            },
+          )}`,
+        )
+      : resolve(
+          msg`Updated ${plural(
+            { providers },
+            {
+              one: part`${{ providers }} provider`,
+              other: part`${{ providers }} providers`,
+            },
+          )}`,
+        );
+  }
+  return null;
 }
 
-function joinList(parts: ReadonlyArray<string>): string {
-  if (parts.length <= 2) return parts.join(" and ");
-  return `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}`;
+function joinList(parts: ReadonlyArray<string>, resolve: MessageResolver): string {
+  if (parts.length <= 1) return parts.join("");
+  if (parts.length === 2) {
+    return resolve(msg`${{ first: parts[0] }} and ${{ second: parts[1] }}`);
+  }
+  return resolve(msg`${{ items: parts.slice(0, -1).join(", ") }}, and ${{ last: parts.at(-1) }}`);
 }
 
 /** One row per machine: this app's machines first, then servers, provider-only, and skipped. */
-export function describeUpdateEverything(plan: UpdateEverythingPlan): {
+export function describeUpdateEverything(
+  plan: UpdateEverythingPlan,
+  resolve: MessageResolver = m,
+): {
   readonly summary: string;
   readonly version: string | null;
   readonly providerCount: number;
@@ -638,13 +976,16 @@ export function describeUpdateEverything(plan: UpdateEverythingPlan): {
     (count, machine) => count + machine.providers.length,
     0,
   );
-  const summary = `Update ${joinList(
-    [
-      plan.localVersion ? "this app" : null,
-      countLabel(plan.servers.length, "server"),
-      countLabel(providerCount, "provider"),
-    ].filter((part) => part !== null),
-  )}`;
+  const summary =
+    updateTargetsSentence(
+      "update",
+      {
+        app: Boolean(plan.localVersion),
+        servers: plan.servers.length,
+        providers: providerCount,
+      },
+      resolve,
+    ) ?? resolve(msg`Update ${{ items: "" }}`);
 
   const rows = new Map<EnvironmentId | null, UpdateEverythingRow>();
   const update = (
@@ -662,7 +1003,9 @@ export function describeUpdateEverything(plan: UpdateEverythingPlan): {
     rows.set(environmentId, { ...row, ...change });
   };
   if (plan.localVersion) {
-    if (plan.localMachines.length === 0) update(null, "This app", { app: "this-app" });
+    if (plan.localMachines.length === 0) {
+      update(null, resolve(msg("This app")), { app: "this-app" });
+    }
     for (const machine of plan.localMachines) {
       update(machine.environmentId, machine.label, { app: "this-app" });
     }

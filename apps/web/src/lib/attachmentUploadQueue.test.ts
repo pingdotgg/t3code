@@ -12,6 +12,7 @@ import {
 } from "../composerDraftStore";
 
 const mocks = vi.hoisted(() => ({
+  checkHttpOrigin: Symbol("check-http-origin"),
   connectionStateAtom: vi.fn(),
   createAssetUrl: vi.fn(),
   createUploadUrl: Symbol("create-upload-url"),
@@ -20,13 +21,31 @@ const mocks = vi.hoisted(() => ({
   runAtomCommand: vi.fn(),
   readEnvironmentScope: vi.fn(),
   readPreparedConnection: vi.fn(),
+  // Verification and minting run as Effects; tests steer them with the settled results above.
+  settledEffect: (
+    Effect: typeof import("effect/Effect"),
+    settle: () => Promise<{
+      readonly _tag: string;
+      readonly value?: unknown;
+      readonly error?: object;
+    }>,
+  ) =>
+    Effect.promise(settle).pipe(
+      Effect.flatMap((result) =>
+        result._tag === "Success" ? Effect.succeed(result.value) : Effect.fail(result.error),
+      ),
+    ),
 }));
 
-vi.mock("@t3tools/client-runtime/state/runtime", () => ({
-  executeAtomQuery: mocks.executeAtomQuery,
-  runAtomCommand: mocks.runAtomCommand,
-  squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
-}));
+vi.mock("@t3tools/client-runtime/state/runtime", async () => {
+  const Effect = await import("effect/Effect");
+  return {
+    awaitAtomResult: (...args: ReadonlyArray<unknown>) =>
+      mocks.settledEffect(Effect, () => mocks.executeAtomQuery(...args)),
+    runAtomCommand: mocks.runAtomCommand,
+    squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
+  };
+});
 
 vi.mock("../rpc/atomRegistry", async () => {
   const { AtomRegistry } = await import("effect/reactivity");
@@ -34,19 +53,30 @@ vi.mock("../rpc/atomRegistry", async () => {
 });
 
 vi.mock("../connection/catalog", () => ({
-  environmentCatalog: { stateAtom: mocks.connectionStateAtom },
+  environmentCatalog: {
+    stateAtom: mocks.connectionStateAtom,
+    checkHttpOrigin: mocks.checkHttpOrigin,
+  },
 }));
 
 vi.mock("../state/assets", () => ({
   assetEnvironment: { createUrl: mocks.createAssetUrl },
 }));
 
-vi.mock("../state/attachments", () => ({
-  attachmentEnvironment: {
-    createUploadUrl: mocks.createUploadUrl,
-    remove: mocks.removeUpload,
-  },
-}));
+vi.mock("../state/attachments", async () => {
+  const Effect = await import("effect/Effect");
+  return {
+    attachmentEnvironment: {
+      createUploadUrl: {
+        run: (registry: unknown, input: unknown) =>
+          mocks.settledEffect(Effect, () =>
+            mocks.runAtomCommand(registry, mocks.createUploadUrl, input),
+          ),
+      },
+      remove: mocks.removeUpload,
+    },
+  };
+});
 
 vi.mock("../state/session", () => ({
   readEnvironmentScope: mocks.readEnvironmentScope,
@@ -120,6 +150,10 @@ class TestXmlHttpRequest {
   complete(status = 204): void {
     this.status = status;
     this.listeners.get("load")?.();
+  }
+
+  fail(): void {
+    this.listeners.get("error")?.();
   }
 }
 
@@ -889,5 +923,54 @@ describe("attachmentUploadQueue", () => {
     await Promise.resolve();
     TestXmlHttpRequest.requests[4]!.complete();
     await awaitAttachmentUploads([images[3]!.id]);
+  });
+
+  it("checks the HTTP origin on transport error and auto-retries after route failover, not on HTTP status rejection", async () => {
+    const image = makeImage("image-stale-dns");
+    const statusImage = makeImage("image-http-500");
+
+    startAttachmentUpload({ environmentId: firstEnvironment, image: statusImage });
+    await Promise.resolve();
+    const statusSettled = awaitAttachmentUploads([statusImage.id]);
+    TestXmlHttpRequest.requests[0]!.complete(500);
+    await statusSettled;
+    expect(mocks.runAtomCommand).not.toHaveBeenCalledWith(
+      expect.anything(),
+      mocks.checkHttpOrigin,
+      expect.anything(),
+      expect.anything(),
+    );
+    releaseAttachmentUpload(statusImage.id);
+
+    startAttachmentUpload({ environmentId: firstEnvironment, image });
+    await Promise.resolve();
+    const failedSettled = awaitAttachmentUploads([image.id]);
+    TestXmlHttpRequest.requests[1]!.fail();
+    await failedSettled;
+
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "failed",
+      environmentId: firstEnvironment,
+    });
+    expect(mocks.runAtomCommand).toHaveBeenCalledWith(
+      expect.anything(),
+      mocks.checkHttpOrigin,
+      firstEnvironment,
+      { reportFailure: false, reportDefect: false },
+    );
+
+    // Simulates supervisor switching to a working route (connected -> connecting -> connected).
+    mocks.readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://renamed.test/" });
+    setConnected(firstEnvironment, false);
+    setConnected(firstEnvironment, true);
+    await vi.waitFor(() => expect(TestXmlHttpRequest.requests).toHaveLength(3));
+    expect(TestXmlHttpRequest.requests[2]!.url).toContain("https://renamed.test/");
+    const retriedSettled = awaitAttachmentUploads([image.id]);
+    TestXmlHttpRequest.requests[2]!.complete();
+    await retriedSettled;
+    expect(readAttachmentUpload(image.id)).toMatchObject({
+      status: "ready",
+      environmentId: firstEnvironment,
+    });
   });
 });

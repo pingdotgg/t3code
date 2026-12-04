@@ -140,6 +140,7 @@ vi.mock("./SourceFileSurface", () => ({
   SourceFileSurface: (props: { readonly contents: string }) => <pre>{props.contents}</pre>,
 }));
 vi.mock("./AudioFilePreview", () => ({ AudioFilePreview: () => null }));
+vi.mock("./EpubFilePreview", () => ({ EpubFilePreview: () => null }));
 vi.mock("./FileMarkdownPreview", () => ({ FileMarkdownPreview: () => null }));
 vi.mock("./WorkspaceFileWebPreview", () => ({ WorkspaceFileWebPreview: () => null }));
 vi.mock("../threads/HtmlRenderWebView", () => ({ HtmlRenderWebView: () => null }));
@@ -155,10 +156,12 @@ import { ZipArchiveView } from "./ZipArchiveView";
 import { AttachmentFileScreen } from "./AttachmentFileScreen";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { composerDraftsAtom } from "../../state/use-composer-drafts";
+import { FormattingLocaleContext } from "../../i18n/formattingLocale";
 
 function setup() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate"] });
+  // boundedZip yields on setTimeout once a slow runner spends 50ms reading, so settle drives both.
+  vi.useFakeTimers({ toFake: ["setImmediate", "clearImmediate", "setTimeout", "clearTimeout"] });
   files.clear();
   navigation.remove = null;
   server.capabilities = { repositoryIdentity: false };
@@ -285,15 +288,31 @@ it("keeps the ZIP filter and archive open when native Back closes a selected ent
   ).toBe("first");
 });
 
-it("explains why an encrypted ZIP cannot be browsed", async () => {
+it("asks for a password before browsing encrypted entries", async () => {
   const screen = setup();
   const bytes = files.get("file:///first.zip")!;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const directory = view.getUint32(bytes.length - 6, true);
   view.setUint16(directory + 8, view.getUint16(directory + 8, true) | 1, true);
   await screen.render();
-  await screen.settle(() => expect(screen.container.textContent).toContain("Encrypted zip"));
+  await screen.settle(() =>
+    expect(screen.container.textContent).toContain("This file requires a password."),
+  );
   expect(screen.container.querySelector('[aria-label="first.txt"]')).toBeNull();
+});
+
+it("shows the browse limit in the app's formatting locale", async () => {
+  const screen = setup();
+  await act(async () =>
+    screen.root.render(
+      <FormattingLocaleContext value="de">
+        <ZipArchiveView {...screen.props} sizeBytes={51 * 1024 * 1024} />
+      </FormattingLocaleContext>,
+    ),
+  );
+  await screen.settle(() =>
+    expect(screen.container.textContent).toContain("Browsing works up to 50,0 MB."),
+  );
 });
 
 it("keeps the archive and selected entry when the parent re-renders with a new refresh", async () => {
