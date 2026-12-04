@@ -1396,12 +1396,18 @@ function splitMarkdownBlocks(
           inTable = continuesTable && paragraphOpen && !item;
           // Later `>` lines continue the quote's paragraph; only the first one interrupts.
           const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
-          afterQuote = BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen);
+          afterQuote =
+            BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen && !(item && opensItem));
+          const containedFootnote =
+            listContentIndent !== Infinity &&
+            indent >= listContentIndent &&
+            FOOTNOTE_DEFINITION_START.test(continued.slice(listContentIndent));
           if (
             isBodyLine !== null &&
             closes === null &&
             !inIndentedCode &&
             !isDefinition &&
+            !containedFootnote &&
             !BLANK_LINE.test(line) &&
             !isSpanningBlockOpen(line)
           ) {

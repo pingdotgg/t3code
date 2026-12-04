@@ -431,6 +431,7 @@ describe("splitMarkdown", () => {
       "+\n2. ~~~md\n\n   [fake]: /wrong\n   ~~~",
       "1. First\n2.\n3. ~~~md\n\n   [fake]: /wrong\n   ~~~",
       "- ```md\n\tcode\n\n  [fake]: /wrong\n  ```",
+      "- item\n> quote\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
     ]) {
       expect(splitMarkdown(`${listFence}\n\n[fake]`).definitions).toBe("");
     }
@@ -442,7 +443,6 @@ describe("splitMarkdown", () => {
     for (const text of [
       "- item\n<pre></pre>\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
       "- item\n<!-- comment -->\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
-      "- item\n> quote\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
       "1. First\n\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
       "1. First\n   --\nparagraph\n2. ~~~md\n\n   [real]: /right\n\n[real]",
       "paragraph\n+\n2. ~~~md\n\n   [real]: /right\n\n[real]",
@@ -1024,6 +1024,8 @@ describe("chunked Markdown footnotes", () => {
       "",
       "x\n\t[^a]:",
       "",
+      "- x\n    [^a]: note",
+      "",
       filler,
       "",
       "[^a]: First note.",
@@ -1287,6 +1289,7 @@ describe("chunked Markdown footnotes", () => {
   it.each([
     ["a continued quote line", "> `open\n> Quote[^a]`"],
     ["a list marker that cannot interrupt", "`open\n2. Item[^a]`"],
+    ["a list paragraph after a quote", "> x\n2. `[^a]\n   3. `"],
   ])("keeps code spans paired across %s", (_name, block) => {
     const text = [
       `Filler ${"x".repeat(4100)}`,
