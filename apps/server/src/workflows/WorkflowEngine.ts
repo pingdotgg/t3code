@@ -1024,11 +1024,11 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         const newest = yield* store.runs(undefined);
         const listed = new Set(newest.map((row) => row.run_id));
         // A run sent stays while it waits on a person, though newer ones push it past the limit:
-        // leaving the list would tell its open questions as closed.
-        const rows = [
-          ...newest,
-          ...(yield* store.waitingAmong(sent.filter((runId) => !listed.has(runId)))),
-        ];
+        // leaving the list would tell its open questions as closed. Past the limit again, the
+        // watcher starts over on a whole list, which a client takes in place of what it holds.
+        const kept = yield* store.waitingAmong(sent.filter((runId) => !listed.has(runId)));
+        const whole = kept.length > WorkflowStore.WAITING_LISTED;
+        const rows = whole ? newest : [...newest, ...kept];
         const missing = rows
           .filter((row) => !progressByRun.has(row.run_id))
           .map((row) => row.run_id);
@@ -1054,10 +1054,13 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           questions: Math.max(0, waiting.questions - open.length),
         };
         return {
-          workflows: summaries,
-          runs,
-          questions: open,
-          ...(unlisted.runs === 0 && unlisted.questions === 0 ? {} : { unlisted }),
+          whole,
+          list: {
+            workflows: summaries,
+            runs,
+            questions: open,
+            ...(unlisted.runs === 0 && unlisted.questions === 0 ? {} : { unlisted }),
+          },
         };
       });
       return Stream.concat(
@@ -1074,7 +1077,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
         // A list with no difference is still sent: a client reads an open run's steps again on it.
         Stream.mapAccum(
           () => undefined as Sent | undefined,
-          (sent, next) => {
+          (sent, { whole, list: next }) => {
             const now: Sent = {
               runs: new Map(next.runs.map((run) => [run.runId, JSON.stringify(run)])),
               questions: new Map(
@@ -1085,7 +1088,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
               ),
             };
             const update: WorkflowRunsUpdate =
-              sent === undefined
+              sent === undefined || whole
                 ? next
                 : {
                     _tag: "changed",

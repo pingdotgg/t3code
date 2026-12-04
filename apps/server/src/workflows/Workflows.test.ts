@@ -2493,13 +2493,13 @@ it.effect("a list sends a large run result as its first line; the run has all of
 it.effect("a watcher keeps a waiting run newer ones push out of the list, until it is done", () =>
   Effect.gen(function* () {
     const exposed = exposedStore();
-    const { boot } = yield* harness(exposed.layer);
+    const { boot, clock } = yield* harness(exposed.layer);
     yield* boot(
       Effect.gen(function* () {
         const workflows = yield* Workflows.Workflows;
         const store = yield* exposed.store;
-        const pause = Effect.fnUntraced(function* (runId: string) {
-          yield* TestClock.adjust("1 second");
+        const pause = Effect.fnUntraced(function* (runId: string, later = true) {
+          if (later) yield* TestClock.adjust("1 second");
           yield* store.runStarted({
             runId,
             workflow: "inbound",
@@ -2557,6 +2557,30 @@ it.effect("a watcher keeps a waiting run newer ones push out of the list, until 
         const after = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
         assert.isTrue(after.questions.some((question) => question.runId === "old"));
         assert.isUndefined(after.unlisted);
+        // Kept past the limit again, the watcher starts over on a whole list rather than grow.
+        // One more the watcher is sent, then a batch that pushes it and the rest out of the list,
+        // held still so the watcher reads the list once for them all.
+        yield* pause("sent");
+        while (!(yield* pull).some((update) => update.runs.some((run) => run.runId === "sent"))) {
+          // Until the watcher has it.
+        }
+        yield* clock.close;
+        yield* TestClock.adjust("1 second");
+        for (let index = 0; index < WorkflowStore.WAITING_LISTED; index++) {
+          yield* pause(`newer-${index}`, false);
+        }
+        yield* clock.open;
+        while (true) {
+          const updates = yield* pull;
+          const whole = updates.find((update) => !("_tag" in update));
+          if (whole === undefined) {
+            assert.isFalse(updates.some((update) => "_tag" in update && update.closed.length > 0));
+            continue;
+          }
+          assert.isFalse(whole.runs.some((run) => run.runId === "old"));
+          assert.isAtMost(whole.runs.length, 3 * WorkflowStore.WAITING_LISTED);
+          break;
+        }
       }).pipe(Effect.scoped),
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
