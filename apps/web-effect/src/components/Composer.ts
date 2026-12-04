@@ -91,6 +91,7 @@ import {
   MakeLocalPreview,
   PickComposerFolder,
   PlayUploadedVideo,
+  ShowUploadedDraftImages,
   ImportDroppedThread,
   ImportPastedAttachment,
   PreparePastedContext,
@@ -205,6 +206,7 @@ import {
   type PullRequestListProblem,
 } from "../domain/composer/composerLogic.ts";
 import { CitationCommentPopover, CitationCommentRef } from "./composer/ComposerCitations.ts";
+import { HeldSendFailures, HeldUpload, type HeldSendFailure } from "./composer/heldSends.ts";
 import { MountPromptEditor, type PromptEditorEvent } from "./composer/promptEditor/PromptEditor.ts";
 import { shouldTypeToFocusComposer } from "./composer/promptEditor/typeToFocus.ts";
 import { citationPath, OpenCitationSource } from "../lib/markdown/citations.ts";
@@ -496,6 +498,38 @@ class UploadFile extends Command.Service<UploadFile>()("t3/ComposerUploadFile", 
   );
 }
 
+/** The files a failed held send waited for, as the page's queue still holds them. */
+class RestoreHeldUploads extends Command.Service<RestoreHeldUploads>()(
+  "t3/ComposerRestoreHeldUploads",
+  { args: { uploads: Schema.Array(HeldUpload) }, success: ComposerMessage },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const uploads = yield* AttachmentUploads.AttachmentUploads;
+      return ({ uploads: held }) =>
+        Effect.forEach(held, (entry) =>
+          uploads.job(entry.id).pipe(
+            Effect.map(
+              Option.match({
+                onNone: () => [],
+                onSome: (job) => [
+                  {
+                    id: entry.id,
+                    replaces: [...entry.replaces],
+                    file:
+                      job.file instanceof File
+                        ? job.file
+                        : new File([job.file], job.name, { type: job.mimeType }),
+                  },
+                ],
+              }),
+            ),
+          ),
+        ).pipe(Effect.map((files) => ComposerMessage.RestoredHeldUploads({ files: files.flat() })));
+    }),
+  );
+}
+
 /** apps/web's releaseDraftAttachment: a removed upload stops, and the server drops it. */
 class ReleaseUpload extends Command.Service<ReleaseUpload>()("t3/ComposerReleaseUpload", {
   args: {
@@ -526,6 +560,7 @@ export class LoadComposerState extends Command.Service<LoadComposerState>()(
       const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       const uploads = yield* AttachmentUploads.AttachmentUploads;
+      const registry = yield* AtomRegistry.AtomRegistry;
       return ({ draftKey }) =>
         Effect.gen(function* () {
           const draft = draftKey === null ? Option.none() : yield* api.loadDraft(draftKey);
@@ -552,11 +587,14 @@ export class LoadComposerState extends Command.Service<LoadComposerState>()(
                 ),
               ),
           ).pipe(Effect.map((lists) => lists.flat()));
+          // Held sends that failed while the draft was away; the draft takes them back now.
+          const away = draftKey === null ? [] : registry.get(HeldSendFailures.family(draftKey));
           return ComposerMessage.CompletedLoadComposerState({
             draft: Option.getOrNull(draft),
             stash: [...stash],
             voiceAvailable,
             ...(held.length === 0 ? {} : { held }),
+            ...(away.length === 0 ? {} : { heldFailures: [...away] }),
           });
         });
     }),
@@ -637,6 +675,12 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
     previews: Schema.optional(DraftPreviews),
     /** A send queued behind the running turn shows as "Saving" in this thread key's queue. */
     queuedKey: Schema.optional(Schema.String),
+    /**
+     * Files still uploading, which the send waits for in the page's queue, as apps/web's held
+     * send: the draft clears now, and a failure comes back to draft `owner`.
+     */
+    waitFor: Schema.optional(Schema.Array(HeldUpload)),
+    owner: Schema.optional(Schema.String),
   },
   success: Schema.Union([ComposerMessage, Component.Noop]),
   mode: "queue",
@@ -645,7 +689,39 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       const registry = yield* AtomRegistry.AtomRegistry;
-      return Effect.fn("SendPrompt")(function* ({ input, previews, queuedKey }) {
+      return Effect.fn("SendPrompt")(function* ({ input, previews, queuedKey, waitFor, owner }) {
+        if (
+          waitFor !== undefined &&
+          waitFor.length > 0 &&
+          owner !== undefined &&
+          queuedKey !== undefined
+        ) {
+          // Its row shows "Saving" until the uploads land and the server answers.
+          const rows = PendingQueuedSends.family(queuedKey);
+          const id = yield* nextId("held");
+          registry.update(rows, (list) => [
+            ...list,
+            pendingQueuedSendOf(id, input.text, input.attachments),
+          ]);
+          yield* api.sendWhenUploaded(input, waitFor, (failure) =>
+            Effect.sync(() => {
+              registry.update(rows, (list) => list.filter((pending) => pending.id !== id));
+              if (failure === null) return;
+              registry.update(HeldSendFailures.family(owner), (list) => [
+                ...list,
+                {
+                  id,
+                  message: failure,
+                  text: input.text,
+                  attachments: [...input.attachments],
+                  previews: previews ?? {},
+                  waiting: [...waitFor],
+                },
+              ]);
+            }),
+          );
+          return Component.noop;
+        }
         const send = api.sendPrompt(input).pipe(
           Effect.match({
             onSuccess: (): ComposerMessage | Component.Noop => Component.noop,
@@ -705,6 +781,8 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
     input: SendPromptInput,
     runtimeMode: Schema.NullOr(RuntimeModeValue),
     previews: Schema.optional(DraftPreviews),
+    /** The UI's language, for the side chat's title seed. */
+    locale: Schema.optional(Schema.String),
   },
   success: ComposerMessage,
 }) {
@@ -712,7 +790,7 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
       // The side chat takes this composer's permission mode, and its message this model.
-      return ({ input, runtimeMode, previews }) =>
+      return ({ input, runtimeMode, previews, locale }) =>
         api.forkSideChat(input.threadId, runtimeMode).pipe(
           Effect.tap((threadId) =>
             input.text.length > 0 || input.attachments.length > 0
@@ -720,10 +798,10 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
                   .sendPrompt({
                     ...input,
                     threadId,
-                    titleSeed: deriveThreadTitleSeed({
-                      text: input.text,
-                      attachments: input.attachments,
-                    }),
+                    titleSeed: deriveThreadTitleSeed(
+                      { text: input.text, attachments: input.attachments },
+                      messagesFor(locale),
+                    ),
                   })
                   // apps/web drops the side chat its message never reached.
                   .pipe(Effect.tapError(() => api.discardSideChat(threadId)))
@@ -3325,6 +3403,7 @@ type ComposerStep = Component.Update<
     readonly reviewComments: ReadonlyArray<ReviewCommentContext>;
     readonly feedback: ReadonlyArray<CodexFeedbackSubmission>;
     readonly uploads: QueuedAttachmentUploadStates;
+    readonly heldFailures: ReadonlyArray<HeldSendFailure>;
     readonly i18n: { readonly locale: string };
   };
 };
@@ -3343,6 +3422,13 @@ const ComposerDef = Html.component({
     feedback: {
       owner: CodexFeedbackSubmissions,
       select: (_model, props) => threadKeyOf(props),
+    },
+    // Sends that waited on uploads and failed, which come back into this draft.
+    heldFailures: {
+      owner: HeldSendFailures,
+      select: (_model, props) => uploadOwner(props),
+      onChange: (failures) =>
+        failures.length > 0 ? ComposerMessage.ReceivedHeldSendFailures() : undefined,
     },
     // The draft's uploads, which the page's queue runs; "" holds a keyless draft's.
     uploads: {
@@ -4991,9 +5077,16 @@ const openImage = ($: ComposerStep, id: string) => {
       : [];
   });
   const index = images.findIndex((image) => image.id === id);
-  return index < 0
-    ? $.model
-    : $.run(ShowComposerLightbox.make({ items: images.map((image) => image.item), index }));
+  if (index < 0) return $.model;
+  // apps/web opens the full image; a reloaded draft kept only its thumbnail, so the uploaded
+  // attachment is shown instead.
+  const uploaded = images.flatMap((image, position) =>
+    $.model.fullImages[image.id] === undefined ? [{ index: position, attachmentId: image.id }] : [],
+  );
+  const gallery = { items: images.map((image) => image.item), index };
+  return uploaded.length === 0
+    ? $.run(ShowComposerLightbox.make(gallery))
+    : $.run(ShowUploadedDraftImages.make({ ...gallery, uploaded }));
 };
 
 /**
@@ -5065,6 +5158,50 @@ const codexThreadNeeded = (m: Messages) =>
     description: m(msg("Send a message before you submit feedback.")),
   });
 
+/**
+ * apps/web's restoreComposerDraft: a failed send comes back after anything typed since, its
+ * attachments merged with the draft's.
+ */
+const restoreFailedSend = (
+  $: ComposerStep,
+  failure: {
+    readonly message: string;
+    readonly text: string;
+    readonly attachments: ReadonlyArray<UploadedAttachment>;
+    readonly previews: Readonly<Record<string, string>>;
+  },
+) => {
+  const current = $.model.draft;
+  const next = current.trim().length > 0 ? `${current}\n\n${failure.text}` : failure.text;
+  const kept = new Set($.model.attachments.map((attachment) => attachment.id));
+  const merged = [
+    ...$.model.attachments,
+    ...failure.attachments.filter((attachment) => !kept.has(attachment.id)),
+  ];
+  const previews = { ...failure.previews, ...$.model.previews };
+  return writeDraft($, next, next.length, {
+    stored: { attachments: merged, previews },
+  }).evolve({ attachments: merged, previews, uploadError: failure.message });
+};
+
+/**
+ * Held sends that failed, maybe while this draft was away: they come back as one failed send,
+ * and the files they waited for return as tiles from the page's queue.
+ */
+const takeBackHeldSends = ($: ComposerStep, failures: ReadonlyArray<HeldSendFailure>) => {
+  const last = failures.at(-1);
+  if (last === undefined) return $.model;
+  return restoreFailedSend($, {
+    message: last.message,
+    text: failures.map((failure) => failure.text).join("\n\n"),
+    attachments: failures.flatMap((failure) => failure.attachments),
+    previews: Object.assign({}, ...failures.map((failure) => failure.previews)),
+  }).run(
+    HeldSendFailures.set(uploadOwner($.props), []),
+    RestoreHeldUploads.make({ uploads: failures.flatMap((failure) => failure.waiting) }),
+  );
+};
+
 const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
   const replacing = $.model.replacing;
   if (replacing !== null) return submitReplacement($, replacing);
@@ -5077,7 +5214,12 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
     const annotation = $.model.screenshots[attachment.id];
     return annotation === undefined || linked.has(annotation);
   });
-  if ((text.length === 0 && attachments.length === 0) || $.props.isSending) return $.model;
+  if (
+    (text.length === 0 && attachments.length === 0 && $.model.pending.length === 0) ||
+    $.props.isSending
+  ) {
+    return $.model;
+  }
   // apps/web holds every send while a `/feedback` upload is on its way.
   if ($.reads.feedback.some((submission) => submission.status === "uploading")) return $.model;
   const feedback = attachments.length === 0 ? codexFeedbackCommand($, text) : null;
@@ -5093,10 +5235,18 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
         );
   }
   if (sendBlockReason($.model, $.props, lostFiles($.model).length) !== null) return $.model;
-  // apps/web holds a send while images are still being prepared, and sends once they are.
-  if ($.model.uploading > 0) return $.evolve({ sendAfterUpload: true });
   // apps/web: sending retries failed uploads first, once, and never sends without them.
   const failed = $.model.pending.filter((entry) => entry.status === "failed");
+  // apps/web's held send: the draft clears now and the message goes once its files land, even
+  // after the composer leaves. A send the page can't carry that way waits here instead.
+  const held =
+    $.model.uploading > 0 &&
+    failed.length === 0 &&
+    canSendDirectly($.props) &&
+    parseSideChatCommand(text) === null &&
+    $.model.snapShotLandings.length === 0 &&
+    $.model.pending.every((entry) => entry.annotation === null);
+  if ($.model.uploading > 0 && !held) return $.evolve({ sendAfterUpload: true });
   if (failed.length > 0 && $.model.sendAfterUpload) {
     return $.evolve({
       sendAfterUpload: false,
@@ -5147,11 +5297,15 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
         followUpBehavior: viewOf($).settings.followUpBehavior,
       })
     : "auto";
+  const waitFor = held
+    ? $.model.pending.map((entry) => ({ id: entry.id, type: entry.type, replaces: entry.replaces }))
+    : [];
   const cleared = writeDraft($, "", 0, { stored: { attachments: [], previews: {} } })
     .evolve({
       attachments: [],
       previews: {},
       fullImages: {},
+      ...(held ? { pending: [], uploading: 0 } : {}),
       screenshots: {},
       imageKeys: {},
       sendAfterUpload: false,
@@ -5195,11 +5349,15 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
             input,
             runtimeMode: effectiveRuntimeMode($.model, $.props),
             previews,
+            locale: $.reads.i18n.locale,
           })
         : SendPrompt.make({
             input,
             previews,
-            ...(input.dispatchMode === "queue" ? { queuedKey: threadKeyOf($.props) } : {}),
+            ...(input.dispatchMode === "queue" || waitFor.length > 0
+              ? { queuedKey: threadKeyOf($.props) }
+              : {}),
+            ...(waitFor.length > 0 ? { waitFor, owner: uploadOwner($.props) } : {}),
           }),
     );
     return variant === "newThread" && side === null
@@ -5810,7 +5968,7 @@ export const ComposerNoDeps = ComposerDef.make({
       // Typing in the prompt returns focus from any open panel.
       return writeDraft($, value, cursor, { typed: true }).evolve({ panel: "none" });
     },
-    CompletedLoadComposerState: ($, { draft, stash, voiceAvailable, held }) =>
+    CompletedLoadComposerState: ($, { draft, stash, voiceAvailable, held, heldFailures }) =>
       $.combine(
         ($) =>
           $.evolve({
@@ -5832,6 +5990,8 @@ export const ComposerNoDeps = ComposerDef.make({
             lazyMessages(() => $.reads.i18n.locale),
             held,
           ),
+        // A held send that failed while this draft was away comes back now.
+        ($) => takeBackHeldSends($, heldFailures ?? []),
       ),
     MovedCaret: ($, { cursor }) => moveCaret($, cursor),
     EditedPrompt: ($, { value, cursor, textChanged }) => {
@@ -6741,18 +6901,21 @@ export const ComposerNoDeps = ComposerDef.make({
         : step;
     },
     // apps/web's restoreComposerDraft: the failed message comes back after anything typed since.
-    FailedSend: ($, { message, text, attachments, previews }) => {
-      const current = $.model.draft;
-      const next = current.trim().length > 0 ? `${current}\n\n${text}` : text;
-      const kept = new Set($.model.attachments.map((attachment) => attachment.id));
-      const merged = [
-        ...$.model.attachments,
-        ...attachments.filter((attachment) => !kept.has(attachment.id)),
-      ];
-      const mergedPreviews = { ...previews, ...$.model.previews };
-      return writeDraft($, next, next.length, {
-        stored: { attachments: merged, previews: mergedPreviews },
-      }).evolve({ attachments: merged, previews: mergedPreviews, uploadError: message });
+    FailedSend: restoreFailedSend,
+    ReceivedHeldSendFailures: ($) => takeBackHeldSends($, $.reads.heldFailures),
+    RestoredHeldUploads: ($, { files }) => {
+      if (files.length === 0) return $.model;
+      const { fields, uploads } = intake(
+        $,
+        messagesFor($.reads.i18n.locale),
+        files.map((entry) => entry.file),
+        {
+          draft: $.model.draft,
+          replaces: files.map((entry) => entry.replaces),
+          ids: files.map((entry) => entry.id),
+        },
+      );
+      return $.evolve(fields).run(...uploads);
     },
     SucceededStartSideChat: ($, { threadId }) =>
       $.emit(ComposerEvents.StartedSideChat({ threadId })),
@@ -8082,6 +8245,7 @@ export const Composer = ComposerNoDeps.pipe(
       ListMentionablePullRequests.layer,
       UploadFile.layer,
       ReleaseUpload.layer,
+      RestoreHeldUploads.layer,
       ReadDraftImage.layer,
       LoadComposerState.layer,
       PersistDraft.layer,
@@ -8113,6 +8277,7 @@ export const Composer = ComposerNoDeps.pipe(
       CheckFolderPicking.layer,
       PickComposerFolder.layer,
       PlayUploadedVideo.layer,
+      ShowUploadedDraftImages.layer,
       ResolveDroppedThreads.layer,
       ImportDroppedThread.layer,
       PreparePastedContext.layer,

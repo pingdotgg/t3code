@@ -29,10 +29,12 @@ import {
   ComposerNoDeps,
   promptEditorRecords,
 } from "./Composer.ts";
-import { DismissedProviderStatuses } from "./composer/composerState.ts";
+import { DismissedProviderStatuses, type ComposerProps } from "./composer/composerState.ts";
 import { Toast } from "../ui/index.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
 import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
+import { HeldSendFailures } from "./composer/heldSends.ts";
+import { DraftUploads } from "../services/AttachmentUploads.ts";
 import { MEMORY_COMPOSER_CATALOG } from "../services/ComposerApi.test-fixtures.ts";
 import type { ProviderStatusNotice, StoredDraft } from "../domain/composer/composerSchemas.ts";
 import {
@@ -73,6 +75,8 @@ it.effect("dismissing a provider notice writes the session's dismissals, not mod
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
       .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {})
       .shared(DismissedProviderStatuses, ["local:claude:broken"]);
     // The draft load `init` starts, and the composer's data, are not what this covers.
     for (const pending of s.current.pending) s.keepPending(pending.command);
@@ -88,7 +92,9 @@ it.effect("dismissing a provider notice writes the session's dismissals, not mod
     // The dismissals live in the shared Atom, so a new composer has no copy of its own to drift.
     const next = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     assert.notProperty(next.current.model, "dismissedProviderStatus");
   }),
 );
@@ -97,7 +103,9 @@ it.effect("a parent's ask edits the draft once and is acknowledged by its seq", 
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     s.send(ComposerMessage.ReceivedInsert({ seq: 3, text: "Review this" }));
@@ -111,7 +119,9 @@ it.effect("a rewound file's chip shows its upload, not an unavailable context", 
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     const sent = {
@@ -155,7 +165,9 @@ it.effect("a draft saved while a file was uploading reloads with that file to at
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     s.send(
@@ -172,7 +184,9 @@ it.effect("a draft saved while a file was uploading reloads with that file to at
     // The page reloads before the upload lands: the draft has the chip but not the bytes.
     const next = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of next.current.pending) next.keepPending(pending.command);
     next.keepPending("settings").keepPending("catalog").keepPending("notices");
     next.send(
@@ -198,7 +212,9 @@ it.effect(
     Effect.gen(function* () {
       const s = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
-        .shared(CodexFeedbackSubmissions, []);
+        .shared(CodexFeedbackSubmissions, [])
+        .shared(HeldSendFailures, [])
+        .shared(DraftUploads, {});
       for (const pending of s.current.pending) s.keepPending(pending.command);
       s.keepPending("settings").keepPending("catalog").keepPending("notices");
       // With text in the prompt the image gets its own chip, as in apps/web.
@@ -222,7 +238,9 @@ it.effect(
       // The page reloads before the upload lands: the image comes back from its saved bytes.
       const next = Story.start(ComposerNoDeps, props)
         .shared(DraftReviewComments, [])
-        .shared(CodexFeedbackSubmissions, []);
+        .shared(CodexFeedbackSubmissions, [])
+        .shared(HeldSendFailures, [])
+        .shared(DraftUploads, {});
       for (const pending of next.current.pending) next.keepPending(pending.command);
       next.keepPending("settings").keepPending("catalog").keepPending("notices");
       next.send(
@@ -252,7 +270,9 @@ it.effect(
 it("a drawing saved over a draft image takes its chip and uploads again", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   const shot = {
@@ -296,7 +316,9 @@ describe("Composer send", () => {
   const started = () => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     return s;
@@ -371,7 +393,9 @@ it("a recalled prompt brings back the threads it linked", () => {
     promptHistoryMentions: [[linked], []],
   })
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   // Recall places the caret in the prompt; that focus is not what this covers.
@@ -392,7 +416,9 @@ it("a recalled message ending in a file chip gets the space that keeps it a chip
     promptHistory: ["Check @README.md"],
   })
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(ComposerMessage.PressedHistoryKey({ direction: "back" }));
@@ -403,7 +429,9 @@ it.effect("a desktop capture keeps its window details once its upload lands", ()
   Effect.gen(function* () {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     const source = {
@@ -476,10 +504,10 @@ const pendingQuestion: PendingQuestion = {
 };
 
 const startAsked = () => {
-  const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion }).shared(
-    DraftReviewComments,
-    [],
-  );
+  const s = Story.start(ComposerNoDeps, { ...props, pendingQuestion })
+    .shared(DraftReviewComments, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   return s.send(ComposerMessage.ArrivedQuestion({ requestId }));
@@ -652,7 +680,9 @@ describe("Composer question", () => {
   it("a question that arrives while the user types waits until typing pauses", () => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     s.send(ComposerMessage.EditedPrompt({ value: "Ship", cursor: 4, textChanged: true }))
@@ -719,7 +749,9 @@ describe("Composer question", () => {
 it("a model picked in a thread's composer becomes the sticky model new drafts start on", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(
@@ -741,7 +773,9 @@ describe("Composer linked prompt", () => {
   const start = () => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of s.current.pending) s.keepPending(pending.command);
     return s.keepPending("settings").keepPending("catalog").keepPending("notices");
   };
@@ -850,7 +884,9 @@ describe("Composer linked prompt", () => {
 it("the queue's Cancel ends a queued-message edit and brings the draft back", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(ComposerMessage.UpdatedDraft({ value: "My draft" }));
@@ -875,10 +911,12 @@ it("the queue's Cancel ends a queued-message edit and brings the draft back", ()
   assert.strictEqual(s.current.model.draft, "My draft");
 });
 
-it("a send while images upload is held until they land, and an edit cancels it", () => {
-  const s = Story.start(ComposerNoDeps, props)
+it("a draft's send while images upload is held until they land, and an edit cancels it", () => {
+  const s = Story.start(ComposerNoDeps, { ...props, sendsDirectly: false })
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.given({ ...s.current.model, draft: "Look at this", uploading: 1 });
@@ -892,10 +930,12 @@ it("a send while images upload is held until they land, and an edit cancels it",
 });
 
 describe("Composer attachments", () => {
-  const started = () => {
-    const s = Story.start(ComposerNoDeps, props)
+  const started = (overrides: Partial<ComposerProps> = {}) => {
+    const s = Story.start(ComposerNoDeps, { ...props, ...overrides })
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     return s;
@@ -934,16 +974,68 @@ describe("Composer attachments", () => {
     );
   });
 
-  it("removing a file while it uploads lets a held send go without it", () => {
+  it("a thread's send while a file uploads clears the draft and goes once the file lands", () => {
     const s = started();
+    s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
+    s.send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "notes.txt")] }));
+    const staged = s.current.model.pending[0]!;
+    settle(s);
+    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(ComposerEvents.SentPrompt());
+    // apps/web's held send: the composer is free at once, and the queue carries the file.
+    assert.strictEqual(s.current.model.draft, "");
+    assert.lengthOf(s.current.model.pending, 0);
+    const [send] = pendingNamed(s, "t3/ComposerSendPrompt");
+    const args = send?.command.args as {
+      readonly waitFor?: ReadonlyArray<{ readonly id: string }>;
+      readonly owner?: string;
+    };
+    assert.deepStrictEqual(
+      args.waitFor?.map((held) => held.id),
+      [staged.id],
+    );
+    assert.strictEqual(
+      args.owner,
+      threadKey({ environmentId: memoryEnvironmentId, threadId: props.threadId }),
+    );
+  });
+
+  it("a held send that failed comes back into its draft, its files as tiles", () => {
+    const s = started();
+    s.given({ ...s.current.model, draft: "Typed since" });
+    settle(s);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.shared(HeldSendFailures, [
+      {
+        id: "held-1",
+        message: "Failed to send message.",
+        text: "Ship it [notes.txt](t3-context://v1/file/file_pending-1)",
+        attachments: [],
+        previews: {},
+        waiting: [{ id: "pending-1", type: "file", replaces: ["file_pending-1"] }],
+      },
+    ]);
+    // Its onChange takes the failure back as soon as it is shared.
+    assert.strictEqual(
+      s.current.model.draft,
+      "Typed since\n\nShip it [notes.txt](t3-context://v1/file/file_pending-1)",
+    );
+    assert.strictEqual(s.current.model.uploadError, "Failed to send message.");
+    assert.lengthOf(pendingNamed(s, "t3/ComposerRestoreHeldUploads"), 1);
+    assert.lengthOf(pendingNamed(s, "HeldSendFailures.set"), 1);
+  });
+
+  it("removing a file while it uploads lets a draft's held send go without it", () => {
+    // A new thread's draft holds its send in the composer, as before its thread exists.
+    const s = started({ sendsDirectly: false });
     s.send(ComposerMessage.UpdatedDraft({ value: "Ship it" }));
     s.send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "notes.txt")] }));
     const id = s.current.model.pending[0]!.id;
     settle(s);
     s.send(ComposerMessage.PressedSend({ alternate: false }));
     assert.isTrue(s.current.model.sendAfterUpload);
-    s.send(ComposerMessage.RemovedPendingAttachment({ id })).emitted(ComposerEvents.SentPrompt());
-    assert.lengthOf(pendingNamed(s, "t3/ComposerSendPrompt"), 1);
+    s.send(ComposerMessage.RemovedPendingAttachment({ id })).emitted(
+      ComposerEvents.SubmittedPrompt({ text: "Ship it" }),
+    );
     assert.strictEqual(s.current.model.uploading, 0);
     settle(s);
     // Its upload landing later is dropped rather than put back in the draft.
@@ -1007,7 +1099,9 @@ it("a fallback model notice's Use action switches back to the default model", ()
     },
   })
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(ComposerMessage.PressedUseDefaultModel());
@@ -1020,7 +1114,9 @@ it("a fallback model notice's Use action switches back to the default model", ()
 it("dictating in a quote's comment editor fills the comment, not the prompt", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   const settle = () => {
     for (const pending of s.current.pending) s.keepPending(pending.command);
   };
@@ -1059,7 +1155,9 @@ it("dictating in a quote's comment editor fills the comment, not the prompt", ()
 it("a fresh quote's comment opens at the quoted text, and at its chip once that text unloads", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   const settle = () => {
     for (const pending of s.current.pending) s.keepPending(pending.command);
   };
@@ -1092,7 +1190,9 @@ it("a fresh quote's comment opens at the quoted text, and at its chip once that 
 it("Right arrow in the model search picks the highlighted model and stays in the picker", () => {
   const s = Story.start(ComposerNoDeps, props)
     .shared(DraftReviewComments, [])
-    .shared(CodexFeedbackSubmissions, []);
+    .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {});
   for (const pending of s.current.pending) s.keepPending(pending.command);
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
   s.send(ComposerMessage.RequestedOpenPanel({ panel: "model" }));
@@ -1233,7 +1333,9 @@ describe("pasting copied context", () => {
   const pasted = () => {
     const s = Story.start(ComposerNoDeps, props)
       .shared(DraftReviewComments, [])
-      .shared(CodexFeedbackSubmissions, []);
+      .shared(CodexFeedbackSubmissions, [])
+      .shared(HeldSendFailures, [])
+      .shared(DraftUploads, {});
     for (const pending of s.current.pending) s.keepPending(pending.command);
     s.keepPending("settings").keepPending("catalog").keepPending("notices");
     s.send(ComposerMessage.UpdatedDraft({ value: "Hi " }));

@@ -37,7 +37,7 @@ import {
 } from "@t3tools/shared/composerContextReferences";
 import { encodeSpeechPcmRequest } from "@t3tools/shared/speech";
 import type { M } from "gt-i18n";
-import { asText, storedMessages, withDetail } from "../i18n/messages.ts";
+import { asText, messagesFor, storedMessages, withDetail } from "../i18n/messages.ts";
 import { errorI18nMessage, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import {
   presentConnectionDiagnosis,
@@ -258,6 +258,21 @@ export class ComposerApi extends Context.Service<
     readonly removeStash: (id: string) => Effect.Effect<ReadonlyArray<StashEntry>>;
     /** `message.dispatch` with options, queue or steer delivery, and fresh sessions. */
     readonly sendPrompt: (input: SendPromptInput) => Effect.Effect<void, ComposerError>;
+    /**
+     * apps/web's held send: waits for `waitFor` in the page's upload queue, puts each landed
+     * attachment in place of its chips, then sends. It runs whether or not the composer that
+     * started it is still on screen; `settle` hears how it ended.
+     */
+    readonly sendWhenUploaded: (
+      input: SendPromptInput,
+      waitFor: ReadonlyArray<{
+        readonly id: string;
+        readonly type: "image" | "file";
+        readonly replaces: ReadonlyArray<string>;
+      }>,
+      /** Hears how it ended: null once sent, else the failure's text. */
+      settle: (failure: string | null) => Effect.Effect<void>,
+    ) => Effect.Effect<void>;
     /**
      * `orchestration.launchThread`: creates the thread and its first run in one commit. The id is
      * client-minted (`threadId`, or a fresh one), as apps/web mints it, so the UI can open it first.
@@ -880,6 +895,8 @@ export const makeStashEntry = Effect.fn("ComposerApi.makeStashEntry")(function* 
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const uploads = yield* AttachmentUploads.AttachmentUploads;
+  // Held sends outlive their composer, so they run in the service's own scope.
+  const scope = yield* Effect.scope;
   const environments = yield* Environments.Environments;
   const shells = yield* EnvironmentShells.EnvironmentShells;
   const servers = yield* EnvironmentServers.EnvironmentServers;
@@ -1037,6 +1054,48 @@ const make = Effect.gen(function* () {
     yield* uploads.claim(input.attachments.map((attachment) => attachment.id));
   });
 
+  const sendWhenUploaded = Effect.fn("ComposerApi.sendWhenUploaded")(function* (
+    input: SendPromptInput,
+    waitFor: ReadonlyArray<{
+      readonly id: string;
+      readonly type: "image" | "file";
+      readonly replaces: ReadonlyArray<string>;
+    }>,
+    settle: (failure: string | null) => Effect.Effect<void>,
+  ) {
+    const send = Effect.gen(function* () {
+      const landed = yield* Effect.forEach(waitFor, (held) =>
+        uploads.await(held.id).pipe(
+          Effect.map((uploaded): UploadedAttachment => ({
+            type: uploaded.type,
+            id: ChatAttachmentId.make(uploaded.id),
+            name: uploaded.name,
+            mimeType: uploaded.mimeType,
+            sizeBytes: uploaded.sizeBytes,
+          })),
+        ),
+      );
+      const references = new Map<string, string>();
+      waitFor.forEach((held, index) => {
+        const attachment = landed[index];
+        if (attachment === undefined) return;
+        for (const contextId of held.replaces) {
+          references.set(contextId, attachmentReference(attachment));
+        }
+      });
+      const text = replaceComposerContextReferences(
+        input.text,
+        (occurrence) => references.get(occurrence.contextId) ?? occurrence.source,
+      );
+      yield* sendPrompt({ ...input, text, attachments: [...input.attachments, ...landed] });
+    });
+    yield* send.pipe(
+      Effect.match({ onSuccess: () => null, onFailure: composerErrorText }),
+      Effect.flatMap(settle),
+      Effect.forkIn(scope),
+    );
+  });
+
   const launchThread = Effect.fn("ComposerApi.launchThread")(function* (
     launched: LaunchThreadInput,
     mintedThreadId?: ThreadId,
@@ -1046,10 +1105,10 @@ const make = Effect.gen(function* () {
     const commandId = yield* nextCommandId;
     const threadId = mintedThreadId ?? (yield* nextThreadId);
     // apps/web's title seed: the prompt, else "Attached image" or the file, until one is generated.
-    const title = Operations.deriveThreadTitleSeed({
-      text: input.text,
-      attachments: input.attachments,
-    });
+    const title = Operations.deriveThreadTitleSeed(
+      { text: input.text, attachments: input.attachments },
+      messagesFor(input.locale),
+    );
     const environmentId = yield* rpc.environmentId;
     const result = yield* client[ORCHESTRATION_V2_WS_METHODS.launchThread]({
       commandId,
@@ -1742,6 +1801,7 @@ const make = Effect.gen(function* () {
     removeStash: (id) =>
       readStash.pipe(Effect.flatMap((current) => writeStash(current.filter((e) => e.id !== id)))),
     sendPrompt,
+    sendWhenUploaded,
     launchThread,
     listDraftRefs,
     previousWorktree,

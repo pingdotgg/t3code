@@ -24,7 +24,7 @@ export const makeMemory = (overrides: Partial<AttachmentUploadQueueEnvironment> 
             minted += 1;
             return decodeMinted({
               attachmentId: `memory-upload-${minted}`,
-              relativeUrl: `/upload/${minted}`,
+              relativeUrl: `/api/attachments/upload/memory-${minted}`,
               expiresAt: Number.MAX_SAFE_INTEGER,
             });
           }),

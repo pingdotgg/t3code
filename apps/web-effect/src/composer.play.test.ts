@@ -52,13 +52,14 @@ import type {
 import { NewThreadView, NewThreadProps } from "./components/NewThreadView.ts";
 import { THREAD_DRAG_TYPE } from "./components/sidebar/SidebarRows.ts";
 import * as ComposerApi from "./services/ComposerApi.ts";
-import * as T3Server from "./services/T3Server.ts";
 import { Toast } from "./ui/index.ts";
 import { Confirmations } from "./ui/Confirmations.ts";
 import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
+import * as AttachmentUploadsFixtures from "./services/AttachmentUploads.test-fixtures.ts";
+import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import * as LinkedEnvironmentsFixtures from "./services/LinkedEnvironments.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
@@ -382,20 +383,12 @@ it.effect("a failed upload stays as its chip, and Send uploads it again", () => 
   let attempts = 0;
   const sent: Array<SendPromptInput> = [];
   // The first upload fails, as a dropped connection would; the retry goes through.
-  const flakyUploads = Layer.effect(
-    T3Server.T3Server,
-    Effect.map(T3Server.T3Server, (server) =>
-      T3Server.T3Server.of({
-        ...server,
-        uploadAttachment: (input) =>
-          ++attempts === 1
-            ? Effect.fail(
-                new T3Server.T3ServerRequestError({ operation: "upload", cause: "offline" }),
-              )
-            : server.uploadAttachment(input),
-      }),
-    ),
-  );
+  const flakyUploads = AttachmentUploadsFixtures.makeMemory({
+    transfer: (_environmentId, _url, { onProgress }) =>
+      ++attempts === 1
+        ? Effect.fail(new AttachmentUploadError({ message: "offline", cause: null }))
+        : Effect.sync(() => onProgress(1)),
+  });
   return Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     const file = new File(["hello"], "notes.txt", { type: "text/plain" });

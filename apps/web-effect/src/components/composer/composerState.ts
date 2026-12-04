@@ -29,6 +29,7 @@ import {
   QuestionAttachments,
   UploadedAttachment,
 } from "../../model.ts";
+import { HeldSendFailure } from "./heldSends.ts";
 import { QuestionDraft, SetAsideAnswer } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
 import { ResetCreditChoiceView } from "../../domain/usage/usageModel.ts";
@@ -879,6 +880,18 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     previews: Schema.Record(Schema.String, Schema.String),
   },
   SucceededStartSideChat: { threadId: ThreadId },
+  /** A send that waited on uploads failed; its draft takes it back from `HeldSendFailures`. */
+  ReceivedHeldSendFailures: {},
+  /** The files a failed held send waited for, back from the page's queue as tiles. */
+  RestoredHeldUploads: {
+    files: Schema.Array(
+      Schema.Struct({
+        id: Schema.String,
+        file: Schema.instanceOf(File),
+        replaces: Schema.Array(Schema.String),
+      }),
+    ),
+  },
   CancelledFreshSession: {},
   ToggledKeepFullHistory: {},
   ReceivedPromptSuggestion: { text: Schema.NullOr(Schema.String) },
@@ -897,6 +910,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     draft: Schema.NullOr(StoredDraft),
     stash: Schema.Array(StashEntry),
     voiceAvailable: Schema.Boolean,
+    /** Sends that waited on uploads and failed while the draft was away. */
+    heldFailures: Schema.optional(Schema.Array(HeldSendFailure)),
     /** The draft's files the page's queue still holds, which come back as live tiles. */
     held: Schema.optional(
       Schema.Array(Schema.Struct({ id: Schema.String, file: Schema.instanceOf(File) })),

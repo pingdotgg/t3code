@@ -31,6 +31,7 @@ import { desktopBridge } from "../../lib/desktop.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as LinkedEnvironments from "../../services/LinkedEnvironments.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
+import { ImageLightbox, LightboxGallery } from "../../ui/ImageLightbox.ts";
 import { environmentRouter } from "../../queries/environment.ts";
 import { folderDropTarget } from "../desktop/drag/composerFolderDrop.ts";
 import { ComposerMessage } from "./composerState.ts";
@@ -47,6 +48,59 @@ export const MakeLocalPreview = Command.make(
         : Component.noop,
     ),
 );
+
+/** apps/web's full-size draft images: the ones known only by thumbnail open from the server. */
+export class ShowUploadedDraftImages extends Command.Service<ShowUploadedDraftImages>()(
+  "t3/ComposerShowUploadedDraftImages",
+  {
+    args: {
+      ...LightboxGallery.fields,
+      uploaded: Schema.Array(Schema.Struct({ index: Schema.Number, attachmentId: Schema.String })),
+    },
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* Effect.serviceOption(ThreadApi.ThreadApi);
+      const lightbox = yield* Effect.serviceOption(ImageLightbox);
+      return ({ items, index, uploaded }) =>
+        Effect.gen(function* () {
+          if (Option.isNone(lightbox)) return;
+          const full = new Map<number, string>();
+          if (Option.isSome(api)) {
+            yield* Effect.forEach(
+              uploaded,
+              (image) => {
+                const item = items[image.index];
+                return item === undefined
+                  ? Effect.void
+                  : api.value
+                      .assetUrl({
+                        _tag: "attachment",
+                        attachmentId: image.attachmentId,
+                        fileName: item.name,
+                        mimeType: item.edit?.mimeType ?? "image/png",
+                      })
+                      .pipe(
+                        Effect.map((url) => void full.set(image.index, url)),
+                        // The thumbnail stays when the server can't hand the image out.
+                        Effect.ignore,
+                      );
+              },
+              { concurrency: "unbounded", discard: true },
+            );
+          }
+          yield* lightbox.value.show({
+            items: items.map((item, position) => {
+              const src = full.get(position);
+              return src === undefined ? item : { ...item, src };
+            }),
+            index,
+          });
+        });
+    }),
+  );
+}
 
 /** An uploaded video without a local copy, played in the lightbox through its asset URL. */
 export class PlayUploadedVideo extends Command.Service<PlayUploadedVideo>()(

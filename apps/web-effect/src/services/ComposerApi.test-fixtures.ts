@@ -148,6 +148,19 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
             Effect.flatMap((entry) => Ref.updateAndGet(stash, (list) => [entry, ...list])),
           ),
         removeStash: (id) => Ref.updateAndGet(stash, (list) => list.filter((e) => e.id !== id)),
+        // The memory queue has every upload landed, so a held send goes at once.
+        sendWhenUploaded: (input, _waitFor, settle) =>
+          Effect.sync(() => options?.onSend?.(input)).pipe(
+            Effect.andThen(
+              options?.failSend === true
+                ? Effect.fail(
+                    new ComposerRequestError({ operation: "sendPrompt", cause: "offline" }),
+                  )
+                : Effect.void,
+            ),
+            Effect.match({ onSuccess: () => null, onFailure: (error) => error.message }),
+            Effect.flatMap(settle),
+          ),
         sendPrompt: (input) =>
           Effect.sync(() => options?.onSend?.(input)).pipe(
             Effect.andThen(

@@ -1797,6 +1797,8 @@ const launchStep = (
   queries: EnvironmentResults,
   now: string,
   { text, attachments, modelOptions, threadMentions, background }: Submission,
+  /** The UI's language, for the title seed. */
+  locale?: string,
 ) => {
   const facts = environmentFactsOf(queries);
   const project = projectOf(model, props, facts);
@@ -1872,6 +1874,7 @@ const launchStep = (
     text,
     attachments,
     threadMentions,
+    ...(locale === undefined ? {} : { locale }),
   };
   const inputs = [
     { ...base, ...primary, modelOptions },
@@ -2181,7 +2184,14 @@ export const NewThreadViewNoDeps = Html.component({
         );
       }
       if (option.environmentId === $.model.selectedEnvironmentId) {
-        const step = launchStep($.model, $.props, $.queries, $.reads.now, held.submission);
+        const step = launchStep(
+          $.model,
+          $.props,
+          $.queries,
+          $.reads.now,
+          held.submission,
+          $.reads.i18n.locale,
+        );
         return $.evolve({ ...step.patch, heldSend: null }).run(...step.commands);
       }
       // The send waits for the new machine's project, config and refs (`LoadedHeldSendMachine`).
@@ -2190,7 +2200,14 @@ export const NewThreadViewNoDeps = Html.component({
     LoadedHeldSendMachine: ($) => {
       const held = $.model.heldSend;
       if (held === null || !held.moving) return $.model;
-      const step = launchStep($.model, $.props, $.queries, $.reads.now, held.submission);
+      const step = launchStep(
+        $.model,
+        $.props,
+        $.queries,
+        $.reads.now,
+        held.submission,
+        $.reads.i18n.locale,
+      );
       return $.evolve({ ...step.patch, heldSend: null }).run(...step.commands);
     },
     PickedAddToMachine: ($, { targetEnvironmentId }) =>
@@ -2459,7 +2476,14 @@ export const NewThreadViewNoDeps = Html.component({
           );
         }
       }
-      const step = launchStep($.model, $.props, $.queries, $.reads.now, submission);
+      const step = launchStep(
+        $.model,
+        $.props,
+        $.queries,
+        $.reads.now,
+        submission,
+        $.reads.i18n.locale,
+      );
       return $.evolve(step.patch).run(...step.commands);
     },
     SucceededLaunchThread: ($, { threadId, background }) => {

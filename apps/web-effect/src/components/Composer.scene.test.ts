@@ -12,6 +12,8 @@ import { MountPromptEditor } from "./composer/promptEditor/PromptEditor.ts";
 import { MeasurePermissionsFit } from "./composer/permissionsFit.ts";
 import { DraftReviewComments } from "./composer/reviewComments.ts";
 import { CodexFeedbackSubmissions } from "./composer/codexFeedback.ts";
+import { HeldSendFailures } from "./composer/heldSends.ts";
+import { DraftUploads } from "../services/AttachmentUploads.ts";
 
 const props = {
   threadId: ThreadId.make("thread-1"),
@@ -40,6 +42,8 @@ const restingScene = () => {
   return s
     .shared(DraftReviewComments, [])
     .shared(CodexFeedbackSubmissions, [])
+    .shared(HeldSendFailures, [])
+    .shared(DraftUploads, {})
     .shared(DismissedProviderStatuses, [])
     .shared(DismissedPromptSuggestions, [])
     .keepPending("settings")

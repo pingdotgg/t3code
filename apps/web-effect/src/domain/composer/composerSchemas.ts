@@ -275,6 +275,8 @@ export const LaunchThreadInput = Schema.Struct({
   text: Schema.String,
   attachments: Schema.Array(UploadedAttachment),
   threadMentions: Schema.Array(ThreadMention),
+  /** The language the thread's first title is written in until one is generated. */
+  locale: Schema.optional(Schema.String),
 });
 export type LaunchThreadInput = typeof LaunchThreadInput.Type;
 

@@ -34,7 +34,8 @@ const setup = Effect.fn("AttachmentUploadQueueTest.setup")(function* (
     registry,
     statesAtom,
     environment: {
-      mint: () => Effect.sync(() => ({ attachmentId: `att-${++minted}`, relativeUrl: "/up" })),
+      mint: () =>
+        Effect.sync(() => ({ attachmentId: `att-${++minted}`, relativeUrl: "/up", expiresAt: 0 })),
       remove: (_environmentId, attachmentId) => Effect.sync(() => void removed.push(attachmentId)),
       verify: () => Effect.succeed({ status: "verified" }),
       transfer: (_environmentId, _url, { onProgress }) => Effect.sync(() => onProgress(0.5)),
