@@ -1610,7 +1610,7 @@ interface DeferredCodexRootTerminal {
 interface CodexSubagentThreadContext {
   parentContext: ActiveCodexTurnContext;
   readonly providerThread: OrchestrationV2ProviderThread;
-  readonly childThread: OrchestrationV2AppThread;
+  childThread: OrchestrationV2AppThread;
   readonly subagentNodeId: OrchestrationV2ExecutionNode["id"];
   readonly childRootNodeId: OrchestrationV2ExecutionNode["id"];
   readonly childThreadId: ThreadId;
@@ -3875,7 +3875,38 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 input.reasoningEffort,
               );
             }
-            if (registeredSubagents.has(input.nativeThreadId)) {
+            const registered = registeredSubagents.get(input.nativeThreadId);
+            if (registered !== undefined) {
+              // Spawn and activity events arrive in either order; a spawn prompt beats the
+              // agent-path title, and either beats the generic fallback.
+              const { prompt, title } = registered.task;
+              const update =
+                prompt.trim().length > 0
+                  ? null
+                  : input.prompt.trim().length > 0
+                    ? { prompt: input.prompt, title: null }
+                    : title === null && input.title !== null
+                      ? { prompt, title: input.title }
+                      : null;
+              if (update === null) return;
+              registered.task = { ...registered.task, ...update };
+              registered.childThread = {
+                ...registered.childThread,
+                title: subagentThreadTitle({
+                  parentTitle: registered.parentContext.projectionAppThread.title,
+                  ...update,
+                  ordinal: input.ordinal,
+                }),
+              };
+              yield* emitProviderEvent({
+                type: "app_thread.created",
+                driver: CODEX_PROVIDER,
+                appThread: registered.childThread,
+              });
+              yield* emitSubagentTaskUpdate({
+                subagent: registered,
+                status: registered.task.status,
+              });
               return;
             }
 

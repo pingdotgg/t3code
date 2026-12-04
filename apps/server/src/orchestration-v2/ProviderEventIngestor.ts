@@ -470,8 +470,12 @@ export const layer: Layer.Layer<
         function* (input) {
           switch (input.event.type) {
             case "app_thread.created": {
-              const offered = input.event.appThread;
-              const existing = yield* projections.findThread(offered.id);
+              const existing = yield* projections.findThread(input.event.appThread.id);
+              // A provider re-offering a thread must not undo the user's rename.
+              const offered =
+                existing?.titleRenamed === true
+                  ? { ...input.event.appThread, title: existing.title }
+                  : input.event.appThread;
               if (
                 existing !== null &&
                 (input.event.createOnly === true ||

@@ -2294,6 +2294,27 @@ layer("ProviderEventIngestorV2", (it) => {
         }),
         [],
       );
+      const renamed = {
+        ...(yield* projectionStore.getThread(childThreadId)),
+        title: "My checkout review",
+        titleRenamed: true,
+      };
+      yield* eventSink.write({
+        events: [
+          {
+            ...rootEvent,
+            id: yield* idAllocator.allocate.event({ threadId: childThreadId }),
+            threadId: childThreadId,
+            type: "thread.metadata-updated",
+            payload: renamed,
+          },
+        ],
+      });
+      assert.deepEqual(
+        yield* ingest({ ...renamed, title: "Agent title", titleRenamed: false }),
+        [],
+      );
+      assert.equal((yield* projectionStore.getThread(childThreadId)).title, "My checkout review");
     }),
   );
 
