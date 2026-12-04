@@ -6,16 +6,21 @@ import {
   type DesktopUpdateAutomationMode,
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import {
+  makeDetachedBackendRollover,
   makeQuietRelaunchController,
   resolveDesktopQuietRelaunchPlan,
 } from "./QuietRelaunchObserver.ts";
+import type { DetachedBackendHandoff } from "./quietRelaunchMarker.ts";
 
 function makeServerDecision(
   overrides: Partial<DesktopTelemetryQuietRestartProbeResult> = {},
@@ -177,54 +182,56 @@ describe("makeQuietRelaunchController", () => {
     ),
   );
 
-  it.effect("defers the relaunch while an SSH tunnel is open instead of swapping the UI shell", () =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
-        const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
+  it.effect(
+    "defers the relaunch while an SSH tunnel is open instead of swapping the UI shell",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const installs = yield* Ref.make<Array<DesktopQuietRestartMode>>([]);
+          const statuses = yield* Ref.make<Array<DesktopQuietRelaunchStatus>>([]);
 
-        const controller = yield* makeQuietRelaunchController({
-          settleDelay: () => Duration.seconds(60),
-          isOccluded: Effect.succeed(true),
-          isScreenLocked: Effect.succeed(false),
-          getActiveTunnelCount: Effect.succeed(1),
-          hasLocalBackend: Effect.succeed(true),
-          getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
-          getDownloadedVersion: Effect.succeed("1.42.0"),
-          isManualArmed: Effect.succeed(false),
-          probeServer: () =>
-            Effect.succeedSome(
-              makeServerDecision({
-                admitted: true,
-                mode: "ui-only",
-                blockers: ["remote_client"],
-                pendingBackendRollover: true,
-              }),
-            ),
-          releaseServerLease: () => Effect.void,
-          executeQuietInstall: (mode) =>
-            Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
-          publishStatus: (status) => Ref.update(statuses, (list) => [...list, status]),
-          getDetachedBackendVersion: Effect.succeed(null),
-          rolloverDetachedBackend: Effect.succeed(false),
-        });
+          const controller = yield* makeQuietRelaunchController({
+            settleDelay: () => Duration.seconds(60),
+            isOccluded: Effect.succeed(true),
+            isScreenLocked: Effect.succeed(false),
+            getActiveTunnelCount: Effect.succeed(1),
+            hasLocalBackend: Effect.succeed(true),
+            getAutomationMode: Effect.succeed<DesktopUpdateAutomationMode>("install-when-idle"),
+            getDownloadedVersion: Effect.succeed("1.42.0"),
+            isManualArmed: Effect.succeed(false),
+            probeServer: () =>
+              Effect.succeedSome(
+                makeServerDecision({
+                  admitted: true,
+                  mode: "ui-only",
+                  blockers: ["remote_client"],
+                  pendingBackendRollover: true,
+                }),
+              ),
+            releaseServerLease: () => Effect.void,
+            executeQuietInstall: (mode) =>
+              Ref.update(installs, (list) => [...list, mode]).pipe(Effect.as(true)),
+            publishStatus: (status) => Ref.update(statuses, (list) => [...list, status]),
+            getDetachedBackendVersion: Effect.succeed(null),
+            rolloverDetachedBackend: Effect.succeed(false),
+          });
 
-        yield* controller.evaluate;
+          yield* controller.evaluate;
 
-        // The open tunnel must block the ui-only swap entirely.
-        assert.deepEqual(yield* Ref.get(installs), []);
-        assert.deepEqual(yield* Ref.get(statuses), [
-          {
-            automation: "install-when-idle",
-            armed: true,
-            mode: null,
-            blockers: ["remote_client", "ssh_tunnel"],
-            detachedBackendVersion: null,
-            pendingBackendRollover: false,
-          },
-        ]);
-      }),
-    ),
+          // The open tunnel must block the ui-only swap entirely.
+          assert.deepEqual(yield* Ref.get(installs), []);
+          assert.deepEqual(yield* Ref.get(statuses), [
+            {
+              automation: "install-when-idle",
+              armed: true,
+              mode: null,
+              blockers: ["remote_client", "ssh_tunnel"],
+              detachedBackendVersion: null,
+              pendingBackendRollover: false,
+            },
+          ]);
+        }),
+      ),
   );
 
   it.effect(
@@ -264,5 +271,146 @@ describe("makeQuietRelaunchController", () => {
           assert.equal(yield* Ref.get(detachedRef), null);
         }),
       ),
+  );
+});
+
+function makeDetachedHandoff(
+  overrides: Partial<DetachedBackendHandoff> = {},
+): DetachedBackendHandoff {
+  return {
+    createdAt: 1_000,
+    expiresAt: 61_000,
+    pid: 4242,
+    port: 3773,
+    httpBaseUrl: "http://127.0.0.1:3773",
+    serverVersion: "1.41.0",
+    protocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+    targetVersion: "1.42.0",
+    ...overrides,
+  };
+}
+
+class RolloverStartFailure extends Schema.TaggedError<RolloverStartFailure>()(
+  "RolloverStartFailure",
+  {
+    reason: Schema.String,
+  },
+) {}
+
+describe("makeDetachedBackendRollover", () => {
+  it.effect(
+    "keeps handoff pending when startPrimary fails and retries cleanly once the old pid is dead",
+    () =>
+      Effect.gen(function* () {
+        const handoff = makeDetachedHandoff();
+        const handoffRef = yield* Ref.make(Option.some(handoff));
+        let oldPidAlive = true;
+        const terminatedPids = yield* Ref.make<Array<number>>([]);
+        const startAttempts = yield* Ref.make(0);
+        const stopCalls = yield* Ref.make(0);
+        const markerRemovals = yield* Ref.make(0);
+
+        const rollover = yield* makeDetachedBackendRollover({
+          handoffRef,
+          appVersion: "1.42.0",
+          isProcessAlive: () => oldPidAlive,
+          terminate: (pid) =>
+            Ref.update(terminatedPids, (pids) => [...pids, pid]).pipe(
+              Effect.andThen(
+                Effect.sync(() => {
+                  oldPidAlive = false;
+                }),
+              ),
+            ),
+          awaitHomeOwnershipRelease: Effect.succeed(true),
+          removeIdleMarker: Ref.update(markerRemovals, (n) => n + 1),
+          stopPrimary: Ref.update(stopCalls, (n) => n + 1),
+          startPrimary: Effect.gen(function* () {
+            const attempt = yield* Ref.updateAndGet(startAttempts, (n) => n + 1);
+            if (attempt === 1) {
+              return yield* new RolloverStartFailure({ reason: "primary start failed" });
+            }
+          }),
+        });
+
+        const firstResult = yield* rollover;
+        assert.equal(firstResult, false);
+        assert.deepEqual(yield* Ref.get(handoffRef), Option.some(handoff));
+        assert.deepEqual(yield* Ref.get(terminatedPids), [handoff.pid]);
+        assert.equal(yield* Ref.get(startAttempts), 1);
+
+        const secondResult = yield* rollover;
+        assert.equal(secondResult, true);
+        assert.deepEqual(yield* Ref.get(handoffRef), Option.none());
+        assert.deepEqual(yield* Ref.get(terminatedPids), [handoff.pid]);
+        assert.equal(yield* Ref.get(startAttempts), 2);
+        assert.equal(yield* Ref.get(stopCalls), 2);
+        assert.equal(yield* Ref.get(markerRemovals), 2);
+      }),
+  );
+
+  it.effect("runs startPrimary only once across concurrent rollover calls", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const handoff = makeDetachedHandoff();
+        const handoffRef = yield* Ref.make(Option.some(handoff));
+        const startEntered = yield* Deferred.make<void>();
+        const releaseStart = yield* Deferred.make<void>();
+        const startCalls = yield* Ref.make(0);
+
+        const rollover = yield* makeDetachedBackendRollover({
+          handoffRef,
+          appVersion: "1.42.0",
+          isProcessAlive: () => false,
+          terminate: () => Effect.void,
+          awaitHomeOwnershipRelease: Effect.succeed(true),
+          removeIdleMarker: Effect.void,
+          stopPrimary: Effect.void,
+          startPrimary: Effect.gen(function* () {
+            yield* Ref.update(startCalls, (n) => n + 1);
+            yield* Deferred.succeed(startEntered, undefined);
+            yield* Deferred.await(releaseStart);
+          }),
+        });
+
+        const firstFiber = yield* Effect.forkScoped(rollover);
+        yield* Deferred.await(startEntered);
+
+        const secondResult = yield* rollover;
+        assert.equal(secondResult, false);
+        assert.deepEqual(yield* Ref.get(handoffRef), Option.some(handoff));
+
+        yield* Deferred.succeed(releaseStart, undefined);
+        const firstResult = yield* Fiber.join(firstFiber);
+
+        assert.equal(firstResult, true);
+        assert.equal(yield* Ref.get(startCalls), 1);
+        assert.deepEqual(yield* Ref.get(handoffRef), Option.none());
+      }),
+    ),
+  );
+
+  it.effect("keeps handoff pending when home ownership is not released", () =>
+    Effect.gen(function* () {
+      const handoff = makeDetachedHandoff();
+      const handoffRef = yield* Ref.make(Option.some(handoff));
+      const startCalls = yield* Ref.make(0);
+
+      const rollover = yield* makeDetachedBackendRollover({
+        handoffRef,
+        appVersion: "1.42.0",
+        isProcessAlive: () => true,
+        terminate: () => Effect.void,
+        awaitHomeOwnershipRelease: Effect.succeed(false),
+        removeIdleMarker: Effect.void,
+        stopPrimary: Effect.void,
+        startPrimary: Ref.update(startCalls, (n) => n + 1),
+      });
+
+      const result = yield* rollover;
+      assert.equal(result, false);
+      assert.deepEqual(yield* Ref.get(handoffRef), Option.some(handoff));
+      assert.equal(yield* Ref.get(startCalls), 0);
+    }),
   );
 });

@@ -32,7 +32,11 @@ import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
-import { readBackendIdleMarker, removeBackendIdleMarker } from "./quietRelaunchMarker.ts";
+import {
+  readBackendIdleMarker,
+  removeBackendIdleMarker,
+  type DetachedBackendHandoff,
+} from "./quietRelaunchMarker.ts";
 
 const { logInfo, logWarning } = DesktopObservability.makeComponentLogger("quiet-relaunch");
 
@@ -384,6 +388,81 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
   },
 );
 
+export interface DetachedBackendRolloverDeps<E = never> {
+  readonly handoffRef: Ref.Ref<Option.Option<DetachedBackendHandoff>>;
+  readonly appVersion: string;
+  readonly isProcessAlive: (pid: number) => boolean;
+  readonly terminate: (pid: number) => Effect.Effect<void, E>;
+  readonly awaitHomeOwnershipRelease: Effect.Effect<boolean, E>;
+  readonly removeIdleMarker: Effect.Effect<void, E>;
+  readonly stopPrimary: Effect.Effect<void, E>;
+  readonly startPrimary: Effect.Effect<void, E>;
+  readonly logInfo?: (
+    message: string,
+    annotations?: Record<string, unknown>,
+  ) => Effect.Effect<void>;
+  readonly logWarning?: (
+    message: string,
+    annotations?: Record<string, unknown>,
+  ) => Effect.Effect<void>;
+}
+
+export const makeDetachedBackendRollover = Effect.fn(
+  "desktop.quietRelaunch.makeDetachedBackendRollover",
+)(function* <E = never>(
+  deps: DetachedBackendRolloverDeps<E>,
+): Effect.fn.Return<Effect.Effect<boolean>> {
+  const inProgress = yield* Ref.make(false);
+  const info = deps.logInfo ?? (() => Effect.void);
+  const warn = deps.logWarning ?? (() => Effect.void);
+
+  const runRollover = Effect.gen(function* () {
+    const handoff = yield* Ref.get(deps.handoffRef);
+    if (Option.isNone(handoff)) return false;
+
+    yield* info("rolling over detached local backend onto updated build", {
+      fromServerVersion: handoff.value.serverVersion,
+      toAppVersion: deps.appVersion,
+      pid: handoff.value.pid,
+    });
+
+    if (deps.isProcessAlive(handoff.value.pid)) {
+      yield* deps.terminate(handoff.value.pid);
+      const released = yield* deps.awaitHomeOwnershipRelease;
+      if (!released) {
+        // The old backend still owns the home, so a replacement would exit with code 78. Keep the
+        // rollover pending and retry on the next idle instead.
+        yield* warn("detached backend still owns the home; will retry rollover on next idle", {
+          pid: handoff.value.pid,
+        });
+        return false;
+      }
+    }
+
+    yield* deps.removeIdleMarker;
+    yield* deps.stopPrimary;
+    yield* deps.startPrimary;
+    yield* Ref.set(deps.handoffRef, Option.none());
+    return true;
+  }).pipe(
+    Effect.catchCause((cause) =>
+      warn("detached backend rollover failed; will retry on next idle", {
+        cause: String(cause),
+      }).pipe(Effect.as(false)),
+    ),
+  );
+
+  return Effect.uninterruptibleMask((restore) =>
+    Effect.gen(function* () {
+      const acquired = yield* Ref.modify(inProgress, (running) =>
+        running ? ([false, true] as const) : ([true, true] as const),
+      );
+      if (!acquired) return false;
+      return yield* restore(runRollover).pipe(Effect.ensuring(Ref.set(inProgress, false)));
+    }),
+  );
+});
+
 export const listen: Effect.Effect<
   void,
   never,
@@ -472,47 +551,27 @@ export const listen: Effect.Effect<
       }),
     ).pipe(Effect.orElseSucceed(() => Option.none<DesktopTelemetryQuietRestartProbeResult>()));
 
-  const rolloverDetachedBackend = Effect.gen(function* () {
-    const handoff = yield* Ref.getAndSet(desktopState.detachedBackendHandoff, Option.none());
-    if (Option.isNone(handoff)) return false;
-    yield* logInfo("rolling over detached local backend onto updated build", {
-      fromServerVersion: handoff.value.serverVersion,
-      toAppVersion: environment.appVersion,
-      pid: handoff.value.pid,
-    });
-    if (DesktopHomeOwner.isProcessAlive(handoff.value.pid)) {
-      yield* Effect.sync(() => {
+  const rolloverDetachedBackend = yield* makeDetachedBackendRollover({
+    handoffRef: desktopState.detachedBackendHandoff,
+    appVersion: environment.appVersion,
+    isProcessAlive: DesktopHomeOwner.isProcessAlive,
+    terminate: (pid) =>
+      Effect.sync(() => {
         try {
-          process.kill(handoff.value.pid, "SIGTERM");
+          process.kill(pid, "SIGTERM");
         } catch {}
-      });
-      const released = yield* DesktopHomeOwner.awaitHomeOwnershipRelease();
-      if (!released) {
-        // The old backend still owns the home, so a replacement would exit with code 78. Keep the
-        // rollover pending and retry on the next idle instead.
-        yield* Ref.set(desktopState.detachedBackendHandoff, handoff);
-        yield* logWarning(
-          "detached backend still owns the home; will retry rollover on next idle",
-          {
-            pid: handoff.value.pid,
-          },
-        );
-        return false;
-      }
-    }
-    yield* removeBackendIdleMarker(environment.baseDir);
-    const primary = yield* pool.primary;
-    yield* primary.stop();
-    yield* primary.start;
-    return true;
-  }).pipe(
-    Effect.provideContext(rolloverContext),
-    Effect.catchCause((cause) =>
-      logWarning("detached backend rollover failed; will retry on next idle", {
-        cause: String(cause),
-      }).pipe(Effect.as(false)),
+      }),
+    awaitHomeOwnershipRelease: DesktopHomeOwner.awaitHomeOwnershipRelease().pipe(
+      Effect.provideContext(rolloverContext),
     ),
-  );
+    removeIdleMarker: removeBackendIdleMarker(environment.baseDir).pipe(
+      Effect.provideContext(rolloverContext),
+    ),
+    stopPrimary: pool.primary.pipe(Effect.flatMap((primary) => primary.stop())),
+    startPrimary: pool.primary.pipe(Effect.flatMap((primary) => primary.start)),
+    logInfo,
+    logWarning,
+  });
 
   const controller = yield* makeQuietRelaunchController({
     isOccluded,
@@ -604,7 +663,7 @@ export const listen: Effect.Effect<
     if (Option.isNone(handoff)) return false;
     if (!DesktopHomeOwner.isProcessAlive(handoff.value.pid)) {
       yield* controller.handleServerIdleChanged(true);
-      return false;
+      return Option.isSome(yield* Ref.get(desktopState.detachedBackendHandoff));
     }
     const marker = yield* readBackendIdleMarker(environment.baseDir);
     if (Option.isSome(marker) && marker.value.pid === handoff.value.pid && marker.value.idle) {
