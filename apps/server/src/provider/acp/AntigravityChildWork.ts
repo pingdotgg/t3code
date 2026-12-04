@@ -1119,7 +1119,9 @@ export const readAntigravitySubagentTranscript = Effect.fn("readAntigravitySubag
           return { entries, model: latestPlannerModel(raw.contents) };
         }),
       );
-      const model = perChild.find((child) => child.model !== undefined)?.model;
+      // A batch's children share one subagent record, so it names a model only when they agree.
+      const models = new Set(perChild.flatMap((child) => child.model ?? []));
+      const model = models.size === 1 ? [...models][0] : undefined;
       if (!multiChild) return { entries: perChild.flatMap((child) => child.entries), model };
       // Undated entries inherit their child's previous timestamp so the comparator stays total.
       const entries = perChild
