@@ -1136,3 +1136,49 @@ describe("applyServerSettingsPatch notes directory", () => {
     expect(Object.hasOwn(next, "notesDirectory")).toBe(false);
   });
 });
+
+describe("applyServerSettingsPatch GitLab stream hosts", () => {
+  const configured = applyServerSettingsPatch(
+    DEFAULT_SERVER_SETTINGS,
+    decodeServerSettingsPatch({
+      gitlabStreamHosts: {
+        "gitlab.example.com": "https://streams.example.com",
+        "code.example.com": "https://code-streams.example.com",
+      },
+    }),
+  );
+
+  it("clears every host when the patch holds an empty map", () => {
+    const next = applyServerSettingsPatch(
+      configured,
+      decodeServerSettingsPatch({ gitlabStreamHosts: {} }),
+    );
+
+    expect(next.gitlabStreamHosts).toEqual({});
+  });
+
+  it("removes a host the patched map leaves out", () => {
+    const next = applyServerSettingsPatch(
+      configured,
+      decodeServerSettingsPatch({
+        gitlabStreamHosts: { "code.example.com": "https://code-streams.example.com" },
+      }),
+    );
+
+    expect(next.gitlabStreamHosts).toEqual({
+      "code.example.com": "https://code-streams.example.com",
+    });
+  });
+
+  it("keeps the map when the patch omits it", () => {
+    const next = applyServerSettingsPatch(
+      configured,
+      decodeServerSettingsPatch({ worktreesDirectory: "/other" }),
+    );
+
+    expect(next.gitlabStreamHosts).toEqual({
+      "gitlab.example.com": "https://streams.example.com",
+      "code.example.com": "https://code-streams.example.com",
+    });
+  });
+});
