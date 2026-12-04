@@ -557,7 +557,7 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
     feedback: {
       animationStarted: animations,
       activate: async () => undefined,
-      animateTo: async () => undefined,
+      animateTo: vi.fn(async (): Promise<void> => undefined),
       complete: vi.fn(async () => undefined),
       close: vi.fn(),
     },
@@ -749,12 +749,17 @@ function concurrentCaptureFixture(platform: NodeJS.Platform, animations: boolean
   };
 }
 
-it.effect.each(["darwin", "win32"] as const)(
+it.effect.each(["darwin", "win32", "linux"] as const)(
   "drops shortcut bursts during flight and accepts a fresh capture after landing on %s",
   (platform) => {
     const fixture = concurrentCaptureFixture(platform, true);
     fixture.releaseAll();
     const flying = Promise.withResolvers<void>();
+    const nativeLanding = Promise.withResolvers<void>();
+    fixture.first.feedback.animateTo.mockImplementation(async () => {
+      flying.resolve();
+      await nativeLanding.promise;
+    });
     const heldFlights: Array<() => void> = [];
     const push = heldFlights.push.bind(heldFlights);
     vi.spyOn(heldFlights, "push").mockImplementation((...resolvers) => {
@@ -769,9 +774,11 @@ it.effect.each(["darwin", "win32"] as const)(
         yield* service.configure(fixture.settings);
         yield* Effect.promise(fixture.trigger);
         const firstId = fixture.readyIds[0]!;
+        const frame = { x: 100, y: 400, width: 208, height: 112 };
         const landing = yield* service
           .setAnimationDestination(firstId, {
-            frame: { x: 100, y: 400, width: 208, height: 112 },
+            frame,
+            relativeFrame: frame,
             backgroundColor: "#fff",
             borderColor: "#ccc",
             borderWidth: 1,
@@ -785,13 +792,15 @@ it.effect.each(["darwin", "win32"] as const)(
         for (let repeat = 0; repeat < 20; repeat++) {
           yield* TestClock.adjust("200 millis");
           yield* Effect.promise(fixture.trigger);
+          assert.lengthOf(fixture.readyIds, 1);
         }
         assert.equal(fixture.state.snapshots, 1);
-        assert.lengthOf(fixture.readyIds, 1);
         assert.lengthOf(flashWindows, overlayCount);
         assert.isTrue(flashWindows.every((window) => !window.destroyed));
+        assert.lengthOf(fixture.first.feedback.close.mock.calls, 0);
 
         for (const finish of heldFlights) finish();
+        nativeLanding.resolve();
         yield* Fiber.join(landing);
         yield* Effect.promise(fixture.trigger);
         assert.equal(fixture.state.snapshots, 2);
@@ -803,6 +812,7 @@ it.effect.each(["darwin", "win32"] as const)(
       Effect.ensuring(
         Effect.sync(() => {
           for (const finish of heldFlights) finish();
+          nativeLanding.resolve();
           transitionScriptState.heldFlights = null;
           fixture.reset();
         }),
