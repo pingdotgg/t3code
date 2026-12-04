@@ -496,13 +496,15 @@ export function avatarProject(
 ): SidebarProject | undefined {
   const own = thread.memberProject;
   if (own === undefined || project === undefined) return project;
+  // A checkout with no icon of its own shows its group's, still under its own name, as apps/web.
+  const ownIcon = own.icon != null || memberFavicon !== null;
   return {
     ...project,
     ref: own.ref,
     title: own.title,
     workspaceRoot: own.workspaceRoot,
-    icon: own.icon ?? null,
-    faviconUrl: memberFavicon,
+    icon: ownIcon ? (own.icon ?? null) : (project.icon ?? null),
+    faviconUrl: ownIcon ? memberFavicon : (project.faviconUrl ?? null),
   };
 }
 
