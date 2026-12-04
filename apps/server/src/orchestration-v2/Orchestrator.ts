@@ -17696,9 +17696,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         command.type === "delegated_task.remote.request")
     ) {
       return restartAdmission.admit("active_run", dispatch).pipe(
-        Effect.catchIf(
-          (cause) => cause instanceof QuietRestartAdmission.QuietRestartDrainingError,
-          (cause) =>
+        Effect.catchTags({
+          QuietRestartDrainingError: (cause) =>
             Effect.fail(
               new OrchestratorDispatchError({
                 commandId: command.commandId,
@@ -17706,7 +17705,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 cause,
               }),
             ),
-        ),
+        }),
       );
     }
     if (command.type !== "thread.stop") return dispatch;

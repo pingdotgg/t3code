@@ -58,7 +58,6 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
-import * as QuietRestartAdmission from "../desktopUpdate/QuietRestartAdmission.ts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -78,6 +77,7 @@ import * as SynchronizedRef from "effect/SynchronizedRef";
 
 import packageJson from "../../package.json" with { type: "json" };
 import * as ServerConfig from "../config.ts";
+import * as QuietRestartAdmission from "../desktopUpdate/QuietRestartAdmission.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { makeClaudeEnvironment } from "../provider/Drivers/ClaudeHome.ts";
@@ -3121,10 +3121,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     let ptyProcess: PtyAdapter.PtyProcess | null = null;
     let startedShell: string | null = null;
 
-    const startResult = yield* Effect.result(
-      increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
-        Effect.andThen(
-          Effect.gen(function* () {
+    const launchSession = increment(terminalSessionsTotal, { lifecycle: eventType }).pipe(
+      Effect.andThen(
+        Effect.gen(function* () {
             const shellCandidates = yield* resolveShellCandidates(
               shellResolver,
               platform,
@@ -3220,9 +3219,9 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             if (session.processEventDrainRunning) runFork(drainProcessEvents(session, processPid));
           }),
         ),
-        (launchSession) =>
-          restartAdmission?.admit("terminal_process", launchSession) ?? launchSession,
-      ),
+    );
+    const startResult = yield* Effect.result(
+      restartAdmission?.admit("terminal_process", launchSession) ?? launchSession,
     );
 
     if (startResult._tag === "Success") {

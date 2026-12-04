@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type DesktopQuietRelaunchStatus,
@@ -168,6 +167,7 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
     const settleDelay = deps.settleDelay ?? settleDelayForState;
     const allowUiOnlyDetach = deps.allowUiOnlyDetach ?? true;
     const targetProtocolVersion = deps.targetProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION;
+    const probeCounter = yield* Ref.make(0);
 
     const publishState = (input: {
       readonly automation: DesktopUpdateAutomationMode;
@@ -228,7 +228,8 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         { concurrency: "unbounded" },
       );
 
-      const requestId = `quiet-relaunch-${randomUUID()}`;
+      const seq = yield* Ref.updateAndGet(probeCounter, (n) => n + 1);
+      const requestId = `quiet-relaunch-${seq}`;
       yield* Effect.gen(function* () {
         const serverDecision = hasLocalBackend
           ? yield* deps.probeServer({

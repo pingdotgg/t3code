@@ -4166,14 +4166,13 @@ export const layer = Layer.unwrap(
             ),
           () => sessions.markDisconnected(session.sessionId),
         ).pipe(
-          Effect.catchIf(
-            (error) => error instanceof QuietRestartAdmission.QuietRestartDrainingError,
-            (error) =>
+          Effect.catchTags({
+            QuietRestartDrainingError: (error) =>
               HttpServerResponse.json(
                 { code: "server_restarting", message: error.message },
                 { status: 503, headers: { "Retry-After": "1" } },
               ),
-          ),
+          }),
         );
       }).pipe(
         Effect.catchTags({
