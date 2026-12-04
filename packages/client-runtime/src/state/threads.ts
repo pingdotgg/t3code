@@ -17,6 +17,7 @@ import { pendingBackgroundTurnItems } from "@t3tools/shared/orchestrationV2Pendi
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
@@ -77,6 +78,7 @@ import {
 } from "./threadState.ts";
 
 const THREAD_SUBSCRIPTION_RETRY_DELAY = "250 millis";
+const MAX_TEXT_DELTA_RESYNCS = 2;
 
 function statusWithoutLiveData(
   data: Option.Option<OrchestrationV2ThreadProjection>,
@@ -553,6 +555,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     items: ReadonlyArray<SequencedItem>,
     // Replayed catch-up events may predate a backward host clock correction.
     live: boolean,
+    completeCatchUp = false,
   ) {
     const appliedSequence = yield* SubscriptionRef.get(lastSequence);
     let seenSequence = appliedSequence;
@@ -575,6 +578,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     if (fresh.length === 0) return false;
 
     const waiting = yield* Ref.get(awaitingCompletion);
+    const liveAfterBatch = !waiting || completeCatchUp;
     // Apply against the latest projection/history in one update so a concurrent
     // loadEarlier merge (or history-meta patch) cannot be clobbered by a stale
     // get-then-set rebuild.
@@ -644,16 +648,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       const updated: EnvironmentThreadState = {
         ...current,
         data: Option.some(next),
-        status: waiting ? "synchronizing" : "live",
         error: Option.none(),
         history,
       };
       return [{ _tag: "applied" }, updated];
     };
 
+    const applyTextDelta = (
+      current: EnvironmentThreadState,
+      item: OrchestrationV2ThreadTextDelta,
+    ): readonly [boolean, EnvironmentThreadState] => {
+      if (Option.isNone(current.data)) return [false, current];
+      const next = applyOrchestrationV2ThreadTextDelta(
+        current.data.value,
+        item,
+        partialFor(current),
+      );
+      if (next === null) return [false, current];
+      return [true, { ...current, data: Option.some(next), error: Option.none() }];
+    };
+
     const result = yield* SubscriptionRef.modify(
       state,
-      (current): readonly [BatchApplyResult, EnvironmentThreadState] => {
+      (initial): readonly [BatchApplyResult, EnvironmentThreadState] => {
+        let current = initial;
         let committedSequence = appliedSequence;
         let applied = false;
         let deleted = false;
@@ -668,25 +686,12 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               committedSequence = item.sequence;
               continue;
             }
-            if (Option.isNone(current.data)) {
+            const [ok, next] = applyTextDelta(current, item);
+            if (!ok) {
               mismatch = item;
               break;
             }
-            const next = applyOrchestrationV2ThreadTextDelta(
-              current.data.value,
-              item,
-              partialFor(current),
-            );
-            if (next === null) {
-              mismatch = item;
-              break;
-            }
-            current = {
-              ...current,
-              data: Option.some(next),
-              status: waiting ? "synchronizing" : "live",
-              error: Option.none(),
-            };
+            current = next;
             committedSequence = item.sequence;
             applied = true;
             continue;
@@ -703,13 +708,22 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           }
         }
         if (mismatch !== null) {
+          // Keep failed catch-up or live delta batches out of "live" until snapshot repair completes.
+          const nextStatus =
+            initial.status === "live" || applied ? ("synchronizing" as const) : initial.status;
+          if (applied) {
+            return [
+              { _tag: "resync", sequence: committedSequence, mismatch },
+              { ...current, status: nextStatus, sequence: committedSequence },
+            ];
+          }
           return [
             { _tag: "resync", sequence: committedSequence, mismatch },
-            applied ? { ...current, sequence: committedSequence } : current,
+            nextStatus === initial.status ? initial : { ...initial, status: nextStatus },
           ];
         }
         if (deleted) {
-          return [{ _tag: "delete", sequence: committedSequence }, current];
+          return [{ _tag: "delete", sequence: committedSequence }, initial];
         }
         // A batch that changed nothing keeps its state object, so readers do not re-render.
         if (applied && Option.isSome(current.data)) {
@@ -720,10 +734,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               projection: current.data.value,
               history: current.history,
             },
-            { ...current, sequence: committedSequence },
+            {
+              ...current,
+              status: liveAfterBatch ? ("live" as const) : ("synchronizing" as const),
+              sequence: committedSequence,
+            },
           ];
         }
-        return [{ _tag: "noop", sequence: committedSequence }, current];
+        return [{ _tag: "noop", sequence: committedSequence }, initial];
       },
     );
 
@@ -747,8 +765,19 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     }
 
     if (result._tag === "resync") {
+      const resyncCount = yield* Ref.updateAndGet(deltaResyncs, (count) => count + 1);
+      const fallingBackToFullEvents = resyncCount >= MAX_TEXT_DELTA_RESYNCS;
+      const retryDelay =
+        resyncCount > MAX_TEXT_DELTA_RESYNCS
+          ? subscriptionRetryDelay(
+              THREAD_SUBSCRIPTION_RETRY_DELAY,
+              resyncCount - MAX_TEXT_DELTA_RESYNCS - 1,
+            )
+          : undefined;
       yield* Effect.logWarning(
-        "Thread text delta did not match local state; requesting a fresh snapshot.",
+        fallingBackToFullEvents
+          ? "Thread text delta repeatedly mismatched local state; falling back to full thread events."
+          : "Thread text delta did not match local state; requesting a fresh snapshot.",
       ).pipe(
         Effect.annotateLogs({
           environmentId,
@@ -757,9 +786,14 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           target: result.mismatch.target,
           entityId: result.mismatch.id,
           offset: result.mismatch.offset,
+          deltaResyncs: resyncCount,
+          ...(retryDelay === undefined ? {} : { retryDelayMs: Duration.toMillis(retryDelay) }),
         }),
       );
       yield* Ref.set(forceSnapshot, true);
+      if (retryDelay !== undefined) {
+        yield* Ref.set(pendingDeltaResyncDelay, retryDelay);
+      }
       yield* Queue.offer(resubscribes, undefined);
       return true;
     }
@@ -865,10 +899,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             events.push(item);
             continue;
           }
-          // Clearing the flag first lets the events before the marker publish
-          // "live", so a catch-up ending in the marker is one state change.
-          if (item.kind === "synchronized") yield* Ref.set(awaitingCompletion, false);
-          if (yield* applyEventsLocked(events, live)) {
+          // Pass completeCatchUp rather than clearing awaitingCompletion early, so a clean
+          // catch-up still publishes "live" in one change while a failed delta stays "synchronizing".
+          if (yield* applyEventsLocked(events, live, item.kind === "synchronized")) {
             resyncing = true;
             events = [];
             break;
@@ -883,11 +916,6 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (resyncing) {
           attempt = undefined;
           yield* Ref.set(awaitingCompletion, true);
-          yield* SubscriptionRef.updateSome(state, (current) =>
-            current.status === "live"
-              ? Option.some({ ...current, status: "synchronizing" as const })
-              : Option.none(),
-          );
         }
         yield* remember;
       }),
@@ -1226,6 +1254,8 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       thread.subagents.some((subagent) => isOrchestrationV2WorkActive(subagent.status)),
     ),
   );
+  const deltaResyncs = yield* Ref.make(0);
+  const pendingDeltaResyncDelay = yield* Ref.make<Duration.Duration | undefined>(undefined);
   const markSynchronizing = Effect.gen(function* () {
     if (yield* Ref.get(resumingLive)) return;
     yield* SubscriptionRef.update(state, (current) =>
@@ -1251,6 +1281,11 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ORCHESTRATION_V2_WS_METHODS.subscribeThread,
       Effect.fn("EnvironmentThreadState.makeSubscribeInput")(function* (session) {
         yield* startAttempt;
+        const deltaRetryDelay = yield* Ref.getAndSet(pendingDeltaResyncDelay, undefined);
+        if (deltaRetryDelay !== undefined) {
+          yield* setStreamError(THREAD_SYNC_ERROR);
+          yield* Effect.sleep(deltaRetryDelay);
+        }
         let current = yield* SubscriptionRef.get(state);
         // Imports can restore a deleted thread under its id. Check once per attempt
         // for an event-confirmed deletion, distinct from a cold open that got a 404.
@@ -1333,6 +1368,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         const canResume = Option.isSome(current.data) && !(yield* Ref.get(forceSnapshot));
         yield* Ref.set(resuming, canResume);
         const acceptBoundedSnapshot = yield* Ref.get(acceptsBoundedSocketSnapshots);
+        const acceptTextDeltas = (yield* Ref.get(deltaResyncs)) < MAX_TEXT_DELTA_RESYNCS;
 
         const input = {
           threadId,
@@ -1347,7 +1383,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
               }
             : {}),
           acceptDedupedBodies: true as const,
-          acceptTextDeltas: true as const,
+          ...(acceptTextDeltas ? { acceptTextDeltas: true as const } : {}),
         };
         attempt = input;
         return input;
