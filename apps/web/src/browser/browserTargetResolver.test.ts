@@ -1,6 +1,6 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { isPrivateNetworkHost, isPublicFaviconHost } from "@t3tools/shared/hostClassification";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 const readPreparedConnection = vi.fn();
 const env = vi.hoisted(() => ({ isElectron: false }));
@@ -213,5 +213,62 @@ describe("browser target resolver", () => {
     ];
     expect(nonPublic.filter(isPublicFaviconHost)).toEqual([]);
     expect(publicHosts.filter((host) => !isPublicFaviconHost(host))).toEqual([]);
+  });
+});
+
+describe("refusesConnection", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const probe = async (pageUrl: string, target: string, fetch: () => Promise<unknown>) => {
+    const fetchMock = vi.fn((_url: string, _init: RequestInit) => fetch());
+    vi.stubGlobal("window", { location: new URL(pageUrl) });
+    vi.stubGlobal("fetch", fetchMock);
+    const { refusesConnection } = await import("./browserTargetResolver");
+    return { refuses: await refusesConnection(target), fetchMock };
+  };
+  const refused = () => Promise.reject(new TypeError("Failed to fetch"));
+
+  it("reports the page's own host refusing a port, probing only the origin", async () => {
+    const { refuses, fetchMock } = await probe(
+      "http://100.64.0.7:3773/",
+      "http://100.64.0.7:42563/config.json?once=1",
+      refused,
+    );
+    expect(refuses).toBe(true);
+    // A no-cors request may not set a redirect mode: Chromium rejects it before connecting.
+    expect(fetchMock).toHaveBeenCalledWith("http://100.64.0.7:42563", {
+      method: "HEAD",
+      mode: "no-cors",
+      cache: "no-store",
+      credentials: "omit",
+      signal: expect.any(AbortSignal),
+    });
+  });
+
+  it("does not report an answering port, whatever it answers", async () => {
+    const { refuses } = await probe("http://100.64.0.7:3773/", "http://100.64.0.7:5173/", () =>
+      Promise.resolve({ type: "opaque", status: 0 }),
+    );
+    expect(refuses).toBe(false);
+  });
+
+  it("does not report a probe that ran out of time", async () => {
+    vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(AbortSignal.abort());
+    const { refuses } = await probe("http://100.64.0.7:3773/", "http://100.64.0.7:5173/", refused);
+    expect(refuses).toBe(false);
+  });
+
+  it("leaves addresses the page cannot probe reliably to the new tab", async () => {
+    for (const [pageUrl, target] of [
+      ["https://box.tailnet.ts.net/", "http://box.tailnet.ts.net:5173/"],
+      ["https://app.example.com/", "http://192.168.1.25:5173/"],
+      ["http://192.168.1.10:3773/", "http://192.168.1.25:5173/"],
+      ["https://box.tailnet.ts.net/", "https://box.tailnet.ts.net:5173/"],
+      ["http://localhost:3773/", "http://localhost:5173/"],
+    ] as const) {
+      const { refuses, fetchMock } = await probe(pageUrl, target, refused);
+      expect(refuses, `${pageUrl} -> ${target}`).toBe(false);
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
   });
 });

@@ -6749,6 +6749,13 @@
     ["port"],
     " działa na innym komputerze, a przekierowanie portów nie jest dla niego teraz dostępne."
   ],
+  "2435dc3603aa2e77": [
+    "Nic nie odpowiada pod adresem ",
+    ["host"],
+    ". Serwer na localhost:",
+    ["port"],
+    " może przyjmować połączenia tylko z własnego komputera."
+  ],
   "fe1dd442722d35a9": "Nie udało się odczytać stanu linku T3 Connect.",
   "1bd3d2043eeca3bf": "Nie udało się otworzyć magazynu kluczy DPoP.",
   "2921b05cd53a6a10": "Nie udało się odczytać klucza DPoP.",
