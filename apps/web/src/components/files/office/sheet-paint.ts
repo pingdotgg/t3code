@@ -276,7 +276,7 @@ export function paintSelection(
 ) {
   const range = rangeRect(input.grid, input.range);
 
-  if (!range) return;
+  if (!range || range.w <= 0 || range.h <= 0) return;
 
   const active = rangeRect(input.grid, input.active);
 

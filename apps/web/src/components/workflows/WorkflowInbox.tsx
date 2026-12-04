@@ -367,12 +367,16 @@ export function WorkflowInbox({
             names(row, picked.runId) || (picked.ask !== null && row.ask?.key === picked.ask.key),
         ) ??
         null);
+  // Opening the picked question's run names that run; the question stays the one picked, even
+  // while a filter hides it from the list.
   const selected: WorkflowInboxRow | null =
-    named !== null
-      ? namedRow === null
-        ? null
-        : (queueByKey.get(namedRow.key) ?? namedRow)
-      : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
+    named !== null && picked !== null && picked.runId === named
+      ? (queueByKey.get(picked.key) ?? picked)
+      : named !== null
+        ? namedRow === null
+          ? null
+          : (queueByKey.get(namedRow.key) ?? namedRow)
+        : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
   /** The row the list highlights and J and K move from. */
   const current = selected === null ? null : listedRow(selected);
   // What shows is kept as picked, so the list reordering under it, an answer closing its question
@@ -601,10 +605,11 @@ export function WorkflowInbox({
     if (key !== null) setReading(true);
   };
 
-  // Called after an answer lands: moves on only if the person picked nothing else meanwhile. Not by
-  // the row's key: the subscription can drop the question before the answer's reply arrives.
+  // Called after an answer lands: moves on only if the person picked nothing else meanwhile and is
+  // still in Needs you. Not by the row's key: the subscription can drop the question before the
+  // answer's reply arrives.
   const advance = useStableCallback((from: string, picksAtAnswer: number) => {
-    if (picks.current !== picksAtAnswer) return;
+    if (allRuns || picks.current !== picksAtAnswer) return;
     const next = workflowInboxNext(queue, from, (key) => key !== from && stops(key));
     const row = queue.find((candidate) => candidate.key === next) ?? null;
     keepFocusInQueue(row);
