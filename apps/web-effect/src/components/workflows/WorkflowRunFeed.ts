@@ -20,6 +20,7 @@ import {
   workflowStepReferences,
   workflowStepTime,
   workflowWithdrawal,
+  withWorkflowRun,
   type WorkflowBeat,
   type WorkflowFeedRow,
   type WorkflowQuickSteps,
@@ -378,7 +379,9 @@ export const WorkflowRunFeed = Html.component({
     view: (h, model) => {
       const snapshot = Option.getOrNull(AsyncResult.value(h.queries.runs));
       if (snapshot === null) return h.div;
-      const { all, node } = findNode(snapshot, h.props.runId);
+      const detail = Option.getOrNull(AsyncResult.value(h.queries.detail));
+      // A run the list leaves out, as an old one a link names, is read on its own.
+      const { all, node } = findNode(withWorkflowRun(snapshot, detail), h.props.runId);
       if (node === null) return h.div;
       const { run } = node;
       const m = messagesFor(h.reads.i18n.locale);
@@ -386,7 +389,6 @@ export const WorkflowRunFeed = Html.component({
       const ended = run.endedAt !== null;
       const nowMs = ended ? Date.parse(run.endedAt ?? run.updatedAt) : clockMs;
       const parent = all.find((candidate) => candidate.run.runId === run.parentRunId)?.run ?? null;
-      const detail = Option.getOrNull(AsyncResult.value(h.queries.detail));
       const detailError = Option.getOrNull(
         Option.map(AsyncResult.error(h.queries.detail), WorkflowsApi.workflowsErrorText),
       );
@@ -431,7 +433,8 @@ export const WorkflowRunFeed = Html.component({
         (feed.length === 0 && run.status === "paused" && loose.length === 0);
       const pausedAt = feed === null ? null : workflowPausedBeat(feed, run.status);
       const pausedApart = run.status === "paused" && pausedAt === null;
-      const resultLines = workflowResultLines(run.result);
+      // A list sends a large result cut short; the run itself has all of it.
+      const resultLines = workflowResultLines(detail?.run.result ?? run.result);
       const endWord = m(
         run.status === "completed"
           ? msg({ context: "how a workflow run ended" })`Finished`

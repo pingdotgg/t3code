@@ -17,11 +17,13 @@ import {
   workflowResultLines,
   workflowRunInvolves,
   workflowRunLists,
+  withWorkflowRun,
   type WorkflowRunNode,
 } from "@t3tools/client-runtime/workflows";
 import {
   EnvironmentId,
   ScopedThreadRef,
+  WorkflowRequestError,
   WorkflowRunDetail,
   WorkflowRunsSnapshot,
   type WorkflowRunReference,
@@ -432,6 +434,19 @@ type Detail = AsyncResult.AsyncResult<WorkflowRunDetail, WorkflowsApi.WorkflowsR
 const snapshotOf = (runs: Runs): WorkflowRunsSnapshot | null =>
   Option.getOrNull(AsyncResult.value(runs));
 
+/**
+ * The run the page wants that the list leaves out, read on its own: the list holds only the
+ * newest runs. A link's run, else the picked row's, so picking it after a link keeps it.
+ */
+const unlistedRunId = (model: WorkflowsModel, snapshot: WorkflowRunsSnapshot | null) => {
+  const wanted = model.named ?? model.picked?.runId ?? null;
+  return wanted !== null && snapshot !== null && !snapshot.runs.some((run) => run.runId === wanted)
+    ? wanted
+    : null;
+};
+
+const isWorkflowRequestError = Schema.is(WorkflowRequestError);
+
 const tabOf = (reference: WorkflowRunSubject): WorkflowPaneTab => {
   // A thread opens as an agent's does, as its transcript.
   const threadId = workflowReferenceThreadId(reference);
@@ -596,6 +611,12 @@ function inboxOf(model: WorkflowsModel, snapshot: WorkflowRunsSnapshot) {
 }
 type Inbox = ReturnType<typeof inboxOf>;
 
+interface Queries {
+  readonly runs: Runs;
+  /** The run `unlistedRunId` names. */
+  readonly unlisted: Detail;
+}
+
 interface Resolved {
   /** The environment shown, which every address the page writes pins. */
   readonly env: EnvironmentId;
@@ -605,9 +626,18 @@ interface Resolved {
 }
 
 /** The Model as the page reads it now: the address applied and the shown row kept as picked. */
-const resolve = (stored: WorkflowsModel, props: WorkflowsProps, runs: Runs): Resolved => {
+const resolve = (stored: WorkflowsModel, props: WorkflowsProps, queries: Queries): Resolved => {
   const model = opened(stored, props);
-  const snapshot = snapshotOf(runs);
+  const live = snapshotOf(queries.runs);
+  const lookUp = unlistedRunId(model, live);
+  const unlisted = detailOf(queries.unlisted, lookUp);
+  // A link's run shows once it is read, so the page does not first say it is not here.
+  const lookingUp =
+    model.named !== null &&
+    lookUp !== null &&
+    unlisted === null &&
+    Option.isNone(AsyncResult.error(queries.unlisted));
+  const snapshot = live === null || lookingUp ? null : withWorkflowRun(live, unlisted);
   const env = props.environmentId;
   if (snapshot === null || model.enabled !== true) return { env, model, snapshot, inbox: null };
   const inbox = inboxOf(model, snapshot);
@@ -992,10 +1022,20 @@ const WorkflowsViewBase = Html.component({
       onChange: (result) =>
         AsyncResult.isSuccess(result) ? WorkflowsMessage.ReceivedRuns() : undefined,
     },
+    unlisted: {
+      query: GetWorkflowRun,
+      args: ({ props, model, queries }) => {
+        const snapshot = snapshotOf(queries.runs);
+        const runId = unlistedRunId(opened(model, props), snapshot);
+        return snapshot === null || runId === null
+          ? undefined
+          : { environmentId: props.environmentId, runId, revision: revisionOf(snapshot, runId) };
+      },
+    },
     detail: {
       query: GetWorkflowRun,
       args: ({ props, model, queries }) => {
-        const { snapshot, inbox } = resolve(model, props, queries.runs);
+        const { snapshot, inbox } = resolve(model, props, queries);
         const runId = inbox?.detailRunId ?? null;
         return snapshot === null || runId === null
           ? undefined
@@ -1015,7 +1055,7 @@ const WorkflowsViewBase = Html.component({
     rowDetail: {
       query: GetWorkflowRun,
       args: ({ props, model, queries }) => {
-        const { snapshot, inbox } = resolve(model, props, queries.runs);
+        const { snapshot, inbox } = resolve(model, props, queries);
         const runId = inbox?.selected?.runId ?? null;
         return snapshot === null || runId === null || runId === inbox?.detailRunId
           ? undefined
@@ -1064,7 +1104,7 @@ const WorkflowsViewBase = Html.component({
   update: {
     ChangedWorkflowsEnabled: ($, { enabled }) => $.evolve({ enabled }),
     ReceivedRuns: ($) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       // The list is where the keys work, so it takes focus when it first shows.
       const plan =
         r.inbox === null || $.model.listClaimed
@@ -1073,7 +1113,7 @@ const WorkflowsViewBase = Html.component({
       return $.evolve(plan.patch).run(...plan.commands);
     },
     SelectedScope: ($, { scope }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       if ((scope === "queue") === r.model.queue) return $;
       // The two views are one list in two scopes; the list keeps its own pick across the switch.
       const plan = address(
@@ -1091,29 +1131,29 @@ const WorkflowsViewBase = Html.component({
       return $.evolve(plan.patch).emit(...plan.events);
     },
     SelectedWorkflow: ($, { workflow }) => {
-      const plan = stay(resolve($.model, $.props, $.queries.runs), { workflow });
+      const plan = stay(resolve($.model, $.props, $.queries), { workflow });
       return $.evolve(plan.patch).run(focusList);
     },
     SelectedKind: ($, { kind }) => {
-      const plan = stay(resolve($.model, $.props, $.queries.runs), {
+      const plan = stay(resolve($.model, $.props, $.queries), {
         filterKind: kind === EVERY_KIND ? null : kind,
       });
       return $.evolve(plan.patch).run(focusList);
     },
     SelectedSort: ($, { sort }) => {
-      const plan = stay(resolve($.model, $.props, $.queries.runs), { sort });
+      const plan = stay(resolve($.model, $.props, $.queries), { sort });
       return $.evolve(plan.patch).run(focusList);
     },
     UpdatedFilter: ($, { text }) =>
-      $.evolve(stay(resolve($.model, $.props, $.queries.runs), { filterText: text }).patch),
+      $.evolve(stay(resolve($.model, $.props, $.queries), { filterText: text }).patch),
     PressedFilterKey: ($) => $.run(focusList),
     ToggledSkipped: ($) => $.evolve({ showSkipped: (shown) => !shown }),
     PickedRow: ($, { key }) => {
-      const plan = pick(resolve($.model, $.props, $.queries.runs), key);
+      const plan = pick(resolve($.model, $.props, $.queries), key);
       return $.evolve(plan.patch).emit(...plan.events);
     },
     PressedListKey: ($, { key }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const ask = r.inbox?.ask ?? null;
       const plan = ((): Plan => {
         if (key === "ArrowDown") return move(r, 1);
@@ -1133,7 +1173,7 @@ const WorkflowsViewBase = Html.component({
     // apps/web's keys by where focus is: the list takes them all; elsewhere J, K and L move on
     // where they mean nothing else, and Esc goes back a step.
     PressedShortcut: ($, { key }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const area = r.model.focusArea;
       const layer = r.model.focusLayer;
       const links = () =>
@@ -1189,7 +1229,7 @@ const WorkflowsViewBase = Html.component({
         .run(...plan.commands);
     },
     PressedReasonKey: ($, { key }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const armed = r.model.armed;
       // The reason field's own way to send the choice it is armed with.
       const plan =
@@ -1205,12 +1245,12 @@ const WorkflowsViewBase = Html.component({
     UpdatedReason: ($, { key, value }) =>
       $.evolve({ reasons: (reasons) => ({ ...reasons, [key]: value }) }),
     PressedChoice: ($, { choice }) => {
-      const plan = submit(resolve($.model, $.props, $.queries.runs), choice);
+      const plan = submit(resolve($.model, $.props, $.queries), choice);
       return $.evolve(plan.patch).run(...plan.commands);
     },
     PressedCancelArmed: ($) => $.evolve({ armed: null }),
     SucceededDecideQuestion: ($, { key, choice, picks, advance }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const listed = r.inbox?.open.find((row) => row.key === key);
       const row = listed === undefined ? r.model.pending[key]?.row : workflowInboxRowData(listed);
       const answered =
@@ -1256,21 +1296,21 @@ const WorkflowsViewBase = Html.component({
         errors: (errors) => setIn(errors, key, message),
       }),
     PressedOpenRun: ($) => {
-      const plan = toggleRun(resolve($.model, $.props, $.queries.runs), true);
+      const plan = toggleRun(resolve($.model, $.props, $.queries), true);
       return $.evolve(plan.patch)
         .emit(...plan.events)
         .run(...plan.commands);
     },
     PressedCloseRun: ($) => {
-      const plan = closeRun(resolve($.model, $.props, $.queries.runs));
+      const plan = closeRun(resolve($.model, $.props, $.queries));
       return $.evolve(plan.patch)
         .emit(...plan.events)
         .run(...plan.commands);
     },
     PressedBackToList: ($) =>
-      $.evolve(stay(resolve($.model, $.props, $.queries.runs), { reading: false }).patch),
+      $.evolve(stay(resolve($.model, $.props, $.queries), { reading: false }).patch),
     PressedOpenLink: ($, { kind, key }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const selected = r.inbox?.selected ?? null;
       if (selected === null) return $;
       const plan = toggleLinkedTab(r, selected.runId, { kind, key }, `${kind}:${key}`);
@@ -1279,33 +1319,31 @@ const WorkflowsViewBase = Html.component({
         .run(...plan.commands);
     },
     PressedCloseLinked: ($) => {
-      const plan = closeLinked(resolve($.model, $.props, $.queries.runs));
+      const plan = closeLinked(resolve($.model, $.props, $.queries));
       return $.evolve(plan.patch)
         .emit(...plan.events)
         .run(...plan.commands);
     },
     PressedShowAllQuestions: ($) => $.evolve({ filterText: "", filterKind: null }),
     PressedNotHereBack: ($) =>
-      $.evolve(
-        stay(resolve($.model, $.props, $.queries.runs), { named: null, reading: false }).patch,
-      ),
+      $.evolve(stay(resolve($.model, $.props, $.queries), { named: null, reading: false }).patch),
     PressedOpenDefinitions: ($) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const plan = address(r, { editing: true, file: null, ...NO_PANE }, "push");
       return $.evolve(plan.patch).emit(...plan.events);
     },
     PressedBackToRuns: ($) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const plan = address(r, { editing: false, file: null, ...NO_PANE }, "push");
       return $.evolve(plan.patch).emit(...plan.events);
     },
     RequestedOpenFileDefinitions: ($, { name }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const plan = address(r, { editing: true, file: name, ...NO_PANE }, "push");
       return $.evolve(plan.patch).emit(...plan.events);
     },
     RequestedOpenRunFeed: ($, { runId }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       // Another run, such as the one this one was started by, opens among all runs.
       const plan = address(
         r,
@@ -1317,14 +1355,14 @@ const WorkflowsViewBase = Html.component({
     // The run's own chips and transcripts open from the run, which takes focus back.
     RequestedOpenThreadFeed: ($, { runId, threadId, environmentId, opener }) => {
       const tab = { thread: threadId, ...(environmentId === null ? {} : { env: environmentId }) };
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const plan = toggleLinkedTab(r, runId, tab, `feed:${opener}`);
       return $.evolve(plan.patch)
         .emit(...plan.events)
         .run(...plan.commands);
     },
     RequestedOpenReferenceFeed: ($, { runId, kind, key, opener }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const plan = toggleLinkedTab(r, runId, { kind, key }, `feed:${opener}`);
       return $.evolve(plan.patch)
         .emit(...plan.events)
@@ -1333,7 +1371,7 @@ const WorkflowsViewBase = Html.component({
     RequestedOpenThreadPane: ($, { thread }) =>
       $.emit(WorkflowsEvents.RequestedOpenThread({ thread, via: null })),
     PressedOpenLinkedPage: ($) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const reference =
         r.inbox === null
           ? null
@@ -1347,7 +1385,7 @@ const WorkflowsViewBase = Html.component({
       return route === null ? $ : $.emit(WorkflowsEvents.RequestedOpenRoute({ route }));
     },
     PressedLayerKey: ($, { layer, key }) => {
-      const r = resolve($.model, $.props, $.queries.runs);
+      const r = resolve($.model, $.props, $.queries);
       const plan = ((): Plan => {
         switch (key) {
           case "j":
@@ -1398,7 +1436,7 @@ const WorkflowsViewBase = Html.component({
       $.emit(WorkflowsEvents.RequestedEnvironment({ environmentId })),
   },
   subscriptions: ({ model: stored, props, queries }) => {
-    const r = resolve(stored, props, queries.runs);
+    const r = resolve(stored, props, queries);
     const model = r.model;
     const listShows = !model.editing && r.snapshot !== null;
     return [
@@ -1447,7 +1485,7 @@ const WorkflowsViewBase = Html.component({
     ];
   },
   view: (h, stored) => {
-    const r = resolve(stored, h.props, h.queries.runs);
+    const r = resolve(stored, h.props, h.queries);
     const model = r.model;
     const m = messagesFor(h.reads.i18n.locale);
     const away = h.props.away ?? null;
@@ -1676,22 +1714,37 @@ const WorkflowsViewBase = Html.component({
               }).children(m(msg("Open the file"))),
             );
 
+    // Only the server's answer says there is no such run; a dropped connection says why.
+    const lookupFailed = Option.getOrNull(
+      Option.map(
+        Option.filter(
+          AsyncResult.error(h.queries.unlisted),
+          (failure) => !isWorkflowRequestError(failure.cause),
+        ),
+        WorkflowsApi.workflowsErrorText,
+      ),
+    );
+    const notHereBack = (label: string) =>
+      Button(h, {
+        variant: "link",
+        size: "micro",
+        padding: "text",
+        textSize: "sm",
+        onPress: WorkflowsMessage.PressedNotHereBack(),
+      })
+        .class("text-foreground")
+        .children(label);
     const notHere = Empty(h, {
       icon: Icons.workflow(h, 16),
       title: m(msg("This run is not here")),
-      description: [
-        m(msg("This environment has no run with that link.")),
-        " ",
-        Button(h, {
-          variant: "link",
-          size: "micro",
-          padding: "text",
-          textSize: "sm",
-          onPress: WorkflowsMessage.PressedNotHereBack(),
-        })
-          .class("text-foreground")
-          .children(m(msg("Back to the runs"))),
-      ],
+      description:
+        lookupFailed === null
+          ? [
+              m(msg("This environment has no run with that link.")),
+              " ",
+              notHereBack(m(msg("Back to the runs"))),
+            ]
+          : [lookupFailed, " ", notHereBack(m(msg("Back to the list")))],
     });
 
     const inbox = r.inbox;
@@ -1703,7 +1756,7 @@ const WorkflowsViewBase = Html.component({
       inbox === null ? null : shownReferenceOf(r, viewerDetail, viewerRowDetail);
     const runProblem =
       inbox?.namedMissing === true
-        ? m(msg("This run is not here"))
+        ? (lookupFailed ?? m(msg("This run is not here")))
         : model.selectedRunId === null
           ? m(msg("This link does not say which run this is from."))
           : null;

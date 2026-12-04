@@ -1,6 +1,7 @@
 import {
   type WorkflowDefinitionFiles,
   type WorkflowQuestion,
+  WorkflowRequestError,
   type WorkflowRun,
   type WorkflowRunDetail,
   type WorkflowRunsAboutInput,
@@ -188,7 +189,10 @@ export const makeMemory = (initial: WorkflowsMemoryState = defaultWorkflowsMemor
                   new WorkflowsRequestError({
                     operation: "getRun",
                     runId,
-                    cause: new Error(`No workflow run ${runId}`),
+                    // As the server answers a run it does not have.
+                    cause: new WorkflowRequestError({
+                      message: `Workflow run ${runId} was not found.`,
+                    }),
                   }),
                 )
               : Effect.succeed(detail);

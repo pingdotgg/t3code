@@ -331,6 +331,81 @@ it.effect("a waiting question keeps focus and its typed reason when the run's st
   }),
 );
 
+/** The default runs, and an older one the list leaves out that a link can still name. */
+const withOldRun = (() => {
+  if (releaseRun === undefined || releaseQuestion === undefined || releaseDetail === undefined) {
+    throw new Error("the default workflows fixture lost its release run");
+  }
+  const state = WorkflowsApiFixtures.defaultWorkflowsMemoryState;
+  const oldRun = { ...releaseRun, runId: "old", title: "Release 1.9.0" };
+  const oldQuestion = {
+    ...releaseQuestion,
+    runId: "old",
+    request: { title: "Ship release 1.9.0?", choices: ["Ship", "Hold"] },
+  };
+  return WorkflowsApiFixtures.makeMemory({
+    ...state,
+    details: {
+      ...state.details,
+      old: { ...releaseDetail, run: oldRun, questions: [oldQuestion] },
+    },
+  });
+})();
+
+it.effect("a linked run the list leaves out stays answerable after its row is picked", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Ship release 1.9.0?")).toExist();
+    // Picking its row lets go of the link; the run is still read on its own.
+    yield* play.click(HtmlLocator.role("option", { name: /Release 1\.9\.0/ }));
+    yield* play.expect(Locator.text("Ship release 1.9.0?")).toExist();
+    yield* play.expect(Locator.text("Closed elsewhere")).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: /Ship/ }));
+    // Answered, Needs you moves on to the question still waiting.
+    yield* play.expect(Locator.text("1 waiting · 1 answered")).toExist();
+    yield* play.expect(pickedOption(/Release 2\.0\.1/)).toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith({ url: "/workflows?view=queue&run=old" }, withOldRun),
+    ),
+  ),
+);
+
+it.effect("says why a linked run could not be read, rather than that it is not there", () =>
+  Effect.gen(function* () {
+    const offline = Layer.effect(
+      WorkflowsApi.WorkflowsApi,
+      Effect.map(WorkflowsApi.WorkflowsApi, (api) => ({
+        ...api,
+        getRun: (runId: string) =>
+          runId === "gone"
+            ? Effect.fail(
+                new WorkflowsApi.WorkflowsRequestError({
+                  operation: "getRun",
+                  runId,
+                  cause: new Error("The connection to Laptop was lost."),
+                }),
+              )
+            : api.getRun(runId),
+      })),
+    ).pipe(Layer.provide(WorkflowsApiFixtures.layerMemory));
+    yield* Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("The connection to Laptop was lost.")).toExist();
+      yield* play.expect(Locator.text("This environment has no run with that link.")).toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Back to the list" }));
+      yield* play.expect(Locator.text("The connection to Laptop was lost.")).toBeAbsent();
+    }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/workflows?run=gone" }, offline)));
+  }),
+);
+
+it.effect("a link to a run the server does not have says it is not there", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("This environment has no run with that link.")).toExist();
+  }).pipe(Effect.provide(makeTestLayer("/workflows?run=gone"))),
+);
+
 it.effect("a run's transcript and pull request open one at a time in its place, with focus", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
