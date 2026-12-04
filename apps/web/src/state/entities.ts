@@ -489,6 +489,14 @@ export function useThreadRelationshipShells(
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
+export function useDelegatedThreadShells(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null
+      ? EMPTY_THREAD_SHELLS_ATOM
+      : environmentThreadShells.delegatedThreadShellsAtom(ref),
+  );
+}
+
 const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) => {

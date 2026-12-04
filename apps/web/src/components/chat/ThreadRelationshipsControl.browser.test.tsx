@@ -1,8 +1,10 @@
 import "~/index.css";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
 import {
   EnvironmentId,
   NodeId,
+  RunId,
   ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
@@ -22,6 +24,7 @@ const state = vi.hoisted(() => ({
   commandSucceeds: false,
   relatedShells: [] as unknown[],
   remoteShells: new Map<string, { title: string }>(),
+  delegatedShells: [] as ReadonlyArray<EnvironmentThreadShell>,
   connectedEnvironment: null as EnvironmentId | null,
   family: null as OrchestrationV2ThreadFamily | null,
   familyQuery: {},
@@ -60,6 +63,7 @@ vi.mock(import("@effect/atom-react"), async (original) => ({
 
 vi.mock(import("../../state/entities"), () => ({
   useReopenedRemoteTasks: () => new Set(),
+  useDelegatedThreadShells: () => state.delegatedShells,
   useQuietThreadShell: ((ref: { environmentId: EnvironmentId; threadId: ThreadId } | null) =>
     ref ? (state.remoteShells.get(`${ref.environmentId}/${ref.threadId}`) ?? null) : null) as never,
   useQuietThreadProjection: ((ref: unknown) =>
@@ -116,6 +120,7 @@ function setup() {
   state.commandSucceeds = false;
   state.relatedShells = [];
   state.remoteShells.clear();
+  state.delegatedShells = [];
   state.connectedEnvironment = null;
   state.family = null;
   state.providers = new Map();
@@ -487,12 +492,63 @@ it("shows a side chat's full title in its tooltip", async () => {
   );
 });
 
+it("lists a linked launch in Lineage, then under Previous agents once it settles", async () => {
+  setup();
+  const childEnvironment = EnvironmentId.make("remote-env");
+  const childId = ThreadId.make("remote-thread");
+  const title = "Remote launch";
+  const child = makeThreadFixture({
+    environmentId: childEnvironment,
+    id: childId,
+    title,
+    latestRun: {
+      runId: RunId.make("remote-run"),
+      status: "running",
+      requestedAt: null,
+      startedAt: null,
+      completedAt: null,
+      assistantMessageId: null,
+    },
+  });
+  state.connectedEnvironment = childEnvironment;
+  state.delegatedShells = [{ ...child, source: { ...child.source, status: "running" } }];
+  const panel = () => (
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats={false}
+    />
+  );
+  await using screen = await render(panel(), { router: "/environment/fork" });
+  const active = screen.getByRole("button", { name: /Remote launch on Linked machine.*Running/ });
+  await expect.element(active).toBeVisible();
+  await expect.element(screen.getByText("Lineage · 1 running", { exact: true })).toBeVisible();
+
+  state.delegatedShells = [
+    {
+      ...child,
+      source: { ...child.source, status: "completed", settledOverride: "settled" },
+    },
+  ];
+  await screen.rerender(panel());
+  const previous = screen.getByRole("button", { name: /Remote launch on Linked machine.*Done/ });
+  await expect.element(previous).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: /Previous agents/ }).click();
+  await expect.element(previous).toBeVisible();
+  await previous.click();
+  expect(screen.router?.state.location.pathname).toBe("/remote-env/remote-thread");
+});
+
 it("shows a remote subagent's current title and falls back when disconnected", async () => {
   setup();
   const longTitle = "Investigate a remote subagent issue across linked environments";
   const remoteEnvId = EnvironmentId.make("remote-env");
   const remoteThreadId = ThreadId.make("remote-thread");
   const now = DateTime.makeUnsafe("2026-10-31T20:00:00.000Z");
+  state.delegatedShells = [
+    makeThreadFixture({ environmentId: remoteEnvId, id: remoteThreadId, title: longTitle }),
+  ];
   state.projection = {
     ...(state.projection as Record<string, unknown>),
     subagents: [

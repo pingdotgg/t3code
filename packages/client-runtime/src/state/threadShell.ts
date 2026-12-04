@@ -70,6 +70,22 @@ export function isShownUnderParent(
   return !isListedThreadLineage(lineage) || delegatedUnderParent.has(threadKey(ref));
 }
 
+/** Linked launches of a parent that none of the parent's own remote tasks already lists. */
+export function untrackedDelegatedLaunches<
+  Shell extends Pick<EnvironmentThreadShell, "environmentId" | "id">,
+>(
+  launches: ReadonlyArray<Shell>,
+  subagents: ReadonlyArray<{ readonly remoteChild?: ScopedThreadRef | undefined }> | undefined,
+): ReadonlyArray<Shell> {
+  const tracked = new Set(
+    (subagents ?? []).flatMap(({ remoteChild }) => (remoteChild ? [threadKey(remoteChild)] : [])),
+  );
+  if (tracked.size === 0) return launches;
+  return launches.filter(
+    (shell) => !tracked.has(threadKey({ environmentId: shell.environmentId, threadId: shell.id })),
+  );
+}
+
 /**
  * Keys of the copies that moved threads left behind, where this client also lists the thread
  * they continue as. The two are one conversation, so lists show only where it continues. A copy
@@ -910,6 +926,25 @@ export function createEnvironmentThreadShellAtoms(input: {
     return next;
   }).pipe(Atom.withLabel("environment-delegated-under-parent"));
 
+  // A linked thread launch records its parent on the child without creating a task on the
+  // parent, so the parent's screen lists these itself; navigation hides them under the parent.
+  const delegatedThreadShellsAtomFamily = Atom.family((key: string) => {
+    const ref = parseThreadKey(key);
+    let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+    return Atom.make((get) => {
+      const next = get(quietThreadShellsAtom).filter(
+        (shell) =>
+          shell.environmentId !== ref.environmentId &&
+          shell.archivedAt === null &&
+          shell.delegatedFrom?.environmentId === ref.environmentId &&
+          shell.delegatedFrom.threadId === ref.threadId,
+      );
+      if (arrayElementsEqual(previous, next)) return previous;
+      previous = next;
+      return next;
+    }).pipe(Atom.withLabel(`environment-delegated-thread-shells:${key}`));
+  });
+
   let previousNavigationShells: ReadonlyArray<EnvironmentThreadShell> = [];
   const navigationThreadShellsAtom = Atom.make((get) => {
     const next: EnvironmentThreadShell[] = [];
@@ -964,5 +999,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     quietThreadShellAtom: (ref: ScopedThreadRef) => quietThreadShellAtomFamily(threadKey(ref)),
     childThreadInputsAtom: (ref: ScopedThreadRef) => childThreadInputsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
+    delegatedThreadShellsAtom: (ref: ScopedThreadRef) =>
+      delegatedThreadShellsAtomFamily(threadKey(ref)),
   };
 }
