@@ -1118,10 +1118,40 @@ describe("question answer paths", () => {
           ext: "docx",
           bounded: true,
           parts: {
-            "word/document.xml": `<document>${deep ? "<div>".repeat(129) + "Lost" + "</div>".repeat(129) : "<p/>".repeat(200_001)}</document>`,
+            "word/document.xml": `<document>${deep ? "<div>".repeat(129) + "Lost" + "</div>".repeat(129) : `<body><tbl><tr><tc><p><r><t>Kept</t></r></p></tc></tr><tr><tc><p><r><t>Partial</t></r>${"<r/>".repeat(200_001)}<r><t>Lost</t></r></p></tc></tr></tbl></body>`}</document>`,
           },
-          expected: ["[Extracted text truncated at document extraction limits.]"],
-          absent: ["Lost"],
+          expected: [
+            ...(deep ? [] : ["Kept"]),
+            "[Extracted text truncated at document extraction limits.]",
+          ],
+          absent: ["Partial", "Lost"],
+        })),
+        ...["p", "h2"].map((block) => ({
+          ext: "epub",
+          parts: {
+            "META-INF/container.xml": '<container><rootfile full-path="book.opf"/></container>',
+            "book.opf":
+              '<package><item id="a" href="a.xhtml"/><item id="b" href="b.xhtml"/><itemref idref="a"/><itemref idref="b"/></package>',
+            "a.xhtml": `<html><body><p>Kept</p><${block}>Partial${"<span/>".repeat(200_001)}Lost</${block}></body></html>`,
+            "b.xhtml": "<html><p>After</p></html>",
+          },
+          expected: ["Kept", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Partial", "Lost", "After"],
+        })),
+        ...[false, true].map((sharedStrings) => ({
+          ext: "xlsx",
+          bounded: true,
+          parts: {
+            "xl/workbook.xml":
+              '<workbook><sheet name="Large" r:id="a"/><sheet name="Later" r:id="b"/></workbook>',
+            "xl/_rels/workbook.xml.rels":
+              '<Relationships><Relationship Id="a" Target="worksheets/a.xml"/><Relationship Id="b" Target="worksheets/b.xml"/><Relationship Id="s" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings" Target="sharedStrings.xml"/></Relationships>',
+            "xl/sharedStrings.xml": `<sst><si><t>Kept</t></si>${sharedStrings ? `<si><t>Partial</t>${"<r/>".repeat(200_001)}</si>` : "<si><t>Lost</t></si>"}</sst>`,
+            "xl/worksheets/a.xml": `<worksheet><row><c t="s"><v>0</v></c></row><row>${sharedStrings ? "" : `<c><v>Partial</v></c>${"<c/>".repeat(200_001)}`}<c t="s"><v>1</v></c></row></worksheet>`,
+            "xl/worksheets/b.xml": "<worksheet><row><c><v>After</v></c></row></worksheet>",
+          },
+          expected: ["Kept", "[Extracted text truncated at document extraction limits.]"],
+          absent: ["Partial", "Lost", "After"],
         })),
         {
           ext: "ods",
@@ -1807,6 +1837,21 @@ describe("question answer paths", () => {
           expected: [],
           exact:
             "The north region[Note: Inspect the seals.\nDo not reopen.] is ready. The south region[Note: Check power.] is ready.",
+        },
+        {
+          ext: "docx",
+          bounded: true,
+          parts: {
+            "word/document.xml":
+              '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body><w:p><w:r><w:t>Survey closed.</w:t></w:r><w:r><w:endnoteReference w:id="1"/></w:r></w:p><w:p><w:r><w:t>Results follow.</w:t></w:r><w:r><w:endnoteReference w:id="2"/></w:r></w:p></w:body></w:document>',
+            "word/_rels/document.xml.rels":
+              '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes" Target="endnotes.xml"/></Relationships>',
+            "word/endnotes.xml": `<w:endnotes xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:endnote w:id="1"><w:p><w:r><w:t>Held in May.</w:t></w:r></w:p>${"<w:p/>".repeat(199_995)}</w:endnote><w:endnote w:id="2"><w:p><w:r><w:t>Sample.</w:t></w:r></w:p></w:endnote></w:endnotes>`,
+          },
+          expected: [
+            "Survey closed.[Note: Held in May.]\nResults follow.\n",
+            "[Extracted text truncated",
+          ],
         },
         {
           ext: "odt",

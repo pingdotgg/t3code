@@ -55,12 +55,15 @@ export interface FileSaveSessionDeps {
   /** The contents a save must replace, or undefined when saves to this file are unconditional. */
   readonly readBase: (target: FileSaveTarget) => string | null | undefined;
   readonly confirm: (target: FileSaveTarget, contents: string) => boolean;
-  /** Shows a failed write until the user or a timeout dismisses it, then calls `onDismissed`. */
+  /**
+   * Shows a failed write until the user or a timeout dismisses it, then calls `onDismissed`.
+   * Returns a function that dismisses it early, or undefined when it shows nothing.
+   */
   readonly reportFailure: (
     target: FileSaveTarget,
     result: AtomCommandResult<unknown, unknown>,
     onDismissed: () => void,
-  ) => void;
+  ) => (() => void) | undefined;
   readonly readUnsaved: (target: FileSaveTarget) => string | null;
 }
 
@@ -72,7 +75,6 @@ interface FileSaveSession {
   leases: number;
   /** The last release flushed, and the session stays open until that settles. */
   flushingOnRelease: boolean;
-  failureVisible: boolean;
 }
 
 /**
@@ -83,6 +85,8 @@ interface FileSaveSession {
  */
 export function createFileSaveSessions(deps: FileSaveSessionDeps) {
   const sessions = new Map<string, FileSaveSession>();
+  /** Dismisses each file's visible failure; it outlives the session that reported it. */
+  const visibleFailures = new Map<string, () => void>();
   // The contents a draft was started from, pinned at its first edit: the file
   // query refetches after every workspace mutation, so it can already hold
   // someone else's newer contents by the time the draft saves.
@@ -135,14 +139,20 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
         }
         return result;
       },
-      onConfirmed: (contents) => deps.confirm(target, contents),
+      // A successful write means the file saves again, so an earlier failure is outdated.
+      onConfirmed: (contents) => {
+        const dismissFailure = visibleFailures.get(key);
+        visibleFailures.delete(key);
+        dismissFailure?.();
+        return deps.confirm(target, contents);
+      },
       // One visible error per file: a draft that keeps failing while the user types does not stack errors.
       onFailed: (result) => {
-        if (session.failureVisible) return;
-        session.failureVisible = true;
-        deps.reportFailure(target, result, () => {
-          session.failureVisible = false;
+        if (visibleFailures.has(key)) return;
+        const dismiss = deps.reportFailure(target, result, () => {
+          if (visibleFailures.get(key) === dismiss) visibleFailures.delete(key);
         });
+        if (dismiss) visibleFailures.set(key, dismiss);
       },
       onSettled: () => {
         // A draft cached while unwritable still needs its base when write access returns.
@@ -168,7 +178,6 @@ export function createFileSaveSessions(deps: FileSaveSessionDeps) {
       unsubscribeWritable,
       leases: 0,
       flushingOnRelease: false,
-      failureVisible: false,
     };
     return session;
   };
@@ -289,19 +298,19 @@ const fileSaveSessions = createFileSaveSessions({
       !isAtomCommandInterrupted(result) &&
       isFileChangedOnDisk(squashAtomCommandFailure(result))
     ) {
-      onDismissed();
-      return;
+      return undefined;
     }
     const reason =
       result._tag === "Failure" && !isAtomCommandInterrupted(result)
         ? thrownErrorMessage(squashAtomCommandFailure(result), m)
         : null;
-    toastManager.add({
+    const toastId = toastManager.add({
       type: "error",
       title: m(msg("Could not save file")),
       description: reason ?? m(msg("Please try again.")),
       onRemove: onDismissed,
     });
+    return () => toastManager.close(toastId);
   },
   readUnsaved: ({ environmentId, cwd, relativePath }) =>
     getUnsavedProjectFileQueryData(environmentId, cwd, relativePath)?.contents ?? null,
