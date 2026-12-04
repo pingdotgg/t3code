@@ -113,9 +113,11 @@ const PACKAGE_ICONS: Record<string, typeof openRouterIcon> = {
 };
 
 const voiceDestinationIcon = <M>(h: Html.H<M>, value: string) => {
-  const cloud = CLOUD_DRIVERS[value];
+  // A cloud value is `cloud:<provider>:<environment>`; its icon is the provider's.
+  const provider = value.startsWith("cloud:") ? value.split(":", 2).join(":") : value;
+  const cloud = CLOUD_DRIVERS[provider];
   if (cloud !== undefined) return ProviderIcon(h, { ...cloud, displayName: cloud.name, size: 16 });
-  const icon = PACKAGE_ICONS[value];
+  const icon = PACKAGE_ICONS[provider];
   if (icon !== undefined) {
     return h
       .el("svg")

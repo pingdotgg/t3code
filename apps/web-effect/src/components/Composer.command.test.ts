@@ -176,3 +176,35 @@ layer(
     }),
   );
 });
+
+const commandRows: Array<ReadonlyArray<boolean | undefined>> = [];
+const commandRegistry = AtomRegistry.make();
+layer(
+  SendPrompt.layer.pipe(
+    Layer.provideMerge(
+      Layer.merge(
+        ComposerApiFixtures.makeMemory({
+          failSend: true,
+          onSend: () =>
+            commandRows.push(
+              commandRegistry.get(PendingQueuedSends.family(queuedKey)).map((entry) => entry.held),
+            ),
+        }),
+        Layer.succeed(AtomRegistry.AtomRegistry, commandRegistry),
+      ),
+    ),
+  ),
+)("SendPrompt for a standalone command", (it) => {
+  it.effect("shows as sent while it dispatches, and a failure is the thread's", () =>
+    Effect.gen(function* () {
+      const result = yield* SendPrompt.make({
+        input: { ...sideChatInput, text: "/goal clear" },
+        queuedKey,
+        standalone: { failureMessage: "Failed to clear goal.", locale: "en" },
+      }).effect;
+      assert.deepInclude(result, { _tag: "FailedSendCommand" });
+      assert.deepStrictEqual(commandRows, [[true]]);
+      assert.deepStrictEqual(commandRegistry.get(PendingQueuedSends.family(queuedKey)), []);
+    }),
+  );
+});

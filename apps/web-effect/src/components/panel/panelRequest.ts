@@ -1,5 +1,5 @@
 import { UiSchema } from "effect/ui";
-import { IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, IssueTrackerKind, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { SurfaceKind } from "./SurfaceLauncher.ts";
@@ -12,6 +12,22 @@ export const AttachmentTarget = Schema.Struct({
   sizeBytes: Schema.Number,
 });
 export type AttachmentTarget = typeof AttachmentTarget.Type;
+
+/**
+ * A linked environment's thread, read through `viaEnvironmentId` (client-runtime's
+ * `LinkedThreadTarget`): what the right panel's linked-thread tab shows.
+ */
+export const LinkedThreadTarget = Schema.Struct({
+  /** The environment this client is connected to, which reads the thread over its link. */
+  viaEnvironmentId: EnvironmentId,
+  /** The linked environment the thread lives in. */
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  /** What to call the linked environment and the thread until the first page names them. */
+  label: Schema.String,
+  title: Schema.NullOr(Schema.String),
+});
+export type LinkedThreadTarget = typeof LinkedThreadTarget.Type;
 
 /** What the thread asks of its right panel. */
 export const PanelAsk = UiSchema.TaggedEnum({
@@ -33,6 +49,8 @@ export const PanelAsk = UiSchema.TaggedEnum({
   /** apps/web's openAttachment: a sent file in its own tab. */
   OpenAttachment: { attachment: AttachmentTarget },
   OpenSideChat: { threadId: ThreadId },
+  /** apps/web's openLinkedThread: a linked environment's thread, read-only in its own tab. */
+  OpenLinkedThread: { target: LinkedThreadTarget },
   /** apps/web's details-card Changes row: the Diff tab. */
   OpenChanges: {},
   /** A surface as the "+" menu opens it, e.g. the panel opened on Linked items. */

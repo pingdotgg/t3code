@@ -3,8 +3,10 @@ import { Html } from "effect/ui/html";
 import { msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import {
+  AuthOrchestrationOperateScope,
   ClientServerSettingsPatch,
   ClientSettingsPatch,
+  EnvironmentId,
   NotificationMode,
   type ClientSettings,
 } from "@t3tools/contracts";
@@ -29,6 +31,10 @@ import { LiveDevicePreferences } from "../../queries/LiveDevicePreferences.ts";
 import { LiveTheme } from "../../queries/LiveTheme.ts";
 import { CheckFontFamily } from "../../queries/settings/CheckFontFamily.ts";
 import { GetSpeechCatalog } from "../../queries/settings/GetSpeechCatalog.ts";
+import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
+import { LiveVoiceEnvironments } from "../../queries/settings/LiveVoiceEnvironments.ts";
+import type { CoreVoiceEnvironment } from "../../services/SettingsCoreApi.ts";
+import type { SessionGrantsResult } from "./connections/connectionsData.ts";
 import { LiveCloudAuth } from "../../queries/settings/LiveCloudAuth.ts";
 import {
   CoreDevicePreferences,
@@ -415,13 +421,17 @@ class RefreshSpeech extends Command.Service<RefreshSpeech>()("t3/settingsCore/Re
 
 class RunSpeechAction extends Command.Service<RunSpeechAction>()(
   "t3/settingsCore/RunSpeechAction",
-  { args: { action: CoreSpeechAction }, success: CoreFormMessage, mode: "queue" },
+  {
+    args: { environmentId: EnvironmentId, action: CoreSpeechAction },
+    success: CoreFormMessage,
+    mode: "queue",
+  },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ action }) =>
-        api.runSpeechAction(action).pipe(
+      return ({ environmentId, action }) =>
+        api.runSpeechAction(environmentId, action).pipe(
           Effect.match({
             onSuccess: () => CoreFormMessage.SucceededSpeechAction(),
             onFailure: (error) =>
@@ -496,7 +506,12 @@ export interface CoreFormContext {
   readonly theme: CoreThemeState | null;
   /** T3 Connect's sign-in state, on pages that follow it; null until known. */
   readonly cloudAuthStatus: CloudAuth.CloudAuthState["status"] | null;
-  /** The environment's speech catalog, on pages that load it; null until it arrives. */
+  /**
+   * apps/web's destination `prepared`: the environment this device transcribes on locally, when
+   * it is connected, can transcribe, and lets this session dictate. Null otherwise.
+   */
+  readonly speechEnvironmentId: EnvironmentId | null;
+  /** That environment's speech catalog, on pages that load it; null until it arrives. */
   readonly speech: CoreSpeechCatalog | null;
   /** Why the catalog couldn't be read, or a speech action failed. */
   readonly speechError: string | null;
@@ -506,6 +521,26 @@ export interface CoreFormContext {
 
 const loaded = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   AsyncResult.isSuccess(result) ? result.value : null;
+
+/** The environment a device that transcribes on an environment (not a cloud provider) chose. */
+const localVoiceEnvironmentOf = (device: CoreDevicePreferences | null) =>
+  device?.voiceDestination === "environment" ? device.voiceEnvironmentId : null;
+
+/** apps/web's useVoiceTranscriptionDestination `prepared`, for a local environment choice. */
+function speechEnvironmentOf(
+  device: CoreDevicePreferences | null,
+  environments: ReadonlyArray<CoreVoiceEnvironment> | null,
+  grants: SessionGrantsResult | null,
+): EnvironmentId | null {
+  const environmentId = localVoiceEnvironmentOf(device);
+  const environment = environments?.find((entry) => entry.environmentId === environmentId);
+  return environment !== undefined &&
+    environment.connected &&
+    environment.voiceTranscription === true &&
+    grantsScope(grants, AuthOrchestrationOperateScope)
+    ? environment.environmentId
+    : null;
+}
 
 const fontErrors = (result: AsyncResult.AsyncResult<string | null, never>) =>
   AsyncResult.map(result, (problem) => (problem === null ? [] : [problem]));
@@ -574,7 +609,28 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
       device: { query: LiveDevicePreferences, args: () => ({}) },
       theme: { query: LiveTheme, args: () => (options.theme ? {} : undefined) },
       cloudAuth: { query: LiveCloudAuth, args: () => (options.cloudAuth ? {} : undefined) },
-      speech: { query: GetSpeechCatalog, args: () => (options.speech ? {} : undefined) },
+      voiceEnvironments: {
+        query: LiveVoiceEnvironments,
+        args: () => (options.speech ? {} : undefined),
+      },
+      voiceGrants: {
+        query: GetSessionGrants,
+        args: ({ queries }) => {
+          const environmentId = localVoiceEnvironmentOf(loaded(queries.device));
+          return options.speech && environmentId !== null ? { environmentId } : undefined;
+        },
+      },
+      speech: {
+        query: GetSpeechCatalog,
+        args: ({ queries }) => {
+          const environmentId = speechEnvironmentOf(
+            loaded(queries.device),
+            loaded(queries.voiceEnvironments),
+            loaded(queries.voiceGrants),
+          );
+          return options.speech && environmentId !== null ? { environmentId } : undefined;
+        },
+      },
       fontSans: {
         query: CheckFontFamily,
         debounce: "300 millis",
@@ -947,12 +1003,18 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           };
           return $.evolve({ removeThemeId: null }).run(UpdateThemeState.make({ patch }));
         },
-        PressedSpeechAction: ($, { action }) =>
-          $.model.speechBusy
+        PressedSpeechAction: ($, { action }) => {
+          const environmentId = speechEnvironmentOf(
+            loaded($.queries.device),
+            loaded($.queries.voiceEnvironments),
+            loaded($.queries.voiceGrants),
+          );
+          return $.model.speechBusy || environmentId === null
             ? $
             : $.evolve({ speechBusy: true, speechError: null }).run(
-                RunSpeechAction.make({ action }),
-              ),
+                RunSpeechAction.make({ environmentId, action }),
+              );
+        },
         PressedRefreshSpeech: ($) => $.evolve({ speechError: null }).run(RefreshSpeech.make({})),
         SucceededSpeechAction: ($) => $.evolve({ speechBusy: false }),
         FailedSpeechAction: ($, { message }) =>
@@ -1038,6 +1100,11 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             server: model.server,
             theme: loaded(h.queries.theme),
             cloudAuthStatus: loaded(h.queries.cloudAuth)?.status ?? null,
+            speechEnvironmentId: speechEnvironmentOf(
+              loaded(h.queries.device),
+              loaded(h.queries.voiceEnvironments),
+              loaded(h.queries.voiceGrants),
+            ),
             speech: loaded(h.queries.speech),
             speechError:
               model.speechError ??
@@ -1064,6 +1131,8 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
           LiveTheme.layer,
           LiveCloudAuth.layer,
           GetSpeechCatalog.layer,
+          LiveVoiceEnvironments.layer,
+          GetSessionGrants.layer,
           CheckFontFamily.layer,
         ),
       ),

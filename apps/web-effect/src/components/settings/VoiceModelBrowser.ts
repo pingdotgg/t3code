@@ -11,6 +11,7 @@ import type { M, Msg as GtMsg } from "gt-i18n";
 import {
   AuthFilesystemReadScope,
   AuthSettingsWriteScope,
+  EnvironmentId,
   SpeechModelUnloadTimeout,
 } from "@t3tools/contracts";
 import { ArrowDownUp, Languages } from "lucide";
@@ -106,15 +107,15 @@ type Msg = VoiceModelBrowserMessage;
 export class RunModelAction extends Command.Service<RunModelAction>()(
   "settings/voice/RunModelAction",
   {
-    args: { action: CoreSpeechAction, failureTitle: Schema.String },
+    args: { environmentId: EnvironmentId, action: CoreSpeechAction, failureTitle: Schema.String },
     success: VoiceModelBrowserMessage,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ action, failureTitle }) =>
-        api.runSpeechAction(action).pipe(
+      return ({ environmentId, action, failureTitle }) =>
+        api.runSpeechAction(environmentId, action).pipe(
           Effect.match({
             onSuccess: () => VoiceModelBrowserMessage.CompletedAction({ action, failure: null }),
             onFailure: (error) =>
@@ -216,7 +217,8 @@ const loadStateDescription = (state: Option.Option<CoreSpeechModelLoadState | nu
 
 export const VoiceModelBrowser = Html.component({
   name: "VoiceModelBrowser",
-  props: Schema.Struct({}),
+  /** The environment this device transcribes on, which apps/web's browser follows. */
+  props: Schema.Struct({ environmentId: EnvironmentId }),
   model: Schema.Struct({
     search: Schema.String,
     menu: OpenMenu,
@@ -234,7 +236,7 @@ export const VoiceModelBrowser = Html.component({
   queries: {
     catalog: {
       query: GetSpeechCatalog,
-      args: () => ({}),
+      args: ({ props }) => ({ environmentId: props.environmentId }),
       // apps/web's useVoiceModels: a failed read is a toast; nothing shows in its place.
       onChange: (result) =>
         AsyncResult.isFailure(result) && !result.waiting
@@ -246,13 +248,17 @@ export const VoiceModelBrowser = Html.component({
             })
           : undefined,
     },
-    // apps/web's useEnvironmentScope on the primary environment, which Voice transcribes on.
-    grants: { query: GetSessionGrants, args: () => ({ environmentId: null }) },
+    // apps/web's useEnvironmentScope on the environment Voice transcribes on.
+    grants: {
+      query: GetSessionGrants,
+      args: ({ props }) => ({ environmentId: props.environmentId }),
+    },
     client: { query: LiveClientSettings, args: () => ({}) },
     // apps/web's SpeechModelMemoryRow lives in Advanced and reads the state only while it shows.
     loadState: {
       query: GetSpeechModelLoadState,
-      args: ({ model }) => (model.advancedOpen ? {} : undefined),
+      args: ({ model, props }) =>
+        model.advancedOpen ? { environmentId: props.environmentId } : undefined,
     },
   },
 })
@@ -292,6 +298,7 @@ export const VoiceModelBrowser = Html.component({
         const m = messagesFor($.reads.i18n.locale);
         return $.evolve({ busy: true }).run(
           RunModelAction.make({
+            environmentId: $.props.environmentId,
             action: { _tag: "Link", path },
             failureTitle: m(msg("Could not use a model from that path")),
           }),
@@ -303,7 +310,7 @@ export const VoiceModelBrowser = Html.component({
           action._tag === "Download"
             ? $.evolve({ requestedDownload: action.modelId })
             : $.evolve({ busy: true })
-        ).run(RunModelAction.make({ action, failureTitle }));
+        ).run(RunModelAction.make({ environmentId: $.props.environmentId, action, failureTitle }));
       },
       CompletedAction: ($, { action, failure }) => {
         const step = $.evolve(

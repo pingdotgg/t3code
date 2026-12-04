@@ -115,6 +115,12 @@ export const ComposerAsk = UiSchema.TaggedEnum({
    */
   SendQueued: { text: Schema.String },
   /**
+   * apps/web's sendStandaloneCommand: `text` (such as `/goal resume`) sent as its own turn on the
+   * composer's picked model, options and permission mode, shown as sent at once; the draft is
+   * left alone. A failure reads `failureMessage`.
+   */
+  SendCommand: { text: Schema.String, failureMessage: Schema.String },
+  /**
    * apps/web's replyToResponse: the next message replies to this response, named in a banner and
    * sent as a response context record. Refused, with a toast, while a question is open.
    */
@@ -294,14 +300,20 @@ export const ComposerProps = Schema.Struct({
     ),
   ),
   /**
-   * apps/web's managed-runtime-mode banner: why the policy blocks the current permission mode,
-   * and the mode "Switch to {mode}" picks, when there is one.
+   * apps/web's managed-runtime-mode banner, by permission mode: why the policy blocks it, and the
+   * mode "Switch to {mode}" picks, when there is one. The banner reads the composer's own mode.
    */
-  runtimeModeDenial: Schema.optional(
-    Schema.NullOr(
+  runtimeModeDenials: Schema.optional(
+    Schema.Record(
+      Schema.String,
       Schema.Struct({ title: Schema.String, fallback: Schema.NullOr(RuntimeModeValue) }),
     ),
   ),
+  /**
+   * apps/web localCheckoutBranchMismatch: the branch the project folder has checked out, when it
+   * is not the thread's (dismissed notice or not). The next send saves it as the thread's.
+   */
+  checkoutBranch: Schema.optional(Schema.NullOr(Schema.String)),
 });
 export type ComposerProps = typeof ComposerProps.Type;
 
@@ -526,11 +538,12 @@ export const ComposerModel = Schema.Struct({
   defaultRuntimeMode: RuntimeModeValue,
   optionsByModel: Schema.Record(Schema.String, Schema.Array(ModelOptionSelection)),
   runtimeModeOverride: Schema.NullOr(RuntimeModeValue),
-  runtimeError: Schema.NullOr(Schema.String),
   freshSession: Schema.Boolean,
   keepFullHistory: Schema.Boolean,
   suggestion: Schema.NullOr(Schema.String),
   voice: VoiceState,
+  /** No voice destination is chosen yet: the prompt's mic opens Settings, text fields hide theirs. */
+  voiceNoDestination: Schema.Boolean,
   /** The live transcript while the environment streams the recording. */
   voicePreview: Schema.NullOr(SpeechStreamText),
   /** Set while `voice` is "failed". */
@@ -669,6 +682,12 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReceivedAttachRequest: { seq: Schema.Number, files: Schema.Array(Schema.instanceOf(File)) },
   ReceivedPasteRequest: { seq: Schema.Number, text: Schema.String, asText: Schema.Boolean },
   ReceivedSendQueuedRequest: { seq: Schema.Number, text: Schema.String },
+  ReceivedSendCommandRequest: {
+    seq: Schema.Number,
+    text: Schema.String,
+    failureMessage: Schema.String,
+  },
+  FailedSendCommand: { message: Schema.String },
   ReceivedCancelReplacementRequest: { seq: Schema.Number },
   ReceivedPlacePromptRequest: {
     seq: Schema.Number,
@@ -896,7 +915,6 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   /** The controls row measured whether the permissions chip still fits. */
   ChangedPermissionsFit: { overflow: Schema.Boolean, compact: Schema.Boolean },
   PickedRuntimeMode: { runtimeMode: RuntimeModeValue },
-  FailedSetThreadRuntimeMode: { message: Schema.String },
   FailedSend: {
     message: Schema.String,
     text: Schema.String,
@@ -933,7 +951,6 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   CompletedLoadComposerState: {
     draft: Schema.NullOr(StoredDraft),
     stash: Schema.Array(StashEntry),
-    voiceAvailable: Schema.Boolean,
     /** Sends that waited on uploads and failed while the draft was away. */
     heldFailures: Schema.optional(Schema.Array(HeldSendFailure)),
     /** The draft's files the page's queue still holds, which come back as live tiles. */
@@ -951,6 +968,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   UnavailableVoice: { reason: Schema.String },
   /** No destination is chosen yet, so the mic opened Voice settings instead of recording. */
   NeededVoiceDestination: {},
+  /** This device's voice choice changed (in Settings, or another tab): what the mic offers now. */
+  ChangedVoiceDestination: { available: Schema.Boolean, noDestination: Schema.Boolean },
   /** Voice input is off on this device, so nothing recorded. */
   FoundVoiceOff: {},
   SucceededStopVoice: { text: Schema.String, cleanUp: Schema.Boolean },
@@ -1077,6 +1096,8 @@ export type ComposerMessage = typeof ComposerMessage.Type;
 export const ComposerEvents = UiSchema.TaggedEnum({
   /** The composer sent a prompt into its thread itself, as `SubmittedPrompt` leaves to its owner. */
   SentPrompt: {},
+  /** A command sent for its thread (`SendCommand`) failed; the thread shows why. */
+  FailedSendCommand: { message: Schema.String },
   /** `/side` started this side chat; its thread opens it in the right panel, as apps/web. */
   StartedSideChat: { threadId: ThreadId },
   SubmittedPrompt: {

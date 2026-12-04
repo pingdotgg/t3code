@@ -45,34 +45,35 @@ export const Content = <M, C extends View.Children<M>>(
     readonly padding?: "default" | "none" | undefined;
     /** Layout only, such as a width. */
     readonly popupClass?: string | undefined;
+    /** Attributes on the popup itself, such as an `aria-label` when it has no Title. */
+    readonly popupAttributes?: Readonly<Record<string, string>> | undefined;
     readonly children: C;
   },
 ) =>
-  popover
-    .portal(h.div)
-    ?.children(
-      popover
-        .positioner(
-          h.div.attr("data-slot", POSITIONER_SLOT).class(mergeClasses("z-[130] outline-none")),
-        )
-        .children(
-          popover
-            .popup(
-              h.div
-                .attr("data-slot", "popover-popup")
-                .class(
-                  mergeClasses(
-                    POPUP_SURFACE,
-                    POPUP_TRANSITION,
-                    "relative max-h-(--available-height) max-w-(--available-width) overflow-y-auto [-webkit-app-region:no-drag] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
-                    options.padding === "none" ? "" : "px-4 py-4",
-                    options.popupClass ?? "",
-                  ),
+  popover.portal(h.div)?.children(
+    popover
+      .positioner(
+        h.div.attr("data-slot", POSITIONER_SLOT).class(mergeClasses("z-[130] outline-none")),
+      )
+      .children(
+        popover
+          .popup(
+            h.div
+              .attrs(options.popupAttributes ?? {})
+              .attr("data-slot", "popover-popup")
+              .class(
+                mergeClasses(
+                  POPUP_SURFACE,
+                  POPUP_TRANSITION,
+                  "relative max-h-(--available-height) max-w-(--available-width) overflow-y-auto [-webkit-app-region:no-drag] before:pointer-events-none before:absolute before:inset-0 before:rounded-[calc(var(--radius-lg)-1px)] before:shadow-[0_1px_--theme(--color-black/4%)] dark:before:shadow-[0_-1px_--theme(--color-white/6%)]",
+                  options.padding === "none" ? "" : "px-4 py-4",
+                  options.popupClass ?? "",
                 ),
-            )
-            .children(options.children),
-        ),
-    ) ?? null;
+              ),
+          )
+          .children(options.children),
+      ),
+  ) ?? null;
 
 export const Title = <M>(h: Html.H<M>, popover: Pick<PopoverParts, "title">) =>
   popover.title(

@@ -12,6 +12,8 @@ import {
   CloudSpeechKeys,
   CloudSpeechModels,
   CloudSpeechProvider,
+  AuthOrchestrationOperateScope,
+  EnvironmentId,
   type CloudSpeechModel,
   type ResolvedKeybindingsConfig,
   type ServerRemoveKeybindingInput,
@@ -57,6 +59,7 @@ import {
   type CoreSpeechCatalog,
   type CoreSpeechModel,
   type CoreSpeechStatus,
+  CoreVoiceDestination,
   type NotificationPermission,
 } from "../domain/settings/CoreSettingsDomain.ts";
 import { isFontFamilyAvailable, isMonospaceFamily } from "../domain/settings/CoreAppearance.ts";
@@ -75,6 +78,8 @@ import {
   type CoreThemeState,
   type CoreThemeStatePatch,
 } from "../domain/settings/CoreThemes.ts";
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+import * as Environments from "./Environments.ts";
 import * as ServerConfig from "./ServerConfig.ts";
 import * as ServerSettingsApi from "./ServerSettingsApi.ts";
 import * as T3Rpc from "./T3Rpc.ts";
@@ -215,6 +220,97 @@ export function coreErrorText(
   }
 }
 
+/**
+ * apps/web's Voice settings environment: every known one, connected or not. Capabilities are
+ * null until its server config arrives.
+ */
+export const CoreVoiceEnvironment = Schema.Struct({
+  environmentId: EnvironmentId,
+  label: Schema.String,
+  connected: Schema.Boolean,
+  voiceTranscription: Schema.NullOr(Schema.Boolean),
+  cloudVoiceTranscription: Schema.Boolean,
+});
+export type CoreVoiceEnvironment = typeof CoreVoiceEnvironment.Type;
+
+/**
+ * apps/web's useVoiceTranscriptionDestination for a choice that sends audio to an environment
+ * (itself, or a cloud provider through it): `ready` while it is connected, has the capability,
+ * lets this session dictate, and (transcribing itself) its transcriber doesn't say unsupported.
+ * `pending` while that is still being read.
+ */
+export const CoreVoiceReadiness = Schema.Struct({
+  destination: CoreVoiceDestination,
+  environmentId: Schema.NullOr(EnvironmentId),
+  ready: Schema.Boolean,
+  pending: Schema.Boolean,
+});
+export type CoreVoiceReadiness = typeof CoreVoiceReadiness.Type;
+
+/** What readiness reads from the chosen environment; each read is per connection. */
+export interface VoiceReadinessSources {
+  readonly preferences: Stream.Stream<CoreDevicePreferences>;
+  readonly connected: (environmentId: EnvironmentId) => Stream.Stream<boolean>;
+  readonly capable: (
+    environmentId: EnvironmentId,
+    capability: "voiceTranscription" | "cloudVoiceTranscription",
+  ) => Stream.Stream<boolean>;
+  /** The session's operate scope there (apps/web's useEnvironmentScope). */
+  readonly canDictate: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
+  /** The transcriber's status there; false only when it says it is unsupported. */
+  readonly supported: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
+}
+
+/**
+ * Follows the device's choice to its environment's connection, capabilities and scopes, as
+ * apps/web re-derives `prepared`. The scope and the status are read once each time the
+ * environment comes up, as apps/web's per-connection status probe.
+ */
+export const voiceReadinessChanges = (sources: VoiceReadinessSources) =>
+  sources.preferences.pipe(
+    Stream.changesWith(
+      (a, b) =>
+        a.voiceDestination === b.voiceDestination &&
+        a.voiceEnvironmentId === b.voiceEnvironmentId &&
+        a.voiceCloudProvider === b.voiceCloudProvider &&
+        a.voiceCloudModel === b.voiceCloudModel,
+    ),
+    Stream.switchMap((preferences): Stream.Stream<CoreVoiceReadiness> => {
+      const destination = preferences.voiceDestination;
+      const environmentId = preferences.voiceEnvironmentId;
+      const settled = (ready: boolean): CoreVoiceReadiness => ({
+        destination,
+        environmentId,
+        ready,
+        pending: false,
+      });
+      if ((destination !== "environment" && destination !== "cloud") || environmentId === null) {
+        return Stream.succeed(settled(false));
+      }
+      const cloud = destination === "cloud";
+      return Stream.zipLatest(
+        sources.connected(environmentId),
+        sources.capable(environmentId, cloud ? "cloudVoiceTranscription" : "voiceTranscription"),
+      ).pipe(
+        Stream.map(([connected, capable]) => connected && capable),
+        Stream.changes,
+        Stream.switchMap((up) =>
+          !up
+            ? Stream.succeed(settled(false))
+            : Stream.concat(
+                Stream.succeed({ ...settled(false), pending: true }),
+                Stream.fromEffect(
+                  Effect.gen(function* () {
+                    if (!(yield* sources.canDictate(environmentId))) return settled(false);
+                    return settled(cloud || (yield* sources.supported(environmentId)));
+                  }),
+                ),
+              ),
+        ),
+      );
+    }),
+  );
+
 export class SettingsCoreApi extends Context.Service<
   SettingsCoreApi,
   {
@@ -223,6 +319,17 @@ export class SettingsCoreApi extends Context.Service<
     readonly updateClientSettings: (patch: ClientSettingsPatch) => Effect.Effect<void>;
     readonly devicePreferences: Stream.Stream<CoreDevicePreferences>;
     readonly updateDevicePreferences: (patch: CoreDevicePreferencesPatch) => Effect.Effect<void>;
+    /**
+     * apps/web's pendingCloudAudioChoice: stores the cloud choice as pending (the previous one
+     * still applies) and returns the commit that makes it count once its key is saved.
+     */
+    readonly pendingCloudVoice: (
+      patch: CoreDevicePreferencesPatch,
+    ) => Effect.Effect<Effect.Effect<void>>;
+    /** Every environment Voice settings can send audio to, with its voice capabilities. */
+    readonly voiceEnvironments: Stream.Stream<ReadonlyArray<CoreVoiceEnvironment>>;
+    /** The chosen destination's readiness, shared by every reader: the latest, then changes. */
+    readonly voiceReadiness: Stream.Stream<CoreVoiceReadiness>;
     /** The connected server's settings, keybindings and capabilities, live. */
     readonly serverState: Stream.Stream<CoreServerState, SettingsServerStateError>;
     readonly updateServerSettings: (
@@ -254,17 +361,32 @@ export class SettingsCoreApi extends Context.Service<
       readonly monospace: boolean;
     }) => Effect.Effect<string | null>;
     readonly readTextFile: (file: File) => Effect.Effect<string, TextFileReadError>;
-    /** The environment's speech status and model catalog, from its /api/voice endpoints. */
-    readonly speechCatalog: Effect.Effect<CoreSpeechCatalog, SpeechReadError>;
-    readonly runSpeechAction: (action: CoreSpeechAction) => Effect.Effect<void, SpeechRequestError>;
+    /**
+     * The speech status and model catalog of the environment this device transcribes on, from
+     * its /api/voice endpoints.
+     */
+    readonly speechCatalog: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<CoreSpeechCatalog, SpeechReadError>;
+    readonly runSpeechAction: (
+      environmentId: EnvironmentId,
+      action: CoreSpeechAction,
+    ) => Effect.Effect<void, SpeechRequestError>;
     /** Whether the selected model is in memory; null when the environment doesn't say. */
-    readonly speechModelLoadState: Effect.Effect<CoreSpeechModelLoadState | null, SpeechReadError>;
+    readonly speechModelLoadState: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<CoreSpeechModelLoadState | null, SpeechReadError>;
     /** Which cloud speech providers have an API key saved on the environment. */
-    readonly cloudSpeechKeys: Effect.Effect<CloudSpeechKeys, SpeechReadError>;
+    readonly cloudSpeechKeys: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<CloudSpeechKeys, SpeechReadError>;
     /** OpenRouter's transcription models, which the environment fetches from OpenRouter. */
-    readonly cloudSpeechModels: Effect.Effect<ReadonlyArray<CloudSpeechModel>, SpeechReadError>;
+    readonly cloudSpeechModels: (
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<ReadonlyArray<CloudSpeechModel>, SpeechReadError>;
     /** Saves (or with null removes) a provider's API key on the environment. */
     readonly setCloudSpeechKey: (
+      environmentId: EnvironmentId,
       provider: CloudSpeechProvider,
       key: Redacted.Redacted<string> | null,
     ) => Effect.Effect<void, SpeechRequestError>;
@@ -363,6 +485,43 @@ function readDevicePreferences(): CoreDevicePreferences {
   };
 }
 
+/** The audio grant destination the preferences name; null is Off. */
+function audioDestinationOf(next: CoreDevicePreferences) {
+  const environmentId = next.voiceEnvironmentId;
+  return next.voiceDestination === "device"
+    ? { kind: "device" as const }
+    : environmentId === null
+      ? null
+      : next.voiceDestination === "environment"
+        ? { kind: "environment" as const, environmentId }
+        : next.voiceDestination === "cloud" && next.voiceCloudProvider !== null
+          ? {
+              kind: "cloud" as const,
+              provider: next.voiceCloudProvider,
+              environmentId,
+              ...(next.voiceCloudProvider === "openrouter" && next.voiceCloudModel
+                ? { model: next.voiceCloudModel }
+                : {}),
+            }
+          : null;
+}
+
+const readAudioChoice = () =>
+  Option.getOrNull(decodeAudioChoice(readUnknown(storedVoiceAudioGrant)));
+
+/** apps/web's replaceChoice: a replaced pending grant's saved marker goes with it. */
+function replaceAudioChoice(choice: unknown) {
+  const old = pendingAudioGrant(readAudioChoice());
+  storedVoiceAudioGrant.write(choice);
+  if (old !== null && pendingAudioGrant(readAudioChoice())?.id !== old.id) {
+    try {
+      window.localStorage.removeItem(voiceAudioGrantSavedKey(old.id));
+    } catch {
+      // Storage refused; a stale marker only matters for a grant id nothing stores any more.
+    }
+  }
+}
+
 function writeDevicePreferences(previous: CoreDevicePreferences, next: CoreDevicePreferences) {
   if (previous.typographyAdvanced !== next.typographyAdvanced) {
     storedTypographyAdvanced.write(next.typographyAdvanced);
@@ -373,30 +532,38 @@ function writeDevicePreferences(previous: CoreDevicePreferences, next: CoreDevic
     previous.voiceCloudProvider !== next.voiceCloudProvider ||
     previous.voiceCloudModel !== next.voiceCloudModel
   ) {
-    const environmentId = next.voiceEnvironmentId;
-    const destination =
-      next.voiceDestination === "device"
-        ? { kind: "device" }
-        : environmentId === null
-          ? null
-          : next.voiceDestination === "environment"
-            ? { kind: "environment", environmentId }
-            : next.voiceDestination === "cloud" && next.voiceCloudProvider !== null
-              ? {
-                  kind: "cloud",
-                  provider: next.voiceCloudProvider,
-                  environmentId,
-                  ...(next.voiceCloudProvider === "openrouter" && next.voiceCloudModel
-                    ? { model: next.voiceCloudModel }
-                    : {}),
-                }
-              : null;
-    const value = destination === null ? "off" : { id: newGrantId(), destination };
-    storedVoiceAudioGrant.write(value);
+    const destination = audioDestinationOf(next);
+    replaceAudioChoice(destination === null ? "off" : { id: newGrantId(), destination });
   }
   if (previous.voiceCleanupEnabled !== next.voiceCleanupEnabled) {
     storedVoiceCleanupGrant.write(next.voiceCleanupEnabled ? newGrantId() : null);
   }
+}
+
+/**
+ * apps/web's pendingCloudAudioChoice: the choice waits as `pending` while the previous one
+ * applies; the returned commit marks it saved only while it is still the pending choice.
+ */
+function writePendingCloudChoice(next: CoreDevicePreferences) {
+  const destination = audioDestinationOf(next);
+  if (destination === null) return () => false;
+  const choice = readAudioChoice();
+  const pendingNow = choice === null ? null : pendingAudioGrant(choice);
+  const previous = activeAudioChoice(
+    choice,
+    pendingNow === null ? null : readSaveMarker(pendingNow.id),
+  );
+  const pending = { id: newGrantId(), destination };
+  replaceAudioChoice({ pending, previous });
+  return () => {
+    if (pendingAudioGrant(readAudioChoice())?.id !== pending.id) return false;
+    try {
+      window.localStorage.setItem(voiceAudioGrantSavedKey(pending.id), "true");
+      return true;
+    } catch {
+      return false;
+    }
+  };
 }
 
 export function mergeClientSettings(
@@ -697,6 +864,16 @@ const makeDeviceStores = Effect.gen(function* () {
         return next;
       });
     }),
+    pendingCloudVoice: Effect.fn("SettingsCoreApi.pendingCloudVoice")(function* (
+      patch: CoreDevicePreferencesPatch,
+    ) {
+      const current = yield* SubscriptionRef.get(device);
+      const commit = writePendingCloudChoice(mergeDevicePreferences(current, patch));
+      yield* SubscriptionRef.set(device, readDevicePreferences());
+      return Effect.suspend(() =>
+        commit() ? SubscriptionRef.set(device, readDevicePreferences()) : Effect.void,
+      );
+    }),
     themeState: SubscriptionRef.changes(theme),
     updateThemeState: Effect.fn("SettingsCoreApi.updateThemeState")(function* (
       patch: CoreThemeStatePatch,
@@ -754,14 +931,25 @@ const make = Effect.gen(function* () {
     Stream.mapError((cause) => new SettingsServerStateError({ cause })),
   );
 
-  const speechGet = <A, I>(path: string, schema: Schema.Codec<A, I>) =>
-    rpc.http.execute(HttpClientRequest.get(path)).pipe(
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
-      Effect.mapError((cause) => new SpeechReadError({ path, cause })),
-    );
-  const speechPost = (path: string, body: unknown) =>
-    rpc.http
-      .execute(HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body)))
+  const environments = yield* Environments.Environments;
+  const servers = yield* EnvironmentServers.EnvironmentServers;
+  // Speech goes to the environment this device's voice choice names, not the settings scope's.
+  const speechGet = <A, I>(
+    path: string,
+    schema: Schema.Codec<A, I>,
+    environmentId: EnvironmentId,
+  ) =>
+    environments
+      .rpc(environmentId)
+      .http.execute(HttpClientRequest.get(path))
+      .pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
+        Effect.mapError((cause) => new SpeechReadError({ path, cause })),
+      );
+  const speechPost = (path: string, body: unknown, environmentId: EnvironmentId) =>
+    environments
+      .rpc(environmentId)
+      .http.execute(HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body)))
       .pipe(
         Effect.asVoid,
         Effect.mapError((cause) => new SpeechRequestError({ path, cause })),
@@ -777,8 +965,45 @@ const make = Effect.gen(function* () {
       Effect.mapError((cause) => new SettingsCoreRequestError({ operation, cause })),
     );
 
+  const voiceReadiness = yield* Stream.share(
+    voiceReadinessChanges({
+      preferences: stores.devicePreferences,
+      connected: (environmentId) =>
+        environments.entries.pipe(
+          Stream.map((entries) =>
+            entries.some(
+              (entry) =>
+                entry.environmentId === environmentId &&
+                entry.phase === "connected" &&
+                entry.enabled !== false,
+            ),
+          ),
+        ),
+      capable: (environmentId, capability) =>
+        servers
+          .config(environmentId)
+          .pipe(Stream.map((config) => config?.environment.capabilities[capability] === true)),
+      canDictate: (environmentId) =>
+        environments.sessionGrants(environmentId).pipe(
+          Effect.map(
+            (grants) =>
+              grants.authenticated && grants.scopes.includes(AuthOrchestrationOperateScope),
+          ),
+          Effect.orElseSucceed(() => false),
+        ),
+      supported: (environmentId) =>
+        speechGet("/api/voice/status", EnvironmentSpeechStatus, environmentId).pipe(
+          Effect.map((status) => status.supported),
+          // A status that cannot be read still offers voice, as apps/web.
+          Effect.orElseSucceed(() => true),
+        ),
+    }),
+    { capacity: 1, strategy: "sliding", replay: 1, idleTimeToLive: "30 seconds" },
+  );
+
   return {
     ...stores,
+    voiceReadiness,
     serverState,
     updateServerSettings: Effect.fn("SettingsCoreApi.updateServerSettings")(function* (
       patch: typeof ClientServerSettingsPatch.Type,
@@ -839,55 +1064,89 @@ const make = Effect.gen(function* () {
     systemDark: systemDarkChanges,
     checkFontFamily,
     readTextFile,
-    speechCatalog: Effect.all({
-      status: speechGet("/api/voice/status", EnvironmentSpeechStatus),
-      // apps/web reads Handy's benchmarks with the catalog the page shows.
-      models: speechGet("/api/voice/models?benchmarks=1", EnvironmentSpeechModels),
-    }).pipe(
-      Effect.map(({ status, models }) => ({
-        status: speechStatusFrom(status),
-        models: speechModelsFrom(models),
-      })),
+    speechCatalog: (environmentId: EnvironmentId) =>
+      Effect.all({
+        status: speechGet("/api/voice/status", EnvironmentSpeechStatus, environmentId),
+        // apps/web reads Handy's benchmarks with the catalog the page shows.
+        models: speechGet("/api/voice/models?benchmarks=1", EnvironmentSpeechModels, environmentId),
+      }).pipe(
+        Effect.map(({ status, models }) => ({
+          status: speechStatusFrom(status),
+          models: speechModelsFrom(models),
+        })),
+      ),
+    speechModelLoadState: (environmentId: EnvironmentId) =>
+      speechGet("/api/voice/status", EnvironmentSpeechStatus, environmentId).pipe(
+        Effect.map((status) => (status.supported ? (status.modelLoadState ?? null) : null)),
+      ),
+    voiceEnvironments: environments.entries.pipe(
+      Stream.switchMap((entries) =>
+        entries.length === 0
+          ? Stream.succeed([])
+          : Stream.zipLatestAll(
+              ...entries.map((entry) =>
+                servers.config(entry.environmentId).pipe(
+                  Stream.prepend([null]),
+                  Stream.map((config): CoreVoiceEnvironment => ({
+                    environmentId: entry.environmentId,
+                    label: Environments.environmentDisplayLabel(entry, entries),
+                    connected: entry.phase === "connected",
+                    voiceTranscription:
+                      config === null
+                        ? null
+                        : config.environment.capabilities.voiceTranscription === true,
+                    cloudVoiceTranscription:
+                      config?.environment.capabilities.cloudVoiceTranscription === true,
+                  })),
+                ),
+              ),
+            ),
+      ),
+      Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
     ),
-    speechModelLoadState: speechGet("/api/voice/status", EnvironmentSpeechStatus).pipe(
-      Effect.map((status) => (status.supported ? (status.modelLoadState ?? null) : null)),
-    ),
-    cloudSpeechKeys: speechGet("/api/voice/cloud/keys", CloudSpeechKeys),
-    cloudSpeechModels: speechGet("/api/voice/cloud/openrouter/models", CloudSpeechModels).pipe(
-      Effect.map(({ models }) => models),
-    ),
+    cloudSpeechKeys: (environmentId: EnvironmentId) =>
+      speechGet("/api/voice/cloud/keys", CloudSpeechKeys, environmentId),
+    cloudSpeechModels: (environmentId: EnvironmentId) =>
+      speechGet("/api/voice/cloud/openrouter/models", CloudSpeechModels, environmentId).pipe(
+        Effect.map(({ models }) => models),
+      ),
     setCloudSpeechKey: Effect.fn("SettingsCoreApi.setCloudSpeechKey")(function* (
+      environmentId: EnvironmentId,
       provider: CloudSpeechProvider,
       key: Redacted.Redacted<string> | null,
     ) {
-      yield* speechPost(`/api/voice/cloud/${provider}/key`, {
-        key: key === null ? null : Redacted.value(key),
-      });
+      yield* speechPost(
+        `/api/voice/cloud/${provider}/key`,
+        { key: key === null ? null : Redacted.value(key) },
+        environmentId,
+      );
     }),
     runSpeechAction: Effect.fn("SettingsCoreApi.runSpeechAction")(function* (
+      environmentId: EnvironmentId,
       action: CoreSpeechAction,
     ) {
+      const post = (path: string, body: unknown) => speechPost(path, body, environmentId);
       switch (action._tag) {
         case "Download":
-          return yield* speechPost("/api/voice/models/download", { modelId: action.modelId });
+          return yield* post("/api/voice/models/download", { modelId: action.modelId });
         case "Select":
-          return yield* speechPost("/api/voice/models/select", { modelId: action.modelId });
+          return yield* post("/api/voice/models/select", { modelId: action.modelId });
         case "Remove":
-          return yield* speechPost("/api/voice/models/remove", { modelId: action.modelId });
+          return yield* post("/api/voice/models/remove", { modelId: action.modelId });
         case "Cancel":
-          return yield* speechPost("/api/voice/models/cancel", { modelId: action.modelId });
+          return yield* post("/api/voice/models/cancel", { modelId: action.modelId });
         case "Acceleration":
-          return yield* speechPost("/api/voice/acceleration", {
+          return yield* post("/api/voice/acceleration", {
             acceleration: action.acceleration,
           });
         case "UnloadTimeout":
-          return yield* speechPost("/api/voice/model-unload-timeout", {
+          return yield* post("/api/voice/model-unload-timeout", {
             timeout: action.timeout,
           });
         case "Unload":
-          return yield* speechPost("/api/voice/models/unload", {});
+          return yield* post("/api/voice/models/unload", {});
         case "Link":
-          return yield* speechPost("/api/voice/models/link", { path: action.path });
+          return yield* post("/api/voice/models/link", { path: action.path });
       }
     }),
   };

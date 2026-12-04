@@ -26,7 +26,9 @@ const BackgroundWorkItem = Schema.Struct({
   /** When a subagent last reported; 0 for other items. */
   updatedAtMs: Schema.Number,
   /** A task delegated to a linked environment, which opens there. */
-  remoteChild: Schema.NullOr(Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId })),
+  remoteChild: Schema.NullOr(
+    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId, label: Schema.String }),
+  ),
 });
 type BackgroundWorkItem = typeof BackgroundWorkItem.Type;
 
@@ -62,6 +64,7 @@ function presentItem(item: TurnItem | undefined): BackgroundWorkItem | null {
         : {
             environmentId: subagent.remoteChild.environmentId,
             threadId: subagent.remoteChild.threadId,
+            label: subagent.remoteChild.label,
           },
   };
 }

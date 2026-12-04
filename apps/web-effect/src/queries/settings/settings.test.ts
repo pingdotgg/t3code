@@ -142,21 +142,32 @@ it.effect("GetLicenses reads the bundled manifest", () =>
 it.effect("GetSpeechCatalog reads the speech models", () =>
   Effect.gen(function* () {
     const settings = yield* SettingsCoreApi;
-    assert.deepStrictEqual(yield* GetSpeechCatalog.get({}), yield* settings.speechCatalog);
+    assert.deepStrictEqual(
+      yield* GetSpeechCatalog.get({ environmentId }),
+      yield* settings.speechCatalog(environmentId),
+    );
   }).pipe(Effect.provide(withQueries(GetSpeechCatalog.layer))),
 );
 
 it.effect("GetCloudSpeechKeys reads which providers have a key", () =>
   Effect.gen(function* () {
     const settings = yield* SettingsCoreApi;
-    assert.deepStrictEqual(yield* GetCloudSpeechKeys.get({}), yield* settings.cloudSpeechKeys);
+    const args = { environmentId };
+    assert.deepStrictEqual(
+      yield* GetCloudSpeechKeys.get(args),
+      yield* settings.cloudSpeechKeys(args.environmentId),
+    );
   }).pipe(Effect.provide(withQueries(GetCloudSpeechKeys.layer))),
 );
 
 it.effect("GetCloudSpeechModels reads OpenRouter's transcription models", () =>
   Effect.gen(function* () {
     const settings = yield* SettingsCoreApi;
-    assert.deepStrictEqual(yield* GetCloudSpeechModels.get({}), yield* settings.cloudSpeechModels);
+    const args = { environmentId };
+    assert.deepStrictEqual(
+      yield* GetCloudSpeechModels.get(args),
+      yield* settings.cloudSpeechModels(args.environmentId),
+    );
   }).pipe(Effect.provide(withQueries(GetCloudSpeechModels.layer))),
 );
 

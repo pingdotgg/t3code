@@ -13,6 +13,7 @@ import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
 import { MountWordsMarkdown } from "../lib/wordsMarkdown.ts";
 import { GetLinkedEnvironmentNames } from "../queries/GetLinkedEnvironmentNames.ts";
+import { LiveConnectedEnvironments } from "../queries/LiveConnectedEnvironments.ts";
 import { LiveLinkedThread } from "../queries/LiveLinkedThread.ts";
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as LinkedThreadsApi from "../services/LinkedThreadsApi.ts";
@@ -24,10 +25,15 @@ import { Alert, AlertDescription, AlertTitle, Badge, Button, Skeleton } from "..
 export const LinkedThreadViewProps = Schema.Struct({
   /** The environment the thread is read through. */
   viaEnvironmentId: EnvironmentId,
-  viaLabel: Schema.String,
+  /** Absent, the label this client knows the via environment by. */
+  viaLabel: Schema.optional(Schema.String),
   linkedEnvironmentId: EnvironmentId,
   threadId: ThreadId,
+  /** What the opener called the linked environment; a tab keeps it (apps/web's surface label). */
+  label: Schema.optional(Schema.String),
   theme: Schema.Literals(["dark", "light"]),
+  /** False in a right panel tab, which already names the thread (apps/web's LinkedThreadPane). */
+  header: Schema.optional(Schema.Boolean),
 });
 export type LinkedThreadViewProps = typeof LinkedThreadViewProps.Type;
 
@@ -38,8 +44,16 @@ export const LinkedThreadViewMessage = UiSchema.TaggedEnum({
   PressedConnect: {},
   PressedEnterCode: {},
   ToggledRow: { id: Schema.String },
+  LoadedTitle: { title: Schema.String },
   /** `prefill` names the machine when the user pairs by hand ("manual"). */
   FinishedConnect: { outcome: ConnectOutcome, prefill: Schema.NullOr(ConnectPrefill) },
+});
+
+export const LinkedThreadViewEvents = UiSchema.TaggedEnum({
+  /** The thread's own title, for a tab that names it (apps/web's setLinkedThreadTitle). */
+  LoadedTitle: { title: Schema.String },
+  /** This device paired with the linked environment, so the thread opens there now. */
+  Connected: {},
 });
 
 /**
@@ -130,9 +144,23 @@ const LinkedThreadViewBase = Html.component({
     expanded: Schema.Array(Schema.String),
   }),
   message: LinkedThreadViewMessage,
+  events: LinkedThreadViewEvents,
   reads: { i18n: I18n },
   queries: {
-    thread: { query: LiveLinkedThread, args: ({ props }) => threadArgs(props), restore: false },
+    thread: {
+      query: LiveLinkedThread,
+      args: ({ props }) => threadArgs(props),
+      restore: false,
+      onChange: (result) => {
+        const title = Option.getOrNull(AsyncResult.value(result))?.detail?.title;
+        return title ? LinkedThreadViewMessage.LoadedTitle({ title }) : undefined;
+      },
+    },
+    environments: {
+      query: LiveConnectedEnvironments,
+      args: ({ props }) => (props.viaLabel === undefined ? {} : undefined),
+      restore: false,
+    },
     names: {
       query: GetLinkedEnvironmentNames,
       args: ({ props }) => ({ environmentId: props.viaEnvironmentId }),
@@ -151,11 +179,13 @@ const LinkedThreadViewBase = Html.component({
               linkedEnvironmentId: $.props.linkedEnvironmentId,
               // The label the view shows, until the linking environment answers with its own.
               label:
+                $.props.label ??
                 Option.getOrNull(
                   Option.flatMap(AsyncResult.value($.queries.names), (names) =>
                     Option.fromNullishOr(names.get($.props.linkedEnvironmentId)),
                   ),
-                ) ?? messagesFor($.reads.i18n.locale)(msg("a linked environment")),
+                ) ??
+                messagesFor($.reads.i18n.locale)(msg("a linked environment")),
             }),
           ),
     // apps/web useConnectLinkedEnvironment: what can't pair in one step opens Add environment in
@@ -163,7 +193,10 @@ const LinkedThreadViewBase = Html.component({
     FinishedConnect: ($, { outcome, prefill }) =>
       outcome === "manual" && prefill !== null
         ? $.evolve({ connect: outcome, prefill }).run(openConnect(prefill))
-        : $.evolve({ connect: outcome, prefill: null }),
+        : outcome === "connected"
+          ? $.evolve({ connect: outcome, prefill: null }).emit(LinkedThreadViewEvents.Connected())
+          : $.evolve({ connect: outcome, prefill: null }),
+    LoadedTitle: ($, { title }) => $.emit(LinkedThreadViewEvents.LoadedTitle({ title })),
     ToggledRow: ($, { id }) =>
       $.evolve({
         expanded: (open) => (open.includes(id) ? open.filter((row) => row !== id) : [...open, id]),
@@ -191,14 +224,21 @@ const LinkedThreadViewBase = Html.component({
       error: retrying ? null : (thread?.error ?? null),
       loaded: thread !== null && !retrying,
       // Without names, the label falls back to "a linked environment".
-      label: Option.getOrNull(
-        Option.flatMap(AsyncResult.value(h.queries.names), (names) =>
-          Option.fromNullishOr(names.get(h.props.linkedEnvironmentId)),
+      label:
+        h.props.label ??
+        Option.getOrNull(
+          Option.flatMap(AsyncResult.value(h.queries.names), (names) =>
+            Option.fromNullishOr(names.get(h.props.linkedEnvironmentId)),
+          ),
         ),
-      ),
     };
     const label = model.label ?? m(msg("a linked environment"));
-    const via = h.props.viaLabel;
+    const via =
+      h.props.viaLabel ??
+      Option.getOrNull(AsyncResult.value(h.queries.environments))?.find(
+        (env) => env.environmentId === h.props.viaEnvironmentId,
+      )?.label ??
+      m(msg("this environment"));
     const failure =
       model.error === null || model.error === undefined
         ? null
@@ -241,16 +281,17 @@ const LinkedThreadViewBase = Html.component({
         );
     };
     return h.section.class("flex min-h-0 flex-1 flex-col bg-background text-foreground").children(
-      h.header
-        .attr("aria-label", m(msg("Thread breadcrumb")))
-        .class("flex items-center gap-2 border-b border-border px-4 py-2.5 text-sm")
-        .children(
-          h.span.class("truncate text-muted-foreground").children(label),
-          h.span.class("text-muted-foreground").children("/"),
-          h.h1
-            .class("min-w-0 truncate font-medium")
-            .children(model.detail?.title ?? m(msg`Thread on ${{ label }}`)),
-        ),
+      h.props.header !== false &&
+        h.header
+          .attr("aria-label", m(msg("Thread breadcrumb")))
+          .class("flex items-center gap-2 border-b border-border px-4 py-2.5 text-sm")
+          .children(
+            h.span.class("truncate text-muted-foreground").children(label),
+            h.span.class("text-muted-foreground").children("/"),
+            h.h1
+              .class("min-w-0 truncate font-medium")
+              .children(model.detail?.title ?? m(msg`Thread on ${{ label }}`)),
+          ),
       h.div.class("min-h-0 flex-1 overflow-y-auto").children(
         h.div.class("mx-auto flex w-full max-w-[46rem] flex-col gap-4 px-5 py-6").children(
           failure !== null &&
@@ -377,5 +418,11 @@ export const LinkedThreadView = Component.provide(LinkedThreadViewBase, {
     ),
 }).pipe(
   // The queries name their environment, so they are built where the root's services are.
-  Component.provide(Layer.mergeAll(LiveLinkedThread.layer, GetLinkedEnvironmentNames.layer)),
+  Component.provide(
+    Layer.mergeAll(
+      LiveLinkedThread.layer,
+      GetLinkedEnvironmentNames.layer,
+      LiveConnectedEnvironments.layer,
+    ),
+  ),
 );

@@ -1,4 +1,4 @@
-import { Command, Component, Mount, Router, UiSchema, type View } from "effect/ui";
+import { Command, Component, Mount, UiSchema, type View } from "effect/ui";
 import { Html, HtmlFiles } from "effect/ui/html";
 import {
   GUEST_RENDER_ROUTE,
@@ -136,7 +136,16 @@ import {
   Tooltip,
 } from "../../ui/index.ts";
 import { FileTypeIcon } from "../panel/panelIcons.ts";
-import { AttachmentTarget } from "../panel/panelRequest.ts";
+import { AttachmentTarget, LinkedThreadTarget } from "../panel/panelRequest.ts";
+import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
+import {
+  linkedThreadOpenOf,
+  LiveLinkedThreadOpen,
+  pickedSideThreadPlace,
+  SideThreadIntent,
+  sideThreadMenuItems,
+  sideThreadTrigger,
+} from "./sideThreadOpen.ts";
 import { ExpandImages, OpenAttachment } from "./attachmentCommands.ts";
 import { BUBBLE_CHIP_INK, fileExtension, fileLabel, MEDIA_EDGE } from "./userMessageParts.ts";
 import { formatBytes } from "../settings/DataFormat.ts";
@@ -171,7 +180,6 @@ import { LightboxGallery, ShowLightbox } from "../../ui/ImageLightbox.ts";
 import { GetViewedImageUrl } from "../../queries/GetViewedImageUrl.ts";
 import { LiveThreadTitle } from "../../queries/LiveThreadTitle.ts";
 import { LiveServerConfig } from "../../queries/LiveServerConfig.ts";
-import { AppRoute } from "../../routes.ts";
 import {
   driverBrand,
   providersOf,
@@ -235,6 +243,15 @@ type TimelineRowProps = typeof TimelineRowProps.Type;
 
 const ApprovalDecision = ProviderApprovalDecision;
 
+/** The thread a subagent row opens: this environment's, or a remote task's (`remote`). */
+const SubagentTarget = Schema.Struct({
+  threadId: ThreadId,
+  remote: Schema.NullOr(
+    Schema.Struct({ environmentId: EnvironmentId, label: Schema.String, title: Schema.String }),
+  ),
+});
+type SubagentTarget = typeof SubagentTarget.Type;
+
 export const TimelineRowMessage = UiSchema.TaggedEnum({
   ToggledItem: { disclosure: Schema.String, open: Schema.Boolean },
   ToggledCitedPlan: { open: Schema.Boolean },
@@ -256,8 +273,12 @@ export const TimelineRowMessage = UiSchema.TaggedEnum({
   DismissedApprovalMenu: {},
   PressedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
   PressedOpenThread: { threadId: ThreadId },
-  /** A remote task's thread: it opens on its machine, or read-only through this one's link. */
-  PressedOpenLinkedThread: { environmentId: EnvironmentId, threadId: ThreadId },
+  /**
+   * apps/web's subagent rows: a subagent opens beside the thread or in its place, as `intent` and
+   * the setting say; a remote task's opens on its machine, or read-only through this one's link.
+   */
+  PressedOpenSubagent: { target: SubagentTarget, intent: SideThreadIntent },
+  RightClickedSubagent: { target: SubagentTarget, x: Schema.Number, y: Schema.Number },
   PressedImage: { attachmentId: Schema.String },
   ResolvedImageUrl: { attachmentId: Schema.String, url: Schema.String },
   PressedVideo: { attachmentId: Schema.String, name: Schema.String },
@@ -294,7 +315,12 @@ export const timelineRowEventFields = {
     subagents: Schema.Array(ResponseSubagent),
   },
   DecidedApproval: { requestId: RuntimeRequestId, decision: ApprovalDecision },
-  RequestedOpenThread: { threadId: ThreadId },
+  /** With `intent`, the thread is a subagent the user asked to open beside or in place. */
+  RequestedOpenThread: { threadId: ThreadId, intent: Schema.optional(SideThreadIntent) },
+  /** A remote task's thread on an environment this client is connected to: open it there. */
+  RequestedOpenRemoteThread: { environmentId: EnvironmentId, threadId: ThreadId },
+  /** A remote task's thread, read-only through this environment's link. */
+  RequestedOpenLinkedThread: { target: LinkedThreadTarget, intent: SideThreadIntent },
   /** A stopped worktree preparation's Retry. */
   RequestedRetryWorkspacePreparation: { runId: RunId },
   RequestedOpenSetupTerminal: { terminalId: Schema.String },
@@ -2566,6 +2592,14 @@ const SETTLED_SUBAGENT = new Set<OrchestrationV2TurnItemStatus>([
   "interrupted",
 ]);
 
+/** apps/web useSideThreadTrigger on a subagent row: the click's intent, and its native menu. */
+const subagentTrigger = (h: H, target: SubagentTarget) =>
+  sideThreadTrigger(
+    PlainButton(h),
+    (intent) => TimelineRowMessage.PressedOpenSubagent({ target, intent }),
+    ({ x, y }) => TimelineRowMessage.RightClickedSubagent({ target, x, y }),
+  );
+
 /**
  * apps/web SubagentTimelineLink: one agent, which opens its thread (a remote task's opens on its
  * machine or through the link), with the agent's hover card.
@@ -2584,13 +2618,21 @@ function subagentLink(
   const failed = member.status === "failed";
   const statusLabel = subagentStatusLabel(m, member.status);
   const environmentId = props.environmentId;
-  const open: TimelineRowMessage | null = props.readOnly
+  const target: SubagentTarget | null = props.readOnly
     ? null
     : member.childThreadId !== null
-      ? TimelineRowMessage.PressedOpenThread({ threadId: member.childThreadId })
+      ? { threadId: member.childThreadId, remote: null }
       : member.remote !== null && environmentId !== undefined
-        ? TimelineRowMessage.PressedOpenLinkedThread(member.remote)
+        ? {
+            threadId: member.remote.threadId,
+            remote: {
+              environmentId: member.remote.environmentId,
+              label: member.remoteLabel ?? "",
+              title: member.title,
+            },
+          }
         : null;
+  const open = target !== null;
   const content = [
     subagentAvatar(h, member, brand, true),
     h.span
@@ -2629,7 +2671,7 @@ function subagentLink(
         },
       }),
     ),
-    open !== null &&
+    open &&
       h.span
         .attr("aria-hidden", "true")
         .class(
@@ -2639,7 +2681,7 @@ function subagentLink(
   ];
   const className =
     "group/subagent flex w-full min-w-0 items-center gap-2.5 rounded-md px-2 py-1.5 text-left";
-  if (open === null) {
+  if (target === null) {
     return h.div
       .key(member.id)
       .attr("data-v2-item-type", "subagent")
@@ -2654,7 +2696,7 @@ function subagentLink(
   const label = m(msg`Open ${{ title: member.title }}`);
   // The hover card reads the thread's machine; the guest page has none to read.
   if (environmentId === undefined) {
-    return PlainButton(h, { onPress: open })
+    return subagentTrigger(h, target)
       .key(member.id)
       .attr("data-v2-item-type", "subagent")
       .attr("aria-label", label)
@@ -2669,7 +2711,7 @@ function subagentLink(
     view: (tooltip) =>
       h.span.class("contents").children(
         tooltip
-          .trigger(PlainButton(h, { onPress: open }))
+          .trigger(subagentTrigger(h, target))
           .attr("data-v2-item-type", "subagent")
           .attr("aria-label", label)
           .attr("aria-description", statusLabel)
@@ -2827,9 +2869,7 @@ function workflowMemberRow(
           view: (tooltip) =>
             h.span.class("contents").children(
               tooltip
-                .trigger(
-                  PlainButton(h, { onPress: TimelineRowMessage.PressedOpenThread({ threadId }) }),
-                )
+                .trigger(subagentTrigger(h, { threadId, remote: null }))
                 .attr("aria-label", m(msg`Open ${{ title: member.title }}`))
                 .attr("aria-description", member.status)
                 .class(
@@ -3200,7 +3240,11 @@ function renderNotification(
             .children(time),
         childThreadId !== null &&
           InlineButton(h, {
-            onPress: TimelineRowMessage.PressedOpenThread({ threadId: childThreadId }),
+            // apps/web opens a subagent where the setting says, though this link has no modifier.
+            onPress: TimelineRowMessage.PressedOpenSubagent({
+              target: { threadId: childThreadId, remote: null },
+              intent: "primary",
+            }),
           })
             .attr("aria-label", m(msg("Open subagent thread")))
             .children(m(msg("Open subagent"))),
@@ -3783,6 +3827,26 @@ export const TimelineRow = Html.component({
       },
       restore: false,
     },
+    // Where each remote task's thread opens: on its machine, or through this one's link.
+    remoteOpens: {
+      queryMany: LiveLinkedThreadOpen,
+      args: ({ props }) => {
+        const viaEnvironmentId = props.environmentId;
+        if (viaEnvironmentId === undefined || props.readOnly || props.row._tag !== "Subagent") {
+          return [];
+        }
+        return [
+          ...new Set(
+            props.row.members.flatMap((member) =>
+              member.childThreadId === null && member.remote !== null
+                ? [member.remote.environmentId]
+                : [],
+            ),
+          ),
+        ].map((environmentId) => ({ viaEnvironmentId, environmentId }));
+      },
+      restore: false,
+    },
     // apps/web EnvironmentSubagentAvatar: each agent branded by its machine's providers.
     subagentProviders: {
       queryMany: LiveServerConfig,
@@ -4084,22 +4148,63 @@ export const TimelineRow = Html.component({
       ToggledCitedPlan: ($, { open }) => $.emit(TimelineRowEvents.RequestedCitedPlanOpen({ open })),
       PressedOpenThread: ($, { threadId }) =>
         $.emit(TimelineRowEvents.RequestedOpenThread({ threadId })),
-      // App opens it in place when this client reaches that machine, else read-only over the link.
-      PressedOpenLinkedThread: ($, { environmentId, threadId }) =>
-        $.props.environmentId === undefined
-          ? $.model
-          : $.run(
-              Router.push(
-                AppRoute,
-                AppRoute.LinkedThread({
-                  params: {
-                    viaEnvironmentId: $.props.environmentId,
-                    linkedEnvironmentId: environmentId,
-                    linkedThreadId: threadId,
-                  },
-                }),
-              ).pipe(Command.asNoop),
-            ),
+      // apps/web useLinkedThreadOpener for a remote task: in place when this client is connected
+      // to that machine, else read-only over this environment's link.
+      PressedOpenSubagent: ($, { target, intent }) => {
+        const viaEnvironmentId = $.props.environmentId;
+        const remote = target.remote;
+        if (remote === null) {
+          return $.emit(
+            TimelineRowEvents.RequestedOpenThread({ threadId: target.threadId, intent }),
+          );
+        }
+        if (viaEnvironmentId === undefined) return $;
+        const open = linkedThreadOpenOf(
+          $.queries.remoteOpens,
+          viaEnvironmentId,
+          remote.environmentId,
+        );
+        return open.mode === "direct"
+          ? $.emit(
+              TimelineRowEvents.RequestedOpenRemoteThread({
+                environmentId: remote.environmentId,
+                threadId: target.threadId,
+              }),
+            )
+          : $.emit(
+              TimelineRowEvents.RequestedOpenLinkedThread({
+                target: {
+                  viaEnvironmentId,
+                  environmentId: remote.environmentId,
+                  threadId: target.threadId,
+                  label: open.label ?? remote.label,
+                  title: remote.title,
+                },
+                intent,
+              }),
+            );
+      },
+      // A task on a connected linked environment opens there, on the main screen only.
+      RightClickedSubagent: ($, { target, x, y }) => {
+        const viaEnvironmentId = $.props.environmentId;
+        const panel =
+          target.remote === null ||
+          (viaEnvironmentId !== undefined &&
+            linkedThreadOpenOf($.queries.remoteOpens, viaEnvironmentId, target.remote.environmentId)
+              .mode === "linked");
+        return $.run(
+          ...nativeMenu(
+            sideThreadMenuItems(messagesFor($.reads.i18n.locale), panel),
+            { x, y },
+            (picked) => {
+              const intent = pickedSideThreadPlace(picked);
+              return intent === null
+                ? Component.noop
+                : TimelineRowMessage.PressedOpenSubagent({ target, intent });
+            },
+          ),
+        );
+      },
       PressedStatusAction: ($, { action }) =>
         $.emit(TimelineRowEvents.RequestedStatusAction({ action })),
       PressedRetryWorkspacePreparation: ($, { runId }) =>
@@ -4137,6 +4242,8 @@ export const TimelineRow = Html.component({
       ShowLightbox.layer,
       ExpandImages.layer,
       OpenAttachment.layer,
+      LiveLinkedThreadOpen.layer,
+      ShowNativeMenu.layer,
     ]),
   );
 

@@ -24,6 +24,10 @@ import { AppRoute } from "./routes.ts";
 import * as Toast from "./ui/Toast.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
+import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
+import * as T3ServerFixtures from "./services/T3Server.test-fixtures.ts";
+
+const STUDIO = EnvironmentId.make("studio");
 
 const testLayer = LayersFixtures.makeTest({ url: "/settings" });
 
@@ -265,6 +269,145 @@ it.effect("voice tells an unchosen destination apart from a saved Off", () =>
     );
     yield* play.expect(destination).toHaveText(/Off/);
   }).pipe(Effect.provide(testLayer)),
+);
+
+it.effect("voice offers every environment's cloud providers, each through its own key", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));
+    const destination = HtmlLocator.label("Transcribe with");
+    const popup = Locator.attr("data-slot", "select-popup");
+
+    yield* play.click(destination);
+    yield* play.expect(Locator.inside(popup, Locator.text("Cloud via Memory"))).toExist();
+    yield* play.expect(Locator.inside(popup, Locator.text("Cloud via Studio"))).toExist();
+    // Laptop transcribes locally only, so it is an environment choice without a cloud group.
+    yield* play.expect(Locator.inside(popup, Locator.text("Laptop", { exact: true }))).toExist();
+    yield* play.expect(Locator.inside(popup, Locator.text("Cloud via Laptop"))).toBeAbsent();
+
+    // Studio has no OpenAI key yet: saving one there enables it for this device.
+    yield* play.click(HtmlLocator.label("OpenAI via Studio"));
+    yield* play.expect(Locator.text("Use OpenAI for dictation?")).toExist();
+    yield* play.type(HtmlLocator.label("OpenAI API key"), "sk-studio-test-key");
+    yield* play.click(Locator.text("Save and enable", { exact: true }));
+    yield* play.expect(destination).toHaveText(/OpenAI via Studio/);
+    yield* play.expect(HtmlLocator.label("Manage key")).toExist();
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    assert.deepStrictEqual(yield* core.cloudSpeechKeys(STUDIO), {
+      openai: true,
+      xai: true,
+      openrouter: false,
+    });
+
+    // An environment that can't transcribe says so, by its own name.
+    yield* play.click(destination);
+    yield* play.click(Locator.inside(popup, Locator.text("Studio", { exact: true })));
+    yield* play
+      .expect(Locator.text("Studio can’t transcribe audio locally. Choose another destination."))
+      .toExist();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/settings" },
+        SettingsCoreApiFixtures.makeMemory({
+          voiceEnvironments: [
+            {
+              environmentId: T3ServerFixtures.memoryEnvironmentId,
+              label: "Memory",
+              connected: true,
+              voiceTranscription: true,
+              cloudVoiceTranscription: true,
+            },
+            {
+              environmentId: STUDIO,
+              label: "Studio",
+              connected: true,
+              voiceTranscription: false,
+              cloudVoiceTranscription: true,
+            },
+            {
+              environmentId: EnvironmentId.make("laptop"),
+              label: "Laptop",
+              connected: true,
+              voiceTranscription: true,
+              cloudVoiceTranscription: false,
+            },
+          ],
+        }),
+      ),
+    ),
+  ),
+);
+
+it.effect("voice's model rows follow the environment audio goes to, not the settings scope", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(SettingsHarness, props("voice"));
+    const destination = HtmlLocator.label("Transcribe with");
+    const popup = Locator.attr("data-slot", "select-popup");
+
+    yield* play.click(destination);
+    yield* play.click(Locator.inside(popup, Locator.text("Studio", { exact: true })));
+    // Studio's own catalog, though the page is scoped to the memory environment.
+    yield* play.expect(Locator.text("Studio Turbo", { exact: true })).toExist();
+    yield* play.expect(Locator.text("Large", { exact: true })).toBeAbsent();
+    // A model action runs there too.
+    yield* play.click(Locator.text("Download", { exact: true }));
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    const studio = yield* core.speechCatalog(STUDIO);
+    assert.isTrue(
+      studio.models.some((model) => model.id === "studio-turbo" && model.state === "installed"),
+    );
+    const memory = yield* core.speechCatalog(T3ServerFixtures.memoryEnvironmentId);
+    assert.isFalse(
+      memory.models.some((model) => model.id === "large" && model.state === "installed"),
+    );
+
+    // An environment that can't transcribe offers no model rows.
+    yield* play.click(destination);
+    yield* play.click(Locator.inside(popup, Locator.text("Laptop", { exact: true })));
+    yield* play.expect(Locator.text("Studio Turbo", { exact: true })).toBeAbsent();
+    yield* play.expect(HtmlLocator.label("Transcription language")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/settings" },
+        SettingsCoreApiFixtures.makeMemory({
+          voiceEnvironments: [
+            {
+              environmentId: T3ServerFixtures.memoryEnvironmentId,
+              label: "Memory",
+              connected: true,
+              voiceTranscription: true,
+              cloudVoiceTranscription: false,
+            },
+            {
+              environmentId: STUDIO,
+              label: "Studio",
+              connected: true,
+              voiceTranscription: true,
+              cloudVoiceTranscription: false,
+            },
+            {
+              environmentId: EnvironmentId.make("laptop"),
+              label: "Laptop",
+              connected: true,
+              voiceTranscription: false,
+              cloudVoiceTranscription: false,
+            },
+          ],
+          speechCatalogs: {
+            [STUDIO]: {
+              ...SettingsCoreApiFixtures.MEMORY_SPEECH_CATALOG,
+              models: SettingsCoreApiFixtures.MEMORY_SPEECH_CATALOG.models.map((model) =>
+                model.id === "large"
+                  ? { ...model, id: "studio-turbo", name: "Studio Turbo" }
+                  : model,
+              ),
+            },
+          },
+        }),
+      ),
+    ),
+  ),
 );
 
 it.effect("voice's Advanced unloads the speech model from memory", () =>

@@ -3,7 +3,6 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Component } from "effect/ui";
 
 import type { BackgroundWork } from "../../domain/thread/backgroundWork.ts";
 import { I18n } from "../../i18n/I18n.ts";
@@ -14,7 +13,6 @@ import {
   BackgroundWorkLineMessage,
   CommandOutputPanel,
   ForceStopThread,
-  SendGoalCommand,
   ShellCommandBlock,
   StopBackgroundWork,
   ThreadNow,
@@ -123,6 +121,93 @@ describe("BackgroundWorkLine", () => {
         .toExist()
         .click(button("Open subagent"))
         .emitted(BackgroundWorkLineEvents.RequestedOpenThread({ threadId: childThreadId }));
+    }),
+  );
+
+  it.effect("a remote task's Open subagent reads it through the link, or opens it in place", () =>
+    Effect.gen(function* () {
+      const studio = EnvironmentId.make("studio");
+      const remoteThreadId = ThreadId.make("remote-1");
+      const remote: BackgroundWork = [
+        {
+          task: { taskId: "agent-1", kind: "subagent", description: "Audit tests" },
+          line: null,
+          detail: {
+            command: null,
+            commandItemId: null,
+            threadId,
+            running: true,
+            startedAtMs: 1_000,
+            activity: null,
+            updatedAtMs: 2_000,
+            remoteChild: { environmentId: studio, threadId: remoteThreadId, label: "Studio" },
+          },
+        },
+      ];
+      const props = {
+        environmentId,
+        threadId,
+        stopDisabled: true,
+        streamsOutput: false,
+        appearance: "dark" as const,
+        hidden: false,
+      };
+      const opens = { viaEnvironmentId: environmentId, environmentId: studio };
+      const target = {
+        viaEnvironmentId: environmentId,
+        environmentId: studio,
+        threadId: remoteThreadId,
+        label: "Studio",
+        title: "Audit tests",
+      };
+      const press = {
+        button: 0,
+        x: 0,
+        y: 0,
+        shift: false,
+        ctrl: true,
+        alt: false,
+        meta: true,
+        pointerId: -1,
+        pointerType: "mouse",
+      };
+      const linked = yield* HtmlScene.make(BackgroundWorkLine, props);
+      linked
+        .shared(I18n, { locale: "en" })
+        .loaded("work", remote)
+        .childEmit(DialogRoot, "background-work-details", {
+          _tag: "RequestedOpen",
+          triggerId: null,
+        })
+        .loaded("remoteOpens", opens, { mode: "linked", label: null })
+        .click(button("Open subagent"))
+        .emitted(BackgroundWorkLineEvents.RequestedOpenLinkedThread({ target, intent: "primary" }))
+        .childEmit(DialogRoot, "background-work-details", {
+          _tag: "RequestedOpen",
+          triggerId: null,
+        })
+        .loaded("remoteOpens", opens, { mode: "linked", label: null })
+        .fire(button("Open subagent"), "click", press)
+        .emitted(
+          BackgroundWorkLineEvents.RequestedOpenLinkedThread({ target, intent: "alternate" }),
+        );
+
+      const direct = yield* HtmlScene.make(BackgroundWorkLine, props);
+      direct
+        .shared(I18n, { locale: "en" })
+        .loaded("work", remote)
+        .childEmit(DialogRoot, "background-work-details", {
+          _tag: "RequestedOpen",
+          triggerId: null,
+        })
+        .loaded("remoteOpens", opens, { mode: "direct", label: "Studio" })
+        .click(button("Open subagent"))
+        .emitted(
+          BackgroundWorkLineEvents.RequestedOpenRemoteThread({
+            environmentId: studio,
+            threadId: remoteThreadId,
+          }),
+        );
     }),
   );
 
@@ -298,7 +383,6 @@ const nowProps = {
   canForceStop: true,
   streamsOutput: true,
   appearance: "dark" as const,
-  runtimeMode: "full-access" as const,
   childInputs: [],
   awaitingUser: false,
 };
@@ -424,15 +508,12 @@ describe("ThreadNow", () => {
         .expect(Locator.text("Ship the release"))
         .toExist()
         .click(button("Resume"))
-        .expectExact(
-          SendGoalCommand.make({
-            threadId,
-            command: "resume",
-            runtimeMode: "full-access",
-            locale: "en",
+        .emitted(
+          ThreadNowEvents.RequestedCommand({
+            text: "/goal resume",
+            failureMessage: "Failed to resume goal.",
           }),
-        )
-        .resolve(SendGoalCommand, Component.noop);
+        );
 
       const working = yield* HtmlScene.make(ThreadNow, { ...nowProps, working: true });
       working

@@ -298,6 +298,18 @@ export const SendPromptInput = Schema.Struct({
   compactFirst: Schema.Boolean,
   /** apps/web's titleSeed: the server generates the thread's title from this message. */
   titleSeed: Schema.optionalKey(Schema.String),
+  /**
+   * apps/web persistThreadSettingsForNextTurn: what the thread saves before the message goes, each
+   * only where it differs from the thread's: the project folder's checked-out branch (the thread
+   * then works in that folder), the composer's permission mode, and the default interaction mode.
+   */
+  nextTurn: Schema.optionalKey(
+    Schema.Struct({
+      branch: Schema.optionalKey(Schema.String),
+      runtimeMode: Schema.optionalKey(RuntimeModeValue),
+      interactionMode: Schema.optionalKey(InteractionModeValue),
+    }),
+  ),
 });
 export type SendPromptInput = typeof SendPromptInput.Type;
 

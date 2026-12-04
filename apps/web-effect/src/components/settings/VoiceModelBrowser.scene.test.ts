@@ -1,4 +1,4 @@
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId } from "@t3tools/contracts";
 import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -49,7 +49,9 @@ const useExisting = HtmlLocator.label("Path to a model file or folder already on
 describe("Voice model browser permissions, as apps/web's useEnvironmentScope", () => {
   it.effect("without settings-write the model controls are disabled", () =>
     Effect.gen(function* () {
-      const s = yield* HtmlScene.make(VoiceModelBrowser, {});
+      const s = yield* HtmlScene.make(VoiceModelBrowser, {
+        environmentId: EnvironmentId.make("local"),
+      });
       s.shared(I18n, { locale: "en" })
         .loaded("catalog", catalog)
         .loaded("client", DEFAULT_CLIENT_SETTINGS)
@@ -61,7 +63,9 @@ describe("Voice model browser permissions, as apps/web's useEnvironmentScope", (
 
   it.effect("without file access Use existing is hidden; with both, everything is usable", () =>
     Effect.gen(function* () {
-      const reader = yield* HtmlScene.make(VoiceModelBrowser, {});
+      const reader = yield* HtmlScene.make(VoiceModelBrowser, {
+        environmentId: EnvironmentId.make("local"),
+      });
       reader
         .shared(I18n, { locale: "en" })
         .loaded("catalog", catalog)
@@ -70,7 +74,9 @@ describe("Voice model browser permissions, as apps/web's useEnvironmentScope", (
         .expect(useExisting)
         .toBeAbsent();
 
-      const owner = yield* HtmlScene.make(VoiceModelBrowser, {});
+      const owner = yield* HtmlScene.make(VoiceModelBrowser, {
+        environmentId: EnvironmentId.make("local"),
+      });
       owner
         .shared(I18n, { locale: "en" })
         .loaded("catalog", catalog)

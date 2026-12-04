@@ -1,4 +1,5 @@
 import {
+  type EnvironmentId,
   type ClientSettings,
   DEFAULT_CLIENT_SETTINGS,
   type SpeechBenchmarkTier,
@@ -28,7 +29,7 @@ export type VoiceDestination =
   | { readonly _tag: "Unset" }
   | { readonly _tag: "Off" }
   | { readonly _tag: "Device" }
-  | { readonly _tag: "Environment" }
+  | { readonly _tag: "Environment"; readonly environmentId: EnvironmentId }
   | { readonly _tag: "Cloud"; readonly target: ComposerApi.CloudVoiceTarget };
 
 type CloudPreferences = Pick<
@@ -60,7 +61,9 @@ export const voiceDestination = Effect.fn("dictation.destination")(function* (
     case "device":
       return appleSpeechBridge ? { _tag: "Device" } : { _tag: "Off" };
     case "environment":
-      return { _tag: "Environment" };
+      return preferences.voiceEnvironmentId === null
+        ? { _tag: "Off" }
+        : { _tag: "Environment", environmentId: preferences.voiceEnvironmentId };
     case "cloud": {
       const { voiceEnvironmentId: environmentId, voiceCloudProvider: provider } = preferences;
       if (environmentId === null || provider === null) return { _tag: "Off" };
@@ -80,33 +83,64 @@ export const voiceDestination = Effect.fn("dictation.destination")(function* (
   }
 });
 
+/** The environment this device transcribes on itself (not through a cloud provider), if any. */
+export const localVoiceEnvironment = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
+  voiceDestination(core).pipe(
+    Effect.map((destination) =>
+      destination._tag === "Environment" ? destination.environmentId : null,
+    ),
+  );
+
 /** Whether this device chose Apple Speech, which only the macOS desktop app offers. */
 export const dictatesOnDevice = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
   voiceDestination(core).pipe(Effect.map((destination) => destination._tag === "Device"));
 
 /**
- * apps/web's `available`: Apple Speech on this Mac, the cloud provider's environment, or the
- * environment's transcriber. Until a destination is chosen the mic opens Voice settings, which
- * `offerSetup: false` hides instead, for editors whose draft wouldn't survive the navigation.
+ * apps/web's `available` for a destination's readiness: Apple Speech on this Mac, or the chosen
+ * environment (itself or its cloud provider) once ready. Until a destination is chosen the mic
+ * opens Voice settings, which `offerSetup: false` hides instead, for editors whose draft wouldn't
+ * survive the navigation.
  */
+export const availableFrom = (
+  readiness: SettingsCoreApi.CoreVoiceReadiness,
+  options: { readonly offerSetup?: boolean } = {},
+) => {
+  switch (readiness.destination) {
+    case "unset":
+      return options.offerSetup !== false;
+    case "off":
+      return false;
+    case "device":
+      return appleSpeechBridge !== undefined;
+    case "environment":
+    case "cloud":
+      return readiness.ready;
+  }
+};
+
+/** The chosen destination's settled readiness, shared with every other reader. */
+export const settledReadiness = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
+  core.voiceReadiness.pipe(Stream.filter((readiness) => !readiness.pending));
+
+/** `availableFrom` for the choice saved now, once its environment has answered. */
 export const dictationAvailable = Effect.fn("dictation.available")(function* (
-  api: ComposerApi.ComposerApi["Service"],
   core: SettingsCoreApi.SettingsCoreApi["Service"],
   options: { readonly offerSetup?: boolean } = {},
 ) {
-  const destination = yield* voiceDestination(core);
-  switch (destination._tag) {
-    case "Unset":
-      return options.offerSetup !== false;
-    case "Off":
-      return false;
-    case "Device":
-      return true;
-    case "Cloud":
-      return yield* api.voice.cloudAvailable(destination.target.environmentId);
-    case "Environment":
-      return yield* api.voice.available;
-  }
+  const preferences = yield* devicePreferences(core);
+  const readiness = yield* Stream.runHead(
+    settledReadiness(core).pipe(
+      Stream.filter(
+        (current) =>
+          current.destination === preferences.voiceDestination &&
+          current.environmentId === preferences.voiceEnvironmentId,
+      ),
+    ),
+  ).pipe(Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeedNone }));
+  return Option.match(readiness, {
+    onNone: () => false,
+    onSome: (current) => availableFrom(current, options),
+  });
 });
 
 const clientSettings = (core: SettingsCoreApi.SettingsCoreApi["Service"]) =>
@@ -203,7 +237,8 @@ export const startDictation = Effect.fn("dictation.start")(function* (
     case "Environment":
       break;
   }
-  const status = yield* api.voice.status;
+  const { environmentId } = destination;
+  const status = yield* api.voice.status(environmentId);
   if (status !== null && !status.supported) {
     return { _tag: "Unavailable", reason: status.reason };
   }
@@ -225,6 +260,7 @@ export const startDictation = Effect.fn("dictation.start")(function* (
       options.cleanup === false ? false : yield* cleanupEnabled(core),
     ),
     live,
+    environmentId,
   });
   return { _tag: "Recording" };
 });

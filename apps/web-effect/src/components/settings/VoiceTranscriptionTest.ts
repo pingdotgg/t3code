@@ -70,10 +70,9 @@ export class CheckDictation extends Command.Service<CheckDictation>()(
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
-      const api = yield* ComposerApi.ComposerApi;
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       return () =>
-        dictationAvailable(api, core).pipe(
+        dictationAvailable(core).pipe(
           Effect.map((available) => TranscriptionTestMessage.CheckedAvailable({ available })),
         );
     }),

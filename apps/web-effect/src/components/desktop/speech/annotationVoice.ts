@@ -69,7 +69,7 @@ export const makeAnnotationVoice = Effect.gen(function* () {
       };
       return Effect.gen(function* () {
         // apps/web's PreviewAnnotationSpeech: `offerSetup: false`, the annotation wouldn't survive Settings.
-        const available = yield* dictationAvailable(api, core, { offerSetup: false });
+        const available = yield* dictationAvailable(core, { offerSetup: false });
         const busy = () => session.phase !== "idle" && session.phase !== "error";
         const status = () => {
           switch (session.phase) {

@@ -1,7 +1,6 @@
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { Component } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import type { BackgroundWork } from "../../domain/thread/backgroundWork.ts";
@@ -12,7 +11,6 @@ import {
   BackgroundWorkLineEvents,
   BackgroundWorkLineMessage,
   ForceStopThread,
-  SendGoalCommand,
   StopBackgroundWork,
   ThreadNow,
   ThreadNowEvents,
@@ -85,7 +83,6 @@ const nowProps = {
   canForceStop: true,
   streamsOutput: true,
   appearance: "dark" as const,
-  runtimeMode: "full-access" as const,
   childInputs: [],
   awaitingUser: false,
 };
@@ -128,32 +125,22 @@ describe("ThreadNow", () => {
     }),
   );
 
-  it.effect("the goal's Resume and Clear send their commands; a failure says why", () =>
+  it.effect("the goal's Resume and Clear ask for their commands as the composer's sends", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadNow, nowProps);
       s.shared(I18n, { locale: "en" }).loaded("runStop", null).loaded("goal", null);
-      s.send(ThreadNowMessage.PressedResumeGoal()).expectExact(
-        SendGoalCommand.make({
-          threadId,
-          command: "resume",
-          runtimeMode: "full-access",
-          locale: "en",
+      s.send(ThreadNowMessage.PressedResumeGoal()).emitted(
+        ThreadNowEvents.RequestedCommand({
+          text: "/goal resume",
+          failureMessage: "Failed to resume goal.",
         }),
       );
-      s.resolve(
-        SendGoalCommand,
-        ThreadNowMessage.FailedGoalCommand({ message: "Failed to resume goal." }),
-      );
-      s.emitted(ThreadNowEvents.FailedAction({ message: "Failed to resume goal." }));
-      s.send(ThreadNowMessage.PressedClearGoal()).expectExact(
-        SendGoalCommand.make({
-          threadId,
-          command: "clear",
-          runtimeMode: "full-access",
-          locale: "en",
+      s.send(ThreadNowMessage.PressedClearGoal()).emitted(
+        ThreadNowEvents.RequestedCommand({
+          text: "/goal clear",
+          failureMessage: "Failed to clear goal.",
         }),
       );
-      s.resolve(SendGoalCommand, Component.noop);
     }),
   );
 });

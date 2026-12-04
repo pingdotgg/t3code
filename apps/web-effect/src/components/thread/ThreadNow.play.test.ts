@@ -48,7 +48,6 @@ const Hosted = Html.component({
                 canForceStop: h.props.canForceStop,
                 streamsOutput: true,
                 appearance: "dark",
-                runtimeMode: "full-access",
                 childInputs: [],
                 awaitingUser: false,
               },
@@ -157,5 +156,27 @@ it.effect("a Stop goes from Stopping to unanswered, and Force stop says what it 
     yield* play.click(button("Force stop"));
     assert.deepStrictEqual(yield* Ref.get(forced), [runId]);
     yield* play.expect(Locator.text("Turn stopped; the agent is still shutting down")).toExist();
+  }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, Layer.empty))),
+);
+
+it.effect("the goal's objective opens in a popover named for it", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(Hosted, { canForceStop: true }).pipe(
+      Effect.provide(
+        threadApi({
+          backgroundWork: () => Stream.concat(Stream.make([]), Stream.never),
+          runStop: () => Stream.concat(Stream.make(null), Stream.never),
+          goal: () =>
+            Stream.concat(
+              Stream.make({ objective: "Ship the release", status: "paused" as const }),
+              Stream.never,
+            ),
+        }),
+      ),
+    );
+    yield* play.click(button("Goal paused"));
+    yield* play
+      .expect(HtmlLocator.role("dialog", { name: "Goal objective" }))
+      .toHaveText("Ship the release");
   }).pipe(Effect.provide(LayersFixtures.makeTestWith({ url: "/" }, Layer.empty))),
 );

@@ -858,6 +858,12 @@ export const FileBrowserNoDeps = Html.component({
     const focusesOpenFile =
       openFilePath.length > 0 &&
       rows.some((row) => row.entry.path === openFilePath && row.entry.kind === "file");
+    // A file tab's explorer mounts fresh, so the panel's focus would land in the search before the
+    // open file's row lists. Nothing claims it meanwhile, and the panel tries again after paints.
+    const awaitingOpenFile =
+      openFilePath.length > 0 &&
+      !focusesOpenFile &&
+      (root === undefined || AsyncResult.isInitial(root) || model.revealPending === openFilePath);
     const tabStop = rows.some((row) => row.entry.path === model.focusedPath)
       ? model.focusedPath
       : (rows[0]?.entry.path ?? "");
@@ -1024,7 +1030,10 @@ export const FileBrowserNoDeps = Html.component({
                   .attr("name", "project-files-search")
                   .attr("aria-label", m(msg`Search ${{ projectName: props.projectName }} files`))
                   .attr("placeholder", m(msg("Search files")))
-                  .attr("data-workspace-focus-default", focusesOpenFile ? undefined : "")
+                  .attr(
+                    "data-workspace-focus-default",
+                    focusesOpenFile || awaitingOpenFile ? undefined : "",
+                  )
                   .class(
                     "h-6.5 w-full min-w-0 rounded-[inherit] bg-transparent px-[calc(--spacing(2.5)-1px)] text-sm leading-6.5 outline-none placeholder:text-placeholder [&::-webkit-search-cancel-button]:appearance-none",
                   )

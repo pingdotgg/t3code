@@ -252,6 +252,37 @@ it.effect(
     }),
 );
 
+it.effect(
+  "a send first saves the checkout's branch, the permission mode and the interaction mode",
+  () =>
+    Effect.gen(function* () {
+      const { composer, dispatched } = yield* makeComposer(() => false);
+      yield* composer.sendPrompt({
+        threadId: sourceThreadId,
+        text: "Carry on",
+        provider: ProviderInstanceId.make("codex"),
+        model: "gpt-5",
+        modelOptions: [],
+        attachments: [],
+        dispatchMode: "auto",
+        freshContext: false,
+        threadMentions: [],
+        compactFirst: false,
+        nextTurn: { branch: "main", runtimeMode: "auto", interactionMode: "default" },
+      });
+      // apps/web persistThreadSettingsForNextTurn's order, before the message.
+      expect(dispatched.map((command) => command.type)).toEqual([
+        "thread.metadata.update",
+        "thread.runtime-mode.set",
+        "thread.interaction-mode.set",
+        "message.dispatch",
+      ]);
+      const metadata = dispatched[0];
+      assert(metadata?.type === "thread.metadata.update");
+      expect([metadata.branch, metadata.worktreePath]).toEqual(["main", null]);
+    }),
+);
+
 const decodeProvider = Schema.decodeSync(ServerProvider);
 
 const fx = (fields: Partial<typeof ServerProvider.Encoded>) =>

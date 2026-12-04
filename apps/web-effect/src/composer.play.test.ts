@@ -58,6 +58,7 @@ import { ImageLightbox } from "./ui/ImageLightbox.ts";
 import * as SettingsCoreApi from "./services/SettingsCoreApi.ts";
 import { I18n } from "./i18n/I18n.ts";
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
+import * as SettingsCoreApiFixtures from "./services/SettingsCoreApi.test-fixtures.ts";
 import * as AttachmentUploadsFixtures from "./services/AttachmentUploads.test-fixtures.ts";
 import { AttachmentUploadError } from "@t3tools/client-runtime/state/attachment-uploads";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
@@ -330,7 +331,6 @@ it.effect("dictation shows the live transcript, and Skip inserts it without clea
     Effect.provide(
       composerLayers({
         voice: {
-          available: Effect.succeed(true),
           activity: Stream.concat(
             Stream.succeed({ level: 0.4, preview: { committed: "hello ", tentative: "wor" } }),
             Stream.never,
@@ -366,7 +366,6 @@ it.effect("a failed transcription offers Retry, which transcribes the kept recor
     Effect.provide(
       composerLayers({
         voice: {
-          available: Effect.succeed(true),
           start: () => Effect.sync(() => void starts++),
           stop: Effect.fail(
             new ComposerApi.VoiceCaptureError({
@@ -403,7 +402,6 @@ it.effect("a microphone that failed to open offers Record again, which records a
     Effect.provide(
       composerLayers({
         voice: {
-          available: Effect.succeed(true),
           start: () =>
             starts++ === 0
               ? Effect.fail(
@@ -448,11 +446,11 @@ it.effect("a cloud choice records at once and transcribes with that provider", (
     Effect.provide(
       composerLayers({
         voice: {
-          cloudAvailable: () => Effect.succeed(true),
-          status: Effect.sync(() => {
-            statusReads++;
-            return null;
-          }),
+          status: () =>
+            Effect.sync(() => {
+              statusReads++;
+              return null;
+            }),
           requireCloudKey: (target) => Effect.sync(() => void keyChecks.push(target.provider)),
           start: (_microphones, options) =>
             Effect.sync(() => void started.push(options?.cloud ?? null)),
@@ -482,7 +480,6 @@ it.effect("a cloud provider without its key shows the provider's message, not a 
     Effect.provide(
       composerLayers({
         voice: {
-          cloudAvailable: () => Effect.succeed(true),
           requireCloudKey: () =>
             Effect.fail(
               new ComposerApi.VoiceCaptureError({
@@ -504,10 +501,7 @@ it.effect("with no destination chosen yet, the mic opens Settings → Voice at T
     const location = (yield* Router.Router).location();
     assert.strictEqual(location.route._tag, "SettingsSection");
     assert.strictEqual(location.hash, "#voice-transcription-destination");
-  }).pipe(
-    // The environment can't transcribe, which the unchosen destination doesn't ask about.
-    Effect.provide(composerLayers({ voice: { available: Effect.succeed(false) } })),
-  ),
+  }).pipe(Effect.provide(composerLayers({}))),
 );
 
 it.effect("composer fits images to the provider's byte limit before uploading them", () =>
@@ -908,6 +902,90 @@ it.effect(
     }).pipe(Effect.provide(composerLayers({}))),
 );
 
+const commentMic = Locator.inside(
+  Locator.attr("data-citation-comment-editor", "true"),
+  HtmlLocator.role("button", { name: "Start voice input" }),
+);
+
+const answerQuote: AssistantCitation = {
+  version: 1,
+  environmentId: memoryEnvironmentId,
+  threadId: ThreadId.make("thread-1"),
+  messageId: MessageId.make("msg-answer"),
+  text: "clamp",
+  start: 6,
+  end: 11,
+  prefix: "Added ",
+  suffix: ".",
+};
+
+/** Opens a comment on a quote of the thread's answer and checks whether it offers the mic. */
+const expectCommentMic = (destinationChosen: boolean) =>
+  Effect.gen(function* () {
+    if (destinationChosen) yield* chooseEnvironmentVoice;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const inbox = yield* PreviewComposerInbox;
+    yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
+    yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
+    yield* play.expect(HtmlLocator.label("Comment on selected text")).toExist();
+    const mic = play.expect(commentMic);
+    yield* destinationChosen ? mic.toExist() : mic.toBeAbsent();
+  }).pipe(Effect.provide(composerLayers({})));
+
+it.effect("a citation comment hides its mic until a voice destination is chosen, as apps/web", () =>
+  Effect.gen(function* () {
+    // Opening Voice settings from the comment would drop it, so apps/web offers no setup there.
+    yield* expectCommentMic(false);
+    yield* expectCommentMic(true);
+  }),
+);
+
+it.effect("the mics follow a voice choice made while the composer is open, as apps/web", () =>
+  Effect.gen(function* () {
+    const core = yield* SettingsCoreApi.SettingsCoreApi;
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    const inbox = yield* PreviewComposerInbox;
+    yield* inbox.deliverCitation(ThreadId.make("thread-1"), answerQuote);
+    yield* play.mounted(MountPromptEditor, { _tag: "AnchoredCitation", start: 0 });
+    yield* play.expect(commentMic).toBeAbsent();
+
+    // Chosen in Settings → Voice (or another tab) with this composer still open.
+    yield* chooseEnvironmentVoice;
+    yield* play.expect(commentMic).toExist();
+
+    yield* core.updateDevicePreferences({ voiceDestination: "off", voiceEnvironmentId: null });
+    yield* play.expect(HtmlLocator.role("button", { name: "Start voice input" })).toBeAbsent();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
+it.effect("the mic follows the chosen environment's connection, as apps/web", () =>
+  Effect.gen(function* () {
+    const connected = yield* SubscriptionRef.make(true);
+    yield* Effect.gen(function* () {
+      yield* chooseEnvironmentVoice;
+      const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+      const mic = HtmlLocator.role("button", { name: "Start voice input" });
+      yield* play.expect(mic).toExist();
+
+      // The environment drops while the choice stays: nothing would hear the audio.
+      yield* SubscriptionRef.set(connected, false);
+      yield* play.expect(mic).toBeAbsent();
+      yield* SubscriptionRef.set(connected, true);
+      yield* play.expect(mic).toExist();
+    }).pipe(
+      Effect.provide(
+        LayersFixtures.makeTestWith(
+          { url: "/threads/thread-1" },
+          Layer.merge(
+            ComposerApiFixtures.makeMemory({}),
+            SettingsCoreApiFixtures.makeMemory({ voiceReady: SubscriptionRef.changes(connected) }),
+          ),
+        ),
+      ),
+    );
+  }),
+);
+
 it.effect("the picker's Permissions menu opens on the checked mode and Tab closes it", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
@@ -1302,9 +1380,12 @@ it.effect("thread notices from the parent show above the composer, as apps/web's
         // apps/web shows it once a draft revealed it; this one already did.
         revealed: true,
       },
-      runtimeModeDenial: {
-        title: "Your organization does not allow Full access",
-        fallback: "auto",
+      runtimeMode: "full-access",
+      runtimeModeDenials: {
+        "full-access": {
+          title: "Your organization does not allow Full access",
+          fallback: "auto",
+        },
       },
     });
     yield* play.expect(Locator.text("Moving to nucbox when this turn ends")).toExist();

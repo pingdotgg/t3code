@@ -42,7 +42,7 @@ import { parseThreadLinkHref, type ThreadLink } from "@t3tools/shared/threadLink
 
 import { LINK_HERE } from "../model.ts";
 import { I18n } from "../i18n/I18n.ts";
-import { messagesFor } from "../i18n/messages.ts";
+import { DEFAULT_LOCALE, messagesFor } from "../i18n/messages.ts";
 import { isElectron } from "./desktop.ts";
 import { mayOpenInPanel } from "../components/panel/openChangeRequest.ts";
 import { nativeMenu, ShowNativeMenu } from "../components/desktop/menus/nativeMenu.ts";
@@ -74,7 +74,13 @@ import {
   resolveSyntaxThemeName,
   themeSyntaxChanges,
 } from "./syntaxTheme.ts";
-import { applyImages, imageGallery, prepareImages, type ImageRequest } from "./markdown/images.ts";
+import {
+  applyImages,
+  imageGallery,
+  prepareImages,
+  videoRetryRequest,
+  type ImageRequest,
+} from "./markdown/images.ts";
 import { ImageLightbox, LightboxGallery, ShowLightbox } from "../ui/ImageLightbox.ts";
 import "./chatMarkdown.css";
 import { nativeFileDragSupported } from "../components/desktop/drag/nativeFileDrag.ts";
@@ -1194,7 +1200,13 @@ function renderMarkdown(
       breakSoftLines(template.content);
     }
     drawContextChips(template.content, input.contextChips ?? []);
-    prepareImages(template.content, input.cwd, handlers.images !== null, resolve);
+    prepareImages(
+      template.content,
+      input.cwd,
+      handlers.images !== null,
+      resolve,
+      input.locale ?? DEFAULT_LOCALE,
+    );
     node.replaceChildren(template.content);
     const find = changeRequestReferenceAutolinker(input.changeRequest);
     if (find !== null) autolink(node, find);
@@ -1446,6 +1458,11 @@ const DrawChatMarkdown = Mount.makeStream(
       if (typeof window !== "undefined" && "addEventListener" in node) {
         listenForImagePreview(node, (gallery) => offer({ _tag: "gallery", gallery }));
         listenForMarkdownCopy(node);
+        // apps/web's onRetry re-signs a host video's URL; a web video's player just reloads it.
+        node.addEventListener("requestedretry", (event) => {
+          const request = videoRetryRequest(event.target);
+          if (request !== null) offer({ _tag: "images", requests: [request] });
+        });
         // A keyboard-opened menu has no pointer, so it opens below the chip, as apps/web's.
         const pointOf = (event: MouseEvent) => {
           if (event.clientX !== 0 || event.clientY !== 0) {

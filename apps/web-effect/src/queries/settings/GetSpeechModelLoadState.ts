@@ -1,3 +1,4 @@
+import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { Query } from "effect/ui";
@@ -12,6 +13,7 @@ import { SettingsCoreApi, SpeechReadError } from "../../services/SettingsCoreApi
 export class GetSpeechModelLoadState extends Query.Service<GetSpeechModelLoadState>()(
   "settingsCore/GetSpeechModelLoadState",
   {
+    args: { environmentId: EnvironmentId },
     success: Schema.NullOr(CoreSpeechModelLoadState),
     error: SpeechReadError,
     staleTime: "0 seconds",
@@ -20,7 +22,7 @@ export class GetSpeechModelLoadState extends Query.Service<GetSpeechModelLoadSta
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const settings = yield* SettingsCoreApi;
-      return () => settings.speechModelLoadState;
+      return ({ environmentId }) => settings.speechModelLoadState(environmentId);
     }),
   );
 }

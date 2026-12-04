@@ -23,7 +23,8 @@ import { ResponseSubagent } from "../../domain/thread/timeline.ts";
 import { QuestionAnswers, QuestionAttachments, UploadedAttachment } from "../../model.ts";
 import { RestoredFile } from "../composer/composerState.ts";
 import { LinkResolution } from "../panel/openChangeRequest.ts";
-import { AttachmentTarget, PanelAsk } from "../panel/panelRequest.ts";
+import { AttachmentTarget, LinkedThreadTarget, PanelAsk } from "../panel/panelRequest.ts";
+import { SideThreadIntent } from "./sideThreadOpen.ts";
 
 const RuntimeMode = Schema.Literals(["full-access", "auto", "approval-required"]);
 
@@ -191,6 +192,17 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
     prompt: Schema.String,
   },
   PressedOpenThread: { threadId: ThreadId },
+  /**
+   * apps/web openSideThread: one of this thread's subagents or side chats, in the right panel or
+   * in this thread's place as "Open subagents and side chats in" and `intent` (default a plain
+   * click) say. The thread's own parent opens only in its place.
+   */
+  PressedOpenSideThread: { threadId: ThreadId, intent: Schema.optional(SideThreadIntent) },
+  /**
+   * apps/web openLinkedThreadRead: a linked environment's thread, read-only in the right panel's
+   * tab or on the main screen, as the setting and `intent` say.
+   */
+  PressedOpenLinkedThread: { target: LinkedThreadTarget, intent: SideThreadIntent },
   PressedCancelQueued: { runId: RunId },
   PressedResolveGuestMessage: {
     guestMessageId: GuestMessageId,
@@ -248,6 +260,8 @@ export const ThreadViewMessage = UiSchema.TaggedEnum({
   RequestedOpenInBrowser: { path: Schema.String },
   /** An MCP app's approved message: sent as the user's, queued after the active turn. */
   RequestedSendAppMessage: { text: Schema.String },
+  /** apps/web's sendStandaloneCommand, such as the goal line's `/goal resume`. */
+  RequestedThreadCommand: { text: Schema.String, failureMessage: Schema.String },
   /** A scheduled run's message: its automation's editor in Settings. */
   PressedOpenAutomation: { taskId: ScheduledTaskId },
   /**

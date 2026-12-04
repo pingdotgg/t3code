@@ -27,6 +27,7 @@ import {
   type View,
 } from "effect/ui";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
+import { resolveSideThreadOpenTarget } from "@t3tools/client-runtime/side-thread";
 import { shouldOfferResumeCompaction } from "@t3tools/client-runtime/state/context-window";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { mediaFileReference } from "@t3tools/client-runtime/media-reference";
@@ -1453,8 +1454,23 @@ function onTimelineEvent(event: ThreadTimelineEvents): ThreadViewMessage | undef
         requestId: event.requestId,
         decision: event.decision,
       });
+    // apps/web onOpenRelatedThread: a subagent row's `intent` says the thread is one.
     case "RequestedOpenThread":
-      return ThreadViewMessage.PressedOpenThread({ threadId: event.threadId });
+      return event.intent === undefined
+        ? ThreadViewMessage.PressedOpenThread({ threadId: event.threadId })
+        : ThreadViewMessage.PressedOpenSideThread({
+            threadId: event.threadId,
+            intent: event.intent,
+          });
+    case "RequestedOpenRemoteThread":
+      return ThreadViewMessage.ForwardedOpenThread({
+        thread: { environmentId: event.environmentId, threadId: event.threadId },
+      });
+    case "RequestedOpenLinkedThread":
+      return ThreadViewMessage.PressedOpenLinkedThread({
+        target: event.target,
+        intent: event.intent,
+      });
     case "RequestedRetryWorkspacePreparation":
       return ThreadViewMessage.PressedRetryWorkspacePreparation({ runId: event.runId });
     case "RequestedOpenSetupTerminal":
@@ -1905,6 +1921,12 @@ const ThreadViewBase = Html.component({
           OpenFileInPreview.make({ threadId: $.props.threadId, path, workspaceRoot: $.props.cwd }),
         ),
       RequestedSendAppMessage: ($, { text }) => askComposer($, ComposerAsk.SendQueued({ text })),
+      // apps/web: the command goes on the composer's pick, with the end of the thread in view.
+      RequestedThreadCommand: ($, { text, failureMessage }) =>
+        askComposer(
+          $.evolve({ actionError: null, scrollRequest: scrollToEnd, followRelease: "following" }),
+          ComposerAsk.SendCommand({ text, failureMessage }),
+        ),
       // apps/web's "Open automation" link: Settings → Scheduled tasks with the task's editor open.
       PressedOpenAutomation: ($, { taskId }) =>
         $.run(
@@ -2482,6 +2504,34 @@ const ThreadViewBase = Html.component({
       ReceivedParentTitle: ($, { title }) => $.evolve({ parentTitle: title }),
       PressedOpenThread: ($, { threadId }) =>
         $.emit(ThreadViewEvents.RequestedOpenThread({ threadId })),
+      PressedOpenSideThread: ($, { threadId, intent }) =>
+        threadId !== snapshotOf($.queries.thread)?.meta.parentThreadId &&
+        resolveSideThreadOpenTarget({
+          preference: sideThreadPreference($.queries.settings),
+          intent: intent ?? "primary",
+          panelAvailable: threadId !== $.props.threadId,
+        }) === "panel"
+          ? askPanel($, PanelAsk.OpenSideChat({ threadId }), $.props.diffPanelOpen)
+          : $.emit(ThreadViewEvents.RequestedOpenThread({ threadId })),
+      PressedOpenLinkedThread: ($, { target, intent }) =>
+        resolveSideThreadOpenTarget({
+          preference: sideThreadPreference($.queries.settings),
+          intent,
+          panelAvailable: true,
+        }) === "panel"
+          ? askPanel($, PanelAsk.OpenLinkedThread({ target }), $.props.diffPanelOpen)
+          : $.run(
+              Router.push(
+                AppRoute,
+                AppRoute.LinkedThread({
+                  params: {
+                    viaEnvironmentId: target.viaEnvironmentId,
+                    linkedEnvironmentId: target.environmentId,
+                    linkedThreadId: target.threadId,
+                  },
+                }),
+              ).pipe(Command.asNoop),
+            ),
       PressedResolveGuestMessage: ($, { guestMessageId, decision }) =>
         $.run(GuestShareAction.make({ threadId: $.props.threadId, guestMessageId, decision })),
       PressedStopGuestShare: ($) =>
@@ -2879,20 +2929,27 @@ const ThreadViewBase = Html.component({
             canForceStop: model.operateGranted !== false && capabilities?.threadForceStop === true,
             streamsOutput: capabilities?.commandOutputStreaming === true,
             appearance: h.props.theme,
-            runtimeMode:
-              runtimeModeOf(detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode) ??
-              "full-access",
             childInputs: Option.getOrElse(AsyncResult.value(h.queries.childInputs), () => []),
             awaitingUser: threadAwaitsUser(snapshot),
           },
           onEmit: (event) =>
             event._tag === "FailedAction"
               ? ThreadViewMessage.FailedAction({ message: event.message })
-              : event.environmentId === h.props.environmentId
-                ? ThreadViewMessage.PressedOpenThread({ threadId: event.threadId })
-                : ThreadViewMessage.ForwardedOpenThread({
-                    thread: { environmentId: event.environmentId, threadId: event.threadId },
-                  }),
+              : event._tag === "RequestedCommand"
+                ? ThreadViewMessage.RequestedThreadCommand({
+                    text: event.text,
+                    failureMessage: event.failureMessage,
+                  })
+                : event._tag === "RequestedOpenLinkedThread"
+                  ? ThreadViewMessage.PressedOpenLinkedThread({
+                      target: event.target,
+                      intent: event.intent,
+                    })
+                  : event.environmentId === h.props.environmentId
+                    ? ThreadViewMessage.PressedOpenSideThread({ threadId: event.threadId })
+                    : ThreadViewMessage.ForwardedOpenThread({
+                        thread: { environmentId: event.environmentId, threadId: event.threadId },
+                      }),
         }),
         ...heldSends.map((entry) => HeldMessage(h, entry)),
         meta !== null &&
@@ -3400,14 +3457,14 @@ const ThreadViewBase = Html.component({
                               meta?.canResume === true &&
                               missingWorkspace === null &&
                               !h.isRunning(ResumeThread),
-                            runtimeModeDenial: runtimeModeDenialOf(
+                            runtimeModeDenials: runtimeModeDenialsOf(
                               h.queries.config,
-                              runtimeModeOf(
-                                detail?.runtimeMode ?? h.props.fallbackThread?.runtimeMode,
-                              ),
                               detail?.provider ?? h.props.fallbackThread?.provider,
                               m,
                             ),
+                            checkoutBranch:
+                              branchMismatchOf(h.props, snapshot, h.queries.checkout)
+                                ?.currentBranch ?? null,
                             branchMismatch: branchMismatchBanner(
                               h.props,
                               snapshot,
@@ -3446,6 +3503,8 @@ const ThreadViewBase = Html.component({
                                     : undefined;
                               case "SentPrompt":
                                 return ThreadViewMessage.SentComposerPrompt();
+                              case "FailedSendCommand":
+                                return ThreadViewMessage.FailedAction({ message: event.message });
                               case "StartedSideChat":
                                 return ThreadViewMessage.StartedSideChat({
                                   threadId: event.threadId,
@@ -3987,6 +4046,15 @@ type ThreadViewStep<R, L> = Component.Step<
  * they are far back. A side chat's quote opens on its parent, where the side chat is a tab.
  */
 /** Hands the right panel an ask, opening the panel for it. */
+/** "Open subagents and side chats in", the side panel until the settings load. */
+const sideThreadPreference = (
+  settings: AsyncResult.AsyncResult<{ readonly sideThreadOpenTarget: "panel" | "main" }, unknown>,
+) =>
+  Option.match(AsyncResult.value(settings), {
+    onNone: () => "panel" as const,
+    onSome: (loaded) => loaded.sideThreadOpenTarget,
+  });
+
 function askPanel<R, L>(step: ThreadViewStep<R, L>, ask: PanelAsk, panelOpen: boolean) {
   const seq = step.model.requestSeq + 1;
   const asked = step.evolve({ requestSeq: seq, panelRequest: { seq, ask } });
@@ -4042,27 +4110,36 @@ function closeFind<R, L>(step: ThreadViewStep<R, L>) {
 
 /** apps/web ChatView's threadFindEnabled: the server advertises `threadFind`. */
 /**
- * apps/web ChatComposer's runtimeModeCeilingDenial: the managed policy refuses the thread's
- * permission mode; the fallback is the broadest mode its provider supports that the policy allows.
+ * apps/web ChatComposer's runtimeModeCeilingDenial, for each permission mode the policy refuses
+ * (the composer reads the one it shows); the fallback is the broadest mode its provider supports
+ * that the policy allows.
  */
-function runtimeModeDenialOf(
+function runtimeModeDenialsOf(
   config: AsyncResult.AsyncResult<ServerConfig, unknown>,
-  runtimeMode: RuntimeModeValue | null,
   provider: ProviderInstanceId | undefined,
   m: M,
 ) {
-  if (runtimeMode === null) return null;
   return Option.match(AsyncResult.value(config), {
-    onNone: () => null,
+    onNone: () => ({}),
     onSome: (value) => {
       const policy = value.managedPolicy;
-      const title = managedRuntimeModeDenial(policy, runtimeMode, m);
-      if (title === undefined) return null;
       const modes = compatibleRuntimeModes(
         value.providers.find((candidate) => candidate.instanceId === provider)
           ?.supportedRuntimeModes,
       );
-      return { title, fallback: clampManagedRuntimeMode(policy, runtimeMode, modes) ?? null };
+      return Object.fromEntries(
+        RuntimeModeValue.literals.flatMap((runtimeMode) => {
+          const title = managedRuntimeModeDenial(policy, runtimeMode, m);
+          return title === undefined
+            ? []
+            : [
+                [
+                  runtimeMode,
+                  { title, fallback: clampManagedRuntimeMode(policy, runtimeMode, modes) ?? null },
+                ],
+              ];
+        }),
+      );
     },
   });
 }

@@ -1,11 +1,12 @@
-import { ThreadId } from "@t3tools/contracts";
-import { Component } from "effect/ui";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { Component, Router } from "effect/ui";
 import { HtmlCommand } from "effect/ui/html";
 import { Story } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 
 import { PersistStoredValue } from "../lib/storage.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
+import { AppRoute } from "../routes.ts";
 import { DiffViewEvents, DiffViewMessage, DiffViewNoDeps, FocusSurface } from "./DiffView.ts";
 
 const props = {
@@ -115,3 +116,79 @@ it("a commit link opens its commit in the Diff tab unless a panel action came fi
   assert.strictEqual(s.current.model.activeId, "files");
   assert.isNull(s.current.model.diffReveal);
 });
+
+it("a linked thread opens as its own tab, named for the thread once read, and moves to the main view", () => {
+  const target = {
+    viaEnvironmentId: memoryEnvironmentId,
+    environmentId: EnvironmentId.make("studio"),
+    threadId: ThreadId.make("thread-remote-1"),
+    label: "Studio",
+    title: null,
+  };
+  const id = linkedTabId(target);
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true);
+  assert.strictEqual(s.current.model.activeId, id);
+  // A later open that knows the title names the tab; one that does not keeps it.
+  s.send(DiffViewMessage.RequestedOpenLinkedThread({ target: { ...target, title: "Audit tests" } }))
+    .resolve(PersistStoredValue, Component.noop)
+    .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
+    .resolve(PersistStoredValue, Component.noop);
+  assert.deepStrictEqual(
+    s.current.model.surfaces.map((surface) => surface.kind === "linked-thread" && surface.title),
+    ["Audit tests"],
+  );
+  s.send(DiffViewMessage.LoadedLinkedThreadTitle({ id, title: "Audit the tests" })).resolve(
+    PersistStoredValue,
+    Component.noop,
+  );
+  // apps/web useOpenSurfaceInMainView: the tab closes and the thread opens on the main screen.
+  s.send(DiffViewMessage.RightClickedTab({ id, x: 10, y: 10 })).send(
+    DiffViewMessage.PickedTabMenuItem({ value: "open-in-main-view" }),
+  );
+  assert.deepInclude(pendingOf(s), {
+    name: "effect/ui/Router/Push",
+    args: Router.Push.make({
+      route: AppRoute.LinkedThread({
+        params: {
+          viaEnvironmentId: memoryEnvironmentId,
+          linkedEnvironmentId: target.environmentId,
+          linkedThreadId: target.threadId,
+        },
+      }),
+    }).args,
+  });
+  assert.deepStrictEqual(s.current.model.surfaces, []);
+});
+
+it("a linked thread's tab closes once this device connects there, and the thread opens in place", () => {
+  const target = {
+    viaEnvironmentId: memoryEnvironmentId,
+    environmentId: EnvironmentId.make("studio"),
+    threadId: ThreadId.make("thread-remote-1"),
+    label: "Studio",
+    title: "Audit tests",
+  };
+  const s = Story.start(DiffViewNoDeps, props)
+    .keepPending("config")
+    .keepPending("diffContext")
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.RequestedOpenLinkedThread({ target }))
+    .resolve(PersistStoredValue, Component.noop)
+    .resolve(FocusSurface, true)
+    .send(DiffViewMessage.ConnectedLinkedThread({ id: linkedTabId(target) }))
+    .emitted(
+      DiffViewEvents.RequestedOpenThread({
+        thread: { environmentId: target.environmentId, threadId: target.threadId },
+      }),
+    );
+  assert.deepStrictEqual(s.current.model.surfaces, []);
+});
+
+const linkedTabId = (target: { readonly environmentId: string; readonly threadId: string }) =>
+  "linked-thread:" + [memoryEnvironmentId, target.environmentId, target.threadId].join(":");

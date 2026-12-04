@@ -291,14 +291,15 @@ export const VoiceErrorPill = (
           ),
       }),
       // apps/web's focusable status span under SharedTooltipTrigger. The kit's tooltip trigger
-      // must be a button or link, so it's an inert button that keeps the status role.
+      // must be a button or link; an `<a>` without `href` is a plain element like that span, so
+      // Chromium shows its focus-visible ring after pointer and script focus too, as a button won't.
       Tooltip.Trigger(h, {
         key: "tooltip-voice-error",
         label: message,
         render: (trigger) =>
           trigger(
-            h.button
-              .attr("type", "button")
+            h.a
+              .attr("tabindex", "0")
               .attr("role", "status")
               .attr("aria-label", message)
               .class(

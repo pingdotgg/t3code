@@ -1,5 +1,4 @@
 import {
-  AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   CloudSpeechError,
   CloudSpeechKeys,
@@ -125,8 +124,8 @@ const COMPOSER_FAILURES = {
   limitRecovery: "Could not change auto-resume",
   projectClone: "Project clone action failed",
   sendPrompt: "Send message failed",
-  launchThread: "Start thread failed",
   setRuntimeMode: "Change permissions failed",
+  launchThread: "Start thread failed",
   restartAgentSession: "Restart agent session failed",
   forkSideChat: "Side chat failed",
   promptSuggestion: "Prompt suggestion failed",
@@ -141,8 +140,8 @@ export class ComposerRequestError extends Schema.TaggedError<ComposerRequestErro
     operation: Schema.Literals([
       "compact",
       "sendPrompt",
-      "launchThread",
       "setRuntimeMode",
+      "launchThread",
       "restartAgentSession",
       "forkSideChat",
       "promptSuggestion",
@@ -380,10 +379,6 @@ export class ComposerApi extends Context.Service<
       readonly instanceId: ProviderInstanceId;
       readonly cwd: string;
     }) => Effect.Effect<void>;
-    readonly setRuntimeMode: (input: {
-      readonly threadId: ThreadId;
-      readonly runtimeMode: RuntimeModeValue;
-    }) => Effect.Effect<void, ComposerError>;
     /** Threads to mention with `@`, ranked like the command palette; an empty query matches none. */
     readonly searchThreads: (
       query: string,
@@ -454,14 +449,10 @@ export class ComposerApi extends Context.Service<
     >;
     /** Server-side dictation: recording happens in the browser, transcription on the server. */
     readonly voice: {
-      readonly available: Effect.Effect<boolean>;
-      /** The environment's transcriber, or null when it cannot be read. */
-      readonly status: Effect.Effect<EnvironmentSpeechStatus | null>;
-      /**
-       * apps/web's cloud destination check: the environment the grant names transcribes in the
-       * cloud and this session may operate it. Otherwise voice input stays hidden.
-       */
-      readonly cloudAvailable: (environmentId: EnvironmentId) => Effect.Effect<boolean>;
+      /** That environment's transcriber, or null when it cannot be read. */
+      readonly status: (
+        environmentId: EnvironmentId,
+      ) => Effect.Effect<EnvironmentSpeechStatus | null>;
       /** Fails with the provider's "Add your … API key" when the environment holds no key. */
       readonly requireCloudKey: (
         target: CloudVoiceTarget,
@@ -476,6 +467,8 @@ export class ComposerApi extends Context.Service<
         options?: {
           readonly transcription: SpeechTranscriptionOptions;
           readonly live: boolean;
+          /** The environment the device's grant transcribes on; the audio goes there. */
+          readonly environmentId?: EnvironmentId | undefined;
           readonly cloud?: CloudVoiceTarget | undefined;
         },
       ) => Effect.Effect<void, VoiceCaptureError>;
@@ -496,15 +489,23 @@ export class ComposerApi extends Context.Service<
       readonly cleanUp: (
         request: EnvironmentSpeechPostProcessingRequest,
       ) => Effect.Effect<string, VoiceCaptureError>;
-      /** The environment's model catalog, with benchmarks for first-run setup's pick. */
+      /** The transcribing environment's catalog, with benchmarks for first-run setup's pick. */
       readonly models: (
+        environmentId: EnvironmentId,
         benchmarks: boolean,
       ) => Effect.Effect<EnvironmentSpeechModels, VoiceCaptureError>;
       readonly downloadModel: (
+        environmentId: EnvironmentId,
         modelId: string,
       ) => Effect.Effect<EnvironmentSpeechModelDownload, VoiceCaptureError>;
-      readonly selectModel: (modelId: string) => Effect.Effect<void, VoiceCaptureError>;
-      readonly cancelModelDownload: (modelId: string) => Effect.Effect<void, VoiceCaptureError>;
+      readonly selectModel: (
+        environmentId: EnvironmentId,
+        modelId: string,
+      ) => Effect.Effect<void, VoiceCaptureError>;
+      readonly cancelModelDownload: (
+        environmentId: EnvironmentId,
+        modelId: string,
+      ) => Effect.Effect<void, VoiceCaptureError>;
     };
   }
 >()("@t3tools/web-effect/services/ComposerApi") {}
@@ -909,6 +910,8 @@ interface VoiceCapture {
   readonly processor: ScriptProcessorNode;
   readonly chunks: Array<Float32Array>;
   readonly transcription: SpeechTranscriptionOptions;
+  /** The environment that transcribes it; null is this service's own. */
+  readonly transcriber: EnvironmentId | null;
   readonly cloud: CloudVoiceTarget | null;
   /** Aborts the live stream when the recording is dropped rather than finished. */
   readonly abort: AbortController;
@@ -919,6 +922,7 @@ interface KeptRecording {
   readonly id: string;
   readonly pcm: Uint8Array;
   readonly transcription: SpeechTranscriptionOptions;
+  readonly transcriber: EnvironmentId | null;
   readonly cloud: CloudVoiceTarget | null;
 }
 
@@ -1118,10 +1122,50 @@ const make = Effect.gen(function* () {
       ),
     );
 
+  /** apps/web persistThreadSettingsForNextTurn, in its order; each step stops the send on failure. */
+  const persistNextTurn = Effect.fn("ComposerApi.persistNextTurn")(function* (
+    threadId: ThreadId,
+    next: SendPromptInput["nextTurn"],
+  ) {
+    if (next === undefined) return;
+    if (next.branch !== undefined) {
+      yield* rpc.run(
+        Operations.updateThreadMetadata({ threadId, branch: next.branch, worktreePath: null }),
+      );
+    }
+    if (next.runtimeMode !== undefined) {
+      yield* rpc.run(Operations.setThreadRuntimeMode({ threadId, runtimeMode: next.runtimeMode }));
+    }
+    if (next.interactionMode !== undefined) {
+      yield* rpc.run(
+        Operations.setThreadInteractionMode({ threadId, interactionMode: next.interactionMode }),
+      );
+    }
+  });
+
+  const setRuntimeMode = Effect.fn("ComposerApi.setRuntimeMode")(function* (input: {
+    readonly threadId: ThreadId;
+    readonly runtimeMode: RuntimeModeValue;
+  }) {
+    const client = yield* rpc.client;
+    const commandId = yield* nextCommandId;
+    yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+      type: "thread.runtime-mode.set",
+      commandId,
+      threadId: input.threadId,
+      runtimeMode: input.runtimeMode,
+    }).pipe(
+      Effect.mapError((cause) => new ComposerRequestError({ operation: "setRuntimeMode", cause })),
+    );
+  });
+
   const sendPrompt = Effect.fn("ComposerApi.sendPrompt")(function* (sent: SendPromptInput) {
     const input = yield* checkAttachments(sent);
     const client = yield* rpc.client;
     const modelSelection = toModelSelection(input.provider, input.model, input.modelOptions);
+    yield* persistNextTurn(input.threadId, input.nextTurn).pipe(
+      Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
+    );
     if (input.compactFirst) {
       yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
         type: "message.dispatch",
@@ -1299,22 +1343,6 @@ const make = Effect.gen(function* () {
     Effect.mapError((cause) => new ComposerRequestError({ operation: "ensureScratch", cause })),
     Effect.withSpan("ComposerApi.ensureScratchProject"),
   );
-
-  const setRuntimeMode = Effect.fn("ComposerApi.setRuntimeMode")(function* (input: {
-    readonly threadId: ThreadId;
-    readonly runtimeMode: RuntimeModeValue;
-  }) {
-    const client = yield* rpc.client;
-    const commandId = yield* nextCommandId;
-    yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-      type: "thread.runtime-mode.set",
-      commandId,
-      threadId: input.threadId,
-      runtimeMode: input.runtimeMode,
-    }).pipe(
-      Effect.mapError((cause) => new ComposerRequestError({ operation: "setRuntimeMode", cause })),
-    );
-  });
 
   // apps/web ranks `@` thread mentions over the synced shell, as the command palette does.
   // Scoping the shell's threads is cached per snapshot, so a keystroke only ranks.
@@ -1557,25 +1585,30 @@ const make = Effect.gen(function* () {
     }),
     Effect.ensuring(settleActivity),
   );
+  /** The device's grant names where audio goes, not the draft: null is this service's own. */
+  const voiceRpc = (environmentId: EnvironmentId | null) =>
+    environmentId === null ? rpc : environments.rpc(environmentId);
   /** The environment's own model, or the cloud provider through the environment the grant names. */
   const transcribe = (
     pcm: Uint8Array,
     options: SpeechTranscriptionOptions,
+    transcriber: EnvironmentId | null,
     cloud: CloudVoiceTarget | null,
   ) =>
     transcribeWith(
-      cloud === null ? rpc.http : environments.rpc(cloud.environmentId).http,
+      voiceRpc(cloud === null ? transcriber : cloud.environmentId).http,
       transcriptionRequest(pcm, options, cloud),
     );
   const keep = (
     pcm: Uint8Array,
     transcription: SpeechTranscriptionOptions,
+    transcriber: EnvironmentId | null,
     cloud: CloudVoiceTarget | null,
   ) =>
     Effect.suspend(() => {
       keptCount += 1;
       const id = `voice-recording-${keptCount}`;
-      return Ref.set(keptRef, { id, pcm, transcription, cloud }).pipe(Effect.as(id));
+      return Ref.set(keptRef, { id, pcm, transcription, transcriber, cloud }).pipe(Effect.as(id));
     });
   const take = (recording: string) =>
     Ref.modify(keptRef, (kept): [KeptRecording | null, KeptRecording | null] =>
@@ -1589,19 +1622,20 @@ const make = Effect.gen(function* () {
     function* (
       pcm: Uint8Array,
       transcription: SpeechTranscriptionOptions,
+      transcriber: EnvironmentId | null,
       cloud: CloudVoiceTarget | null,
     ) {
       if (cloud !== null && !(yield* cloud.stillChosen)) {
         return yield* new VoiceCaptureError({ stage: "transcribe", cause: "destination-changed" });
       }
-      return yield* transcribe(pcm, transcription, cloud);
+      return yield* transcribe(pcm, transcription, transcriber, cloud);
     },
-    (effect, pcm, transcription, cloud) =>
+    (effect, pcm, transcription, transcriber, cloud) =>
       effect.pipe(
         Effect.catchIf(
           (error) => error.cause !== "destination-changed",
           (error) =>
-            keep(pcm, transcription, cloud).pipe(
+            keep(pcm, transcription, transcriber, cloud).pipe(
               Effect.flatMap((recording) =>
                 Effect.fail(
                   new VoiceCaptureError({
@@ -1615,22 +1649,6 @@ const make = Effect.gen(function* () {
             ),
         ),
       ),
-  );
-  /** apps/web's useEnvironmentScope(operate) and `cloudVoiceTranscription` capability. */
-  const cloudAvailable = Effect.fn("ComposerApi.voice.cloudAvailable")(
-    function* (environmentId: EnvironmentId) {
-      const config = yield* Stream.runHead(
-        servers.config(environmentId).pipe(Stream.filter((value) => value !== null)),
-      );
-      if (Option.getOrNull(config)?.environment.capabilities.cloudVoiceTranscription !== true) {
-        return false;
-      }
-      const grants = yield* environments.sessionGrants(environmentId).pipe(Effect.option);
-      return Option.isSome(grants) && grants.value.authenticated
-        ? grants.value.scopes.includes(AuthOrchestrationOperateScope)
-        : false;
-    },
-    Effect.timeoutOrElse({ duration: "5 seconds", orElse: () => Effect.succeed(false) }),
   );
   /** apps/web's requireCloudSpeechKey, on the environment that holds the provider's key. */
   const requireCloudKey = Effect.fn("ComposerApi.voice.requireCloudKey")(function* (
@@ -1655,23 +1673,23 @@ const make = Effect.gen(function* () {
     body: unknown,
     schema: Schema.Codec<A, I>,
     stage: VoiceCaptureError["stage"],
+    environmentId: EnvironmentId | null = null,
   ) =>
-    rpc.http
-      .execute(HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body)))
+    voiceRpc(environmentId)
+      .http.execute(HttpClientRequest.post(path).pipe(HttpClientRequest.bodyJsonUnsafe(body)))
       .pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(schema)),
         Effect.mapError((cause) => new VoiceCaptureError({ stage, cause })),
       );
-  const status = rpc.http.execute(HttpClientRequest.get("/api/voice/status")).pipe(
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechStatus)),
-    Effect.orElseSucceed(() => null),
-  );
+  const status = (environmentId: EnvironmentId) =>
+    voiceRpc(environmentId)
+      .http.execute(HttpClientRequest.get("/api/voice/status"))
+      .pipe(
+        Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechStatus)),
+        Effect.orElseSucceed(() => null),
+      );
   const voice: ComposerApi["Service"]["voice"] = {
-    // apps/web's destinationReady: only a transcriber that says it is unsupported hides voice; a
-    // status that cannot be read still offers it.
-    available: status.pipe(Effect.map((current) => current?.supported !== false)),
     status,
-    cloudAvailable,
     requireCloudKey,
     start: Effect.fn("ComposerApi.voice.start")(function* (microphones, options) {
       const stream = yield* Effect.tryPromise({
@@ -1701,6 +1719,7 @@ const make = Effect.gen(function* () {
             processor,
             chunks: [],
             transcription: options?.transcription ?? DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS,
+            transcriber: options?.environmentId ?? null,
             cloud: options?.cloud ?? null,
             abort: new AbortController(),
             live: null,
@@ -1728,7 +1747,9 @@ const make = Effect.gen(function* () {
       publishActivity(IDLE_ACTIVITY);
       if (options?.live !== true) return;
       // Without the stream the recording still transcribes in one request when it ends.
-      const access = yield* rpc.mediaAccess(SPEECH_STREAM_PATH).pipe(Effect.option);
+      const access = yield* voiceRpc(capture.transcriber)
+        .mediaAccess(SPEECH_STREAM_PATH)
+        .pipe(Effect.option);
       if (Option.isNone(access) || capture.abort.signal.aborted) return;
       if ((yield* Ref.get(captureRef)) !== capture) return;
       const live = yield* Effect.option(
@@ -1781,16 +1802,21 @@ const make = Effect.gen(function* () {
       capture.abort.abort();
       return capture.chunks.length === 0
         ? ""
-        : yield* transcribeKept(pcmBytes(capture.chunks), capture.transcription, capture.cloud);
+        : yield* transcribeKept(
+            pcmBytes(capture.chunks),
+            capture.transcription,
+            capture.transcriber,
+            capture.cloud,
+          );
     }).pipe(Effect.ensuring(settleActivity)),
     retry: Effect.fn("ComposerApi.voice.retry")(function* (recording) {
       const kept = yield* take(recording);
       if (kept === null) {
         return yield* new VoiceCaptureError({ stage: "transcribe", cause: "recording-dropped" });
       }
-      return yield* transcribeKept(kept.pcm, kept.transcription, kept.cloud);
+      return yield* transcribeKept(kept.pcm, kept.transcription, kept.transcriber, kept.cloud);
     }),
-    keepRecording: (pcm) => keep(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, null),
+    keepRecording: (pcm) => keep(pcm, DEFAULT_SPEECH_TRANSCRIPTION_OPTIONS, null, null),
     takeRecording: (recording) => take(recording).pipe(Effect.map((kept) => kept?.pcm ?? null)),
     cancel: Ref.set(keptRef, null).pipe(
       Effect.andThen(Ref.getAndSet(captureRef, null)),
@@ -1807,9 +1833,9 @@ const make = Effect.gen(function* () {
         EnvironmentSpeechPostProcessingResult,
         "cleanup",
       ).pipe(Effect.map((result) => result.text)),
-    models: (benchmarks) =>
-      rpc.http
-        .execute(
+    models: (environmentId, benchmarks) =>
+      voiceRpc(environmentId)
+        .http.execute(
           HttpClientRequest.get(
             benchmarks ? "/api/voice/models?benchmarks=1" : "/api/voice/models",
           ),
@@ -1818,21 +1844,30 @@ const make = Effect.gen(function* () {
           Effect.flatMap(HttpClientResponse.schemaBodyJson(EnvironmentSpeechModels)),
           Effect.mapError((cause) => new VoiceCaptureError({ stage: "models", cause })),
         ),
-    downloadModel: (modelId) =>
+    downloadModel: (environmentId, modelId) =>
       speechPost(
         "/api/voice/models/download",
         { modelId },
         EnvironmentSpeechModelDownload,
         "download",
+        environmentId,
       ),
-    selectModel: (modelId) =>
-      speechPost("/api/voice/models/select", { modelId }, Schema.Unknown, "download").pipe(
-        Effect.asVoid,
-      ),
-    cancelModelDownload: (modelId) =>
-      speechPost("/api/voice/models/cancel", { modelId }, Schema.Unknown, "download").pipe(
-        Effect.asVoid,
-      ),
+    selectModel: (environmentId, modelId) =>
+      speechPost(
+        "/api/voice/models/select",
+        { modelId },
+        Schema.Unknown,
+        "download",
+        environmentId,
+      ).pipe(Effect.asVoid),
+    cancelModelDownload: (environmentId, modelId) =>
+      speechPost(
+        "/api/voice/models/cancel",
+        { modelId },
+        Schema.Unknown,
+        "download",
+        environmentId,
+      ).pipe(Effect.asVoid),
   };
 
   const refreshWorkspace = Effect.fn("ComposerApi.refreshWorkspace")(function* (input: {
@@ -2024,7 +2059,6 @@ const make = Effect.gen(function* () {
     previousWorktree,
     tracksFolders,
     ensureScratchProject,
-    setRuntimeMode,
   } satisfies ComposerApi["Service"];
 });
 

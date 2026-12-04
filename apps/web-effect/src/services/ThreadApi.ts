@@ -228,8 +228,6 @@ const THREAD_API_FAILURES = {
   handoffOptions: "Load machines failed",
   startHandoff: "Move thread failed",
   stopBackgroundWork: "Failed to stop background work.",
-  resumeGoal: "Failed to resume goal.",
-  clearGoal: "Failed to clear goal.",
   forceStop: "Could not force stop the agent",
   commandOutput: "Couldn't load output",
 } as const;
@@ -268,8 +266,6 @@ export class ThreadApiRequestError extends Schema.TaggedError<ThreadApiRequestEr
       "handoffOptions",
       "startHandoff",
       "stopBackgroundWork",
-      "resumeGoal",
-      "clearGoal",
       "forceStop",
       "commandOutput",
     ]),
@@ -447,16 +443,6 @@ export class ThreadApi extends Context.Service<
     readonly goal: (
       threadId: ThreadId,
     ) => Stream.Stream<OrchestrationV2ProviderGoal | null, Environments.ClientError>;
-    /**
-     * apps/web's sendStandaloneCommand: sends a slash command such as `/goal clear` as its own
-     * turn, outside the composer's draft.
-     */
-    readonly sendCommand: (input: {
-      readonly threadId: ThreadId;
-      readonly text: string;
-      readonly runtimeMode: RuntimeMode;
-      readonly operation: "resumeGoal" | "clearGoal";
-    }) => Effect.Effect<void, RequestError>;
     /** A command item's output, live while it runs, then its final tail. */
     readonly commandOutput: (input: {
       readonly threadId: ThreadId;
@@ -967,25 +953,6 @@ const make = Effect.gen(function* () {
         request("forceStop", threadId),
       ),
     goal,
-    sendCommand: Effect.fn("ThreadApi.sendCommand")(function* ({
-      threadId,
-      text,
-      runtimeMode,
-      operation,
-    }) {
-      const messageId = yield* nextMessageId;
-      yield* command(
-        operation,
-        threadId,
-      )(
-        Operations.startThreadTurn({
-          threadId,
-          message: { messageId, role: "user", text, attachments: [] },
-          runtimeMode,
-          interactionMode: DEFAULT_PROVIDER_INTERACTION_MODE,
-        }),
-      );
-    }),
     commandOutput,
     stopBackgroundWork: (threadId) =>
       command("stopBackgroundWork", threadId)(Operations.interruptThreadTurn({ threadId })),

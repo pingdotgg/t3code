@@ -40,9 +40,11 @@ import {
 } from "../domain/settings/CoreThemes.ts";
 import * as ServerSettingsApi from "./ServerSettingsApi.ts";
 import {
+  type CoreVoiceEnvironment,
   KeybindingInvalidError,
   SettingsCoreApi,
   mergeClientSettings,
+  voiceReadinessChanges,
   mergeDevicePreferences,
   readTextFile,
 } from "./SettingsCoreApi.ts";
@@ -94,7 +96,7 @@ const MEMORY_CLOUD_MODELS: ReadonlyArray<CloudSpeechModel> = [
   { id: "mistralai/voxtral-small", name: "Voxtral Small" },
 ];
 
-const MEMORY_SPEECH_CATALOG: CoreSpeechCatalog = {
+export const MEMORY_SPEECH_CATALOG: CoreSpeechCatalog = {
   status: {
     supported: true,
     reason: null,
@@ -203,6 +205,17 @@ export const makeMemory = (options?: {
   readonly server?: Partial<CoreServerState>;
   readonly client?: Partial<ClientSettings>;
   readonly theme?: Partial<CoreThemeState>;
+  /** Voice settings' environments; the memory server alone when omitted. */
+  readonly voiceEnvironments?: ReadonlyArray<CoreVoiceEnvironment>;
+  /**
+   * Whether a chosen environment's transcriber is ready (connected, capable, dictation allowed);
+   * the stream lets a test drop and restore it. Ready when omitted.
+   */
+  readonly voiceReady?: Stream.Stream<boolean>;
+  /** Each environment's speech catalog; the memory catalog wherever omitted. */
+  readonly speechCatalogs?: Readonly<Record<string, CoreSpeechCatalog>>;
+  /** Saved cloud keys per environment; Grok's alone wherever omitted. */
+  readonly cloudKeys?: Readonly<Record<string, CloudSpeechKeys>>;
 }) =>
   Layer.effect(
     SettingsCoreApi,
@@ -216,12 +229,23 @@ export const makeMemory = (options?: {
         ...DEFAULT_CORE_THEME_STATE,
         ...options?.theme,
       });
-      const speech = yield* SubscriptionRef.make<CoreSpeechCatalog>(MEMORY_SPEECH_CATALOG);
-      const cloudKeys = yield* SubscriptionRef.make<CloudSpeechKeys>({
-        openai: false,
-        xai: true,
-        openrouter: false,
-      });
+      const speech = yield* SubscriptionRef.make<Readonly<Record<string, CoreSpeechCatalog>>>(
+        options?.speechCatalogs ?? {},
+      );
+      const catalogOn = (environmentId: string) =>
+        SubscriptionRef.get(speech).pipe(
+          Effect.map((catalogs) => catalogs[environmentId] ?? MEMORY_SPEECH_CATALOG),
+        );
+      const cloudKeys = yield* SubscriptionRef.make<Readonly<Record<string, CloudSpeechKeys>>>(
+        options?.cloudKeys ?? {},
+      );
+      const keysOn = (environmentId: string) =>
+        SubscriptionRef.get(cloudKeys).pipe(
+          Effect.map(
+            (byEnvironment): CloudSpeechKeys =>
+              byEnvironment[environmentId] ?? { openai: false, xai: true, openrouter: false },
+          ),
+        );
       const server = yield* SubscriptionRef.make<CoreServerState>({
         ...MEMORY_CORE_SERVER_STATE,
         ...options?.server,
@@ -241,6 +265,20 @@ export const makeMemory = (options?: {
           yield* SubscriptionRef.update(client, (current) => mergeClientSettings(current, patch));
         }),
         devicePreferences: SubscriptionRef.changes(device),
+        voiceReadiness: voiceReadinessChanges({
+          preferences: SubscriptionRef.changes(device),
+          connected: () => options?.voiceReady ?? Stream.succeed(true),
+          capable: () => Stream.succeed(true),
+          canDictate: () => Effect.succeed(true),
+          supported: () => Effect.succeed(true),
+        }),
+        // The previous choice applies until the commit, as apps/web's pending grant.
+        pendingCloudVoice: Effect.fn("SettingsCoreApiMemory.pendingCloudVoice")(
+          (patch: CoreDevicePreferencesPatch) =>
+            Effect.succeed(
+              SubscriptionRef.update(device, (current) => mergeDevicePreferences(current, patch)),
+            ),
+        ),
         updateDevicePreferences: Effect.fn("SettingsCoreApiMemory.updateDevicePreferences")(
           function* (patch: CoreDevicePreferencesPatch) {
             yield* SubscriptionRef.update(device, (current) =>
@@ -300,27 +338,47 @@ export const makeMemory = (options?: {
         systemDark: Stream.succeed(false),
         checkFontFamily: checkFontFamilyMemory,
         readTextFile,
-        speechCatalog: SubscriptionRef.get(speech),
-        speechModelLoadState: SubscriptionRef.get(speech).pipe(
-          Effect.map((catalog) => catalog.status.modelLoadState ?? null),
+        speechCatalog: catalogOn,
+        speechModelLoadState: Effect.fn("SettingsCoreApiMemory.speechModelLoadState")(function* (
+          environmentId: string,
+        ) {
+          return (yield* catalogOn(environmentId)).status.modelLoadState ?? null;
+        }),
+        voiceEnvironments: Stream.succeed(
+          options?.voiceEnvironments ?? [
+            {
+              environmentId: memoryEnvironmentId,
+              label: MEMORY_CORE_SERVER_STATE.environmentLabel,
+              connected: true,
+              voiceTranscription: true,
+              cloudVoiceTranscription: true,
+            },
+          ],
         ),
-        cloudSpeechKeys: SubscriptionRef.get(cloudKeys),
-        cloudSpeechModels: Effect.succeed(MEMORY_CLOUD_MODELS),
+        cloudSpeechKeys: keysOn,
+        cloudSpeechModels: Effect.fn("SettingsCoreApiMemory.cloudSpeechModels")(() =>
+          Effect.succeed(MEMORY_CLOUD_MODELS),
+        ),
         setCloudSpeechKey: Effect.fn("SettingsCoreApiMemory.setCloudSpeechKey")(function* (
+          environmentId: string,
           provider: CloudSpeechProvider,
           key: Redacted.Redacted<string> | null,
         ) {
-          yield* SubscriptionRef.update(cloudKeys, (keys) => ({
-            ...keys,
-            [provider]: key !== null,
+          const keys = yield* keysOn(environmentId);
+          yield* SubscriptionRef.update(cloudKeys, (byEnvironment) => ({
+            ...byEnvironment,
+            [environmentId]: { ...keys, [provider]: key !== null },
           }));
         }),
         runSpeechAction: Effect.fn("SettingsCoreApiMemory.runSpeechAction")(function* (
+          environmentId: string,
           action: CoreSpeechAction,
         ) {
-          yield* SubscriptionRef.update(speech, (catalog) =>
-            applyMemorySpeechAction(catalog, action),
-          );
+          const catalog = yield* catalogOn(environmentId);
+          yield* SubscriptionRef.update(speech, (catalogs) => ({
+            ...catalogs,
+            [environmentId]: applyMemorySpeechAction(catalog, action),
+          }));
         }),
       };
     }),

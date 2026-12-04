@@ -5,9 +5,11 @@ import { Component, Router } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
 import { AppRoute } from "../routes.ts";
+import { memoryThreads } from "../services/T3Server.test-fixtures.ts";
 import {
   ConnectLinked,
   LinkedThreadView,
+  LinkedThreadViewEvents,
   LinkedThreadViewMessage,
   RetryLinkedThread,
 } from "./LinkedThreadView.ts";
@@ -69,6 +71,30 @@ describe("LinkedThreadView", () => {
       s.send(LinkedThreadViewMessage.PressedEnterCode())
         .expectExact(connectRoute)
         .resolve(Router.Push, "navigated");
+    }),
+  );
+
+  it.effect("in a right panel tab it names the tab, and hands the thread over once paired", () =>
+    Effect.gen(function* () {
+      const detail = Object.values(memoryThreads)[0];
+      assert.isDefined(detail);
+      if (detail === undefined) return;
+      const { viaLabel: _, ...tab } = props;
+      const s = yield* Story.make(LinkedThreadView, { ...tab, label: "Build box", header: false });
+      s.keepPending("names")
+        .loaded("environments", [{ environmentId: props.viaEnvironmentId, label: "Studio" }])
+        .loaded("thread", { detail, working: false, error: null })
+        .emitted(LinkedThreadViewEvents.LoadedTitle({ title: detail.title }))
+        .send(LinkedThreadViewMessage.PressedConnect())
+        .expectExact(ConnectLinked);
+      assert.deepStrictEqual(s.pending[0]?.command.args, {
+        linkedEnvironmentId: props.linkedEnvironmentId,
+        label: "Build box",
+      });
+      s.resolve(
+        ConnectLinked,
+        LinkedThreadViewMessage.FinishedConnect({ outcome: "connected", prefill: null }),
+      ).emitted(LinkedThreadViewEvents.Connected());
     }),
   );
 });

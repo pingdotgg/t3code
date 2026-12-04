@@ -1,4 +1,4 @@
-import { Command, Component, Router, Subscription, UiSchema, type View } from "effect/ui";
+import { Command, Component, Subscription, UiSchema, type View } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -39,7 +39,6 @@ import {
 
 import { labelIsCommand, type BackgroundWork } from "../../domain/thread/backgroundWork.ts";
 import type { RunStop } from "../../domain/thread/threadNow.ts";
-import { RuntimeModeValue } from "../../domain/composer/composerSchemas.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { HighlightShellCommand, type ShellToken } from "../../queries/HighlightShellCommand.ts";
@@ -49,11 +48,20 @@ import { LiveCommandOutput } from "../../queries/LiveCommandOutput.ts";
 import { LiveRunStop } from "../../queries/LiveRunStop.ts";
 import { LiveThreadGoal } from "../../queries/LiveThreadGoal.ts";
 import { LiveThreadSyncPhase } from "../../queries/LiveThreadSyncPhase.ts";
-import { AppRoute } from "../../routes.ts";
+import { nativeMenu, ShowNativeMenu } from "../desktop/menus/nativeMenu.ts";
+import { LinkedThreadTarget } from "../panel/panelRequest.ts";
 import { threadApiErrorText, ThreadApi } from "../../services/ThreadApi.ts";
 import { Button, Dialog, InlineButton, inlineButtonClass, Popover, Toast } from "../../ui/index.ts";
 import { LucideIcon } from "../../ui/Lucide.ts";
 import { FollowOutputEnd } from "./mounts.ts";
+import {
+  linkedThreadOpenOf,
+  LiveLinkedThreadOpen,
+  pickedSideThreadPlace,
+  SideThreadIntent,
+  sideThreadMenuItems,
+  sideThreadTrigger,
+} from "./sideThreadOpen.ts";
 
 // apps/web ThreadNow: lines of thread state at the end of the timeline, in apps/web's order:
 // what needs you (a subagent's question, a Stop the agent ignored), the thread's work (background
@@ -287,6 +295,15 @@ export const CommandOutputPanel = Html.component({
   })
   .pipe(Component.provide(LiveCommandOutput.layer));
 
+/** A task delegated to a linked environment, as its Details section opens it. */
+const RemoteSubagent = Schema.Struct({
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+  label: Schema.String,
+  /** The section's title, which names the tab until the thread's own title loads. */
+  title: Schema.String,
+});
+
 export const BackgroundWorkLineMessage = UiSchema.TaggedEnum({
   PressedStop: {},
   AcceptedStop: {},
@@ -295,12 +312,17 @@ export const BackgroundWorkLineMessage = UiSchema.TaggedEnum({
   PressedDetails: {},
   ClosedDetails: {},
   PressedOpenSubagent: { threadId: ThreadId },
-  PressedOpenRemoteSubagent: { environmentId: EnvironmentId, threadId: ThreadId },
+  PressedOpenRemoteSubagent: { child: RemoteSubagent, intent: SideThreadIntent },
+  RightClickedRemoteSubagent: { child: RemoteSubagent, x: Schema.Number, y: Schema.Number },
 });
 type BackgroundWorkLineMessage = typeof BackgroundWorkLineMessage.Type;
 
 export const BackgroundWorkLineEvents = UiSchema.TaggedEnum({
   RequestedOpenThread: { threadId: ThreadId },
+  /** A remote task's thread on an environment this client is connected to: open it in place. */
+  RequestedOpenRemoteThread: { environmentId: EnvironmentId, threadId: ThreadId },
+  /** A remote task's thread, read-only through this environment's link, where `intent` asks. */
+  RequestedOpenLinkedThread: { target: LinkedThreadTarget, intent: SideThreadIntent },
   FailedStop: { message: Schema.String },
 });
 
@@ -453,11 +475,20 @@ function detailSections(
                 }),
               }).children(m(msg("Open subagent")))
             : remoteChild !== null &&
-                Button(h, {
-                  size: "sm",
-                  variant: "outline",
-                  onPress: BackgroundWorkLineMessage.PressedOpenRemoteSubagent(remoteChild),
-                }).children(m(msg("Open subagent"))),
+                sideThreadTrigger(
+                  Button(h, { size: "sm", variant: "outline" }),
+                  (intent) =>
+                    BackgroundWorkLineMessage.PressedOpenRemoteSubagent({
+                      child: { ...remoteChild, title },
+                      intent,
+                    }),
+                  ({ x, y }) =>
+                    BackgroundWorkLineMessage.RightClickedRemoteSubagent({
+                      child: { ...remoteChild, title },
+                      x,
+                      y,
+                    }),
+                ).children(m(msg("Open subagent"))),
         );
     }),
   );
@@ -481,6 +512,21 @@ export const BackgroundWorkLine = Html.component({
     work: {
       query: LiveBackgroundWork,
       args: ({ props }) => ({ environmentId: props.environmentId, threadId: props.threadId }),
+      restore: false,
+    },
+    // Where each remote task's thread opens, read while Details shows its buttons.
+    remoteOpens: {
+      queryMany: LiveLinkedThreadOpen,
+      args: ({ props, model, queries }) =>
+        model.detailsOpen
+          ? [
+              ...new Set(
+                workOf(queries.work).flatMap(({ detail }) =>
+                  detail?.remoteChild ? [detail.remoteChild.environmentId] : [],
+                ),
+              ),
+            ].map((environmentId) => ({ viaEnvironmentId: props.environmentId, environmentId }))
+          : [],
       restore: false,
     },
   },
@@ -507,21 +553,54 @@ export const BackgroundWorkLine = Html.component({
         $.evolve({ detailsOpen: false }).emit(
           BackgroundWorkLineEvents.RequestedOpenThread({ threadId }),
         ),
-      // apps/web's useLinkedThreadOpener: App opens it in place when this client reaches that
-      // machine, else read-only over this environment's link.
-      PressedOpenRemoteSubagent: ($, { environmentId, threadId }) =>
-        $.evolve({ detailsOpen: false }).run(
-          Router.push(
-            AppRoute,
-            AppRoute.LinkedThread({
-              params: {
-                viaEnvironmentId: $.props.environmentId,
-                linkedEnvironmentId: environmentId,
-                linkedThreadId: threadId,
-              },
-            }),
-          ).pipe(Command.asNoop),
-        ),
+      // apps/web's useLinkedThreadOpener: in place when this client is connected to that
+      // machine, else read-only over this environment's link, beside the thread or in its place.
+      PressedOpenRemoteSubagent: ($, { child, intent }) => {
+        const open = linkedThreadOpenOf(
+          $.queries.remoteOpens,
+          $.props.environmentId,
+          child.environmentId,
+        );
+        const closed = $.evolve({ detailsOpen: false });
+        return open.mode === "direct"
+          ? closed.emit(
+              BackgroundWorkLineEvents.RequestedOpenRemoteThread({
+                environmentId: child.environmentId,
+                threadId: child.threadId,
+              }),
+            )
+          : closed.emit(
+              BackgroundWorkLineEvents.RequestedOpenLinkedThread({
+                target: {
+                  viaEnvironmentId: $.props.environmentId,
+                  environmentId: child.environmentId,
+                  threadId: child.threadId,
+                  label: open.label ?? child.label,
+                  title: child.title,
+                },
+                intent,
+              }),
+            );
+      },
+      RightClickedRemoteSubagent: ($, { child, x, y }) => {
+        const open = linkedThreadOpenOf(
+          $.queries.remoteOpens,
+          $.props.environmentId,
+          child.environmentId,
+        );
+        return $.run(
+          ...nativeMenu(
+            sideThreadMenuItems(messagesFor($.reads.i18n.locale), open.mode === "linked"),
+            { x, y },
+            (picked) => {
+              const intent = pickedSideThreadPlace(picked);
+              return intent === null
+                ? Component.noop
+                : BackgroundWorkLineMessage.PressedOpenRemoteSubagent({ child, intent });
+            },
+          ),
+        );
+      },
     },
     subscriptions: ({ model }) => [
       // apps/web: a Stop the server took may be pressed again once the adapter's own timeout ends.
@@ -637,7 +716,14 @@ export const BackgroundWorkLine = Html.component({
         );
     },
   })
-  .pipe(Component.provide([LiveBackgroundWork.layer, StopBackgroundWork.layer]));
+  .pipe(
+    Component.provide([
+      LiveBackgroundWork.layer,
+      StopBackgroundWork.layer,
+      LiveLinkedThreadOpen.layer,
+      ShowNativeMenu.layer,
+    ]),
+  );
 
 const ForceStopToast = Schema.Struct({
   variant: Schema.Literals(["error", "info"]),
@@ -651,18 +737,28 @@ export const ThreadNowMessage = UiSchema.TaggedEnum({
   CompletedForceStop: { toast: Schema.NullOr(ForceStopToast) },
   PressedResumeGoal: {},
   PressedClearGoal: {},
-  FailedGoalCommand: { message: Schema.String },
   RequestedGoalOpen: {},
   RequestedGoalClose: {},
   PressedOpenChild: { environmentId: EnvironmentId, threadId: ThreadId },
   RequestedOpenThread: { threadId: ThreadId },
+  RequestedOpenLinkedThread: { target: LinkedThreadTarget, intent: SideThreadIntent },
   FailedAction: { message: Schema.String },
 });
 type ThreadNowMessage = typeof ThreadNowMessage.Type;
 
 export const ThreadNowEvents = UiSchema.TaggedEnum({
+  /**
+   * apps/web goalNowItem's Resume and Clear: `text` sent as its own turn through the composer's
+   * send (its model and options, shown as sent at once); a failure reads `failureMessage`.
+   */
+  RequestedCommand: { text: Schema.String, failureMessage: Schema.String },
   /** A thread to open; a task delegated to a linked environment opens there. */
   RequestedOpenThread: { environmentId: EnvironmentId, threadId: ThreadId },
+  /**
+   * A linked environment's thread, read-only through this one's link: beside the thread or on
+   * the main screen, as `intent` and "Open subagents and side chats in" say.
+   */
+  RequestedOpenLinkedThread: { target: LinkedThreadTarget, intent: SideThreadIntent },
   FailedAction: { message: Schema.String },
 });
 
@@ -722,48 +818,6 @@ export class ForceStopThread extends Command.Service<ForceStopThread>()(
   );
 }
 
-/** apps/web goalNowItem's Resume and Clear: `/goal resume` or `/goal clear` as its own turn. */
-export class SendGoalCommand extends Command.Service<SendGoalCommand>()(
-  "t3/thread/SendGoalCommand",
-  {
-    args: {
-      threadId: ThreadId,
-      command: Schema.Literals(["resume", "clear"]),
-      runtimeMode: RuntimeModeValue,
-      locale: Schema.String,
-    },
-    success: Schema.Union([ThreadNowMessage, Component.Noop]),
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* ThreadApi;
-      return ({ threadId, command, runtimeMode, locale }) => {
-        const m = messagesFor(locale);
-        const failure =
-          command === "resume" ? m(msg("Failed to resume goal.")) : m(msg("Failed to clear goal."));
-        return api
-          .sendCommand({
-            threadId,
-            text: `/goal ${command}`,
-            runtimeMode,
-            operation: command === "resume" ? "resumeGoal" : "clearGoal",
-          })
-          .pipe(
-            Effect.match({
-              onSuccess: () => Component.noop,
-              onFailure: (error) =>
-                ThreadNowMessage.FailedGoalCommand({
-                  message:
-                    ("cause" in error ? thrownErrorMessage(error.cause, m) : null) ?? failure,
-                }),
-            }),
-          );
-      };
-    }),
-  );
-}
-
 const ThreadNowProps = Schema.Struct({
   environmentId: EnvironmentId,
   threadId: ThreadId,
@@ -776,7 +830,6 @@ const ThreadNowProps = Schema.Struct({
   canForceStop: Schema.Boolean,
   streamsOutput: Schema.Boolean,
   appearance: Appearance,
-  runtimeMode: RuntimeModeValue,
   /** Subagents and side chats waiting on the user. */
   childInputs: Schema.Array(ChildThreadInput),
   /** The thread itself waits on the user, which its children's questions then wait behind. */
@@ -912,26 +965,21 @@ export const ThreadNow = Html.component({
       PressedResumeGoal: ($) =>
         !$.props.canOperate
           ? $
-          : $.run(
-              SendGoalCommand.make({
-                threadId: $.props.threadId,
-                command: "resume",
-                runtimeMode: $.props.runtimeMode,
-                locale: $.reads.i18n.locale,
+          : $.emit(
+              ThreadNowEvents.RequestedCommand({
+                text: "/goal resume",
+                failureMessage: messagesFor($.reads.i18n.locale)(msg("Failed to resume goal.")),
               }),
             ),
       PressedClearGoal: ($) =>
         !$.props.canOperate
           ? $
-          : $.run(
-              SendGoalCommand.make({
-                threadId: $.props.threadId,
-                command: "clear",
-                runtimeMode: $.props.runtimeMode,
-                locale: $.reads.i18n.locale,
+          : $.emit(
+              ThreadNowEvents.RequestedCommand({
+                text: "/goal clear",
+                failureMessage: messagesFor($.reads.i18n.locale)(msg("Failed to clear goal.")),
               }),
             ),
-      FailedGoalCommand: ($, { message }) => $.emit(ThreadNowEvents.FailedAction({ message })),
       RequestedGoalOpen: ($) => $.evolve({ goalOpen: true }),
       RequestedGoalClose: ($) => $.evolve({ goalOpen: false }),
       PressedOpenChild: ($, { environmentId, threadId }) =>
@@ -940,13 +988,14 @@ export const ThreadNow = Html.component({
         $.emit(
           ThreadNowEvents.RequestedOpenThread({ environmentId: $.props.environmentId, threadId }),
         ),
+      RequestedOpenLinkedThread: ($, { target, intent }) =>
+        $.emit(ThreadNowEvents.RequestedOpenLinkedThread({ target, intent })),
       FailedAction: ($, { message }) => $.emit(ThreadNowEvents.FailedAction({ message })),
     },
     view: (h, model) => {
       const m = messagesFor(h.reads.i18n.locale);
       const stop = Option.getOrNull(AsyncResult.value(h.queries.runStop));
       const goal = Option.getOrNull(AsyncResult.value(h.queries.goal));
-      const sendingGoal = h.isRunning(SendGoalCommand);
       // apps/web: an unanswered Stop needs the user; one in progress is the thread's work.
       const stopLine =
         stop === null
@@ -990,6 +1039,7 @@ export const ThreadNow = Html.component({
                       Popover.Content(h, popover, {
                         padding: "none",
                         popupClass: "w-80 px-3 py-2",
+                        popupAttributes: { "aria-label": m(msg("Goal objective")) },
                         children: [
                           h.p
                             .class("whitespace-pre-wrap wrap-anywhere text-sm")
@@ -1004,7 +1054,7 @@ export const ThreadNow = Html.component({
                   ...(presentation.canResume && !h.props.working
                     ? [
                         InlineButton(h, {
-                          disabled: !h.props.canOperate || sendingGoal,
+                          disabled: !h.props.canOperate,
                           onPress: ThreadNowMessage.PressedResumeGoal(),
                         }).children(m(msg({ context: "verb, resumes the goal" })`Resume`)),
                         h.span.attr("aria-hidden", "true").children("·"),
@@ -1012,7 +1062,7 @@ export const ThreadNow = Html.component({
                     : []),
                   InlineButton(h, {
                     tone: "muted",
-                    disabled: !h.props.canOperate || sendingGoal,
+                    disabled: !h.props.canOperate,
                     onPress: ThreadNowMessage.PressedClearGoal(),
                   }).children(m(msg({ context: "verb, clears the goal" })`Clear`)),
                 ],
@@ -1035,23 +1085,30 @@ export const ThreadNow = Html.component({
               appearance: h.props.appearance,
               hidden: stop?.state === "stopping",
             },
-            onEmit: (event) =>
-              event._tag === "RequestedOpenThread"
-                ? ThreadNowMessage.RequestedOpenThread({ threadId: event.threadId })
-                : ThreadNowMessage.FailedAction({ message: event.message }),
+            onEmit: (event) => {
+              switch (event._tag) {
+                case "RequestedOpenThread":
+                  return ThreadNowMessage.RequestedOpenThread({ threadId: event.threadId });
+                case "RequestedOpenRemoteThread":
+                  return ThreadNowMessage.PressedOpenChild({
+                    environmentId: event.environmentId,
+                    threadId: event.threadId,
+                  });
+                case "RequestedOpenLinkedThread":
+                  return ThreadNowMessage.RequestedOpenLinkedThread({
+                    target: event.target,
+                    intent: event.intent,
+                  });
+                case "FailedStop":
+                  return ThreadNowMessage.FailedAction({ message: event.message });
+              }
+            },
           }),
           goalLine,
         );
     },
   })
-  .pipe(
-    Component.provide([
-      LiveRunStop.layer,
-      LiveThreadGoal.layer,
-      ForceStopThread.layer,
-      SendGoalCommand.layer,
-    ]),
-  );
+  .pipe(Component.provide([LiveRunStop.layer, LiveThreadGoal.layer, ForceStopThread.layer]));
 
 /** apps/web threadSyncLabel. */
 function syncLabel(phase: "loading" | "syncing" | "failed", m: M): string {

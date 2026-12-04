@@ -17,6 +17,19 @@ import {
 
 const threadId = ThreadId.make("thread-1");
 
+/** A primary-button press with no modifiers, as `click` sends; tests override what they need. */
+const press = {
+  button: 0,
+  x: 0,
+  y: 0,
+  shift: false,
+  ctrl: false,
+  alt: false,
+  meta: false,
+  pointerId: -1,
+  pointerType: "mouse",
+};
+
 const base = {
   threadId,
   theme: "dark" as const,
@@ -213,7 +226,9 @@ describe("TimelineRow", () => {
         .expect(HtmlLocator.role("button", { name: "Open Lint" }))
         .toBeAbsent()
         .click(HtmlLocator.role("button", { name: "Open Write code" }))
-        .emitted(TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId }))
+        .emitted(
+          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "primary" }),
+        )
         .click(HtmlLocator.role("button", { name: "Show full script" }))
         .emitted(TimelineRowEvents.ToggledDisclosure())
         .expect(HtmlLocator.role("button", { name: "Show less" }))
@@ -232,10 +247,28 @@ describe("TimelineRow", () => {
           members: [member("sub-1", "Check the tests", childThreadId)],
         }),
       });
+      const row = HtmlLocator.role("button", { name: "Open Check the tests" });
+      // apps/web useSideThreadTrigger: the modifier (Cmd on a Mac, Ctrl elsewhere) or a middle
+      // click opens it in the place the setting does not name.
       s.expect(Locator.text("Running"))
         .toExist()
-        .click(HtmlLocator.role("button", { name: "Open Check the tests" }))
-        .emitted(TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId }));
+        .click(row)
+        .emitted(
+          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "primary" }),
+        )
+        .fire(row, "click", { ...press, meta: true, ctrl: true })
+        .emitted(
+          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "alternate" }),
+        )
+        .fire(row, "mousedown", { ...press, button: 1 })
+        .emitted(
+          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "alternate" }),
+        )
+        .expectDefaultPrevented()
+        .keydown(row, "Enter", { meta: true, ctrl: true })
+        .emitted(
+          TimelineRowEvents.RequestedOpenThread({ threadId: childThreadId, intent: "alternate" }),
+        );
     }),
   );
 
@@ -261,10 +294,74 @@ describe("TimelineRow", () => {
         { environmentId: EnvironmentId.make("studio") },
         ServerConfigFixtures.serverConfig(),
       )
+        .loaded(
+          "remoteOpens",
+          {
+            viaEnvironmentId: EnvironmentId.make("here"),
+            environmentId: EnvironmentId.make("studio"),
+          },
+          { mode: "linked", label: null },
+        )
         .expect(Locator.text("on Studio"))
         .toExist()
-        .expect(HtmlLocator.role("button", { name: "Open Check the tests" }))
-        .toExist();
+        // apps/web useLinkedThreadOpener: read-only through this machine's link.
+        .click(HtmlLocator.role("button", { name: "Open Check the tests" }))
+        .emitted(
+          TimelineRowEvents.RequestedOpenLinkedThread({
+            target: {
+              viaEnvironmentId: EnvironmentId.make("here"),
+              environmentId: EnvironmentId.make("studio"),
+              threadId: ThreadId.make("t"),
+              label: "Studio",
+              title: "Check the tests",
+            },
+            intent: "primary",
+          }),
+        );
+    }),
+  );
+
+  it.effect("a task on a machine this client is connected to opens in place", () =>
+    Effect.gen(function* () {
+      const s = yield* HtmlScene.make(TimelineRow, {
+        ...base,
+        environmentId: EnvironmentId.make("here"),
+        row: ThreadRow.Subagent({
+          id: "sub-1",
+          foldId: null,
+          members: [
+            {
+              ...member("sub-1", "Check the tests", null),
+              remoteLabel: "Studio",
+              remote: { environmentId: EnvironmentId.make("studio"), threadId: ThreadId.make("t") },
+            },
+          ],
+        }),
+      });
+      s.loaded(
+        "subagentProviders",
+        { environmentId: EnvironmentId.make("studio") },
+        ServerConfigFixtures.serverConfig(),
+      )
+        .loaded(
+          "remoteOpens",
+          {
+            viaEnvironmentId: EnvironmentId.make("here"),
+            environmentId: EnvironmentId.make("studio"),
+          },
+          { mode: "direct", label: "Studio" },
+        )
+        .fire(HtmlLocator.role("button", { name: "Open Check the tests" }), "click", {
+          ...press,
+          meta: true,
+          ctrl: true,
+        })
+        .emitted(
+          TimelineRowEvents.RequestedOpenRemoteThread({
+            environmentId: EnvironmentId.make("studio"),
+            threadId: ThreadId.make("t"),
+          }),
+        );
     }),
   );
 

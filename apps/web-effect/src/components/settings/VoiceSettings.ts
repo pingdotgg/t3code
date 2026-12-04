@@ -7,6 +7,8 @@ import type { M } from "gt-i18n";
 import { cloudSpeechLanguages, effectiveSpeechLanguage } from "@t3tools/shared/speech";
 import { cloudSpeechDisclosure } from "@t3tools/shared/speechCopy";
 import {
+  AuthOrchestrationOperateScope,
+  AuthSettingsWriteScope,
   CLOUD_SPEECH_LABELS,
   CLOUD_SPEECH_PROVIDER_NAMES,
   CloudSpeechApiKey,
@@ -26,6 +28,7 @@ import {
   type VoiceMicrophoneEntry,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import { AsyncResult } from "effect/reactivity";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -38,6 +41,7 @@ import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import { Icons } from "../Icons.ts";
 import {
+  CoreDevicePreferences,
   CoreDevicePreferencesPatch,
   type CoreMicrophone,
   type CoreServerState,
@@ -59,6 +63,9 @@ import {
   type CoreFormH,
 } from "./CoreSettingsForm.ts";
 import { VoiceModelBrowser } from "./VoiceModelBrowser.ts";
+import { GetSessionGrants, grantsScope } from "../../queries/settings/GetSessionGrants.ts";
+import { LiveVoiceEnvironments } from "../../queries/settings/LiveVoiceEnvironments.ts";
+import type { SessionGrantsResult } from "./connections/connectionsData.ts";
 import { withSearchFallbacks } from "./searchFallbacks.ts";
 import { languageLabel } from "./voiceModelBrowserLogic.ts";
 import {
@@ -85,7 +92,6 @@ const APPLE_SPEECH_LABEL = "Apple Speech";
 
 const isApiKey = Schema.is(CloudSpeechApiKey);
 const isModelId = Schema.is(CloudSpeechModelId);
-const isCloudSpeechProvider = Schema.is(CloudSpeechProvider);
 
 const FocusKeyField = Mount.make("FocusKeyField", { args: {} }, (node: HTMLInputElement) =>
   Effect.sync(() => node.focus()).pipe(Effect.as(Component.noop)),
@@ -97,6 +103,8 @@ const CloudVoiceDialogProps = Schema.Struct({
   environmentLabel: Schema.String,
   /** This device already sends its audio to `provider` through this environment. */
   active: Schema.Boolean,
+  /** The environment is connected, so its keys can be read and saved. */
+  connected: Schema.Boolean,
   currentModel: Schema.NullOr(Schema.String),
 });
 
@@ -136,15 +144,15 @@ const cloudDestination = (
 });
 
 class LoadCloudKeys extends Command.Service<LoadCloudKeys>()("t3/settingsCore/LoadCloudKeys", {
-  args: {},
+  args: { environmentId: EnvironmentId },
   success: CloudVoiceDialogMessage,
   mode: "switch",
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsCoreApi.SettingsCoreApi;
-      return () =>
-        api.cloudSpeechKeys.pipe(
+      return ({ environmentId }) =>
+        api.cloudSpeechKeys(environmentId).pipe(
           Effect.match({
             onSuccess: (keys) => CloudVoiceDialogMessage.CompletedLoadCloudKeys({ keys }),
             onFailure: () => CloudVoiceDialogMessage.FailedLoadCloudKeys(),
@@ -156,13 +164,13 @@ class LoadCloudKeys extends Command.Service<LoadCloudKeys>()("t3/settingsCore/Lo
 
 class LoadCloudModels extends Command.Service<LoadCloudModels>()(
   "t3/settingsCore/LoadCloudModels",
-  { args: {}, success: CloudVoiceDialogMessage, mode: "switch" },
+  { args: { environmentId: EnvironmentId }, success: CloudVoiceDialogMessage, mode: "switch" },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsCoreApi.SettingsCoreApi;
-      return () =>
-        api.cloudSpeechModels.pipe(
+      return ({ environmentId }) =>
+        api.cloudSpeechModels(environmentId).pipe(
           Effect.match({
             onSuccess: (models) => CloudVoiceDialogMessage.CompletedLoadCloudModels({ models }),
             onFailure: () => CloudVoiceDialogMessage.FailedLoadCloudModels(),
@@ -172,9 +180,14 @@ class LoadCloudModels extends Command.Service<LoadCloudModels>()(
   );
 }
 
-/** Saves or removes the key, then, when `enable` is given, points this device at the provider. */
+/**
+ * Saves or removes the key, then, when `enable` is given, points this device at the provider.
+ * With a key, the choice waits as pending until the key is saved, as apps/web's
+ * pendingCloudAudioChoice: a failed save leaves the previous choice in effect.
+ */
 class SaveCloudVoice extends Command.Service<SaveCloudVoice>()("t3/settingsCore/SaveCloudVoice", {
   args: {
+    environmentId: EnvironmentId,
     provider: CloudSpeechProvider,
     key: Schema.optional(Schema.NullOr(Schema.Redacted(Schema.String))),
     enable: Schema.NullOr(CoreDevicePreferencesPatch),
@@ -185,10 +198,15 @@ class SaveCloudVoice extends Command.Service<SaveCloudVoice>()("t3/settingsCore/
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* SettingsCoreApi.SettingsCoreApi;
-      return ({ provider, key, enable }) =>
+      return ({ environmentId, provider, key, enable }) =>
         Effect.gen(function* () {
-          if (key !== undefined) yield* api.setCloudSpeechKey(provider, key);
-          if (enable !== null) yield* api.updateDevicePreferences(enable);
+          if (key === undefined) {
+            if (enable !== null) yield* api.updateDevicePreferences(enable);
+            return;
+          }
+          const commit = enable === null ? Effect.void : yield* api.pendingCloudVoice(enable);
+          yield* api.setCloudSpeechKey(environmentId, provider, key);
+          yield* commit;
         }).pipe(
           Effect.match({
             onSuccess: () => CloudVoiceDialogMessage.SucceededSaveCloud(),
@@ -219,6 +237,12 @@ const CloudVoiceDialog = Html.component({
   message: CloudVoiceDialogMessage,
   events: CloudVoiceDialogEvents,
   reads: { i18n: I18n },
+  queries: {
+    grants: {
+      query: GetSessionGrants,
+      args: ({ props }) => (props.connected ? { environmentId: props.environmentId } : undefined),
+    },
+  },
 })
   .make({
     init: ($) => {
@@ -234,20 +258,30 @@ const CloudVoiceDialog = Html.component({
         remove: false,
         busy: false,
         failed: false,
-      }).run(LoadCloudKeys.make({}));
-      return $.props.provider === "openrouter" ? step.run(LoadCloudModels.make({})) : step;
+      });
+      if (!$.props.connected) return step;
+      const { environmentId } = $.props;
+      const keys = step.run(LoadCloudKeys.make({ environmentId }));
+      return $.props.provider === "openrouter"
+        ? keys.run(LoadCloudModels.make({ environmentId }))
+        : keys;
     },
     update: {
       CompletedLoadCloudKeys: ($, { keys }) => $.evolve({ keys, keysFailed: false }),
       FailedLoadCloudKeys: ($) => $.evolve({ keysFailed: true }),
-      PressedRetryCloudKeys: ($) => $.evolve({ keysFailed: false }).run(LoadCloudKeys.make({})),
+      PressedRetryCloudKeys: ($) =>
+        $.evolve({ keysFailed: false }).run(
+          LoadCloudKeys.make({ environmentId: $.props.environmentId }),
+        ),
       CompletedLoadCloudModels: ($, { models }) => {
         const picked = models.find((entry) => entry.id === $.model.model);
         return $.evolve({ models, modelsFailed: false, modelQuery: picked?.name ?? "" });
       },
       FailedLoadCloudModels: ($) => $.evolve({ modelsFailed: true }),
       PressedRetryCloudModels: ($) =>
-        $.evolve({ modelsFailed: false }).run(LoadCloudModels.make({})),
+        $.evolve({ modelsFailed: false }).run(
+          LoadCloudModels.make({ environmentId: $.props.environmentId }),
+        ),
       UpdatedKeyDraft: ($, { value }) => $.evolve({ draft: value, failed: false }),
       RequestedOpenModels: ($) => $.evolve({ modelsOpen: true }),
       RequestedCloseModels: ($) => $.evolve({ modelsOpen: false }),
@@ -259,7 +293,7 @@ const CloudVoiceDialog = Html.component({
           modelsOpen: false,
         }),
       PressedSubmitCloud: ($) => {
-        const state = cloudDialogState($.props, $.model);
+        const state = cloudDialogState($.props, $.model, cloudScopes($.queries.grants));
         if (!state.canSubmit || $.model.busy) return $.model;
         const { provider, environmentId, active } = $.props;
         const grantChanges = !active || state.modelChanged;
@@ -268,17 +302,18 @@ const CloudVoiceDialog = Html.component({
           : null;
         if (state.credential !== undefined && (!state.routed || state.keyChanged)) {
           return $.evolve({ busy: true, failed: false }).run(
-            SaveCloudVoice.make({ provider, key: state.credential, enable }),
+            SaveCloudVoice.make({ environmentId, provider, key: state.credential, enable }),
           );
         }
         // A model-only change never writes to the environment.
         return enable === null
           ? $.emit(CloudVoiceDialogEvents.Closed())
-          : $.evolve({ busy: true }).run(SaveCloudVoice.make({ provider, enable }));
+          : $.evolve({ busy: true }).run(SaveCloudVoice.make({ environmentId, provider, enable }));
       },
       PressedUseSavedKey: ($) =>
         $.evolve({ busy: true }).run(
           SaveCloudVoice.make({
+            environmentId: $.props.environmentId,
             provider: $.props.provider,
             enable: cloudDestination($.props.provider, $.props.environmentId, $.model.model),
           }),
@@ -286,7 +321,12 @@ const CloudVoiceDialog = Html.component({
       PressedRemoveKey: ($) => $.evolve({ remove: true }),
       PressedConfirmRemoveKey: ($) =>
         $.evolve({ busy: true, failed: false }).run(
-          SaveCloudVoice.make({ provider: $.props.provider, key: null, enable: null }),
+          SaveCloudVoice.make({
+            environmentId: $.props.environmentId,
+            provider: $.props.provider,
+            key: null,
+            enable: null,
+          }),
         ),
       PressedCancelCloud: ($) => ($.model.busy ? $.model : $.emit(CloudVoiceDialogEvents.Closed())),
       SucceededSaveCloud: ($) => $.evolve({ busy: false }).emit(CloudVoiceDialogEvents.Closed()),
@@ -297,8 +337,10 @@ const CloudVoiceDialog = Html.component({
       const { provider, environmentLabel: environment, active } = h.props;
       const name = CLOUD_SPEECH_LABELS[provider];
       const company = CLOUD_SPEECH_PROVIDER_NAMES[provider];
-      const state = cloudDialogState(h.props, model);
+      const scopes = cloudScopes(h.queries.grants);
+      const state = cloudDialogState(h.props, model, scopes);
       const { routed, saved } = state;
+      const connected = h.props.connected && scopes.canUse;
       const askAdmin = h.p.children(
         m(msg`Ask an administrator on ${{ environment }} to add an API key.`),
       );
@@ -432,8 +474,13 @@ const CloudVoiceDialog = Html.component({
                   ? h.p.class("truncate text-xs text-muted-foreground").children(picked.id)
                   : null,
             );
-      const body =
-        model.keysFailed && saved === undefined
+      const body = !connected
+        ? h.p.children(
+            scopes.loading && h.props.connected
+              ? null
+              : m(msg`Connect to ${{ environment }} with dictation access to continue.`),
+          )
+        : model.keysFailed && saved === undefined
           ? Button(h, {
               size: "sm",
               variant: "outline",
@@ -475,34 +522,36 @@ const CloudVoiceDialog = Html.component({
                             ),
                           ),
                         );
-      const primary = model.remove
-        ? Button(h, {
-            size: "sm",
-            variant: "destructive",
-            disabled: model.busy,
-            onPress: CloudVoiceDialogMessage.PressedConfirmRemoveKey(),
-          }).children(m(msg("Remove key")))
-        : routed
-          ? saved !== undefined
-            ? Button(h, {
-                size: "sm",
-                disabled: model.busy || !state.canSubmit,
-                onPress: CloudVoiceDialogMessage.PressedSubmitCloud(),
-              }).children(active ? m(msg({ context: "verb" })`Save`) : m(msg("Save and enable")))
-            : null
-          : state.editingKey
-            ? Button(h, {
-                size: "sm",
-                disabled: model.busy || state.credential === undefined,
-                onPress: CloudVoiceDialogMessage.PressedSubmitCloud(),
-              }).children(active ? m(msg("Save key")) : m(msg("Save and enable")))
-            : saved && !active
+      const primary = !connected
+        ? null
+        : model.remove
+          ? Button(h, {
+              size: "sm",
+              variant: "destructive",
+              disabled: model.busy,
+              onPress: CloudVoiceDialogMessage.PressedConfirmRemoveKey(),
+            }).children(m(msg("Remove key")))
+          : routed
+            ? saved !== undefined
               ? Button(h, {
                   size: "sm",
-                  disabled: model.busy,
-                  onPress: CloudVoiceDialogMessage.PressedUseSavedKey(),
-                }).children(m(msg`Use ${{ name }}`))
-              : null;
+                  disabled: model.busy || !state.canSubmit,
+                  onPress: CloudVoiceDialogMessage.PressedSubmitCloud(),
+                }).children(active ? m(msg({ context: "verb" })`Save`) : m(msg("Save and enable")))
+              : null
+            : state.editingKey
+              ? Button(h, {
+                  size: "sm",
+                  disabled: model.busy || state.credential === undefined,
+                  onPress: CloudVoiceDialogMessage.PressedSubmitCloud(),
+                }).children(active ? m(msg("Save key")) : m(msg("Save and enable")))
+              : saved && !active
+                ? Button(h, {
+                    size: "sm",
+                    disabled: model.busy,
+                    onPress: CloudVoiceDialogMessage.PressedUseSavedKey(),
+                  }).children(m(msg`Use ${{ name }}`))
+                : null;
       return Dialog.Root(h, {
         key: "voice-cloud-dialog",
         props: { open: true },
@@ -545,7 +594,7 @@ const CloudVoiceDialog = Html.component({
                     )
                 : null,
               Dialog.Footer(h).children(
-                saved && (active || routed) && !model.remove
+                connected && scopes.canManage && saved && (active || routed) && !model.remove
                   ? h.div.class("sm:mr-auto").children(
                       Button(h, {
                         size: "sm",
@@ -572,7 +621,18 @@ const CloudVoiceDialog = Html.component({
     Component.provide(LoadCloudKeys.layer),
     Component.provide(LoadCloudModels.layer),
     Component.provide(SaveCloudVoice.layer),
+    Component.provide(GetSessionGrants.layer),
   );
+
+/** apps/web's useEnvironmentScope reads for the dialog: dictate there, and manage its keys. */
+function cloudScopes<E>(grants: AsyncResult.AsyncResult<SessionGrantsResult, E>) {
+  const value = AsyncResult.isSuccess(grants) ? grants.value : null;
+  return {
+    loading: value === null,
+    canUse: grantsScope(value, AuthOrchestrationOperateScope),
+    canManage: grantsScope(value, AuthSettingsWriteScope),
+  };
+}
 
 // apps/web's CleanupModelRow control: a switch for a dedicated cleanup model, then its picker.
 // Off means cleanup uses the environment's text generation model.
@@ -741,7 +801,11 @@ type CloudDialogModel = {
   readonly model: string;
 };
 
-function cloudDialogState(props: typeof CloudVoiceDialogProps.Type, model: CloudDialogModel) {
+function cloudDialogState(
+  props: typeof CloudVoiceDialogProps.Type,
+  model: CloudDialogModel,
+  scopes: { readonly canManage: boolean },
+) {
   const routed = props.provider === "openrouter";
   const saved = model.keys === null ? undefined : model.keys[props.provider];
   const trimmed = Redacted.value(model.draft).trim();
@@ -759,12 +823,270 @@ function cloudDialogState(props: typeof CloudVoiceDialogProps.Type, model: Cloud
     keyChanged,
     modelChanged,
     // Fixed providers edit the key only when nothing is saved or the device already uses them.
-    editingKey: saved !== undefined && (routed || props.active || !saved),
+    editingKey: scopes.canManage && saved !== undefined && (routed || props.active || !saved),
     canSubmit: routed
       ? modelChosen && keyReady && (!props.active || modelChanged || keyChanged)
       : credential !== undefined,
   };
 }
+
+// apps/web's "Transcribe with": Off, Apple Speech on this Mac, every environment, and each
+// environment's cloud providers ("Cloud via {environment}"), whatever environment is in scope.
+const VoiceDestinationMessage = UiSchema.TaggedEnum({
+  PickedDestination: { value: Schema.String },
+  PressedManageKey: {},
+  ClosedCloudDialog: {},
+});
+const VoiceDestinationEvents = UiSchema.TaggedEnum({
+  ChangedDevice: { patch: CoreDevicePreferencesPatch },
+});
+
+const PendingCloud = Schema.Struct({ provider: CloudSpeechProvider, environmentId: EnvironmentId });
+
+/** Each choice's select value; a cloud one names its provider first, for its icon. */
+const environmentValue = (environmentId: string) => `environment:${environmentId}`;
+const cloudValue = (provider: CloudSpeechProvider, environmentId: string) =>
+  `cloud:${provider}:${environmentId}`;
+
+function deviceDestinationValue(device: CoreDevicePreferences) {
+  const { voiceDestination: destination, voiceEnvironmentId: environmentId } = device;
+  if (destination === "cloud" && device.voiceCloudProvider !== null && environmentId !== null) {
+    return cloudValue(device.voiceCloudProvider, environmentId);
+  }
+  if (destination === "environment" && environmentId !== null) {
+    return environmentValue(environmentId);
+  }
+  if (destination === "device") return appleSpeechBridge ? "device" : "other";
+  return destination === "unset" ? "unset" : "off";
+}
+
+const VoiceDestinationRow = Html.component({
+  name: "VoiceDestinationRow",
+  props: Schema.Struct({ device: CoreDevicePreferences }),
+  model: Schema.Struct({ pendingCloud: Schema.NullOr(PendingCloud) }),
+  message: VoiceDestinationMessage,
+  events: VoiceDestinationEvents,
+  reads: { i18n: I18n },
+  queries: {
+    environments: { query: LiveVoiceEnvironments, args: () => ({}) },
+    // apps/web's canManageKey: settings write access on the cloud choice's environment.
+    grants: {
+      query: GetSessionGrants,
+      args: ({ props }) =>
+        props.device.voiceDestination === "cloud" && props.device.voiceEnvironmentId !== null
+          ? { environmentId: props.device.voiceEnvironmentId }
+          : undefined,
+    },
+  },
+  restore: () => ({ pendingCloud: null }),
+})
+  .make({
+    init: ($) => $.set({ pendingCloud: null }),
+    update: {
+      PickedDestination: ($, { value }) => {
+        if (value === "off") {
+          return $.evolve({ pendingCloud: null }).emit(
+            VoiceDestinationEvents.ChangedDevice({
+              patch: { voiceDestination: "off", voiceEnvironmentId: null },
+            }),
+          );
+        }
+        if (value === "device") {
+          return $.evolve({ pendingCloud: null }).emit(
+            VoiceDestinationEvents.ChangedDevice({
+              patch: { voiceDestination: "device", voiceEnvironmentId: null },
+            }),
+          );
+        }
+        const environments = AsyncResult.isSuccess($.queries.environments)
+          ? $.queries.environments.value
+          : [];
+        const environment = environments.find(
+          (entry) => environmentValue(entry.environmentId) === value,
+        );
+        if (environment !== undefined) {
+          return $.evolve({ pendingCloud: null }).emit(
+            VoiceDestinationEvents.ChangedDevice({
+              patch: {
+                voiceDestination: "environment",
+                voiceEnvironmentId: environment.environmentId,
+              },
+            }),
+          );
+        }
+        // A cloud provider needs consent (and maybe a key) before audio goes there.
+        for (const entry of environments) {
+          if (!entry.cloudVoiceTranscription) continue;
+          const provider = CloudSpeechProvider.literals.find(
+            (candidate) => cloudValue(candidate, entry.environmentId) === value,
+          );
+          if (provider !== undefined) {
+            return $.evolve({
+              pendingCloud: { provider, environmentId: entry.environmentId },
+            });
+          }
+        }
+        return $.model;
+      },
+      PressedManageKey: ($) => {
+        const { voiceCloudProvider: provider, voiceEnvironmentId: environmentId } = $.props.device;
+        return provider === null || environmentId === null
+          ? $.model
+          : $.evolve({ pendingCloud: { provider, environmentId } });
+      },
+      ClosedCloudDialog: ($) => $.evolve({ pendingCloud: null }),
+    },
+    view: (h, model) => {
+      const m = messagesFor(h.reads.i18n.locale);
+      const { device } = h.props;
+      const environments = AsyncResult.isSuccess(h.queries.environments)
+        ? h.queries.environments.value
+        : [];
+      const destination = device.voiceDestination;
+      const cloudProvider = destination === "cloud" ? device.voiceCloudProvider : null;
+      const destinationValue = deviceDestinationValue(device);
+      const chosen =
+        destination === "environment" || destination === "cloud"
+          ? environments.find((entry) => entry.environmentId === device.voiceEnvironmentId)
+          : undefined;
+      const cloudChoices = environments
+        .filter((entry) => entry.cloudVoiceTranscription)
+        .flatMap((entry) =>
+          CloudSpeechProvider.literals.map((provider) => ({
+            value: cloudValue(provider, entry.environmentId),
+            label: m(
+              msg`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: entry.label }}`,
+            ),
+            menuLabel: CLOUD_SPEECH_LABELS[provider],
+            trigger: { text: CLOUD_SPEECH_LABELS[provider], muted: ` via ${entry.label}` },
+            group: m(msg`Cloud via ${{ environment: entry.label }}`),
+          })),
+        );
+      const unavailable =
+        device.voiceEnvironmentId !== null &&
+        (destination === "environment" || cloudProvider !== null) &&
+        (chosen === undefined ||
+          (cloudProvider !== null &&
+            !cloudChoices.some((choice) => choice.value === destinationValue)));
+      const choices = [
+        { value: "off", label: m(msg("Off")) },
+        // apps/web's Apple Speech choice: dictation on this Mac, in the desktop app only.
+        ...(appleSpeechBridge ? [{ value: "device", label: APPLE_SPEECH_LABEL }] : []),
+        ...environments.map((entry) => ({
+          value: environmentValue(entry.environmentId),
+          label: entry.label,
+          group: m(msg("On an environment")),
+        })),
+        ...cloudChoices,
+        ...(unavailable
+          ? [
+              {
+                value: destinationValue,
+                label: m(msg("Chosen environment (unavailable)")),
+                // apps/web's trigger keeps the provider: "OpenAI via unavailable environment".
+                ...(cloudProvider === null
+                  ? {}
+                  : {
+                      trigger: {
+                        text: CLOUD_SPEECH_LABELS[cloudProvider],
+                        muted: ` via ${chosen?.label ?? m(msg("unavailable environment"))}`,
+                      },
+                    }),
+              },
+            ]
+          : []),
+        ...(destinationValue === "other" ? [{ value: "other", label: APPLE_SPEECH_LABEL }] : []),
+      ];
+      const unsupported =
+        destination === "environment" &&
+        chosen !== undefined &&
+        chosen.voiceTranscription === false;
+      const grants = AsyncResult.isSuccess(h.queries.grants) ? h.queries.grants.value : null;
+      // OpenRouter users without settings access still manage their own model choice.
+      const canManageKey =
+        cloudProvider === "openrouter" || grantsScope(grants, AuthSettingsWriteScope);
+      const manageLabel =
+        cloudProvider === "openrouter" ? m(msg("Manage OpenRouter")) : m(msg("Manage key"));
+      const pending = model.pendingCloud;
+      const pendingEnvironment =
+        pending === null
+          ? undefined
+          : environments.find((entry) => entry.environmentId === pending.environmentId);
+      return h.div.class("contents").children(
+        Settings.Row(h, {
+          id: "voice-transcription-destination",
+          title: m(msg("Transcribe with")),
+          description: unsupported
+            ? m(
+                msg`${{ label: chosen.label }} can’t transcribe audio locally. Choose another destination.`,
+              )
+            : destinationValue === "other"
+              ? m(msg("Chosen in the T3 Code app. Pick Off or an environment to change it here."))
+              : m(msg("Where your speech is turned into text.")),
+          control: h.div
+            .class("flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto")
+            .children(
+              DataSelectComponent(h, {
+                key: "voice-transcription-destination",
+                props: {
+                  label: m(msg("Transcribe with")),
+                  value: destinationValue === "unset" ? null : destinationValue,
+                  placeholder: m(msg("Not set")),
+                  placeholderAsValue: true,
+                  choices,
+                  iconSet: "voice-destination",
+                  width:
+                    "min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72",
+                },
+                onEmit: {
+                  Picked: ({ value }) =>
+                    value === destinationValue
+                      ? undefined
+                      : VoiceDestinationMessage.PickedDestination({ value }),
+                },
+              }),
+              cloudProvider !== null && chosen !== undefined && canManageKey
+                ? Tooltip.Trigger(h, {
+                    key: "manage-cloud-key",
+                    label: manageLabel,
+                    render: (trigger) =>
+                      Button(h, {
+                        element: trigger(h.button),
+                        variant: "ghost",
+                        size: "icon-sm",
+                        onPress: VoiceDestinationMessage.PressedManageKey(),
+                      })
+                        .attr("aria-label", manageLabel)
+                        .children(LucideIcon(h, KeyRound, { size: 16 })),
+                  })
+                : null,
+            ),
+        }),
+        pending !== null && pendingEnvironment !== undefined
+          ? CloudVoiceDialog(h, {
+              key: `voice-cloud-${pending.provider}-${pending.environmentId}`,
+              props: {
+                provider: pending.provider,
+                environmentId: pending.environmentId,
+                environmentLabel: pendingEnvironment.label,
+                connected: pendingEnvironment.connected,
+                active:
+                  cloudProvider === pending.provider &&
+                  device.voiceEnvironmentId === pending.environmentId,
+                currentModel:
+                  cloudProvider === "openrouter" &&
+                  pending.provider === "openrouter" &&
+                  device.voiceEnvironmentId === pending.environmentId
+                    ? device.voiceCloudModel
+                    : null,
+              },
+              onEmit: { Closed: () => VoiceDestinationMessage.ClosedCloudDialog() },
+            })
+          : null,
+      );
+    },
+  })
+  .pipe(Component.provide([LiveVoiceEnvironments.layer, GetSessionGrants.layer]));
 
 // Port of apps/web/src/components/settings/VoiceSettingsPanel.tsx for what a browser can set:
 // microphone order, dictation shortcut, where audio goes, filtering, the dictionary and cleanup.
@@ -1334,87 +1656,10 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
   const remembered = rememberMicrophones(order, model.microphones);
   const destination = device.voiceDestination;
   const cloudProvider = destination === "cloud" ? device.voiceCloudProvider : null;
-  const chosenHere = server !== null && device.voiceEnvironmentId === server.environmentId;
-  const destinationValue =
-    destination === "environment"
-      ? `environment:${device.voiceEnvironmentId ?? ""}`
-      : cloudProvider !== null
-        ? `cloud:${cloudProvider}`
-        : destination === "off"
-          ? "off"
-          : destination === "unset"
-            ? "unset"
-            : destination === "device" && appleSpeechBridge
-              ? "device"
-              : "other";
-  const environmentLabel = server?.environmentLabel ?? m(msg("This environment"));
-  const cloudChoices =
-    server?.cloudVoiceTranscription === true
-      ? CloudSpeechProvider.literals.map((provider) => ({
-          value: `cloud:${provider}`,
-          label: m(
-            msg`${{ provider: CLOUD_SPEECH_LABELS[provider] }} via ${{ environment: environmentLabel }}`,
-          ),
-          menuLabel: CLOUD_SPEECH_LABELS[provider],
-          trigger: { text: CLOUD_SPEECH_LABELS[provider], muted: ` via ${environmentLabel}` },
-          group: m(msg`Cloud via ${{ environment: environmentLabel }}`),
-        }))
-      : [];
-  // apps/web's trigger for a cloud choice it can't offer here: "OpenAI via unavailable environment".
-  const unavailableCloudTrigger =
-    cloudProvider === null
-      ? {}
-      : {
-          trigger: {
-            text: CLOUD_SPEECH_LABELS[cloudProvider],
-            muted: ` via ${m(msg("unavailable environment"))}`,
-          },
-        };
-  const destinationOptions = [
-    { value: "off", label: m(msg("Off")) },
-    // apps/web's Apple Speech choice: dictation on this Mac, in the desktop app only.
-    ...(appleSpeechBridge ? [{ value: "device", label: APPLE_SPEECH_LABEL }] : []),
-    ...(server
-      ? [
-          {
-            value: `environment:${server.environmentId}`,
-            label: environmentLabel,
-            group: m(msg("On an environment")),
-          },
-        ]
-      : []),
-    ...cloudChoices,
-    ...((destination === "environment" || cloudProvider !== null) && !chosenHere
-      ? [
-          {
-            value: destinationValue,
-            label: m(msg("Chosen environment (unavailable)")),
-            ...unavailableCloudTrigger,
-          },
-        ]
-      : []),
-    ...(destinationValue === "other"
-      ? [
-          {
-            value: "other",
-            label: destination === "device" ? APPLE_SPEECH_LABEL : m(msg("Cloud transcription")),
-          },
-        ]
-      : []),
-  ];
-  const pendingCloud = model.drafts["voice-cloud"] ?? "";
-  const manageLabel =
-    cloudProvider === "openrouter" ? m(msg("Manage OpenRouter")) : m(msg("Manage key"));
-  const unsupported =
-    destination === "environment" &&
-    server !== null &&
-    device.voiceEnvironmentId === server.environmentId &&
-    !server.voiceTranscription;
   const cleanup = device.voiceCleanupEnabled;
-  const onEnvironment =
-    destination === "environment" &&
-    server !== null &&
-    device.voiceEnvironmentId === server.environmentId;
+  // apps/web's rows follow the destination's environment, whatever the settings scope.
+  const speechEnvironmentId = context.speechEnvironmentId;
+  const onEnvironment = speechEnvironmentId !== null;
   const speechStatus =
     context.speech !== null && context.speech.status.supported ? context.speech.status : null;
   const prompt = client.speechPostProcessingPrompt;
@@ -1479,72 +1724,10 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
       children: [
         withSearchFallbacks(
           h,
-          Settings.Row(h, {
-            id: "voice-transcription-destination",
-            title: m(msg("Transcribe with")),
-            description: unsupported
-              ? m(
-                  msg`${{ label: environmentLabel }} can’t transcribe audio locally. Choose another destination.`,
-                )
-              : destinationValue === "other"
-                ? m(msg("Chosen in the T3 Code app. Pick Off or an environment to change it here."))
-                : m(msg("Where your speech is turned into text.")),
-            control: h.div
-              .class("flex w-full min-w-0 items-center gap-1.5 @min-[32rem]/settings-row:w-auto")
-              .children(
-                DataSelectComponent(h, {
-                  key: "voice-transcription-destination",
-                  props: {
-                    label: m(msg("Transcribe with")),
-                    value: destinationValue === "unset" ? null : destinationValue,
-                    placeholder: m(msg("Not set")),
-                    placeholderAsValue: true,
-                    choices: destinationOptions,
-                    iconSet: "voice-destination",
-                    width:
-                      "min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72",
-                  },
-                  onEmit: {
-                    Picked: ({ value }) => {
-                      if (value === "off") {
-                        return setDevice({ voiceDestination: "off", voiceEnvironmentId: null });
-                      }
-                      if (value === "device") {
-                        return setDevice({ voiceDestination: "device", voiceEnvironmentId: null });
-                      }
-                      if (value.startsWith("environment:") && server) {
-                        return setDevice({
-                          voiceDestination: "environment",
-                          voiceEnvironmentId: server.environmentId,
-                        });
-                      }
-                      // A cloud provider needs consent (and maybe a key) before audio goes there.
-                      const provider = value.slice("cloud:".length);
-                      return value.startsWith("cloud:") && value !== destinationValue
-                        ? CoreFormMessage.UpdatedDraft({ id: "voice-cloud", value: provider })
-                        : undefined;
-                    },
-                  },
-                }),
-                cloudProvider !== null && chosenHere
-                  ? Tooltip.Trigger(h, {
-                      key: "manage-cloud-key",
-                      label: manageLabel,
-                      render: (trigger) =>
-                        Button(h, {
-                          element: trigger(h.button),
-                          variant: "ghost",
-                          size: "icon-sm",
-                          onPress: CoreFormMessage.UpdatedDraft({
-                            id: "voice-cloud",
-                            value: cloudProvider,
-                          }),
-                        })
-                          .attr("aria-label", manageLabel)
-                          .children(LucideIcon(h, KeyRound, { size: 16 })),
-                    })
-                  : null,
-              ),
+          VoiceDestinationRow(h, {
+            key: "voice-transcription-destination",
+            props: { device },
+            onEmit: { ChangedDevice: ({ patch }) => setDevice(patch) },
           }),
           // None while the server config or the catalog is still loading: the search reveal
           // would land here and lose its target once the real row appears.
@@ -1560,24 +1743,6 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
                 !onEnvironment && "transcription-test",
               ],
         ),
-        server !== null && isCloudSpeechProvider(pendingCloud)
-          ? CloudVoiceDialog(h, {
-              key: `voice-cloud-${pendingCloud}`,
-              props: {
-                provider: pendingCloud,
-                environmentId: server.environmentId,
-                environmentLabel,
-                active: cloudProvider === pendingCloud && chosenHere,
-                currentModel:
-                  cloudProvider === "openrouter" && pendingCloud === "openrouter"
-                    ? device.voiceCloudModel
-                    : null,
-              },
-              onEmit: {
-                Closed: () => CoreFormMessage.UpdatedDraft({ id: "voice-cloud", value: "" }),
-              },
-            })
-          : null,
         onEnvironment && context.speech === null && context.speechError === null
           ? Settings.Row(h, {
               title: m(msg("Language")),
@@ -1629,7 +1794,12 @@ function VoiceSettingsView(h: CoreFormH, context: CoreFormContext) {
           }),
         }),
         // apps/web's SpeechModelBrowser and AdvancedSpeechSettings, failures as toasts.
-        onEnvironment ? VoiceModelBrowser(h, {}) : null,
+        speechEnvironmentId !== null
+          ? VoiceModelBrowser(h, {
+              key: `speech-models-${speechEnvironmentId}`,
+              props: { environmentId: speechEnvironmentId },
+            })
+          : null,
       ],
     }),
     Settings.Section(h, {

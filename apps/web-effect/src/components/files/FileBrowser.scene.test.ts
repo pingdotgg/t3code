@@ -175,3 +175,24 @@ it.effect("Escape clears the search, then leaves the field, and waits out an IME
       .resolve(HtmlCommand.Blur, { found: true });
   }),
 );
+
+it.effect("a file tab's explorer gives panel focus to the open file's row, never the search", () =>
+  Effect.gen(function* () {
+    const search = HtmlLocator.label("Search codething-mvp files");
+    const opened = yield* HtmlScene.make(FileBrowserNoDeps, {
+      ...props,
+      selectedPath: "README.md",
+    });
+    // apps/web keeps the opened row focused; until it lists, nothing claims the panel's focus.
+    opened
+      .expect(search)
+      .toHaveAttribute("data-workspace-focus-default", false)
+      .loaded("dirs", at(""), root)
+      .expect(HtmlLocator.role("treeitem", { name: "README.md" }))
+      .toHaveAttribute("data-workspace-focus-default", "")
+      .expect(search)
+      .toHaveAttribute("data-workspace-focus-default", false);
+    const empty = yield* HtmlScene.make(FileBrowserNoDeps, props);
+    empty.expect(search).toHaveAttribute("data-workspace-focus-default", "").keepPending("dirs");
+  }),
+);

@@ -193,7 +193,6 @@ it.effect("a draft saved while a file was uploading reloads with that file to at
       ComposerMessage.CompletedLoadComposerState({
         draft: saved!.draft,
         stash: [],
-        voiceAvailable: false,
       }),
     );
     const contextId = saved!.draft.files![0]!.replaces[0];
@@ -247,7 +246,6 @@ it.effect(
         ComposerMessage.CompletedLoadComposerState({
           draft: saved!.draft,
           stash: [],
-          voiceAvailable: false,
         }),
       );
       assert.strictEqual(next.current.model.reattach.length, 0);
@@ -663,8 +661,8 @@ describe("Composer question", () => {
     const settle = () => {
       for (const pending of s.current.pending) s.keepPending(pending.command);
     };
-    s.send(
-      ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [], voiceAvailable: true }),
+    s.send(ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [] })).send(
+      ComposerMessage.ChangedVoiceDestination({ available: true, noDestination: false }),
     );
     settle();
     s.send(ComposerMessage.EditedPrompt({ value: "Use", cursor: 3, textChanged: true }));
@@ -1132,8 +1130,8 @@ it("a dictation that heard nothing offers Record again, and a failure after Canc
   };
   settle();
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
-  s.send(
-    ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [], voiceAvailable: true }),
+  s.send(ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [] })).send(
+    ComposerMessage.ChangedVoiceDestination({ available: true, noDestination: false }),
   );
   settle();
   s.send(ComposerMessage.PressedVoice());
@@ -1173,8 +1171,8 @@ it("dictating in a quote's comment editor fills the comment, not the prompt", ()
   };
   settle();
   s.keepPending("settings").keepPending("catalog").keepPending("notices");
-  s.send(
-    ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [], voiceAvailable: true }),
+  s.send(ComposerMessage.CompletedLoadComposerState({ draft: null, stash: [] })).send(
+    ComposerMessage.ChangedVoiceDestination({ available: true, noDestination: false }),
   );
   s.send(
     ComposerMessage.ReceivedCitation({
@@ -1463,5 +1461,101 @@ describe("pasting copied context", () => {
     );
     assert.strictEqual(s.current.model.uploading, 0);
     assert.deepStrictEqual(s.current.model.pending, []);
+  });
+});
+
+// apps/web's sendStandaloneCommand, as the goal line's Resume and Clear use it.
+describe("Composer standalone command", () => {
+  const started = (overrides: Partial<ComposerProps> = {}) => {
+    const s = Story.start(ComposerNoDeps, { ...props, ...overrides })
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("notices");
+    return s.loaded("catalog", MEMORY_COMPOSER_CATALOG);
+  };
+
+  it("goes on the picked model, options and permission mode, saving the branch, and leaves the draft", () => {
+    const s = started({
+      checkoutBranch: "main",
+      runtimeMode: "full-access",
+      interactionMode: "plan",
+    });
+    s.send(ComposerMessage.UpdatedDraft({ value: "half a thought" }));
+    s.send(ComposerMessage.SelectedModelOption({ id: "reasoningEffort", value: "high" }));
+    // apps/web keeps the pick in the draft; the send saves it.
+    s.send(ComposerMessage.PickedRuntimeMode({ runtimeMode: "auto" })).emitted(
+      ComposerEvents.SelectedRuntimeMode({ runtimeMode: "auto" }),
+    );
+    assert.isUndefined(
+      s.current.pending.find((pending) => pending.command.name === "t3/ComposerSetRuntimeMode"),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(
+      ComposerMessage.ReceivedSendCommandRequest({
+        seq: 4,
+        text: "/goal resume",
+        failureMessage: "Failed to resume goal.",
+      }),
+    ).emitted(ComposerEvents.HandledRequest({ seq: 4 }));
+    const send = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerSendPrompt",
+    );
+    assert.deepStrictEqual(send?.command.args, {
+      input: {
+        threadId: props.threadId,
+        text: "/goal resume",
+        provider: props.provider,
+        model: props.model,
+        modelOptions: [{ id: "reasoningEffort", value: "high" }],
+        attachments: [],
+        dispatchMode: "auto",
+        freshContext: false,
+        threadMentions: [],
+        compactFirst: false,
+        nextTurn: { branch: "main", runtimeMode: "auto", interactionMode: "default" },
+      },
+      queuedKey: feedbackKey,
+      standalone: { failureMessage: "Failed to resume goal.", locale: "en" },
+    });
+    assert.strictEqual(s.current.model.draft, "half a thought");
+    s.keepPending(send!.command);
+    s.send(ComposerMessage.FailedSendCommand({ message: "Failed to resume goal." }));
+    s.emitted(ComposerEvents.FailedSendCommand({ message: "Failed to resume goal." }));
+    assert.strictEqual(s.current.model.draft, "half a thought");
+  });
+
+  it("an ordinary send saves the checkout's branch first, and nothing that already matches", () => {
+    const sendOf = (s: ReturnType<typeof started>) => {
+      s.send(ComposerMessage.UpdatedDraft({ value: "Carry on" }));
+      for (const pending of s.current.pending) s.keepPending(pending.command);
+      s.send(ComposerMessage.PressedSend({ alternate: false }));
+      const args = s.current.pending.find(
+        (pending) => pending.command.name === "t3/ComposerSendPrompt",
+      )?.command.args;
+      return args !== null && typeof args === "object" && "input" in args ? args.input : undefined;
+    };
+    assert.deepInclude(sendOf(started({ checkoutBranch: "main", runtimeMode: "auto" })), {
+      nextTurn: { branch: "main" },
+    });
+    assert.notProperty(sendOf(started({ runtimeMode: "auto" })), "nextTurn");
+  });
+
+  it("sends nothing while another send is on its way or the provider is gone", () => {
+    for (const s of [
+      started({ isSending: true }),
+      started({ provider: ProviderInstanceId.make("gone") }),
+    ]) {
+      s.send(
+        ComposerMessage.ReceivedSendCommandRequest({
+          seq: 1,
+          text: "/goal clear",
+          failureMessage: "Failed to clear goal.",
+        }),
+      ).emitted(ComposerEvents.HandledRequest({ seq: 1 }));
+      assert.isUndefined(
+        s.current.pending.find((pending) => pending.command.name === "t3/ComposerSendPrompt"),
+      );
+    }
   });
 });

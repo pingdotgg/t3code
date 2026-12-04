@@ -1,4 +1,4 @@
-import { Command, Component, Mount, Renderer, Subscription, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Renderer, Router, Subscription, UiSchema } from "effect/ui";
 import { workspaceAreaAttrs } from "./app/workspaceFocus.ts";
 import { Html, HtmlCommand, HtmlSubscription } from "effect/ui/html";
 import {
@@ -64,7 +64,13 @@ import { type ThreadDiffContext, ThreadDiffContextQuery } from "./panel/diffQuer
 import { devicePanelAvailable, LazyDevicePanel } from "./panel/deviceSlot.ts";
 import { DiffPanel, DiffRevealRequest, TimelineDiffFile } from "./panel/DiffPanel.ts";
 import { rightPanelStorageKey } from "./panel/panelFront.ts";
-import { AttachmentTarget, PanelAsk, PanelRequest } from "./panel/panelRequest.ts";
+import {
+  AttachmentTarget,
+  LinkedThreadTarget,
+  PanelAsk,
+  PanelRequest,
+} from "./panel/panelRequest.ts";
+import { AppRoute } from "../routes.ts";
 import { AttachmentPreview } from "./files/AttachmentPreview.ts";
 import { LinkPullRequestDialog } from "./palette/LinkPullRequestDialog.ts";
 import { RuntimeModeValue } from "../domain/composer/composerSchemas.ts";
@@ -96,6 +102,10 @@ import { SideChatPane, SideChatTabState } from "./sideChat/SideChatPane.ts";
 // The linked items tab loads on first use.
 const LinkedItemsPanel = Component.lazy("LinkedItemsPanel", () =>
   import("./panel/LinkedItemsPanel.ts").then((module) => module.LinkedItemsPanel),
+);
+// A linked environment's thread reads the linked-thread page's view, loaded on first use.
+const LazyLinkedThreadView = Component.lazy("LinkedThreadView", () =>
+  import("./LinkedThreadView.ts").then((module) => module.LinkedThreadView),
 );
 const LazyIssueDetailPanel = Component.lazy("IssueDetailPanel", () =>
   import("./issue/IssueDetailPanel.ts").then((module) => module.IssueDetailPanel),
@@ -196,6 +206,18 @@ const Surface = Schema.Union([
     /** The side chat's thread id, persisted with the panel's tabs. */
     path: ThreadId,
     revealLine: Schema.Number,
+  }),
+  /** apps/web's linked-thread surface: a linked environment's thread, read-only. */
+  Schema.Struct({
+    id: Schema.String,
+    kind: Schema.Literal("linked-thread"),
+    /** The thread's id on its own environment. */
+    path: ThreadId,
+    revealLine: Schema.Number,
+    viaEnvironmentId: EnvironmentId,
+    environmentId: EnvironmentId,
+    label: Schema.String,
+    title: Schema.NullOr(Schema.String),
   }),
 ]);
 type Surface = typeof Surface.Type;
@@ -338,6 +360,9 @@ export const DiffViewMessage = UiSchema.TaggedEnum({
   RequestedAddSideChatToChat: { threadId: ThreadId, title: Schema.String },
   PressedShortcut: { command: Schema.String },
   RequestedOpenSideChat: { threadId: ThreadId },
+  RequestedOpenLinkedThread: { target: LinkedThreadTarget },
+  LoadedLinkedThreadTitle: { id: Schema.String, title: Schema.String },
+  ConnectedLinkedThread: { id: Schema.String },
   FinishedTabClose: { closePanel: Schema.Boolean },
   ReceivedReopenClosed: {},
   ChangedFilePendingSave: { id: Schema.String, pending: Schema.Boolean },
@@ -531,6 +556,8 @@ const surfaceTitle = (
     }
     case "thread":
       return m(msg("Side chat"));
+    case "linked-thread":
+      return linkedThreadTitle(surface, m(msg`Thread on ${{ label: surface.label }}`));
     case "linked-items":
       return m(msg("Linked items"));
     case "pull-request": {
@@ -683,7 +710,7 @@ const tabMenuItems = (
   const surface = surfaces[index];
   if (surface === undefined) return [];
   return [
-    ...(surface.kind === "thread"
+    ...(surface.kind === "thread" || surface.kind === "linked-thread"
       ? [{ id: "open-in-main-view", label: m(msg("Open in main view")) }]
       : []),
     ...(surface.kind === "device" ? [{ id: "rename", label: m(msg("Rename")) }] : []),
@@ -804,15 +831,69 @@ function closeSurfaces($: Update, ids: ReadonlyArray<string>, deleted = false) {
 
 const closeSurface = ($: Update, id: string, deleted = false) => closeSurfaces($, [id], deleted);
 
-function openSurface($: Update, surface: Surface) {
+/** Opens `surface` in front; `replace` also takes its fields over an open tab with its id. */
+function openSurface($: Update, surface: Surface, replace = false) {
   const surfaces = $.model.surfaces.some((entry) => entry.id === surface.id)
-    ? $.model.surfaces
+    ? replace
+      ? $.model.surfaces.map((entry) => (entry.id === surface.id ? surface : entry))
+      : $.model.surfaces
     : [...$.model.surfaces, surface];
   const closed = $.model.closed.filter((entry) => entry.id !== surface.id);
   return $.evolve({ surfaces, activeId: surface.id, addMenuOpen: false, closed }).run(
     persistPanel($.props, { surfaces, activeId: surface.id, closed }),
     ...focusChanged($.model.activeId, surface.id),
   );
+}
+
+/** One tab per thread and the environment it is read through, so opening it again fronts it. */
+const linkedThreadSurface = (target: LinkedThreadTarget): Surface => ({
+  id: `linked-thread:${encodeURIComponent(target.viaEnvironmentId)}:${encodeURIComponent(target.environmentId)}:${encodeURIComponent(target.threadId)}`,
+  kind: "linked-thread",
+  path: target.threadId,
+  revealLine: 0,
+  viaEnvironmentId: target.viaEnvironmentId,
+  environmentId: target.environmentId,
+  label: target.label,
+  title: target.title,
+});
+
+/** apps/web linkedThreadTitle: the thread's own title once known, else where the thread is. */
+const linkedThreadTitle = (surface: { readonly title: string | null }, fallback: string) =>
+  surface.title?.trim() || fallback;
+
+/** apps/web's linked-thread page for a tab's thread, on the main screen. */
+const linkedThreadRoute = (surface: {
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly environmentId: EnvironmentId;
+  readonly path: ThreadId;
+}) =>
+  Router.push(
+    AppRoute,
+    AppRoute.LinkedThread({
+      params: {
+        viaEnvironmentId: surface.viaEnvironmentId,
+        linkedEnvironmentId: surface.environmentId,
+        linkedThreadId: surface.path,
+      },
+    }),
+  ).pipe(Command.asNoop);
+
+/** Replaces the linked-thread tab `id` with `surface`'s fields, saving the panel when it changed. */
+function updateLinkedThreadSurface(
+  $: Update,
+  id: string,
+  change: (surface: Extract<Surface, { kind: "linked-thread" }>) => Surface,
+) {
+  let changed = false;
+  const surfaces = $.model.surfaces.map((surface) => {
+    if (surface.id !== id || surface.kind !== "linked-thread") return surface;
+    const next = change(surface);
+    changed = changed || next !== surface;
+    return next;
+  });
+  return changed
+    ? $.evolve({ surfaces }).run(persistPanel($.props, { ...$.model, surfaces }))
+    : $.evolve({});
 }
 
 const sideChatSurface = (threadId: ThreadId): Surface => ({
@@ -953,6 +1034,7 @@ const requestMessage = (ask: PanelAsk): DiffViewMessage =>
     RevealCommit: ({ sha, token }) => DiffViewMessage.ReceivedCommitLink({ sha, token }),
     OpenAttachment: ({ attachment }) => DiffViewMessage.RequestedOpenAttachment({ attachment }),
     OpenSideChat: ({ threadId }) => DiffViewMessage.RequestedOpenSideChat({ threadId }),
+    OpenLinkedThread: ({ target }) => DiffViewMessage.RequestedOpenLinkedThread({ target }),
     OpenChanges: () => DiffViewMessage.ReceivedOpenChanges(),
     OpenSurface: ({ kind }) => DiffViewMessage.PickedAddSurface({ kind }),
     TogglePreview: ({ show }) => DiffViewMessage.ReceivedPreviewToggle({ show }),
@@ -1292,13 +1374,16 @@ export const DiffViewNoDeps = Html.component({
         ).evolve({ tabMenu: null });
       switch (value) {
         case "open-in-main-view":
-          return surface.kind === "thread"
-            ? step.emit(
-                DiffViewEvents.RequestedOpenThread({
-                  thread: { environmentId: $.props.environmentId, threadId: surface.path },
-                }),
-              )
-            : step;
+          // apps/web useOpenSurfaceInMainView: the tab moves to the main screen.
+          return surface.kind === "linked-thread"
+            ? closeSurface($, surface.id).evolve({ tabMenu: null }).run(linkedThreadRoute(surface))
+            : surface.kind === "thread"
+              ? step.emit(
+                  DiffViewEvents.RequestedOpenThread({
+                    thread: { environmentId: $.props.environmentId, threadId: surface.path },
+                  }),
+                )
+              : step;
         case "copy-path":
           return surface.kind === "file" && surface.attachment === undefined
             ? step.run(CopyText.make({ text: surface.path }))
@@ -1335,6 +1420,38 @@ export const DiffViewNoDeps = Html.component({
       }
     },
     RequestedOpenSideChat: ($, { threadId }) => openSurface($, sideChatSurface(threadId)),
+    // apps/web openLinkedThread: a later open may know the title an earlier one did not.
+    RequestedOpenLinkedThread: ($, { target }) => {
+      const existing = $.model.surfaces.find(
+        (entry) => entry.id === linkedThreadSurface(target).id,
+      );
+      return openSurface(
+        $,
+        linkedThreadSurface(
+          existing?.kind === "linked-thread"
+            ? { ...target, title: target.title ?? existing.title }
+            : target,
+        ),
+        true,
+      );
+    },
+    // apps/web setLinkedThreadTitle: the tab, and a reopened one, show the thread's own title.
+    LoadedLinkedThreadTitle: ($, { id, title }) =>
+      updateLinkedThreadSurface($, id, (surface) =>
+        surface.title === title ? surface : { ...surface, title },
+      ),
+    // apps/web useConnectLinkedEnvironment: the thread opens where every thread of a connected
+    // environment does, so its tab is done.
+    ConnectedLinkedThread: ($, { id }) => {
+      const surface = $.model.surfaces.find((entry) => entry.id === id);
+      return surface?.kind === "linked-thread"
+        ? closeSurface($, id).emit(
+            DiffViewEvents.RequestedOpenThread({
+              thread: { environmentId: surface.environmentId, threadId: surface.path },
+            }),
+          )
+        : $;
+    },
     RequestedAddSideChatToChat: ($, { threadId, title }) =>
       $.emit(DiffViewEvents.RequestedAddThreadToChat({ threadId, title })),
     PressedShortcut: ($, { command }) => {
@@ -1714,6 +1831,8 @@ export const DiffViewNoDeps = Html.component({
         case "preview":
         case "browser-new":
           return icon(Globe2);
+        case "linked-thread":
+          return icon(MessagesSquare);
         case "thread": {
           const state = model.sideChatTabs[surface.id]?.state ?? null;
           return h.span
@@ -2162,6 +2281,26 @@ export const DiffViewNoDeps = Html.component({
                 description: m(msg("Connecting...")),
               });
         }
+        case "linked-thread":
+          return LazyLinkedThreadView(h, {
+            key: surface.id,
+            props: {
+              viaEnvironmentId: surface.viaEnvironmentId,
+              linkedEnvironmentId: surface.environmentId,
+              threadId: surface.path,
+              label: surface.label,
+              theme: props.theme,
+              header: false,
+            },
+            onEmit: (event) =>
+              event._tag === "LoadedTitle"
+                ? DiffViewMessage.LoadedLinkedThreadTitle({ id: surface.id, title: event.title })
+                : DiffViewMessage.ConnectedLinkedThread({ id: surface.id }),
+            fallback: () =>
+              h.div
+                .class("flex flex-1 items-center justify-center")
+                .children(Spinner(h, { size: 14 })),
+          });
         case "thread":
           return SideChatPane(h, {
             key: surface.id,

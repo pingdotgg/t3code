@@ -786,7 +786,9 @@ export const composerBannerItems = (
     items.push(modelFallbackItem(h, model, fallback, m));
   }
   const { connection, serverUpdate } = model.notices;
-  const denial = props.runtimeModeDenial ?? null;
+  const runtimeMode = model.runtimeModeOverride ?? props.runtimeMode;
+  const denial =
+    runtimeMode === undefined ? null : (props.runtimeModeDenials?.[runtimeMode] ?? null);
   if (denial !== null) {
     items.push({
       id: "managed-runtime-mode",

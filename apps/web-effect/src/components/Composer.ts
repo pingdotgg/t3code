@@ -125,7 +125,9 @@ import { PreviewComposerInbox } from "./preview/PreviewComposerInbox.ts";
 import {
   cleansUp,
   cleanUpTranscript,
-  dictationAvailable,
+  availableFrom,
+  localVoiceEnvironment,
+  settledReadiness,
   finishDictation,
   preferredSpeechLanguages,
   retryDictation,
@@ -161,6 +163,7 @@ import {
 } from "./composer/ComposerBanner.ts";
 import { composerOwnsPress } from "./composer/shortcutOwner.ts";
 import { StickyModel } from "./composer/stickyModel.ts";
+import { runtimeModePickOf, SaveRuntimeModePick } from "./composer/runtimeModePicks.ts";
 import {
   COMPOSER_CONTROL,
   COMPOSER_ICON_BUTTON,
@@ -566,14 +569,12 @@ export class LoadComposerState extends Command.Service<LoadComposerState>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
-      const core = yield* SettingsCoreApi.SettingsCoreApi;
       const uploads = yield* AttachmentUploads.AttachmentUploads;
       const registry = yield* AtomRegistry.AtomRegistry;
       return ({ draftKey }) =>
         Effect.gen(function* () {
           const draft = draftKey === null ? Option.none() : yield* api.loadDraft(draftKey);
           const stash = yield* api.listStash;
-          const voiceAvailable = yield* dictationAvailable(api, core);
           // Files still uploading when the composer left come back from the page's queue.
           const held = yield* Effect.forEach(
             Option.match(draft, { onNone: () => [], onSome: (saved) => saved.files ?? [] }),
@@ -600,7 +601,6 @@ export class LoadComposerState extends Command.Service<LoadComposerState>()(
           return ComposerMessage.CompletedLoadComposerState({
             draft: Option.getOrNull(draft),
             stash: [...stash],
-            voiceAvailable,
             ...(held.length === 0 ? {} : { held }),
             ...(away.length === 0 ? {} : { heldFailures: [...away] }),
           });
@@ -691,6 +691,13 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
     owner: Schema.optional(Schema.String),
     /** The pictures a held send shows in the timeline until its images land. */
     heldPreviews: Schema.optional(Schema.Array(Schema.String)),
+    /**
+     * apps/web's sendStandaloneCommand: the message shows as sent in thread key `queuedKey` until
+     * the server answers, and a failure is the thread's (`failureMessage`), not the draft's.
+     */
+    standalone: Schema.optional(
+      Schema.Struct({ failureMessage: Schema.String, locale: Schema.String }),
+    ),
   },
   success: Schema.Union([ComposerMessage, Component.Noop]),
   mode: "queue",
@@ -706,7 +713,34 @@ export class SendPrompt extends Command.Service<SendPrompt>()("t3/ComposerSendPr
         waitFor,
         owner,
         heldPreviews,
+        standalone,
       }) {
+        if (standalone !== undefined) {
+          const rows = PendingQueuedSends.family(queuedKey ?? "");
+          const entry = {
+            ...pendingQueuedSendOf(yield* nextId("command"), input.text, []),
+            held: true,
+            previews: [],
+          };
+          registry.update(rows, (list) => [...list, entry]);
+          return yield* api.sendPrompt(input).pipe(
+            Effect.match({
+              onSuccess: (): ComposerMessage | Component.Noop => Component.noop,
+              onFailure: (error) =>
+                ComposerMessage.FailedSendCommand({
+                  message:
+                    ("cause" in error
+                      ? thrownErrorMessage(error.cause, messagesFor(standalone.locale))
+                      : null) ?? standalone.failureMessage,
+                }),
+            }),
+            Effect.ensuring(
+              Effect.sync(() =>
+                registry.update(rows, (list) => list.filter((pending) => pending.id !== entry.id)),
+              ),
+            ),
+          );
+        }
         if (
           waitFor !== undefined &&
           waitFor.length > 0 &&
@@ -838,31 +872,6 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
                 text: `/side ${input.text}`.trim(),
                 attachments: [...input.attachments],
                 previews: previews ?? {},
-              }),
-          }),
-        );
-    }),
-  );
-}
-
-class SetThreadRuntimeMode extends Command.Service<SetThreadRuntimeMode>()(
-  "t3/ComposerSetRuntimeMode",
-  {
-    args: { threadId: ThreadId, runtimeMode: RuntimeModeValue },
-    success: Schema.Union([ComposerMessage, Component.Noop]),
-    mode: "switch",
-  },
-) {
-  static readonly layer = this.toLayer(
-    Effect.gen(function* () {
-      const api = yield* ComposerApi.ComposerApi;
-      return (input) =>
-        api.setRuntimeMode(input).pipe(
-          Effect.match({
-            onSuccess: () => Component.noop,
-            onFailure: (error) =>
-              ComposerMessage.FailedSetThreadRuntimeMode({
-                message: ComposerApi.composerErrorText(error),
               }),
           }),
         );
@@ -1076,7 +1085,11 @@ class LoadVoiceSetup extends Command.Service<LoadVoiceSetup>()("t3/ComposerLoadV
       const core = yield* SettingsCoreApi.SettingsCoreApi;
       return ({ modelId, benchmarkTier }) =>
         Effect.gen(function* () {
-          const catalog = yield* Effect.option(api.voice.models(true));
+          const environmentId = yield* localVoiceEnvironment(core);
+          const catalog =
+            environmentId === null
+              ? Option.none()
+              : yield* Effect.option(api.voice.models(environmentId, true));
           const settings = yield* Stream.runHead(core.clientSettings);
           const choice = chooseSetupSpeechModel(
             Option.match(catalog, { onNone: () => [], onSome: ({ models }) => models }),
@@ -1108,14 +1121,20 @@ class DownloadVoiceModel extends Command.Service<DownloadVoiceModel>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
       const done = (ready: boolean, error: string | null) =>
         ComposerMessage.CompletedVoiceModelDownload({ ready, error });
       return ({ modelId }) =>
         Effect.gen(function* () {
-          const downloaded = yield* api.voice.downloadModel(modelId);
+          // The model goes to the environment the device transcribes on, as apps/web's setup.
+          const environmentId = yield* localVoiceEnvironment(core);
+          if (environmentId === null) {
+            return done(false, msg("The model is not ready. Try downloading it again."));
+          }
+          const downloaded = yield* api.voice.downloadModel(environmentId, modelId);
           const outcome = getSpeechModelDownloadOutcome(downloaded, modelId);
           if (outcome === "needs-selection") {
-            const selected = yield* Effect.result(api.voice.selectModel(modelId));
+            const selected = yield* Effect.result(api.voice.selectModel(environmentId, modelId));
             if (selected._tag === "Failure") {
               return done(
                 false,
@@ -1123,7 +1142,7 @@ class DownloadVoiceModel extends Command.Service<DownloadVoiceModel>()(
               );
             }
           }
-          const status = yield* api.voice.status;
+          const status = yield* api.voice.status(environmentId);
           const ready =
             outcome !== "incomplete" &&
             status?.supported === true &&
@@ -1145,8 +1164,17 @@ class CancelVoiceModelDownload extends Command.Service<CancelVoiceModelDownload>
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const api = yield* ComposerApi.ComposerApi;
+      const core = yield* SettingsCoreApi.SettingsCoreApi;
       return ({ modelId }) =>
-        api.voice.cancelModelDownload(modelId).pipe(Effect.ignore, Effect.as(Component.noop));
+        localVoiceEnvironment(core).pipe(
+          Effect.flatMap((environmentId) =>
+            environmentId === null
+              ? Effect.void
+              : api.voice.cancelModelDownload(environmentId, modelId),
+          ),
+          Effect.ignore,
+          Effect.as(Component.noop),
+        );
     }),
   );
 }
@@ -1419,6 +1447,8 @@ const requestMessage = (seq: number, ask: ComposerAsk): ComposerMessage =>
     Attach: ({ files }) => ComposerMessage.ReceivedAttachRequest({ seq, files: [...files] }),
     PasteAtEnd: ({ text, asText }) => ComposerMessage.ReceivedPasteRequest({ seq, text, asText }),
     SendQueued: ({ text }) => ComposerMessage.ReceivedSendQueuedRequest({ seq, text }),
+    SendCommand: ({ text, failureMessage }) =>
+      ComposerMessage.ReceivedSendCommandRequest({ seq, text, failureMessage }),
     CancelReplacement: () => ComposerMessage.ReceivedCancelReplacementRequest({ seq }),
     PlacePrompt: ({ text, hiddenCharacters, replace }) =>
       ComposerMessage.ReceivedPlacePromptRequest({
@@ -1670,6 +1700,17 @@ const effectiveRuntimeMode = (
   (props.runtimeMode !== undefined && isRuntimeModeValue(props.runtimeMode)
     ? props.runtimeMode
     : null);
+
+/** apps/web persistThreadSettingsForNextTurn's inputs, as far as they differ from the thread's. */
+const nextTurnOf = (model: Pick<ComposerModel, "runtimeModeOverride">, props: ComposerProps) => {
+  const runtimeMode = effectiveRuntimeMode(model, props);
+  const next = {
+    ...(props.checkoutBranch ? { branch: props.checkoutBranch } : {}),
+    ...(runtimeMode !== null && runtimeMode !== props.runtimeMode ? { runtimeMode } : {}),
+    ...(props.interactionMode !== "default" ? { interactionMode: "default" as const } : {}),
+  };
+  return Object.keys(next).length === 0 ? {} : { nextTurn: next };
+};
 
 const optionsFor = (model: Pick<ComposerModel, "optionsByModel">, props: ComposerProps) =>
   model.optionsByModel[modelKey(props.provider, props.model)] ?? props.modelSelectionOptions ?? [];
@@ -3331,6 +3372,24 @@ const listboxLabelOf = (kind: string | undefined) =>
         : msg("Commands");
 
 // The composer's subscriptions run on every update; these streams take nothing from it.
+/**
+ * apps/web reads the device's voice choice, and its environment's connection, capabilities and
+ * scopes, reactively: the mics follow each change. The readiness is shared, so a kept-alive
+ * composer adds no request.
+ */
+const voiceDestinationChanges = Stream.unwrap(
+  Effect.map(SettingsCoreApi.SettingsCoreApi, (core) =>
+    settledReadiness(core).pipe(
+      Stream.map((readiness) =>
+        ComposerMessage.ChangedVoiceDestination({
+          available: availableFrom(readiness),
+          noDestination: readiness.destination === "unset",
+        }),
+      ),
+    ),
+  ),
+);
+
 const voicePreviewMessages = Stream.unwrap(
   Effect.map(ComposerApi.ComposerApi, (api) =>
     api.voice.activity.pipe(
@@ -3344,23 +3403,27 @@ const voicePreviewMessages = Stream.unwrap(
 /** apps/web polls the catalog each second while the setup dialog downloads a model. */
 const voiceModelProgress = (modelId: string) =>
   Stream.unwrap(
-    Effect.map(ComposerApi.ComposerApi, (api) =>
-      Stream.tick("1 second").pipe(
-        Stream.mapEffect(() =>
-          api.voice.models(false).pipe(
-            Effect.map(({ models }) => models.find((model) => model.id === modelId) ?? null),
-            Effect.orElseSucceed(() => null),
-          ),
-        ),
-        Stream.filter((model): model is EnvironmentSpeechModel => model !== null),
-        Stream.map((model) =>
-          ComposerMessage.ReceivedVoiceModelProgress({
-            downloaded: model.downloaded ?? null,
-            verifying: model.state === "verifying",
-          }),
-        ),
-      ),
-    ),
+    Effect.gen(function* () {
+      const api = yield* ComposerApi.ComposerApi;
+      const environmentId = yield* localVoiceEnvironment(yield* SettingsCoreApi.SettingsCoreApi);
+      return environmentId === null
+        ? Stream.empty
+        : Stream.tick("1 second").pipe(
+            Stream.mapEffect(() =>
+              api.voice.models(environmentId, false).pipe(
+                Effect.map(({ models }) => models.find((model) => model.id === modelId) ?? null),
+                Effect.orElseSucceed(() => null),
+              ),
+            ),
+            Stream.filter((model): model is EnvironmentSpeechModel => model !== null),
+            Stream.map((model) =>
+              ComposerMessage.ReceivedVoiceModelProgress({
+                downloaded: model.downloaded ?? null,
+                verifying: model.state === "verifying",
+              }),
+            ),
+          );
+    }),
   );
 
 const microphoneChanges = Stream.callback<ComposerMessage>((queue) =>
@@ -5467,7 +5530,7 @@ const submit = ($: ComposerStep, alternate: boolean, variant?: SendVariant) => {
             locale: $.reads.i18n.locale,
           })
         : SendPrompt.make({
-            input,
+            input: { ...input, ...nextTurnOf($.model, $.props) },
             previews,
             ...(input.dispatchMode === "queue" || waitFor.length > 0
               ? { queuedKey: threadKeyOf($.props) }
@@ -5948,12 +6011,13 @@ export const ComposerNoDeps = ComposerDef.make({
       expandedSubProviders: [],
       defaultRuntimeMode: "full-access",
       optionsByModel: {},
-      runtimeModeOverride: null,
-      runtimeError: null,
+      runtimeModeOverride:
+        key === null || $.props.threadId === undefined ? null : runtimeModePickOf(key),
       freshSession: false,
       keepFullHistory: false,
       suggestion: null,
       voice: "unavailable",
+      voiceNoDestination: false,
       voiceError: null,
       voicePreview: null,
       voiceTranscript: null,
@@ -6087,6 +6151,45 @@ export const ComposerNoDeps = ComposerDef.make({
         }),
       );
     },
+    // apps/web's sendStandaloneCommand: nothing goes while a send is on its way or without a
+    // provider to take it.
+    ReceivedSendCommandRequest: ($, { seq, text, failureMessage }) => {
+      const handled = $.emit(ComposerEvents.HandledRequest({ seq }));
+      const catalog = viewOf($).catalog;
+      if (
+        !canSendDirectly($.props) ||
+        $.props.isSending ||
+        catalog === null ||
+        findCatalogProvider(catalog, $.props.provider) === undefined
+      ) {
+        return handled;
+      }
+      return handled.run(
+        SendPrompt.make({
+          input: {
+            threadId: $.props.threadId,
+            text,
+            provider: $.props.provider,
+            model: $.props.model,
+            modelOptions: [
+              ...explicitSelections(
+                findCatalogModel(catalog, $.props.provider, $.props.model),
+                optionsFor($.model, $.props),
+              ),
+            ],
+            attachments: [],
+            dispatchMode: "auto",
+            freshContext: false,
+            threadMentions: [],
+            compactFirst: false,
+            ...nextTurnOf($.model, $.props),
+          },
+          queuedKey: threadKeyOf($.props),
+          standalone: { failureMessage, locale: $.reads.i18n.locale },
+        }),
+      );
+    },
+    FailedSendCommand: ($, { message }) => $.emit(ComposerEvents.FailedSendCommand({ message })),
     ReceivedPlacePromptRequest: ($, { seq, text, hiddenCharacters, replace }) => {
       const m = messagesFor($.reads.i18n.locale);
       // The Replace action comes after the link already warned.
@@ -6152,12 +6255,11 @@ export const ComposerNoDeps = ComposerDef.make({
       // Typing in the prompt returns focus from any open panel.
       return writeDraft($, value, cursor, { typed: true }).evolve({ panel: "none" });
     },
-    CompletedLoadComposerState: ($, { draft, stash, voiceAvailable, held, heldFailures }) =>
+    CompletedLoadComposerState: ($, { draft, stash, held, heldFailures }) =>
       $.combine(
         ($) =>
           $.evolve({
             stash,
-            voice: voiceAvailable ? "idle" : "unavailable",
             ...(draft !== null && $.model.draft.length === 0 && $.model.attachments.length === 0
               ? {
                   draft: draft.text,
@@ -7075,14 +7177,12 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $.model
         : $.evolve({ panel: $.model.panel === "runtime" ? "none" : "runtime" }),
     PickedRuntimeMode: ($, { runtimeMode }) => {
-      const step = $.evolve({
-        runtimeModeOverride: runtimeMode,
-        runtimeError: null,
-        panel: "none",
-      }).emit(ComposerEvents.SelectedRuntimeMode({ runtimeMode }));
-      return $.props.threadId
-        ? step.run(SetThreadRuntimeMode.make({ threadId: $.props.threadId, runtimeMode }))
-        : step;
+      const step = $.evolve({ runtimeModeOverride: runtimeMode, panel: "none" }).emit(
+        ComposerEvents.SelectedRuntimeMode({ runtimeMode }),
+      );
+      // apps/web keeps a thread's pick in its draft; the next send saves it to the thread.
+      const key = $.props.threadId === undefined ? null : storageKeyOf($.props);
+      return key === null ? step : step.run(SaveRuntimeModePick.make({ key, runtimeMode }));
     },
     // apps/web's restoreComposerDraft: the failed message comes back after anything typed since.
     FailedSend: restoreFailedSend,
@@ -7103,8 +7203,6 @@ export const ComposerNoDeps = ComposerDef.make({
     },
     SucceededStartSideChat: ($, { threadId }) =>
       $.emit(ComposerEvents.StartedSideChat({ threadId })),
-    FailedSetThreadRuntimeMode: ($, { message }) =>
-      $.evolve({ runtimeError: message, runtimeModeOverride: null }),
     CancelledFreshSession: ($) => $.evolve({ freshSession: false }),
     ToggledKeepFullHistory: ($) => $.evolve({ keepFullHistory: (keep) => !keep }),
     ReceivedPromptSuggestion: ($, { text }) => $.evolve({ suggestion: text }),
@@ -7187,7 +7285,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ? $.run(CancelVoice.make({}))
         : $.model.voiceStopQueued
           ? finishVoice($)
-          : $.evolve({ voice: "recording" }),
+          : $.evolve({ voice: "recording", voiceNoDestination: false }),
     NeededVoiceModel: ($, { modelId, benchmarkTier }) =>
       $.evolve({
         ...VOICE_IDLE,
@@ -7195,9 +7293,19 @@ export const ComposerNoDeps = ComposerDef.make({
       }).run(LoadVoiceSetup.make({ modelId, benchmarkTier })),
     NeededVoiceDestination: ($) =>
       $.model.voice === "starting"
-        ? $.evolve(VOICE_IDLE).run(OpenVoiceDestinationSettings.make({}))
+        ? $.evolve({ ...VOICE_IDLE, voiceNoDestination: true }).run(
+            OpenVoiceDestinationSettings.make({}),
+          )
         : $.model,
     FoundVoiceOff: ($) => $.evolve(VOICE_IDLE),
+    ChangedVoiceDestination: ($, { available, noDestination }) =>
+      $.evolve({
+        voiceNoDestination: noDestination,
+        // A dictation under way keeps going; the mic it returns to follows the new choice.
+        ...($.model.voice === "idle" || $.model.voice === "unavailable"
+          ? { voice: available ? "idle" : "unavailable" }
+          : {}),
+      }),
     UnavailableVoice: ($, { reason }) => {
       const m = messagesFor($.reads.i18n.locale);
       return $.evolve(VOICE_IDLE).send(
@@ -8022,6 +8130,7 @@ export const ComposerNoDeps = ComposerDef.make({
         ),
       model.voiceSetup?.step === "microphone" &&
         Subscription.make("voice-microphone-changes", microphoneChanges),
+      Subscription.make("voice-destination", voiceDestinationChanges),
       model.attachments.some((attachment) => attachment.type === "image") &&
         Subscription.make(
           "image-drawings",
@@ -8272,10 +8381,10 @@ export const ComposerNoDeps = ComposerDef.make({
                   .key("body")
                   .class("relative px-4 pb-2 pt-3.5 sm:pt-4", resting ? "hidden" : "")
                   .children(
-                    (model.uploadError || model.runtimeError) &&
+                    model.uploadError &&
                       Alert(h, { variant: "error", size: "sm" })
                         .class("mb-2")
-                        .children(m(model.uploadError ?? model.runtimeError ?? "")),
+                        .children(m(model.uploadError)),
                     question === null && ReplacedAttachmentRow(h, model, m),
                     question === null
                       ? AttachmentRow(h, model, props, m, h.reads.uploads)
@@ -8385,6 +8494,7 @@ export const ComposerNoDeps = ComposerDef.make({
                               voice: model.voice,
                               error: model.voiceError,
                               dictatingHere: model.voiceTarget === "comment",
+                              noDestination: model.voiceNoDestination,
                               preview: model.voiceTarget === "comment" ? model.voicePreview : null,
                               finishShortcut: DICTATION_SHORTCUT,
                             },
@@ -8460,7 +8570,6 @@ export const Composer = ComposerNoDeps.pipe(
       PersistDraft.layer,
       SaveStash.layer,
       RemoveStash.layer,
-      SetThreadRuntimeMode.layer,
       UpdateLimitRecovery.layer,
       CheckCodexFeedback.layer,
       UploadCodexFeedback.layer,

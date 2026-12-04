@@ -200,7 +200,6 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
         ensureScratchProject: Effect.fail(
           new ComposerRequestError({ operation: "ensureScratch", cause: "no scratch project" }),
         ),
-        setRuntimeMode: () => Effect.void,
         refreshWorkspace: () => Effect.void,
         canManageProviders: Effect.succeed(true),
         consumeResetCredit: () => Effect.succeed({ outcome: "reset" }),
@@ -231,9 +230,7 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
           Effect.sync(() => options?.onRetryConnection?.(environmentId)),
         disconnect: () => Effect.void,
         voice: {
-          available: Effect.succeed(false),
-          status: Effect.succeed(null),
-          cloudAvailable: () => Effect.succeed(false),
+          status: () => Effect.succeed(null),
           requireCloudKey: () => Effect.void,
           start: () => Effect.void,
           activity: Stream.succeed(IDLE_ACTIVITY),

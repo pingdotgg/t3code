@@ -1,7 +1,7 @@
-import { ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HtmlScene } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
@@ -87,6 +87,45 @@ describe("DiffView sheet", () => {
         .expectMount(resizeDrag)
         .expect(Locator.attr("aria-label", "Toggle thread details panel"))
         .toBeAbsent();
+    }),
+  );
+});
+
+describe("DiffView linked-thread tab", () => {
+  it.effect("names the thread where it is until its own title loads", () =>
+    Effect.gen(function* () {
+      const surface = {
+        id: "linked-thread:studio-tab",
+        kind: "linked-thread",
+        path: ThreadId.make("thread-remote-1"),
+        revealLine: 0,
+        viaEnvironmentId: memoryEnvironmentId,
+        environmentId: EnvironmentId.make("studio"),
+        label: "Studio",
+        title: null,
+      } as const;
+      const s = yield* HtmlScene.make(DiffViewNoDeps, props);
+      s.given((model) => ({ ...model, surfaces: [surface], activeId: surface.id }))
+        .keepPending("config")
+        .keepPending("diffContext")
+        .expectMount(resizeDrag)
+        .expect(HtmlLocator.role("tab", { name: "Thread on Studio" }))
+        .toExist()
+        .expect(HtmlLocator.role("tabpanel", { name: "Thread on Studio" }))
+        .toExist();
+
+      const titled = yield* HtmlScene.make(DiffViewNoDeps, props);
+      titled
+        .given((model) => ({
+          ...model,
+          surfaces: [{ ...surface, title: "Audit tests" }],
+          activeId: surface.id,
+        }))
+        .keepPending("config")
+        .keepPending("diffContext")
+        .expectMount(resizeDrag)
+        .expect(HtmlLocator.role("tab", { name: "Audit tests" }))
+        .toExist();
     }),
   );
 });

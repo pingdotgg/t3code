@@ -37,6 +37,11 @@ export interface CommentVoice {
   readonly dictatingHere: boolean;
   readonly preview: SpeechStreamText | null;
   readonly finishShortcut: string | null;
+  /**
+   * No destination is chosen yet. apps/web's text fields hide the mic then (`offerSetup: false`):
+   * opening Voice settings would drop the comment.
+   */
+  readonly noDestination: boolean;
 }
 
 const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
@@ -108,6 +113,7 @@ const commentEditor = (h: H, m: M, draft: string, speech: CommentVoice) => {
         }),
       // apps/web's compact ComposerSpeechButton, sized to the row's `xs` buttons.
       speech.voice === "idle" &&
+        !speech.noDestination &&
         Button(h, {
           variant: "ghost",
           size: "icon-xs",

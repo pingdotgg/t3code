@@ -1,4 +1,4 @@
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS, EnvironmentId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
@@ -77,7 +77,9 @@ const owner = { authenticated: true, scopes: ["settings:write", "filesystem:read
 describe("Voice model browser", () => {
   it.effect("a failed catalog read is apps/web's toast, with nothing in its place", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(VoiceModelBrowser, {});
+      const s = yield* Story.make(VoiceModelBrowser, {
+        environmentId: EnvironmentId.make("local"),
+      });
       s.shared(I18n, { locale: "en" })
         .loaded("grants", owner)
         .loaded("client", DEFAULT_CLIENT_SETTINGS)
@@ -98,7 +100,9 @@ describe("Voice model browser", () => {
 
   it.effect("a download polls progress until it ends, and a failure is a toast", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(VoiceModelBrowser, {});
+      const s = yield* Story.make(VoiceModelBrowser, {
+        environmentId: EnvironmentId.make("local"),
+      });
       s.shared(I18n, { locale: "en" })
         .loaded("catalog", catalog)
         .loaded("grants", owner)
@@ -140,7 +144,9 @@ describe("Voice model browser", () => {
 
   it.effect("Use existing links the pasted path and clears it once it worked", () =>
     Effect.gen(function* () {
-      const s = yield* Story.make(VoiceModelBrowser, {});
+      const s = yield* Story.make(VoiceModelBrowser, {
+        environmentId: EnvironmentId.make("local"),
+      });
       s.shared(I18n, { locale: "en" })
         .loaded("catalog", catalog)
         .loaded("grants", owner)
@@ -149,6 +155,7 @@ describe("Voice model browser", () => {
         .send(VoiceModelBrowserMessage.SubmittedExistingPath())
         .expectExact(RunModelAction);
       assert.deepStrictEqual(s.pending[0]?.command.args, {
+        environmentId: "local",
         action: { _tag: "Link", path: "/models/base.bin" },
         failureTitle: "Could not use a model from that path",
       });

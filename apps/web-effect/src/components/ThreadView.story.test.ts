@@ -501,6 +501,113 @@ describe("ThreadView", () => {
     }),
   );
 
+  it.effect("a subagent opened from the end of the timeline opens where the setting says", () =>
+    Effect.gen(function* () {
+      const child = ThreadId.make("thread-child-1");
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+        .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child }))
+        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+      assert.deepStrictEqual(s.model.panelRequest?.ask, PanelAsk.OpenSideChat({ threadId: child }));
+
+      const main = yield* Story.make(ThreadView, props);
+      main
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" })
+        .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child }))
+        .emitted(ThreadViewEvents.RequestedOpenThread({ threadId: child }));
+      assert.isNull(main.model.panelRequest);
+    }),
+  );
+
+  it.effect("a subagent row's modifier opens it in the place the setting does not name", () =>
+    Effect.gen(function* () {
+      const child = ThreadId.make("thread-child-1");
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+        .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child, intent: "alternate" }))
+        .emitted(ThreadViewEvents.RequestedOpenThread({ threadId: child }));
+      assert.isNull(s.model.panelRequest);
+
+      const main = yield* Story.make(ThreadView, props);
+      main
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" })
+        .send(ThreadViewMessage.PressedOpenSideThread({ threadId: child, intent: "alternate" }))
+        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+      assert.deepStrictEqual(
+        main.model.panelRequest?.ask,
+        PanelAsk.OpenSideChat({ threadId: child }),
+      );
+    }),
+  );
+
+  it.effect("a remote subagent read through the link opens where the setting and click say", () =>
+    Effect.gen(function* () {
+      const target = {
+        viaEnvironmentId: memoryEnvironmentId,
+        environmentId: EnvironmentId.make("studio"),
+        threadId: ThreadId.make("thread-remote-1"),
+        label: "Studio",
+        title: "Audit tests",
+      };
+      const linkedRoute = Router.Push.make({
+        route: AppRoute.LinkedThread({
+          params: {
+            viaEnvironmentId: target.viaEnvironmentId,
+            linkedEnvironmentId: target.environmentId,
+            linkedThreadId: target.threadId,
+          },
+        }),
+      });
+      // The default setting: a plain click opens the tab, the modifier the main view.
+      const panel = yield* Story.make(ThreadView, props);
+      panel
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", DEFAULT_CLIENT_SETTINGS)
+        .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "primary" }))
+        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+      assert.deepStrictEqual(panel.model.panelRequest?.ask, PanelAsk.OpenLinkedThread({ target }));
+      panel
+        .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "alternate" }))
+        .expectExact(linkedRoute)
+        .resolve(Router.Push, "navigated");
+
+      // "Open subagents and side chats in: main view": the modifier opens the tab.
+      const main = yield* Story.make(ThreadView, props);
+      main
+        .loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .loaded("thread", snapshot([["m-1", "hello"]]))
+        .loaded("settings", { ...DEFAULT_CLIENT_SETTINGS, sideThreadOpenTarget: "main" })
+        .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "alternate" }))
+        .emitted(ThreadViewEvents.RequestedToggleDiffPanel());
+      assert.deepStrictEqual(main.model.panelRequest?.ask, PanelAsk.OpenLinkedThread({ target }));
+      main
+        .send(ThreadViewMessage.PressedOpenLinkedThread({ target, intent: "primary" }))
+        .expectExact(linkedRoute)
+        .resolve(Router.Push, "navigated");
+    }),
+  );
+
   it.effect("deletes without asking while the confirm-delete setting is off", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
@@ -728,6 +835,35 @@ describe("ThreadView branch change", () => {
             description: "conflict",
           }),
         );
+    }),
+  );
+
+  it.effect("the goal line's command goes through the composer, with the end in view", () =>
+    Effect.gen(function* () {
+      const s = yield* Story.make(ThreadView, props);
+      s.loaded("worktreeSetup", null)
+        .loaded("childInputs", [])
+        .keepPending("config")
+        .keepPending("settings")
+        .loaded("thread", onBranch("feature"))
+        .loaded("checkout", checkout("main", false))
+        .loaded("gitAccess", writeAccess)
+        .send(ThreadViewMessage.ScrolledTimeline({ firstRowId: "m-1", atEnd: false }));
+      const before = s.model.scrollRequest.nonce;
+      s.send(
+        ThreadViewMessage.RequestedThreadCommand({
+          text: "/goal resume",
+          failureMessage: "Failed to resume goal.",
+        }),
+      ).expectNone();
+      assert.deepStrictEqual(
+        s.model.composerRequest?.ask,
+        ComposerAsk.SendCommand({ text: "/goal resume", failureMessage: "Failed to resume goal." }),
+      );
+      // apps/web scrolls to the end as the command goes.
+      assert.strictEqual(s.model.scrollRequest.nonce, before + 1);
+      assert.isNull(s.model.scrollRequest.rowId);
+      assert.strictEqual(s.model.followRelease, "following");
     }),
   );
 

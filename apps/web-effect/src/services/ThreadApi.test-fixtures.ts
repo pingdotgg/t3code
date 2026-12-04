@@ -175,7 +175,6 @@ export const makeMemory = (options?: {
         runStop: () => Stream.never,
         forceStop: () => Effect.succeed({ outcome: "killed" as const, sharedWithThreadIds: [] }),
         goal: () => Stream.never,
-        sendCommand: () => Effect.void,
         commandOutput: () => Stream.never,
         syncPhase: () => Stream.never,
         runLineageAction: () => Effect.void,

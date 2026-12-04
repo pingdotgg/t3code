@@ -1,5 +1,5 @@
 import type { VoiceMicrophoneEntry } from "@t3tools/contracts";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, TestHtmlHost } from "effect/ui/html/testing";
 import { Locator, TestHost } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -135,4 +135,32 @@ it.effect("the error pill's label shows the full error in apps/web's styled tool
     yield* play.fire(status, "focus", { focusVisible: true });
     yield* play.expect(Locator.attr("data-slot", "tooltip-popup")).toHaveText(message);
   }).pipe(Effect.provide(Layer.merge(TestHost.layer(), ComposerApiFixtures.layerMemory))),
+);
+
+it.effect("the error label is a plain focusable element, as apps/web's span, not a button", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(PillHost, { failed: true });
+    const message = "Voice transcription failed. Check the destination in Settings → Voice.";
+    const status = HtmlLocator.role("status", { name: message });
+    // Chromium shows a plain element's focus-visible ring after script and pointer focus too;
+    // a button's only after the keyboard. An `<a>` without `href` is such a plain element.
+    yield* play
+      .expect(
+        Locator.and(
+          status,
+          Locator.tag("a"),
+          Locator.attr("tabindex", "0"),
+          Locator.not(Locator.attr("href")),
+          Locator.className("focus-visible:ring-2"),
+        ),
+      )
+      .toExist();
+    // Script focus (`HtmlCommand.focus`) takes it and opens the tooltip.
+    yield* play.focus(status);
+    yield* play.expect(Locator.attr("data-slot", "tooltip-popup")).toHaveText(message);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(TestHost.layer(), TestHtmlHost.layer(), ComposerApiFixtures.layerMemory),
+    ),
+  ),
 );
