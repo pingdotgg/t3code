@@ -217,3 +217,76 @@ it("formats balances and counts with locale grouping and at most two decimals", 
   expect(formatUsageNumber("62500.0000000000", "en-US")).toBe("62,500");
   expect(formatUsageNumber(12345.678, "de-DE")).toBe("12.345,68");
 });
+
+it("drops stale model copies with the same kind and reset even when the fresh account percent differs", () => {
+  const reset = "2026-12-06T10:00:00.000Z";
+  const snapshot: UsageLimitSourceSnapshot = {
+    ...source,
+    accounts: [
+      {
+        ...source.accounts[0]!,
+        usageLimits: {
+          checkedAt: source.checkedAt,
+          windows: [
+            { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 18, resetsAt: reset },
+          ],
+        },
+      },
+    ],
+    hubAccountStates: [
+      {
+        id: "account.json",
+        driver: "codex",
+        email: "account@example.com",
+        disabled: false,
+        unavailable: false,
+        priority: 1,
+        windows: [
+          {
+            id: "sonnet:weekly",
+            kind: "weekly",
+            label: "Sonnet · Weekly",
+            usedPercent: 16,
+            resetsAt: reset,
+          },
+          {
+            id: "other:weekly",
+            kind: "weekly",
+            label: "Other · Weekly",
+            usedPercent: 16,
+            resetsAt: "2026-12-07T10:00:00.000Z",
+          },
+        ],
+      },
+    ],
+  };
+  const groups = usageRowWindowGroups(
+    collectUsageAccountRows(presentations(snapshot))[0]!,
+    Date.parse(source.checkedAt),
+  );
+  expect(groups.accountWindows[0]?.usedPercent).toBe(18);
+  expect(groups.modelWindows.map((window) => window.id)).toEqual(["other:weekly"]);
+});
+it.each([true, false])(
+  "does not claim a hub has no accounts when its state list includes disabled=%s accounts",
+  (disabled) => {
+    expect(
+      collectLimitNotices(
+        presentations({
+          ...source,
+          accounts: [],
+          hubAccountStates: [
+            {
+              id: "account.json",
+              driver: "codex",
+              disabled,
+              unavailable: false,
+              priority: 1,
+              windows: [],
+            },
+          ],
+        }),
+      ),
+    ).toEqual([]);
+  },
+);

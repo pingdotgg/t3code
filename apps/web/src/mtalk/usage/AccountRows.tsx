@@ -7,14 +7,15 @@ import {
   formatUsageNumber,
   type UsageAccountRow,
 } from "@t3tools/client-runtime/mtalk/usage/rows";
-import { remainingPercent } from "@t3tools/shared/usageLimits";
+import { paceRemainingPercent, remainingPercent } from "@t3tools/shared/usageLimits";
 import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { barColor } from "../../components/usage/UsageLimits";
 import { RedactedSensitiveText } from "../../components/settings/RedactedSensitiveText";
 import { Button } from "../../components/ui/button";
 import { Collapsible, CollapsibleTrigger, CollapsiblePanel } from "../../components/ui/collapsible";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { usePrimarySettings } from "../../hooks/useSettings";
+import { formatRelativeTimeLabel, formatUpcomingTimestamp } from "../../timestampFormat";
 
 const PROVIDER_NAMES = { claudeAgent: "Claude", codex: "Codex", antigravity: "Gemini" };
 function ReadingAge({ checkedAt }: { readonly checkedAt: string }) {
@@ -36,12 +37,19 @@ function CompactWindow({
   const gt = useGT();
   const m = useMessages();
   const remaining = remainingPercent(window);
+  const timeLeft = paceRemainingPercent(window, now);
+  const resetsIn = formatResetsIn(window, now, m);
+  const label = window.label;
+  const summary =
+    timeLeft === null
+      ? resetsIn
+        ? gt`${{ label }}: ${{ remaining }}% left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining }}% left`
+      : resetsIn
+        ? gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left, ${{ resetsIn }}`
+        : gt`${{ label }}: ${{ remaining }}% left, ${{ timeLeft }}% of the window left`;
   return (
-    <div
-      className="min-w-28 flex-1 space-y-1"
-      role="img"
-      aria-label={gt`${{ label: window.label }}: ${{ remaining }}% left`}
-    >
+    <div className="min-w-28 flex-1 space-y-1" role="img" aria-label={summary}>
       <div className="flex items-baseline justify-between gap-2 text-2xs">
         <span className="break-words text-muted-foreground">{window.label}</span>
         <span className="shrink-0 tabular-nums">{gt`${{ remaining }}% left`}</span>
@@ -52,13 +60,15 @@ function CompactWindow({
           style={{ width: `${remaining}%`, backgroundColor: color }}
         />
       </div>
-      <p className="text-3xs text-muted-foreground">{formatResetsIn(window, now, m)}</p>
+      <p className="text-3xs text-muted-foreground">{resetsIn}</p>
     </div>
   );
 }
 function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now: number }) {
   const gt = useGT();
   const locale = useLocale();
+  const m = useMessages();
+  const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const clockMinute = useNowMinute();
   const rowNow = Math.max(now, Date.parse(`${clockMinute}:00Z`));
   const state = row.state;
@@ -138,7 +148,7 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
         )}
       </div>
       {state?.cooldownUntil && Date.parse(state.cooldownUntil) > rowNow ? (
-        <p className="mt-1 text-xs text-destructive">{gt`Cooling down until ${{ time: new Date(state.cooldownUntil).toLocaleString() }}`}</p>
+        <p className="mt-1 text-xs text-destructive">{gt`Cooling down until ${{ time: formatUpcomingTimestamp(state.cooldownUntil, timestampFormat, rowNow, undefined, m) }}`}</p>
       ) : null}
       {modelWindows.length ? (
         <Collapsible>

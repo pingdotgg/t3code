@@ -1,5 +1,8 @@
-import { normalizedUsageHubUrl } from "@t3tools/shared/mtalk/usage/sources";
 import {
+  mergeUsageDetection,
+  usageDetectionView,
+  usagePortFeedback,
+  usageCommandError,
   readUsageDetection,
   supportsUsageDetection,
 } from "@t3tools/client-runtime/mtalk/usage/detection";
@@ -7,10 +10,11 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, UsageHubDetection, UsageLimitSourceId } from "@t3tools/contracts";
 import { sourceIdFromUrl } from "@t3tools/client-runtime/mtalk/usage/sources";
 import { useEffect, useState } from "react";
-import { T, useGT } from "gt-react-native";
+import { T, useGT, useMessages } from "gt-react-native";
 import { Switch, TextInput, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
-import { ControlPill } from "../../components/ui/ControlPill";
+import { Button } from "../../components/ui/Button";
+import { ListActionRow } from "../../components/ui/ListActionRow";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { usageSourceAtoms } from "./state";
@@ -18,16 +22,19 @@ import * as Dialog from "../../components/ui/Dialog";
 
 export function UsageSources({ environmentId }: { readonly environmentId: EnvironmentId }) {
   const gt = useGT();
+  const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(environmentId));
   const canManage = useAtomValue(usageSourceAtoms.addDetected.permissionAtom(environmentId));
   const detect = useAtomCommand(usageSourceAtoms.detect, { reportFailure: false });
-  const addDetected = useAtomCommand(usageSourceAtoms.addDetected);
-  const update = useAtomCommand(serverEnvironment.updateSettings);
+  const addDetected = useAtomCommand(usageSourceAtoms.addDetected, { reportFailure: false });
+  const update = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const [found, setFound] = useState<UsageHubDetection | null>(null);
   const [port, setPort] = useState("");
   const [busy, setBusy] = useState(false);
-  const [emptyPort, setEmptyPort] = useState(false);
+  const [feedback, setFeedback] = useState<{ text: string; sourceIds: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [addError, setAddError] = useState<{ port: number; message: string } | null>(null);
   const [manual, setManual] = useState<"cliproxy" | "http" | null>(null);
   const [address, setAddress] = useState("");
   const [key, setKey] = useState("");
@@ -39,10 +46,12 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
     void readUsageDetection({ mtalkUsageDetection: supported }, () =>
       detect({ environmentId, input: {} }, { signal: controller.signal }),
     ).then((result) => {
-      if (!controller.signal.aborted && result?._tag === "Success") setFound(result.value);
+      if (controller.signal.aborted || !result) return;
+      if (result._tag === "Success") setFound(result.value);
+      else setError(usageCommandError(result, m));
     });
     return () => controller.abort();
-  }, [environmentId, supported, canManage, detect]);
+  }, [environmentId, supported, canManage, detect, m]);
   if (!settings) return null;
   if (!canManage)
     return (
@@ -64,6 +73,11 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
       </View>
     );
   const sources = settings.usageLimitSources;
+  const sourceIds = Object.keys(sources).sort().join(",");
+  const portMessage = feedback?.sourceIds === sourceIds ? feedback.text : null;
+  const setPortMessage = (text: string | null) =>
+    setFeedback(text === null ? null : { text, sourceIds });
+  const view = usageDetectionView(found, sources);
   const parsedPort = Number(port);
   const validPort =
     /^\d+$/.test(port) && Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort < 65536;
@@ -79,6 +93,11 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
     setBusy(true);
     const result = await update({ environmentId, input: { patch } });
     setBusy(false);
+    setError(usageCommandError(result, m));
+    if (result._tag === "Success") {
+      setPortMessage(null);
+      setAddError(null);
+    }
     return result._tag === "Success";
   };
   const remove = (id: UsageLimitSourceId) =>
@@ -101,72 +120,88 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
       <Text className="text-base font-t3-medium text-foreground">
         <T>Usage sources</T>
       </Text>
-      {found && supported ? (
+      {error ? (
+        <Text accessibilityRole="alert" className="text-xs text-danger-foreground">
+          {error}
+        </Text>
+      ) : null}
+      {supported ? (
         <>
-          <Text className="text-sm text-foreground-muted">
-            <T>Detected on this Mac</T>
-          </Text>
-          {found.hubs.length === 0 ? (
+          {view.hubs.length ? (
+            <Text className="text-sm text-foreground-muted">
+              <T>Detected on this Mac</T>
+            </Text>
+          ) : null}
+          {view.empty ? (
             <Text className="text-xs text-foreground-muted">
               <T>No hubs found on this Mac</T>
             </Text>
           ) : null}
-          {found.hubs
-            .filter(
-              (hub) =>
-                !Object.values(sources).some(
-                  (source) =>
-                    source.kind === "cliproxy" &&
-                    normalizedUsageHubUrl(source.url) === normalizedUsageHubUrl(hub.url),
-                ),
-            )
-            .map((hub) => {
-              return (
-                <View key={hub.port} className="flex-row items-center justify-between gap-3">
-                  <Text className="shrink text-sm text-foreground">{hub.label}</Text>
-                  <ControlPill
-                    label={gt`Add`}
-                    disabled={busy}
-                    onPress={async () => {
-                      setBusy(true);
-                      await addDetected({ environmentId, input: { port: hub.port } });
-                      setBusy(false);
-                    }}
-                  />
+          {view.hubs.map((hub) => {
+            return (
+              <View key={hub.port} className="flex-row items-center justify-between gap-3">
+                <View className="min-w-0 flex-1">
+                  <Text className="text-sm text-foreground">{hub.label}</Text>
+                  {addError?.port === hub.port ? (
+                    <Text accessibilityRole="alert" className="text-xs text-danger-foreground">
+                      {addError.message}
+                    </Text>
+                  ) : null}
                 </View>
-              );
-            })}
-          <TextInput
-            className={fieldClass}
-            accessibilityLabel={gt`Loopback port`}
-            placeholder={gt`Loopback port`}
-            value={port}
-            onChangeText={setPort}
-            keyboardType="number-pad"
-          />
-          <ControlPill
-            label={gt`Look on another port`}
-            disabled={busy || !validPort}
-            onPress={async () => {
-              setBusy(true);
-              const result = await detect({ environmentId, input: { port: parsedPort } });
-              if (result._tag === "Success") {
-                setEmptyPort(result.value.hubs.length === 0);
-                setFound({
-                  ...result.value,
-                  hubs: [
-                    ...found.hubs.filter((hub) => hub.port !== parsedPort),
-                    ...result.value.hubs,
-                  ],
-                });
-              }
-              setBusy(false);
-            }}
-          />
-          {emptyPort ? (
-            <Text className="text-xs text-foreground-muted">
-              <T>No hub with a standard management key was found on that port.</T>
-            </Text>
+                <Button
+                  label={gt`Add`}
+                  disabled={busy}
+                  onPress={async () => {
+                    setBusy(true);
+                    const result = await addDetected({ environmentId, input: { port: hub.port } });
+                    const message = usageCommandError(result, m);
+                    setAddError(message ? { port: hub.port, message } : null);
+                    if (result._tag === "Success") {
+                      setError(null);
+                      setPortMessage(null);
+                      setFound(mergeUsageDetection(found, result.value, hub.port));
+                    }
+                    setBusy(false);
+                  }}
+                />
+              </View>
+            );
+          })}
+          <Text className="text-sm text-foreground-muted">
+            <T>Look on another port</T>
+          </Text>
+          <View className="flex-row items-center gap-2">
+            <View className="min-w-0 flex-1">
+              <TextInput
+                className={fieldClass}
+                accessibilityLabel={gt`Loopback port`}
+                placeholder={gt`Loopback port`}
+                value={port}
+                onChangeText={(value) => {
+                  setPort(value);
+                  setPortMessage(null);
+                }}
+                keyboardType="number-pad"
+              />
+            </View>
+            <Button
+              label={gt`Look`}
+              disabled={busy || !validPort}
+              onPress={async () => {
+                setBusy(true);
+                const result = await detect({ environmentId, input: { port: parsedPort } });
+                if (result._tag === "Success") {
+                  setPortMessage(usagePortFeedback(result.value, m));
+                  setError(null);
+                  setAddError(null);
+                  setFound(mergeUsageDetection(found, result.value, parsedPort));
+                } else setPortMessage(usageCommandError(result, m));
+                setBusy(false);
+              }}
+            />
+          </View>
+          {portMessage ? (
+            <Text className="text-xs text-foreground-muted">{portMessage}</Text>
           ) : null}
           <View className="flex-row items-center justify-between gap-3">
             <Text className="shrink text-sm text-foreground">
@@ -181,7 +216,7 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
               }}
             />
           </View>
-          {!found.ownAgyAvailable ? (
+          {found?.ownAgyAvailable === false ? (
             <Text className="text-xs text-foreground-muted">
               <T>agy is not installed on this Mac.</T>
             </Text>
@@ -189,18 +224,24 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
         </>
       ) : null}
       {Object.entries(sources).map(([id, source]) => (
-        <View key={id} className="gap-2">
-          <Text className="text-sm text-foreground">{source.label ?? source.url}</Text>
-          <ControlPill
+        <View key={id} className="flex-row items-center justify-between gap-2">
+          <View className="min-w-0 flex-1">
+            <Text className="text-sm text-foreground">{source.label ?? source.url}</Text>
+            {source.label ? (
+              <Text className="text-xs text-foreground-muted">{source.url}</Text>
+            ) : null}
+          </View>
+          <Button
             label={gt`Remove`}
+            tone="text"
             disabled={busy}
             onPress={() => remove(id as UsageLimitSourceId)}
           />
         </View>
       ))}
-      <View className="flex-row flex-wrap gap-2">
-        <ControlPill label={gt`Add hub`} onPress={() => setManual("cliproxy")} />
-        <ControlPill label={gt`Add HTTP source`} onPress={() => setManual("http")} />
+      <View>
+        <ListActionRow icon="plus" label={gt`Add hub`} onPress={() => setManual("cliproxy")} />
+        <ListActionRow icon="plus" label={gt`Add HTTP source`} onPress={() => setManual("http")} />
       </View>
       {manual ? (
         <View className="gap-3">
@@ -225,7 +266,7 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
             onChangeText={setKey}
           />
           <View className="flex-row gap-2">
-            <ControlPill
+            <Button
               label={gt`Save`}
               disabled={!canSave || busy}
               onPress={async () => {
@@ -248,7 +289,7 @@ export function UsageSources({ environmentId }: { readonly environmentId: Enviro
                 }
               }}
             />
-            <ControlPill
+            <Button
               label={gt`Cancel`}
               onPress={() => {
                 setManual(null);

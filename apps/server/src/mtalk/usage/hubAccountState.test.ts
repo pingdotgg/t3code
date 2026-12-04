@@ -113,7 +113,6 @@ it("drops expired and duplicate model bars from the recorded response at a fixed
           (main) =>
             main.id.startsWith("quota:") &&
             main.kind === window.kind &&
-            main.usedPercent === window.usedPercent &&
             main.resetsAt === window.resetsAt,
         ),
       ).toBe(false);
@@ -163,3 +162,23 @@ it.effect("malformed optional hub details never fail the existing readings", () 
     expect(result.hubAccountStates[0]?.statusMessage).toBeUndefined();
   }).pipe(Effect.provide(NodeCrypto.layer)),
 );
+
+it("drops the recorded Sonnet weekly copy of the fresher account window despite different percentages", () => {
+  const raw = recorded.files[0]!;
+  expect(
+    raw.model_quotas?.["claude-sonnet-5-5"]?.signals["Anthropic-Ratelimit-Unified-7d-Utilization"],
+  ).toBe("0.16");
+  expect(raw.quota.signals["Anthropic-Ratelimit-Unified-7d-Utilization"]).toBe("0.18");
+  const state = hubAccountState(raw, Date.parse("2026-12-04T21:00:00.000Z"))!;
+  expect(
+    state.windows.some(
+      (window) =>
+        window.id.startsWith("quota:") && window.kind === "weekly" && window.usedPercent === 18,
+    ),
+  ).toBe(true);
+  expect(
+    state.windows.some(
+      (window) => window.label.includes("claude-sonnet-5-5") && window.kind === "weekly",
+    ),
+  ).toBe(false);
+});

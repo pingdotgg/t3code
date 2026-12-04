@@ -1,5 +1,14 @@
+import { UsageLimitSourceId, type UsageHubDetection } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import { expect, it, vi } from "vite-plus/test";
-import { readUsageDetection } from "./detection.ts";
+import {
+  mergeUsageDetection,
+  usageDetectionView,
+  usagePortFeedback,
+  usageCommandError,
+  readUsageDetection,
+} from "./detection.ts";
 
 it("never calls the new detection RPC on an older server, so manual sources remain available", async () => {
   const request = vi.fn(async () => ({ hubs: [] }));
@@ -8,4 +17,41 @@ it("never calls the new detection RPC on an older server, so manual sources rema
   expect(request).not.toHaveBeenCalled();
   expect(await readUsageDetection({ mtalkUsageDetection: true }, request)).toEqual({ hubs: [] });
   expect(request).toHaveBeenCalledOnce();
+});
+
+const hub = { port: 8317, url: "http://127.0.0.1:8317", label: "Codex hub", added: false };
+const found: UsageHubDetection = { hubs: [hub], ownAgyAvailable: true };
+it("keeps configured hubs in one place and only shows the empty notice when no hubs are known", () => {
+  const sources = {
+    [UsageLimitSourceId.make("hub")]: {
+      kind: "cliproxy" as const,
+      url: "http://localhost:8317/management.html",
+      managementKey: "",
+      enabled: true,
+    },
+  };
+  expect(usageDetectionView(found, sources)).toEqual({ hubs: [], empty: false });
+  expect(usageDetectionView({ ...found, hubs: [] }, sources)).toEqual({ hubs: [], empty: false });
+  expect(usageDetectionView({ ...found, hubs: [] }, {})).toEqual({ hubs: [], empty: true });
+  expect(usageDetectionView(null, {})).toEqual({ hubs: [], empty: false });
+  expect(usageDetectionView(found, {}).hubs).toEqual([hub]);
+  const added = { ...found, hubs: [{ ...hub, added: true }] };
+  // Removing a configured hub exposes its detected row again, even if the last response marked it added.
+  expect(usageDetectionView(added, {}).hubs).toEqual(added.hubs);
+  expect(
+    mergeUsageDetection(found, { ...found, hubs: [{ ...hub, port: 8318 }] }, 8318).hubs,
+  ).toHaveLength(2);
+  expect(usagePortFeedback(added)).toBe("That hub is already added");
+  expect(usagePortFeedback(found)).toBeNull();
+  expect(usagePortFeedback({ ...found, hubs: [] })).toContain("No hub");
+});
+it("exposes server failures inline while ignoring interrupted commands", () => {
+  expect(
+    usageCommandError(AsyncResult.failure(Cause.fail(new Error("Specific server reason")))),
+  ).toBe("Specific server reason");
+  expect(usageCommandError(AsyncResult.failure(Cause.die("Specific server defect")))).toBe(
+    "Specific server defect",
+  );
+  expect(usageCommandError(AsyncResult.success(found))).toBeNull();
+  expect(usageCommandError(AsyncResult.failure(Cause.interrupt(1)))).toBeNull();
 });

@@ -119,6 +119,7 @@ export function collectLimitNotices(
         );
       } else if (
         source.ownAgyUsage === undefined &&
+        !source.hubAccountStates?.length &&
         (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
           0
       ) {

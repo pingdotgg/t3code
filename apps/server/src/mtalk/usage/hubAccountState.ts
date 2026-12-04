@@ -151,10 +151,7 @@ export function hubAccountState(
     .filter(
       (window) =>
         !accountWindows.some(
-          (account) =>
-            account.kind === window.kind &&
-            account.usedPercent === window.usedPercent &&
-            account.resetsAt === window.resetsAt,
+          (account) => account.kind === window.kind && account.resetsAt === window.resetsAt,
         ),
     );
   return {

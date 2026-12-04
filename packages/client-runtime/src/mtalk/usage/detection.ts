@@ -1,4 +1,13 @@
-import type { ServerConfig } from "@t3tools/contracts";
+import type { UsageHubDetection, UsageLimitSourceConfig, ServerConfig } from "@t3tools/contracts";
+
+import { normalizedUsageHubUrl } from "@t3tools/shared/mtalk/usage/sources";
+import { errorDisplayMessage } from "../../errors/index.ts";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+  type AtomCommandResult,
+} from "../../state/runtime.ts";
+import { msg, mFallback, type M } from "gt-i18n";
 
 type DetectionCapability = Pick<ServerConfig, "mtalkUsageDetection"> | null | undefined;
 
@@ -11,4 +20,47 @@ export function readUsageDetection<A>(
   request: () => Promise<A>,
 ): Promise<A | null> {
   return supportsUsageDetection(config) ? request() : Promise.resolve(null);
+}
+
+export function usageDetectionView(
+  found: UsageHubDetection | null,
+  sources: Readonly<Record<string, UsageLimitSourceConfig>>,
+) {
+  const configured = Object.values(sources).filter((source) => source.kind === "cliproxy");
+  const hubs = (found?.hubs ?? []).filter(
+    (hub) =>
+      !configured.some(
+        (source) => normalizedUsageHubUrl(source.url) === normalizedUsageHubUrl(hub.url),
+      ),
+  );
+  return { hubs, empty: found !== null && found.hubs.length === 0 && configured.length === 0 };
+}
+
+export function usagePortFeedback(found: UsageHubDetection, resolve: M = mFallback): string | null {
+  if (found.hubs.some((hub) => hub.added)) return resolve(msg("That hub is already added"));
+  return found.hubs.length === 0
+    ? resolve(msg("No hub with a standard management key was found on that port."))
+    : null;
+}
+
+export function usageCommandError(
+  result: AtomCommandResult<unknown, unknown>,
+  resolve: M = mFallback,
+): string | null {
+  if (result._tag === "Success" || isAtomCommandInterrupted(result)) return null;
+  return (
+    errorDisplayMessage(squashAtomCommandFailure(result), resolve) ??
+    resolve(msg("An error occurred."))
+  );
+}
+
+export function mergeUsageDetection(
+  previous: UsageHubDetection | null,
+  next: UsageHubDetection,
+  port: number,
+): UsageHubDetection {
+  return {
+    ...next,
+    hubs: [...(previous?.hubs ?? []).filter((hub) => hub.port !== port), ...next.hubs],
+  };
 }

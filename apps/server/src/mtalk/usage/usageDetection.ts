@@ -1,3 +1,4 @@
+import { UsageListenerOwnership } from "./listenerOwnership.ts";
 import {
   UsageHubDetectionError,
   UsageHubPort,
@@ -32,6 +33,8 @@ export const makeUsageDetection = Effect.gen(function* () {
   const client = yield* HttpClient.HttpClient;
   const net = yield* Net.NetService;
   const scanPorts = yield* UsageHubScanPorts;
+  const ownership = yield* UsageListenerOwnership;
+  const uid = yield* HostProcess.UserId;
   // The owner's fleet convention for plaintext keys; CLIProxy defines no such locations and stores only a hash in its config.
   const keyPaths = [
     path.join(home, ".config", "cliproxyapi", "claude-management-key"),
@@ -69,9 +72,18 @@ export const makeUsageDetection = Effect.gen(function* () {
       body.error !== "missing management key"
     )
       return;
-    for (const location of keyPaths) {
-      const key = (yield* fs.readFileString(location).pipe(Effect.orElseSucceed(() => ""))).trim();
-      if (!key || key.length > 8192 || acceptedKeys.has(key)) continue;
+    const owners = yield* ownership.owners(port).pipe(Effect.catchCause(() => Effect.undefined));
+    if (uid === undefined || !owners?.length || !owners.every((owner) => owner === uid)) return;
+    const keys = yield* Effect.forEach(keyPaths, (location) =>
+      fs.readFileString(location).pipe(
+        Effect.map((key) => key.trim()),
+        Effect.orElseSucceed(() => ""),
+      ),
+    );
+    const ordered = [...new Set(keys.filter((key) => key && key.length <= 8192))].toSorted(
+      (a, b) => Number(acceptedKeys.has(a)) - Number(acceptedKeys.has(b)),
+    );
+    for (const key of ordered) {
       const response = yield* request(port, key);
       const data = response?.body;
       if (

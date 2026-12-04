@@ -104,10 +104,7 @@ export function usageRowWindowGroups(row: UsageAccountRow, now: number) {
       !window.id.startsWith("quota:") &&
       current(window) &&
       !accountWindows.some(
-        (account) =>
-          account.kind === window.kind &&
-          account.usedPercent === window.usedPercent &&
-          account.resetsAt === window.resetsAt,
+        (account) => account.kind === window.kind && account.resetsAt === window.resetsAt,
       ),
   );
   return { accountWindows, modelWindows };

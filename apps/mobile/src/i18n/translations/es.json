@@ -12829,7 +12829,6 @@
   "78c569fedb7aa961": "¿Eliminar la fuente de uso?",
   "e2f9d96f5fc65723": "La conexión guardada y sus credenciales se eliminan de este entorno.",
   "2c85087e081fedbe": "Puerto de loopback",
-  "bd9a1823751150c8": "Buscar en otro puerto",
   "4495541457033308": "Usar el inicio de sesión de agy propio de este Mac",
   "92e1506dea6be915": "Añadir hub",
   "b341379b23d2eddd": "Añadir fuente HTTP",
@@ -12837,7 +12836,6 @@
   "b4c59b031d777d27": "Fuentes de uso",
   "1ef3233c9876d899": "Detectado en este Mac",
   "2569feb949ad019a": "No se encontraron hubs en este Mac",
-  "b77154aa561f7d51": "No se encontró un hub con una clave de gestión en una ubicación estándar en ese puerto.",
   "3fc084d8390c09f1": "Usar el inicio de sesión de agy propio de este Mac",
   "3df4102ec32d3e85": "agy no está instalado en este Mac.",
   "85003b82bafd73a6": ["Comprobado hace ", ["age"]],
@@ -12845,10 +12843,31 @@
   "15166c1be00d83be": "No disponible",
   "969c6dfdfacd5f51": "Requiere atención",
   "733d0bed09a8c946": "Límites por modelo",
-  "05efed5bdedf9a45": "Ocultar límites por modelo",
-  "0752fb865bcc550e": "Mostrar límites por modelo",
-  "a432f0fa9d4fd11f": "Ocultar error completo",
-  "fef2638aa5e797f4": "Mostrar error completo",
   "45fbb45a285eaaf5": "Para cambiar las fuentes de uso se necesitan permisos para gestionar proveedores y modificar ajustes.",
-  "5defb8d12d593043": "Error completo"
+  "5defb8d12d593043": "Error completo",
+  "a860c4345ebe7222": "Ese hub ya está añadido",
+  "73be143d5107a033": "No se encontró un hub con una clave de gestión en una ubicación estándar en ese puerto.",
+  "db30cb90467b0d08": [["label"], ": queda un ", ["remaining"], "%, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": queda un ", ["remaining"], "%"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": queda un ",
+    ["remaining"],
+    "%, queda un ",
+    ["timeLeft"],
+    "% de la ventana, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": queda un ",
+    ["remaining"],
+    "%, queda un ",
+    ["timeLeft"],
+    "% de la ventana"
+  ],
+  "88520f583bd9918c": "Ocultar detalles",
+  "97040363f1f62ee7": "Mostrar detalles",
+  "418b319790539d66": "Buscar",
+  "c52f1198c089d034": "Buscar en otro puerto"
 }

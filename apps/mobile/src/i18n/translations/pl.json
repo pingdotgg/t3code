@@ -13865,7 +13865,6 @@
   "78c569fedb7aa961": "Usunąć źródło użycia?",
   "e2f9d96f5fc65723": "Zapisane połączenie i jego dane uwierzytelniające zostaną usunięte z tego środowiska.",
   "2c85087e081fedbe": "Port pętli zwrotnej",
-  "bd9a1823751150c8": "Sprawdź inny port",
   "4495541457033308": "Użyj własnego logowania agy tego Maca",
   "92e1506dea6be915": "Dodaj hub",
   "b341379b23d2eddd": "Dodaj źródło HTTP",
@@ -13873,7 +13872,6 @@
   "b4c59b031d777d27": "Źródła użycia",
   "1ef3233c9876d899": "Wykryto na tym Macu",
   "2569feb949ad019a": "Nie znaleziono hubów na tym Macu",
-  "b77154aa561f7d51": "Na tym porcie nie znaleziono huba z kluczem zarządzania w standardowej lokalizacji.",
   "3fc084d8390c09f1": "Użyj własnego logowania agy tego Maca",
   "3df4102ec32d3e85": "agy nie jest zainstalowane na tym Macu.",
   "85003b82bafd73a6": ["Sprawdzono ", ["age"], " temu"],
@@ -13881,10 +13879,31 @@
   "15166c1be00d83be": "Niedostępne",
   "969c6dfdfacd5f51": "Wymaga uwagi",
   "733d0bed09a8c946": "Limity modeli",
-  "05efed5bdedf9a45": "Ukryj limity modeli",
-  "0752fb865bcc550e": "Pokaż limity modeli",
-  "a432f0fa9d4fd11f": "Ukryj pełny błąd",
-  "fef2638aa5e797f4": "Pokaż pełny błąd",
   "45fbb45a285eaaf5": "Zmiana źródeł użycia wymaga uprawnień do zarządzania dostawcami i zapisywania ustawień.",
-  "5defb8d12d593043": "Pełny błąd"
+  "5defb8d12d593043": "Pełny błąd",
+  "a860c4345ebe7222": "Ten hub jest już dodany",
+  "73be143d5107a033": "Na tym porcie nie znaleziono huba z kluczem zarządzania w standardowej lokalizacji.",
+  "db30cb90467b0d08": [["label"], ": zostało ", ["remaining"], "%, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": zostało ", ["remaining"], "%"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": zostało ",
+    ["remaining"],
+    "%, okna zostało ",
+    ["timeLeft"],
+    "%, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": zostało ",
+    ["remaining"],
+    "%, okna zostało ",
+    ["timeLeft"],
+    "%"
+  ],
+  "88520f583bd9918c": "Ukryj szczegóły",
+  "97040363f1f62ee7": "Pokaż szczegóły",
+  "418b319790539d66": "Szukaj",
+  "c52f1198c089d034": "Sprawdź inny port"
 }

@@ -1,3 +1,4 @@
+import { UsageListenerOwnership } from "./listenerOwnership.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- real loopback listeners verify credentials and redirects at the network boundary
 import * as NodeHttp from "node:http";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -38,23 +39,29 @@ const listener = (handler: NodeHttp.RequestListener) =>
       ),
   );
 
-const fixture = Effect.gen(function* () {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const home = yield* fs.makeTempDirectoryScoped({ prefix: "mtalk-detect-" });
-  const folder = path.join(home, ".config", "cliproxyapi");
-  yield* fs.makeDirectory(folder, { recursive: true });
-  yield* fs.writeFileString(path.join(folder, "claude-management-key"), "first-key");
-  yield* fs.writeFileString(path.join(folder, "management-key"), "second-key");
-  return makeUsageDetection.pipe(
-    Effect.provideService(HostProcess.HomeDirectory, home),
-    Effect.provideService(FileSystem.FileSystem, {
-      ...fs,
-      readFileString: (...args: Parameters<typeof fs.readFileString>) =>
-        args[0].startsWith(home) ? fs.readFileString(...args) : Effect.succeed(""),
-    }),
-  );
-});
+const fixture = (
+  owners: (port: number) => Effect.Effect<readonly number[] | undefined> = () =>
+    Effect.succeed([1000]),
+) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const home = yield* fs.makeTempDirectoryScoped({ prefix: "mtalk-detect-" });
+    const folder = path.join(home, ".config", "cliproxyapi");
+    yield* fs.makeDirectory(folder, { recursive: true });
+    yield* fs.writeFileString(path.join(folder, "claude-management-key"), "first-key");
+    yield* fs.writeFileString(path.join(folder, "management-key"), "second-key");
+    return makeUsageDetection.pipe(
+      Effect.provideService(UsageListenerOwnership, { owners }),
+      Effect.provideService(HostProcess.UserId, 1000),
+      Effect.provideService(HostProcess.HomeDirectory, home),
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        readFileString: (...args: Parameters<typeof fs.readFileString>) =>
+          args[0].startsWith(home) ? fs.readFileString(...args) : Effect.succeed(""),
+      }),
+    );
+  });
 function challenge(response: NodeHttp.ServerResponse) {
   response.setHeader("X-CPA-Version", "8.0.61");
   response.setHeader("Content-Type", "application/json");
@@ -63,7 +70,7 @@ function challenge(response: NodeHttp.ServerResponse) {
 }
 
 it.live(
-  "fingerprints hubs before sending keys, never reuses accepted keys across ports, labels and adds only on request",
+  "fingerprints hubs before sending keys, tries previously accepted keys last across ports, labels and adds only on request",
   () =>
     Effect.gen(function* () {
       const auth: string[][] = [[], []];
@@ -85,7 +92,7 @@ it.live(
           response.end(JSON.stringify({ files: [{ provider }] }));
         }),
       );
-      const make = yield* fixture;
+      const make = yield* fixture();
       const api = yield* make.pipe(
         Effect.provideService(
           UsageHubScanPorts,
@@ -118,6 +125,54 @@ it.live(
     }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
 );
 
+it.live("detects both hubs when they share one management key", () =>
+  Effect.gen(function* () {
+    const auth: string[][] = [[], []];
+    const hubs = yield* Effect.forEach([0, 1], (index) =>
+      listener((request, response) => {
+        if (!request.headers.authorization) {
+          challenge(response);
+          return;
+        }
+        auth[index]!.push(request.headers.authorization);
+        response.setHeader("Content-Type", "application/json");
+        if (request.headers.authorization !== "Bearer first-key") {
+          response.statusCode = 401;
+          response.end("{}");
+          return;
+        }
+        response.end('{"files":[]}');
+      }),
+    );
+    const make = yield* fixture();
+    const api = yield* make.pipe(
+      Effect.provideService(
+        UsageHubScanPorts,
+        hubs.map((hub) => hub.port),
+      ),
+    );
+    expect((yield* api.detect({})).hubs).toHaveLength(2);
+    expect(auth).toEqual([["Bearer first-key"], ["Bearer second-key", "Bearer first-key"]]);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
+);
+
+it.live.each([
+  { name: "another user's listener", owners: () => Effect.succeed([2000]) },
+  { name: "unknown listener ownership", owners: () => Effect.undefined },
+  { name: "a failed ownership probe", owners: () => Effect.die(new Error("probe failed")) },
+] as const)("sends no Authorization to $name", ({ owners }) =>
+  Effect.gen(function* () {
+    const headers: (string | undefined)[] = [];
+    const hub = yield* listener((request, response) => {
+      headers.push(request.headers.authorization);
+      challenge(response);
+    });
+    const api = yield* yield* fixture(owners);
+    expect((yield* api.detect({ port: hub.port })).hubs).toEqual([]);
+    expect(headers).toEqual([undefined]);
+  }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),
+);
+
 it.live("sends no key to a non-hub and preserves the specific add error", () =>
   Effect.gen(function* () {
     const headers: (string | undefined)[] = [];
@@ -126,7 +181,7 @@ it.live("sends no key to a non-hub and preserves the specific add error", () =>
       response.setHeader("Content-Type", "application/json");
       response.end('{"files":[]}');
     });
-    const api = yield* yield* fixture;
+    const api = yield* yield* fixture();
     expect((yield* api.detect({ port: nonHub.port })).hubs).toEqual([]);
     const result = yield* api.addDetected({ port: nonHub.port }).pipe(Effect.result);
     expect(result._tag).toBe("Failure");
@@ -154,7 +209,7 @@ it.live("never follows an authenticated redirect to another local listener", () 
       response.writeHead(302, { Location: `http://127.0.0.1:${target.port}/stolen` });
       response.end();
     });
-    const api = yield* yield* fixture;
+    const api = yield* yield* fixture();
     expect((yield* api.detect({ port: hub.port })).hubs).toEqual([]);
     expect(received).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide([NodeServices.layer, ServerSettings.layerTest()])),

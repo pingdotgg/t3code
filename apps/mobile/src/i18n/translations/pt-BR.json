@@ -12821,7 +12821,6 @@
   "78c569fedb7aa961": "Remover fonte de uso?",
   "e2f9d96f5fc65723": "A conexão salva e suas credenciais serão removidas deste ambiente.",
   "2c85087e081fedbe": "Porta de loopback",
-  "bd9a1823751150c8": "Procurar em outra porta",
   "4495541457033308": "Usar o login do agy deste Mac",
   "92e1506dea6be915": "Adicionar hub",
   "b341379b23d2eddd": "Adicionar fonte HTTP",
@@ -12829,7 +12828,6 @@
   "b4c59b031d777d27": "Fontes de uso",
   "1ef3233c9876d899": "Detectado neste Mac",
   "2569feb949ad019a": "Nenhum hub encontrado neste Mac",
-  "b77154aa561f7d51": "Nenhum hub com uma chave de gerenciamento em um local padrão foi encontrado nessa porta.",
   "3fc084d8390c09f1": "Usar o login do agy deste Mac",
   "3df4102ec32d3e85": "O agy não está instalado neste Mac.",
   "85003b82bafd73a6": ["Verificado há ", ["age"]],
@@ -12837,10 +12835,31 @@
   "15166c1be00d83be": "Indisponível",
   "969c6dfdfacd5f51": "Requer atenção",
   "733d0bed09a8c946": "Limites por modelo",
-  "05efed5bdedf9a45": "Ocultar limites por modelo",
-  "0752fb865bcc550e": "Mostrar limites por modelo",
-  "a432f0fa9d4fd11f": "Ocultar erro completo",
-  "fef2638aa5e797f4": "Mostrar erro completo",
   "45fbb45a285eaaf5": "Alterar fontes de uso exige permissão para gerenciar provedores e gravar configurações.",
-  "5defb8d12d593043": "Erro completo"
+  "5defb8d12d593043": "Erro completo",
+  "a860c4345ebe7222": "Esse hub já foi adicionado",
+  "73be143d5107a033": "Nenhum hub com uma chave de gerenciamento em um local padrão foi encontrado nessa porta.",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], "% restante, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], "% restante"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    "% restante, ",
+    ["timeLeft"],
+    "% da janela restante, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    "% restante, ",
+    ["timeLeft"],
+    "% da janela restante"
+  ],
+  "88520f583bd9918c": "Ocultar detalhes",
+  "97040363f1f62ee7": "Mostrar detalhes",
+  "418b319790539d66": "Buscar",
+  "c52f1198c089d034": "Procurar em outra porta"
 }

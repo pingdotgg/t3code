@@ -12694,7 +12694,6 @@
   "78c569fedb7aa961": "Ta bort användningskälla?",
   "e2f9d96f5fc65723": "Den sparade anslutningen och dess inloggningsuppgifter tas bort från denna miljö.",
   "2c85087e081fedbe": "Loopback-port",
-  "bd9a1823751150c8": "Sök på en annan port",
   "4495541457033308": "Använd denna Macs egen agy-inloggning",
   "92e1506dea6be915": "Lägg till hubb",
   "b341379b23d2eddd": "Lägg till HTTP-källa",
@@ -12702,7 +12701,6 @@
   "b4c59b031d777d27": "Användningskällor",
   "1ef3233c9876d899": "Upptäckt på denna Mac",
   "2569feb949ad019a": "Inga hubbar hittades på denna Mac",
-  "b77154aa561f7d51": "Ingen hubb med en hanteringsnyckel på en standardplats hittades på den porten.",
   "3fc084d8390c09f1": "Använd denna Macs egen agy-inloggning",
   "3df4102ec32d3e85": "agy är inte installerat på denna Mac.",
   "85003b82bafd73a6": ["Kontrollerat för ", ["age"], " sedan"],
@@ -12710,10 +12708,31 @@
   "15166c1be00d83be": "Inte tillgänglig",
   "969c6dfdfacd5f51": "Behöver uppmärksamhet",
   "733d0bed09a8c946": "Modellgränser",
-  "05efed5bdedf9a45": "Dölj modellgränser",
-  "0752fb865bcc550e": "Visa modellgränser",
-  "a432f0fa9d4fd11f": "Dölj fullständigt fel",
-  "fef2638aa5e797f4": "Visa fullständigt fel",
   "45fbb45a285eaaf5": "Att ändra användningskällor kräver behörighet att hantera leverantörer och skriva inställningar.",
-  "5defb8d12d593043": "Fullständigt fel"
+  "5defb8d12d593043": "Fullständigt fel",
+  "a860c4345ebe7222": "Den hubben har redan lagts till",
+  "73be143d5107a033": "Ingen hubb med en hanteringsnyckel på en standardplats hittades på den porten.",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], " % kvar, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], " % kvar"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % kvar, ",
+    ["timeLeft"],
+    " % av fönstret kvar, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % kvar, ",
+    ["timeLeft"],
+    " % av fönstret kvar"
+  ],
+  "88520f583bd9918c": "Dölj detaljer",
+  "97040363f1f62ee7": "Visa detaljer",
+  "418b319790539d66": "Sök",
+  "c52f1198c089d034": "Sök på en annan port"
 }

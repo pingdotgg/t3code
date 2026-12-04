@@ -12621,7 +12621,6 @@
   "78c569fedb7aa961": "Remove usage source?",
   "e2f9d96f5fc65723": "The saved connection and its credentials are removed from this environment.",
   "2c85087e081fedbe": "Loopback port",
-  "bd9a1823751150c8": "Look on another port",
   "4495541457033308": "Use this Mac's own agy sign-in",
   "92e1506dea6be915": "Add hub",
   "b341379b23d2eddd": "Add HTTP source",
@@ -12629,7 +12628,6 @@
   "b4c59b031d777d27": "Usage sources",
   "1ef3233c9876d899": "Detected on this Mac",
   "2569feb949ad019a": "No hubs found on this Mac",
-  "b77154aa561f7d51": "No hub with a standard management key was found on that port.",
   "3fc084d8390c09f1": "Use this Mac's own agy sign-in",
   "3df4102ec32d3e85": "agy is not installed on this Mac.",
   "85003b82bafd73a6": ["Checked ", ["age"], " ago"],
@@ -12637,10 +12635,31 @@
   "15166c1be00d83be": "Unavailable",
   "969c6dfdfacd5f51": "Needs attention",
   "733d0bed09a8c946": "Model limits",
-  "05efed5bdedf9a45": "Hide model limits",
-  "0752fb865bcc550e": "Show model limits",
-  "a432f0fa9d4fd11f": "Hide full error",
-  "fef2638aa5e797f4": "Show full error",
   "45fbb45a285eaaf5": "Changing usage sources requires permission to manage providers and write settings.",
-  "5defb8d12d593043": "Full error"
+  "5defb8d12d593043": "Full error",
+  "a860c4345ebe7222": "That hub is already added",
+  "73be143d5107a033": "No hub with a standard management key was found on that port.",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], "% left, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], "% left"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    "% left, ",
+    ["timeLeft"],
+    "% of the window left, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    "% left, ",
+    ["timeLeft"],
+    "% of the window left"
+  ],
+  "88520f583bd9918c": "Hide details",
+  "97040363f1f62ee7": "Show details",
+  "418b319790539d66": "Look",
+  "c52f1198c089d034": "Look on another port"
 }

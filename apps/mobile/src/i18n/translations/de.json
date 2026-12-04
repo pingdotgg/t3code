@@ -12866,7 +12866,6 @@
   "78c569fedb7aa961": "Nutzungsquelle entfernen?",
   "e2f9d96f5fc65723": "Die gespeicherte Verbindung und ihre Zugangsdaten werden aus dieser Umgebung entfernt.",
   "2c85087e081fedbe": "Loopback-Port",
-  "bd9a1823751150c8": "Anderen Port prüfen",
   "4495541457033308": "Eigene agy-Anmeldung dieses Macs verwenden",
   "92e1506dea6be915": "Hub hinzufügen",
   "b341379b23d2eddd": "HTTP-Quelle hinzufügen",
@@ -12874,7 +12873,6 @@
   "b4c59b031d777d27": "Nutzungsquellen",
   "1ef3233c9876d899": "Auf diesem Mac erkannt",
   "2569feb949ad019a": "Keine Hubs auf diesem Mac gefunden",
-  "b77154aa561f7d51": "Auf diesem Port wurde kein Hub mit einem standardmäßig gespeicherten Verwaltungsschlüssel gefunden.",
   "3fc084d8390c09f1": "Eigene agy-Anmeldung dieses Macs verwenden",
   "3df4102ec32d3e85": "agy ist auf diesem Mac nicht installiert.",
   "85003b82bafd73a6": ["Vor ", ["age"], " geprüft"],
@@ -12882,10 +12880,31 @@
   "15166c1be00d83be": "Nicht verfügbar",
   "969c6dfdfacd5f51": "Erfordert Aufmerksamkeit",
   "733d0bed09a8c946": "Modelllimits",
-  "05efed5bdedf9a45": "Modelllimits ausblenden",
-  "0752fb865bcc550e": "Modelllimits anzeigen",
-  "a432f0fa9d4fd11f": "Vollständigen Fehler ausblenden",
-  "fef2638aa5e797f4": "Vollständigen Fehler anzeigen",
   "45fbb45a285eaaf5": "Zum Ändern von Nutzungsquellen sind Berechtigungen zum Verwalten von Anbietern und Schreiben von Einstellungen erforderlich.",
-  "5defb8d12d593043": "Vollständiger Fehler"
+  "5defb8d12d593043": "Vollständiger Fehler",
+  "a860c4345ebe7222": "Dieser Hub ist bereits hinzugefügt",
+  "73be143d5107a033": "Auf diesem Port wurde kein Hub mit einem standardmäßig gespeicherten Verwaltungsschlüssel gefunden.",
+  "db30cb90467b0d08": [["label"], ": ", ["remaining"], " % übrig, ", ["resetsIn"]],
+  "2e9a6585b67178ab": [["label"], ": ", ["remaining"], " % übrig"],
+  "c87fc6747c147890": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % übrig, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig, ",
+    ["resetsIn"]
+  ],
+  "d5f8adfb2413e4cc": [
+    ["label"],
+    ": ",
+    ["remaining"],
+    " % übrig, ",
+    ["timeLeft"],
+    " % des Zeitfensters übrig"
+  ],
+  "88520f583bd9918c": "Details ausblenden",
+  "97040363f1f62ee7": "Details anzeigen",
+  "418b319790539d66": "Suchen",
+  "c52f1198c089d034": "Anderen Port prüfen"
 }

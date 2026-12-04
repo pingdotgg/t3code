@@ -11,7 +11,8 @@ import { useGT, useLocale, useMessages } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
-import { ControlPill } from "../../components/ui/ControlPill";
+import { Button } from "../../components/ui/Button";
+import { useMessageTimeFormatter } from "../../features/threads/useMessageTimeFormatter";
 import { WindowRow } from "../../features/usage/UsageLimitsSection";
 
 const PROVIDER_NAMES = { claudeAgent: "Claude", codex: "Codex", antigravity: "Gemini" };
@@ -25,9 +26,9 @@ function ReadingAge({ checkedAt }: { readonly checkedAt: string }) {
 function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now: number }) {
   const gt = useGT();
   const locale = useLocale();
+  const formatTime = useMessageTimeFormatter();
   const [revealed, setRevealed] = useState(false);
-  const [modelsOpen, setModelsOpen] = useState(false);
-  const [errorOpen, setErrorOpen] = useState(false);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   const clockNow = useNowMinuteMs();
   const rowNow = Math.max(now, clockNow);
   const state = row.state;
@@ -85,9 +86,9 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
           {state?.statusMessage || statusLabel}
         </Text>
       ) : null}
-      <View className="flex-row flex-wrap gap-3">
+      <View className="gap-3">
         {accountWindows.map((window) => (
-          <View key={window.id} className="min-w-32 flex-1">
+          <View key={window.id}>
             <WindowRow window={window} color={null} now={rowNow} />
           </View>
         ))}
@@ -99,35 +100,31 @@ function AccountRow({ row, now }: { readonly row: UsageAccountRow; readonly now:
         />
       </Text>
       {state?.cooldownUntil && Date.parse(state.cooldownUntil) > rowNow ? (
-        <Text className="text-xs text-danger-foreground">{gt`Cooling down until ${{ time: new Date(state.cooldownUntil).toLocaleString() }}`}</Text>
+        <Text className="text-xs text-danger-foreground">{gt`Cooling down until ${{ time: formatTime(state.cooldownUntil, rowNow) }}`}</Text>
       ) : null}
-      {modelWindows.length ? (
-        <>
-          <ControlPill
-            label={gt`Model limits`}
-            accessibilityLabel={modelsOpen ? gt`Hide model limits` : gt`Show model limits`}
-            onPress={() => setModelsOpen(!modelsOpen)}
-          />
-          {modelsOpen
-            ? modelWindows.map((window) => (
-                <WindowRow key={window.id} window={window} color={null} now={rowNow} />
-              ))
-            : null}
-        </>
+      {modelWindows.length || state?.errorText ? (
+        <Button
+          tone="text"
+          label={
+            modelWindows.length && state?.errorText
+              ? gt`Details`
+              : modelWindows.length
+                ? gt`Model limits`
+                : gt`Full error`
+          }
+          accessibilityLabel={detailsOpen ? gt`Hide details` : gt`Show details`}
+          onPress={() => setDetailsOpen(!detailsOpen)}
+        />
       ) : null}
-      {state?.errorText ? (
-        <>
-          <ControlPill
-            label={gt`Full error`}
-            accessibilityLabel={errorOpen ? gt`Hide full error` : gt`Show full error`}
-            onPress={() => setErrorOpen(!errorOpen)}
-          />
-          {errorOpen ? (
-            <Text selectable className="font-mono text-xs text-danger-foreground">
-              {state.errorText}
-            </Text>
-          ) : null}
-        </>
+      {detailsOpen
+        ? modelWindows.map((window) => (
+            <WindowRow key={window.id} window={window} color={null} now={rowNow} />
+          ))
+        : null}
+      {detailsOpen && state?.errorText ? (
+        <Text selectable className="font-mono text-xs text-danger-foreground">
+          {state.errorText}
+        </Text>
       ) : null}
     </View>
   );
