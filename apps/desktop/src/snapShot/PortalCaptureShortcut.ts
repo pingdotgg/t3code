@@ -119,7 +119,7 @@ export class PortalCaptureShortcut {
 
   private connect(first = false) {
     const connection = ++this.connection;
-    return this.initialize(first).catch((error: unknown) => {
+    return this.initialize(connection, first).catch((error: unknown) => {
       if (connection === this.connection) this.failed(error);
     });
   }
@@ -244,7 +244,8 @@ export class PortalCaptureShortcut {
       message.member === "NameOwnerChanged" &&
       message.body[0] === PORTAL
     ) {
-      if (this.owner && message.body[1] === this.owner) this.portalGone();
+      // An unknown owner means a lookup is in flight, which this change may have made stale.
+      if (!this.owner || message.body[1] === this.owner) this.portalGone();
       return;
     }
     if (!this.owner || message.sender !== this.owner) return;
@@ -384,7 +385,7 @@ export class PortalCaptureShortcut {
     });
   }
 
-  private async initialize(first: boolean) {
+  private async initialize(connection: number, first: boolean) {
     const trigger = this.trigger;
     if (!process.env.FLATPAK_ID && !process.env.SNAP) {
       await this.call({
@@ -419,6 +420,7 @@ export class PortalCaptureShortcut {
       signature: "s",
       body: [PORTAL],
     });
+    if (connection !== this.connection) return;
     this.owner = string(owner.body[0]);
     this.namespace = `${PATH}/request/${owner.destination.slice(1).replaceAll(".", "_")}/`;
     const version = await this.call({
