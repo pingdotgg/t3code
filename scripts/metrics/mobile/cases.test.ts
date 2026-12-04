@@ -6,6 +6,7 @@ import {
   confirmBackgrounded,
   isAppBackgroundedInAppstate,
   isSuspendedInspectorError,
+  coldReopenPainted,
   shouldStopReopenProfile,
 } from "./cases.ts";
 
@@ -162,4 +163,23 @@ it("keeps profiling reopen-cold-thread until thread-fresh rather than stopping a
       messages: 5,
     }),
   ).toBe(false);
+});
+
+it("holds a cold reopen round for its paint milestone after the data is live", () => {
+  const fresh = {
+    case: "reopen-cold-thread",
+    round: 1,
+    splashMs: 560,
+    homeRowsMs: null,
+    contentMs: null,
+    connectedMs: 327,
+    shellMs: 331,
+    freshMs: 331,
+  };
+  // The thread went fresh at 331 ms, before its rows painted: the round must not end yet.
+  expect(coldReopenPainted(fresh, "thread")).toBe(false);
+  expect(coldReopenPainted({ ...fresh, contentMs: 1122 }, "thread")).toBe(true);
+  expect(coldReopenPainted({ ...fresh, contentMs: 1122, splashMs: null }, "thread")).toBe(false);
+  expect(coldReopenPainted({ ...fresh, freshMs: null }, "home")).toBe(false);
+  expect(coldReopenPainted({ ...fresh, freshMs: null, homeRowsMs: 613 }, "home")).toBe(true);
 });

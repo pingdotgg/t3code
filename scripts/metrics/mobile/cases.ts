@@ -220,6 +220,8 @@ const openThread = Effect.fn("metrics.openThread")(function* (
 });
 
 const REOPEN_TIMEOUT_MS = 45_000;
+// Live data can land before the first paint; a paint that never comes must not hold the round.
+const REOPEN_PAINT_GRACE_MS = 5_000;
 const BACKGROUND_TIMEOUT_MS = 6_000;
 
 /**
@@ -343,6 +345,12 @@ export const confirmBackgrounded = Effect.fn("metrics.confirmBackgrounded")(func
   }
 });
 
+/** Whether a cold reopen's paint milestones are in: the splash is gone and the rows are on screen. */
+export function coldReopenPainted(reopen: Reopen, surface: "home" | "thread"): boolean {
+  if (reopen.splashMs === null) return false;
+  return surface === "home" ? (reopen.homeRowsMs ?? null) !== null : reopen.contentMs !== null;
+}
+
 /** Stop predicate for `--profile` during cold and warm reopen cases. */
 export function shouldStopReopenProfile(
   name: "reopen-cold" | "reopen-cold-thread" | "reopen-warm" | "reopen-warm-thread",
@@ -464,21 +472,28 @@ const reopenCold = (name: "reopen-cold" | "reopen-cold-thread") =>
       reopenOf(current, { case: name, round: ctx.round }, reopenInput);
     const deadline = (yield* Clock.currentTimeMillis) + REOPEN_TIMEOUT_MS;
     let result: Reopen | null = null;
+    let liveSince: number | null = null;
     while ((yield* Clock.currentTimeMillis) < deadline) {
       // The inspector is gone until the relaunched app attaches to Metro again.
       timeline = yield* readTimeline(device).pipe(Effect.orElseSucceed(() => timeline));
       result = timeline && measured(timeline);
-      if (result && result.freshMs !== null) break;
       // A phone opens Home after a cold start, so only its thread list can go live. The thread
       // case waits for its thread, which mounts after the list is live when the layout metrics
       // arrive late.
-      if (
-        sends &&
-        result &&
-        result.shellMs !== null &&
-        (yield* device.state).route?.name === "Home"
-      )
-        break;
+      const surface =
+        result === null
+          ? null
+          : result.freshMs !== null
+            ? "thread"
+            : sends && result.shellMs !== null && (yield* device.state).route?.name === "Home"
+              ? "home"
+              : null;
+      if (result !== null && surface !== null) {
+        if (coldReopenPainted(result, surface)) break;
+        const now = yield* Clock.currentTimeMillis;
+        liveSince ??= now;
+        if (now - liveSince >= REOPEN_PAINT_GRACE_MS) break;
+      }
       yield* Effect.sleep("500 millis");
     }
     const start = timeline?.marks.findLast((entry) => entry.mark === "js-start")?.at;
