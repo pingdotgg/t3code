@@ -18,6 +18,7 @@ import * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerConfig from "../config.ts";
+import { readAgentScopeMemoryPolicy } from "../fork/agentScopeMemoryLimits.ts";
 import { prepareAgentParentSliceProperties } from "../fork/agentScopeTasksMax.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderProcesses from "./providerProcesses.ts";
@@ -222,6 +223,9 @@ export const make = Effect.gen(function* () {
         Effect.map((text) => /^SwapTotal:\s*0 kB$/m.exec(text) === null),
         Effect.orElseSucceed(() => true),
       );
+      const memoryPolicy = yield* readAgentScopeMemoryPolicy(hostEnvironment);
+      const sliceLimits = (total: number, hasSwap: boolean) =>
+        memoryPolicy.resolveSliceLimits(agentSliceMemoryLimits(total, hasSwap), total);
       let appliedTotal: number | undefined;
       let appliedHasSwap: boolean | undefined;
       const memoryLimitsLock = yield* Semaphore.make(1);
@@ -230,7 +234,7 @@ export const make = Effect.gen(function* () {
           const total = NodeOS.totalmem();
           const hasSwap = yield* readHasSwap;
           if (total === appliedTotal && hasSwap === appliedHasSwap) return;
-          const limits = agentSliceMemoryLimits(total, hasSwap);
+          const limits = sliceLimits(total, hasSwap);
           const applied = yield* setProperties(AGENT_SLICE, [
             `MemoryHigh=${limits.high}`,
             `MemoryMax=${limits.max}`,
@@ -259,9 +263,12 @@ export const make = Effect.gen(function* () {
           properties: AGENTS_PARENT_PROPERTIES,
         }),
       );
+      const initialTotal = NodeOS.totalmem();
+      const initialScopeMemoryMax = memoryPolicy.scopeMemoryMax(initialTotal);
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
-        ...agentSliceMemoryLimits(NodeOS.totalmem(), yield* readHasSwap),
+        ...sliceLimits(initialTotal, yield* readHasSwap),
+        ...(initialScopeMemoryMax === undefined ? {} : { scopeMemoryMax: initialScopeMemoryMax }),
         oomPolicy: supportsOomPolicy,
       });
       return {
@@ -270,6 +277,7 @@ export const make = Effect.gen(function* () {
         runtimeDir,
         supportsOomPolicy,
         applyMemoryLimits,
+        scopeMemoryProperties: () => memoryPolicy.scopeProperties(NodeOS.totalmem()),
       };
     }),
   );
@@ -520,6 +528,7 @@ export const make = Effect.gen(function* () {
         // unload the unit even when it fails.
         options: [
           ...SCOPE_OPTIONS,
+          ...scope.scopeMemoryProperties(),
           ...(scope.supportsOomPolicy
             ? [`--property=OOMPolicy=${continuing ? "continue" : "stop"}`]
             : []),
