@@ -1399,8 +1399,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     projectSelectionRequired ||
     environmentUnavailable !== null ||
     !hasMessageToSend;
-  // Merge note: Resume lives in the timeline. On conflict, drop any `showResumeAction` /
-  // "Resume thread" branch and keep every other branch the other side adds (such as "Queue message").
   const collapsedComposerPrimaryActionLabel = composerSendHeld
     ? gt`Sending when ready`
     : props.resumeCompactionTokens !== null && !props.keepFullHistory

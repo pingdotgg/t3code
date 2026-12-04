@@ -396,9 +396,6 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
           <StageBackdropButtonArt variant={stageBackdropVariant} />
         </span>
       ) : null}
-      {/* Merge note: the queue icon's condition is `hasSendableContent && isQueuing`; isQueuing covers
-          every queuing reason, so drop other variants. Keep the other side's icon for a
-          queued-message edit. */}
       {isBusyOrHeld ? (
         <Spinner size="sm" aria-hidden="true" />
       ) : isEditingQueuedMessage ? (
