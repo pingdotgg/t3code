@@ -603,8 +603,8 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   readonly pendingTask: PendingNewTask;
   readonly selected?: boolean;
   readonly project: EnvironmentProject | null;
-  /** The project whose icon the row shows when its own checkout has none. */
-  readonly projectIconFallback: EnvironmentProject | null;
+  /** Projects whose icons the row tries, in order, when its own checkout has none. */
+  readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
   readonly pane?: "screen" | "sidebar";
@@ -700,7 +700,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
               size={projectIconSize}
               projectTitle={props.project.title}
               workspaceRoot={props.project.workspaceRoot}
-              fallbackProjects={props.projectIconFallback ? [props.projectIconFallback] : []}
+              fallbackProjects={props.projectIconFallbacks ?? []}
             />
           </View>
         ) : null}
@@ -901,8 +901,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly snoozePresetMinute: string | undefined;
   readonly resolvedSnoozePresets: ReadonlyArray<SnoozePreset> | undefined;
   readonly project: EnvironmentProject | null;
-  /** The project whose icon the row shows when its own checkout has none. */
-  readonly projectIconFallback: EnvironmentProject | null;
+  /** Projects whose icons the row tries, in order, when its own checkout has none. */
+  readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly providers: ReadonlyArray<ThreadListProvider> | undefined;
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
@@ -1567,7 +1567,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       ? primaryAction.swipeHint
       : primaryAction.swipeSnoozeHint;
 
-  const projectIconFallbacks = props.projectIconFallback ? [props.projectIconFallback] : [];
+  const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const rowItemContent: ThreadRowItemContent = {
     environmentId: thread.environmentId,
     title: thread.title,

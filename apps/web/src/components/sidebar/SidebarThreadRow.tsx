@@ -692,8 +692,8 @@ type SidebarThreadRowProps = {
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
   project: EnvironmentProject | null;
-  /** The project whose icon the row shows when its own checkout has none. */
-  projectIconFallback?: EnvironmentProject | null;
+  /** Projects whose icons the row tries, in order, when its own checkout has none. */
+  projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
   projectDisplayName: string | null;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
   timestampFormat: TimestampFormat;
@@ -1005,7 +1005,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ? getTriggerDisplayModelName(selectedModel, providerEntry?.driverKind)
     : thread.modelSelection.model;
 
-  const projectIconFallbacks = props.projectIconFallback ? [props.projectIconFallback] : [];
+  const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const detailsTooltip = (
     <SidebarThreadTooltip
       thread={checkoutThread}
@@ -2184,7 +2184,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
   isSettled: boolean;
   thread: SidebarThreadSummary;
   project: EnvironmentProject | null;
-  projectIconFallback?: EnvironmentProject | null;
+  projectIconFallbacks?: ReadonlyArray<EnvironmentProject> | undefined;
   projectDisplayName: string | null;
   environmentLabel: string | null;
   environmentMachine: EnvironmentMachineKind;
@@ -2246,7 +2246,7 @@ export const SidebarSearchResultRow = memo(function SidebarSearchResultRow(props
     gitStatus.data,
   );
   const checkoutThread = withoutRemovedCheckout(thread, visibleGitStatus, props.project);
-  const projectIconFallbacks = props.projectIconFallback ? [props.projectIconFallback] : [];
+  const projectIconFallbacks = props.projectIconFallbacks ?? [];
   const branchMismatch = resolveLocalCheckoutBranchMismatch({
     effectiveEnvMode: thread.worktreePath === null ? "local" : "worktree",
     activeWorktreePath: thread.worktreePath,

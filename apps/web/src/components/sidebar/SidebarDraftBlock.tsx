@@ -78,6 +78,7 @@ const EMPTY_COMPOSER_PARTS = {
 
 const EMPTY_ENVIRONMENT_IDS: ReadonlyArray<EnvironmentId> = [];
 const EMPTY_WANTED_THREAD_KEYS: ReadonlySet<string> = new Set();
+const EMPTY_PROJECTS: ReadonlyArray<EnvironmentProject> = [];
 
 /** Terminal labels for draft threads; an unsent draft stays listed while it has a terminal. */
 export function useDraftTerminalLabels(): ReadonlyMap<string, string> {
@@ -126,7 +127,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
   composer: ComposerThreadDraftState | null;
   terminalLabel: string | null;
   project: ProjectFaviconProject | null;
-  projectIconFallback: ProjectFaviconProject | null;
+  projectIconFallbacks: ReadonlyArray<ProjectFaviconProject>;
   projectDisplayName: string | null;
   isActive: boolean;
   jumpLabel: string | null;
@@ -234,7 +235,7 @@ const SidebarDraftRow = memo(function SidebarDraftRow(props: {
             {props.project ? (
               <ProjectFavicon
                 project={props.project}
-                fallbackProjects={props.projectIconFallback ? [props.projectIconFallback] : []}
+                fallbackProjects={props.projectIconFallbacks}
                 className="size-4 shrink-0"
               />
             ) : null}
@@ -339,7 +340,7 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
   terminalLabels: ReadonlyMap<string, string>;
   jumpLabelByDraftId: ReadonlyMap<DraftId, string> | null;
   projectByKey: ReadonlyMap<string, EnvironmentProject>;
-  projectIconFallbackByKey?: ReadonlyMap<string, EnvironmentProject>;
+  projectIconFallbacksByKey?: ReadonlyMap<string, ReadonlyArray<EnvironmentProject>>;
   projectDisplayNameByKey: ReadonlyMap<string, string>;
   routeDraftId: string | null;
   layout: SidebarRowLayout;
@@ -381,7 +382,9 @@ export const SidebarDraftBlock = memo(function SidebarDraftBlock(props: {
             composer={composer}
             terminalLabel={draftTerminalLabel(session, props.terminalLabels)}
             project={props.projectByKey.get(projectKey) ?? null}
-            projectIconFallback={props.projectIconFallbackByKey?.get(projectKey) ?? null}
+            projectIconFallbacks={
+              props.projectIconFallbacksByKey?.get(projectKey) ?? EMPTY_PROJECTS
+            }
             projectDisplayName={props.projectDisplayNameByKey.get(projectKey) ?? null}
             isActive={draftId === props.routeDraftId}
             jumpLabel={props.jumpLabelByDraftId?.get(draftId) ?? null}
