@@ -528,8 +528,10 @@ export const BinaryPreviewNoDeps = Html.component({
       disabled: boolean,
       onPress: BinaryPreviewMessage,
       node: LucideIconNode,
+      // Keeps a button that disables itself while the next page loads from dropping keyboard focus.
+      focusableWhenDisabled = false,
     ) =>
-      Button(h, { variant: "ghost", size: "icon-xs", disabled, onPress })
+      Button(h, { variant: "ghost", size: "icon-xs", disabled, focusableWhenDisabled, onPress })
         .attr("aria-label", label)
         .attr("title", label)
         .children(icon(node));
@@ -589,6 +591,7 @@ export const BinaryPreviewNoDeps = Html.component({
                   model.busy || model.page === 0,
                   BinaryPreviewMessage.PressedPreviousRows(),
                   ChevronLeft,
+                  true,
                 ),
                 h.span
                   .class("shrink-0 tabular-nums")
@@ -609,6 +612,7 @@ export const BinaryPreviewNoDeps = Html.component({
                   model.busy || (model.page + 1) * SQLITE_PAGE_SIZE >= table.count,
                   BinaryPreviewMessage.PressedNextRows(),
                   ChevronRight,
+                  true,
                 ),
               ),
             h.div
