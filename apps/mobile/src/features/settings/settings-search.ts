@@ -129,6 +129,7 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`queue`,
     msg({ context: "settings search keyword" })`steer`,
     msg({ context: "settings search keyword" })`while the agent is running`,
+    msg({ context: "settings search keyword" })`quick prompt`,
   ],
   SettingsArchive: [
     msg({ context: "settings search keyword" })`archive`,
@@ -170,6 +171,8 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`fast worktree checkout`,
     msg({ context: "settings search keyword" })`clone cache`,
     msg({ context: "settings search keyword" })`agent feedback`,
+    msg({ context: "settings search keyword" })`suggest next prompt`,
+    msg({ context: "settings search keyword" })`prompt suggestions`,
   ],
   SettingsEnvironmentMaintenance: [
     msg({ context: "settings search keyword" })`updates`,

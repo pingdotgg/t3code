@@ -2,7 +2,7 @@ import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult } from "effect/reactivity";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { Platform, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -45,12 +45,28 @@ export function SettingsFollowUpRouteScreen() {
     ? (preferencesResult.value.quickPrompt ?? "")
     : "";
   const [draftQuickPrompt, setDraftQuickPrompt] = useState<string | null>(null);
+  const pendingQuickPromptRef = useRef<string | null>(null);
+  const handleQuickPromptChange = (text: string) => {
+    pendingQuickPromptRef.current = text;
+    setDraftQuickPrompt(text);
+  };
   const commitQuickPrompt = () => {
-    if (draftQuickPrompt === null) return;
-    const next = draftQuickPrompt.trim();
+    const pending = pendingQuickPromptRef.current;
+    if (pending === null) return;
+    pendingQuickPromptRef.current = null;
     setDraftQuickPrompt(null);
+    const next = pending.trim();
     if (next !== savedQuickPrompt) void savePreferences({ quickPrompt: next });
   };
+  const flushQuickPromptOnUnmount = useEffectEvent(() => {
+    const pending = pendingQuickPromptRef.current;
+    if (pending === null) return;
+    pendingQuickPromptRef.current = null;
+    const next = pending.trim();
+    if (next !== savedQuickPrompt) void savePreferences({ quickPrompt: next });
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- flushes an edited quick prompt to preferences when leaving the screen without blurring first
+  useEffect(() => () => flushQuickPromptOnUnmount(), []);
 
   const content = (
     <ScrollView
@@ -88,7 +104,7 @@ export function SettingsFollowUpRouteScreen() {
             className="min-h-11 rounded-xl border-continuous bg-card px-3 text-base text-foreground"
             value={draftQuickPrompt ?? savedQuickPrompt}
             placeholder={gt`e.g. where are we at?`}
-            onChangeText={setDraftQuickPrompt}
+            onChangeText={handleQuickPromptChange}
             onBlur={commitQuickPrompt}
             onSubmitEditing={commitQuickPrompt}
             returnKeyType="done"
