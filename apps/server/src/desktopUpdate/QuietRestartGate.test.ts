@@ -5,9 +5,12 @@ import {
 } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 
+import * as Admission from "./QuietRestartAdmission.ts";
 import {
   evaluateQuietRestartQuorum,
   isRemoteConnectedClientSession,
@@ -147,31 +150,100 @@ describe("QuietRestartGate", () => {
     () =>
       Effect.gen(function* () {
         const markerPublishes = yield* Ref.make(0);
-        const gate = yield* makeWithDeps({
-          hasActiveRun: Effect.succeed(false),
-          remoteClientCount: Effect.succeed(0),
-          hasRunningTerminalSubprocess: Effect.succeed(false),
-          publishUpdateMarker: Ref.update(markerPublishes, (n) => n + 1),
-          serverVersion: "1.41.0",
-        });
+        const admission = yield* Admission.make();
+        const gate = yield* makeWithDeps(
+          {
+            hasActiveRun: Effect.succeed(false),
+            remoteClientCount: Effect.succeed(0),
+            hasRunningTerminalSubprocess: Effect.succeed(false),
+            publishUpdateMarker: Ref.update(markerPublishes, (n) => n + 1),
+            serverVersion: "1.41.0",
+          },
+          admission,
+        );
 
-        const res = yield* gate.probe({
+        const request = {
           version: 1,
           type: "quietRestartProbe",
           requestId: "req-full",
           targetVersion: "1.42.0",
           targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
-          allowUiOnlyDetach: true,
-        });
+          allowUiOnlyDetach: false,
+        } as const;
+
+        const busy = yield* admission.admit("active_run", gate.probe(request));
+        assert.equal(busy.admitted, false);
+        assert.deepEqual(busy.blockers, ["active_run"]);
+
+        const res = yield* gate.probe(request);
 
         assert.equal(res.admitted, true);
         assert.equal(res.mode, "full");
         assert.equal(yield* Ref.get(markerPublishes), 1);
         assert.equal(yield* gate.isDraining, true);
 
+        for (const kind of ["active_run", "terminal_process", "remote_client"] as const) {
+          const work = admission.admit(kind, Effect.succeed("started"));
+          const refusal = yield* Effect.flip(work);
+          assert.instanceOf(refusal, Admission.QuietRestartDrainingError);
+        }
+
+        yield* gate.releaseLease("another-request");
+        assert.equal(yield* gate.isDraining, true);
         yield* gate.releaseLease("req-full");
         assert.equal(yield* gate.isDraining, false);
+        for (const kind of ["active_run", "terminal_process", "remote_client"] as const) {
+          assert.equal(yield* admission.admit(kind, Effect.succeed("started")), "started");
+        }
       }),
+  );
+
+  it.effect("fences admission from the final idle sample through backend stop", () =>
+    Effect.gen(function* () {
+      const admission = yield* Admission.make();
+      const idleSampled = yield* Deferred.make<void>();
+      const continueProbe = yield* Deferred.make<void>();
+      const workStarted = yield* Ref.make(false);
+      const gate = yield* makeWithDeps(
+        {
+          hasActiveRun: Deferred.succeed(idleSampled, undefined).pipe(
+            Effect.andThen(Deferred.await(continueProbe)),
+            Effect.as(false),
+          ),
+          remoteClientCount: Effect.succeed(0),
+          hasRunningTerminalSubprocess: Effect.succeed(false),
+          publishUpdateMarker: Effect.void,
+        },
+        admission,
+      );
+
+      const probe = yield* gate
+        .probe({
+          version: 1,
+          type: "quietRestartProbe",
+          requestId: "stop",
+          targetVersion: "1.42.0",
+          targetProtocolVersion: ORCHESTRATION_PROTOCOL_VERSION,
+          allowUiOnlyDetach: false,
+        })
+        .pipe(Effect.forkScoped);
+      yield* Deferred.await(idleSampled);
+      const work = admission.admit("active_run", Ref.set(workStarted, true));
+      const competingRun = yield* Effect.flip(work).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.succeed(continueProbe, undefined);
+
+      assert.equal((yield* Fiber.join(probe)).mode, "full");
+      assert.instanceOf(yield* Fiber.join(competingRun), Admission.QuietRestartDrainingError);
+      assert.instanceOf(yield* Effect.flip(work), Admission.QuietRestartDrainingError);
+      assert.isFalse(yield* Ref.get(workStarted));
+
+      // The desktop abandoned the stop, so its matching release reopens admission.
+      yield* gate.releaseLease("stop");
+      yield* work;
+      assert.isTrue(yield* Ref.get(workStarted));
+    }),
   );
 
   it.effect(

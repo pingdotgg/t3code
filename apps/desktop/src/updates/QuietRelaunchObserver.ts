@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type DesktopQuietRelaunchStatus,
@@ -8,6 +9,7 @@ import {
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FiberHandle from "effect/FiberHandle";
 import * as FileSystem from "effect/FileSystem";
@@ -17,7 +19,6 @@ import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Scope from "effect/Scope";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Stream from "effect/Stream";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
@@ -167,7 +168,6 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
     const settleDelay = deps.settleDelay ?? settleDelayForState;
     const allowUiOnlyDetach = deps.allowUiOnlyDetach ?? true;
     const targetProtocolVersion = deps.targetProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION;
-    const probeCounter = yield* Ref.make(0);
 
     const publishState = (input: {
       readonly automation: DesktopUpdateAutomationMode;
@@ -228,59 +228,65 @@ export const makeQuietRelaunchController = Effect.fn("desktop.quietRelaunch.make
         { concurrency: "unbounded" },
       );
 
-      const seq = yield* Ref.updateAndGet(probeCounter, (n) => n + 1);
-      const requestId = `quiet-relaunch-${seq}`;
+      const requestId = `quiet-relaunch-${randomUUID()}`;
+      yield* Effect.gen(function* () {
+        const serverDecision = hasLocalBackend
+          ? yield* deps.probeServer({
+              requestId,
+              targetVersion: downloadedVersion,
+              targetProtocolVersion,
+              allowUiOnlyDetach,
+            })
+          : Option.none<DesktopTelemetryQuietRestartProbeResult>();
 
-      const serverDecision = hasLocalBackend
-        ? yield* deps.probeServer({
-            requestId,
-            targetVersion: downloadedVersion,
-            targetProtocolVersion,
-            allowUiOnlyDetach,
-          })
-        : Option.none<DesktopTelemetryQuietRestartProbeResult>();
+        // Re-verify occlusion right before executing in case a window appeared during the probe.
+        const stillOccluded = yield* deps.isOccluded;
+        const plan = resolveDesktopQuietRelaunchPlan({
+          occluded: stillOccluded,
+          activeTunnelCount,
+          serverDecision,
+          hasLocalBackend,
+          allowUiOnlyDetach,
+          targetProtocolVersion,
+        });
 
-      // Re-verify occlusion right before executing in case a window appeared during the probe.
-      const stillOccluded = yield* deps.isOccluded;
-      const plan = resolveDesktopQuietRelaunchPlan({
-        occluded: stillOccluded,
-        activeTunnelCount,
-        serverDecision,
-        hasLocalBackend,
-        allowUiOnlyDetach,
-        targetProtocolVersion,
-      });
+        if (plan.kind === "defer") {
+          yield* publishState({
+            automation,
+            armed: true,
+            mode: null,
+            blockers: plan.blockers,
+            detachedBackendVersion,
+          });
+          return false;
+        }
 
-      if (plan.kind === "defer") {
+        yield* publishState({
+          automation,
+          armed: true,
+          mode: plan.mode,
+          blockers: plan.blockers,
+          detachedBackendVersion,
+        });
+
         if (
+          plan.mode === "ui-only" &&
           Option.isSome(serverDecision) &&
-          serverDecision.value.admitted &&
           serverDecision.value.mode === "full"
         ) {
           yield* deps.releaseServerLease(requestId);
         }
-        yield* publishState({
-          automation,
-          armed: true,
-          mode: null,
-          blockers: plan.blockers,
-          detachedBackendVersion,
-        });
-        return;
-      }
-
-      yield* publishState({
-        automation,
-        armed: true,
-        mode: plan.mode,
-        blockers: plan.blockers,
-        detachedBackendVersion,
-      });
-
-      const started = yield* deps.executeQuietInstall(plan.mode, downloadedVersion, serverDecision);
-      if (!started && Option.isSome(serverDecision) && serverDecision.value.mode === "full") {
-        yield* deps.releaseServerLease(requestId);
-      }
+        // Cancellation must wait for a full install's backend stop before releasing its fence.
+        const install = deps.executeQuietInstall(plan.mode, downloadedVersion, serverDecision);
+        const started = yield* plan.mode === "full" ? Effect.uninterruptible(install) : install;
+        return started && plan.mode === "full";
+      }).pipe(
+        Effect.onExit((exit) =>
+          hasLocalBackend && (!Exit.isSuccess(exit) || !exit.value)
+            ? deps.releaseServerLease(requestId)
+            : Effect.void,
+        ),
+      );
     });
 
     const scheduleCheck: Effect.Effect<void> = Effect.gen(function* () {
@@ -386,7 +392,6 @@ export const listen: Effect.Effect<
   | ElectronWindow.ElectronWindow
   | FileSystem.FileSystem
   | Path.Path
-  | SecureRandom.SecureRandom
   | Scope.Scope
 > = Effect.gen(function* () {
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
@@ -399,7 +404,6 @@ export const listen: Effect.Effect<
   const electronApp = yield* ElectronApp.ElectronApp;
   const powerMonitor = yield* ElectronPowerMonitor.ElectronPowerMonitor;
   const electronWindow = yield* ElectronWindow.ElectronWindow;
-  const random = yield* SecureRandom.SecureRandom;
   const rolloverContext = yield* Effect.context<
     DesktopEnvironment.DesktopEnvironment | FileSystem.FileSystem | Path.Path
   >();
@@ -441,13 +445,13 @@ export const listen: Effect.Effect<
   const probeServer: QuietRelaunchControllerDeps["probeServer"] = (input) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const requestId = `${input.requestId}-${(yield* random.uuidV4()).slice(0, 8)}`;
+        const { requestId } = input;
         const resultFiber = yield* telemetry.quietRestartProbeResults.pipe(
           Stream.filter((result) => result.requestId === requestId),
           Stream.runHead,
           Effect.timeoutOption(PROBE_RESPONSE_TIMEOUT),
           Effect.map(Option.flatten),
-          Effect.forkScoped,
+          Effect.forkScoped({ startImmediately: true }),
         );
         yield* telemetry.publishQuietRestartProbe({
           version: 1,

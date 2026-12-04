@@ -4,7 +4,6 @@ import {
   ORCHESTRATION_PROTOCOL_VERSION,
   type AuthClientSession,
   type DesktopQuietRestartBlocker,
-  type DesktopQuietRestartMode,
   type DesktopQuietRestartProbeRequest,
   type DesktopTelemetryQuietRestartProbeResult,
 } from "@t3tools/contracts";
@@ -13,11 +12,9 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
-import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
@@ -29,6 +26,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as DesktopUpdateMarker from "./DesktopUpdateMarker.ts";
+import * as Admission from "./QuietRestartAdmission.ts";
 
 const encodeBackendIdleMarker = Schema.encodeEffect(
   Schema.fromJsonString(
@@ -132,11 +130,6 @@ export function evaluateQuietRestartQuorum(
   };
 }
 
-interface ActiveQuietRestartLease {
-  readonly requestId: string;
-  readonly mode: DesktopQuietRestartMode;
-}
-
 export class QuietRestartGate extends Context.Service<
   QuietRestartGate,
   {
@@ -161,47 +154,52 @@ export interface QuietRestartGateDeps {
 
 export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDeps")(function* (
   deps: QuietRestartGateDeps,
+  admission?: Admission.QuietRestartAdmission["Service"],
 ) {
-  const mutex = yield* Semaphore.make(1);
-  const activeLeaseRef = yield* Ref.make(Option.none<ActiveQuietRestartLease>());
+  const fence = admission ?? (yield* Admission.make());
+  const { mutex, lease, inFlight, isDraining } = fence;
   const pendingBackendRolloverRef = yield* Ref.make(false);
   const serverVersion = deps.serverVersion ?? packageJson.version;
   const serverProtocolVersion = deps.serverProtocolVersion ?? ORCHESTRATION_PROTOCOL_VERSION;
 
-  const isServerIdle = Effect.gen(function* () {
-    const [hasActiveRun, remoteClientCount, hasRunningTerminalSubprocess] = yield* Effect.all(
-      [deps.hasActiveRun, deps.remoteClientCount, deps.hasRunningTerminalSubprocess],
-      { concurrency: "unbounded" },
-    );
-    return !hasActiveRun && remoteClientCount === 0 && !hasRunningTerminalSubprocess;
+  const sample = Effect.all(
+    [deps.hasActiveRun, deps.remoteClientCount, deps.hasRunningTerminalSubprocess],
+    { concurrency: "unbounded" },
+  );
+  const sampleForProbe = Effect.gen(function* () {
+    const work = yield* Ref.get(inFlight);
+    // Work can hold a transaction or enter another admission path before it finishes.
+    if (work.active_run || work.remote_client || work.terminal_process) {
+      return [work.active_run > 0, work.remote_client, work.terminal_process > 0] as const;
+    }
+    return yield* sample;
   });
+  const isServerIdle = sample.pipe(
+    Effect.map(([run, clients, terminal]) => !run && clients === 0 && !terminal),
+  );
 
   const probe: QuietRestartGate["Service"]["probe"] = Effect.fn(
     "desktopUpdate.quietRestartGate.probe",
   )(function* (request) {
     return yield* mutex.withPermits(1)(
       Effect.gen(function* () {
-        const [hasActiveRun, remoteClientCount, hasRunningTerminalSubprocess] = yield* Effect.all(
-          [deps.hasActiveRun, deps.remoteClientCount, deps.hasRunningTerminalSubprocess],
-          { concurrency: "unbounded" },
-        );
+        const heldBy = yield* Ref.get(lease);
+        const [hasActiveRun, remoteClientCount, hasRunningTerminalSubprocess] =
+          yield* sampleForProbe;
 
         const decision = evaluateQuietRestartQuorum({
           requestId: request.requestId,
           targetProtocolVersion: request.targetProtocolVersion,
-          allowUiOnlyDetach: request.allowUiOnlyDetach,
+          allowUiOnlyDetach: heldBy === null && request.allowUiOnlyDetach,
           serverVersion,
           serverProtocolVersion,
-          hasActiveRun,
+          hasActiveRun: hasActiveRun || (heldBy !== null && heldBy !== request.requestId),
           remoteClientCount,
           hasRunningTerminalSubprocess,
         });
 
         if (decision.admitted && decision.mode === "full") {
-          yield* Ref.set(
-            activeLeaseRef,
-            Option.some({ requestId: request.requestId, mode: "full" }),
-          );
+          yield* Ref.set(lease, request.requestId);
           yield* Ref.set(pendingBackendRolloverRef, false);
           yield* deps.publishUpdateMarker.pipe(
             Effect.catchCause((cause) =>
@@ -223,18 +221,14 @@ export const makeWithDeps = Effect.fn("desktopUpdate.quietRestartGate.makeWithDe
     "desktopUpdate.quietRestartGate.releaseLease",
   )(function* (requestId) {
     yield* mutex.withPermits(1)(
-      Ref.update(activeLeaseRef, (current) =>
-        Option.isSome(current) && current.value.requestId === requestId ? Option.none() : current,
-      ),
+      Ref.update(lease, (current) => (current === requestId ? null : current)),
     );
   });
 
   return QuietRestartGate.of({
     probe,
     releaseLease,
-    isDraining: Ref.get(activeLeaseRef).pipe(
-      Effect.map((lease) => Option.isSome(lease) && lease.value.mode === "full"),
-    ),
+    isDraining,
     pendingBackendRollover: Ref.get(pendingBackendRolloverRef),
     isServerIdle,
   });
@@ -249,6 +243,7 @@ export const layer = Layer.effect(
     const terminalManager = yield* TerminalManager.TerminalManager;
     const events = yield* OrchestrationEventStore.OrchestrationEventStore;
     const receiver = yield* DesktopTelemetryReceiver.DesktopTelemetryReceiver;
+    const admission = yield* Admission.QuietRestartAdmission;
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
@@ -285,42 +280,41 @@ export const layer = Layer.effect(
       fileSystem.remove(idleMarkerFile, { force: true }).pipe(Effect.ignore),
     );
 
-    const gate = yield* makeWithDeps({
-      hasActiveRun: queryHasActiveRun(sql).pipe(Effect.orElseSucceed(() => true)),
-      remoteClientCount: sessionStore.listActive().pipe(
-        Effect.map((sessions) => sessions.filter(isRemoteConnectedClientSession).length),
-        Effect.orElseSucceed(() => 1),
-      ),
-      hasRunningTerminalSubprocess: terminalManager.listMetadata.pipe(
-        Effect.map((terminals) => terminals.some((terminal) => terminal.hasRunningSubprocess)),
-        Effect.orElseSucceed(() => true),
-      ),
-      publishUpdateMarker: fileSystem.makeDirectory(runtimeDir, { recursive: true }).pipe(
-        Effect.andThen(DesktopUpdateMarker.publish(markerFile)),
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.catchCause((cause) =>
-          Effect.logWarning("Could not publish update-in-progress marker for quiet restart", {
-            cause: String(cause),
-          }),
+    const gate = yield* makeWithDeps(
+      {
+        hasActiveRun: queryHasActiveRun(sql).pipe(Effect.orElseSucceed(() => true)),
+        remoteClientCount: sessionStore.listActive().pipe(
+          Effect.map((sessions) => sessions.filter(isRemoteConnectedClientSession).length),
+          Effect.orElseSucceed(() => 1),
         ),
-      ),
-    });
+        hasRunningTerminalSubprocess: terminalManager.listMetadata.pipe(
+          Effect.map((terminals) => terminals.some((terminal) => terminal.hasRunningSubprocess)),
+          Effect.orElseSucceed(() => true),
+        ),
+        publishUpdateMarker: fileSystem.makeDirectory(runtimeDir, { recursive: true }).pipe(
+          Effect.andThen(DesktopUpdateMarker.publish(markerFile)),
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.catchCause((cause) =>
+            Effect.logWarning("Could not publish update-in-progress marker for quiet restart", {
+              cause: String(cause),
+            }),
+          ),
+        ),
+      },
+      admission,
+    );
 
     if (config.mode === "desktop" && config.desktopTelemetryControlFd !== undefined) {
-      yield* receiver.quietRestartProbes.pipe(
-        Stream.runForEach((probeRequest) =>
-          gate.probe(probeRequest).pipe(
+      yield* receiver.quietRestartRequests.pipe(
+        Stream.runForEach((request) => {
+          if (request.type === "quietRestartRelease") return gate.releaseLease(request.requestId);
+          return gate.probe(request).pipe(
             Effect.flatMap((result) => receiver.sendQuietRestartProbeResult(result)),
             Effect.catchCause((cause) =>
               Effect.logWarning("Failed to handle quiet restart probe", { cause: String(cause) }),
             ),
-          ),
-        ),
-        Effect.forkScoped,
-      );
-
-      yield* receiver.quietRestartReleases.pipe(
-        Stream.runForEach((releaseRequest) => gate.releaseLease(releaseRequest.requestId)),
+          );
+        }),
         Effect.forkScoped,
       );
 

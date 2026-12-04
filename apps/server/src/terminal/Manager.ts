@@ -58,6 +58,7 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Context from "effect/Context";
+import * as QuietRestartAdmission from "../desktopUpdate/QuietRestartAdmission.ts";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -1920,6 +1921,7 @@ export const make = Effect.fn("TerminalManager.make")(function* (
 export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(function* (
   options: TerminalManagerOptions,
 ) {
+  const restartAdmission = yield* QuietRestartAdmission.optional;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const context = yield* Effect.context<never>();
@@ -3218,6 +3220,8 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             if (session.processEventDrainRunning) runFork(drainProcessEvents(session, processPid));
           }),
         ),
+        (launchSession) =>
+          restartAdmission?.admit("terminal_process", launchSession) ?? launchSession,
       ),
     );
 

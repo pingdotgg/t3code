@@ -180,6 +180,7 @@ import {
 } from "./GuestShareDecider.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
+import * as QuietRestartAdmission from "../desktopUpdate/QuietRestartAdmission.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
@@ -1743,6 +1744,7 @@ const hasRunningDelegatedTasks = (subagents: ReadonlyArray<OrchestrationV2Subage
   );
 
 const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(function* () {
+  const restartAdmission = yield* QuietRestartAdmission.optional;
   const checkpointService = yield* CheckpointServiceV2;
   const commandPolicy = yield* CommandPolicyV2;
   const contextHandoffService = yield* ContextHandoffServiceV2;
@@ -3577,12 +3579,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
+  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) => {
+    const start = startNextQueuedRunOnce(...args).pipe(
       Effect.flatMap((wakeLeftUnheld) =>
         wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
       ),
     );
+    return restartAdmission?.admit("active_run", start) ?? start;
+  };
 
   const readContinuationStartRetry = Effect.fnUntraced(function* (
     threadId: ThreadId,
@@ -17675,6 +17679,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchWithReceiptEffect: typeof dispatchCommandWithReceipt = (...args) => {
     const [command] = args;
     const dispatch = dispatchCommandWithReceipt(...args);
+    if (
+      restartAdmission &&
+      (command.type === "message.dispatch" ||
+        (command.type === "thread.create" && command.initialMessage !== undefined) ||
+        (command.type === "thread.metadata.update" && command.continuation !== undefined) ||
+        command.type === "thread.pull-request-watch.sync" ||
+        command.type === "link_request.record" ||
+        command.type === "runtime-request.respond" ||
+        command.type === "prepared-run.retry" ||
+        command.type === "prepared-run.release" ||
+        command.type === "queued-run.start" ||
+        command.type === "queue.resume" ||
+        command.type === "queued-message.promote-to-steer" ||
+        command.type === "delegated_task.request" ||
+        command.type === "delegated_task.remote.request")
+    ) {
+      return restartAdmission.admit("active_run", dispatch).pipe(
+        Effect.catchIf(
+          (cause) => cause instanceof QuietRestartAdmission.QuietRestartDrainingError,
+          (cause) =>
+            Effect.fail(
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause,
+              }),
+            ),
+        ),
+      );
+    }
     if (command.type !== "thread.stop") return dispatch;
     return dispatch.pipe(
       Effect.tap((result) =>
