@@ -34,6 +34,7 @@ import {
   type VcsStatusResult,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { persistPullRequestStats } from "./pullRequestStatsPersistence.ts";
 import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
@@ -53,6 +54,7 @@ import {
   type QueryAnswerHandler,
 } from "./runtime.ts";
 import { createPullRequestRouter } from "./pullRequestRouting.ts";
+import { resendAfterSocketLoss } from "../operations/commands.ts";
 import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -1387,7 +1389,9 @@ export function createPullRequestEnvironmentAtoms<R, E>(
     diffFileContents: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:pull-requests:diff-file-contents",
       tag: WS_METHODS.pullRequestsDiffFileContents,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsDiffFileContents, input),
+      // A read is safe to resend, and the viewer keeps a failed load, so a line link would stop.
+      execute: (input) =>
+        resendAfterSocketLoss(routedRequest(WS_METHODS.pullRequestsDiffFileContents, input)),
       scheduler: commandScheduler,
       concurrency: {
         mode: "singleFlight",
@@ -1634,6 +1638,11 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         concurrency: serialPerEnvironment,
         onSuccess: (target, registry) =>
           acceptEdit(registry, target.environmentId, labelEdit(registry, target)),
+        // The host may have applied part of a change it then rejected.
+        onSettled: (target, registry, exit) =>
+          Effect.sync(() => {
+            if (Exit.isFailure(exit)) registry.refresh(labelCandidates(target));
+          }),
       }),
       labelEdit,
     ),

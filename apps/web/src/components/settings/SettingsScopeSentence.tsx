@@ -27,6 +27,7 @@ import {
   MenuSeparator,
   MenuTrigger,
 } from "../ui/menu";
+import { PickerRowContent } from "../ui/picker-row-content";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 import { resolveSettingsScope, type SettingsScopeSearch } from "./settingsScope";
 import {
@@ -156,13 +157,15 @@ interface ScopeOption {
 function ScopeOptionLabel({ option }: { option: ScopeOption }) {
   return (
     <>
-      {option.icon}
-      <span className="min-w-0 flex-1">
-        <span className="block truncate">{option.label}</span>
-        {option.secondary ? (
-          <span className="block truncate text-xs text-muted-foreground">{option.secondary}</span>
-        ) : null}
-      </span>
+      <PickerRowContent
+        icon={option.icon}
+        title={<span className="truncate">{option.label}</span>}
+        description={
+          option.secondary ? (
+            <span className="truncate text-xs text-muted-foreground">{option.secondary}</span>
+          ) : null
+        }
+      />
       {option.offline ? (
         <span className="shrink-0 text-xs text-muted-foreground">
           <T>Offline</T>
