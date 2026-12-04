@@ -43,6 +43,15 @@ import { resolveCodexHomeLayout } from "../provider/Drivers/CodexHomeLayout.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import { expandHomePath } from "@t3tools/provider-core/server/pathExpansion";
 import { piHome, resolvePiSessionsDir } from "@t3tools/provider-pi/server/usage";
+import { resolveWorkBuddyHomeDir } from "@t3tools/provider-workbuddy/server/memory";
+import {
+  extractWorkBuddyScannerMessage,
+  extractWorkBuddySessionMeta,
+  isWorkBuddyRetainedRecord,
+  readWorkBuddyThreadNames,
+  stripWorkBuddyInjectedBlocks,
+} from "@t3tools/provider-workbuddy/server/sessions";
+import { WorkBuddySettings } from "@t3tools/provider-workbuddy/settings";
 import * as ServerSettings from "../serverSettings.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import { parseGitfileTarget } from "./worktreeContainer.ts";
@@ -128,7 +137,16 @@ const TranscriptRecord = Schema.Struct({
   id: Schema.optional(Schema.String),
   parentId: Schema.optional(Schema.NullOr(Schema.String)),
   name: Schema.optional(Schema.String),
-  timestamp: Schema.optional(Schema.String),
+  role: Schema.optional(Schema.String),
+  content: Schema.optional(Schema.Union([Schema.String, Schema.Array(TranscriptContentBlock)])),
+  title: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
+  providerData: Schema.optional(
+    Schema.Struct({
+      model: Schema.optional(Schema.String),
+    }),
+  ),
+  timestamp: Schema.optional(Schema.Union([Schema.String, Schema.Number])),
   cwd: Schema.optional(Schema.String),
   sessionId: Schema.optional(Schema.String),
   aiTitle: Schema.optional(Schema.String),
@@ -160,6 +178,7 @@ const CodexSessionIndexEntry = Schema.Struct({
 
 const decodeClaudeSettings = Schema.decodeUnknownOption(ClaudeSettings);
 const decodeCodexSettings = Schema.decodeUnknownOption(CodexSettings);
+const decodeWorkBuddySettings = Schema.decodeUnknownOption(WorkBuddySettings);
 const decodeTranscriptRecord = Schema.decodeUnknownOption(Schema.fromJsonString(TranscriptRecord));
 const decodeTranscriptValue = Schema.decodeUnknownOption(TranscriptRecord);
 const decodePiEntryLinks = Schema.decodeUnknownOption(
@@ -336,7 +355,7 @@ function extractText(
     .join("\n");
 }
 
-function normalizeTimestamp(value: string | undefined, fallback: string): string {
+function normalizeTimestamp(value: string | number | undefined, fallback: string): string {
   if (value === undefined) return fallback;
   const parsed = DateTime.make(value);
   return Option.isSome(parsed) ? DateTime.formatIso(parsed.value) : fallback;
@@ -509,10 +528,13 @@ const WAKE_ENVELOPE = /^\s*<wake(?:\s[^>]*)?>([\s\S]*?)(?:<\/wake>|$)/;
 const titleGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 function deriveTitle(source: AgentSessionSource, text: string): string | undefined {
-  const request = (source === "codex" ? text.replace(CODEX_TITLE_PREAMBLE, "") : text).replace(
-    WAKE_ENVELOPE,
-    "$1",
-  );
+  const base =
+    source === "codex"
+      ? text.replace(CODEX_TITLE_PREAMBLE, "")
+      : source === "workbuddy"
+        ? stripWorkBuddyInjectedBlocks(text)
+        : text;
+  const request = base.replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n")[0] ?? "";
   if (line.length <= 100) return line.trim() || undefined;
   // Cut between grapheme clusters so a flag or joined emoji is never left half drawn.
@@ -582,18 +604,22 @@ function parseAgentSessionRecords(
   const fallbackTimestamp = DateTime.formatIso(DateTime.makeUnsafe(input.lastActiveAtMs));
   // Claude filenames are session IDs. Codex rollout filenames include extra
   // timestamp text, so only transcript metadata can provide a resumable ID.
+  const workBuddyMeta =
+    input.source === "workbuddy"
+      ? extractWorkBuddySessionMeta(records, input.fallbackSessionId)
+      : undefined;
   let providerSessionId =
     input.source === "codex"
       ? ""
       : input.source === "pi"
         ? records.find((record) => record.type === "session")?.id?.trim() || input.fallbackSessionId
-        : (claudeFields.sessionId ?? input.fallbackSessionId);
+        : (workBuddyMeta?.sessionId ?? claudeFields.sessionId ?? input.fallbackSessionId);
   // Pi titles a session by its latest session_info on any branch; an empty name clears it.
   const title =
     input.source === "pi"
       ? records.findLast((record) => record.type === "session_info")?.name?.trim() || null
-      : (claudeFields.title ?? null);
-  let model = claudeFields.model ?? null;
+      : (workBuddyMeta?.title ?? claudeFields.title ?? null);
+  let model = workBuddyMeta?.model ?? claudeFields.model ?? null;
   let derivedTitle: string | undefined;
   // Names a session whose only request was a bare command, such as `/review`.
   let bareCommandTitle: string | undefined;
@@ -728,6 +754,29 @@ function parseAgentSessionRecords(
       );
       continue;
     }
+    if (input.source === "workbuddy") {
+      const extracted = extractWorkBuddyScannerMessage(record, {
+        isHiddenClaude: isHiddenClaudeRecord(record),
+        claudeVisibleText: () => claudeVisibleText(record),
+        extractText,
+      });
+      if (extracted === null) continue;
+      if ("modelOnly" in extracted) {
+        model = extracted.modelOnly;
+        continue;
+      }
+      if (extracted.model) model = extracted.model;
+      retainMessage(
+        {
+          role: extracted.role,
+          text: extracted.text,
+          createdAt: normalizeTimestamp(record.timestamp, fallbackTimestamp),
+          codexResponseUser: false,
+        },
+        extracted.titleText,
+      );
+      continue;
+    }
 
     if (record.type === "session_meta") {
       const sessionId = record.payload?.id?.trim() || record.payload?.session_id?.trim();
@@ -835,6 +884,16 @@ function shouldRetainDecodedRecord(
 ): boolean {
   // Any Pi entry can be a link on the active branch.
   if (source === "pi") return true;
+  if (source === "workbuddy") {
+    return isWorkBuddyRetainedRecord(record, {
+      isHiddenClaude: isHiddenClaudeRecord(record),
+      hasClaudeVisibleText:
+        (record.type === "user" || record.type === "assistant") &&
+        claudeVisibleText(record).text.length > 0,
+      extractText,
+      hasCwd: extractDecodedCwd(record) !== null,
+    });
+  }
   if (source === "claudeAgent") {
     if (isHiddenClaudeRecord(record) || (record.type !== "user" && record.type !== "assistant")) {
       return false;
@@ -1668,6 +1727,57 @@ export const make = Effect.gen(function* () {
     },
   );
 
+  const discoverWorkBuddyTranscripts = Effect.fn(
+    "AgentSessionScanner.discoverWorkBuddyTranscripts",
+  )(function* (homePath: string, providerInstanceId: ProviderInstanceId, operationBudget: number) {
+    const projectsDir = path.join(homePath, "projects");
+    let operationsRemaining = operationBudget;
+    let truncated = false;
+    const readDirectory = (directory: string) => {
+      if (operationsRemaining <= 0) {
+        truncated = true;
+        return Effect.succeed<ReadonlyArray<string>>([]);
+      }
+      operationsRemaining -= 1;
+      return listDirectory(directory);
+    };
+    const transcripts: Array<TranscriptCandidate> = [];
+    for (const entry of yield* readDirectory(projectsDir)) {
+      if (operationsRemaining <= 0) {
+        truncated = true;
+        break;
+      }
+      const entryPath = path.join(projectsDir, entry);
+      const filePaths = entry.endsWith(".jsonl")
+        ? [entryPath]
+        : (yield* readDirectory(entryPath))
+            .filter((nested) => nested.endsWith(".jsonl"))
+            .map((nested) => path.join(entryPath, nested));
+      for (const filePath of filePaths) {
+        if (operationsRemaining <= 0) {
+          truncated = true;
+          break;
+        }
+        operationsRemaining -= 1;
+        const stats = yield* statOption(filePath);
+        if (
+          Option.isSome(stats) &&
+          stats.value.type === "File" &&
+          Option.isSome(stats.value.mtime)
+        ) {
+          transcripts.push({
+            filePath,
+            mtimeMs: stats.value.mtime.value.getTime(),
+            providerInstanceId,
+            homePath,
+            identity: transcriptIdentity(filePath, stats.value),
+          });
+        }
+      }
+    }
+    return { transcripts, truncated, operationsUsed: operationBudget - operationsRemaining };
+  });
+
   const readCodexProjectRoots = Effect.fn("AgentSessionScanner.readCodexProjectRoots")(function* (
     homePath: string,
   ) {
@@ -1934,7 +2044,7 @@ export const make = Effect.gen(function* () {
     let truncated = false;
     let metadataTruncated = false;
 
-    for (const source of ["claudeAgent", "codex", "pi"] as const) {
+    for (const source of ["claudeAgent", "codex", "pi", "workbuddy"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
@@ -1989,6 +2099,17 @@ export const make = Effect.gen(function* () {
             config.value.homePath,
             environmentHome("CLAUDE_CONFIG_DIR"),
           );
+        } else if (source === "workbuddy") {
+          const config = decodeWorkBuddySettings(instance.config ?? {});
+          if (Option.isNone(config)) continue;
+          const environment = yield* mergeProviderInstanceEnvironment(
+            instance.environment,
+            hostEnvironment,
+          ).pipe(Effect.provideService(HostProcess.HomeDirectory, homeDir));
+          homePath = yield* resolveWorkBuddyHomeDir(config.value.homePath, environment).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(HostProcess.HomeDirectory, homeDir),
+          );
         } else {
           const config = decodeCodexSettings(instance.config ?? {});
           if (Option.isNone(config)) continue;
@@ -2017,7 +2138,9 @@ export const make = Effect.gen(function* () {
           ? discoverClaudeTranscripts
           : source === "codex"
             ? discoverCodexTranscripts
-            : discoverPiTranscripts;
+            : source === "workbuddy"
+              ? discoverWorkBuddyTranscripts
+              : discoverPiTranscripts;
       const shares = splitOperationBudget(MAX_DISCOVERY_OPERATIONS_PER_SOURCE, homes.length);
       const discovered: Array<{
         readonly transcripts: ReadonlyArray<TranscriptCandidate>;
@@ -2295,6 +2418,7 @@ export const make = Effect.gen(function* () {
     );
     const importedSessions = new Set<string>();
     const codexThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
+    const workBuddyThreadNamesByHome = new Map<string, ReadonlyMap<string, string>>();
     let bytesRemaining = MAX_IMPORT_BYTES;
     const decompressionBudget = { bytesRemaining: MAX_IMPORT_BYTES };
     let transcriptsRemaining = MAX_IMPORT_TRANSCRIPTS;
@@ -2460,6 +2584,12 @@ export const make = Effect.gen(function* () {
               codexThreadNamesByHome.get(candidate.homePath) ??
               (yield* readCodexThreadNames(candidate.homePath));
             codexThreadNamesByHome.set(candidate.homePath, names);
+            savedTitle = names.get(parsedThread.providerSessionId);
+          } else if (candidate.source === "workbuddy") {
+            const names =
+              workBuddyThreadNamesByHome.get(candidate.homePath) ??
+              (yield* Effect.sync(() => readWorkBuddyThreadNames(candidate.homePath)));
+            workBuddyThreadNamesByHome.set(candidate.homePath, names);
             savedTitle = names.get(parsedThread.providerSessionId);
           }
 

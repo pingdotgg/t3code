@@ -45,6 +45,7 @@ const EFFORT_CHOICES = [
   { id: "medium", label: msg({ context: "reasoning level" })`Medium`, isDefault: true },
   { id: "high", label: msg({ context: "reasoning level" })`High` },
   { id: "xhigh", label: msg({ context: "reasoning level" })`Extra High` },
+  { id: "max", label: msg({ context: "reasoning level" })`Max` },
 ] as const;
 
 export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
@@ -124,6 +125,22 @@ export const DESCRIPTOR_PRESETS_BY_KIND: Partial<
         { id: "build", label: msg({ context: "OpenCode agent name" })`Build`, isDefault: true },
         { id: "plan", label: msg({ context: "OpenCode agent name" })`Plan` },
       ],
+    },
+  ],
+  [ProviderDriverKind.make("workbuddy")]: [
+    {
+      id: "reasoningEffort",
+      label: msg({ context: "model option name" })`Reasoning`,
+      type: "select",
+      choices: EFFORT_CHOICES,
+    },
+  ],
+  [ProviderDriverKind.make("doubao")]: [
+    {
+      id: "effort",
+      label: msg({ context: "model option name" })`Reasoning`,
+      type: "select",
+      choices: EFFORT_CHOICES,
     },
   ],
 };

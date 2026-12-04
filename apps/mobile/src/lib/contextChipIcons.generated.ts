@@ -40,6 +40,10 @@ export const PROVIDER_CHIP_ICONS: Readonly<
     source: require("../../assets/context-chip-icons/provider-cursor.png"),
     tintsIcon: true,
   },
+  doubao: {
+    source: require("../../assets/context-chip-icons/provider-doubao.png"),
+    tintsIcon: true,
+  },
   fx: {
     source: require("../../assets/context-chip-icons/provider-fx.png"),
     tintsIcon: true,
@@ -60,6 +64,10 @@ export const PROVIDER_CHIP_ICONS: Readonly<
   },
   pi: {
     source: require("../../assets/context-chip-icons/provider-pi.png"),
+    tintsIcon: true,
+  },
+  workbuddy: {
+    source: require("../../assets/context-chip-icons/provider-workbuddy.png"),
     tintsIcon: true,
   },
   antigravity: {

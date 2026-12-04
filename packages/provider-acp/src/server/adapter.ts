@@ -489,6 +489,8 @@ export interface AcpAdapterV2Flavor {
     EffectAcpSchema.InitializeRequest["clientCapabilities"]
   >["_meta"];
   readonly mcpOverHttp?: boolean;
+  /** No injected MCP servers (the agent can still use its own native tools). */
+  readonly skipInjectedMcpServers?: boolean;
   /**
    * The agent has no tool search of its own, so T3 lists optional tools on demand.
    * `"proxy"` keeps a fixed core set plus `tool_search` and `tool_call` for agents that freeze tools per turn.
@@ -1257,9 +1259,26 @@ function acpMcpContext(
   deferMcpTools: boolean | "proxy" | undefined,
   callLauncher: string | undefined,
   resolveCommand: (server: string, command: string) => string = (_server, command) => command,
+  skipInjectedMcpServers?: boolean,
 ): AcpMcpContext {
   if (session === undefined) {
     return { servers: [], acpServers: [], httpServers: [] };
+  }
+  // Doubao 2.38.4 rejects T3's stdio bridge and HTTP MCP, so a flavor can opt out while keeping env.
+  if (skipInjectedMcpServers === true) {
+    return {
+      servers: [],
+      acpServers: [],
+      httpServers: [],
+      processEnvironment: {
+        T3CODE_THREAD_ID: session.threadId,
+        T3_ACP_MCP_ENDPOINT: session.endpoint,
+        T3_ACP_MCP_AUTHORIZATION: session.authorizationHeader,
+        T3_ACP_MCP_NODE: self.command,
+        ...(self.entrypoint === undefined ? {} : { T3_ACP_MCP_ENTRYPOINT: self.entrypoint }),
+        ...(callLauncher === undefined ? {} : { T3_ACP_MCP_CALL: callLauncher }),
+      },
+    };
   }
   const exposure = mcpToolExposureMode(deferMcpTools);
   const bridgeToolExposure = exposure === "deferred-proxy" ? exposure : undefined;
@@ -2618,7 +2637,15 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
   const readMcpContext = (threadId: ThreadId | null) =>
     threadId === null
       ? Effect.succeed(
-          acpMcpContext(undefined, self, flavor.mcpOverHttp, flavor.deferMcpTools, callLauncher),
+          acpMcpContext(
+            undefined,
+            self,
+            flavor.mcpOverHttp,
+            flavor.deferMcpTools,
+            callLauncher,
+            undefined,
+            flavor.skipInjectedMcpServers,
+          ),
         )
       : Effect.gen(function* () {
           const session = yield* mcpSessions.read(threadId);
@@ -2630,6 +2657,7 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             flavor.deferMcpTools,
             callLauncher,
             (server, command) => commands.get(server) ?? command,
+            flavor.skipInjectedMcpServers,
           );
         });
   const driver = flavor.driver;

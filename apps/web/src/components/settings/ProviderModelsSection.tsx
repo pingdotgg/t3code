@@ -26,6 +26,8 @@ const CUSTOM_MODEL_PLACEHOLDER_BY_KIND: Partial<Record<ProviderDriverKind, strin
   [ProviderDriverKind.make("cursor")]: "claude-sonnet-4-6",
   [ProviderDriverKind.make("opencode")]: "openai/gpt-5",
   [ProviderDriverKind.make("pi")]: "anthropic/claude-sonnet-5",
+  [ProviderDriverKind.make("workbuddy")]: "glm-5.4",
+  [ProviderDriverKind.make("doubao")]: "doubao-2.1-pro",
 };
 
 const FILTER_THRESHOLD = 8;

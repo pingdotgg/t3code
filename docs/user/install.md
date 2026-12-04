@@ -91,6 +91,8 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 | **Pi**           | Install [Pi](./providers-pi.md) (Node.js 22.19+) and run `pi` → `/login`.                                                | [Pi](./providers-pi.md)                   |
 | **Muse Code**    | Install [Muse Code](https://dev.meta.ai/docs/muse-code) and run `muse login`.                                            | [Muse Code](./providers-muse.md)          |
 | **fx**           | Install [fx](https://fx.sh) and run `fx login`.                                                                          | [fx](./providers-fx.md)                   |
+| **WorkBuddy**    | Install WorkBuddy and sign in; set the CLI paths in **Settings → Providers**.                                            | [WorkBuddy](./providers-workbuddy.md)     |
+| **Doubao**       | Install the Doubao CLI (`@bytedance/doubao-cli`) and sign in with `doubao`.                                              | [Doubao](./providers-doubao.md)           |
 | **ACP Registry** | Add GitHub Copilot and other agents in **Settings → Providers → Add provider → Show more**.                              | [ACP](./providers-acp.md)                 |
 
 - **Binary path**: If a CLI isn't on the server's `PATH` (common with version managers), set **Binary path** in the provider's settings.
@@ -115,6 +117,8 @@ T3CODE_CODEX_PROBE_TIMEOUT_MS=60000 T3CODE_CLAUDE_PROBE_TIMEOUT_MS=60000 t3 serv
 | fx           | `T3CODE_FX_PROBE_TIMEOUT_MS`           |
 | Pi           | `T3CODE_PI_PROBE_TIMEOUT_MS`           |
 | Muse Code    | `T3CODE_MUSE_PROBE_TIMEOUT_MS`         |
+| WorkBuddy    | `T3CODE_WORKBUDDY_PROBE_TIMEOUT_MS`    |
+| Doubao       | `T3CODE_DOUBAO_PROBE_TIMEOUT_MS`       |
 | OpenCode     | `T3CODE_OPENCODE_PROBE_TIMEOUT_MS`     |
 | ACP Registry | `T3CODE_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
 

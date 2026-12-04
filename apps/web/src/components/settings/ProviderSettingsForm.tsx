@@ -221,6 +221,36 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     msg("Additional CLI arguments passed to pi --mode rpc on session start."),
   ],
   [
+    "Path to the Doubao CLI executable (@bytedance/doubao-cli). Launched as `doubao acp serve`.",
+    msg(
+      "Path to the Doubao CLI executable (@bytedance/doubao-cli). Launched as `doubao acp serve`.",
+    ),
+  ],
+  ["CLI entry path", msg("CLI entry path")],
+  ["Config directory", msg("Config directory")],
+  [
+    "Path to the CodeBuddy / WorkBuddy CLI executable (or Node.js executable when CLI entry path is set).",
+    msg(
+      "Path to the CodeBuddy / WorkBuddy CLI executable (or Node.js executable when CLI entry path is set).",
+    ),
+  ],
+  [
+    "Optional path to codebuddy-lite-wb.mjs (or similar JS entrypoint) when launching through Node.js.",
+    msg(
+      "Optional path to codebuddy-lite-wb.mjs (or similar JS entrypoint) when launching through Node.js.",
+    ),
+  ],
+  [
+    "Optional WorkBuddy/CodeBuddy config directory (~/.workbuddy-ai or ~/.codebuddy) for models, sessions, and memory.",
+    msg(
+      "Optional WorkBuddy/CodeBuddy config directory (~/.workbuddy-ai or ~/.codebuddy) for models, sessions, and memory.",
+    ),
+  ],
+  [
+    "Additional CLI arguments passed to the WorkBuddy stream-json session.",
+    msg("Additional CLI arguments passed to the WorkBuddy stream-json session."),
+  ],
+  [
     "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",
     msg(
       "Scoped to one repository, project, or workspace. Create it in that item's Bitbucket settings.",

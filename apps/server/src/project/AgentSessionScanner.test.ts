@@ -496,6 +496,80 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("scans enabled WorkBuddy JSONL transcripts and groups by cwd", () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-11-26T10:01:00.000Z"));
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workBuddyHomePath = yield* makeTempDir("t3code-workbuddy-home-");
+        const workspace = yield* makeTempDir("t3code-wb-workspace-");
+
+        yield* writeTranscript({
+          filePath: path.join(workBuddyHomePath, "projects", "-wb-slug", "wb-sess-1.jsonl"),
+          contents: [
+            JSON.stringify({
+              type: "session-meta",
+              id: "wb-sess-1",
+              cwd: workspace,
+              title: "WorkBuddy feature thread",
+              model: "deepseek-v4.1",
+            }),
+            JSON.stringify({
+              type: "message",
+              id: "m1",
+              role: "user",
+              timestamp: "2026-11-26T10:00:00.000Z",
+              content: "Implement WorkBuddy adapter",
+            }),
+            JSON.stringify({
+              type: "message",
+              id: "m2",
+              parentId: "m1",
+              role: "assistant",
+              timestamp: "2026-11-26T10:00:05.000Z",
+              content: "Done implementing the native stream-json adapter.",
+            }),
+          ].join("\n"),
+          mtimeMs: Date.parse("2026-11-26T10:00:05.000Z"),
+        });
+
+        const scannerInput: ScannerTestInput = {
+          claudeHomePath,
+          codexHomePath,
+          providerInstances: {
+            [ProviderInstanceId.make("workbuddy")]: {
+              driver: ProviderDriverKind.make("workbuddy"),
+              enabled: true,
+              config: { homePath: workBuddyHomePath },
+            },
+          },
+        };
+        const result = yield* runScan(scannerInput);
+        expect(result.candidates).toEqual([
+          {
+            path: workspace,
+            title: path.basename(workspace),
+            sources: ["workbuddy"],
+            threadCount: 1,
+            lastActiveAt: "2026-11-26T10:00:05.000Z",
+            alreadyImported: false,
+            git: null,
+          },
+        ]);
+
+        const threads = yield* runRecentThreads({ ...scannerInput, workspaceRoot: workspace });
+        expect(threads).toHaveLength(1);
+        expect(threads[0]?.source).toBe("workbuddy");
+        expect(threads[0]?.title).toBe("WorkBuddy feature thread");
+        expect(threads[0]?.model).toBe("deepseek-v4.1");
+        expect(threads[0]?.messages.map((message) => [message.role, message.text])).toEqual([
+          ["user", "Implement WorkBuddy adapter"],
+          ["assistant", "Done implementing the native stream-json adapter."],
+        ]);
+      }),
+    );
+
     it.effect("returns the imported project ID through a realpath alias", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
