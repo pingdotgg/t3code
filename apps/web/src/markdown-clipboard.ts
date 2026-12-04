@@ -471,6 +471,7 @@ function serializeNode(node: Node, inTableCell = false): string {
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
       const content = escapeTablePipes(element.textContent ?? "", inTableCell);
+      if (!content) return "";
       const code = isBlockCodeElement(element, content) ? content : wrapInlineCode(content);
       return protectVerbatim(code);
     }
