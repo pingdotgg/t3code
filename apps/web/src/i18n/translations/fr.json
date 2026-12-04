@@ -18505,6 +18505,7 @@
     " peuvent y lire des valeurs par nom. Les valeurs sont lues avec la CLI op sur ce serveur au démarrage d’un fournisseur."
   ],
   "daf8daec701f0863": "Compte",
+  "dec8bec6b79e99da": "Les comptes connus de la CLI op sur ce serveur sont suggérés. Saisissez tout autre raccourci, adresse de connexion sans https:// ou ID.",
   "c3d6c8494c7d4b8f": "Le raccourci du compte, l’adresse de connexion sans https://, ou l’ID affiché par op account list.",
   "455cb08bf8dff9c6": "Valeur",
   "d80eb0fbe8db13df": ["Source de ", ["label"]],

@@ -18187,6 +18187,7 @@
     " can read values from it by name. Values are read with the op CLI on that server when a provider starts."
   ],
   "daf8daec701f0863": "Account",
+  "dec8bec6b79e99da": "Accounts the op CLI on that server knows are suggested. Type any other shorthand, sign-in address without https://, or ID.",
   "c3d6c8494c7d4b8f": "The account shorthand, sign-in address without https://, or ID that op account list shows.",
   "455cb08bf8dff9c6": "Value",
   "d80eb0fbe8db13df": [["label"], " source"],

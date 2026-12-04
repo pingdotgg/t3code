@@ -18405,6 +18405,7 @@
     " pueden leer valores de él por nombre. Los valores se leen con la CLI op en ese servidor cuando se inicia un proveedor."
   ],
   "daf8daec701f0863": "Cuenta",
+  "dec8bec6b79e99da": "Se sugieren las cuentas que conoce la CLI op en ese servidor. Escribe cualquier otro alias, dirección de inicio de sesión sin https:// o ID.",
   "c3d6c8494c7d4b8f": "La abreviatura de la cuenta, la dirección de inicio de sesión sin https:// o el ID que muestra op account list.",
   "455cb08bf8dff9c6": "Valor",
   "d80eb0fbe8db13df": ["Origen de ", ["label"]],
