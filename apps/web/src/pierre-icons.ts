@@ -345,34 +345,28 @@ function getPierreSymbolMarkupById(): ReadonlyMap<string, string> {
 
 function getOrCreatePierreSpriteSvg(): SVGSVGElement | null {
   if (typeof document === "undefined" || !document.body) return null;
-  let container = document.getElementById(PIERRE_ICON_SPRITE_ID);
-  if (!container) {
-    container = document.createElement("div");
-    container.id = PIERRE_ICON_SPRITE_ID;
-    container.setAttribute("aria-hidden", "true");
-    container.style.position = "absolute";
-    container.style.width = "0";
-    container.style.height = "0";
-    container.style.overflow = "hidden";
-    container.style.pointerEvents = "none";
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("data-icon-sprite", "");
-    svg.setAttribute("aria-hidden", "true");
-    svg.setAttribute("width", "0");
-    svg.setAttribute("height", "0");
-    container.append(svg);
-    document.body.prepend(container);
-    return svg;
-  }
-  const existingSvg = container.querySelector("svg");
-  if (existingSvg instanceof SVGSVGElement) return existingSvg;
+  const existing = document.getElementById(PIERRE_ICON_SPRITE_ID)?.firstElementChild;
+  if (existing instanceof SVGSVGElement) return existing;
+  const container = document.createElement("div");
+  container.id = PIERRE_ICON_SPRITE_ID;
+  container.setAttribute("aria-hidden", "true");
+  container.style.position = "absolute";
+  container.style.width = "0";
+  container.style.height = "0";
+  container.style.overflow = "hidden";
+  container.style.pointerEvents = "none";
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("data-icon-sprite", "");
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("width", "0");
   svg.setAttribute("height", "0");
   container.append(svg);
+  document.body.prepend(container);
   return svg;
+}
+
+export function ensurePierreIconSpriteHost(): void {
+  getOrCreatePierreSpriteSvg();
 }
 
 export function ensurePierreIconSymbol(iconName: string): void {
