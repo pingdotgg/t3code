@@ -29,6 +29,14 @@ function isInstallableDesktopUpdateState(state: DesktopUpdateState): boolean {
   );
 }
 
+/** The state still offers the version whose install did not apply on this machine. */
+export function offersNotAppliedVersion(state: DesktopUpdateState): boolean {
+  return (
+    state.notAppliedVersion !== undefined &&
+    (state.downloadedVersion ?? state.availableVersion) === state.notAppliedVersion
+  );
+}
+
 export function nextRemoteDesktopUpdateStep(
   state: DesktopUpdateState,
   attempts: RemoteDesktopUpdateAttempts,
@@ -43,10 +51,7 @@ export function nextRemoteDesktopUpdateStep(
   }
   // Reinstalling a failed version disrupts threads without updating; retries require the local user.
   // The feed may have a replacement by now, so only refuse after this request's own check.
-  if (
-    state.notAppliedVersion !== undefined &&
-    (state.downloadedVersion ?? state.availableVersion) === state.notAppliedVersion
-  ) {
+  if (offersNotAppliedVersion(state)) {
     if (attempts.checks === 0) {
       return { action: "check" };
     }
