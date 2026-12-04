@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Simulate Electron's WebContents lifecycle.
+import * as NodeEvents from "node:events";
 import * as MacPermissions from "../permissions/MacPermissions.ts";
 import { assert, it } from "@effect/vitest";
 import {
@@ -423,6 +425,8 @@ vi.mock("electron", () => {
 });
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import * as ElectronWindow from "../electron/ElectronWindow.ts";
+import { setSnapShotShortcutSuppressed } from "../ipc/methods/snapShot.ts";
 import * as DesktopClientSettings from "../settings/DesktopClientSettings.ts";
 import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopSnapShot from "./DesktopSnapShot.ts";
@@ -2022,6 +2026,54 @@ it.effect("verifies only native shortcut delivery and captures normally", () => 
       }),
     ),
     Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())),
+  );
+});
+
+it.effect("takes a SnapShot after the renderer crashes while recording its shortcut", () => {
+  const fixture = concurrentCaptureFixture("win32", false);
+  fixture.releaseAll();
+  const webContents = Object.assign(new NodeEvents.EventEmitter(), { id: 7 });
+  const window = { webContents } as Electron.BrowserWindow;
+
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const service = yield* DesktopSnapShot.make;
+      yield* service.configure(fixture.settings);
+      yield* Effect.promise(fixture.trigger);
+      assert.lengthOf(fixture.readyIds, 1);
+      yield* TestClock.adjust("200 millis");
+
+      yield* setSnapShotShortcutSuppressed
+        .handler(true, { sender: { id: webContents.id } })
+        .pipe(Effect.provideService(DesktopSnapShot.DesktopSnapShot, service));
+
+      yield* Effect.promise(fixture.trigger);
+      assert.lengthOf(fixture.readyIds, 1);
+
+      webContents.emit("render-process-gone", {}, { reason: "crashed", exitCode: 1 });
+      yield* TestClock.adjust("200 millis");
+      yield* Effect.promise(fixture.trigger);
+      assert.lengthOf(fixture.readyIds, 2);
+
+      for (const [index, rendererEvent] of ["did-navigate", "destroyed"].entries()) {
+        yield* TestClock.adjust("200 millis");
+        yield* setSnapShotShortcutSuppressed
+          .handler(true, { sender: { id: webContents.id } })
+          .pipe(Effect.provideService(DesktopSnapShot.DesktopSnapShot, service));
+        webContents.emit(rendererEvent);
+        yield* TestClock.adjust("200 millis");
+        yield* Effect.promise(fixture.trigger);
+        assert.lengthOf(fixture.readyIds, 3 + index);
+      }
+    }),
+  ).pipe(
+    Effect.provide(
+      Layer.merge(
+        fixture.layer,
+        Layer.mock(ElectronWindow.ElectronWindow)({ main: Effect.succeedSome(window) }),
+      ),
+    ),
+    Effect.ensuring(Effect.sync(fixture.reset)),
   );
 });
 
