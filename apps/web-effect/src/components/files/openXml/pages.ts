@@ -57,6 +57,25 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className = "") => 
   return element;
 };
 
+/**
+ * The scroll a page jump made. The caller already chose that page, so its scroll event must not
+ * pick one again: a jump clamped at the bottom would read as the last page.
+ */
+export function pageJumps() {
+  let jumpTop: number | undefined;
+  return {
+    jumped: (before: number, after: number) => {
+      if (after !== before) jumpTop = after;
+    },
+    /** Whether the scroll event at `top` came from the last jump, which it consumes either way. */
+    fromJump: (top: number) => {
+      const expected = jumpTop;
+      jumpTop = undefined;
+      return expected !== undefined && Math.abs(top - expected) <= 1;
+    },
+  };
+}
+
 function mountPages(
   parent: HTMLElement,
   options: {
@@ -143,8 +162,12 @@ function mountPages(
     row.row.style.height = `${row.page.height * scale}px`;
   };
 
-  const scrollToRow = (row: PageRow, y: number) =>
+  const jumps = pageJumps();
+  const scrollToRow = (row: PageRow, y: number) => {
+    const before = scroller.scrollTop;
     scroller.scrollTo({ top: row.wrapper.offsetTop + y * scaleOf(row.page, width) - 24 });
+    jumps.jumped(before, scroller.scrollTop);
+  };
 
   const mountRow = (index: number) => {
     const page = pages[index];
@@ -212,6 +235,7 @@ function mountPages(
   density.addEventListener("change", densityChanged);
 
   scroller.addEventListener("scroll", () => {
+    if (jumps.fromJump(scroller.scrollTop)) return;
     const onPageChange = options.onPageChange;
     if (!onPageChange) return;
     if (

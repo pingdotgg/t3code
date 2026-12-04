@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 
-import { followBookmarks } from "./pages.ts";
+import { followBookmarks, pageJumps } from "./pages.ts";
 
 it("a contents link followed during layout jumps once its page is laid out", async () => {
   let laidOut = false;
@@ -53,4 +53,14 @@ it("scrolling cancels a delayed contents link even after returning", async () =>
   laidOut = true;
   await bookmarks.laidOut();
   assert.deepStrictEqual(scrolls, []);
+});
+
+it("a slide jump clamped at the bottom is not read as the last slide, and a jump that did not move swallows no scroll", () => {
+  const jumps = pageJumps();
+  jumps.jumped(720, 760);
+  assert.isTrue(jumps.fromJump(760));
+  jumps.jumped(760, 760);
+  assert.isFalse(jumps.fromJump(10));
+  jumps.jumped(10, 500);
+  assert.isFalse(jumps.fromJump(200));
 });
