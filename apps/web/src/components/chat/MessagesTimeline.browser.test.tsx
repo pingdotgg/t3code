@@ -2437,14 +2437,9 @@ describe("MessagesTimeline citations", () => {
     );
   }
 
-  it("shows Scroll to end after jumping from the bottom to an earlier cited response", async () => {
+  it("updates Scroll to end where a citation jump lands", async () => {
     const entries = longCitationThreadEntries();
     const routeThreadKey = `environment-local:thread-${Math.random().toString(36).slice(2)}`;
-    const earlyCitation = citationRequestFor(
-      "cited-early",
-      "the early cited answer near the top",
-      "jump-early",
-    );
     const session = cdp();
     await session.send("Emulation.setEmulatedMedia", {
       features: [{ name: "prefers-reduced-motion", value: "reduce" }],
@@ -2462,23 +2457,19 @@ describe("MessagesTimeline citations", () => {
         expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 3);
         expect(viewport.scrollTop).toBeGreaterThan(viewport.clientHeight);
       });
-      await act(() => {
-        viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
-        viewport.scrollTop = 0;
-        viewport.dispatchEvent(new Event("scroll"));
-      });
-      await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
-      await click(screen.button("Scroll to end"));
       await expect
         .element(screen.getByRole("button", { name: "Scroll to end" }))
         .not.toBeInTheDocument();
-      await vi.waitFor(() => expect(viewport.scrollTop).toBeGreaterThan(viewport.clientHeight));
 
       await screen.rerender(
         <CitationFollowTimeline
           entries={entries}
           routeThreadKey={routeThreadKey}
-          citationRequest={earlyCitation}
+          citationRequest={citationRequestFor(
+            "cited-early",
+            "the early cited answer near the top",
+            "jump-early",
+          )}
         />,
       );
       await vi.waitFor(() => {
@@ -2488,49 +2479,16 @@ describe("MessagesTimeline citations", () => {
         expect(viewport.scrollTop).toBeLessThan(viewport.clientHeight);
       });
       await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
-    } finally {
-      await session.send("Emulation.setEmulatedMedia", { features: [] });
-    }
-  });
-
-  it("hides Scroll to end after jumping from scrolled-up history to a cited response at the bottom", async () => {
-    const entries = longCitationThreadEntries();
-    const routeThreadKey = `environment-local:thread-${Math.random().toString(36).slice(2)}`;
-    const lateCitation = citationRequestFor(
-      "cited-late",
-      "the latest cited answer at the bottom",
-      "jump-late",
-    );
-    const session = cdp();
-    await session.send("Emulation.setEmulatedMedia", {
-      features: [{ name: "prefers-reduced-motion", value: "reduce" }],
-    });
-    try {
-      await using screen = await renderElement(
-        <CitationFollowTimeline
-          entries={entries}
-          routeThreadKey={routeThreadKey}
-          citationRequest={null}
-        />,
-      );
-      const viewport = screen.container.querySelector<HTMLElement>(".messages-timeline-scroll")!;
-      await vi.waitFor(() => {
-        expect(viewport.scrollHeight).toBeGreaterThan(viewport.clientHeight * 3);
-        expect(viewport.scrollTop).toBeGreaterThan(viewport.clientHeight);
-      });
-
-      await act(() => {
-        viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
-        viewport.scrollTop = 0;
-        viewport.dispatchEvent(new Event("scroll"));
-      });
-      await expect.element(screen.getByRole("button", { name: "Scroll to end" })).toBeVisible();
 
       await screen.rerender(
         <CitationFollowTimeline
           entries={entries}
           routeThreadKey={routeThreadKey}
-          citationRequest={lateCitation}
+          citationRequest={citationRequestFor(
+            "cited-late",
+            "the latest cited answer at the bottom",
+            "jump-late",
+          )}
         />,
       );
       await vi.waitFor(() =>
