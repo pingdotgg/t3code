@@ -174,6 +174,18 @@ export class DeviceOnOtherHostError extends Schema.TaggedError<DeviceOnOtherHost
   }
 }
 
+export class DeviceListFailedError extends Schema.TaggedError<DeviceListFailedError>()(
+  "DeviceListFailedError",
+  {
+    deviceId: DeviceId,
+    hosts: Schema.Array(Schema.Struct({ ...DeviceHostName.fields, detail: Schema.String })),
+  },
+) {
+  override get message(): string {
+    return `Device ${this.deviceId} is not in the last device list, and listing devices failed on ${this.hosts.map((host) => `${hostName(host)} (${host.detail})`).join(", ")}.`;
+  }
+}
+
 export class DeviceService extends Context.Service<
   DeviceService,
   {
@@ -239,14 +251,15 @@ export class DeviceService extends Context.Service<
     /**
      * The device an id names in the last listing. Ids are unique per host, not across hosts (an
      * Android AVD name can exist on two), so a hostId decides, and without one the id has to be
-     * on a single host.
+     * on a single host. When no device in scope has the id, the one emulator running the AVD of
+     * that name on a host stands in for it, unless listing devices failed on a host in scope.
      */
     readonly locateDevice: (input: {
       readonly hostId?: DeviceHostId | undefined;
       readonly deviceId: DeviceId;
     }) => Effect.Effect<
       Option.Option<DeviceSummary>,
-      DeviceHostAmbiguousError | DeviceOnOtherHostError
+      DeviceHostAmbiguousError | DeviceOnOtherHostError | DeviceListFailedError
     >;
     /** As `locateDevice`, among the devices a thread has open. */
     readonly locateSession: (input: {
@@ -440,6 +453,9 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
 
   // Readiness phases replace the shown detail; this restores an incomplete listing's cause once ready.
   const discoveryDetails = new Map<DeviceHostId, string>();
+  // Tracks the last failed device listing per host separately from readiness so a later readiness
+  // check (without a listing) cannot mask a stale device list.
+  const failedListings = new Map<DeviceHostId, string>();
 
   const setHostStatus = (
     hostId: DeviceHostId,
@@ -618,6 +634,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       Effect.gen(function* () {
         if (!(yield* readDeviceSettings).enabled || !host || hosts.get(ready.hostId) !== host)
           return (yield* SynchronizedRef.get(stateRef)).state;
+        failedListings.delete(ready.hostId);
         if (detail && (incompletePlatforms.length > 0 || androidDiscoveryIncomplete))
           discoveryDetails.set(ready.hostId, detail);
         else discoveryDetails.delete(ready.hostId);
@@ -666,12 +683,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           const ready = yield* readinessIfSupported(host.id);
           if (ready) yield* refresh(ready);
         }).pipe(
-          Effect.catch((error) =>
-            setHostStatus(host.id, {
-              status: "failed",
-              detail: error._tag === "DeviceHostUnavailableError" ? error.reason : error.message,
-            }),
-          ),
+          Effect.catch((error) => {
+            const detail =
+              error._tag === "DeviceHostUnavailableError" ? error.reason : error.message;
+            if (hosts.get(host.id) === host) failedListings.set(host.id, detail);
+            return setHostStatus(host.id, { status: "failed", detail });
+          }),
         ),
       { concurrency: 4 },
     );
@@ -712,19 +729,25 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
 
   const retryHost: DeviceService["Service"]["retryHost"] = Effect.fn("DeviceService.retryHost")(
     function* (hostId) {
-      yield* resolveHost(hostId);
+      const host = yield* resolveHost(hostId);
       if (!(yield* readDeviceSettings).enabled) return (yield* SynchronizedRef.get(stateRef)).state;
+      let agentFailed = false;
       yield* Effect.gen(function* () {
         const ready =
-          (yield* agentReadinessIfSupported(hostId)) ?? (yield* readinessIfSupported(hostId));
+          (yield* agentReadinessIfSupported(hostId).pipe(
+            Effect.tapError(() =>
+              Effect.sync(() => {
+                agentFailed = true;
+              }),
+            ),
+          )) ?? (yield* readinessIfSupported(hostId));
         if (ready) yield* refresh(ready);
       }).pipe(
-        Effect.catch((error) =>
-          setHostStatus(hostId, {
-            status: "failed",
-            detail: error._tag === "DeviceHostUnavailableError" ? error.reason : error.message,
-          }),
-        ),
+        Effect.catch((error) => {
+          const detail = error._tag === "DeviceHostUnavailableError" ? error.reason : error.message;
+          if (!agentFailed && hosts.get(hostId) === host) failedListings.set(hostId, detail);
+          return setHostStatus(hostId, { status: "failed", detail });
+        }),
       );
       return (yield* SynchronizedRef.get(stateRef)).state;
     },
@@ -762,6 +785,8 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
           } else if (input.agentAccessEnabled === false) {
             yield* Effect.forEach(hosts.values(), (host) => host.stopAgent, { discard: true });
           }
+          failedListings.clear();
+          discoveryDetails.clear();
           yield* publish((state) => ({
             ...state,
             hostStatus: nextEnabled ? "idle" : "disabled",
@@ -789,6 +814,25 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
   ): DeviceSummary | undefined =>
     state.devices.find((device) => device.hostId === hostId && device.id === deviceId);
 
+  const findDeviceOrBootedAvd = (
+    state: DeviceServiceState,
+    hostId: DeviceHostId,
+    deviceId: DeviceId,
+    platform: DevicePlatform,
+  ): DeviceSummary | undefined => {
+    const exact = findDevice(state, hostId, deviceId);
+    if (exact || platform !== "android") return exact;
+    const byAvdName = state.devices.filter(
+      (device) =>
+        device.hostId === hostId &&
+        device.platform === "android" &&
+        !device.physical &&
+        device.booted &&
+        device.name === deviceId,
+    );
+    return byAvdName.length === 1 ? byAvdName[0] : undefined;
+  };
+
   const ensurePlatform = Effect.fn("DeviceService.ensurePlatform")(function* (
     host: DeviceHost.DeviceHost["Service"],
     platform: DevicePlatform,
@@ -809,7 +853,7 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       yield* ensurePlatform(host, input.platform);
       const ready = yield* readiness(host.id);
       let state = yield* refresh(ready);
-      let device = findDevice(state, host.id, input.deviceId);
+      let device = findDeviceOrBootedAvd(state, host.id, input.deviceId, input.platform);
       if (!device) {
         return yield* new DeviceNotFoundError({ hostId: host.id, deviceId: input.deviceId });
       }
@@ -1127,15 +1171,17 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     );
   });
 
+  const namedHost = (state: DeviceServiceState, id: DeviceHostId) => ({
+    id,
+    label: state.hosts.find((host) => host.id === id)?.label,
+  });
+
   const locate = <T extends { readonly hostId: DeviceHostId }>(
     state: DeviceServiceState,
     input: { readonly hostId?: DeviceHostId | undefined; readonly deviceId: DeviceId },
     matches: ReadonlyArray<T>,
   ): Effect.Effect<Option.Option<T>, DeviceHostAmbiguousError | DeviceOnOtherHostError> => {
-    const named = (id: DeviceHostId) => ({
-      id,
-      label: state.hosts.find((host) => host.id === id)?.label,
-    });
+    const named = (id: DeviceHostId) => namedHost(state, id);
     const onHost = matches.filter(
       (match) => input.hostId === undefined || match.hostId === input.hostId,
     );
@@ -1162,10 +1208,38 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
     "DeviceService.locateDevice",
   )(function* (input) {
     const { state } = yield* SynchronizedRef.get(stateRef);
-    return yield* locate(
-      state,
-      input,
-      state.devices.filter((device) => device.id === input.deviceId),
+    const byId = state.devices.filter((device) => device.id === input.deviceId);
+    if (byId.some((device) => input.hostId === undefined || device.hostId === input.hostId)) {
+      return yield* locate(state, input, byId);
+    }
+    // A failed or incomplete refresh keeps the previous devices, so the device may be there unlisted.
+    const failed = (
+      input.hostId === undefined ? state.hosts.map((host) => host.id) : [input.hostId]
+    ).flatMap((id) => {
+      const status = state.hostStatuses[id];
+      const incomplete =
+        Boolean(status?.incompletePlatforms?.length) || status?.androidDiscoveryIncomplete === true;
+      const detail =
+        failedListings.get(id) ??
+        (incomplete ? (discoveryDetails.get(id) ?? status?.detail) : undefined);
+      return detail !== undefined ? [{ ...namedHost(state, id), detail }] : [];
+    });
+    if (failed.length > 0) {
+      return yield* new DeviceListFailedError({ deviceId: input.deviceId, hosts: failed });
+    }
+    // A shut-down AVD is listed by its name and a running one by its adb serial.
+    const byAvdName = state.devices.filter(
+      (device) =>
+        device.platform === "android" &&
+        !device.physical &&
+        device.booted &&
+        device.name === input.deviceId,
+    );
+    const located = yield* locate(state, input, [...byId, ...byAvdName]);
+    // Several emulators running one AVD: its name picks none of them.
+    return Option.filter(
+      located,
+      (device) => byAvdName.filter((other) => other.hostId === device.hostId).length === 1,
     );
   });
 
@@ -1332,6 +1406,12 @@ export const makeWithHosts = Effect.fn("DeviceService.makeWithHosts")(function* 
       const summaries = yield* Effect.forEach(hosts.values(), (host) => host.summary);
       const unchanged = (id: DeviceHostId) =>
         hosts.has(id) && hosts.get(id) === publishedHosts.get(id);
+      for (const id of failedListings.keys()) {
+        if (!unchanged(id)) failedListings.delete(id);
+      }
+      for (const id of discoveryDetails.keys()) {
+        if (!unchanged(id)) discoveryDetails.delete(id);
+      }
       yield* publish((state) => ({
         ...state,
         hosts: summaries,
