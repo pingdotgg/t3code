@@ -649,13 +649,13 @@ export function PlanaPolicyAdminPage(): ReactNode {
                   <div>
                     <h2 className="text-sm font-medium text-foreground">
                       {scope === "user"
-                        ? `User synced overrides (${previewUserId})`
+                        ? `User overrides (${previewUserId})`
                         : "Managed Client Settings"}
                     </h2>
                     <p className="text-xs text-muted-foreground">
                       {scope === "user"
-                        ? "Overrides unlocked org defaults for this user across devices."
-                        : "Set org defaults (unlocked) or enforce locked values across Web, Desktop, and Mobile."}
+                        ? "Stored for this user. Clients do not apply user overrides yet; only the org policy reaches devices."
+                        : "Set org defaults (unlocked) or enforce locked values on Web and Desktop. Mobile enforces tool call visibility only."}
                     </p>
                   </div>
 

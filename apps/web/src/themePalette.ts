@@ -1381,17 +1381,16 @@ const BUILT_IN_THEME_DEFINITIONS: ReadonlyArray<ThemeDefinition> = BUILT_IN_THEM
 
 export function getThemeDefinition(theme: ThemePreference): ThemeDefinition | null {
   const themeId = themeIdFromPreference(theme);
+  const policyTheme = appAtomRegistry.get(policyThemeAtom);
+  const policyDefinition = policyTheme?.theme.id === themeId ? policyTheme.theme : null;
+  // A locked policy theme wins over a local or published theme that shares its id.
+  if (policyTheme?.locked && policyDefinition) return policyDefinition;
   return (
     BUILT_IN_THEME_DEFINITIONS.find((definition) => definition.id === themeId) ??
     getCustomThemes().find((definition) => definition.id === themeId) ??
     getEnvironmentThemes().find((definition) => definition.id === themeId) ??
-    policyThemeDefinition(themeId)
+    policyDefinition
   );
-}
-
-function policyThemeDefinition(themeId: string): ThemeDefinition | null {
-  const policyTheme = appAtomRegistry.get(policyThemeAtom);
-  return policyTheme?.theme.id === themeId ? policyTheme.theme : null;
 }
 
 export function themeAllowsSidebarArtwork(theme: ThemePreference): boolean {

@@ -620,4 +620,34 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       );
     }),
   );
+
+  it.effect("removing a policy with startup limits clears live rules and keeps the limits", () =>
+    Effect.gen(function* () {
+      const stateRef = yield* Ref.make<ManagedPolicyDocument | undefined>({
+        schemaVersion: 1,
+        organization: "Plana",
+        ui: { shell: "plana", hidden: ["git"] },
+        clientSettings: { language: { value: "sv", locked: true } },
+        limits: { telemetry: false },
+      });
+      const sourceLayer = Layer.succeed(
+        ManagedPolicy.PolicySource,
+        ManagedPolicy.PolicySource.of({
+          read: Ref.get(stateRef).pipe(Effect.map((document) => ({ path: "/live", document }))),
+        }),
+      );
+
+      yield* Effect.gen(function* () {
+        const policy = yield* ManagedPolicy.ManagedPolicy;
+        yield* Ref.set(stateRef, undefined);
+        yield* policy.reload;
+        assert.strictEqual(policy.summary?.ui, undefined);
+        assert.strictEqual(policy.summary?.clientSettings, undefined);
+        assert.deepEqual(policy.document?.limits, { telemetry: false });
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(ManagedPolicy.layerFromSource.pipe(Layer.provide(sourceLayer))),
+      );
+    }),
+  );
 });

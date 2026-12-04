@@ -34,11 +34,11 @@ import {
   validateSettingsRouteSearch,
 } from "../components/settings/settingsScopeNavigation";
 import {
+  firstOpenableSettingsSection,
   getSettingsSearchTargetScope,
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
   movedSettingsPath,
-  SETTINGS_SECTION_LABELS,
 } from "../components/settings/settingsSearch";
 
 function RestoreDeviceDefaultsButton({ onRestored }: { onRestored: () => void }) {
@@ -162,20 +162,14 @@ function SettingsContentLayout() {
   const { settingsSectionVisible } = usePrimaryUiSurfaces();
   const hasSecretProvidersEnvironment = useHasSecretProvidersEnvironment();
   const allowedSections = useAtomValue(globalUiPolicyAtom)?.settingsSections;
-  if (
+  const blocked =
     allowedSections !== undefined &&
     navPathname.startsWith("/settings") &&
-    !settingsSectionVisible(navPathname)
-  ) {
-    // An unknown page, or Secrets without providers, redirects away again and would loop.
-    const target =
-      allowedSections.find(
-        (section) =>
-          Object.hasOwn(SETTINGS_SECTION_LABELS, section) &&
-          (section !== "/settings/secrets" || hasSecretProvidersEnvironment),
-      ) ?? "/settings/general";
-    if (target !== navPathname) return <Navigate replace to={target} />;
-  }
+    !settingsSectionVisible(navPathname);
+  const target = blocked
+    ? firstOpenableSettingsSection(allowedSections, hasSecretProvidersEnvironment)
+    : null;
+  if (target !== null && target !== navPathname) return <Navigate replace to={target} />;
 
   return (
     <AppRouteModal label={gt`Settings`}>
@@ -185,7 +179,7 @@ function SettingsContentLayout() {
           <header className="flex h-12 shrink-0 items-center gap-3 border-b ps-5 pe-2">
             <SettingsBreadcrumb pathname={pathname} />
             <div className="ms-auto flex shrink-0 items-center gap-1">
-              {pathname === "/settings/general" ? (
+              {pathname === "/settings/general" && !blocked ? (
                 <RestoreDeviceDefaultsButton
                   onRestored={() => setRestoreSignal((value) => value + 1)}
                 />
@@ -194,9 +188,17 @@ function SettingsContentLayout() {
             </div>
           </header>
           <div key={`${contentScopeKey}:${restoreSignal}`} className="min-h-0 flex flex-1 flex-col">
-            <SettingsScopeBoundary pathname={pathname}>
-              <Outlet />
-            </SettingsScopeBoundary>
+            {blocked ? (
+              <SettingsPageContainer>
+                <p className="text-sm text-muted-foreground">
+                  <T>Your organization has not made any settings pages available here.</T>
+                </p>
+              </SettingsPageContainer>
+            ) : (
+              <SettingsScopeBoundary pathname={pathname}>
+                <Outlet />
+              </SettingsScopeBoundary>
+            )}
           </div>
         </div>
       </div>

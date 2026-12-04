@@ -1,5 +1,10 @@
-import type { EnvironmentTheme } from "@t3tools/contracts";
+import { type EnvironmentTheme, ManagedPolicyTheme } from "@t3tools/contracts";
+import { UNPUBLISHABLE_THEME_IDS } from "@t3tools/shared/themePalettes";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+
+const decodeManagedPolicyTheme = Schema.decodeUnknownExit(ManagedPolicyTheme);
 
 const publishedThemes = vi.hoisted(() => ({
   atom: null as unknown as import("effect/reactivity").Atom.Writable<ReadonlyArray<EnvironmentTheme> | null>,
@@ -54,6 +59,25 @@ describe("environment themes", () => {
     ]);
 
     expect(definitions.map((definition) => definition.id)).toEqual(["nightfall"]);
+  });
+
+  it("rejects policy themes the client could not paint", () => {
+    const accepts = (value: unknown) =>
+      Exit.isSuccess(decodeManagedPolicyTheme({ value, locked: true }));
+
+    expect(accepts(NIGHTFALL_THEME)).toBe(true);
+    for (const id of UNPUBLISHABLE_THEME_IDS) {
+      expect(accepts({ ...NIGHTFALL_THEME, id }), id).toBe(false);
+    }
+    expect(accepts({ id: "plana", name: "Plana", appearance: "dark" })).toBe(false);
+    expect(
+      accepts({
+        id: "plana",
+        name: "Plana",
+        appearance: "dark",
+        variants: { light: { canvas: "#ffffff" } },
+      }),
+    ).toBe(true);
   });
 
   it("drops published palettes with no usable colors", () => {
@@ -180,6 +204,18 @@ describe("environment themes", () => {
       stop();
       vi.unstubAllGlobals();
     }
+  });
+
+  it("resolves a locked policy theme over a published theme with the same id", () => {
+    appAtomRegistry.set(publishedThemes.atom, [
+      { ...NIGHTFALL_THEME, id: "plana", name: "Local Plana" },
+    ]);
+    appAtomRegistry.set(publishedThemes.policy, {
+      value: { ...NIGHTFALL_THEME, id: "plana", name: "Plana" },
+      locked: true,
+    });
+
+    expect(getThemeDefinition("plana")?.label).toBe("Plana");
   });
 
   it("repaints when the environment publishes themes nothing has read yet", async () => {

@@ -1,13 +1,23 @@
-import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type ManagedPolicyTheme,
+  type ServerSettings,
+} from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 const server = vi.hoisted(() => ({
   settings: null as unknown as import("effect/reactivity").Atom.Writable<ServerSettings>,
+  policy: null as unknown as import("effect/reactivity").Atom.Writable<
+    { organization: string; ui: { theme: ManagedPolicyTheme } } | undefined
+  >,
+  live: null as unknown as import("effect/reactivity").Atom.Writable<boolean>,
 }));
 vi.mock(import("../state/server"), async () => {
   const { Atom } = await import("effect/reactivity");
   const { DEFAULT_SERVER_SETTINGS } = await import("@t3tools/contracts");
   server.settings = Atom.make<ServerSettings>(DEFAULT_SERVER_SETTINGS);
+  server.policy = Atom.make(undefined) as never;
+  server.live = Atom.make(true);
   const nightfall = {
     id: "nightfall",
     name: "Nightfall",
@@ -18,7 +28,9 @@ vi.mock(import("../state/server"), async () => {
   return {
     themeServerSettingsAtom: server.settings,
     themeServerEnvironmentThemesAtom: Atom.make([nightfall]),
-    globalPolicyThemeAtom: Atom.make(undefined),
+    globalManagedPolicyAtom: server.policy,
+    globalConfigIsLiveAtom: server.live,
+    globalPolicyThemeAtom: Atom.make((get) => get(server.policy)?.ui.theme),
   } as never;
 });
 vi.mock(import("../state/primaryEnvironment"), async () => {
@@ -34,7 +46,7 @@ import {
   startDefaultThemeAdoption,
   themeSetsOwnMode,
 } from "./useDefaultTheme";
-import { getThemeSnapshot, refreshTheme } from "./useTheme";
+import { getThemeSnapshot, refreshTheme, setTheme } from "./useTheme";
 
 const BASE = {
   environmentId: "env-1",
@@ -167,6 +179,41 @@ describe("adopting both defaults together", () => {
         stopRetry();
       }
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("adopts an unlocked policy theme once per organization", () => {
+    stubWindowStorage();
+    appAtomRegistry.set(server.settings, DEFAULT_SERVER_SETTINGS);
+    const switchTo = (organization: string, id: string) =>
+      appAtomRegistry.set(server.policy, {
+        organization,
+        ui: {
+          theme: {
+            value: { id, name: id, appearance: "dark", canvas: "#1a1b26", accent: "#7aa2f7" },
+            locked: false,
+          },
+        },
+      });
+    const stop = startDefaultThemeAdoption();
+    try {
+      setTheme("light");
+      appAtomRegistry.set(server.live, false);
+      switchTo("Alpha", "alpha");
+      expect(getThemeSnapshot().theme).toBe("light");
+      appAtomRegistry.set(server.live, true);
+      expect(getThemeSnapshot().theme).toBe("alpha");
+      setTheme("light");
+      switchTo("Beta", "beta");
+      expect(getThemeSnapshot().theme).toBe("beta");
+      setTheme("light");
+      switchTo("Alpha", "alpha");
+      expect(getThemeSnapshot().theme).toBe("light");
+    } finally {
+      stop();
+      appAtomRegistry.set(server.policy, undefined);
+      appAtomRegistry.set(server.live, true);
       vi.unstubAllGlobals();
     }
   });

@@ -467,6 +467,14 @@ export const layerFromSource = Layer.effect(
     let currentSnapshot = initial;
     let currentSignature = snapshotSignature(initial);
     const startupLimits = initial.document?.limits;
+    const startupLimitsOnly: ManagedPolicyDocument | undefined =
+      initial.document?.limits === undefined
+        ? undefined
+        : {
+            schemaVersion: 1,
+            organization: initial.document.organization,
+            limits: initial.document.limits,
+          };
     const startupLimitsSignature = limitsSignature(initial.document);
     let lastWarnedLimitsSignature = startupLimitsSignature;
     const changesPubSub = yield* PubSub.unbounded<ManagedPolicySnapshot>();
@@ -490,16 +498,14 @@ export const layerFromSource = Layer.effect(
                 ),
               )
             : Effect.void;
-        if (limitsChanged && document === undefined) {
-          return warnIfNeeded.pipe(Effect.as(currentSnapshot));
-        }
-        const effectiveDocument =
-          limitsChanged && document !== undefined
-            ? (() => {
+        const effectiveDocument = !limitsChanged
+          ? document
+          : document === undefined
+            ? startupLimitsOnly
+            : (() => {
                 const { limits: _ignored, ...rest } = document;
                 return startupLimits === undefined ? rest : { ...rest, limits: startupLimits };
-              })()
-            : document;
+              })();
         return warnIfNeeded.pipe(
           Effect.andThen(
             snapshotFromDocument(path, effectiveDocument).pipe(

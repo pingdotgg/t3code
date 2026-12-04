@@ -225,9 +225,11 @@
           }
         })();
         const lockedPolicyThemeId = policyTheme?.locked === true ? policyTheme.theme.id : null;
-        // Same precedence as getThemeDefinition: saved custom themes, published ones, then policy.
+        // Same precedence as getThemeDefinition: a locked policy theme, saved custom themes,
+        // published ones, then an unlocked policy theme.
         const findCustomTheme = (themeId) => {
           if (RESERVED_THEME_IDS.includes(themeId)) return null;
+          if (lockedPolicyThemeId === themeId) return policyTheme.theme;
           return (
             findStoredTheme(CUSTOM_THEMES_STORAGE_KEY, themeId) ??
             findStoredTheme(ENVIRONMENT_THEMES_STORAGE_KEY, themeId) ??

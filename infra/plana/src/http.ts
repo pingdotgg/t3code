@@ -346,18 +346,22 @@ export const makePolicyHttpHandler = Effect.fn("makePolicyHttpHandler")(
 
     return json({ error: "Not found" }, 404);
   },
-  Effect.catchTags({
-    PolicyValidationError: (err) =>
-      Effect.succeed(HttpServerResponse.jsonUnsafe({ error: err.message }, { status: 400 })),
-    PolicyConflictError: (err) =>
-      Effect.succeed(HttpServerResponse.jsonUnsafe({ error: err.message }, { status: 412 })),
-    SecretCryptoError: (err) =>
-      Effect.succeed(HttpServerResponse.jsonUnsafe({ error: err.message }, { status: 500 })),
-    PolicyStoreError: (err) =>
-      Effect.succeed(HttpServerResponse.jsonUnsafe({ error: err.message }, { status: 500 })),
-    HttpServerError: () =>
-      Effect.succeed(
-        HttpServerResponse.jsonUnsafe({ error: "Invalid JSON request body" }, { status: 400 }),
-      ),
-  }),
+  (effect, auth) => {
+    const fail = Effect.fn("PolicyHttp.errorResponse")(function* (error: string, status: number) {
+      const request = yield* HttpServerRequest;
+      return makeResponders(buildCorsHeaders(request.headers.origin, auth.allowedOrigins)).json(
+        { error },
+        status,
+      );
+    });
+    return effect.pipe(
+      Effect.catchTags({
+        PolicyValidationError: (err) => fail(err.message, 400),
+        PolicyConflictError: (err) => fail(err.message, 412),
+        SecretCryptoError: (err) => fail(err.message, 500),
+        PolicyStoreError: (err) => fail(err.message, 500),
+        HttpServerError: () => fail("Invalid JSON request body", 400),
+      }),
+    );
+  },
 );

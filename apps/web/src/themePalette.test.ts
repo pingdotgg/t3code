@@ -19,6 +19,7 @@ import {
   installCustomTheme,
   parseThemeFile,
   parseThemeHalves,
+  policyThemeAtom,
   publishedThemeDefinitions,
   removeCustomTheme,
   replaceCustomThemeCollection,
@@ -742,7 +743,9 @@ describe("stored theme preferences", () => {
       },
     ]);
     expect(publishedTheme).toBeDefined();
-    using _environmentThemes = vi.spyOn(appAtomRegistry, "get").mockReturnValue([publishedTheme]);
+    using _environmentThemes = vi
+      .spyOn(appAtomRegistry, "get")
+      .mockImplementation((atom) => (atom === policyThemeAtom ? null : [publishedTheme]));
     vi.stubGlobal("window", {
       localStorage: {
         getItem: (key: string) =>

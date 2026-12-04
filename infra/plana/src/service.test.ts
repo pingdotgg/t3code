@@ -1,5 +1,6 @@
 import { it, assert } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
@@ -38,6 +39,31 @@ it.effect("validates policies and resolves the 5-layer cascade per user", () =>
       });
       assert.equal(saved.version, 1);
 
+      const repeated = yield* Effect.exit(
+        plane.putOrgPolicy({
+          orgId: "acme",
+          actor: "minoo@plana.se",
+          document: {
+            schemaVersion: 1,
+            organization: "Acme Fastigheter",
+            limits: {
+              providers: {
+                instances: {
+                  claudeAgent: {
+                    locked: true,
+                    environment: [
+                      { name: "HTTPS_PROXY", value: "http://one" },
+                      { name: "HTTPS_PROXY", value: "http://two" },
+                    ],
+                  },
+                },
+              },
+            },
+          },
+        }),
+      );
+      assert.isTrue(Exit.isFailure(repeated));
+
       yield* plane.putUserSettings({
         orgId: "acme",
         userId: "anna@acme.se",
@@ -57,6 +83,16 @@ it.effect("validates policies and resolves the 5-layer cascade per user", () =>
       assert.equal(effective.clientSettings.language, "sv");
       assert.equal(effective.origins.language?.origin, "org_locked");
       assert.isTrue(effective.origins.language?.locked);
+
+      const legacy = yield* plane.putUserSettings({
+        orgId: "acme",
+        userId: "bo@acme.se",
+        actor: "bo@acme.se",
+        settings: { confirmQuit: false },
+      });
+      assert.deepEqual(legacy, { confirmQuit: "direct" });
+      const legacyEffective = yield* plane.getEffectiveConfig("acme", "bo@acme.se");
+      assert.equal(legacyEffective.clientSettings.confirmQuit, "direct");
 
       // Invalid client setting key is rejected before saving.
       yield* plane
@@ -288,10 +324,15 @@ it.effect("HTTP handler enforces auth and returns 304 Not Modified on matching E
       const staleWrite = yield* runRequest({
         method: "PUT",
         url: "/v1/orgs/acme/policy",
-        headers: { authorization: "Bearer admin-secret", "if-match": '"stale-etag"' },
+        headers: {
+          authorization: "Bearer admin-secret",
+          "if-match": '"stale-etag"',
+          origin: "https://app.plana.se",
+        },
         body: { schemaVersion: 1, organization: "Acme Stale" },
       });
       assert.equal(staleWrite.status, 412);
+      assert.equal(staleWrite.headers["access-control-allow-origin"], "https://app.plana.se");
 
       const matchingWrite = yield* runRequest({
         method: "PUT",
