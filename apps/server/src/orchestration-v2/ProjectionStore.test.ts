@@ -50,6 +50,7 @@ import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { loadSubscriberShellSnapshot } from "./ShellStream.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
   buildBoundedThreadProjection,
@@ -12599,3 +12600,296 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 });
+
+it.effect(
+  "listActiveShellIndex marks threads with owed local delegate completions as mayBeLive using the covering index",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const now = DateTime.makeUnsafe("2026-10-10T12:00:00.000Z");
+      const projectId = ProjectId.make("project:owed-delivery-index");
+      const rootId = ThreadId.make("thread:owed-delivery:root");
+      yield* store.apply({
+        id: EventId.make("event:owed-delivery:root"),
+        type: "thread.created",
+        threadId: rootId,
+        occurredAt: now,
+        payload: {
+          createdBy: "user",
+          creationSource: "web",
+          id: rootId,
+          projectId,
+          title: "Root",
+          providerInstanceId,
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          activeProviderThreadId: null,
+          lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: rootId },
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+          archivedAt: null,
+          settledOverride: null,
+          settledAt: null,
+          lastVisitedAt: null,
+          deletedAt: null,
+        },
+      });
+
+      for (const deliveryState of ["claimed", "pending"] as const) {
+        const threadId = ThreadId.make(`thread:owed-delivery:${deliveryState}`);
+        const runId = RunId.make(`run:owed-delivery:${deliveryState}`);
+        const rootNodeId = NodeId.make(`node:owed-delivery:root:${deliveryState}`);
+        const taskId = NodeId.make(`node:owed-delivery:task:${deliveryState}`);
+        yield* store.apply({
+          id: EventId.make(`event:owed-delivery:thread:${deliveryState}`),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            createdBy: "agent",
+            creationSource: "server",
+            id: threadId,
+            projectId,
+            title: `Subagent ${deliveryState}`,
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: rootId,
+              relationshipToParent: "subagent",
+              rootThreadId: rootId,
+            },
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+            archivedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make(`event:owed-delivery:run:${deliveryState}`),
+          type: "run.created",
+          threadId,
+          runId,
+          nodeId: rootNodeId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`message:owed-delivery:user:${deliveryState}`),
+            rootNodeId,
+            activeAttemptId: null,
+            status: "completed",
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+            delegatedCompletion: {
+              disposition: "open",
+              nextGeneration: 2,
+              delivery: {
+                generation: 1,
+                messageId: MessageId.make(`message:owed-delivery:wake:${deliveryState}`),
+                taskIds: [taskId],
+              },
+            },
+          },
+        });
+        yield* store.apply({
+          id: EventId.make(`event:owed-delivery:task:${deliveryState}`),
+          type: "subagent.updated",
+          threadId,
+          runId,
+          nodeId: taskId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: taskId,
+            threadId,
+            runId,
+            parentNodeId: rootNodeId,
+            origin: "app_owned",
+            createdBy: "agent",
+            driver,
+            providerInstanceId,
+            providerThreadId: null,
+            childThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Finish work",
+            title: "Child work",
+            model: null,
+            completionDelivery: { state: deliveryState, observedByRunId: null },
+            status: "completed",
+            result: "done",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+          },
+        });
+        yield* store.apply({
+          id: EventId.make(`event:owed-delivery:item:${deliveryState}`),
+          type: "turn-item.updated",
+          threadId,
+          runId,
+          nodeId: taskId,
+          driver,
+          providerInstanceId,
+          occurredAt: now,
+          payload: {
+            id: TurnItemId.make(`item:owed-delivery:${deliveryState}`),
+            threadId,
+            runId,
+            nodeId: taskId,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            type: "subagent",
+            status: "completed",
+            title: "Child work",
+            startedAt: now,
+            completedAt: now,
+            updatedAt: now,
+            subagentId: taskId,
+            origin: "app_owned",
+            driver,
+            providerInstanceId,
+            childThreadId: null,
+            prompt: "Finish work",
+            result: "done",
+          },
+        });
+      }
+
+      const { statements, tracer } = traceSqlStatements();
+      const index = yield* store.listActiveShellIndex().pipe(Effect.withTracer(tracer));
+      for (const deliveryState of ["claimed", "pending"] as const) {
+        const threadId = ThreadId.make(`thread:owed-delivery:${deliveryState}`);
+        const shell = yield* store.getThreadShell(threadId);
+        assert.isNotNull(shell);
+        assert.isTrue(isLiveSubagentShell(shell!));
+        const entry = index.find((candidate) => candidate.id === threadId);
+        assert.isTrue(entry?.mayBeLive, `expected mayBeLive for ${deliveryState} owed delivery`);
+      }
+      yield* assertShellIndexCoversShells();
+
+      const indexQuery = statements.find((statement) =>
+        statement.includes("FROM orchestration_v2_projection_threads t"),
+      );
+      assert.isDefined(indexQuery);
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(
+        `EXPLAIN QUERY PLAN ${indexQuery}`,
+      ))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(plan, "COVERING INDEX orchestration_v2_projection_subagents_settled_idx");
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "listActiveShellIndex and listOlderSettledThreads keep settled workflowStep threads consistent",
+  () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("project:workflow-step-consistency");
+      const atDay = (day: number) => DateTime.makeUnsafe(Date.UTC(2026, 8, day));
+      const createSettled = (name: string, day: number, workflowStep = false) => {
+        const threadId = ThreadId.make(`thread:wf:${name}`);
+        return store.apply({
+          id: EventId.make(`event:wf:${name}`),
+          type: "thread.created",
+          threadId,
+          occurredAt: atDay(day),
+          payload: {
+            createdBy: workflowStep ? "agent" : "user",
+            creationSource: workflowStep ? "server" : "web",
+            id: threadId,
+            projectId,
+            title: name,
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: null,
+              relationshipToParent: null,
+              rootThreadId: threadId,
+              ...(workflowStep ? { workflowStep: true } : {}),
+            },
+            forkedFrom: null,
+            createdAt: atDay(day),
+            updatedAt: atDay(day),
+            archivedAt: null,
+            settledOverride: "settled",
+            settledAt: atDay(day),
+            lastVisitedAt: null,
+            deletedAt: null,
+          },
+        });
+      };
+
+      for (let day = 2; day <= 27; day += 1) {
+        yield* createSettled(`listed-${day}`, day);
+      }
+      yield* createSettled("step-old", 1, true);
+
+      const index = yield* store.listActiveShellIndex();
+      const wfEntry = index.find((entry) => entry.id === ThreadId.make("thread:wf:step-old"));
+      assert.equal(wfEntry?.lineage.workflowStep, true);
+      yield* assertShellIndexCoversShells();
+
+      const { snapshot } = yield* loadSubscriberShellSnapshot({
+        sql,
+        listShellIndex: store.listActiveShellIndex(),
+        readThreads: (threadIds) =>
+          store.readShellSnapshot({
+            location: "active",
+            ...(threadIds === undefined ? {} : { threadIds }),
+          }),
+        listProjects: Effect.succeed([]),
+        latestSequence: Effect.succeed(1),
+        options: {
+          omitIdleSubagents: true,
+          omitIdleSubagentParents: false,
+          omitOlderSettled: true,
+        },
+      });
+      assert.isDefined(snapshot.olderSettled);
+      assert.deepEqual(snapshot.olderSettled!.counts, [{ projectId, count: 1 }]);
+      const pagedCounts = yield* store.listOlderSettledThreads({
+        before: { settledAt: snapshot.olderSettled!.before },
+        limit: 0,
+      });
+      assert.deepEqual(pagedCounts.counts, snapshot.olderSettled!.counts);
+      const pagedRows = yield* store.listOlderSettledThreads({
+        before: { settledAt: snapshot.olderSettled!.before },
+        limit: 10,
+      });
+      assert.deepEqual(pagedRows.threadIds, [ThreadId.make("thread:wf:listed-2")]);
+    }).pipe(Effect.provide(layerTest)),
+);
