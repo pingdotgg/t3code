@@ -203,8 +203,12 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       return { reason: "approval" };
     }
     if ((thread.pendingGuestMessageCount ?? 0) > 0) return { reason: "guest_message" };
+    // A failed run holds the queue behind it, so a queued message with no run at work waits on
+    // the failure, not on the agent.
+    const queueBlocked =
+      (thread.status === "failed" || failedRunAt !== null) && input.openWork?.liveRun !== true;
     if (
-      input.openWork?.queuedRun === true ||
+      (input.openWork?.queuedRun === true && !queueBlocked) ||
       (!runWaitsOnSnooze &&
         (input.openWork?.liveRun === true ||
           thread.activityRunStatus != null ||
@@ -304,9 +308,12 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
           link.facts.checksState !== "pending" &&
           link.facts.isDraft !== true,
       );
-      return approved === undefined
+      if (approved !== undefined) return { reason: "approved", link: approved };
+      // Review and checks do not take a draft out of draft.
+      const draft = open.find((link) => link.facts?.isDraft === true);
+      return draft === undefined
         ? { reason: "pull_request_open", link: open[0] }
-        : { reason: "approved", link: approved };
+        : { reason: "pull_request_draft", link: draft };
     }
     // Every link merged. A merge with no recorded time proves nothing about its order. Nor does
     // any merge after a rewind: the shell then reports no background work, so a subagent an

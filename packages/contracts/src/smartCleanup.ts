@@ -33,6 +33,7 @@ export const SMART_CLEANUP_REASON_OUTCOMES = {
   changes_requested: "needs_you",
   conflicts: "needs_you",
   approved: "needs_you",
+  pull_request_draft: "needs_you",
   // The work looks done, but the user pinned, reactivated, or exempted the thread.
   protected: "needs_you",
   running: "waiting",

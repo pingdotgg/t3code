@@ -72,12 +72,12 @@ Enable **Settings → Labs → Boring sidebar (group by project)** on web/deskto
 
 Enable **Settings → Labs → Smart cleanup** for each machine, then open it from the sidebar footer or the command palette (**Open Smart cleanup**), or from the thread list menu on mobile. It lists every unsettled thread on your connected machines:
 
-| Section             | What puts a thread there                                                                                   |
-| ------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **Ready to settle** | Every linked pull request merged after your last message.                                                  |
-| **Needs you**       | A question, approval, plan, failed or stopped run, or a pull request that is closed, blocked, or approved. |
-| **Not proven**      | The run ended, but no recorded result proves the request is done.                                          |
-| **Waiting**         | Running or background work, pull request watches, open pull requests, and snoozes.                         |
+| Section             | What puts a thread there                                                                                            |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| **Ready to settle** | Every linked pull request merged after your last message.                                                           |
+| **Needs you**       | A question, approval, plan, failed or stopped run, or a pull request that is closed, blocked, a draft, or approved. |
+| **Not proven**      | The run ended, but no recorded result proves the request is done.                                                   |
+| **Waiting**         | Running or background work, pull request watches, open pull requests, and snoozes.                                  |
 
 - **Read-only**: The report never settles a thread, sends a message, or marks a thread read. Settle from the thread's own menu.
 - **No guessing**: A finished run, an old thread, or an agent that says it is done is never proof. Pinned threads, threads you moved back to Active, and threads with auto-settle set to **Never** are never listed as ready.

@@ -574,6 +574,12 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           { openWork: { waitingCard: true } },
         ],
         [
+          "a queued message behind a usage limit waits on the limit, not on the agent",
+          { status: "failed", lastErrorClass: "usage_limit", usageLimitResetAt: resetAt },
+          "usage_limit",
+          { openWork: { queuedRun: true, failedRunAt: hoursAgo(4) } },
+        ],
+        [
           "a queued run blocks the same merge",
           merged,
           "running",
@@ -909,13 +915,13 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "pull_request_closed",
         ],
         [
-          "an approved draft is not ready to merge",
+          "an approved draft is not ready to merge, and review will not make it so",
           {
             pullRequests: [
               link("open", { reviewDecision: "approved", checksState: "passing", isDraft: true }),
             ],
           },
-          "pull_request_open",
+          "pull_request_draft",
         ],
         [
           "an unread change does not hide one that needs the user",

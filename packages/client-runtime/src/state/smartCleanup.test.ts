@@ -44,6 +44,11 @@ const thread = (overrides: Partial<OrchestrationV2ThreadShell> = {}) =>
     deletedAt: null,
     createdAt: assessedAt,
     updatedAt: assessedAt,
+    lineage: {
+      parentThreadId: null,
+      relationshipToParent: null,
+      rootThreadId: ThreadId.make("root"),
+    },
     ...overrides,
   }) as OrchestrationV2ThreadShell;
 
@@ -306,6 +311,47 @@ describe("remoteWorkParentKeys", () => {
         threadKey({ environmentId: desk, threadId: first }),
       ]),
     );
+  });
+});
+
+describe("remoteWorkParentKeys with a local subagent in the chain", () => {
+  it("passes the hold through a nested thread to the thread above it", () => {
+    const top = ThreadId.make("top");
+    const subagent = ThreadId.make("subagent");
+    const remote = ThreadId.make("remote");
+    const nested = {
+      parentThreadId: top,
+      relationshipToParent: "subagent" as const,
+      rootThreadId: top,
+    };
+    const held = (deskThreads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+      remoteWorkParentKeys([
+        {
+          environmentId: desk,
+          threads: deskThreads,
+          rows: new Map([[subagent, row("subagent", "follows_parent", "top")]]),
+        },
+        {
+          environmentId: laptop,
+          threads: [
+            thread({
+              id: remote,
+              status: "running",
+              latestRunId: RunId.make("run"),
+              delegatedFrom: { environmentId: desk, threadId: subagent, title: "subagent" },
+            }),
+          ],
+          rows: new Map([[remote, row("remote", "follows_parent")]]),
+        },
+      ]);
+    const both = new Set([
+      threadKey({ environmentId: desk, threadId: subagent }),
+      threadKey({ environmentId: desk, threadId: top }),
+    ]);
+
+    expect(held([thread({ id: top }), thread({ id: subagent, lineage: nested })])).toEqual(both);
+    // The thread list leaves an idle subagent out. Its row still names its parent.
+    expect(held([thread({ id: top })])).toEqual(both);
   });
 });
 

@@ -41,7 +41,7 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
   },
   pull_request_closed: {
     why: msg("The linked pull request closed without a merge."),
-    next: msg("Check if the change is still needed. Then reopen it or settle the thread."),
+    next: msg("Check if the change is still needed. Reopen the pull request if it is."),
   },
   checks_failing: {
     why: msg("Checks fail on the linked pull request."),
@@ -57,7 +57,11 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
   },
   approved: {
     why: msg("The linked pull request is approved."),
-    next: msg("Merge the pull request."),
+    next: msg("Check that the pull request can merge, then merge it."),
+  },
+  pull_request_draft: {
+    why: msg("The linked pull request is a draft."),
+    next: msg("Mark it ready for review when the work is ready."),
   },
   protected: {
     why: msg("The linked pull request merged, but you chose to keep this thread active."),

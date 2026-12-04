@@ -22513,14 +22513,12 @@
   "8ff99e3aec95b29d": "Der letzte Lauf wurde gestoppt, bevor er fertig war.",
   "065ba3062770ddc7": "Sende eine Nachricht, um fortzufahren, oder erledige den Thread, wenn die Arbeit nicht mehr nötig ist.",
   "c90d9e8999f7f247": "Der verknüpfte Pull Request wurde ohne Merge geschlossen.",
-  "a71f755c1b58ead6": "Prüfe, ob die Änderung noch nötig ist. Öffne ihn dann wieder oder erledige den Thread.",
   "5443f03aeeac1afb": "Checks schlagen im verknüpften Pull Request fehl.",
   "10ebce65e3ee92e1": "Bitte den Agenten, die fehlgeschlagenen Checks zu beheben.",
   "2f7aec0d976d80b2": "Ein Reviewer hat Änderungen am verknüpften Pull Request angefordert.",
   "777ad70ec794157c": "Bitte den Agenten, auf das Review einzugehen.",
   "2999a2110227c8c8": "Bitte den Agenten, den Branch zu rebasen.",
   "cca94b408232f4d6": "Der verknüpfte Pull Request ist genehmigt.",
-  "e6718c1a72c449fb": "Merge den Pull Request.",
   "cc4bb93851297c8d": "Der verknüpfte Pull Request wurde gemergt, aber du hast diesen Thread aktiv gelassen.",
   "a9dd548e7982be08": "Erledige ihn selbst, wenn du damit fertig bist.",
   "8990241ef9de0ec0": "Der Agent arbeitet.",
@@ -22647,5 +22645,9 @@
   "34a46a2fa634101f": "Eine Aufgabe, die dieser Thread an einen anderen Rechner gegeben hat, ist nicht als abgeschlossen bestätigt.",
   "b5dc609f12b4a92e": "Prüfe diese Aufgabe. Erledige sie, wenn sie abgeschlossen ist.",
   "42a93085c4fc8a25": "Der verknüpfte Pull Request ist nicht mit seinem Host synchronisiert.",
-  "cb0cdb7329c04f06": "Prüfe den Pull Request auf seinem Host."
+  "cb0cdb7329c04f06": "Prüfe den Pull Request auf seinem Host.",
+  "dfb267e38ba7d393": "Prüfe, ob die Änderung noch gebraucht wird. Öffne den Pull Request wieder, wenn ja.",
+  "f4ac5445d091212d": "Prüfe, ob der Pull Request gemergt werden kann, und merge ihn dann.",
+  "e35b01a5bbd3bf52": "Der verknüpfte Pull Request ist ein Entwurf.",
+  "a2719bc2959ea2a4": "Markiere ihn als bereit zum Review, wenn die Arbeit fertig ist."
 }

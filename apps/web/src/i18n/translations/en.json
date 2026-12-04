@@ -22154,14 +22154,12 @@
   "8ff99e3aec95b29d": "The last run stopped before it ended.",
   "065ba3062770ddc7": "Send a message to continue, or settle the thread if the work is not needed.",
   "c90d9e8999f7f247": "The linked pull request closed without a merge.",
-  "a71f755c1b58ead6": "Check if the change is still needed. Then reopen it or settle the thread.",
   "5443f03aeeac1afb": "Checks fail on the linked pull request.",
   "10ebce65e3ee92e1": "Ask the agent to fix the failing checks.",
   "2f7aec0d976d80b2": "A reviewer requested changes on the linked pull request.",
   "777ad70ec794157c": "Ask the agent to address the review.",
   "2999a2110227c8c8": "Ask the agent to rebase the branch.",
   "cca94b408232f4d6": "The linked pull request is approved.",
-  "e6718c1a72c449fb": "Merge the pull request.",
   "cc4bb93851297c8d": "The linked pull request merged, but you chose to keep this thread active.",
   "a9dd548e7982be08": "Settle it yourself when you are done with it.",
   "8990241ef9de0ec0": "The agent is at work.",
@@ -22288,5 +22286,9 @@
   "34a46a2fa634101f": "A task this thread gave to another machine is not confirmed as done.",
   "b5dc609f12b4a92e": "Check that task. Settle it when it is done.",
   "42a93085c4fc8a25": "The linked pull request is not synced with its host.",
-  "cb0cdb7329c04f06": "Check the pull request on its host."
+  "cb0cdb7329c04f06": "Check the pull request on its host.",
+  "dfb267e38ba7d393": "Check if the change is still needed. Reopen the pull request if it is.",
+  "f4ac5445d091212d": "Check that the pull request can merge, then merge it.",
+  "e35b01a5bbd3bf52": "The linked pull request is a draft.",
+  "a2719bc2959ea2a4": "Mark it ready for review when the work is ready."
 }

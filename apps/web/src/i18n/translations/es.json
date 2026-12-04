@@ -22446,14 +22446,12 @@
   "8ff99e3aec95b29d": "La última ejecución se detuvo antes de terminar.",
   "065ba3062770ddc7": "Envía un mensaje para continuar, o resuelve el hilo si el trabajo ya no hace falta.",
   "c90d9e8999f7f247": "La pull request vinculada se cerró sin fusionarse.",
-  "a71f755c1b58ead6": "Comprueba si el cambio sigue haciendo falta. Luego reábrela o resuelve el hilo.",
   "5443f03aeeac1afb": "Las comprobaciones fallan en la pull request vinculada.",
   "10ebce65e3ee92e1": "Pide al agente que corrija las comprobaciones fallidas.",
   "2f7aec0d976d80b2": "Un revisor pidió cambios en la pull request vinculada.",
   "777ad70ec794157c": "Pide al agente que atienda la revisión.",
   "2999a2110227c8c8": "Pide al agente que haga rebase de la rama.",
   "cca94b408232f4d6": "La pull request vinculada está aprobada.",
-  "e6718c1a72c449fb": "Fusiona la pull request.",
   "cc4bb93851297c8d": "La pull request vinculada se fusionó, pero elegiste mantener este hilo activo.",
   "a9dd548e7982be08": "Resuélvelo tú cuando termines con él.",
   "8990241ef9de0ec0": "El agente está trabajando.",
@@ -22580,5 +22578,9 @@
   "34a46a2fa634101f": "Una tarea que este hilo dio a otra máquina no está confirmada como terminada.",
   "b5dc609f12b4a92e": "Revisa esa tarea. Resuélvela cuando haya terminado.",
   "42a93085c4fc8a25": "La pull request vinculada no está sincronizada con su host.",
-  "cb0cdb7329c04f06": "Comprueba la pull request en su host."
+  "cb0cdb7329c04f06": "Comprueba la pull request en su host.",
+  "dfb267e38ba7d393": "Comprueba si el cambio todavía es necesario. Reabre la pull request si lo es.",
+  "f4ac5445d091212d": "Comprueba que la pull request se puede fusionar y luego fusiónala.",
+  "e35b01a5bbd3bf52": "La pull request vinculada es un borrador.",
+  "a2719bc2959ea2a4": "Márcala como lista para revisión cuando el trabajo esté listo."
 }

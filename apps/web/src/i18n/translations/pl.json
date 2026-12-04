@@ -24063,14 +24063,12 @@
   "8ff99e3aec95b29d": "Ostatnie uruchomienie zatrzymało się przed końcem.",
   "065ba3062770ddc7": "Wyślij wiadomość, aby kontynuować, albo dokończ wątek, jeśli praca nie jest już potrzebna.",
   "c90d9e8999f7f247": "Powiązany pull request został zamknięty bez scalenia.",
-  "a71f755c1b58ead6": "Sprawdź, czy zmiana jest nadal potrzebna. Potem otwórz go ponownie albo dokończ wątek.",
   "5443f03aeeac1afb": "Sprawdzenia w powiązanym pull requeście kończą się niepowodzeniem.",
   "10ebce65e3ee92e1": "Poproś agenta o naprawienie nieudanych sprawdzeń.",
   "2f7aec0d976d80b2": "Recenzent poprosił o zmiany w powiązanym pull requeście.",
   "777ad70ec794157c": "Poproś agenta o uwzględnienie uwag z przeglądu.",
   "2999a2110227c8c8": "Poproś agenta o rebase gałęzi.",
   "cca94b408232f4d6": "Powiązany pull request jest zatwierdzony.",
-  "e6718c1a72c449fb": "Scal pull request.",
   "cc4bb93851297c8d": "Powiązany pull request został scalony, ale ten wątek pozostaje aktywny zgodnie z Twoim wyborem.",
   "a9dd548e7982be08": "Dokończ go samodzielnie, gdy skończysz z nim pracę.",
   "8990241ef9de0ec0": "Agent pracuje.",
@@ -24203,5 +24201,9 @@
   "34a46a2fa634101f": "Zadanie przekazane przez ten wątek na inny komputer nie jest potwierdzone jako ukończone.",
   "b5dc609f12b4a92e": "Sprawdź to zadanie. Dokończ je, gdy będzie ukończone.",
   "42a93085c4fc8a25": "Powiązany pull request nie jest zsynchronizowany z hostem.",
-  "cb0cdb7329c04f06": "Sprawdź pull request na hoście."
+  "cb0cdb7329c04f06": "Sprawdź pull request na hoście.",
+  "dfb267e38ba7d393": "Sprawdź, czy zmiana jest nadal potrzebna. Jeśli tak, otwórz pull request ponownie.",
+  "f4ac5445d091212d": "Sprawdź, czy pull request można scalić, a potem go scal.",
+  "e35b01a5bbd3bf52": "Powiązany pull request jest wersją roboczą.",
+  "a2719bc2959ea2a4": "Oznacz go jako gotowy do recenzji, gdy praca będzie gotowa."
 }

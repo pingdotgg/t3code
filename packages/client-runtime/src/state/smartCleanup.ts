@@ -1,5 +1,6 @@
 import {
   type EnvironmentId,
+  isListedThreadLineage,
   type OrchestrationV2ThreadShell,
   type ScopedThreadRef,
   type ServerSettings,
@@ -152,13 +153,28 @@ export function remoteWorkParentKeys(
   }>,
 ): ReadonlySet<string> {
   const keys = new Set<string>();
-  // Every active task's thread, with the thread that gave it its work.
+  // Each thread that works for another one, with that other thread: a task with the thread that
+  // gave it, and a nested thread with its parent. The list omits idle subagents, so the rows
+  // name parents too.
   const givers = new Map<string, string>();
   for (const { environmentId, threads, rows } of environments) {
+    for (const row of rows?.values() ?? []) {
+      if (row.parentThreadId === null) continue;
+      givers.set(
+        threadKey({ environmentId, threadId: row.threadId }),
+        threadKey({ environmentId, threadId: row.parentThreadId }),
+      );
+    }
     for (const thread of threads) {
+      if (!isActive(thread)) continue;
+      const key = threadKey({ environmentId, threadId: thread.id });
+      const nestedUnder = thread.lineage.parentThreadId;
+      if (!isListedThreadLineage(thread.lineage) && nestedUnder !== null) {
+        givers.set(key, threadKey({ environmentId, threadId: nestedUnder }));
+      }
       const parent = thread.delegatedFrom;
-      if (parent === undefined || !isActive(thread)) continue;
-      givers.set(threadKey({ environmentId, threadId: thread.id }), threadKey(parent));
+      if (parent === undefined) continue;
+      givers.set(key, threadKey(parent));
       if (parent.environmentId === environmentId) continue;
       const row = rows?.get(thread.id);
       if (row?.reason !== "follows_parent" || liveRevision(thread) !== row.revision) {
@@ -166,7 +182,8 @@ export function remoteWorkParentKeys(
       }
     }
   }
-  // A hold passes up a chain of tasks: the thread that gave a held thread its work waits too.
+  // A hold passes up the chain: the thread a held thread works for waits too. Only a task on
+  // another machine starts a hold.
   for (const held of keys) {
     const giver = givers.get(held);
     if (giver !== undefined) keys.add(giver);
