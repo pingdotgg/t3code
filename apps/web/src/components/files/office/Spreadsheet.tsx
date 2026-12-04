@@ -18,7 +18,13 @@ import {
 import { FileSurfaceLoading, FileSurfaceNotice } from "../fileSurfaceChrome";
 import type { WorkbookView } from "../officePreviewProtocol";
 import { createWorkerClient, SupersededError } from "./worker-rpc";
-import type { SheetLayout, SheetMethods, SheetFrameRequest, SheetTab } from "./sheet-protocol";
+import type {
+  SheetLayout,
+  SheetMethods,
+  SheetFrameRequest,
+  SheetTab,
+  SheetTrack,
+} from "./sheet-protocol";
 import {
   coverMerges,
   contains,
@@ -62,7 +68,7 @@ export default function Spreadsheet(props: {
   const sheetView = useRef<HTMLDivElement>(null);
   const selectedRef = useRef<{ sheet: number; selection: Selection }>(undefined);
   // Preview-only resizes live in the worker's engine, so a reopened workbook replays them.
-  const resized = useRef<SheetMethods["resize"]["input"][]>([]);
+  const resized = useRef(new Map<string, SheetTrack>());
   // A sheet switch that stopped the worker reopens the workbook in a new one, on the sheet to show.
   const [restart, setRestart] = useState<{
     source: ArrayBuffer;
@@ -84,20 +90,31 @@ export default function Spreadsheet(props: {
     worker.addEventListener("error", fail);
     worker.addEventListener("messageerror", fail);
     const bytes = source.slice(0);
-    if (!resume) resized.current = [];
+    if (!resume) resized.current = new Map();
     void engine
       .call("open", { bytes, view }, { transfer: [bytes], signal: controller.signal })
       .then(async (value) => {
         if (!value) throw new Error(m(msg("This workbook has no visible sheets.")));
         let opened: Opened = { ...value, engine };
         let error = resume?.error;
-        const tracks = resume ? resized.current : [];
-        for (const track of tracks)
-          await engine.call("resize", track, { signal: controller.signal }).catch(() => undefined);
-        if (controller.signal.aborted) return;
-        // A replay that stops this worker too must not repeat on the next one.
-        if (engine.failed()) resized.current = [];
-        if (resume?.sheet === value.layout.info.activeSheet && tracks.length === 0)
+        if (resume && resized.current.size > 0) {
+          const restored = await engine
+            .call(
+              "restore",
+              { tracks: [...resized.current.values()] },
+              { signal: controller.signal },
+            )
+            .catch(() => undefined);
+          if (controller.signal.aborted) return;
+          if (restored) opened = { ...opened, layout: { ...opened.layout, ...restored } };
+          else if (engine.failed()) {
+            // Sizes that stop this worker too are dropped, so the next one reopens without them.
+            resized.current = new Map();
+            setRestart({ ...resume });
+            return;
+          }
+        }
+        if (resume?.sheet === value.layout.info.activeSheet)
           opened = { ...opened, target: resume.target };
         else if (resume) {
           const layout = await engine
@@ -257,7 +274,7 @@ function SpreadsheetGrid(props: {
   initialCell: CellAddr | undefined;
   initialSelection: Selection | undefined;
   selectedRef: RefObject<{ sheet: number; selection: Selection } | undefined>;
-  resized: RefObject<SheetMethods["resize"]["input"][]>;
+  resized: RefObject<Map<string, SheetTrack>>;
   onNavigate: (sheet: string, cell: CellAddr) => void;
 }) {
   const {
@@ -658,12 +675,18 @@ function SpreadsheetGrid(props: {
         if (track.delta === 0) return;
         resizingPending = true;
         setNotice(m(msg("Resizing preview...")));
-        const input = { sheet, axis: track.axis, index: track.index, delta: track.delta };
+        const { axis, index } = track;
         void engine
-          .call("resize", input, { signal: controller.signal })
+          .call("resize", { sheet, axis, index, delta: track.delta }, { signal: controller.signal })
           .then((nextLayout) => {
+            // The worker applied it even when this grid has since closed, so a reopen must too.
+            resized.current.set(`${sheet}:${axis}:${index}`, {
+              sheet,
+              axis,
+              index,
+              size: nextLayout.size,
+            });
             if (controller.signal.aborted) return;
-            resized.current.push(input);
             info = nextLayout.info;
             chartWidth = nextLayout.chartWidth;
             chartHeight = nextLayout.chartHeight;

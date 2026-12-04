@@ -64,6 +64,14 @@ export type SheetFrame = {
   readonly end: { readonly x: number; readonly y: number } | undefined;
 };
 
+/** A row or column's preview-only size in CSS pixels. */
+export type SheetTrack = {
+  readonly sheet: number;
+  readonly axis: "row" | "column";
+  readonly index: number;
+  readonly size: number;
+};
+
 /** The workbook worker's methods. Every method but `open` needs the workbook `open` opened. */
 export type SheetMethods = {
   /**
@@ -84,6 +92,11 @@ export type SheetMethods = {
       readonly index: number;
       readonly delta: number;
     },
+    Pick<SheetLayout, "info" | "chartWidth" | "chartHeight"> & { readonly size: number }
+  >;
+  /** Sets tracks a reopened workbook had resized, and returns the active sheet's geometry. */
+  readonly restore: Method<
+    { readonly tracks: readonly SheetTrack[] },
     Pick<SheetLayout, "info" | "chartWidth" | "chartHeight">
   >;
   /** Paints a frame; undefined when even its smallest tiles cannot be drawn. */
