@@ -1,4 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off - A loopback server records the SDK's real request lines.
 import * as NodeAssert from "node:assert/strict";
+import * as NodeHttp from "node:http";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { createOpencodeClient, type OpencodeClient } from "@opencode-ai/sdk/v2";
@@ -133,6 +135,36 @@ it.layer(layerTest)("OpenCodeRuntime inventory", (it) => {
       NodeAssert.deepEqual(inventory.providerList.connected, ["openai"]);
       NodeAssert.deepEqual(inventory.agents, []);
       NodeAssert.deepEqual(inventory.skills, []);
+    }),
+  );
+
+  it.effect.each([
+    { suffix: "/prefix", query: "" },
+    { suffix: "/prefix/", query: "" },
+    { suffix: "/prefix#settings", query: "" },
+    { suffix: "/prefix?tab=settings", query: "&tab=settings" },
+  ])("builds endpoints under the configured path for $suffix", ({ suffix, query }) =>
+    Effect.gen(function* () {
+      const runtime = yield* OpenCodeRuntime.OpenCodeRuntime;
+      const seen: Array<string | undefined> = [];
+      const server = NodeHttp.createServer((request, response) => {
+        seen.push(request.url);
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end('{"healthy":true,"version":"1.15.13"}');
+      });
+      yield* Effect.acquireRelease(
+        Effect.callback<void>((resume) => {
+          server.listen(0, "127.0.0.1", () => resume(Effect.void));
+        }),
+        () => Effect.sync(() => server.close()),
+      );
+      const { port } = server.address() as { readonly port: number };
+      const client = runtime.createOpenCodeSdkClient({
+        baseUrl: `http://127.0.0.1:${port}${suffix}`,
+        directory: "/workspace",
+      });
+      yield* Effect.promise(() => client.global.health());
+      NodeAssert.deepEqual(seen, [`/prefix/global/health?directory=%2Fworkspace${query}`]);
     }),
   );
 });
