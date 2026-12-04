@@ -4351,21 +4351,18 @@ it.effect.each(["origin/master", ":/initial"])(
     }),
 );
 
-it.effect("names Git's reason when a worktree project is a repository Git cannot use", () =>
+it.effect("refuses a worktree in a project whose repository Git cannot use", () =>
   Effect.gen(function* () {
-    const detail = "The repository's core.worktree (/elsewhere) points outside this folder.";
+    const failure = new VcsProcessExitError({
+      operation: "GitVcsDriver.probeWorkTree",
+      command: "git rev-parse",
+      cwd: project.workspaceRoot,
+      exitCode: 0,
+      detail: "The repository's core.worktree points outside this folder.",
+    });
     const harness = makeHarness({
       git: { repositoryRoot: () => Effect.succeed(null) },
-      isGitRepository: (cwd) =>
-        Effect.fail(
-          new VcsProcessExitError({
-            operation: "GitVcsDriver.probeWorkTree",
-            command: "git rev-parse",
-            cwd,
-            exitCode: 0,
-            detail,
-          }),
-        ),
+      isGitRepository: () => Effect.fail(failure),
     });
     const result = yield* ThreadLaunch.ThreadLaunchService.pipe(
       Effect.flatMap((launches) =>
@@ -4379,9 +4376,9 @@ it.effect("names Git's reason when a worktree project is a repository Git cannot
     );
     assert.isTrue(Result.isFailure(result));
     if (Result.isFailure(result)) {
-      assert.instanceOf(result.failure, ThreadLaunch.ThreadLaunchNotRepositoryError);
-      assert.include(result.failure.message, detail);
-      assert.notInclude(result.failure.message, "is not a Git repository");
+      assert.instanceOf(result.failure, ThreadLaunch.ThreadLaunchRepositoryUnusableError);
+      assert.strictEqual(result.failure.cause, failure);
+      assert.include(result.failure.message, "core.worktree");
     }
   }),
 );

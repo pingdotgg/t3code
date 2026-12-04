@@ -793,14 +793,14 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         ["config", "--get", "core.worktree"],
         { env: { LC_ALL: "C" }, allowNonZeroExit: true, timeoutMs: 5_000, maxOutputBytes: 4_096 },
       );
-      const configured = coreWorkTree.exitCode === 0 ? coreWorkTree.stdout.trim() : "";
-      if (configured === "") return null;
+      if (coreWorkTree.exitCode !== 0 || coreWorkTree.stdout.trim() === "") return null;
       return yield* new VcsProcessExitError({
         operation: WORK_TREE_PROBE_OPERATION,
         command: "git rev-parse",
         cwd,
         exitCode: result.exitCode,
-        detail: `The repository's core.worktree (${configured}) points outside this folder. Unset it with \`git config --unset core.worktree\`.`,
+        detail:
+          "The repository's core.worktree points outside this folder. Unset it with `git config --unset core.worktree`.",
       });
     }
     if (result.exitCode === 0) return result.stdout;
