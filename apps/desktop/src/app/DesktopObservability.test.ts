@@ -216,7 +216,13 @@ describe("DesktopObservability", () => {
         yield* outputLog.beginSession({ details: "pid=123" });
         yield* outputLog.writeOutputChunk("stdout", new TextEncoder().encode("before timeout\n"));
         yield* outputLog.persistFailureSnapshot({ details: "readiness timeout" });
-        yield* outputLog.writeOutputChunk("stderr", new TextEncoder().encode("after timeout\n"));
+        const prefix = "after timeout: ";
+        const message = new TextEncoder().encode(`${prefix}échec\n`);
+        const split = prefix.length + 1;
+        yield* outputLog.writeOutputChunk("stderr", message.subarray(0, split));
+        yield* outputLog.writeOutputChunk("stdout", new TextEncoder().encode("interleaved\n"));
+        yield* outputLog.persistFailureSnapshot({ details: "mid-character snapshot" });
+        yield* outputLog.writeOutputChunk("stderr", message.subarray(split));
         yield* outputLog.persistFailure({ details: "code=1" });
       }).pipe(
         Effect.annotateLogs({ runId: "test-run" }),
@@ -227,10 +233,15 @@ describe("DesktopObservability", () => {
         (yield* fileSystem.readFileString(logPath)).trimEnd().split("\n"),
         (line) => decodeDesktopBackendChildLogRecord(line),
       );
-      assert.equal(
-        records.some((record) => record.annotations.text === "after timeout\n"),
-        true,
-      );
+      const stderrBySession: Array<string> = [];
+      for (const record of records) {
+        if (record.annotations.phase === "START") stderrBySession.push("");
+        if (record.annotations.stream === "stderr") {
+          stderrBySession[stderrBySession.length - 1] += String(record.annotations.text);
+        }
+      }
+      assert.equal(stderrBySession.at(-1), "after timeout: échec\n");
+      assert.deepEqual(stderrBySession.slice(0, -1), ["", "after timeout: "]);
       assert.equal(records.at(-1)?.annotations.details, "code=1");
     }).pipe(
       Effect.scoped,
