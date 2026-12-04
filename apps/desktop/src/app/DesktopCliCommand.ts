@@ -305,10 +305,11 @@ export const make = Effect.gen(function* () {
       const entries = pathEntries(yield* readUserPath, ";");
       if (!entries.some((entry) => sameWindowsPath(entry, binDirectory))) {
         yield* writeUserPath([...entries, binDirectory].join(";"));
-        yield* fs
-          .writeFileString(ownedPathMarker, `${binDirectory}\n`)
-          .pipe(Effect.mapError(() => fail("Added t3 to your PATH but could not record it.")));
       }
+      // Also record an entry already there, so a retry after a failed record can remove it.
+      yield* fs
+        .writeFileString(ownedPathMarker, `${binDirectory}\n`)
+        .pipe(Effect.mapError(() => fail("Added t3 to your PATH but could not record it.")));
       return yield* state;
     }
     const candidates = userCandidates(environment.homeDirectory);
