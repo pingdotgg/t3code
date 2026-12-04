@@ -2,10 +2,11 @@ import { ActiveNewTaskContext } from "../../state/active-new-task";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { msg, useMessages } from "gt-react-native";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
+import { subscribeAppActive } from "../../lib/appState";
 import { useNowMinuteMs } from "../../lib/clock";
 import { m, type MessageResolver } from "../../i18n/messages";
 import * as Dialog from "../../components/ui/Dialog";
-import React, { useRef, useState } from "react";
+import React, { useEffect, useEffectEvent, useRef, useState } from "react";
 
 import type {
   EnvironmentId,
@@ -924,6 +925,24 @@ export function NewTaskFlowProvider(
     }
     return result;
   })();
+
+  // Also while the first read is in flight: its answer may predate the repository.
+  const awaitsRepositoryChoice =
+    canChooseWorkspace &&
+    (selectedProject?.trackedFolders?.length ?? 0) > 0 &&
+    (worktreeRepositoryChoices === null || worktreeRepositoryChoices.length === 0);
+  const offersNoRepositoryChoice =
+    workspaceMode === "worktree" && worktreeRepositoryChoices?.length === 0;
+  const refreshRepositoryChoices = useEffectEvent(refreshWorktreeRepositoryChoices);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a hidden repository picker has nothing to press; re-read the folders when it is offered, as a repository may have had its first commit since
+  useEffect(() => {
+    if (offersNoRepositoryChoice) refreshRepositoryChoices();
+  }, [offersNoRepositoryChoice]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the app's return to re-read folders changed outside the app, whatever workspace mode the draft holds
+  useEffect(() => {
+    if (!awaitsRepositoryChoice) return;
+    return subscribeAppActive(() => refreshRepositoryChoices());
+  }, [awaitsRepositoryChoice]);
 
   const value = {
     activeNewTask,

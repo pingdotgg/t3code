@@ -545,6 +545,54 @@ describe("V2 environment commands", () => {
     }).pipe(Effect.provide(layerTestRandom)),
   );
 
+  it.effect("resends a message past the lost-reply cap until the server answers", () =>
+    Effect.gen(function* () {
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+      const healthySession = Option.getOrThrow(yield* SubscriptionRef.get(supervisor.session));
+      const flakyClient: WsRpcProtocolClient = {
+        ...healthySession.client,
+        [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+          Effect.gen(function* () {
+            commands.push(command);
+            if (commands.length > 4) return { sequence: 1 };
+            yield* SubscriptionRef.set(
+              supervisor.session,
+              Option.some({ ...healthySession, client: flakyClient }),
+            );
+            return yield* new RpcClientError.RpcClientError({
+              reason: new RpcClientError.RpcClientDefect({
+                message: "socket closed",
+                cause: new Error("socket closed"),
+              }),
+            });
+          }),
+      } as unknown as WsRpcProtocolClient;
+      yield* SubscriptionRef.set(
+        supervisor.session,
+        Option.some({ ...healthySession, client: flakyClient }),
+      );
+
+      yield* startThreadTurn({
+        commandId: CommandId.make("command-flaky"),
+        threadId: v2ThreadId,
+        message: {
+          messageId: MessageId.make("message-flaky"),
+          role: "user",
+          text: "hello",
+          attachments: [],
+        },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        resendUntilAnswered: true,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(commands.map((command) => command.commandId)).toEqual(
+        Array.from({ length: 5 }, () => "command-flaky"),
+      );
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
   it.effect("fails a message dispatch the host never answers on a live socket", () =>
     Effect.gen(function* () {
       const commands: OrchestrationV2Command[] = [];
