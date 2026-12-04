@@ -251,8 +251,8 @@ function sameApartFromStreamedAssistantText(
 /**
  * Whether `previous` and `next` have the same ThreadStructure: they differ
  * only by text streamed into existing assistant and reasoning items, by a
- * visit mark or by a recorded open. The same items exist, with the same status, and every other
- * field is unchanged.
+ * visit mark or by a recorded open. The same items exist, with the same
+ * status, and every other field is unchanged.
  */
 export function sameThreadStructure(
   previous: OrchestrationV2ThreadProjection,

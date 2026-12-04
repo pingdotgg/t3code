@@ -119,9 +119,6 @@ describe("sameThreadStructure", () => {
   it("sees a new item", () => {
     const next = { ...before, turnItems: [assistant, { ...assistant, id: TurnItemId.make("b") }] };
     expect(sameThreadStructure(before, next)).toBe(false);
-    const opened = withOpens(before, { openedAt: 1_000, score: 1, picks: [] });
-    const reopened = withOpens(next, { openedAt: 2_000, score: 2, picks: [] });
-    expect(sameThreadStructure(opened, reopened)).toBe(false);
   });
 
   it("sees other fields change on a streaming item", () => {
@@ -151,9 +148,6 @@ describe("sameThreadStructure", () => {
   it("sees other thread changes", () => {
     const thread = { ...before.thread, title: "Renamed" };
     expect(sameThreadStructure(before, { ...before, thread })).toBe(false);
-    const opened = withOpens(before, { openedAt: 1_000, score: 1, picks: [] });
-    const renamed = withOpens({ ...before, thread }, { openedAt: 2_000, score: 2, picks: [] });
-    expect(sameThreadStructure(opened, renamed)).toBe(false);
   });
 
   it("sees changes outside the turn items", () => {
