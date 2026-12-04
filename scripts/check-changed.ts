@@ -478,7 +478,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     if (initialPresent.length > 0) {
       const formatted = yield* runSteps(
         [command("format", ["fmt", "--no-error-on-unmatched-pattern", ...initialPresent])],
-        { concurrency: 1, timeoutSeconds, compact: true },
+        { concurrency: 1, timeoutSeconds, compact: input.compact },
       );
       if (formatted.every((result) => result.outcome === "pass")) {
         snapshot = yield* inputSnapshot;
