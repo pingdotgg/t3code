@@ -471,6 +471,86 @@ it.effect("refuses thin teaching after a verdict and picture without repeating i
   );
 });
 
+// Walk r17 (Opus 5.5 xhigh): the verdict and teaching arrive through send_to_user, with no
+// assistant message, and the card follows without `verdict`.
+it.effect("counts send_to_user text as the tutor's visible text", () => {
+  const shell = McpToolAccessTestkit.liveThreadShell(ThreadId.make("quiz-handler-test"));
+  const projection = McpToolAccessTestkit.idleThreadProjection(shell);
+  const sent =
+    "**Partly right.** Dividing by the total is the last step, but with scores 2 and −2 the total is 0. Softmax first makes every score positive with exp, then divides by the total. With cat = 2, dog = 1 and car = −1: after exp, 7.39, 2.72 and 0.37; after dividing by 10.47, cat 0.705, dog 0.259 and car 0.035.";
+  return Effect.gen(function* () {
+    const toolkit = yield* QuizToolkit;
+    const card = {
+      terms: [],
+      reply: "Now the model scores four tokens instead of three. " + "x".repeat(200),
+      source: "",
+      question: "Why does a negative score still give a positive probability?",
+    };
+    const accepted = yield* toolkit
+      .handle("question_card", card)
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("1 second");
+    expect((yield* Fiber.join(accepted)).at(-1)?.result).toMatchObject({
+      questionCard: { reply: card.reply },
+    });
+
+    const copied = yield* toolkit
+      .handle("question_card", {
+        ...card,
+        question: "What probability does cat get?",
+        number: { answer: 0.705, tolerance: 0.001 },
+      })
+      .pipe(Stream.unwrap, Stream.runCollect, Effect.forkChild({ startImmediately: true }));
+    yield* TestClock.adjust("1 second");
+    expect((yield* Fiber.join(copied)).at(-1)?.result).toMatchObject({
+      code: "invalid_request",
+      message: expect.stringMatching(/stated just above/u),
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        McpToolAccess.HandlersLayer.layer(QuizHandlers.layer),
+        Layer.succeed(McpInvocationContext.McpInvocationContext, {
+          environmentId: EnvironmentId.make("quiz-handler-environment"),
+          requestNamespace: "quiz-handler-provider-session",
+          thread: {
+            threadId: ThreadId.make("quiz-handler-test"),
+            providerSessionId: "quiz-handler-provider-session",
+            providerInstanceId: ProviderInstanceId.make("claudeAgent"),
+          },
+          client: undefined,
+          capabilities: new Set(["orchestration" as const]),
+          issuedAt: 0,
+        }),
+        Layer.mock(ThreadManagement.ThreadManagementService)({
+          getTurnItem: () => Effect.succeed({ item: null as never }),
+          getThreadShell: () => Effect.succeed(shell),
+          getProjectThreadRecords: () =>
+            Effect.succeed({
+              ...projection,
+              messages: [
+                at(26, "user", "I divide each score by the total of all scores.\n\n(card card-1)"),
+              ],
+              turnItems: [
+                {
+                  id: "turn-item:toolu_sent",
+                  type: "dynamic_tool",
+                  toolName: "mcp__t3-code__send_to_user",
+                  status: "completed",
+                  runId: null,
+                  startedAt: DateTime.makeUnsafe(Date.UTC(2026, 10, 8, 16, 52, 30)),
+                  updatedAt: DateTime.makeUnsafe(Date.UTC(2026, 10, 8, 16, 52, 30)),
+                  input: { message: sent },
+                  output: { structuredContent: { sentMessage: sent } },
+                },
+              ],
+            } as unknown as OrchestrationV2ThreadProjection),
+        }),
+      ),
+    ),
+  );
+});
+
 it.effect(
   "reads the thread again before refusing, since Claude's text before a card lands late",
   () => {

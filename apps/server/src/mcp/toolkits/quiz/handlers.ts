@@ -27,6 +27,7 @@ import {
   compactDynamicToolOutput,
   htmlRenderFromToolItem,
   lessonCardFromToolItem,
+  sentMessageFromToolItem,
 } from "@t3tools/shared/toolOutput";
 import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 
@@ -116,9 +117,29 @@ export const shownTutorText = (
   };
 };
 
-const readShownTutor = readThread(undefined, ["messages"]).pipe(
+// Opus teaches mostly through send_to_user, which clients show as the tutor's own text (APP-176).
+const readShownTutor = readThread(undefined, ["messages", "turnItems"], {
+  turnItemTypes: ["dynamic_tool"],
+  turnItemStatuses: ["completed"],
+}).pipe(
   Effect.map(({ projection }) => ({
-    ...shownTutorText(projection.messages),
+    ...shownTutorText([
+      ...projection.messages,
+      ...projection.turnItems.flatMap((item) => {
+        const text = item.type === "dynamic_tool" ? sentMessageFromToolItem(item) : undefined;
+        return text === undefined
+          ? []
+          : [
+              {
+                id: item.id,
+                role: "assistant",
+                text,
+                createdAt: item.startedAt ?? item.updatedAt,
+                runId: item.runId,
+              },
+            ];
+      }),
+    ]),
     // Clients close a card left open before a free message once a newer card arrives.
     skippedCardId: (() => {
       const open = openLessonCardItemId(projection.messages);
