@@ -9,17 +9,20 @@ const fixture = new Uint8Array(
   NodeFS.readFileSync(new URL("../../../test/fixtures/disk-images/demo.dmg", import.meta.url)),
 );
 
-function withPlist(edit: (plist: string) => string): Uint8Array<ArrayBuffer> {
-  const trailer = fixture.subarray(fixture.length - 512);
+function withPlist(
+  edit: (plist: string) => string,
+  image: Uint8Array = fixture,
+): Uint8Array<ArrayBuffer> {
+  const trailer = image.subarray(image.length - 512);
   const trailerView = new DataView(trailer.buffer, trailer.byteOffset, trailer.byteLength);
   const plistOffset = Number(trailerView.getBigUint64(216));
   const plistLength = Number(trailerView.getBigUint64(224));
   const plist = edit(
-    new TextDecoder().decode(fixture.subarray(plistOffset, plistOffset + plistLength)),
+    new TextDecoder().decode(image.subarray(plistOffset, plistOffset + plistLength)),
   );
   const plistBytes = new TextEncoder().encode(plist);
   const copy = new Uint8Array(plistOffset + plistBytes.length + 512);
-  copy.set(fixture.subarray(0, plistOffset), 0);
+  copy.set(image.subarray(0, plistOffset), 0);
   copy.set(plistBytes, plistOffset);
   copy.set(trailer, plistOffset + plistBytes.length);
   new DataView(copy.buffer, plistOffset + plistBytes.length, 512).setBigUint64(
@@ -117,5 +120,29 @@ describe("listDiskImage", () => {
     await expect(
       listDiskImage(bytesSource(withUnreadableFirst("free (Apple_Free : 4)"))),
     ).rejects.toMatchObject({ code: "disk-image-compression-unsupported" });
+  });
+
+  it("keeps looking for a volume after an empty one", async () => {
+    // GPT image: an empty HFS+ volume, then demo.dmg's volume.
+    const image = new Uint8Array(
+      NodeFS.readFileSync(
+        new URL("../../../test/fixtures/disk-images/empty-first-volume.dmg", import.meta.url),
+      ),
+    );
+    const listing = await listDiskImage(bytesSource(image));
+    expect(listing.volume).toBe("Demo 1.0");
+    expect(listing.entries.map(({ path }) => path)).toContain("Demo.app/Contents/MacOS/Demo");
+    await expect(
+      listDiskImage(
+        bytesSource(
+          withPlist(
+            (plist) => plist.replaceAll("Demo (Apple_HFS : 2)", "Demo (Apple_Free : 2)"),
+            image,
+          ),
+        ),
+      ),
+    ).rejects.toMatchObject({
+      code: "archive-empty",
+    });
   });
 });
