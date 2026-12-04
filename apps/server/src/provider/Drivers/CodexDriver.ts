@@ -424,8 +424,6 @@ export const CodexDriver: ProviderDriver<
     // `codex login` and `codex logout` rewrite auth.json outside T3.
     // A missing home cannot be watched, so wait for it, watch it, and recheck once that watch
     // is ready: a login written before then produces no event.
-    // A watch follows the home's inode, so when the home itself is moved or removed (an event
-    // named after the home) recheck and watch whatever folder now sits at its path.
     const homeName = pathService.basename(accountKey);
     const authChanges = (
       recheckWhenReady: boolean,
@@ -436,6 +434,7 @@ export const CodexDriver: ProviderDriver<
           const changes = fileSystem
             .watch(accountKey, { onReady: () => Deferred.doneUnsafe(ready, Exit.void) })
             .pipe(
+              // A watch follows the folder, so rewatch the path once the home itself moves.
               Stream.takeUntil((event) => event.path === homeName),
               Stream.filter(
                 (event) =>
