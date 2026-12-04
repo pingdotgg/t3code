@@ -26,7 +26,7 @@ import {
 import { IssueDetailGhost } from "../issue/IssueDetailGhost";
 import { getConfiguredPreviewUrls } from "../preview/previewEmptyStateLogic";
 import { pullRequestPanelContext } from "../pullRequest/pullRequestDetail.logic";
-import { PullRequestDetailGhost } from "../pullRequest/PullRequestGhosts";
+import { PullRequestDetailGhost, PullRequestListGhost } from "../pullRequest/PullRequestGhosts";
 import { PullRequestsUnavailableState } from "../pullRequest/PullRequestsUnavailableState";
 
 const PreviewPanel = lazy(() =>
@@ -251,7 +251,13 @@ export function RightPanelSurfaceContent(props: {
       );
     case "pull-requests":
       return (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div className="h-full overflow-hidden p-2">
+              <PullRequestListGhost rows={4} label={gt`Loading linked items`} />
+            </div>
+          }
+        >
           <ThreadPullRequestsPanel threadRef={threadRef} />
         </Suspense>
       );
