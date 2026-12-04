@@ -14,11 +14,13 @@ const CONFIRM_CHECK_MS = 4000;
 const OPEN_RECHECK_MS = 10_000;
 const MAX_EVENTS = 8;
 // A blank stretch that heals before the delayed checks look is still recorded: the visible list is
-// sampled every SAMPLE_MS and a stretch of FLASH_PX or more lasting FLASH_MS or more is reported.
+// sampled in a frame callback every SAMPLE_MS and a stretch of FLASH_PX or more lasting FLASH_MS or
+// more is reported. A sample between frames could see a scroll write before the list hears it.
 // Painted rows overlapping by GAP_PX or more for FLASH_MS are reported too; they leave no blank.
 const SAMPLE_MS = 50;
 const FLASH_PX = 150;
 const FLASH_MS = 100;
+const TRAVEL_STEPS = 3;
 
 interface RowLayout {
   index: number;
@@ -183,24 +185,36 @@ function visibleList(monitor: Monitor) {
   return { list, viewport, sized };
 }
 
-/** In the viewport between the first row's top and the last row's bottom: the tallest stretch no mounted row covers, and the most two painted rows overlap. */
-function viewportStretches(monitor: Monitor): { blank: number; overlap: number } | null {
+interface ViewportStretches {
+  blank: number;
+  overlap: number;
+  scrollTop: number;
+  height: number;
+  /** Drawn rows, in content coordinates, sorted by top. */
+  drawn: [number, number][];
+}
+
+/** The composer floats over the list's bottom; rows under it are not seen either way. */
+function composerTop(view: DOMRect) {
+  let top = view.bottom;
+  for (const composer of document.querySelectorAll("[data-chat-composer-main-surface]")) {
+    const rect = composer.getBoundingClientRect();
+    if (rect.height > 0 && rect.right > view.left && rect.left < view.right && rect.top > view.top)
+      top = Math.min(top, rect.top);
+  }
+  return top;
+}
+
+/** Between the viewport's top and the composer, within the rows: the tallest stretch no drawn row covers, and the most two drawn rows overlap. */
+function viewportStretches(monitor: Monitor): ViewportStretches | null {
   const found = visibleList(monitor);
   if (!found) return null;
   const { list, viewport, sized } = found;
   const state = list.getState();
   const count = state.data.length;
-  if (count === 0) return { blank: 0, overlap: 0 };
   const view = viewport.getBoundingClientRect();
   const zoom = viewport.offsetHeight ? view.height / viewport.offsetHeight : 1;
   const base = sized.getBoundingClientRect().top;
-  const lastTop = state.positionAtIndex(count - 1);
-  const lastSize = state.sizeAtIndex(count - 1);
-  const rowsBottom =
-    lastTop !== undefined && lastSize !== undefined ? lastTop + lastSize : sized.offsetHeight;
-  const top = Math.max(view.top, base + (state.positionAtIndex(0) ?? 0) * zoom);
-  const bottom = Math.min(view.bottom, base + rowsBottom * zoom);
-  if (bottom - top < FLASH_PX * zoom) return { blank: 0, overlap: 0 };
   const covered: [number, number][] = [];
   for (const slot of sized.children) {
     if (!(slot instanceof HTMLElement) || slot.style.position !== "absolute") continue;
@@ -208,6 +222,24 @@ function viewportStretches(monitor: Monitor): { blank: number; overlap: number }
     if (row && row.height > 0) covered.push([row.top, row.bottom]);
   }
   covered.sort((a, b) => a[0] - b[0]);
+  const stretches: ViewportStretches = {
+    blank: 0,
+    overlap: 0,
+    scrollTop: viewport.scrollTop,
+    height: viewport.clientHeight,
+    drawn: covered.map(([rowTop, rowBottom]) => [
+      (rowTop - base) / zoom,
+      (rowBottom - base) / zoom,
+    ]),
+  };
+  if (count === 0) return stretches;
+  const lastTop = state.positionAtIndex(count - 1);
+  const lastSize = state.sizeAtIndex(count - 1);
+  const rowsBottom =
+    lastTop !== undefined && lastSize !== undefined ? lastTop + lastSize : sized.offsetHeight;
+  const top = Math.max(view.top, base + (state.positionAtIndex(0) ?? 0) * zoom);
+  const bottom = Math.min(composerTop(view), base + rowsBottom * zoom);
+  if (bottom - top < FLASH_PX * zoom) return stretches;
   let reached = top;
   let largest = 0;
   let overlap = 0;
@@ -217,7 +249,22 @@ function viewportStretches(monitor: Monitor): { blank: number; overlap: number }
     reached = Math.max(reached, rowBottom);
     if (reached >= bottom) break;
   }
-  return { blank: Math.max(largest, bottom - reached) / zoom, overlap: overlap / zoom };
+  stretches.blank = Math.max(largest, bottom - reached) / zoom;
+  stretches.overlap = overlap / zoom;
+  return stretches;
+}
+
+/** The longest part of [from, to] that no drawn row covers. */
+function largestUncovered(drawn: readonly [number, number][], from: number, to: number) {
+  let reached = from;
+  let largest = 0;
+  for (const [rowTop, rowBottom] of drawn) {
+    if (rowBottom <= reached) continue;
+    if (rowTop >= to) break;
+    largest = Math.max(largest, rowTop - reached);
+    reached = rowBottom;
+  }
+  return Math.max(largest, to - reached);
 }
 
 function measure(monitor: Monitor): GapSnapshot | null {
@@ -476,14 +523,85 @@ function sampleBlankStretches(monitor: Monitor) {
     });
     announce(monitor);
   };
-  const interval = window.setInterval(() => {
-    if (document.visibilityState !== "visible") return;
+  let previous: ViewportStretches | null = null;
+  let travel: {
+    startedAt: number;
+    from: number;
+    to: number;
+    direction: number;
+    steps: number;
+    unmountedPx: number;
+    events: string[];
+  } | null = null;
+  const finishTravel = (now: number) => {
+    const done = travel;
+    travel = null;
+    if (!done || done.steps < TRAVEL_STEPS || done.unmountedPx < FLASH_PX) return;
+    const snapshot = measure(monitor);
+    if (!snapshot) return;
+    saveReport({
+      at: new Date().toISOString(),
+      phase: "scroll travel",
+      threadKey: monitor.threadKey,
+      durationMs: Math.round(now - done.startedAt),
+      distancePx: r1(done.to - done.from),
+      largestPx: r1(done.unmountedPx),
+      events: done.events,
+      eventsWhileTraveling: monitor.events.filter((event) => !done.events.includes(event)),
+      ...snapshot,
+    });
+    announce(monitor);
+  };
+  // A scroll the compositor animates paints every offset between two samples, also while the main
+  // thread is busy, and only rows drawn at the earlier sample can appear there. Instant jumps (a
+  // row landing above, then being measured) take one or two steps and the list draws each one.
+  const followTravel = (stretches: ViewportStretches | null, now: number) => {
+    const last = previous;
+    previous = stretches;
+    const moved = stretches && last ? stretches.scrollTop - last.scrollTop : 0;
+    const direction = Math.sign(moved);
+    if (travel && direction !== travel.direction) finishTravel(now);
+    if (!stretches || !last || direction === 0) return;
+    const from = Math.min(last.scrollTop, stretches.scrollTop);
+    const to = Math.max(last.scrollTop, stretches.scrollTop) + stretches.height;
+    const unmountedPx = Math.min(stretches.height, largestUncovered(last.drawn, from, to));
+    travel ??= {
+      startedAt: now,
+      from: last.scrollTop,
+      to: last.scrollTop,
+      direction,
+      steps: 0,
+      unmountedPx: 0,
+      events: [...monitor.events],
+    };
+    travel.steps++;
+    travel.to = stretches.scrollTop;
+    travel.unmountedPx = Math.max(travel.unmountedPx, unmountedPx);
+  };
+  let waitingForFrame = false;
+  let frame = 0;
+  const sample = () => {
+    waitingForFrame = false;
     const now = performance.now();
     const stretches = viewportStretches(monitor);
     follow("blank stretch", stretches?.blank ?? null, FLASH_PX, now);
     follow("overlap stretch", stretches?.overlap ?? null, GAP_PX, now);
+    followTravel(stretches, now);
+  };
+  const interval = window.setInterval(() => {
+    if (document.visibilityState !== "visible") {
+      previous = null;
+      travel = null;
+      return;
+    }
+    if (waitingForFrame) return;
+    waitingForFrame = true;
+    frame = requestAnimationFrame(sample);
   }, SAMPLE_MS);
-  return () => window.clearInterval(interval);
+  return () => {
+    window.clearInterval(interval);
+    cancelAnimationFrame(frame);
+  };
 }
 
 function trigger(monitor: Monitor, reason: string) {
