@@ -96,12 +96,13 @@ const make = Effect.gen(function* () {
         resolution,
       });
     if (share !== null) {
-      const guest: MilestoneActor = {
-        type: "guest",
-        id: share.id,
-        ...(share.guestName === null ? {} : { label: share.guestName }),
-      };
       for (const message of share.messages) {
+        const label = message.guestName ?? share.guestName;
+        const guest: MilestoneActor = {
+          type: "guest",
+          id: share.id,
+          ...(label === null ? {} : { label }),
+        };
         if (message.status !== "pending") {
           if (before.has(message.id)) resolved(share.id, message.id, message.status);
           continue;

@@ -1,4 +1,5 @@
 import type {
+  GuestId,
   GuestShareView,
   GuestThreadModel,
   OrchestrationV2AppThread,
@@ -20,18 +21,29 @@ export function guestThreadModel(
   };
 }
 
-/** The share as its guest sees it, or null before the guest has joined. */
+/**
+ * The share as one guest sees it, or null before that guest has joined. A session from before
+ * links had several guests has no `guestId` and reads as the first guest.
+ */
 export function guestShareView(
   thread: OrchestrationV2AppThread,
   model: GuestThreadModel,
+  guestId?: GuestId,
 ): GuestShareView | null {
   const share = thread.guestShare;
   if (!share || share.guestName === null) return null;
+  const guestName =
+    guestId === undefined
+      ? share.guestName
+      : share.guests?.find((candidate) => candidate.id === guestId)?.name;
+  if (guestName === undefined) return null;
   return {
     shareId: share.id,
     title: thread.title,
-    guestName: share.guestName,
+    ...(guestId === undefined ? {} : { guestId }),
+    guestName,
     expiresAt: share.expiresAt,
+    ...(share.autoSend === true ? { autoSend: true } : {}),
     messages: share.messages,
     model,
   };

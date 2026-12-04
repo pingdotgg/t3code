@@ -9063,7 +9063,6 @@
   "f6c27c57a1184b52": "ゲストリンク",
   "f6d06308dde2a062": "コピー",
   "738d62a1279097dd": "新しいリンクを作成すると現在のリンクは無効になります。",
-  "790f22fda326432d": "リンクは 1 回だけ使用でき、24 時間で期限切れになります。",
   "22b64f4a5b05269d": "作成しています...",
   "ec5e89ce54bc1048": "リンクを作成",
   "e2b5f170e6809236": [["guestName"], " はゲストです"],
@@ -9081,7 +9080,6 @@
   "ff14af278ec777a8": [["guestName"], " からのメッセージを破棄"],
   "8f08cbfce09b2162": [["guestName"], " からのメッセージを送信"],
   "1b8e5125412bfefb": "ゲストと共有",
-  "356ec2ce33231586": "ゲストには、コマンドの出力やエージェントの推論を含め、あなたと同じようにスレッドが表示されます。ゲストが送信したメッセージは、すべてあなたの確認を待ちます。",
   "abd89e9eefedf11b": "完了",
   "18d166056c1ab6ff": "共有を停止",
   "7a2d510eac9e4587": "ゲストリンクの期限が切れました",
@@ -11856,7 +11854,6 @@
   "0f6d03b1323bca27": "問題が発生しました。もう一度お試しください。",
   "7227c80299491e90": "送信済み",
   "480022a9b9a61408": "このリンクは終了したか、無効です",
-  "514428a5026a2e75": "所有者に新しいリンクを依頼してください。各リンクは 1 つのブラウザーでのみ使用できます。",
   "df5572b5037fcc00": "このリンクは終了しました",
   "b9c414af6d2a3ed0": "所有者がこのスレッドの共有を停止しました。",
   "f6edcb17e2af24fe": "あなたの名前",
@@ -11868,7 +11865,6 @@
   "da213f610a6cea88": "送信",
   "cca4308fd3271348": "共有スレッドに参加",
   "5ff008032f77bf33": "参加",
-  "bbdf85f06b8cc315": "所有者にはあなたの名前が表示され、エージェントに渡る前に各メッセージを所有者が承認します。",
   "dc1543f009a27f50": "各メッセージは所有者が承認します",
   "adbd941b0bcc0657": ["残り ", ["hours"], " 時間"],
   "ef237bd6b17dbad7": ["残り ", ["minutes"], " 分"],
@@ -21432,5 +21428,24 @@
         "other": ["このフィルター外でさらに ", ["count"], " 件が待っています。"]
       }
     ]
-  ]
+  ],
+  "4b366daf5c435c17": "Link expires in",
+  "494141002af52df9": "Number of guests",
+  "ff6c86918e54371e": "Token budget",
+  "796b72fd9d29c489": "Guest messages run without your review, in this thread's permission mode.",
+  "4f2054ded227b581": "Each message waits for you to send or dismiss it.",
+  "ea2c7b88e83438b1": [["count"], " guests joined"],
+  "51bc0e376d49308f": "1 hour",
+  "c02262bdf4551355": "24 hours",
+  "c7e43bbfea0fd611": [["days"], " days"],
+  "17278edff8802e66": "Guests see the thread as you do, including command output and the agent's reasoning.",
+  "c2376c37834f68c6": "Expires in",
+  "168f27c3fc977989": "Guests",
+  "75e2a6dd1e031508": "How many browsers can join, each with its own name.",
+  "e0b55da126a6d6f8": "Token budget",
+  "da128678ad975496": "Optional. Guests can't send once the thread uses this many tokens.",
+  "5d23305ab4773bdd": "Send guest messages automatically",
+  "66ce0aa53d43d069": "Ask the owner for a new link.",
+  "8e91f5c635449966": "The owner sees your name, and may review each message before the agent gets it.",
+  "29b525e34e2387c4": "Messages go to the agent right away"
 }

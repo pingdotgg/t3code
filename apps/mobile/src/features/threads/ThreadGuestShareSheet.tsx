@@ -5,11 +5,19 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, ThreadGuestShare, ThreadId } from "@t3tools/contracts";
+import {
+  type EnvironmentId,
+  GUEST_SHARE_MAX_GUESTS,
+  GUEST_SHARE_TTL_MS,
+  GUEST_SHARE_TTL_OPTIONS_MS,
+  joinedGuestCount,
+  type ThreadGuestShare,
+  type ThreadId,
+} from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import * as DateTime from "effect/DateTime";
 import { useMemo, useState } from "react";
-import { Platform, ScrollView, Share, View } from "react-native";
+import { Platform, ScrollView, Share, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppBar } from "../../components/ui/AppBar";
@@ -17,7 +25,11 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { ListSection } from "../../components/ui/ListSection";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
+import { NumberField } from "../../components/ui/NumberField";
 import { ScreenContent } from "../../components/ui/ScreenContent";
+import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { SheetHeader } from "../../components/ui/SheetHeader";
 import { useDeadlinePassed } from "../../lib/clock";
 import { tryCopyTextWithHaptic } from "../../lib/copyTextWithHaptic";
@@ -38,6 +50,13 @@ type CreateState =
   | { readonly status: "creating" }
   | { readonly status: "created"; readonly url: string; readonly share: ThreadGuestShare }
   | { readonly status: "failed"; readonly message: string };
+
+function guestShareTtlLabel(ttlMs: number, gt: ReturnType<typeof useGT>): string {
+  const hours = ttlMs / (60 * 60 * 1000);
+  if (hours === 1) return gt`1 hour`;
+  if (hours === 24) return gt`24 hours`;
+  return gt`${{ days: hours / 24 }} days`;
+}
 
 type GuestShareTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
@@ -72,6 +91,11 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     reportFailure: false,
   });
   const [state, setState] = useState<CreateState>({ status: "idle" });
+  const [ttlMs, setTtlMs] = useState<number>(GUEST_SHARE_TTL_MS);
+  const [maxGuests, setMaxGuests] = useState(1);
+  const [autoSend, setAutoSend] = useState(false);
+  const [tokenBudgetText, setTokenBudgetText] = useState("");
+  const tokenBudget = Number.parseInt(tokenBudgetText, 10);
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
@@ -88,7 +112,16 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
       return;
     }
     setState({ status: "creating" });
-    const result = await createGuestShare({ environmentId, input: { threadId } });
+    const result = await createGuestShare({
+      environmentId,
+      input: {
+        threadId,
+        ttlMs,
+        maxGuests,
+        autoSend,
+        ...(Number.isSafeInteger(tokenBudget) && tokenBudget > 0 ? { tokenBudget } : {}),
+      },
+    });
     if (result._tag === "Success") {
       setState({ status: "created", url: result.value.url, share: result.value.share });
       return;
@@ -130,7 +163,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
     (thread === null ||
       DateTime.toEpochMillis(thread.projection.thread.updatedAt) <
         Date.parse(state.share.createdAt) ||
-      (activeShare?.id === state.share.id && activeShare.guestName === null))
+      (activeShare?.id === state.share.id &&
+        joinedGuestCount(activeShare) < (activeShare.maxGuests ?? 1)))
       ? state
       : null;
 
@@ -151,7 +185,9 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               </Text>
             </View>
             <Text className="px-1 text-xs text-foreground-muted">
-              <T>Send it to one person. It works once and expires in 24 hours.</T>
+              {(createdLink.share.maxGuests ?? 1) > 1
+                ? gt`Up to ${{ count: createdLink.share.maxGuests ?? 1 }} people can join, each with their own name.`
+                : gt`Send it to one person. It works once.`}
             </Text>
           </View>
           <View className="flex-row gap-3">
@@ -186,8 +222,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             </View>
             <Text className="min-w-0 flex-1 text-sm leading-normal text-foreground-secondary">
               <T>
-                The guest sees the thread as you do, including command output and the agent's
-                reasoning. Each message they send waits for you.
+                Guests see the thread as you do, including command output and the agent's reasoning.
               </T>
             </Text>
           </View>
@@ -204,11 +239,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
                   ? gt`${{ name: activeShare.guestName }} is a guest. A new link ends their access.`
                   : gt`A guest link is active. A new link ends the current one.`}
               </Text>
-            ) : (
-              <Text className="text-sm text-foreground">
-                <T>The link works once and expires in 24 hours.</T>
-              </Text>
-            )}
+            ) : null}
             {hasPendingMessages ? (
               <Text className="text-sm text-foreground-muted">{m(PENDING_MESSAGES_NOTICE)}</Text>
             ) : null}
@@ -218,6 +249,63 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               </Text>
             ) : null}
           </View>
+          <ListSection title={gt`Expires in`}>
+            <View className="p-2">
+              <SegmentedControl
+                size="compact"
+                variant="card"
+                options={GUEST_SHARE_TTL_OPTIONS_MS.map((value) => ({
+                  value,
+                  label: guestShareTtlLabel(value, gt),
+                }))}
+                selected={ttlMs}
+                onSelect={setTtlMs}
+              />
+            </View>
+          </ListSection>
+          <ListSection>
+            <View className="min-h-14 flex-row items-center gap-3 px-4 py-3">
+              <View className="min-w-0 flex-1">
+                <Text className="text-base text-foreground">
+                  <T>Guests</T>
+                </Text>
+                <Text className="text-xs text-foreground-muted">
+                  <T>How many people can join, each with their own name.</T>
+                </Text>
+              </View>
+              <NumberField
+                label={gt`Number of guests`}
+                min={1}
+                max={GUEST_SHARE_MAX_GUESTS}
+                value={maxGuests}
+                onValueChange={setMaxGuests}
+              />
+            </View>
+            <View className="gap-1 border-t border-border-subtle px-4 py-3">
+              <Text className="text-base text-foreground">
+                <T>Token budget</T>
+              </Text>
+              <TextInput
+                accessibilityLabel={gt`Token budget`}
+                value={tokenBudgetText}
+                onChangeText={(text) => setTokenBudgetText(text.replace(/[^0-9]/g, ""))}
+                keyboardType="number-pad"
+                placeholder={gt`No limit`}
+                placeholderTextColorClassName="accent-foreground-muted"
+                className="min-h-8 font-sans text-base text-foreground"
+              />
+            </View>
+            <ListToggleRow
+              label={gt`Send guest messages automatically`}
+              description={
+                autoSend
+                  ? gt`Messages run without your review, in this thread's permission mode.`
+                  : gt`Each message waits for you to send or dismiss it.`
+              }
+              value={autoSend}
+              onValueChange={setAutoSend}
+            />
+          </ListSection>
           <Button
             label={
               creating

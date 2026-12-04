@@ -249,7 +249,7 @@ export function GuestPage() {
       ) : (
         <Notice
           title={gt`This link has ended or is not valid`}
-          detail={gt`Ask the owner for a new link. Each link works in one browser.`}
+          detail={gt`Ask the owner for a new link.`}
         />
       )}
     </div>
@@ -368,7 +368,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
   return (
     <Notice
       title={gt`This link has ended or is not valid`}
-      detail={gt`Ask the owner for a new link. Each link works in one browser.`}
+      detail={gt`Ask the owner for a new link.`}
     />
   );
 }
@@ -428,7 +428,7 @@ function NameForm({
         <T context="verb, join a shared thread">Join</T>
       </Button>
       <p className="text-xs text-muted-foreground">
-        <T>The owner sees your name and approves each message before the agent gets it.</T>
+        <T>The owner sees your name, and may review each message before the agent gets it.</T>
       </p>
     </form>
   );
@@ -436,7 +436,7 @@ function NameForm({
 
 /** The owner's timeline, read-only, with the guest's own messages and composer below it. */
 function GuestThread({
-  view: { shareId, title, expiresAt, messages, model },
+  view: { shareId, guestId, title, expiresAt, messages, model, autoSend },
   projection,
   awaitingRowIds,
   historyControls,
@@ -482,7 +482,7 @@ function GuestThread({
               <ol className="chat-content-lane flex flex-col gap-4 pb-4">
                 {unplaced.map((message) => (
                   <li key={message.id}>
-                    <UnplacedGuestMessage shareId={shareId} message={message} />
+                    <UnplacedGuestMessage shareId={shareId} guestId={guestId} message={message} />
                   </li>
                 ))}
               </ol>
@@ -491,7 +491,12 @@ function GuestThread({
         >
           {({ scrollToEnd }) => (
             <div className={cn(LANE, "shrink-0 pb-4")}>
-              <GuestComposer shareId={shareId} model={model} onSent={scrollToEnd} />
+              <GuestComposer
+                shareId={shareId}
+                model={model}
+                autoSend={autoSend === true}
+                onSent={scrollToEnd}
+              />
             </div>
           )}
         </ReadOnlyThreadTimeline>
@@ -524,9 +529,11 @@ const openExpandedImage = (preview: ExpandedImagePreview) => {
 /** A guest message the owner has not sent yet, or chose not to send. */
 function UnplacedGuestMessage({
   shareId,
+  guestId,
   message,
 }: {
   readonly shareId: GuestShareView["shareId"];
+  readonly guestId: GuestShareView["guestId"];
   readonly message: ThreadGuestMessage;
 }) {
   // A dismissed message's files are deleted, so only their names remain.
@@ -536,7 +543,14 @@ function UnplacedGuestMessage({
   const url = (attachment: { readonly id: string }) => guestAttachmentUrl(shareId, attachment.id);
   return (
     <div className="flex flex-col items-end gap-1">
-      <GuestMessageName name={gt({ context: "the guest's own messages" })`You`} />
+      <GuestMessageName
+        name={
+          // Messages from before links had several guests, or from this guest, are the reader's.
+          message.guestId === undefined || message.guestId === guestId
+            ? gt({ context: "the guest's own messages" })`You`
+            : (message.guestName ?? gt`Guest`)
+        }
+      />
       <div
         className={cn(
           BUBBLE,
@@ -607,10 +621,12 @@ function StagedImage({ file }: { readonly file: File }) {
 function GuestComposer({
   shareId,
   model,
+  autoSend,
   onSent,
 }: {
   readonly shareId: GuestShareView["shareId"];
   readonly model: GuestThreadModel;
+  readonly autoSend: boolean;
   /** The guest's own message comes into view even if they had scrolled up, as the owner's does. */
   readonly onSent: () => void;
 }) {
@@ -764,7 +780,11 @@ function GuestComposer({
           </p>
         ) : (
           <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            <T>The owner approves each message</T>
+            {autoSend ? (
+              <T>Messages go to the agent right away</T>
+            ) : (
+              <T>The owner approves each message</T>
+            )}
           </p>
         )}
         <button

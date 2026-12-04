@@ -9641,7 +9641,6 @@
   "f6c27c57a1184b52": "Gastlink",
   "f6d06308dde2a062": "Kopieren",
   "738d62a1279097dd": "Ein neuer Link beendet den aktuellen.",
-  "790f22fda326432d": "Der Link funktioniert einmal und läuft in 24 Stunden ab.",
   "22b64f4a5b05269d": "Wird erstellt...",
   "ec5e89ce54bc1048": "Link erstellen",
   "e2b5f170e6809236": [["guestName"], " ist Gast"],
@@ -9660,7 +9659,6 @@
   "ff14af278ec777a8": ["Nachricht von ", ["guestName"], " verwerfen"],
   "8f08cbfce09b2162": ["Nachricht von ", ["guestName"], " senden"],
   "1b8e5125412bfefb": "Mit Gast teilen",
-  "356ec2ce33231586": "Der Gast sieht den Thread wie du, einschließlich Befehlsausgabe und Überlegungen des Agenten. Jede Nachricht, die er sendet, wartet auf dich.",
   "abd89e9eefedf11b": "Fertig",
   "18d166056c1ab6ff": "Freigabe beenden",
   "7a2d510eac9e4587": "Gastlink abgelaufen",
@@ -12513,7 +12511,6 @@
   "0f6d03b1323bca27": "Etwas ist schiefgelaufen. Versuche es erneut.",
   "7227c80299491e90": "Gesendet",
   "480022a9b9a61408": "Dieser Link ist abgelaufen oder ungültig",
-  "514428a5026a2e75": "Bitte den Besitzer um einen neuen Link. Jeder Link funktioniert in einem Browser.",
   "df5572b5037fcc00": "Dieser Link ist abgelaufen",
   "b9c414af6d2a3ed0": "Der Besitzer hat die Freigabe dieses Threads beendet.",
   "f6edcb17e2af24fe": "Dein Name",
@@ -12525,7 +12522,6 @@
   "da213f610a6cea88": "Senden",
   "cca4308fd3271348": "Einem geteilten Thread beitreten",
   "5ff008032f77bf33": "Beitreten",
-  "bbdf85f06b8cc315": "Der Besitzer sieht deinen Namen und genehmigt jede Nachricht, bevor der Agent sie erhält.",
   "dc1543f009a27f50": "Der Besitzer genehmigt jede Nachricht",
   "adbd941b0bcc0657": ["Noch ", ["hours"], " Std."],
   "ef237bd6b17dbad7": ["Noch ", ["minutes"], " Min."],
@@ -22496,5 +22492,24 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "4b366daf5c435c17": "Link expires in",
+  "494141002af52df9": "Number of guests",
+  "ff6c86918e54371e": "Token budget",
+  "796b72fd9d29c489": "Guest messages run without your review, in this thread's permission mode.",
+  "4f2054ded227b581": "Each message waits for you to send or dismiss it.",
+  "ea2c7b88e83438b1": [["count"], " guests joined"],
+  "51bc0e376d49308f": "1 hour",
+  "c02262bdf4551355": "24 hours",
+  "c7e43bbfea0fd611": [["days"], " days"],
+  "17278edff8802e66": "Guests see the thread as you do, including command output and the agent's reasoning.",
+  "c2376c37834f68c6": "Expires in",
+  "168f27c3fc977989": "Guests",
+  "75e2a6dd1e031508": "How many browsers can join, each with its own name.",
+  "e0b55da126a6d6f8": "Token budget",
+  "da128678ad975496": "Optional. Guests can't send once the thread uses this many tokens.",
+  "5d23305ab4773bdd": "Send guest messages automatically",
+  "66ce0aa53d43d069": "Ask the owner for a new link.",
+  "8e91f5c635449966": "The owner sees your name, and may review each message before the agent gets it.",
+  "29b525e34e2387c4": "Messages go to the agent right away"
 }

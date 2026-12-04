@@ -9392,7 +9392,6 @@
   "f6c27c57a1184b52": "Guest link",
   "f6d06308dde2a062": "Copy",
   "738d62a1279097dd": "A new link ends the current one.",
-  "790f22fda326432d": "The link works once and expires in 24 hours.",
   "22b64f4a5b05269d": "Creating...",
   "ec5e89ce54bc1048": "Create link",
   "e2b5f170e6809236": [["guestName"], " is a guest"],
@@ -9411,7 +9410,6 @@
   "ff14af278ec777a8": ["Dismiss message from ", ["guestName"]],
   "8f08cbfce09b2162": ["Send message from ", ["guestName"]],
   "1b8e5125412bfefb": "Share with guest",
-  "356ec2ce33231586": "The guest sees the thread as you do, including command output and the agent's reasoning. Each message they send waits for you.",
   "abd89e9eefedf11b": "Done",
   "18d166056c1ab6ff": "Stop sharing",
   "7a2d510eac9e4587": "Guest link expired",
@@ -12186,7 +12184,6 @@
   "0f6d03b1323bca27": "Something went wrong. Try again.",
   "7227c80299491e90": "Sent",
   "480022a9b9a61408": "This link has ended or is not valid",
-  "514428a5026a2e75": "Ask the owner for a new link. Each link works in one browser.",
   "df5572b5037fcc00": "This link has ended",
   "b9c414af6d2a3ed0": "The owner stopped sharing this thread.",
   "f6edcb17e2af24fe": "Your name",
@@ -12198,7 +12195,6 @@
   "da213f610a6cea88": "Send",
   "cca4308fd3271348": "Join a shared thread",
   "5ff008032f77bf33": "Join",
-  "bbdf85f06b8cc315": "The owner sees your name and approves each message before the agent gets it.",
   "dc1543f009a27f50": "The owner approves each message",
   "adbd941b0bcc0657": [["hours"], "h left"],
   "ef237bd6b17dbad7": [["minutes"], "m left"],
@@ -22137,5 +22133,24 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "4b366daf5c435c17": "Link expires in",
+  "494141002af52df9": "Number of guests",
+  "ff6c86918e54371e": "Token budget",
+  "796b72fd9d29c489": "Guest messages run without your review, in this thread's permission mode.",
+  "4f2054ded227b581": "Each message waits for you to send or dismiss it.",
+  "ea2c7b88e83438b1": [["count"], " guests joined"],
+  "51bc0e376d49308f": "1 hour",
+  "c02262bdf4551355": "24 hours",
+  "c7e43bbfea0fd611": [["days"], " days"],
+  "17278edff8802e66": "Guests see the thread as you do, including command output and the agent's reasoning.",
+  "c2376c37834f68c6": "Expires in",
+  "168f27c3fc977989": "Guests",
+  "75e2a6dd1e031508": "How many browsers can join, each with its own name.",
+  "e0b55da126a6d6f8": "Token budget",
+  "da128678ad975496": "Optional. Guests can't send once the thread uses this many tokens.",
+  "5d23305ab4773bdd": "Send guest messages automatically",
+  "66ce0aa53d43d069": "Ask the owner for a new link.",
+  "8e91f5c635449966": "The owner sees your name, and may review each message before the agent gets it.",
+  "29b525e34e2387c4": "Messages go to the agent right away"
 }

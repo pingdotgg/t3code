@@ -10431,7 +10431,6 @@
   "f6c27c57a1184b52": "Гостевая ссылка",
   "f6d06308dde2a062": "Копировать",
   "738d62a1279097dd": "Новая ссылка отменяет текущую.",
-  "790f22fda326432d": "Ссылка срабатывает один раз и истекает через 24 часа.",
   "22b64f4a5b05269d": "Создание...",
   "ec5e89ce54bc1048": "Создать ссылку",
   "e2b5f170e6809236": [["guestName"], " — гость"],
@@ -10452,7 +10451,6 @@
   "ff14af278ec777a8": ["Отклонить сообщение от ", ["guestName"]],
   "8f08cbfce09b2162": ["Отправить сообщение от ", ["guestName"]],
   "1b8e5125412bfefb": "Поделиться с гостем",
-  "356ec2ce33231586": "Гость видит тред так же, как вы, включая вывод команд и рассуждения агента. Каждое его сообщение ждёт вашего решения.",
   "abd89e9eefedf11b": "Готово",
   "18d166056c1ab6ff": "Прекратить общий доступ",
   "7a2d510eac9e4587": "Срок гостевой ссылки истёк",
@@ -13351,7 +13349,6 @@
   "0f6d03b1323bca27": "Что-то пошло не так. Повторите попытку.",
   "7227c80299491e90": "Отправлено",
   "480022a9b9a61408": "Срок действия ссылки истёк или она недействительна",
-  "514428a5026a2e75": "Попросите владельца прислать новую ссылку. Каждая ссылка работает в одном браузере.",
   "df5572b5037fcc00": "Срок действия ссылки истёк",
   "b9c414af6d2a3ed0": "Владелец прекратил доступ к этому треду.",
   "f6edcb17e2af24fe": "Ваше имя",
@@ -13363,7 +13360,6 @@
   "da213f610a6cea88": "Отправить",
   "cca4308fd3271348": "Присоединиться к общему треду",
   "5ff008032f77bf33": "Присоединиться",
-  "bbdf85f06b8cc315": "Владелец видит ваше имя и подтверждает каждое сообщение, прежде чем его получит агент.",
   "dc1543f009a27f50": "Владелец подтверждает каждое сообщение",
   "adbd941b0bcc0657": ["Осталось ", ["hours"], " ч"],
   "ef237bd6b17dbad7": ["Осталось ", ["minutes"], " мин"],
@@ -23882,5 +23878,24 @@
         "other": ["Ещё ", ["count"], " ждут вне этого фильтра."]
       }
     ]
-  ]
+  ],
+  "4b366daf5c435c17": "Link expires in",
+  "494141002af52df9": "Number of guests",
+  "ff6c86918e54371e": "Token budget",
+  "796b72fd9d29c489": "Guest messages run without your review, in this thread's permission mode.",
+  "4f2054ded227b581": "Each message waits for you to send or dismiss it.",
+  "ea2c7b88e83438b1": [["count"], " guests joined"],
+  "51bc0e376d49308f": "1 hour",
+  "c02262bdf4551355": "24 hours",
+  "c7e43bbfea0fd611": [["days"], " days"],
+  "17278edff8802e66": "Guests see the thread as you do, including command output and the agent's reasoning.",
+  "c2376c37834f68c6": "Expires in",
+  "168f27c3fc977989": "Guests",
+  "75e2a6dd1e031508": "How many browsers can join, each with its own name.",
+  "e0b55da126a6d6f8": "Token budget",
+  "da128678ad975496": "Optional. Guests can't send once the thread uses this many tokens.",
+  "5d23305ab4773bdd": "Send guest messages automatically",
+  "66ce0aa53d43d069": "Ask the owner for a new link.",
+  "8e91f5c635449966": "The owner sees your name, and may review each message before the agent gets it.",
+  "29b525e34e2387c4": "Messages go to the agent right away"
 }

@@ -1,4 +1,10 @@
-import { EnvironmentId, GuestShareId, ThreadId, type ThreadGuestShare } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  GuestId,
+  GuestShareId,
+  ThreadId,
+  type ThreadGuestShare,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import { act, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
@@ -18,6 +24,7 @@ vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
   ScrollView: Slot,
   View: Slot,
+  TextInput: () => null,
   Share: {},
 }));
 vi.mock("@react-navigation/native", () => ({
@@ -72,6 +79,10 @@ vi.mock("../../components/ui/Button", () => ({
   ),
 }));
 vi.mock("../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
+vi.mock("../../components/ui/ListSection", () => ({ ListSection: Slot }));
+vi.mock("../../components/ui/ListToggleRow", () => ({ ListToggleRow: () => null }));
+vi.mock("../../components/ui/NumberField", () => ({ NumberField: () => null }));
+vi.mock("../../components/ui/SegmentedControl", () => ({ SegmentedControl: () => null }));
 vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
 vi.mock("../../components/ui/SheetHeader", () => ({ SheetHeader: () => null }));
 vi.mock("../../components/ui/ScreenContent", () => ({ ScreenContent: Slot }));
@@ -188,3 +199,68 @@ it.each(["expired", "stopped", "replaced", "redeemed"] as const)(
     }
   },
 );
+
+it("creates a link with the chosen options and keeps it shown until every guest joined", async () => {
+  created.share = undefined;
+  created.updatedAt = "1970-01-01T00:00:00.000Z";
+  sharing.messages = [];
+  const share: ThreadGuestShare = {
+    id: GuestShareId.make("pair"),
+    host: "env.t3.test",
+    createdAt: "1970-01-01T00:00:00.100Z",
+    expiresAt: "1970-01-02T00:00:00.000Z",
+    guestName: null,
+    messages: [],
+    maxGuests: 2,
+  };
+  const url = "https://env.t3.test/guest#pair";
+  created.command.mockResolvedValue({ _tag: "Success", value: { url, share } });
+  vi.useFakeTimers();
+  vi.setSystemTime(0);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  const renderSheet = () =>
+    root.render(
+      <ThreadGuestShareSheet
+        route={{
+          params: { environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("thread") },
+        }}
+      />,
+    );
+  try {
+    await act(renderSheet);
+    await act(async () => container.querySelector("button")!.click());
+    expect(created.command).toHaveBeenCalledWith({
+      environmentId: EnvironmentId.make("test"),
+      input: {
+        threadId: ThreadId.make("thread"),
+        ttlMs: 86_400_000,
+        maxGuests: 1,
+        autoSend: false,
+      },
+    });
+    const joined = (names: ReadonlyArray<string>): ThreadGuestShare => ({
+      ...share,
+      guestName: names[0] ?? null,
+      guests: names.map((name) => ({
+        id: GuestId.make(name),
+        name,
+        joinedAt: "1970-01-01T00:00:00.200Z",
+      })),
+    });
+    created.updatedAt = "1970-01-01T00:00:00.200Z";
+    created.share = joined(["Ann"]);
+    await act(renderSheet);
+    expect(container.textContent).toContain(url);
+    created.share = joined(["Ann", "Bea"]);
+    await act(renderSheet);
+    expect(container.textContent).not.toContain(url);
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    created.command.mockReset();
+    created.share = undefined;
+  }
+});

@@ -8,6 +8,7 @@ import {
 import {
   AuthOrchestrationOperateScope,
   type ChatAttachment,
+  joinedGuestCount,
   type ScopedThreadRef,
   type ThreadGuestMessage,
   type ThreadGuestShare,
@@ -111,9 +112,11 @@ export function ThreadGuestShareBar(props: {
       <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
         {expiredAt === share.expiresAt
           ? gt`Guest link expired`
-          : share.guestName === null
-            ? gt`Guest link active`
-            : gt`${{ guestName: share.guestName }} is a guest`}
+          : joinedGuestCount(share) > 1
+            ? gt`${{ count: joinedGuestCount(share) }} guests joined`
+            : share.guestName === null
+              ? gt`Guest link active`
+              : gt`${{ guestName: share.guestName }} is a guest`}
       </Text>
       <Button label={gt`Stop sharing`} tone="text" disabled={disabled} onPress={stopSharing} />
     </View>

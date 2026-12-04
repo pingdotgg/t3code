@@ -12253,9 +12253,6 @@
   "6c334e6bf0ceb470": "Tworzenie linku…",
   "d0d9c69b2d8345d7": "Utwórz nowy link",
   "ec5e89ce54bc1048": "Utwórz link",
-  "c0a91279ab9b7a3e": "Wyślij go jednej osobie. Działa raz i wygasa po 24 godzinach.",
-  "356ec2ce33231586": "Gość widzi wątek tak jak Ty, łącznie z wyjściem poleceń i rozumowaniem agenta. Każda wiadomość, którą wyśle, czeka na Ciebie.",
-  "11bb30071c8d00e4": "Link działa raz i wygasa po 24 godzinach.",
   "f98692d4248cd7c5": "Nie udało się zmienić go w zwykły wątek",
   "54636ba8f7b5d514": "Ten wątek został tu przeniesiony przez ograniczone powiązanie",
   "e12d120334726a46": [
@@ -13858,5 +13855,21 @@
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "6837963e9a802a65": "Bieżący folder",
+  "ea2c7b88e83438b1": [["count"], " guests joined"],
+  "7e86d086e3a56034": ["Up to ", ["count"], " people can join, each with their own name."],
+  "c0230fd5decca673": "Send it to one person. It works once.",
+  "ed9b0417d0176057": "Expires in",
+  "494141002af52df9": "Number of guests",
+  "ff6c86918e54371e": "Token budget",
+  "cc84de5aae856d4e": "No limit",
+  "dc66c78c2257f3f2": "Send guest messages automatically",
+  "7deacdf6b04df68d": "Messages run without your review, in this thread's permission mode.",
+  "4f2054ded227b581": "Each message waits for you to send or dismiss it.",
+  "c02262bdf4551355": "24 hours",
+  "c7e43bbfea0fd611": [["days"], " days"],
+  "17278edff8802e66": "Guests see the thread as you do, including command output and the agent's reasoning.",
+  "168f27c3fc977989": "Guests",
+  "aa4aebffc3ae2b15": "How many people can join, each with their own name.",
+  "e0b55da126a6d6f8": "Token budget"
 }
