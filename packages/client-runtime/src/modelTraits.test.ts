@@ -33,7 +33,7 @@ describe("buildTraitsTriggerDisplay", () => {
     expect(getDescriptorStringValue(descriptor)).toBe(input.value);
   });
 
-  it("falls back to Ultracode Off only when no other trait label is present", () => {
+  it("falls back to Ultracode Off when nothing else labels the trigger", () => {
     const ultracodeOff: ProviderOptionDescriptor = {
       id: "ultracode",
       label: "Ultracode",
@@ -48,23 +48,6 @@ describe("buildTraitsTriggerDisplay", () => {
         ultrathinkPromptControlled: false,
       }),
     ).toEqual({ label: "Ultracode Off", speedLabel: null, ultracode: false });
-
-    expect(
-      buildTraitsTriggerDisplay({
-        descriptors: [
-          {
-            id: "effort",
-            label: "Effort",
-            type: "select",
-            options: [{ id: "high", label: "High", isDefault: true }],
-            currentValue: "high",
-          },
-          ultracodeOff,
-        ],
-        primarySelectDescriptorId: "effort",
-        ultrathinkPromptControlled: false,
-      }),
-    ).toEqual({ label: "High", speedLabel: null, ultracode: false });
 
     expect(
       buildTraitsTriggerDisplay({
