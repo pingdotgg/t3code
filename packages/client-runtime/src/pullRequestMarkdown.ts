@@ -147,6 +147,8 @@ function mayStartInCodeSpan(lines: ReadonlyArray<string>, first: number, index: 
   while (start > earliest && !BLANK_LINE_PATTERN.test(lines[start - 1]!)) start -= 1;
   const before = lines.slice(start, index).join("\n");
   if (!before.includes("`")) return false;
+  // Raw HTML and autolinks hide the backticks inside them, which pairing runs cannot see.
+  if (before.includes("<")) return true;
   let end = index + 1;
   const latest = Math.min(lines.length, end + CODE_SPAN_MAX_LINES);
   while (end < latest && !BLANK_LINE_PATTERN.test(lines[end]!)) end += 1;

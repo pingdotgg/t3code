@@ -412,6 +412,13 @@ describe("pull request body segmentation", () => {
     // A line of no-break space is paragraph text, not the blank line that would end the span.
     expect(attachments("Use `example\n \nhttps://example.test/a.mp4\nend`.")).toEqual([]);
     expect(attachments("A \\` tick, then `code\nhttps://example.test/a.mp4\nend`.")).toEqual([]);
+    // A backtick inside raw HTML or an autolink opens no span, so the later one does.
+    expect(
+      attachments('A <span title="`">tag</span>: `code\nhttps://example.test/a.mp4\nend`.'),
+    ).toEqual([]);
+    expect(
+      attachments("See <https://example.test/a`b>, then `code\nhttps://example.test/a.mp4\nend`."),
+    ).toEqual([]);
     expect(attachments(`${"Release notes.\n\n".repeat(1100)}${code}`)).toEqual([]);
   });
 
@@ -424,6 +431,7 @@ describe("pull request body segmentation", () => {
     );
     expect(videos(closed.join("\n"))).toBe(100);
     expect(videos("Use `example\nhttps://example.test/a.mp4\nend.")).toBe(1);
+    expect(videos('A <span title="`">tag</span> `code`.\nhttps://example.test/a.mp4')).toBe(1);
     // A heading ends on its line, so its backtick cannot open a span over the next one.
     expect(videos("# Title `a\nhttps://example.test/a.mp4\nb` c")).toBe(1);
     // The link is lifted with its label, so its backtick opens nothing in what follows.
