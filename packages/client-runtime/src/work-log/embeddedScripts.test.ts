@@ -197,6 +197,8 @@ describe("embeddedScripts", () => {
     [`env -- FOO=1 python3 -c 'print(1)'`, "python", "print(1)"],
     [`env -iu UNUSED python3 -c 'print(42)'`, "python", "print(42)"],
     [`env -iuUNUSED python3 -c 'print(42)'`, "python", "print(42)"],
+    [`exec -ca myname python3 -c 'print(1)'`, "python", "print(1)"],
+    [`exec -lca myname python3 -c 'print(1)'`, "python", "print(1)"],
     [`sudo -Eu bob python3 -c 'print(1)'`, "python", "print(1)"],
     [`sudo -nHu postgres psql -c 'select 1'`, "sql", "select 1"],
     [`sudo -S -p '' python3 -c 'print(1)'`, "python", "print(1)"],

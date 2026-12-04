@@ -391,6 +391,7 @@ function programIndex(words: ReadonlyArray<Word>): number {
           isOption &&
           (valueOptions.has(value) ||
             (isTimeout && /^-[fpv]*[ks]$/u.test(value)) ||
+            (name === "exec" && /^-[cl]+a$/u.test(value)) ||
             (name === "env" && /^-[i0v]+[uC]$/u.test(value)) ||
             (name === "sudo" && /^-[ABEHKNPSVbiklnsv]+[ugCDprtTR]$/u.test(value)));
         index += takesValue ? 2 : 1;
