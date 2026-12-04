@@ -119,7 +119,8 @@ describe("SandboxWakeWorker", () => {
           url: "https://sandbox-wake.internal/rpc",
         }).pipe(
           Layer.provide(Layer.succeed(HttpClient.HttpClient, inMemoryHttpClient)),
-          Layer.provide(RpcSerialization.layerJson),
+          // Same serialization as `Cloudflare.RpcWorker.bind`, the relay's real client.
+          Layer.provide(RpcSerialization.layerNdjson),
         );
 
         const client = yield* RpcClient.make(EnvironmentWakeRpcs).pipe(

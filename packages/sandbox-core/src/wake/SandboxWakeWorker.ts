@@ -110,7 +110,8 @@ export const layerEnvironmentWakeRpcHandlers = EnvironmentWakeRpcs.toLayer(
 
 /**
  * Builds the `RpcServer.toHttpEffect` handler expected by `SandboxWakeWorker.make(...)`.
+ * NDJSON matches the client `Cloudflare.RpcWorker.bind` builds on the relay side.
  */
 export const makeSandboxWakeHttpEffect = RpcServer.toHttpEffect(EnvironmentWakeRpcs).pipe(
-  Effect.provide(RpcSerialization.layerJson),
+  Effect.provide(RpcSerialization.layerNdjson),
 );

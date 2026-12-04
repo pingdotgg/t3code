@@ -30,6 +30,10 @@
     "./wake/SandboxWakeWorker": {
       "types": "./src/wake/SandboxWakeWorker.ts",
       "import": "./src/wake/SandboxWakeWorker.ts"
+    },
+    "./daytona/DaytonaV2EnvironmentRegistry": {
+      "types": "./src/daytona/DaytonaV2EnvironmentRegistry.ts",
+      "import": "./src/daytona/DaytonaV2EnvironmentRegistry.ts"
     }
   },
   "scripts": {

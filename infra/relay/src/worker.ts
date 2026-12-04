@@ -12,6 +12,7 @@ import * as Signature from "effect/crypto/Signature";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import type * as RpcGroup from "effect/rpc/RpcGroup";
 import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
 import * as Etag from "effect/http/Etag";
@@ -22,6 +23,7 @@ import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import * as HttpApiScalar from "effect/http-api/HttpApiScalar";
 
 import { RelayApi } from "@t3tools/contracts/relay";
+import { EnvironmentWakeRpcs } from "@t3tools/contracts/sandbox";
 
 import {
   RELAY_HTTP_ROUTER_CONFIG,
@@ -121,6 +123,19 @@ const ApnsDeliveryJobSigningSecret = Alchemy.makeRandom("ApnsDeliveryJobSigningS
 
 export class Api extends Cloudflare.Worker<Api, {}>()("Api") {}
 
+const RPC_WORKER_SCHEMA = Symbol.for("alchemy.RpcWorker.schema");
+
+/**
+ * The `SandboxWake` RPC Worker another stack deploys (see `infra/plana/sandboxWake.run.ts`).
+ * `RpcWorker.bind` reads the RPC schema off the declaration, which a cross-stack ref lacks.
+ */
+const sandboxWakeWorkerRef = (stack: string) =>
+  Object.assign(Cloudflare.Worker.ref("SandboxWake", { stack }), {
+    [RPC_WORKER_SCHEMA]: EnvironmentWakeRpcs,
+  }) as unknown as Parameters<
+    typeof Cloudflare.RpcWorker.bind<unknown, RpcGroup.Rpcs<typeof EnvironmentWakeRpcs>>
+  >[0];
+
 export const layer = Api.make(
   RelayDeploymentConfig.pipe(
     Effect.map(({ relayPublicDomain }) => ({
@@ -188,6 +203,14 @@ export const layer = Api.make(
     const t3ChatBaseUrl = yield* Config.String("T3CHAT_URL").pipe(
       Config.withDefault("https://t3.chat"),
     );
+    const sandboxWakeStack = yield* Config.option(
+      Config.NonEmptyString("RELAY_SANDBOX_WAKE_STACK"),
+    );
+    const environmentWakeClient = Option.isSome(sandboxWakeStack)
+      ? EnvironmentWakeClient.layerRpc(
+          yield* Cloudflare.RpcWorker.bind(sandboxWakeWorkerRef(sandboxWakeStack.value)),
+        )
+      : EnvironmentWakeClient.layerNoop;
 
     const cloudMintPrivateKey = yield* cloudMintKeyPair.privateKey;
     const cloudMintPublicKey = yield* cloudMintKeyPair.publicKey;
@@ -377,7 +400,7 @@ export const layer = Api.make(
         Layer.mergeAll(
           CloudflareApiPause.layer,
           EnvironmentLinks.layer,
-          EnvironmentWakeClient.layerNoop,
+          environmentWakeClient,
           ManagedEndpointAllocations.layer,
           ManagedTunnelLimits.layer,
         ),

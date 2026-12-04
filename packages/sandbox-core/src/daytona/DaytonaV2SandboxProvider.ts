@@ -25,6 +25,7 @@ import * as SandboxProvider from "../SandboxProvider.ts";
 import * as DaytonaV2SandboxPool from "./DaytonaV2SandboxPool.ts";
 
 export const DAYTONA_V2_PROVIDER_KIND = "daytona_v2" as const;
+export const DAYTONA_V2_ENVIRONMENT_LABEL = "t3.environment_id";
 export const DAYTONA_V2_DEFAULT_REGION = "us-east-ash-1";
 export const DAYTONA_V2_DEFAULT_IDLE_TIMEOUT_SECONDS = 300;
 export const DAYTONA_V2_DEFAULT_MAX_SESSION_TIMEOUT_SECONDS = 86_400;
@@ -205,7 +206,7 @@ export const makeAdapter: Effect.Effect<
         ...(request.env === undefined ? {} : { env: { ...request.env } }),
         labels: {
           ...request.labels,
-          "t3.environment_id": request.environmentId,
+          [DAYTONA_V2_ENVIRONMENT_LABEL]: request.environmentId,
         },
       })
       .pipe(
