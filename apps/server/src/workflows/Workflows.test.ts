@@ -6,6 +6,7 @@ import { ProjectId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -1338,6 +1339,41 @@ it.effect("a wait survives a restart, checks what it is signalled with, and step
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("an infinite wait opens and completes on a signal", () =>
+  Effect.gen(function* () {
+    const initialWait = yield* Deferred.make<void>();
+    const { boot } = yield* harness();
+    const definition = workflow(
+      "wait-infinity",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+      () =>
+        wait("reply", { returns: Schema.String, timeout: Duration.infinity }).pipe(
+          Effect.onExit(() => Deferred.succeed(initialWait, undefined)),
+          Effect.map(Option.getOrElse(() => "expired")),
+        ),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("wait-infinity", {}, { idempotencyKey: "one" });
+        yield* Deferred.await(initialWait);
+        const { run, steps } = yield* workflows.get(runId);
+        assert.deepStrictEqual(
+          [run.status, steps.map((step) => step.name)],
+          ["waiting", ["reply"]],
+        );
+        assert.equal(
+          yield* workflows.signal({ runId, wait: "reply" }, "hello", { id: "reply-one" }),
+          "delivered",
+        );
+        const done = yield* workflows.waitFor(runId, status("completed"));
+        assert.equal(done.result, "hello");
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a signal its wait cannot read leaves the wait open for one it can", () =>
   Effect.gen(function* () {
     const { boot } = yield* harness();
@@ -1853,7 +1889,10 @@ it.effect(
           // Left for whichever wait on the channel reads it, another version's perhaps.
           assert.equal((yield* kept!.mailNext([key]))?.signalId, "bad");
           // The sender retries the signal that was already delivered from the mail.
-          assert.equal(yield* workflows.signal(key, { merge: true }, { id: "good" }), "delivered");
+          assert.equal(
+            yield* workflows.signal(key, { merge: true }, { id: "good" }),
+            "already_delivered",
+          );
 
           const second = yield* workflows.start(
             "review",
