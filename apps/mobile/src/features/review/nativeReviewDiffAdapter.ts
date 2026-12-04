@@ -15,6 +15,11 @@ import {
   type ReviewRenderableLineRow,
 } from "./reviewModel";
 import type { ReviewInlineComment } from "./reviewCommentSelection";
+import { diffChangeMarker, formatDiffExcerpt } from "@t3tools/shared/diffExcerpt";
+import {
+  diffReviewExcerptLines,
+  findDiffReviewExcerptOccurrences,
+} from "@t3tools/shared/diffReviewExcerpt";
 import { msg } from "gt-react-native";
 import { m } from "../../i18n/messages";
 
@@ -172,7 +177,7 @@ interface CachedNativeReviewDiffData {
 interface PreparedNativeReviewFileRows {
   readonly fileId: string;
   readonly filePath: string;
-  readonly lineCount: number;
+  readonly lineRows: ReadonlyArray<ReviewRenderableLineRow>;
   readonly rows: ReadonlyArray<NativeReviewDiffRow>;
   readonly commentTargetsByRowId: ReadonlyMap<string, NativeReviewDiffCommentTarget>;
   readonly rowIdByCommentLineId: ReadonlyMap<string, string>;
@@ -492,7 +497,7 @@ function prepareFileRows(file: ReviewRenderableFile): PreparedNativeReviewFileRo
   const prepared: PreparedNativeReviewFileRows = {
     fileId: file.id,
     filePath: file.path,
-    lineCount: lineRows.length,
+    lineRows,
     // Pair source lines before inserting comments so comment rows cannot affect matching.
     rows: addNativeWordDiffRanges(rows, lineRows),
     commentTargetsByRowId,
@@ -516,11 +521,11 @@ function insertFileComments(
     return file.commentedRows.rows;
   }
 
+  const formatted = file.lineRows.map((row) => `${diffChangeMarker(row.change)}${row.content}`);
   const commentsByEndIndex = new Map<number, ReviewInlineComment[]>();
   for (const comment of comments) {
-    if (comment.startIndex >= file.lineCount) continue;
-    const endIndex = Math.min(comment.endIndex, file.lineCount - 1);
-    if (endIndex < 0) continue;
+    const endIndex = commentEndIndex(comment, file.lineRows, formatted);
+    if (endIndex === null) continue;
     const existing = commentsByEndIndex.get(endIndex);
     if (existing) {
       existing.push(comment);
@@ -548,6 +553,39 @@ function insertFileComments(
   }
   file.commentedRows = { commentsKey, rows };
   return rows;
+}
+
+/** The old-side ranges of an excerpt's `@@` headers, which a working-tree refresh leaves alone. */
+function excerptOldSide(diff: string): string {
+  return diff
+    .split("\n")
+    .flatMap((line) => (line.startsWith("@@") ? [line.split(" ")[1] ?? ""] : []))
+    .join(" ");
+}
+
+/**
+ * The line a comment shows under: the last row of the copy of its quoted excerpt that still sits
+ * where the excerpt's header says on the old side, wherever a refresh moved the new side.
+ */
+function commentEndIndex(
+  comment: ReviewInlineComment,
+  lineRows: ReadonlyArray<ReviewRenderableLineRow>,
+  formatted: ReadonlyArray<string>,
+): number | null {
+  const excerpt =
+    (comment.fenceLanguage ?? "diff") === "diff" ? diffReviewExcerptLines(comment.diff) : null;
+  if (excerpt) {
+    const oldSide = excerptOldSide(comment.diff);
+    const startIndex = findDiffReviewExcerptOccurrences(formatted, excerpt).find(
+      (index) =>
+        excerptOldSide(formatDiffExcerpt(lineRows.slice(index, index + excerpt.length))) ===
+        oldSide,
+    );
+    return startIndex === undefined ? null : startIndex + excerpt.length - 1;
+  }
+  if (comment.startIndex >= lineRows.length) return null;
+  const endIndex = Math.min(comment.endIndex, lineRows.length - 1);
+  return endIndex < 0 ? null : endIndex;
 }
 
 function prepareNativeReviewDiffData(parsedDiff: ReviewParsedDiff): PreparedNativeReviewDiffData {
