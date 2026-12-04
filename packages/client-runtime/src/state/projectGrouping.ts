@@ -101,6 +101,29 @@ export function groupIconFallbacks<
   );
 }
 
+/**
+ * The member whose icon a checkout shows when it has none: the group's representative if it has
+ * one, otherwise the first other member that does.
+ */
+export function memberIconFallback<
+  TProject extends Pick<EnvironmentProject, "environmentId" | "id" | "projectIcon" | "faviconPath">,
+>(
+  members: ReadonlyArray<TProject>,
+  representative: Pick<TProject, "environmentId" | "id">,
+  member: Pick<TProject, "environmentId" | "id">,
+) {
+  const withIcon = groupIconFallbacks(members, member).filter(
+    (candidate) => candidate.projectIcon != null || candidate.faviconPath != null,
+  );
+  return (
+    withIcon.find(
+      (candidate) =>
+        candidate.environmentId === representative.environmentId &&
+        candidate.id === representative.id,
+    ) ?? withIcon[0]
+  );
+}
+
 export function derivePhysicalProjectKeyFromPath(environmentId: string, cwd: string): string {
   return `${environmentId}:${normalizeProjectPathForComparison(cwd)}`;
 }

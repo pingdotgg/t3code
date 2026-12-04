@@ -7,6 +7,7 @@ import {
   buildProjectGroups,
   deriveLogicalProjectKeyFromSettings,
   groupIconFallbacks,
+  memberIconFallback,
   pickableProjectGroups,
   derivePhysicalProjectKey,
   resolveGroupDefaultProject,
@@ -641,5 +642,18 @@ describe("groupIconFallbacks", () => {
     const web = makeProject("web", "/work/t3code/apps/web");
     const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
     expect(groupIconFallbacks([web, root, remoteRoot], root)).toEqual([web, remoteRoot]);
+  });
+});
+
+describe("memberIconFallback", () => {
+  it("picks the first icon a member's group shows, its representative's first", () => {
+    const remote = EnvironmentId.make("remote");
+    const root = makeProject("root", "/work/t3code", { faviconPath: "brand/logo.svg" });
+    const web = makeProject("web", "/work/t3code/apps/web", {
+      projectIcon: { kind: "emoji", emoji: "🌐" },
+    });
+    const remoteRoot = makeProject("root", "/work/t3code", { environmentId: remote });
+    expect(memberIconFallback([web, root, remoteRoot], root, remoteRoot)).toBe(root);
+    expect(memberIconFallback([web, root, remoteRoot], remoteRoot, remoteRoot)).toBe(web);
   });
 });
