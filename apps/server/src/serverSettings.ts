@@ -79,6 +79,7 @@ import {
   mapSettingsSecretValues,
   withoutRemovedSecretProviderReferences,
   withoutRedirectedSecrets,
+  isSecretRedaction,
   SECRET_REDACTED,
   type SettingsSecret,
 } from "./settingsSecrets.ts";
@@ -202,7 +203,7 @@ function withEchoedSecretReferences(current: ServerSettings, next: ServerSetting
   });
   if (references.size === 0) return next;
   return mapSettingsSecretValues(next, (value, secretName) =>
-    value === SECRET_REDACTED ? (references.get(secretName) ?? value) : value,
+    isSecretRedaction(value) ? (references.get(secretName) ?? value) : value,
   );
 }
 
@@ -626,7 +627,7 @@ function migrateLegacySourceControlSettings(
   if (legacy.bitbucket !== undefined && sourceControlHosts.bitbucket === undefined) {
     sourceControlHosts.bitbucket = legacy.bitbucket;
     for (const [field, from] of Object.entries(LEGACY_BITBUCKET_SECRET_NAMES)) {
-      if (legacy.bitbucket[field] !== SECRET_REDACTED) continue;
+      if (!isSecretRedaction(legacy.bitbucket[field])) continue;
       secretMoves.push({
         from,
         to: sourceControlHostSecretName({ kind: "bitbucket", field, serverHost: null }),
@@ -636,7 +637,7 @@ function migrateLegacySourceControlSettings(
   if (legacy.github !== undefined && sourceControlHosts.github === undefined) {
     sourceControlHosts.github = legacy.github;
     for (const [serverHost, value] of readSecretFieldValues(legacy.github.tokens)) {
-      if (serverHost === null || value !== SECRET_REDACTED) continue;
+      if (serverHost === null || !isSecretRedaction(value)) continue;
       secretMoves.push({
         from: legacyGitHubTokenSecretName(serverHost),
         to: sourceControlHostSecretName({ kind: "github", field: "tokens", serverHost }),

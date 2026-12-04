@@ -31,6 +31,18 @@ import {
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
+// A settings file written by a tool that re-encoded the marker as Latin-1, or twice, holds its
+// mojibake instead: "â€¢" (U+00E2 U+20AC U+00A2) and "Ã¢â‚¬Â¢". Each still means "hidden", and
+// none can be sent in an HTTP header, so treating one as a credential stores a key no client can use.
+const REDACTION_MARKER_CHARACTERS = /^[\u2022\u00c2\u00c3\u00a2\u00e2\u20ac\u201a\u00ac]+$/u;
+
+/** Whether a settings value is the redaction marker, in any encoding, rather than a credential. */
+export const isSecretRedaction = (value: unknown): boolean => {
+  if (typeof value !== "string") return false;
+  // Compare as written: a value carrying the marker plus other text is a key, not a claim of one.
+  return value === SECRET_REDACTED || REDACTION_MARKER_CHARACTERS.test(value);
+};
+
 const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
@@ -81,7 +93,7 @@ export function mapSettingsSecrets(
             secretName: name(field, serverHost),
             kind: "field",
             value,
-            redacted: value === SECRET_REDACTED,
+            redacted: isSecretRedaction(value),
             sensitive: true,
           });
           return [serverHost, result.redacted ? SECRET_REDACTED : result.value] as const;
