@@ -27,6 +27,7 @@ import {
   isUsageLimitsCommand,
 } from "@t3tools/shared/usageLimits";
 import { StackActions, useFocusEffect, useNavigation } from "@react-navigation/native";
+import * as Haptics from "expo-haptics";
 import { msg, T, useGT, useMessages } from "gt-react-native";
 import type { ReactNode } from "react";
 import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
@@ -545,7 +546,9 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       getComposerDraftSnapshot(composerDraftKey).text,
     );
     if (accepted === null) return;
+    void Haptics.selectionAsync();
     props.onChangeDraftMessage(accepted);
+    composerMenu.onSelectionChange({ start: accepted.length, end: accepted.length });
     inputRef.current?.focus();
   };
   const canSend =
