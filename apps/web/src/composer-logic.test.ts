@@ -57,6 +57,7 @@ describe("composerSubmissionIntentForKey", () => {
 
   it.each([
     ["enter", "one line", false, "foreground"],
+    ["enter", "one line", true, "next"],
     ["mod-enter-multiline", "one line", false, "foreground"],
     ["mod-enter-multiline", "two\nlines", false, null],
     ["mod-enter-multiline", "two\nlines", true, "foreground"],
@@ -71,6 +72,17 @@ describe("composerSubmissionIntentForKey", () => {
         prompt,
       }),
     ).toBe(expected);
+  });
+
+  it("moves send-and-next to Mod+Shift+Enter when sending needs Mod+Enter", () => {
+    expect(
+      composerSubmissionIntentForKey({
+        ...input,
+        sendShortcut: "mod-enter",
+        prompt: "one line",
+        event: { ...enter, ctrlKey: true, shiftKey: true },
+      }),
+    ).toBe("next");
   });
 
   it.each([["mod-enter", "one line"]] as const)(
