@@ -413,6 +413,7 @@ function serializeChildren(node: Node, inTableCell = false): string {
   let out = "";
   for (const child of node.childNodes) {
     const next = serializeNode(child, inTableCell);
+    // Text ending in an unescaped `!` would turn a following link into an image.
     if (next.startsWith("[") && out.endsWith("!")) {
       let backslashes = 0;
       while (out[out.length - 2 - backslashes] === "\\") backslashes += 1;
