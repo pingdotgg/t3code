@@ -18,6 +18,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   applyShellEnvironment,
+  buildEnvironmentCaptureCommand,
   pathSetup,
   pathSetupCommand,
   CommandAvailability,
@@ -71,6 +72,19 @@ const withWindowsEnvironmentMocks = <A, E, R>(
     ),
     Effect.provideService(CommandAvailability, commandAvailable),
   );
+
+describe("buildEnvironmentCaptureCommand", () => {
+  it("escapes backslashes and quotes in the inherited PATH for fish", () => {
+    vi.stubEnv("PATH", "/opt/a\\b'c\\");
+    try {
+      expect(buildEnvironmentCaptureCommand("/usr/bin/fish", ["PATH"])).toContain(
+        " t3 '/opt/a\\\\b\\'c\\\\'); ",
+      );
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
 
 describe("readEnvironmentFromLoginShell", () => {
   // Opt in with an explicit binary, like the provider live probes; CI need not install Nu.
@@ -161,6 +175,29 @@ describe("readEnvironmentFromLoginShell", () => {
       } finally {
         vi.unstubAllEnvs();
         NodeFS.rmSync(home, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it.runIf(NodeFS.existsSync("/usr/bin/fish"))(
+    "captures values from fish when the inherited PATH has backslashes and quotes",
+    () => {
+      const path = process.env.PATH ?? "";
+      vi.stubEnv("PATH", `${path}:/opt/a\\b'c\\`);
+      try {
+        expect(
+          readEnvironmentFromLoginShell(
+            "/usr/bin/fish",
+            ["PATH"],
+            (file, [, command = ""], options) =>
+              NodeChildProcess.execFileSync(file, ["--no-config", "-c", command], {
+                ...options,
+                env: { PATH: path },
+              }),
+          ),
+        ).toEqual({ PATH: path });
+      } finally {
+        vi.unstubAllEnvs();
       }
     },
   );
@@ -674,7 +711,43 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       );
 
       expect(result).toBeNull();
-      expect(probed).toEqual(["sub\\tool.EXE", "sub\\tool.exe"]);
+      expect(probed).toEqual(["sub\\tool.EXE", "sub\\tool.exe", "sub"]);
+    }),
+  );
+
+  it.effect("finds the listed spelling at an explicit path in a case-sensitive directory", () =>
+    Effect.gen(function* () {
+      const directory = "C:\\tools";
+      const entries: Record<string, "File" | "Directory"> = { "My Tool.Cmd": "File" };
+      const missing = FileSystem.makeNoop({});
+      const resolved = yield* resolveCommandPath(`${directory}\\My Tool`, {
+        env: { PATHEXT: ".EXE;.CMD" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+        Effect.provideService(
+          FileSystem.FileSystem,
+          FileSystem.makeNoop({
+            stat: (filePath) => {
+              const type =
+                filePath === directory
+                  ? "Directory"
+                  : entries[filePath.slice(directory.length + 1)];
+              return type === undefined
+                ? missing.stat(filePath)
+                : Effect.succeed({
+                    type,
+                    // @effect-diagnostics-next-line globalDate:off
+                    mtime: Option.some(new Date(0)),
+                  } as FileSystem.File.Info);
+            },
+            readDirectory: () => Effect.succeed(Object.keys(entries)),
+          }),
+        ),
+      );
+
+      expect(resolved).toBe(`${directory}\\My Tool.Cmd`);
     }),
   );
 
@@ -743,6 +816,25 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
           expect(resolved).toBe(executable);
         }
       }),
+  );
+
+  it.effect("returns the listed casing of a Windows executable found by case folding", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-listed-casing-" });
+      const executable = path.join(cwd, "audit-command.cmd");
+      yield* fs.writeFileString(executable, "@echo off\n");
+
+      const resolved = yield* resolveCommandPath("audit-command", {
+        env: { PATH: cwd, PATHEXT: ".CMD" },
+      }).pipe(
+        Effect.provideService(HostProcess.Platform, "win32"),
+        Effect.provideService(CommandResolutionCache, new Map()),
+        Effect.provideServiceEffect(PathDirectoryListings, makePathDirectoryListings),
+      );
+      expect(resolved).toBe(executable);
+    }),
   );
 
   // Seconds; the tests below run their clock a minute later, past the window in which a listing is not kept.
