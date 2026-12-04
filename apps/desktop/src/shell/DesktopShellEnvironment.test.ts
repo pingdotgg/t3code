@@ -506,12 +506,12 @@ describe("DesktopShellEnvironment", () => {
               return yield* service.awaitDiscovery;
             }),
         });
-        if (!fallbackAnswered) assert.isFalse(prepared);
-        if (fallbackAnswered) assert.include(env.PATH?.split(":") ?? [], "/cached/bin");
-        else assert.equal(env.PATH, "/cached/bin:/usr/bin");
         assert.equal(prepared, fallbackAnswered);
-        // The fallback adds its folders and an opt-out the cache lacks.
-        if (fallbackAnswered) assert.equal(env.PATH, "/cached/bin:/usr/bin:/fallback/bin");
+        // A fallback adds its folders and an opt-out the cache lacks, without hiding the cache.
+        assert.equal(
+          env.PATH,
+          fallbackAnswered ? "/cached/bin:/usr/bin:/fallback/bin" : "/cached/bin:/usr/bin",
+        );
         assert.equal(env.DO_NOT_TRACK, fallbackAnswered ? "1" : undefined);
         assert.equal(env.__MISE_DIFF, "cached-mise");
         assert.equal(env.JAVA_HOME, "/launcher/java");
@@ -524,6 +524,36 @@ describe("DesktopShellEnvironment", () => {
         assert.isUndefined(env.NODE_OPTIONS);
         assert.equal(yield* fs.readFileString(cachePath), contents);
       }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("lets a later fallback answer replace a cache that only a fallback wrote", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const stateDir = yield* fs.makeTempDirectoryScoped();
+      const cachePath = `${stateDir}/shell-environment-cache.json`;
+      const launch = (fallbackPath: string) => {
+        const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/fish", PATH: "/usr/bin" };
+        return runShellEnvironment({
+          env,
+          stateDir,
+          platform: "linux",
+          handler: (command) =>
+            command._tag === "StandardCommand" && command.command === "/bin/bash"
+              ? envOutput({ PATH: fallbackPath })
+              : { output: "", exitCode: 7 },
+        }).pipe(Effect.as(env), Effect.provide(Logger.layer([])));
+      };
+      const cachedPath = fs.readFileString(cachePath).pipe(
+        Effect.flatMap(decodeCache),
+        Effect.map((cache) => cache.environment.PATH),
+      );
+
+      yield* launch("/bash/bin");
+      assert.equal(yield* cachedPath, "/bash/bin:/usr/bin");
+      const env = yield* launch("/bash2/bin");
+      assert.equal(env.PATH, "/bash2/bin:/usr/bin");
+      assert.equal(yield* cachedPath, "/bash2/bin:/usr/bin");
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("cancels background discovery when the application scope closes", () =>
