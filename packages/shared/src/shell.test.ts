@@ -711,7 +711,7 @@ effectIt.layer(NodeServices.layer)("resolveCommandPath", (it) => {
       );
 
       expect(result).toBeNull();
-      expect(probed).toEqual(["sub\\tool.EXE", "sub\\tool.exe"]);
+      expect(probed).toEqual(["sub\\tool.EXE", "sub\\tool.exe", "sub"]);
     }),
   );
 
