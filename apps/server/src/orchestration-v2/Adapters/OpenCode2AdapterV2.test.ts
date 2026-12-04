@@ -7023,10 +7023,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             ...prompt,
             ...(change === "reconnect"
               ? reconnected({}, "succeeded")
-              : [
-                  event("config.updated", {}),
-                  event("session.execution.succeeded", { sessionID: SESSION }),
-                ]),
+              : [event("session.execution.succeeded", { sessionID: SESSION })]),
             ...prompt,
             event("session.step.ended", {
               sessionID: SESSION,
@@ -7035,6 +7032,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               cost: 0,
               tokens: { input: 1200, output: 40, reasoning: 0, cache: { read: 0, write: 0 } },
             }),
+            ...(change === "config update" ? [event("config.updated", {})] : []),
             event("session.execution.succeeded", { sessionID: SESSION }),
           ],
           {

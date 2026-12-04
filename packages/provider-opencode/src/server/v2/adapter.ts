@@ -2513,12 +2513,15 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       );
       const directory = directoryOf(turn.input.runtimePolicy.cwd);
       const window = windowOf(directory, turn.input.modelSelection.model);
+      const lastStep = turn.lastStep;
+      if (lastStep !== undefined && window !== undefined && !compactionBuffers.has(directory)) {
+        yield* readCompaction(directory);
+      }
       const buffer = compactionBuffers.get(directory);
       const threshold =
         window !== undefined && buffer !== undefined && buffer < window
           ? window - buffer
           : undefined;
-      const lastStep = turn.lastStep;
       yield* emitProviderTurn(turn, {
         ...turn.providerTurn,
         status: terminal.status,
@@ -5047,9 +5050,6 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         return yield* client.session.compact({ sessionID, id }).pipe(Effect.asVoid);
       }
       const location = { directory: turnInput.runtimePolicy.cwd ?? host.paths.cwd };
-      if (!compactionBuffers.has(location.directory)) {
-        yield* readCompaction(location.directory);
-      }
       const command = bare ? commandOf(text) : undefined;
       if (command !== undefined) {
         const commands = yield* client.command.list({ location }).pipe(
