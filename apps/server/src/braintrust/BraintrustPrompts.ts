@@ -262,7 +262,7 @@ export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(functio
     ...(config.project === undefined ? ["BRAINTRUST_PROJECT"] : []),
   ];
 
-  const fetchPromptUncached = Effect.fn("BraintrustPrompts.fetchPrompt")(function* (
+  const fetchPromptUnbounded = Effect.fn("BraintrustPrompts.fetchPrompt")(function* (
     slug: string,
   ): Effect.fn.Return<LoadedBraintrustPrompt, BraintrustPromptError> {
     const missing = missingConfiguration();
@@ -281,10 +281,9 @@ export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(functio
       HttpClientRequest.setHeader("accept", "application/json"),
     );
 
-    const response = yield* httpClient.execute(request).pipe(
-      Effect.timeout(FETCH_TIMEOUT),
-      Effect.mapError((cause) => new BraintrustPromptRequestError({ slug, cause })),
-    );
+    const response = yield* httpClient
+      .execute(request)
+      .pipe(Effect.mapError((cause) => new BraintrustPromptRequestError({ slug, cause })));
 
     if (response.status === 404) {
       return yield* new BraintrustPromptNotFoundError({
@@ -335,6 +334,18 @@ export const makeBraintrustPrompts = Effect.fn("BraintrustPrompts.make")(functio
 
     return yield* parseBraintrustPromptObject(candidate);
   });
+
+  // One deadline for the request and its body: headers can arrive and the body still stall.
+  const fetchPromptUncached = (slug: string) =>
+    fetchPromptUnbounded(slug).pipe(
+      Effect.timeoutOrElse({
+        duration: FETCH_TIMEOUT,
+        orElse: () =>
+          Effect.fail(
+            new BraintrustPromptRequestError({ slug, cause: new Error("request timed out") }),
+          ),
+      }),
+    );
 
   const loadSlugCached = Effect.fn("BraintrustPrompts.loadSlugCached")(function* (
     slug: string,

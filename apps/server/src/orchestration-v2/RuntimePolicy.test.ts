@@ -97,9 +97,32 @@ const layerWorkspaceFoldersTest = Layer.mock(WorkspaceFolders.WorkspaceFolders)(
     Effect.succeed(input.worktreePath === null ? trackedWorkspace : noWorkspace),
 });
 
+const layerProjectsTest = Layer.mock(ProjectStore.ProjectStoreV2)({
+  get: () =>
+    Effect.succeedSome({
+      projectId,
+      title: "Project",
+      workspaceRoot: "/project-root",
+      defaultModelSelection: null,
+      defaultThreadEnvMode: null,
+      hasCustomTitle: false,
+      autoPull: false,
+      faviconPath: null,
+      projectIcon: null,
+      scripts: [],
+      trackedFolders: [],
+      pinnedAt: null,
+      archivedAt: null,
+      createdAt: "2026-06-21T00:00:00.000Z",
+      updatedAt: "2026-06-21T00:00:00.000Z",
+      deletedAt: null,
+    }),
+});
+
 const layerWithPolicy = (
   policy?: ManagedPolicySummary,
   layerWorkspaceFolders: Layer.Layer<WorkspaceFolders.WorkspaceFolders> = layerWorkspaceFoldersTest,
+  layerProjects: Layer.Layer<ProjectStore.ProjectStoreV2> = layerProjectsTest,
 ) =>
   RuntimePolicy.layerFromProjectStore.pipe(
     Layer.provide(ServerSettings.layerTest({}, policy)),
@@ -113,29 +136,7 @@ const layerWithPolicy = (
         subscribeChanges: Effect.never,
       }),
     ),
-    Layer.provide(
-      Layer.mock(ProjectStore.ProjectStoreV2)({
-        get: () =>
-          Effect.succeedSome({
-            projectId,
-            title: "Project",
-            workspaceRoot: "/project-root",
-            defaultModelSelection: null,
-            defaultThreadEnvMode: null,
-            hasCustomTitle: false,
-            autoPull: false,
-            faviconPath: null,
-            projectIcon: null,
-            scripts: [],
-            trackedFolders: [],
-            pinnedAt: null,
-            archivedAt: null,
-            createdAt: "2026-06-21T00:00:00.000Z",
-            updatedAt: "2026-06-21T00:00:00.000Z",
-            deletedAt: null,
-          }),
-      }),
-    ),
+    Layer.provide(layerProjects),
   );
 
 const layerTest = layerWithPolicy();
@@ -322,6 +323,34 @@ it.layer(
       };
       const subagentPolicy = yield* policy.resolve({ thread: subagentThread, modelSelection });
       assert.isUndefined(subagentPolicy.extraSystemPrompt);
+    }),
+  );
+});
+
+it.layer(
+  layerWithPolicy(
+    undefined,
+    layerWorkspaceFoldersTest,
+    Layer.mock(ProjectStore.ProjectStoreV2)({
+      get: () =>
+        Effect.fail(new ProjectStore.ProjectStoreV2Error({ operation: "get", cause: "locked" })),
+    }),
+  ),
+)("RuntimePolicyV2 when the project store fails", (it) => {
+  it.effect("still runs a worktree turn, and fails a turn that needs the project root", () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const worktreeTurn = yield* policy.resolve({
+        thread: makeThread({ now, worktreePath: "/work" }),
+        modelSelection,
+      });
+      assert.equal(worktreeTurn.cwd, "/work");
+
+      const error = yield* Effect.flip(
+        policy.resolve({ thread: makeThread({ now, worktreePath: null }), modelSelection }),
+      );
+      assert.equal(error._tag, "RuntimePolicyResolveError");
     }),
   );
 });

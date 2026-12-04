@@ -107,4 +107,12 @@ describe("planaPolicyAdmin.logic", () => {
       previewTunnel: false,
     });
   });
+
+  it("keeps the Braintrust block when an unrelated edit is published", () => {
+    const braintrust = { project: "plana-development", tracing: { enabled: true } };
+    const draft = policyDocumentToDraft({ schemaVersion: 1, organization: "Acme", braintrust });
+    const rebuilt = draftToPolicyDocument({ ...draft, telemetryAllowed: false });
+    expect(rebuilt.braintrust).toEqual(braintrust);
+    expect(validatePolicyDraft({ ...draft, telemetryAllowed: false })).toBeUndefined();
+  });
 });

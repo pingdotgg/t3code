@@ -318,3 +318,33 @@ it.effect(
       assert.deepEqual(status.cached, []);
     }),
 );
+
+it.effect("BraintrustPrompts falls back when the response body stalls after the headers", () =>
+  Effect.gen(function* () {
+    const httpLayer = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            // Headers arrive; the body never does.
+            new Response(new ReadableStream(), {
+              status: 200,
+              headers: { "content-type": "application/json" },
+            }),
+          ),
+        ),
+      ),
+    );
+    const config = resolveBraintrustConfig({
+      env: { BRAINTRUST_API_KEY: "sk-bt-test", BRAINTRUST_PROJECT: "plana-development" },
+    });
+    const service = yield* BraintrustPrompts.makeBraintrustPrompts(config).pipe(
+      Effect.provide(httpLayer),
+    );
+
+    const fiber = yield* Effect.forkChild(service.resolveForThread({ scope: "portfolio" }));
+    yield* TestClock.adjust(Duration.seconds(10));
+    assert.isUndefined(yield* Fiber.join(fiber));
+  }),
+);

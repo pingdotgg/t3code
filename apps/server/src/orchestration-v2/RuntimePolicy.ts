@@ -168,13 +168,17 @@ export const layerFromProjectStore: Layer.Layer<
             ? undefined
             : (yield* instance.snapshot.getSnapshot).supportedRuntimeModes;
         const project = yield* projects.get(input.thread.projectId).pipe(
-          Effect.mapError(
-            (cause) =>
-              new RuntimePolicyResolveError({
-                projectId: input.thread.projectId,
-                providerInstanceId: input.modelSelection.instanceId,
-                cause,
-              }),
+          Effect.catch((cause) =>
+            // A worktree turn has its cwd already; it reads the project only for the prompt.
+            input.thread.worktreePath
+              ? Effect.succeedNone
+              : Effect.fail(
+                  new RuntimePolicyResolveError({
+                    projectId: input.thread.projectId,
+                    providerInstanceId: input.modelSelection.instanceId,
+                    cause,
+                  }),
+                ),
           ),
         );
         const cwd =
