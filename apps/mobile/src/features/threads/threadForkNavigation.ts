@@ -1,4 +1,3 @@
-import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 
 import { rootNavigationRef } from "../../lib/rootNavigation";
@@ -9,15 +8,9 @@ const TIMEOUT_MS = 2_000;
 const POLL_INTERVAL_MS = 40;
 
 /** Resolves true once a thread this client just created, such as a fork, reaches its state. */
-export async function waitForThreadShell(
-  ref: ScopedThreadRef,
-  ready: (thread: EnvironmentThreadShell) => boolean = () => true,
-): Promise<boolean> {
+export async function waitForThreadShell(ref: ScopedThreadRef): Promise<boolean> {
   const atom = environmentThreadShells.threadShellAtom(ref);
-  const read = () => {
-    const thread = appAtomRegistry.get(atom);
-    return thread !== null && ready(thread);
-  };
+  const read = () => appAtomRegistry.get(atom) !== null;
   const deadline = Date.now() + TIMEOUT_MS;
   while (!read() && Date.now() < deadline) {
     await new Promise<void>((resolve) => {

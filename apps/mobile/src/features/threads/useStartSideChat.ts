@@ -155,16 +155,12 @@ export function useStartSideChat() {
         runtimeMode: settings.runtimeMode,
         interactionMode: "default",
         createdAt: new Date().toISOString(),
+        // The server confirms a resent command id from its receipt, so a lost reply cannot
+        // restore a question it already accepted.
+        resendUntilAnswered: true,
       },
     });
-    // A lost reply may hide a message the server accepted; it is sent once the side chat shows it.
-    if (
-      turn._tag === "Failure" &&
-      !(
-        isAtomCommandOutcomeUnknown(turn) &&
-        (await waitForThreadShell(targetRef, sideChatHasStarted))
-      )
-    ) {
+    if (turn._tag === "Failure") {
       alertFailure(turn, gt`Could not send the side chat message.`);
       discard();
       return false;
