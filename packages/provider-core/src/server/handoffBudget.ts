@@ -135,6 +135,16 @@ export function handoffBudget(input: {
   );
 }
 
+const HANDOFF_COMMAND_OUTPUT_CHARS = 2_000;
+
+// Keep handed-off command evidence small so it cannot crowd out conversation; verdicts are at the tail.
+export function limitCommandOutput(item: OrchestrationV2TurnItem): OrchestrationV2TurnItem {
+  if (item.type !== "command_execution" || item.output === undefined) return item;
+  if (item.output.length <= HANDOFF_COMMAND_OUTPUT_CHARS) return item;
+  const tail = item.output.slice(-HANDOFF_COMMAND_OUTPUT_CHARS).replace(/^[\uDC00-\uDFFF]/u, "");
+  return { ...item, output: `[truncated]\n${tail}` };
+}
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -275,15 +285,10 @@ export function selectHistory(input: {
     selected.add(index);
     remaining -= cost;
   };
-  // Tool items also carry role "assistant"; conversation turns go first so long output cannot crowd them out.
-  const isTurn = (message: OrchestrationV2HistoricalMessage) =>
-    message.kind === "user_message" || message.kind === "assistant_message";
+  // Tool items also carry role "assistant"; reserve the latest reply by kind.
   tryAdd(messages.findLastIndex((message) => message.kind === "user_message"));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex((message) => message.kind === "user_message"));
-  for (let index = messages.length - 1; index >= 0; index--) {
-    if (isTurn(messages[index]!)) tryAdd(index);
-  }
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))

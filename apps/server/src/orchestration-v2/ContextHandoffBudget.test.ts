@@ -24,6 +24,7 @@ import {
   handoffCoverage,
   historyCost,
   historyResponseItems,
+  limitCommandOutput,
   selectHistory,
   historicalMessage,
 } from "@t3tools/provider-core/server/handoffBudget";
@@ -207,13 +208,15 @@ describe("handoff budget", () => {
     const assistant = (run: number, text: string) =>
       historicalMessage({ ...item(`a${run}`, run), type: "assistant_message", text })!;
     const command = (run: number, n: number, output: string) =>
-      historicalMessage({
-        ...item(`c${run}-${n}`, run),
-        type: "command_execution",
-        input: `step ${n}`,
-        output,
-        exitCode: 0,
-      })!;
+      historicalMessage(
+        limitCommandOutput({
+          ...item(`c${run}-${n}`, run),
+          type: "command_execution",
+          input: `step ${n}`,
+          output,
+          exitCode: 0,
+        }),
+      )!;
     const budget = handoffByteCap(DEFAULT_HANDOFF_TOKEN_CAP);
     const conversationIds = (candidates: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
       candidates
