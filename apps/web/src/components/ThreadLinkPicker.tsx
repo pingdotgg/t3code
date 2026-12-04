@@ -1,4 +1,4 @@
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { type EnvironmentId, isAnySideChatThread, type ThreadId } from "@t3tools/contracts";
 import { CheckIcon, MessageSquareIcon } from "lucide-react";
 import { T, useGT } from "gt-react";
 import { useState } from "react";
@@ -12,7 +12,7 @@ import { PickerRowContent } from "./ui/picker-row-content";
 
 type ThreadShell = ReturnType<typeof useVisibleThreadShells>[number];
 
-/** Search over an environment's unarchived threads, to link one to a pull request or an issue. */
+/** Search over an environment's unarchived threads, excluding side chats, to link one to a pull request or an issue. */
 export function ThreadLinkPicker({
   environmentId,
   pending,
@@ -41,6 +41,7 @@ export function ThreadLinkPicker({
       (thread) =>
         thread.environmentId === environmentId &&
         thread.archivedAt === null &&
+        !isAnySideChatThread(thread) &&
         matches(`${thread.title} ${projectNames.get(thread.projectId) ?? ""}`),
     )
     .toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
