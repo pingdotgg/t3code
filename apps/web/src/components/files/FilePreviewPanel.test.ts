@@ -265,6 +265,17 @@ describe("document preview contents", () => {
     expect(pages(String.raw`{\rtf1\pard\pagebb A\par{\pard B\par}C\par}`)).toEqual(["AB", "C"]);
     // A reset inside a group that closes before the paragraph's text does not cancel its break.
     expect(pages(String.raw`{\rtf1\pard\pagebb A\par{\pard}B\par}`)).toEqual(["A", "B"]);
+    // A group that sets the property and closes before any text breaks no page.
+    expect(pages(String.raw`{\rtf1\pard A\par{\pagebb}B\par C\par}`)).toEqual(["ABC"]);
+    expect(pages(String.raw`{\rtf1\pard A\par{\pagebb}{\pagebb B\par}C\par}`)).toEqual([
+      "A",
+      "BC",
+    ]);
+    // A row has no \par, so its next paragraph still breaks.
+    expect(pages(String.raw`{\rtf1\pard\intbl A\cell\row\pard\pagebb B\par}`)).toEqual([
+      "A\t",
+      "B",
+    ]);
     const footnote = openRtf(bytes(String.raw`{\rtf1 A{\footnote Note\par\pard\pagebb More}B}`));
     if (footnote.type !== "document") throw new Error("Expected document");
     expect(footnote.pages.map((page) => page.html)).toEqual([
