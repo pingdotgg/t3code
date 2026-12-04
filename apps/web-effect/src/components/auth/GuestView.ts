@@ -19,6 +19,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 import type { Marked } from "@t3tools/client-runtime/errors";
+import {
+  EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+  nextEarlierHistoryContinuationBudget,
+} from "@t3tools/client-runtime/state/thread-history-merge";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
@@ -80,6 +84,12 @@ export const GuestModel = Schema.Struct({
 });
 export type GuestModel = typeof GuestModel.Type;
 
+const HistoryBudget = Schema.Struct({
+  pages: Schema.Number,
+  items: Schema.Number,
+  bytes: Schema.Number,
+});
+
 export const GuestMessage = UiSchema.TaggedEnum({
   CompletedReadEntry: {
     shareId: Schema.NullOr(GuestShareId),
@@ -93,7 +103,11 @@ export const GuestMessage = UiSchema.TaggedEnum({
   ReceivedStreamEvent: { event: GuestStreamEvent },
   RejectedStream: {},
   PressedLoadEarlier: {},
-  SucceededLoadEarlier: { cursor: Schema.String, page: OrchestrationV2ThreadHistoryPage },
+  SucceededLoadEarlier: {
+    cursor: Schema.String,
+    page: OrchestrationV2ThreadHistoryPage,
+    budget: HistoryBudget,
+  },
   FailedLoadEarlier: { message: Schema.String },
   UpdatedText: { value: Schema.String },
   ChoseFiles: { files: Schema.Array(StagedFile) },
@@ -175,18 +189,21 @@ class RedeemInvite extends Command.Service<RedeemInvite>()("guest/RedeemInvite",
   );
 }
 
-class LoadEarlierTurns extends Command.Service<LoadEarlierTurns>()("guest/LoadEarlierTurns", {
-  args: { shareId: GuestShareId, cursor: Schema.String },
-  success: GuestMessage,
-}) {
+export class LoadEarlierTurns extends Command.Service<LoadEarlierTurns>()(
+  "guest/LoadEarlierTurns",
+  {
+    args: { shareId: GuestShareId, cursor: Schema.String, budget: HistoryBudget },
+    success: GuestMessage,
+  },
+) {
   static readonly layer = this.toLayer(
     Effect.map(
       OnboardingApi.OnboardingApi,
       (api) =>
-        ({ shareId, cursor }) =>
+        ({ shareId, cursor, budget }) =>
           api.guestHistory({ shareId, cursor }).pipe(
             Effect.match({
-              onSuccess: (page) => GuestMessage.SucceededLoadEarlier({ cursor, page }),
+              onSuccess: (page) => GuestMessage.SucceededLoadEarlier({ cursor, page, budget }),
               onFailure: (error) => GuestMessage.FailedLoadEarlier({ message: error.message }),
             }),
           ),
@@ -312,12 +329,31 @@ export const GuestView = Html.component({
         const cursor = $.model.stream.historyCursor;
         const shareId = $.model.shareId;
         if (cursor === null || shareId === null) return $.model;
-        return $.evolve({ historyError: null }).run(LoadEarlierTurns.make({ shareId, cursor }));
+        return $.evolve({ historyError: null }).run(
+          LoadEarlierTurns.make({
+            shareId,
+            cursor,
+            budget: EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+          }),
+        );
       },
-      SucceededLoadEarlier: ($, { cursor, page }) =>
-        $.evolve({
+      // apps/web: one press keeps reading pages until it reaches the earlier user message.
+      SucceededLoadEarlier: ($, { cursor, page, budget }) => {
+        const shareId = $.model.shareId;
+        // A snapshot since the request moved the cursor on; this page is stale.
+        if (shareId === null || $.model.stream.historyCursor !== cursor) return $.model;
+        if (page.hasMoreHistory && page.nextCursor === cursor) {
+          const m = messagesFor($.reads.i18n.locale);
+          return $.evolve({ historyError: m(msg("Could not load earlier turns. Try again.")) });
+        }
+        const step = $.evolve({
           stream: (stream) => applyGuestStreamEvent(stream, { type: "history-page", cursor, page }),
-        }),
+        });
+        const next = nextEarlierHistoryContinuationBudget(page, budget);
+        return next === null || page.nextCursor === null
+          ? step
+          : step.run(LoadEarlierTurns.make({ shareId, cursor: page.nextCursor, budget: next }));
+      },
       FailedLoadEarlier: ($, { message }) => $.evolve({ historyError: message }),
       UpdatedText: ($, { value }) => $.evolve({ text: value }),
       ChoseFiles: ($, { files }) => {

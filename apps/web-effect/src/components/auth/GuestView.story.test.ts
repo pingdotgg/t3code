@@ -4,8 +4,17 @@ import * as Schema from "effect/Schema";
 import { Head } from "effect/ui";
 import { Story } from "effect/ui/testing";
 
+import { EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET } from "@t3tools/client-runtime/state/thread-history-merge";
+
+import * as Timeline from "../../domain/thread/timeline.test-fixtures.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
-import { GuestMessage, GuestView, ReadGuestEntry, SendGuestMessage } from "./GuestView.ts";
+import {
+  GuestMessage,
+  GuestView,
+  LoadEarlierTurns,
+  ReadGuestEntry,
+  SendGuestMessage,
+} from "./GuestView.ts";
 
 const decodeGuestEvent = Schema.decodeSync(GuestStreamEvent);
 
@@ -59,4 +68,55 @@ it("the guest's waiting messages are kept for a reload of the tab", () => {
   assert.deepStrictEqual(Story.head(GuestView, s.model, { entry: { shareId, credential: null } }), [
     Head.title("Shared"),
   ]);
+});
+
+it("Load earlier reads on past notifications until it reaches the earlier user message", () => {
+  const shareId = GuestShareId.make("share-1");
+  const s = Story.start(GuestView, { entry: { shareId, credential: null } });
+  s.resolve(
+    ReadGuestEntry,
+    GuestMessage.CompletedReadEntry({ shareId, credential: null, hasSession: true }),
+  );
+  s.send(
+    GuestMessage.ReceivedStreamEvent({
+      event: {
+        type: "thread",
+        item: {
+          kind: "snapshot",
+          snapshotSequence: 1,
+          projection: Timeline.projection,
+          hasMoreHistory: true,
+          historyCursor: "cursor-2",
+        },
+      },
+    }),
+  );
+  for (const pending of s.pending) s.keepPending(pending.command);
+  s.send(GuestMessage.PressedLoadEarlier());
+  const first = s.pending.find((pending) => pending.command.name === LoadEarlierTurns.key);
+  assert.deepInclude(first?.command.args, { cursor: "cursor-2" });
+  s.resolve(
+    LoadEarlierTurns,
+    GuestMessage.SucceededLoadEarlier({
+      cursor: "cursor-2",
+      page: {
+        snapshotSequence: 1,
+        items: [
+          Timeline.item(0, {
+            id: "notice-1",
+            type: "notification",
+            source: { kind: "monitor" },
+            outcome: "completed",
+            summary: "Checks finished",
+          }),
+        ],
+        nextCursor: "cursor-1",
+        hasMoreHistory: true,
+        hasEarlierUserMessage: true,
+      },
+      budget: EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET,
+    }),
+  );
+  const next = s.pending.find((pending) => pending.command.name === LoadEarlierTurns.key);
+  assert.deepInclude(next?.command.args, { cursor: "cursor-1" });
 });
