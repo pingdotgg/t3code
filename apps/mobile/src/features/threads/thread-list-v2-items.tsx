@@ -886,10 +886,23 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   );
 });
 
+function UnsentDraftIcon() {
+  return (
+    <SymbolView
+      name="square.and.pencil"
+      size={12}
+      tintColorClassName="accent-adaptive-amber-700-300"
+      type="monochrome"
+      weight="semibold"
+    />
+  );
+}
+
 export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly thread: EnvironmentThreadShell;
   readonly variant: "card" | "slim";
   readonly hasQueuedMessages?: boolean;
+  readonly hasUnsentDraft?: boolean;
   readonly snoozed?: boolean;
   readonly pinned?: boolean;
   readonly wokeAt: string | null;
@@ -1008,6 +1021,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   const sidebarPane = props.pane === "sidebar";
   const selected = props.selected === true;
   const rowAppearance = getThreadListV2RowAppearance(theme, sidebarPane, selected);
+  // The open thread's composer already shows its draft.
+  const showsUnsentDraft = props.hasUnsentDraft === true && !selected;
 
   const rawStatus = resolveThreadListV2Status(thread);
   const status = resolveThreadListV2RowStatus(thread);
@@ -1046,6 +1061,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       snoozeWakeLabel: snoozedRow && !pendingSync ? snoozeWakeLabelText : undefined,
       providerNameLabel,
       hasQueuedMessages: props.hasQueuedMessages === true,
+      hasUnsentDraft: showsUnsentDraft,
       regeneratingTitle: isRegeneratingTitle,
     },
     m,
@@ -1625,6 +1641,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       }
       topTrailing={
         <>
+          {showsUnsentDraft ? <UnsentDraftIcon /> : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           {pinnedRow ? (
             <SymbolView
@@ -1794,6 +1811,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
               />
             ) : null}
           </View>
+          {showsUnsentDraft ? <UnsentDraftIcon /> : null}
           {props.hasQueuedMessages ? <QueuedMessageIcon selected={selected} /> : null}
           <Text
             className={cn(

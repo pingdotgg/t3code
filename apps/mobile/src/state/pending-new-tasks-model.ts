@@ -42,7 +42,7 @@ export interface PendingDraftTask {
   readonly draft: ComposerDraft;
 }
 
-function composerDraftHasUserContent(draft: ComposerDraft): boolean {
+export function composerDraftHasUserContent(draft: ComposerDraft): boolean {
   return draft.text.trim().length > 0 || draft.attachments.length > 0;
 }
 
