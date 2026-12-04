@@ -241,6 +241,48 @@ it.effect.each([
     }),
 );
 
+it.effect("opens no transaction for snapshots that store nothing", () =>
+  Effect.gen(function* () {
+    const transactions: Array<ReadonlyArray<string>> = [];
+    const steps: Array<string> = [];
+    let current: Array<string> = [];
+    const coordinator = yield* ProviderCommitBatch.make(
+      (work) =>
+        Effect.suspend(() => {
+          current = [];
+          return work.pipe(Effect.tap(() => Effect.sync(() => transactions.push(current))));
+        }),
+      true,
+    );
+    const stored = new Set([3]);
+    yield* coordinator.consume(
+      Stream.make(event(1), event(2), event(3), event(4), control),
+      () => Effect.void,
+      Effect.succeed(true),
+      undefined,
+      undefined,
+      (raw) =>
+        Effect.sync(() => {
+          const id = raw.type === "message.updated" ? raw.message.id : raw.type;
+          steps.push(`prepare:${id}`);
+          if (!stored.has(Number(id.split(":")[1]))) return undefined;
+          return Effect.sync(() => {
+            steps.push(`store:${id}`);
+            current.push(id);
+          });
+        }),
+    );
+    assert.deepEqual(steps, [
+      "prepare:message:1",
+      "prepare:message:2",
+      "prepare:message:3",
+      "store:message:3",
+      "prepare:message:4",
+    ]);
+    assert.deepEqual(transactions, [["message:3"]]);
+  }),
+);
+
 it.effect("does not hold the shared worker while one consumer checks background work", () =>
   Effect.gen(function* () {
     const checking = yield* Deferred.make<void>();

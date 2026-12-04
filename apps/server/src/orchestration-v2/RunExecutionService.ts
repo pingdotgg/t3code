@@ -1933,7 +1933,7 @@ export const layer: Layer.Layer<
           event: ProviderAdapter.ProviderAdapterV2Event;
           accepted: boolean;
         }) {
-          if (!accepted) return;
+          if (!accepted) return undefined;
           if (
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
@@ -1941,11 +1941,36 @@ export const layer: Layer.Layer<
           ) {
             yield* Ref.set(latestRootProviderTurn, event.providerTurn);
           }
-          let storedEventCount = 0;
           const deliveredEvent = assistantStreaming.filter(
             event,
             DateTime.toEpochMillis(yield* DateTime.now),
           );
+          // Held text that reserves no position stores nothing, so it needs no provider transaction.
+          if (deliveredEvent === null && !reservesHeldPosition(event)) {
+            yield* finishIngest(event, deliveredEvent, 0);
+            return undefined;
+          }
+          return storeIngested(event, deliveredEvent).pipe(
+            Effect.flatMap((storedEventCount) =>
+              finishIngest(event, deliveredEvent, storedEventCount),
+            ),
+          );
+        });
+        const reservesHeldPosition = (
+          event: ProviderAdapter.ProviderAdapterV2Event,
+        ): event is Extract<
+          ProviderAdapter.ProviderAdapterV2Event,
+          { type: "turn_item.updated" }
+        > =>
+          event.type === "turn_item.updated" &&
+          (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
+          event.turnItem.streaming &&
+          !reservedHeldTurnItemIds.has(event.turnItem.id);
+        const storeIngested = Effect.fnUntraced(function* (
+          event: ProviderAdapter.ProviderAdapterV2Event,
+          deliveredEvent: ProviderAdapter.ProviderAdapterV2Event | null,
+        ) {
+          let storedEventCount = 0;
           const startedRootTurn =
             event.type === "provider_turn.updated" &&
             event.providerTurn.runAttemptId === input.attempt.id &&
@@ -1988,12 +2013,7 @@ export const layer: Layer.Layer<
             }
           } else if (deliveredEvent) {
             storedEventCount = yield* ingestDelivered(event, deliveredEvent);
-          } else if (
-            event.type === "turn_item.updated" &&
-            (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning") &&
-            event.turnItem.streaming &&
-            !reservedHeldTurnItemIds.has(event.turnItem.id)
-          ) {
+          } else if (reservesHeldPosition(event)) {
             yield* turnItemPositions.allocate({
               threadId: event.turnItem.threadId,
               turnItemId: event.turnItem.id,
@@ -2001,6 +2021,13 @@ export const layer: Layer.Layer<
             });
             reservedHeldTurnItemIds.add(event.turnItem.id);
           }
+          return storedEventCount;
+        });
+        const finishIngest = Effect.fnUntraced(function* (
+          event: ProviderAdapter.ProviderAdapterV2Event,
+          deliveredEvent: ProviderAdapter.ProviderAdapterV2Event | null,
+          storedEventCount: number,
+        ) {
           if (event.type === "provider_thread.updated") {
             if (event.providerThread.id === input.providerThread.id && storedEventCount > 0) {
               yield* Ref.set(latestProviderThread, event.providerThread);
@@ -2038,23 +2065,27 @@ export const layer: Layer.Layer<
           yield* trackChildLifecycle(event, deliveredEvent !== null);
           yield* scheduleIdleFlush;
         });
+        const prepareEvent = (
+          event:
+            | ProviderAdapter.ProviderAdapterV2Event
+            | { readonly type: "idle_flush"; readonly at: number },
+        ) =>
+          event.type === "idle_flush"
+            ? Effect.succeed(flushIdleAssistantText(event.at))
+            : routeEvent(event).pipe(Effect.flatMap(ingestEvent));
         const providerEventFiber = yield* eventSink
           .consumeProviderEvents(
             eventSubscription.events.pipe(
               Stream.merge(Stream.fromQueue(idleFlushTicks), { haltStrategy: "left" }),
             ),
-            (event) =>
-              event.type === "idle_flush"
-                ? flushIdleAssistantText(event.at)
-                : Effect.gen(function* () {
-                    yield* ingestEvent(yield* routeEvent(event));
-                  }),
+            (event) => prepareEvent(event).pipe(Effect.flatMap((write) => write ?? Effect.void)),
             Effect.gen(function* () {
               if (yield* agentTurnsSettled) yield* endPreviewActivity;
               return yield* shouldStopProviderEventIngestion;
             }),
             Ref.get(rootTerminalSeen).pipe(Effect.map((seen) => !seen)),
             { threadId: input.run.threadId, delegated: isDelegatedAppThread(input.appThread) },
+            prepareEvent,
           )
           .pipe(
             Effect.ensuring(closeIdleFlush),

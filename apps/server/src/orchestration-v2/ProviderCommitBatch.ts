@@ -66,6 +66,14 @@ export interface StreamPriority {
   readonly delegated: boolean;
 }
 
+/**
+ * Splits a snapshot's work: the outer effect runs first, before any transaction when it leads its
+ * batch, and returns the work that needs the transaction, or nothing when it stores nothing.
+ */
+export type PrepareSnapshot<A, E, R> = (
+  event: A,
+) => Effect.Effect<Effect.Effect<void, E, R> | undefined, E, R>;
+
 export class CommitBatchError extends Schema.TaggedError<CommitBatchError>()("CommitBatchError", {
   cause: Schema.Defect(),
 }) {}
@@ -89,6 +97,8 @@ interface Job {
   readonly threadId: string;
   readonly queuedAt: number;
   readonly bytes: number;
+  /** Runs the work before the transaction once; succeeds with whether it still needs one. */
+  readonly prepare: Effect.Effect<boolean, CommitBatchError>;
   readonly execute: Effect.Effect<void, CommitBatchError>;
   readonly settle: (
     exit: Exit.Exit<void, CommitBatchError>,
@@ -174,17 +184,27 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
   });
   yield* Effect.addFinalizer(() => shutdown);
   // These helpers run once per raw event; the shared transaction owns the tracing span.
-  const enqueue = Effect.fnUntraced(function* <A, E, R>(
-    effect: Effect.Effect<A, E, R>,
+  const enqueue = Effect.fnUntraced(function* <E, R>(
+    effect: Effect.Effect<Effect.Effect<void, E, R> | undefined, E, R>,
     stream: StreamState,
     entity: { readonly key: string; readonly threadId: string },
     bytes: number,
-    skipped: A,
   ) {
     const caller = yield* Effect.context<R>();
-    const reply = yield* Deferred.make<A, E | CommitBatchError>();
+    const reply = yield* Deferred.make<void, E | CommitBatchError>();
     let ownFailure: Cause.Cause<E> | undefined;
-    let result: A;
+    // `null` until prepared; then the work still needing the transaction, if any.
+    let write: Effect.Effect<void, E, R> | undefined | null = null;
+    const run = <A>(work: Effect.Effect<A, E, R>) =>
+      work.pipe(
+        Effect.tapCause((cause) =>
+          Effect.sync(() => {
+            ownFailure = cause;
+          }),
+        ),
+        Effect.mapError((cause) => new CommitBatchError({ cause })),
+        Effect.provideContext(caller),
+      );
     const release = () => {
       if (pending.delete(job)) stream.unsettled--;
     };
@@ -195,20 +215,18 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
       threadId: entity.threadId,
       queuedAt: yield* Clock.currentTimeMillis,
       bytes,
-      execute: effect.pipe(
-        Effect.tapCause((cause) =>
-          Effect.sync(() => {
-            ownFailure = cause;
-          }),
-        ),
-        Effect.mapError((cause) => new CommitBatchError({ cause })),
-        Effect.provideContext(caller),
-        Effect.tap((value) =>
-          Effect.sync(() => {
-            result = value;
-          }),
-        ),
-        Effect.asVoid,
+      prepare: Effect.suspend(() =>
+        write !== null
+          ? Effect.succeed(write !== undefined)
+          : run(effect).pipe(
+              Effect.map((prepared) => {
+                write = prepared;
+                return prepared !== undefined;
+              }),
+            ),
+      ),
+      execute: Effect.suspend(() => job.prepare).pipe(
+        Effect.andThen(Effect.suspend(() => (write ? run(write) : Effect.void))),
       ),
       settle: Effect.fnUntraced(function* (
         exit: Exit.Exit<void, CommitBatchError>,
@@ -221,14 +239,14 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
             reply,
             preserveFailure && ownFailure !== undefined ? ownFailure : exit.cause,
           );
-        } else yield* Deferred.succeed(reply, result);
+        } else yield* Deferred.succeed(reply, undefined);
       }),
       skip: (exit) =>
         Exit.isFailure(exit)
           ? job.settle(exit, false)
           : Effect.suspend(() => {
               release();
-              return Deferred.succeed(reply, skipped);
+              return Deferred.succeed(reply, undefined);
             }),
       cancel: Effect.suspend(() => {
         release();
@@ -307,6 +325,31 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     }
     return { units, reason, dequeued };
   };
+  // Settles leading units whose work stores nothing without opening a transaction; returns how
+  // many it settled.
+  const settleUncommitted = (units: ReadonlyArray<Unit>) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        let settled = 0;
+        for (const { job, superseded } of units) {
+          if (!job.stream.owner.active) {
+            yield* job.cancel;
+            for (const replaced of superseded) yield* replaced.cancel;
+            settled++;
+            continue;
+          }
+          const prepared = yield* restore(
+            job.prepare.pipe(Effect.provideService(CurrentWorker, yield* Effect.fiberId)),
+          ).pipe(Effect.exit);
+          if (Exit.isSuccess(prepared) && prepared.value) return settled;
+          const outcome = Exit.isSuccess(prepared) ? Exit.void : prepared;
+          yield* job.settle(outcome, true);
+          for (const replaced of superseded) yield* replaced.skip(outcome);
+          settled++;
+        }
+        return settled;
+      }),
+    );
   // Commits a prefix of `units` in one transaction and returns how many it took.
   const commitPrefix = (units: ReadonlyArray<Unit>, reason: Batch["reason"]) =>
     Effect.uninterruptibleMask((restore) =>
@@ -387,7 +430,10 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
         if (batch === undefined) return yield* Queue.take(wake);
         yield* backlog.release(batch.dequeued);
         let units = batch.units;
-        while (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
+        while (units.length > 0) {
+          units = units.slice(yield* settleUncommitted(units));
+          if (units.length > 0) units = units.slice(yield* commitPrefix(units, batch.reason));
+        }
       }),
     ).pipe(Effect.ensuring(shutdown), Effect.forkScoped);
   }
@@ -429,6 +475,7 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
     after: Effect.Effect<boolean, E2, R2>,
     canBatch: Effect.Effect<boolean, never, R2> = Effect.succeed(true),
     priority?: StreamPriority,
+    prepareSnapshot: PrepareSnapshot<A, E2, R2> = (event) => Effect.succeed(process(event)),
   ) {
     if (!enabled)
       return yield* source.pipe(
@@ -466,13 +513,12 @@ export const make = Effect.fn("ProviderCommitBatch.make")(function* (
               : undefined;
           if (snapshot !== undefined) {
             const bytes = Buffer.byteLength(yield* encodeQueue(snapshot));
-            reply = yield* enqueue(
-              process(snapshot).pipe(Effect.as(false)),
+            reply = (yield* enqueue(
+              prepareSnapshot(snapshot),
               stream,
               snapshotEntity(snapshot),
               bytes,
-              false,
-            );
+            )).pipe(Effect.as(false));
           } else {
             if (stream.unsettled > 0) stream.finishing = true;
             if (signal._tag === "End") reply = Effect.succeed(true);
