@@ -120,12 +120,13 @@ const thread = {
   session: null as { status: string } | null,
   latestTurn: { turnId: "turn", state: "running", completedAt: null as string | null },
 };
+type ThreadFixture = typeof thread & { latestRunAgentRelay?: boolean | undefined };
 let focused = false;
 let visibility = "visible";
 
 const SHELL_NOW = DateTime.makeUnsafe("2026-09-13T07:00:00.000Z");
 
-function toV2ThreadShell(input: typeof thread) {
+function toV2ThreadShell(input: ThreadFixture) {
   const latestTurn = input.latestTurn;
   return {
     id: input.id,
@@ -168,6 +169,7 @@ function toV2ThreadShell(input: typeof thread) {
     updatedAt: SHELL_NOW,
     latestRunRequestedAt: SHELL_NOW,
     latestRunStartedAt: SHELL_NOW,
+    latestRunAgentRelay: input.latestRunAgentRelay,
     latestRunCompletedAt: latestTurn.completedAt
       ? DateTime.makeUnsafe(latestTurn.completedAt)
       : undefined,
@@ -179,7 +181,7 @@ function toV2ThreadShell(input: typeof thread) {
   };
 }
 
-function shell(overrides: Partial<typeof thread> = {}, ...others: Partial<typeof thread>[]) {
+function shell(overrides: Partial<ThreadFixture> = {}, ...others: Partial<ThreadFixture>[]) {
   return {
     status: "live",
     snapshot: Option.some({
@@ -280,17 +282,28 @@ it.each(["hasPendingApprovals", "hasPendingUserInput"] as const)(
   },
 );
 
-it("presents completion notifications and sound as soon as the shell completes", async () => {
+it("keeps agent relay completions quiet and still alerts for input and normal completions", async () => {
   await using app = setup();
   state.mode = "notifications-and-sound";
   app.start();
-  state.shells.set(
-    "one",
-    shell({
-      latestTurn: { turnId: "turn", state: "completed", completedAt: "2026-09-13T07:00:01.000Z" },
-    }),
-  );
-  expect(TestNotification.sent.map((sent) => sent.title)).toEqual(["Thread completed"]);
+
+  const completed = (turnId: string, completedAt: string, latestRunAgentRelay?: boolean) => ({
+    latestTurn: { turnId, state: "completed", completedAt },
+    latestRunAgentRelay,
+  });
+  const relay = completed("relay", "2026-09-13T07:00:02.000Z", true);
+  const titles = () => TestNotification.sent.map(({ title }) => title);
+
+  state.shells.set("one", shell(completed("turn", "2026-09-13T07:00:01.000Z", true)));
+  state.shells.set("one", shell(relay));
+  expect(titles()).toEqual([]);
+  expect(state.sound).not.toHaveBeenCalled();
+
+  state.shells.set("one", shell({ ...relay, hasPendingUserInput: true }));
+  expect(titles()).toEqual(["Input needed"]);
+
+  state.shells.set("one", shell(completed("normal", "2026-09-13T07:00:03.000Z")));
+  expect(titles()).toEqual(["Input needed", "Thread completed"]);
   expect(state.sound).toHaveBeenCalledWith("completion", expect.any(Function));
 });
 
