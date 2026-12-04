@@ -1861,7 +1861,7 @@ describe("Working section beta", () => {
       "finished-early",
     ]);
     expect(layout.workingCount).toBe(1);
-    expect(layout.workingShelfHeaderIndex).toBe(4);
+    expect(layout.workingShelfHeaderIndex).toBe(0);
 
     const off = build({ workingShelfEnabled: false });
     expect(ids(off)).toContain("working");
@@ -1877,8 +1877,9 @@ describe("Working section beta", () => {
       });
       expect(ids(layout)).toEqual(ids(before));
       expect(layout.workingCount).toBe(before.workingCount);
-      expect(layout.items[0]?.thread.id).toBe("pinned-working");
-      expect(layout.items[0]?.thread.runtime?.status).toBe("running");
+      const pinnedRow = layout.items.find((item) => item.pinned);
+      expect(pinnedRow?.thread.id).toBe("pinned-working");
+      expect(pinnedRow?.thread.runtime?.status).toBe("running");
     }
   });
 
@@ -1918,7 +1919,7 @@ describe("Working section beta", () => {
     expect(ids(layout).slice(1)).toEqual(["finished-early", "finished-late", "asks-approval"]);
   });
 
-  it("places the shelf after queued tasks and before snoozed and settled threads", () => {
+  it("places the Working shelf at the top after queued tasks, before active, snoozed, and settled threads", () => {
     const layout = buildThreadListV2Items({
       threads: [
         makeThread({ id: ThreadId.make("active"), title: "active" }),
@@ -1948,6 +1949,7 @@ describe("Working section beta", () => {
       items: layout.items,
       pendingTasks: [makePendingTask("queued")],
       workingCount: layout.workingCount,
+      workingVisibleCount: layout.workingVisibleCount,
       workingShelfExpanded: true,
       workingShelfHeaderIndex: layout.workingShelfHeaderIndex,
       snoozedCount: layout.snoozedCount,
@@ -1966,9 +1968,9 @@ describe("Working section beta", () => {
       ),
     ).toEqual([
       "queued",
-      "active",
       "v2-working-shelf",
       "working",
+      "active",
       "v2-snoozed-shelf",
       "snoozed",
       "v2-settled-shelf",
