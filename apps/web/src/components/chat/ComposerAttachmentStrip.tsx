@@ -6,6 +6,7 @@ import type {
   SnapShotSource,
 } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { T, useGT, useMessages, plural, part } from "gt-react";
 import {
   CircleAlertIcon,
@@ -485,6 +486,7 @@ export function ComposerAttachmentFileList({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const uploadsByImageId = useAttachmentUploadStore((state) => state.uploadsByImageId);
   return (
     <div className="mb-2 flex flex-col gap-1">
@@ -521,10 +523,10 @@ export function ComposerAttachmentFileList({
                 <ComposerAttachmentUploadProgress
                   id={file.id}
                   upload={upload}
-                  fallback={formatAttachmentSize(file.sizeBytes, messages)}
+                  fallback={formatAttachmentSize(file.sizeBytes, messages, locale)}
                 />
               ) : (
-                formatAttachmentSize(file.sizeBytes, messages)
+                formatAttachmentSize(file.sizeBytes, messages, locale)
               )}
             </span>
             {!needsReattach && upload?.status === "failed" ? (

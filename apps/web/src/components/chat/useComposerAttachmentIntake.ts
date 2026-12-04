@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import { m } from "~/i18n/messages";
+import { getFormattingLocale } from "~/i18n/runtime";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
   type ChatFileAttachment,
@@ -259,7 +260,10 @@ export function useComposerAttachmentIntake(input: {
           description: m(
             msg`Use ${{ shortcut: isMacPlatform(navigator.platform) ? "⌘⇧V" : "Ctrl+Shift+V" }} to keep a large paste inline.`,
           ),
-          data: { hideCopyButton: true, body: formatAttachmentSize(attached.sizeBytes, m) },
+          data: {
+            hideCopyButton: true,
+            body: formatAttachmentSize(attached.sizeBytes, m, getFormattingLocale()),
+          },
         });
       }
     }
