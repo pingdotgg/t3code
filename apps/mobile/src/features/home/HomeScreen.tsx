@@ -5,7 +5,6 @@ import { usePaneRole } from "../../components/ui/Pane";
 import { ScreenContent } from "../../components/ui/ScreenContent";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
-import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSizing";
 import type { ThreadMoveDestination } from "../threads/threadOrder";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { AnimatedLegendList } from "@legendapp/list/reanimated";
@@ -111,7 +110,8 @@ import {
 } from "./homeThreadList";
 import { createSwipeRowActivation } from "./swipe-row-activation";
 import { SwipeableScrollGateProvider, useSwipeableScrollGate } from "./thread-swipe-actions";
-import { useFabScroll } from "./FabScrollContext";
+import { FabTopContext, useFabScroll } from "./FabScrollContext";
+import { useAndroidFloatingTabs } from "../settings/appearance/AppearancePreferencesProvider";
 import { holdLaunchSplashForHomeRows, settleLaunchSplashHomeRows } from "./home-launch-splash";
 import {
   useWorkspaceTabControls,
@@ -238,7 +238,8 @@ export function HomeScreen(props: HomeScreenProps) {
   const insets = useSafeAreaInsets();
   const contentTopInset = useContentTopInset();
   const emptyTopInset = useWorkspaceListEmptyTopInset();
-  const { fabClearance } = useAndroidControlSizing();
+  const fabTop = use(FabTopContext);
+  const floatingTabsEnabled = useAndroidFloatingTabs();
   const screenMetrics = useNativeLayoutMetrics();
   const contentSideInsets = usesNativeWorkspaceColumns
     ? (columnMetrics ?? screenMetrics)?.safeArea
@@ -492,15 +493,15 @@ export function HomeScreen(props: HomeScreenProps) {
     props.noticeClearance,
     Platform.OS === "ios"
       ? iosBottomClearance
-      : (workspace?.bottomClearance ??
-          Math.max(insets.bottom, 16) + (Platform.OS === "android" ? fabClearance : 88)),
+      : floatingTabsEnabled && workspace
+        ? workspace.bottomClearance
+        : Math.max(insets.bottom, 16, (fabTop ?? 0) + 12),
   );
   const shelfAnchor = useThreadListShelfAnchor({
     listRef,
     listMounted: hasAnyThreads && (Platform.OS !== "android" || threadListV2Items.length > 0),
     estimatedItemSize: ESTIMATED_THREAD_LIST_V2_ROW_HEIGHT,
-    topInset: Platform.OS === "ios" ? contentTopInset : 0,
-    bottomInset: 0,
+    nativeTopInset: Platform.OS === "ios" ? contentTopInset : 0,
     paddingBottom: listPaddingBottom,
     hasShelves: homeListItems !== threadListV2Items,
   });

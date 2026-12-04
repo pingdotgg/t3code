@@ -42,11 +42,11 @@ export function computeThreadListShelfSpacerHeight(input: {
   readonly scrollLength: number;
   readonly contentLength: number;
   readonly spacerInContent: number;
-  readonly topInset: number;
-  readonly bottomInset: number;
+  readonly nativeTopInset: number;
 }): number {
   if (!(input.scrollLength > 0)) return 0;
-  const availableHeight = Math.max(0, input.scrollLength - input.topInset - input.bottomInset);
+  // LegendList's contentLength already includes its header, footer, padding and bottom inset.
+  const availableHeight = Math.max(0, input.scrollLength - input.nativeTopInset);
   const nonSpacerContent = Math.max(0, input.contentLength - input.spacerInContent);
   return Math.max(0, Math.floor(availableHeight - nonSpacerContent));
 }
@@ -81,8 +81,7 @@ function syncThreadListShelfAnchor(input: {
   readonly store: ThreadListShelfAnchorStore;
   readonly syncingRef: RefObject<boolean>;
   readonly estimatedItemSize: number;
-  readonly topInset: number;
-  readonly bottomInset: number;
+  readonly nativeTopInset: number;
 }) {
   if (input.syncingRef.current) return;
   const { list, store } = input;
@@ -107,8 +106,7 @@ function syncThreadListShelfAnchor(input: {
     scrollLength: state.scrollLength,
     contentLength: state.contentLength,
     spacerInContent,
-    topInset: input.topInset,
-    bottomInset: input.bottomInset,
+    nativeTopInset: input.nativeTopInset,
   });
   if (measuredSpacer === nextHeight && store.getSnapshot() === nextHeight) return;
   input.syncingRef.current = true;
@@ -126,8 +124,7 @@ export function useThreadListShelfAnchor(input: {
   readonly listRef: RefObject<LegendListRef | null>;
   readonly listMounted: boolean;
   readonly estimatedItemSize: number;
-  readonly topInset: number;
-  readonly bottomInset: number;
+  readonly nativeTopInset: number;
   readonly paddingBottom: number;
   readonly hasShelves: boolean;
 }): {
@@ -136,15 +133,8 @@ export function useThreadListShelfAnchor(input: {
 } {
   const [store] = useState(createThreadListShelfAnchorStore);
   const syncingRef = useRef(false);
-  const {
-    listRef,
-    listMounted,
-    estimatedItemSize,
-    topInset,
-    bottomInset,
-    paddingBottom,
-    hasShelves,
-  } = input;
+  const { listRef, listMounted, estimatedItemSize, nativeTopInset, paddingBottom, hasShelves } =
+    input;
 
   const sync = () => {
     syncThreadListShelfAnchor({
@@ -152,8 +142,7 @@ export function useThreadListShelfAnchor(input: {
       store,
       syncingRef,
       estimatedItemSize,
-      topInset,
-      bottomInset,
+      nativeTopInset,
     });
   };
 
@@ -165,13 +154,25 @@ export function useThreadListShelfAnchor(input: {
     }
     const state = listRef.current?.getState();
     if (!state) return;
-    if (Number.isFinite(paddingBottom)) sync();
+    let pending = false;
+    let disposed = false;
+    // LegendList publishes size signals inside its layout batch. Resize after the batch completes.
+    const scheduleSync = () => {
+      if (pending || syncingRef.current) return;
+      pending = true;
+      queueMicrotask(() => {
+        pending = false;
+        if (!disposed) sync();
+      });
+    };
+    if (Number.isFinite(paddingBottom)) scheduleSync();
     const stops = [
-      state.listen("totalSize", sync),
-      state.listen("headerSize", sync),
-      state.listen("footerSize", sync),
+      state.listen("totalSize", scheduleSync),
+      state.listen("headerSize", scheduleSync),
+      state.listen("footerSize", scheduleSync),
     ];
     return () => {
+      disposed = true;
       for (const stop of stops) stop();
     };
   }, [listMounted, hasShelves, listRef, paddingBottom, store, sync]);

@@ -2307,10 +2307,6 @@ export function ThreadRowLines(props: {
   const titleLine =
     VISIBLE_ROW_LINES.find((line) => layout[line].some((token) => token.id === "title")) ?? "top";
   const titleLineIndex = VISIBLE_ROW_LINES.indexOf(titleLine);
-  const titleWraps = layout[titleLine].some(
-    (token) => token.id === "title" && token.form === "wrap",
-  );
-  const reservesWrappedTitle = titleWraps && layout.keepLines.length > 0;
   const nodes = new Map<SidebarRowToken, ReactNode>();
   const itemNode = (token: SidebarRowToken, onTitleLine: boolean) => {
     if (nodes.has(token)) return nodes.get(token);
@@ -2381,11 +2377,6 @@ export function ThreadRowLines(props: {
         const lineIndex = VISIBLE_ROW_LINES.indexOf(line);
         const shown =
           line === "top" && slotTime ? tokens.filter((token) => token !== slotTime) : tokens;
-        const lineMinHeight = isTitleLine
-          ? reservesWrappedTitle
-            ? metrics.titleLineHeight * 2
-            : metrics.titleLineHeight
-          : metrics.metadataLineHeight;
         return (
           <View key={line}>
             <View
@@ -2396,7 +2387,7 @@ export function ThreadRowLines(props: {
               )}
               style={{
                 // A kept line holds its height even when it has nothing to show.
-                minHeight: lineMinHeight,
+                minHeight: isTitleLine ? metrics.titleLineHeight : metrics.metadataLineHeight,
                 paddingLeft: lineIndex > titleLineIndex ? titleTextInset : 0,
               }}
             >

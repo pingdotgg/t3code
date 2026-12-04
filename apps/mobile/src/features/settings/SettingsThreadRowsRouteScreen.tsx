@@ -25,7 +25,7 @@ import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/
 import { AsyncResult } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { Pressable, ScrollView, View } from "react-native";
+import { Platform, Pressable, ScrollView, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -337,6 +337,7 @@ export function SettingsThreadRowsRouteScreen() {
             <ScrollView
               nestedScrollEnabled
               scrollEnabled={!dragging}
+              contentContainerStyle={Platform.OS === "android" ? { paddingVertical: 6 } : undefined}
               style={{ maxHeight: 320 }}
               showsVerticalScrollIndicator
             >

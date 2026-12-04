@@ -22,6 +22,7 @@ import { Platform, StyleSheet, View } from "react-native";
 import { GestureDetector, useNativeGesture } from "react-native-gesture-handler";
 import type { SwipeableMethods } from "react-native-gesture-handler/ReanimatedSwipeable";
 import { FLOATING_TABS } from "../layout/workspace/floating-workspace-tabs";
+import { useWorkspaceTabControls } from "../layout/workspace/WorkspaceTabsContext";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { AppText as Text } from "../../components/ui/AppText";
@@ -149,7 +150,8 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
 
   const insets = useSafeAreaInsets();
   const barInset = useBarInset();
-  const { fabClearance, fabSize } = useAndroidControlSizing();
+  const { fabSize } = useAndroidControlSizing();
+  const workspace = useWorkspaceTabControls();
   const listRef = useRef<LegendListRef>(null);
   const projects = useProjects();
   const threads = useAtomValueWhileVisible(
@@ -353,15 +355,15 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
     // The list ends this inset above the bottom the notice measures from.
     noticeClearance - insets.bottom,
     floatingTabsEnabled
-      ? FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize
-      : Math.max(insets.bottom, 16) + fabClearance - insets.bottom,
+      ? (workspace?.bottomClearance ??
+          insets.bottom + FLOATING_TABS.bottom + FLOATING_TABS.edge + fabSize) - insets.bottom
+      : 16,
   );
   const shelfAnchor = useThreadListShelfAnchor({
     listRef,
     listMounted: Platform.OS === "ios" || listItems.length > 0,
     estimatedItemSize: 64,
-    topInset: Platform.OS === "ios" ? barInset : 0,
-    bottomInset: Platform.OS === "ios" ? insets.bottom : 0,
+    nativeTopInset: Platform.OS === "ios" ? barInset : 0,
     paddingBottom: Platform.OS === "ios" ? iosListPaddingBottom : androidListPaddingBottom,
     hasShelves: listItems !== baseListItems,
   });
