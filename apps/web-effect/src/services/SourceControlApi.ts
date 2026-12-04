@@ -210,8 +210,17 @@ export type PullRequestListAnswer = Omit<PullRequestListResult, "entries" | "nex
   readonly nextCursors: EnvironmentCursors;
 };
 
-export type IssueListAnswer = Omit<IssueListResult, "entries" | "nextCursors" | "scopes"> & {
+/** A project's failed issue read, with its repository when the environment's shell knows it. */
+export type ListedIssueError = IssueListResult["errors"][number] & {
+  readonly repository?: string | undefined;
+};
+
+export type IssueListAnswer = Omit<
+  IssueListResult,
+  "entries" | "nextCursors" | "scopes" | "errors"
+> & {
   readonly entries: ReadonlyArray<ListedIssue>;
+  readonly errors: ReadonlyArray<ListedIssueError>;
   readonly nextCursors: EnvironmentCursors;
   readonly scopes: ReadonlyArray<ListedIssueScope>;
 };
@@ -371,6 +380,21 @@ const make = Effect.gen(function* () {
         Effect.withSpan(`SourceControlApi.${operation}`),
       );
   const asVoid = <A, E>(effect: Effect.Effect<A, E>) => Effect.asVoid(effect);
+  const repositoriesOf = (environmentId: EnvironmentId) =>
+    Stream.runHead(shells.changes(environmentId)).pipe(
+      Effect.map((state) => {
+        const snapshot = Option.flatMap(state, (value) => value.snapshot);
+        return new Map<string, string>(
+          Option.isNone(snapshot)
+            ? []
+            : snapshot.value.projects.flatMap((project) =>
+                project.repositoryIdentity == null
+                  ? []
+                  : [[project.id, project.repositoryIdentity.canonicalKey] as const],
+              ),
+        );
+      }),
+    );
   const own = Effect.map(rpc.environmentId, ownList);
 
   const pullRequestDiff = Effect.fn("SourceControlApi.pullRequestDiff")(function* ({
@@ -495,9 +519,17 @@ const make = Effect.gen(function* () {
       const result = yield* run("listIssues", (c, i: IssueListInput) =>
         c[WS_METHODS.issuesList](i),
       )({ ...input, ...(ownCursors === undefined ? {} : { cursors: ownCursors }) });
+      const repositories =
+        result.errors.length === 0
+          ? new Map<string, string>()
+          : yield* repositoriesOf(yield* rpc.environmentId);
       return {
         ...result,
         entries: list.tag(result.entries),
+        errors: result.errors.map((error) => ({
+          ...error,
+          repository: repositories.get(error.projectId),
+        })),
         nextCursors: list.nextCursors(result.nextCursors),
         scopes: list.tag(result.scopes ?? []),
       };

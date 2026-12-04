@@ -12,6 +12,27 @@ interface Answer<A> {
   readonly value: A;
 }
 
+/**
+ * apps/web's groupIssues: a repository's failure shows once, from the first environment to report
+ * it. That one environment can fail a repository's scopes separately (a fork and its upstream).
+ */
+export function issueListErrors(
+  answers: ReadonlyArray<
+    Answer<{ readonly errors: ReadonlyArray<SourceControlApi.ListedIssueError> }>
+  >,
+): ReadonlyArray<SourceControlApi.ListedIssueError> {
+  const reported = new Map<string, EnvironmentId>();
+  return answers.flatMap(({ environmentId, value }) =>
+    value.errors.filter((error) => {
+      const key = `${error.repository ?? error.projectTitle}\n${error.message}`;
+      const reportedBy = reported.get(key) ?? environmentId;
+      if (reportedBy !== environmentId) return false;
+      reported.set(key, environmentId);
+      return true;
+    }),
+  );
+}
+
 const make = Effect.gen(function* () {
   const primary = yield* SourceControlApi.SourceControlApi;
   const environments = yield* Environments.Environments;
@@ -138,7 +159,7 @@ const make = Effect.gen(function* () {
             return !seen.has(key) && seen.add(key);
           }),
         ),
-        errors: answers.flatMap(({ value }) => value.errors),
+        errors: issueListErrors(answers),
         nextCursors: Object.assign({}, ...answers.map(({ value }) => value.nextCursors)),
         scopes: answers.flatMap(({ value }) => value.scopes),
       };
