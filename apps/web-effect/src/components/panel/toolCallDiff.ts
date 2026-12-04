@@ -30,7 +30,13 @@ export const toolCallDiff = (
   const before = recorded(edit.oldStr);
   const after = recorded(edit.newStr);
   const truncated = diff.truncated || before.truncated || after.truncated;
-  const patch = diff.text.trimStart();
+  // A cut inside a later file's header leaves a section without a hunk, which parses as a nameless file.
+  const lastHeader = diff.text.lastIndexOf("\ndiff --git ");
+  const patch = (
+    diff.truncated && lastHeader >= 0 && !diff.text.includes("\n@@", lastHeader)
+      ? diff.text.slice(0, lastHeader + 1)
+      : diff.text
+  ).trimStart();
   if (patch.length === 0) {
     return {
       files: [],
