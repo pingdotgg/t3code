@@ -1,7 +1,7 @@
 import * as Schema from "effect/Schema";
 import { observeResize } from "~/lib/observeResize";
 import { msg, useGT, plural, part } from "gt-react";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { m } from "~/i18n/messages";
 import {
   cellAtPoint,
@@ -57,6 +57,7 @@ export default function Spreadsheet(props: {
   const gt = useGT();
   const [preview, setPreview] = useState<{ opened: Opened; error?: string | undefined }>();
   const picking = useRef<AbortController | null>(null);
+  const sheetView = useRef<HTMLDivElement>(null);
   // A sheet switch that stopped the worker reopens the workbook in a new one, on the sheet to show.
   const [restart, setRestart] = useState<{
     source: ArrayBuffer;
@@ -102,6 +103,20 @@ export default function Spreadsheet(props: {
           }
         }
         if (controller.signal.aborted) return;
+        // A reopened workbook keeps the sheet still on screen where the reader has scrolled it.
+        const root = sheetView.current;
+        if (resume && !opened.target && root?.dataset.sheet === `${opened.layout.info.activeSheet}`)
+          opened = {
+            ...opened,
+            layout: {
+              ...opened.layout,
+              info: {
+                ...opened.layout.info,
+                initialScrollX: root.scrollLeft,
+                initialScrollY: root.scrollTop,
+              },
+            },
+          };
         setPreview({ opened, error });
         onDetails(
           m(
@@ -156,6 +171,7 @@ export default function Spreadsheet(props: {
       {error ? <FileSurfaceNotice>{error}</FileSurfaceNotice> : null}
       <SpreadsheetGrid
         key={opened.layout.info.activeSheet}
+        scroller={sheetView}
         engine={opened.engine}
         layout={opened.layout}
         initialCell={opened.target}
@@ -169,6 +185,14 @@ export default function Spreadsheet(props: {
         aria-label={gt`Sheets`}
         className="flex h-9 shrink-0 items-center gap-1 overflow-x-auto border-t border-border px-2"
         onKeyDown={(event) => {
+          if (
+            event.altKey ||
+            event.ctrlKey ||
+            event.metaKey ||
+            event.shiftKey ||
+            event.nativeEvent.isComposing
+          )
+            return;
           // Focus moves before the worker confirms the selected sheet.
           const buttons = event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
           const current = Array.from(buttons).findIndex((button) => button === event.target);
@@ -208,13 +232,13 @@ export default function Spreadsheet(props: {
 }
 
 function SpreadsheetGrid(props: {
+  scroller: RefObject<HTMLDivElement | null>;
   engine: Client;
   layout: SheetLayout;
   initialCell: CellAddr | undefined;
   onNavigate: (sheet: string, cell: CellAddr) => void;
 }) {
-  const { onNavigate, layout, engine, initialCell } = props;
-  const scroller = useRef<HTMLDivElement>(null);
+  const { onNavigate, layout, engine, initialCell, scroller } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const spacer = useRef<HTMLDivElement>(null);
   const columnHeaderBand = useRef<HTMLDivElement>(null);
@@ -766,7 +790,7 @@ function SpreadsheetGrid(props: {
       root.removeEventListener("lostpointercapture", cancel);
       root.removeEventListener("pointerleave", leave);
     };
-  }, [engine, layout, initialCell]);
+  }, [engine, layout, initialCell, scroller]);
   return (
     <div className="relative flex min-h-0 flex-1">
       <div
@@ -775,6 +799,7 @@ function SpreadsheetGrid(props: {
         tabIndex={0}
         role="grid"
         aria-label={layout.info.sheetNames[layout.info.activeSheet]}
+        data-sheet={layout.info.activeSheet}
         aria-readonly="true"
         aria-multiselectable="true"
         aria-rowcount={lastCell.row + 1}
