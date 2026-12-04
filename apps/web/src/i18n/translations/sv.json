@@ -8308,6 +8308,7 @@
   "8f769eaef1b7d7e8": "Aldrig",
   "1f8bf7d711574275": "Tråd",
   "53f81ff92ff07943": "Tråd-ID",
+  "32ba0349629e3705": "Tråd som Markdown",
   "875235e18aff9e7e": "Arkivera tråd",
   "22cdd22bba830acc": "Ta bort",
   "6ac6617c5cc58099": "Titelgenereringen misslyckades.",
@@ -8712,6 +8713,8 @@
       }
     ]
   ],
+  "e93740387e19748b": "Tråden kopierades som Markdown",
+  "469ec9fe2f08eedd": "Det gick inte att kopiera tråden som Markdown",
   "7bd8c69e96c39d0f": "Urklipps-API:t är inte tillgängligt vid kopiering av länken till pull requesten.",
   "094eb44f1a7fd0a1": "Kunde inte kopiera länken till pull requesten till urklipp.",
   "4bb536911ff6387f": "Urklipps-API:t är inte tillgängligt vid kopiering av tråden.",

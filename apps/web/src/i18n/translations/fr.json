@@ -8409,6 +8409,7 @@
   "8f769eaef1b7d7e8": "Jamais",
   "1f8bf7d711574275": "Fil",
   "53f81ff92ff07943": "ID du fil",
+  "32ba0349629e3705": "Fil en Markdown",
   "875235e18aff9e7e": "Archiver le fil",
   "22cdd22bba830acc": "Supprimer",
   "6ac6617c5cc58099": "Échec de la génération du titre.",
@@ -8815,6 +8816,8 @@
       }
     ]
   ],
+  "e93740387e19748b": "Fil copié en Markdown",
+  "469ec9fe2f08eedd": "Impossible de copier le fil en Markdown",
   "7bd8c69e96c39d0f": "L’API Presse-papiers n’est pas disponible pour copier le lien de la pull request.",
   "094eb44f1a7fd0a1": "Impossible de copier le lien de la pull request dans le presse-papiers.",
   "4bb536911ff6387f": "L’API Presse-papiers n’est pas disponible pour copier le fil.",

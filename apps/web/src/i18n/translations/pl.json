@@ -9247,6 +9247,7 @@
   "8f769eaef1b7d7e8": "Nigdy",
   "1f8bf7d711574275": "Wątek",
   "53f81ff92ff07943": "Identyfikator wątku",
+  "32ba0349629e3705": "Wątek jako Markdown",
   "875235e18aff9e7e": "Zarchiwizuj wątek",
   "22cdd22bba830acc": "Usuń",
   "6ac6617c5cc58099": "Generowanie tytułu nie powiodło się.",
@@ -9689,6 +9690,8 @@
       }
     ]
   ],
+  "e93740387e19748b": "Skopiowano wątek jako Markdown",
+  "469ec9fe2f08eedd": "Nie udało się skopiować wątku jako Markdown",
   "7bd8c69e96c39d0f": "Clipboard API jest niedostępne podczas kopiowania linku pull requesta.",
   "094eb44f1a7fd0a1": "Nie udało się skopiować linku pull requesta do schowka.",
   "4bb536911ff6387f": "Clipboard API jest niedostępne podczas kopiowania wątku.",

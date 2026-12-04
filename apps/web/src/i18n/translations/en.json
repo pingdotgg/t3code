@@ -8212,6 +8212,7 @@
   "8f769eaef1b7d7e8": "Never",
   "1f8bf7d711574275": "Thread",
   "53f81ff92ff07943": "Thread ID",
+  "32ba0349629e3705": "Thread as Markdown",
   "875235e18aff9e7e": "Archive thread",
   "22cdd22bba830acc": "Delete",
   "6ac6617c5cc58099": "Title generation failed.",
@@ -8613,6 +8614,8 @@
       }
     ]
   ],
+  "e93740387e19748b": "Thread copied as Markdown",
+  "469ec9fe2f08eedd": "Failed to copy thread as Markdown",
   "7bd8c69e96c39d0f": "Clipboard API is unavailable while copying pull request link.",
   "094eb44f1a7fd0a1": "Failed to copy pull request link to the clipboard.",
   "4bb536911ff6387f": "Clipboard API is unavailable while copying thread.",

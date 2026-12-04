@@ -8390,6 +8390,7 @@
   "8f769eaef1b7d7e8": "Nunca",
   "1f8bf7d711574275": "Thread",
   "53f81ff92ff07943": "ID da thread",
+  "32ba0349629e3705": "Conversa como Markdown",
   "875235e18aff9e7e": "Arquivar thread",
   "22cdd22bba830acc": "Excluir",
   "6ac6617c5cc58099": "Falha ao gerar o título.",
@@ -8796,6 +8797,8 @@
       }
     ]
   ],
+  "e93740387e19748b": "Conversa copiada como Markdown",
+  "469ec9fe2f08eedd": "Não foi possível copiar a conversa como Markdown",
   "7bd8c69e96c39d0f": "A API da área de transferência não está disponível ao copiar o link do pull request.",
   "094eb44f1a7fd0a1": "Falha ao copiar o link do pull request para a área de transferência.",
   "4bb536911ff6387f": "A API da área de transferência não está disponível ao copiar a thread.",
