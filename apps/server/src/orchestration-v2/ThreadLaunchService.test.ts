@@ -3752,7 +3752,7 @@ it.effect(
 );
 
 it.effect(
-  "an agent's launch from a thread below Full access leaves the project's setup script unrun",
+  "a worktree launch runs the project's setup script only with project command permission",
   () => {
     const harness = makeHarness();
     return Effect.gen(function* () {
@@ -3761,6 +3761,7 @@ it.effect(
       const launch = Effect.fnUntraced(function* (
         name: string,
         runtimeMode: "full-access" | "approval-required",
+        access?: "auto-accept-edits" | "full-access",
       ) {
         const launched = yield* launches.launch({
           ...launchInput({
@@ -3772,6 +3773,9 @@ it.effect(
           runtimeMode,
           createdBy: "agent",
           creationSource: "mcp",
+          ...(access === undefined
+            ? {}
+            : { linkOrigin: { sessionId: "mcp-session:linked", label: "Linked laptop", access } }),
         });
         yield* preparationSettled(launched.threadId);
         return (yield* tracker.get(launched.threadId))?.stages.find(
@@ -3780,9 +3784,10 @@ it.effect(
       });
 
       assert.equal(yield* launch("supervised", "approval-required"), "skipped");
+      assert.equal(yield* launch("limited-link", "full-access", "auto-accept-edits"), "skipped");
       assert.equal(harness.runSetup.mock.calls.length, 0);
 
-      yield* launch("full", "full-access");
+      yield* launch("full", "full-access", "full-access");
       assert.equal(harness.runSetup.mock.calls.length, 1);
     }).pipe(Effect.provide(harness.layer));
   },
