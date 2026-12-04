@@ -49,6 +49,22 @@ vi.mock("~/state/queries", async (original) => ({
   useProjectContentSearch: () => search,
 }));
 
+it.each([
+  { lines: 1, truncated: false, status: "1 result in 1 file" },
+  { lines: 2, truncated: false, status: "2 results in 1 file" },
+  { lines: 2, truncated: true, status: "2+ results in 1 file" },
+])("shows $status for matches in one file", async ({ lines, truncated, status }) => {
+  const previous = { ...search };
+  search.matches = search.matches.slice(0, lines).map((match) => ({ ...match, path: "a.ts" }));
+  search.truncated = truncated;
+  try {
+    await using _screen = await render(<ProjectContentSearchDialog onOpenChange={vi.fn()} />);
+    expect(page.getByText(/results? in/).element().textContent).toBe(status);
+  } finally {
+    Object.assign(search, previous);
+  }
+});
+
 it("ignores composing keys in the search", async () => {
   using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
   const onOpenChange = vi.fn();
