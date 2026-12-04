@@ -394,19 +394,20 @@ function scopeFromRemoteUrl(remote: string) {
       remote.includes("://") ? remote : scp ? `ssh://${scp[1]}/${scp[2]}` : remote,
     );
     if (url.search || url.hash) return null;
-    const legacy = url.hostname.endsWith(".visualstudio.com");
+    const hostname = url.hostname.toLowerCase();
+    const legacy = hostname.endsWith(".visualstudio.com");
     const parts = url.pathname.slice(1).replace(/\/+$/u, "").split("/").map(decodeURIComponent);
     let organization: string | undefined;
     if (
       url.protocol === "ssh:" &&
-      (url.hostname === "ssh.dev.azure.com" || url.hostname === "vs-ssh.visualstudio.com")
+      (hostname === "ssh.dev.azure.com" || hostname === "vs-ssh.visualstudio.com")
     ) {
       if (parts.length !== 4 || parts.shift() !== "v3") return null;
       organization = parts.shift();
     } else if (url.protocol === "https:") {
-      if (url.hostname === "dev.azure.com") organization = parts.shift();
+      if (hostname === "dev.azure.com") organization = parts.shift();
       else {
-        organization = /^([^.]+)\.visualstudio\.com$/u.exec(url.hostname)?.[1];
+        organization = /^([^.]+)\.visualstudio\.com$/u.exec(hostname)?.[1];
         if (!organization) return null;
         if (parts[0]?.toLowerCase() === "defaultcollection") parts.shift();
       }
