@@ -217,7 +217,8 @@ const LINK_TITLE_START = /^[ \t]*(["'(])/;
 // Definitions past this are not repeated into every piece; their parse cost would outweigh links.
 const SHARED_DEFINITIONS_MAX_CHARS = 16 * 1024;
 const SHARED_FOOTNOTES_MAX_CHARS = 64 * 1024;
-const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^((?:[^\s\\[\]]|\\.)+)\]:/;
+// Like micromark, labels end only at ASCII space, tab or line endings; other whitespace is part of them.
+const FOOTNOTE_DEFINITION_START = /^ {0,3}\[\^((?:[^ \t\n\r\\[\]]|\\[^\r\n])+)\]:/;
 const FOOTNOTE_CONTINUATION_INDENT = /^(?: {4}| {0,3}\t)/;
 // Quote and list markers before a line's content; a definition after them belongs to a container.
 const CONTAINER_MARKERS = /^(?: {0,3}(?:>[ \t]?|(?:[-*+]|\d{1,9}[.)])[ \t]+))+/;
@@ -432,7 +433,7 @@ function readContainedFootnotes(lines: readonly string[], start: number) {
 
 // Quote, list and footnote openers before a line's content, so a nested definition label shows.
 const CONTAINED_PREFIX =
-  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^(?:[^\s\\[\]]|\\.)+\]:))*[ \t]*/;
+  /^(?:[ \t]*(?:>|[-*+](?=[ \t])|\d{1,9}[.)](?=[ \t])|\[\^(?:[^ \t\n\r\\[\]]|\\[^\r\n])+\]:))*[ \t]*/;
 const containedContent = (line: string) => line.slice(CONTAINED_PREFIX.exec(line)![0].length);
 // What could end or decode differently in an angle-bracket destination or a quoted title.
 const DEFINITION_LITERAL_ESCAPES = /[\\<>"&]/g;
@@ -903,7 +904,7 @@ function extractFootnoteRefs(
           j += 2;
           continue;
         }
-        if (c === "]" || c === "[" || /\s/.test(c)) break;
+        if (c === "]" || c === "[" || /[ \t\n\r]/.test(c)) break;
         j++;
       }
       if (j > i + 2 && text[j] === "]") {
