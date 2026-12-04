@@ -98,6 +98,7 @@ const durable = { durable: { aggregateID: SESSION, seq: 1, version: 1 } };
 const mcpRules = [
   { action: "t3-code-*", resource: "*", effect: "deny" },
   { action: "t3-code-c26f2f1fb6fbbcc2_*", resource: "*", effect: "allow" },
+  { action: "automation_*", resource: "*", effect: "deny" },
   { action: "t3u-*", resource: "*", effect: "deny" },
 ];
 const t3Rules = [{ action: "*", resource: "*", effect: "allow" }, ...mcpRules];
@@ -3174,12 +3175,15 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
       const runtime = yield* openCode2ReplayRuntimeWithInstructions([
         ...opening,
         out("session.get", { sessionID: SESSION }),
-        replyData("session.get", sessionInfo()),
+        // Rules an older T3 wrote, before it denied OpenCode's own scheduler.
+        replyData(
+          "session.get",
+          sessionInfo({
+            permissions: t3Rules.filter((entry) => entry.action !== "automation_*"),
+          }),
+        ),
         ...noOpenRequests,
-        out("session.update", {
-          sessionID: SESSION,
-          permissions: [...t3Rules, { action: "automation_*", resource: "*", effect: "deny" }],
-        }),
+        out("session.update", { sessionID: SESSION, permissions: t3Rules }),
         reply("session.update", null),
       ]);
       yield* runtime.resumeThread({
@@ -6222,6 +6226,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
               { action: "*", resource: "*", effect: "allow" },
               { action: "t3-code-*", resource: "*", effect: "deny" },
               { action: `${server}_*`, resource: "*", effect: "allow" },
+              { action: "automation_*", resource: "*", effect: "deny" },
               { action: "t3u-*", resource: "*", effect: "deny" },
             ],
           }),
@@ -7997,6 +8002,7 @@ it.layer(McpProviderSessions.layer)("OpenCode2 adapter", (it) => {
             { action: "*", resource: "*", effect: "allow" },
             { action: "t3-code-*", resource: "*", effect: "deny" },
             { action: "t3-code-7c81f4ba96860743_*", resource: "*", effect: "allow" },
+            { action: "automation_*", resource: "*", effect: "deny" },
             { action: "t3u-*", resource: "*", effect: "deny" },
           ],
         }),

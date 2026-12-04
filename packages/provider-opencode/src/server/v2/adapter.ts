@@ -478,6 +478,8 @@ const mcpRules = (
     : [
         { action: "t3-code-*", resource: "*", effect: "deny" as const },
         { action: `${mcpServerName}_*`, resource: "*", effect: "allow" as const },
+        // OpenCode 2.4+ has its own scheduler; T3's keeps follow-ups on the thread.
+        rule("automation_*", "deny"),
       ]),
   // Registrations are shared per directory, so another thread's user servers
   // are denied even when this thread has none of its own.
