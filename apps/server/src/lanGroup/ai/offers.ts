@@ -181,6 +181,8 @@ export const makeOffers = Effect.fn("LanGroupJobs.makeOffers")(function* (execut
     caller: { readonly groupId: LanGroupId; readonly memberId: LanGroupMemberId },
     command: LanGroupJobCommand,
   ) {
+    // The AI may answer an offer still being made; once that is done, the offer is recorded.
+    yield* lock.withPermit(Effect.void);
     const jobId = command.type === "job.decide" ? command.jobId : command.report.jobId;
     const row = (yield* sql<OfferRow>`
           SELECT * FROM lan_group_job_offers
