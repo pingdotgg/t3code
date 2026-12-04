@@ -23,6 +23,7 @@ import {
   type SourceControlUnknownRemoteRefinementInput,
 } from "@t3tools/source-control-core/server/discovery";
 import { findAuthenticatedGitLabHost, parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
+import { isSshRemoteUrl } from "@t3tools/shared/sourceControl";
 import { gitLabRemoteHost } from "./gitLabHost.ts";
 import { gitLabWebHost } from "../shared/definition.ts";
 
@@ -241,7 +242,8 @@ export const make = Effect.gen(function* () {
       cwd,
       context,
     }) {
-      const host = gitLabRemoteHost(context.remoteUrl);
+      // Only an SSH alias can fail to name the web host; an HTTPS remote already does.
+      const host = isSshRemoteUrl(context.remoteUrl) ? gitLabRemoteHost(context.remoteUrl) : null;
       if (host === null) return null;
       const resolved = yield* gitlab.resolveHost({ cwd, host, remoteUrl: context.remoteUrl }).pipe(
         Effect.mapError(

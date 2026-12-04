@@ -219,6 +219,28 @@ it.effect.each([
   }),
 );
 
+it.effect("leaves an HTTPS remote's own host as its web host", () =>
+  Effect.gen(function* () {
+    const provider = yield* makeProvider({
+      resolveHost: () => Effect.die("An HTTPS remote already names its web host"),
+    });
+    const host = yield* provider.resolveRemoteWebHost!({
+      cwd: "/repo",
+      context: {
+        provider: {
+          kind: SourceControlProviderKind.make("gitlab"),
+          name: "GitLab Self-Hosted",
+          baseUrl: "https://gitlab.example.test",
+        },
+        remoteName: "origin",
+        remoteUrl: "https://gitlab.example.test/team/repo.git",
+      },
+      resolveContext: () => Effect.die("Unexpected remote discovery"),
+    });
+    assert.strictEqual(host, null);
+  }),
+);
+
 it.effect("answers gitlab.com for an unmapped altssh.gitlab.com checkout", () =>
   Effect.gen(function* () {
     const remoteUrl = "ssh://git@altssh.gitlab.com:443/team/repo.git";
