@@ -31,6 +31,25 @@ import {
 
 export const SECRET_REDACTED = "\u2022\u2022\u2022\u2022\u2022\u2022";
 
+// A settings file rewritten by a tool that read its UTF-8 as Latin-1 or Windows-1252, once or
+// twice, holds the marker's mojibake. A re-encoding changes every bullet the same way, so only
+// these whole strings count: a secret mixing two forms, or of another length, is a secret.
+const REDACTION_MARKERS = new Set(
+  [
+    "\u2022",
+    "\u00e2\u0080\u00a2",
+    "\u00e2\u20ac\u00a2",
+    "\u00c3\u00a2\u00c2\u0080\u00c2\u00a2",
+    "\u00c3\u00a2\u00c2\u20ac\u00c2\u00a2",
+    "\u00c3\u00a2\u00e2\u0082\u00ac\u00c2\u00a2",
+    "\u00c3\u00a2\u00e2\u201a\u00ac\u00c2\u00a2",
+  ].map((bullet) => bullet.repeat(SECRET_REDACTED.length)),
+);
+
+/** Whether a settings value is the redaction marker, as written or re-encoded, not a credential. */
+export const isSecretRedaction = (value: unknown) =>
+  typeof value === "string" && REDACTION_MARKERS.has(value);
+
 const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
@@ -81,7 +100,7 @@ export function mapSettingsSecrets(
             secretName: name(field, serverHost),
             kind: "field",
             value,
-            redacted: value === SECRET_REDACTED,
+            redacted: isSecretRedaction(value),
             sensitive: true,
           });
           return [serverHost, result.redacted ? SECRET_REDACTED : result.value] as const;
@@ -309,7 +328,7 @@ export function withoutRedirectedSecrets(
   next: ServerSettings,
 ): ServerSettings {
   const kept = (secret: unknown, saved: unknown) =>
-    secret === SECRET_REDACTED ||
+    isSecretRedaction(secret) ||
     (isSecretReference(secret) &&
       isSecretReference(saved) &&
       secret.provider === saved.provider &&

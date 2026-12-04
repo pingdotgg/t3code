@@ -182,6 +182,27 @@ describe("CLIProxyAPI hub failures", () => {
     }),
   );
 
+  it.effect("names a management key no header can carry instead of a transport failure", () =>
+    Effect.gen(function* () {
+      let requested = false;
+      const api = yield* makeCliproxyApi.pipe(
+        Effect.provideService(
+          HttpClient.HttpClient,
+          HttpClient.make((request) =>
+            Effect.sync(() => {
+              requested = true;
+              return HttpClientResponse.fromWeb(request, Response.json({ files: [] }));
+            }),
+          ),
+        ),
+        Effect.provide(NodeCrypto.layer),
+      );
+      const error = yield* Effect.flip(api.readAccounts({ ...config, managementKey: "key\u2026" }));
+      expect(error.detail).toContain("cannot be sent in an HTTP header");
+      expect(requested).toBe(false);
+    }),
+  );
+
   it.effect("names the status, not the body, when the hub rejects the request", () =>
     Effect.gen(function* () {
       const test = HttpClient.make((request) =>
