@@ -245,21 +245,21 @@ export const make = Effect.gen(function* () {
   const findActiveByWorkspaceRoot: ProjectStoreV2["Service"]["findActiveByWorkspaceRoot"] = (
     workspaceRoot,
   ) =>
-    (isWindowsAbsolutePath(workspaceRoot)
-      ? // Windows paths are case-insensitive: another spelling of the folder is the same project.
-        selectRows({ includeDeleted: false }).pipe(
-          Effect.map(
-            (rows) =>
-              rows.find((row) => row.workspaceRoot === workspaceRoot) ??
-              rows.find(
-                (row) =>
-                  normalizeProjectPathForComparison(row.workspaceRoot) ===
-                  normalizeProjectPathForComparison(workspaceRoot),
+    selectRows({ workspaceRoot, includeDeleted: false }).pipe(
+      Effect.flatMap(([exact]) =>
+        exact !== undefined || !isWindowsAbsolutePath(workspaceRoot)
+          ? Effect.succeed(exact)
+          : // Windows paths are case-insensitive: another spelling of the folder is the same project.
+            selectRows({ includeDeleted: false }).pipe(
+              Effect.map((rows) =>
+                rows.find(
+                  (row) =>
+                    normalizeProjectPathForComparison(row.workspaceRoot) ===
+                    normalizeProjectPathForComparison(workspaceRoot),
+                ),
               ),
-          ),
-        )
-      : selectRows({ workspaceRoot, includeDeleted: false }).pipe(Effect.map((rows) => rows[0]))
-    ).pipe(
+            ),
+      ),
       NodeSqliteClient.readOnly,
       Effect.map(Option.fromUndefinedOr),
       mapError("findActiveByWorkspaceRoot"),
