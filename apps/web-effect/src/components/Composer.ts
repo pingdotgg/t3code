@@ -4053,6 +4053,12 @@ interface IntakeOptions {
   readonly ids?: ReadonlyArray<string>;
 }
 
+/** An empty image is refused before it takes a slot a readable image later in the batch needs. */
+const emptyImageError = (source: File, m: Messages) =>
+  classifyComposerAttachmentFile(source) === "image" && source.size === 0
+    ? m(msg`'${{ name: source.name }}' could not be read as an image.`)
+    : null;
+
 /** apps/web's per-file intake checks: image types and the server's file limit. */
 const admitFile = (
   source: File,
@@ -4126,6 +4132,11 @@ const intake = (
           )
         : undefined;
     const replaces = marker?.replaces ?? options.replaces?.[index] ?? [];
+    const empty = emptyImageError(source, m);
+    if (empty !== null) {
+      error = empty;
+      continue;
+    }
     if (marker === undefined && reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       error = m(
         msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
@@ -4286,6 +4297,11 @@ const attachToQuestion = (
   let error: string | null = null;
   const accepted: Array<QuestionAttachment> = [];
   for (const source of files) {
+    const empty = emptyImageError(source, m);
+    if (empty !== null) {
+      error = empty;
+      continue;
+    }
     if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
       error = m(
         msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,

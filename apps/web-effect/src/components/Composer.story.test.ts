@@ -953,6 +953,16 @@ describe("Composer attachments", () => {
     sizeBytes: 4,
   };
 
+  it("an empty image is refused without a broken tile", () => {
+    const s = started();
+    s.send(
+      ComposerMessage.ChoseFiles({ files: [new File([], "empty.png", { type: "image/png" })] }),
+    );
+    assert.lengthOf(s.current.model.pending, 0);
+    assert.lengthOf(pendingNamed(s, "t3/ComposerUploadFile"), 0);
+    assert.strictEqual(s.current.model.uploadError, "'empty.png' could not be read as an image.");
+  });
+
   it("a send retries a failed upload once, then keeps the draft until it is retried or removed", () => {
     const s = started();
     s.send(ComposerMessage.UpdatedDraft({ value: "See notes" }));
