@@ -998,6 +998,8 @@ function splitMarkdownBlocks(
     const blank = BLANK_LINE.test(line);
     const whitespace = /^[ \t]*/.exec(line)![0];
     const indent = indentationColumn(whitespace);
+    const afterEmptyListItem =
+      emptyListItem && !blank && indent < (nestedListIndents.at(-1) ?? listContentIndent);
     if (emptyListItem) {
       const itemIndent = nestedListIndents.at(-1) ?? listContentIndent;
       if (blank || indent < itemIndent) {
@@ -1388,7 +1390,7 @@ function splitMarkdownBlocks(
           if (
             !ambiguousHtml &&
             (first ||
-              !paragraphOpen ||
+              afterEmptyListItem ||
               flowDefinitions?.has(lineIndex) ||
               afterBlankLine ||
               lineIndex === definitionEnd + 1 ||
