@@ -205,8 +205,6 @@ import {
 import * as ServerConfig from "../../config.ts";
 import { NativeTelemetryClient } from "../../resourceTelemetry/NativeTelemetryClient.ts";
 import { claudeTerminalToolEnvironment } from "../../fork/userMessageTools/claudeTerminalTool.ts";
-import { claudeFyiHooks } from "../../fork/fyi/ClaudeFyiHook.ts";
-import * as FyiDelivery from "../../fork/fyi/FyiDelivery.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
 import * as ProcessRunner from "../../processRunner.ts";
 import * as ServerSettings from "../../serverSettings.ts";
@@ -2644,7 +2642,6 @@ export function makeClaudeQueryOptions(input: {
   readonly agentFeedback?: AgentFeedbackMode;
   /** The thread's T3 MCP session holds the `device` capability. */
   readonly deviceToolsAvailable?: boolean;
-  readonly hooks?: ClaudeQueryOptions["hooks"];
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
   readonly disallowedTools?: ReadonlyArray<string>;
@@ -2754,7 +2751,6 @@ export function makeClaudeQueryOptions(input: {
         } as ClaudeSdkSettings);
   const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
   const hooks = {
-    ...input.hooks,
     ...(deviceInstructions ? { SubagentStart: [{ hooks: [subagentDeviceInstructions] }] } : {}),
     ...(input.onStop === undefined ? {} : { Stop: [{ hooks: [input.onStop] }] }),
   };
@@ -6392,8 +6388,6 @@ export interface ClaudeAdapterV2Options {
       request: ProviderContinuationRequests.ProviderContinuationRequest,
     ) => Effect.Effect<void>;
   };
-  /** Omitting this leaves waiting FYI messages for the next turn, not the next tool call. */
-  readonly fyiDelivery?: FyiDelivery.FyiDeliveryShape | undefined;
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
 }
 
@@ -14612,14 +14606,6 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
             deviceToolsAvailable: mcpSession?.capabilities?.has("device") === true,
-            hooks: {
-              ...claudeFyiHooks({
-                fyi: adapterOptions.fyiDelivery,
-                threadId: turnInput.appThread.id,
-                activeTurn: Ref.get(activeTurn).pipe(Effect.map((turn) => turn?.input)),
-                runPromise,
-              }),
-            },
             permissionMode: queryPolicy.permissionMode,
             ...(queryPolicy.allowDangerouslySkipPermissions === undefined
               ? {}
@@ -16522,7 +16508,6 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
     const queryRunner = yield* ClaudeAgentSdkQueryRunner;
     const serverConfig = yield* ServerConfig.ServerConfig;
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-    const fyiDelivery = yield* FyiDelivery.provided;
     const installationGate = yield* ProviderInstallationGate.ProviderInstallationGate;
     const baseEnvironment = yield* mergeClaudeProcessEnvironment(
       { ...config, enabled },
@@ -16547,7 +16532,6 @@ export const createClaudeAdapterV2 = Effect.fn("ClaudeAdapterV2Driver.create")(
       idAllocator,
       queryRunner,
       continuationRequests,
-      fyiDelivery,
       installationGate,
       ...hooks,
     });

@@ -5099,11 +5099,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           );
         }
       }
-      // Mentions in inline context (handoff history, FYI messages) are not this turn's skills.
-      const skills = yield* skillsMentioned(
-        location,
-        turnInput.message.text.slice(turnInput.inlineContextLength ?? 0),
-      );
+      const skills = yield* skillsMentioned(location, text);
       const files = yield* promptFiles(turnInput.message.attachments);
       const messageText = turnInput.resume ? "" : yield* promptText(turnInput);
       if (!sending()) return;

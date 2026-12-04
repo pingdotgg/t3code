@@ -49,7 +49,6 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
 import {
   makeRestoreMissingWorktree,
   ThreadWorktreeRestore,
@@ -434,7 +433,6 @@ export const layer: Layer.Layer<
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
-    const fyiDelivery = yield* FyiDelivery.orNone;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
@@ -1391,14 +1389,6 @@ export const layer: Layer.Layer<
         projection.providerTurns,
         projection.attempts,
       );
-      const turnFyi = yield* fyiDelivery.forTurn({
-        threadId: run.threadId,
-        message: providerMessage,
-        goalCommand,
-        resumesNatively:
-          (run.restartContinuationOfRunId !== undefined && !noteContinuation) ||
-          (manualResume && unsentResumeMessage === undefined),
-      });
       let compactionMessageIdSet: ReadonlySet<string> | undefined;
       const compactionMessageIds = () =>
         (compactionMessageIdSet ??= new Set(
@@ -1590,9 +1580,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: [restartNote, turnFyi.text, userText]
-                .filter((part) => part !== "")
-                .join("\n\n"),
+              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
               attachments: providerMessage.attachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -2313,7 +2301,6 @@ export const layer: Layer.Layer<
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        turnFyi.text !== "" ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
@@ -2537,12 +2524,6 @@ export const layer: Layer.Layer<
             persist: persistHandoff,
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
-          // A tool call of this attempt then finds the FYIs its prompt holds already taken.
-          yield* turnFyi.carry({
-            runId: run.id,
-            nodeId: runningRootNode.id,
-            providerThreadId: runningProviderThread.id,
-          });
           const start = compact ? session.compactThread! : session.startTurn;
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
@@ -2558,7 +2539,7 @@ export const layer: Layer.Layer<
             ),
             ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
           ];
-          const context = [delivery.context, sideChatContext, restartNote, turnFyi.text]
+          const context = [delivery.context, sideChatContext, restartNote]
             .filter((part) => part !== "")
             .join("\n\n");
           const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;

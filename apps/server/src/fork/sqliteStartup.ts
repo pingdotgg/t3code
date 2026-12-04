@@ -56,11 +56,37 @@ export const syncChatMessageSearchTriggers = Effect.fn(
   );
 });
 
+const cleanupLegacyFyiIndex = Effect.fn("ForkSqliteStartup.cleanupLegacyFyiIndex")(function* (
+  sql: SqlClient.SqlClient,
+) {
+  const index = yield* sql`
+    SELECT 1 FROM sqlite_master
+    WHERE type = 'index' AND name = 'fork_fyi_turn_items_idx'
+  `;
+  if (index.length === 0) return;
+
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      yield* sql`
+        UPDATE orchestration_v2_projection_turn_items INDEXED BY fork_fyi_turn_items_idx
+        SET status = 'cancelled',
+            payload_json = json_set(payload_json, '$.status', 'cancelled')
+        WHERE type = 'user_message'
+          AND json_extract(payload_json, '$.fyi') = 1
+          AND status = 'pending'
+          AND run_id IS NULL
+      `;
+      yield* sql`DROP INDEX IF EXISTS fork_fyi_turn_items_idx`;
+    }),
+  );
+});
+
 export const runForkSqliteStartup = Effect.fn("ForkSqliteStartup.run")(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`DROP TABLE IF EXISTS fork_display_mode_told;`;
   yield* sql`DROP TABLE IF EXISTS fork_thread_dashboard;`;
   yield* sql`DROP TABLE IF EXISTS fork_idle_wakes;`;
   yield* sql`DROP TABLE IF EXISTS fork_idle_wake_inflight;`;
+  yield* cleanupLegacyFyiIndex(sql);
   yield* syncChatMessageSearchTriggers(sql);
 });

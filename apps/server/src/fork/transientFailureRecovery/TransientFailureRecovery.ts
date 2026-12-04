@@ -15,7 +15,6 @@ import * as DateTime from "effect/DateTime";
 
 import { isScheduledFreshRun } from "../../orchestration-v2/contextBoundary.ts";
 import { continuationFailedBeforePrompt } from "../../orchestration-v2/RestartBackgroundNote.ts";
-import { ENDED_RUN_STATUSES } from "../fyi/Fyi.ts";
 
 export const TRANSIENT_RETRY_PREFIX = "transient-retry:";
 const RETRY_BACKOFF_MS = [10_000, 30_000] as const;
@@ -35,7 +34,13 @@ type TransientFailureRecoveryDecision =
     };
 
 const SKIP = { kind: "skip" } as const;
-const ended: ReadonlySet<string> = new Set(ENDED_RUN_STATUSES);
+const ended: ReadonlySet<string> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "rolled_back",
+]);
 
 /**
  * Retries a thread whose latest run failed with a retryable provider or transport error, after

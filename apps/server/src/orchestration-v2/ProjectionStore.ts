@@ -1943,12 +1943,8 @@ export function threadShellFromProjection(
       )[0] ?? null,
   );
 
-  // An FYI is an agent's note, not activity: it neither keeps a thread active nor reorders it.
   const userMessages = projection.messages
-    .filter(
-      (message) =>
-        message.role === "user" && idleCompactionOf(message) === undefined && message.fyi !== true,
-    )
+    .filter((message) => message.role === "user" && idleCompactionOf(message) === undefined)
     .toSorted(
       (left, right) =>
         DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
@@ -2150,7 +2146,7 @@ function isSilentRunForShell(
   );
 }
 
-const BACKGROUND_WAKE_SOURCE_KINDS = new Set(["background_task", "command", "monitor", "fyi"]);
+const BACKGROUND_WAKE_SOURCE_KINDS = new Set(["background_task", "command", "monitor"]);
 
 function isBackgroundWakeRunForShell(
   run: OrchestrationV2ThreadProjection["runs"][number],
@@ -8874,8 +8870,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       LIMIT 1
     )`;
 
-    // Mirrors isBackgroundWakeRunForShell. Stored sources keep the legacy encoding, where a
-    // command is background_command and a subagent is background_task with work "subagent".
+    // Mirrors isBackgroundWakeRunForShell. Stored sources keep legacy encodings, where a
+    // command is background_command, a subagent is background_task with work "subagent",
+    // and historical fyi wakes decode via fallback to background_task.
     const isBackgroundWakeShellRun = (alias: string) => {
       const run = sql.literal(alias);
       return sql`EXISTS (
@@ -9053,7 +9050,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 WHERE message.thread_id = t.thread_id
                   AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
-                  AND json_extract(message.payload_json, '$.fyi') IS NULL
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_message_at,
@@ -9397,7 +9393,6 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 FROM orchestration_v2_projection_messages message
                 WHERE message.thread_id = t.thread_id AND message.role = 'user'
                   AND NOT ${isIdleCompactionMessage("message")}
-                  AND json_extract(message.payload_json, '$.fyi') IS NULL
                 ORDER BY message.updated_at DESC, message.message_id DESC
                 LIMIT 1
               ) AS latest_user_message_at,

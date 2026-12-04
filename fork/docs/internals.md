@@ -29,38 +29,3 @@ failed, and the transcript in `steps` stays.
 
 Keep advertised schemas within what Gemini accepts, as
 [the advertised schema transform](../../apps/server/src/mcp/advertisedJsonSchema.ts) does.
-
-## The `fyi` mode of `t3_thread_send`
-
-The `fyi` mode of `t3_thread_send` starts no turn and returns `delivery: "held"` with no run.
-`t3_thread_send` rejects `fyi` with `freshContext` or with more than 16,000 characters.
-
-When the thread starts its next turn, that turn adds the waiting FYI messages to its input. A
-running Claude Code turn also receives waiting FYI messages as context after its tool calls resolve
-and before its next model request.
-
-An FYI counts as delivered only when the turn that carries it completes. A turn that fails, is
-interrupted, restarts, or is rolled back gives the FYI back, so the agent may see it twice.
-
-A thread with a waiting FYI gets a quiet wake turn after 6 idle hours. Idle time starts from the
-latest of these timestamps:
-
-- the thread's creation,
-- the last activity of its runs, and
-- the reset of a usage limit that failed the thread's latest run on the provider the thread still
-  uses, or that limit's snooze end when later.
-
-A wake does not happen before the thread's snooze ends. No wake reaches a thread if any of these
-conditions holds:
-
-- the thread is settled or archived,
-- the thread has a run that has not ended, including a queued run,
-- the thread has a runtime request that waits for an answer, or
-- the thread's provider is disabled.
-
-A wake carries waiting FYIs up to the 16,000-character turn budget. Waiting FYIs that a wake does
-not carry, or gives back because the wake failed or was stopped, get another wake after 6 more idle
-hours.
-
-`t3_thread_read` marks each FYI item `fyi: "waiting"`, `"sent"`, `"delivered"`, or `"unknown"` when
-its run cannot be found.

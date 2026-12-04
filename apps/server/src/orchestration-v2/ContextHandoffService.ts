@@ -1,5 +1,4 @@
 import {
-  fyiElement,
   type OrchestrationV2AppThread,
   OrchestrationV2ContextHandoff,
   type OrchestrationV2TurnItem,
@@ -235,10 +234,7 @@ export const readForkHistoryItems = Effect.fn(
 function summarizeDeltaItem(item: OrchestrationV2TurnItem): string | null {
   switch (item.type) {
     case "user_message":
-      if (item.fyi !== true) return `- User: ${compactText(item.text)}`;
-      return item.runId === null
-        ? null
-        : `- ${fyiElement({ ...item, text: compactText(item.text) }).replaceAll("\n", " ")}`;
+      return `- User: ${compactText(item.text)}`;
     case "assistant_message":
       return `- Assistant: ${compactText(item.text)}`;
     case "command_execution":

@@ -47,6 +47,127 @@ describe("fork/sqliteStartup", () => {
   );
 
   it.effect(
+    "runForkSqliteStartup cancels runless pending legacy FYI items and drops fork_fyi_turn_items_idx idempotently",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const now = "2026-12-01T00:00:00.000Z";
+        yield* sql`
+          CREATE INDEX fork_fyi_turn_items_idx
+          ON orchestration_v2_projection_turn_items(thread_id, ordinal)
+          WHERE type = 'user_message' AND json_extract(payload_json, '$.fyi') = 1
+        `;
+        const insertItem = (
+          id: string,
+          ordinal: number,
+          runId: string | null,
+          status: string,
+          payload: Record<string, unknown>,
+        ) => sql`
+          INSERT INTO orchestration_v2_projection_turn_items (
+            turn_item_id, thread_id, run_id, node_id, provider_thread_id,
+            type, status, ordinal, payload_json, updated_at
+          ) VALUES (
+            ${id}, 'thread-legacy', ${runId}, NULL, NULL,
+            'user_message', ${status}, ${ordinal}, ${JSON.stringify(payload)}, ${now}
+          )
+        `;
+        yield* insertItem("item-fyi-pending-runless", 1, null, "pending", {
+          id: "item-fyi-pending-runless",
+          type: "user_message",
+          status: "pending",
+          runId: null,
+          fyi: true,
+        });
+        yield* insertItem("item-fyi-pending-bound", 2, "run-1", "pending", {
+          id: "item-fyi-pending-bound",
+          type: "user_message",
+          status: "pending",
+          runId: "run-1",
+          fyi: true,
+        });
+        yield* insertItem("item-fyi-completed", 3, "run-1", "completed", {
+          id: "item-fyi-completed",
+          type: "user_message",
+          status: "completed",
+          runId: "run-1",
+          fyi: true,
+        });
+        yield* insertItem("item-normal-pending", 4, "run-1", "pending", {
+          id: "item-normal-pending",
+          type: "user_message",
+          status: "pending",
+          runId: "run-1",
+        });
+
+        for (let i = 0; i < 20; i += 1) {
+          yield* insertItem(`item-runless-normal-${i}`, 100 + i, null, "completed", {
+            id: `item-runless-normal-${i}`,
+            type: "user_message",
+            status: "completed",
+            runId: null,
+          });
+        }
+
+        const plan = yield* sql<{ readonly detail: string }>`
+          EXPLAIN QUERY PLAN
+          UPDATE orchestration_v2_projection_turn_items INDEXED BY fork_fyi_turn_items_idx
+          SET status = 'cancelled',
+              payload_json = json_set(payload_json, '$.status', 'cancelled')
+          WHERE type = 'user_message'
+            AND json_extract(payload_json, '$.fyi') = 1
+            AND status = 'pending'
+            AND run_id IS NULL
+        `;
+        assert.include(plan.map((row) => row.detail).join(" | "), "fork_fyi_turn_items_idx");
+
+        yield* runForkSqliteStartup();
+
+        const indexes = yield* sql<{ readonly name: string }>`
+          SELECT name FROM sqlite_master
+          WHERE type = 'index' AND name = 'fork_fyi_turn_items_idx'
+        `;
+        assert.deepEqual(indexes, []);
+
+        const rows = yield* sql<{
+          readonly turn_item_id: string;
+          readonly status: string;
+          readonly payload_status: string;
+        }>`
+          SELECT turn_item_id, status, json_extract(payload_json, '$.status') AS payload_status
+          FROM orchestration_v2_projection_turn_items
+          WHERE ordinal < 100
+          ORDER BY ordinal ASC
+        `;
+        assert.deepEqual(rows, [
+          {
+            turn_item_id: "item-fyi-pending-runless",
+            status: "cancelled",
+            payload_status: "cancelled",
+          },
+          {
+            turn_item_id: "item-fyi-pending-bound",
+            status: "pending",
+            payload_status: "pending",
+          },
+          {
+            turn_item_id: "item-fyi-completed",
+            status: "completed",
+            payload_status: "completed",
+          },
+          {
+            turn_item_id: "item-normal-pending",
+            status: "pending",
+            payload_status: "pending",
+          },
+        ]);
+
+        // Second run with index already dropped is an O(1) no-op.
+        yield* runForkSqliteStartup();
+      }).pipe(Effect.provide(makeLayer())),
+  );
+
+  it.effect(
     "#497: syncChatMessageSearchTriggers recovers when any search trigger is missing and rolls back atomically on failure",
     () =>
       Effect.gen(function* () {

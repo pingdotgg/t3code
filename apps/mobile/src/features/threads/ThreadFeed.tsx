@@ -74,7 +74,6 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
 } from "@t3tools/client-runtime/user-message";
-import type { FyiCarrierRun } from "@t3tools/client-runtime/fork/fyi-marker";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
@@ -419,8 +418,6 @@ export interface ThreadFeedProps {
   readonly threadTitle: string;
   readonly workspaceRoot?: string | null;
   readonly feed: ReadonlyArray<ThreadFeedEntry>;
-  /** The runs FYI messages name, for their badges. */
-  readonly fyiRuns?: ReadonlyMap<RunId, FyiCarrierRun>;
   readonly pendingHandoff?: HandoffEndpoints | null;
   /** Thread states that close the feed: background work, then snooze or settle. */
   readonly statusLines?: ReadonlyArray<ThreadStatusLineModel>;
@@ -2041,7 +2038,6 @@ function renderFeedEntry(
     | "onEditPendingMessage"
     | "threadId"
     | "workspaceRoot"
-    | "fyiRuns"
     | "worktreeSetup"
     | "chatPresentation"
   > & {
@@ -2452,8 +2448,6 @@ function renderFeedEntry(
               message.inputIntent,
               message.projectedItem?.item.status === "pending",
               props.m,
-              message.projectedItem?.item,
-              props.fyiRuns,
             );
       const referenceIds = new Set(
         collectComposerContextReferences(message.text).map((reference) => reference.contextId),
@@ -2700,11 +2694,7 @@ function renderFeedEntry(
                   accessibilityLabel={intentBadge.accessibilityLabel}
                   className="flex-row items-center gap-1"
                 >
-                  <SymbolView
-                    name={intentBadge.symbol ?? "arrow.uturn.forward"}
-                    size={12}
-                    tintColor={iconSubtleColor}
-                  />
+                  <SymbolView name="arrow.uturn.forward" size={12} tintColor={iconSubtleColor} />
                   <Text className="font-t3-medium text-xs text-foreground-secondary">
                     {intentBadge.label}
                   </Text>
@@ -3892,7 +3882,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     preparingWorktree: props.preparingWorktree,
     dispatchingMessageId: props.dispatchingMessageId,
     unsettledTurnId,
-    fyiRuns: props.fyiRuns,
     copiedRowId,
     expandedWorkGroups,
     expandedWorkRows,
@@ -4403,7 +4392,6 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             formatMessageTime,
             environmentId: props.environmentId,
             chatPresentation: props.chatPresentation,
-            fyiRuns: props.fyiRuns,
             dispatchingMessageId: props.dispatchingMessageId,
             pendingFoldMessageId,
             setupFoldRowId,

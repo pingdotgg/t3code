@@ -33,6 +33,15 @@ export const ThreadSendCommandFields = {
   idleOnly: Schema.optional(Schema.Literal(true)),
 } as const;
 
+/** An FYI forwarded to an external handler; no run exists. */
+export const OrchestratorMcpThreadSendHeldResult = Schema.Struct({
+  threadId: ThreadId,
+  link: Schema.optional(Schema.String),
+  messageId: MessageId,
+  delivery: Schema.Literal("held"),
+});
+export type OrchestratorMcpThreadSendHeldResult = typeof OrchestratorMcpThreadSendHeldResult.Type;
+
 /** An idle-only send skipped because the thread was busy or ineligible. */
 export const OrchestratorMcpThreadSendSkippedResult = Schema.Struct({
   threadId: ThreadId,

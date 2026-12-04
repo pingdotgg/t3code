@@ -76,12 +76,17 @@ const epochMs = (iso: string | null) => {
 };
 
 export function validateThreadSendOptions(
-  input: Pick<OrchestratorMcpThreadSendInput, "mode" | "idleOnly">,
+  input: Pick<
+    OrchestratorMcpThreadSendInput,
+    "mode" | "idleOnly" | "freshContext" | "outputSchema"
+  >,
 ): string | undefined {
-  if (input.idleOnly !== true) return undefined;
   const mode = input.mode ?? "auto";
-  if (mode !== "auto" && mode !== "queue") {
+  if (input.idleOnly === true && mode !== "auto" && mode !== "queue") {
     return `idleOnly cannot be combined with mode "${mode}".`;
+  }
+  if (mode === "fyi" && (input.freshContext === true || input.outputSchema !== undefined)) {
+    return `mode "fyi" cannot be combined with freshContext or outputSchema.`;
   }
   return undefined;
 }
@@ -148,6 +153,7 @@ export function idleOnlyDispatchRefusal(
   if (
     projection.turnItems.some(
       (item) =>
+        item.runId !== null &&
         item.type === "user_message" &&
         item.status === "pending" &&
         (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer"),
@@ -218,7 +224,7 @@ export const assertIdleOnlyCommandUnderLock = Effect.fn("threadSend.assertIdleOn
     readonly isWorktreeHeld: (threadId: ThreadId) => Effect.Effect<boolean>;
   }) {
     const { command } = input;
-    if (command.idleOnly !== true || command.dispatchMode.type === "fyi") return;
+    if (command.idleOnly !== true) return;
     const existing = yield* input.findThread(command.threadId);
     if (existing === null) return;
     const records = yield* input.getRecords(command.threadId);

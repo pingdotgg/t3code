@@ -27,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NetService from "@t3tools/shared/Net";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
@@ -213,6 +214,11 @@ describe("threadSend options & pure helpers", () => {
     expect(validateThreadSendOptions({ idleOnly: true, mode: "steer" })).toContain("steer");
     expect(validateThreadSendOptions({ idleOnly: true, mode: "restart" })).toContain("restart");
     expect(validateThreadSendOptions({ idleOnly: true, mode: "fyi" })).toContain("fyi");
+    expect(validateThreadSendOptions({ mode: "fyi", freshContext: true })).toContain("fyi");
+    expect(validateThreadSendOptions({ mode: "fyi", outputSchema: { type: "object" } })).toContain(
+      "fyi",
+    );
+    expect(validateThreadSendOptions({ mode: "fyi" })).toBeUndefined();
     expect(validateThreadSendOptions({ mode: "steer" })).toBeUndefined();
 
     const baseId = MessageId.make("message:mcp:test:1");
@@ -320,6 +326,40 @@ describe("threadSend options & pure helpers", () => {
     expect(
       idleOnlyDispatchRefusal(cmd, baseProjection({ runs: [makeRun("r-wait", "waiting")] }), okCtx),
     ).toBe("live_run");
+    expect(
+      idleOnlyDispatchRefusal(
+        cmd,
+        baseProjection({
+          turnItems: [
+            {
+              id: TurnItemId.make("item-runless-pending"),
+              runId: null,
+              type: "user_message",
+              status: "pending",
+              inputIntent: "steer",
+            } as never,
+          ],
+        }),
+        okCtx,
+      ),
+    ).toBeUndefined();
+    expect(
+      idleOnlyDispatchRefusal(
+        cmd,
+        baseProjection({
+          turnItems: [
+            {
+              id: TurnItemId.make("item-bound-pending"),
+              runId: RunId.make("run-1"),
+              type: "user_message",
+              status: "pending",
+              inputIntent: "steer",
+            } as never,
+          ],
+        }),
+        okCtx,
+      ),
+    ).toBe("queued_run");
     expect(
       idleOnlyDispatchRefusal(
         cmd,
@@ -718,6 +758,7 @@ const makeIntegrationLayer = () => {
         list: () => Effect.succeed({ tasks: [] }),
       }),
     ),
+    Layer.provideMerge(Layer.succeed(HostProcess.Environment, {})),
     Layer.provide(layerPlatformTest),
     Layer.provideMerge(base),
   );
@@ -983,19 +1024,19 @@ it.layer(makeIntegrationLayer())("t3_thread_send idleOnly and silent integration
       );
       assert.isUndefined(projection.runs[0]!.explicitQueue);
 
-      // Silent FYI posts a silent message that preserves agent provenance and stays held.
+      // Unconfigured silent FYI falls back cleanly to auto while preserving silent trigger provenance.
       const silentFyi = yield* mcp.sendToThread(externalScope, {
         threadId,
         message: "Silent note",
         mode: "fyi",
         silent: true,
       });
-      assert.strictEqual(silentFyi.delivery, "held");
-      if (silentFyi.delivery === "held") {
+      assert.strictEqual(silentFyi.delivery, "queued");
+      if (silentFyi.delivery === "queued") {
         assert.isTrue(isSilentTriggerMessageId(silentFyi.messageId));
       }
       const afterFyi = yield* orchestrator.getThreadProjection(threadId);
-      assert.lengthOf(afterFyi.runs, 1);
+      assert.lengthOf(afterFyi.runs, 2);
       const fyiMessage = afterFyi.messages.find((msg) => msg.text === "Silent note");
       assert.isDefined(fyiMessage);
       assert.strictEqual(fyiMessage?.createdBy, "agent");

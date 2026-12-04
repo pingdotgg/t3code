@@ -487,7 +487,7 @@ it.effect("task_cancel cancels the follow-up its parent queued in the child", ()
         clientRequestId: "queue-follow-up",
       });
       yield* worker.drain();
-      // The fork's sends can also hold an FYI with no run; a queued send has one.
+      // The fork's sends can also skip or hold with no run; a queued send has one.
       if (!("runId" in sent)) return assert.fail("the queued send made no run");
       assert.equal(sent.status, "queued");
 

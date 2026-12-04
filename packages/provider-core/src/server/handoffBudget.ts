@@ -1,13 +1,12 @@
-import {
-  fyiElement,
-  type ChatAttachment,
-  type ModelSelection,
-  type OrchestrationV2ThreadProjection,
-  type ThreadTokenUsageSnapshot,
-  type OrchestrationV2ContextHandoff,
-  type OrchestrationV2HistoricalMessage,
-  type OrchestrationV2ProviderThread,
-  type OrchestrationV2TurnItem,
+import type {
+  ChatAttachment,
+  ModelSelection,
+  OrchestrationV2ThreadProjection,
+  ThreadTokenUsageSnapshot,
+  OrchestrationV2ContextHandoff,
+  OrchestrationV2HistoricalMessage,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { withMessageSenderNote } from "@t3tools/contracts";
 
@@ -138,13 +137,7 @@ export function historicalMessage(
   let text: string;
   switch (item.type) {
     case "user_message":
-      if (item.fyi !== true) {
-        text = withMessageSenderNote(item, item.text);
-        break;
-      }
-      // A runless FYI waits for a turn's FYI block; a carried one is history whatever its turn's outcome.
-      if (item.runId === null) return null;
-      text = fyiElement(item);
+      text = withMessageSenderNote(item, item.text);
       break;
     case "assistant_message":
       text = item.text;

@@ -121,8 +121,10 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { isSnoozed } from "../orchestration-v2/ThreadSettlementService.ts";
 import { userFacingDispatchErrorMessage } from "../orchestration-v2/UserFacingErrors.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import {
   clientModeCeiling,
@@ -141,7 +143,7 @@ import {
   taskPrompt,
 } from "./delegatedTaskModes.ts";
 import { assertTargetWithinLimits, isLiveCallerShell, threadNotFound } from "./threadAccess.ts";
-import { fyiRunsByThread, fyiTimelineFields, sendFyi } from "../fork/fyi/FyiMcp.ts";
+import { canForwardFyiToThread, forwardFyi } from "../fork/threadSend/fyiForwarder.ts";
 import {
   catchIdleOnlySkipped,
   resolveThreadSendDispatchOptions,
@@ -1312,8 +1314,6 @@ function timelineItem(input: {
   readonly maxChars: number;
   readonly textOffset?: number;
   readonly messagesByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["messages"]>;
-  /** The runs FYI rows name, by the thread each row comes from. */
-  readonly runsByThreadId: ReadonlyMap<ThreadId, OrchestrationV2ThreadProjection["runs"]>;
 }): OrchestratorMcpThreadTimelineItem {
   const itemText = turnItemText(input.row.item);
   const text = itemText === null ? null : withoutWebhookUrlToken(itemText);
@@ -1342,7 +1342,6 @@ function timelineItem(input: {
       message === undefined ? null : idleCompactionOf(message) ? "system" : message.createdBy,
     creationSource: message?.creationSource ?? null,
     ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
-    ...fyiTimelineFields(input.row, input.runsByThreadId),
     type: input.row.item.type,
     status: input.row.item.status,
     title: input.row.item.title,
@@ -1436,6 +1435,12 @@ const make = Effect.gen(function* () {
   const gitDriver = yield* GitVcsDriver.GitVcsDriver;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const remoteDelegation = yield* RemoteDelegation.RemoteDelegation;
+  const serverConfig = Option.getOrUndefined(
+    yield* Effect.serviceOption(ServerConfig.ServerConfig),
+  );
+  const processRunner = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProcessRunner.ProcessRunner),
+  );
 
   const requireProject = (projectId: ProjectId) =>
     projects.getById(projectId).pipe(
@@ -3777,11 +3782,6 @@ const make = Effect.gen(function* () {
         { concurrency: 1 },
       );
       const messagesByThreadId = new Map(sourceMessages);
-      const runsByThreadId = yield* fyiRunsByThread(
-        timeline.items,
-        threadManagement,
-        threadManagementFailure,
-      );
       const thread = threadDetail(
         scope,
         target,
@@ -3810,7 +3810,6 @@ const make = Effect.gen(function* () {
           row,
           maxChars,
           messagesByThreadId,
-          runsByThreadId,
           ...(input.itemId === undefined ? {} : { textOffset: input.textOffset ?? 0 }),
         })),
         newestFirst,
@@ -3881,30 +3880,17 @@ const make = Effect.gen(function* () {
       yield* assertLiveCallerForOtherThread(scope, parent, target);
       yield* assertTargetWithinLimits(limits, target.thread);
 
-      const mode = input.mode ?? "auto";
+      const requestedMode = input.mode ?? "auto";
       const optionError = validateThreadSendOptions(input);
       if (optionError !== undefined) {
         return yield* failure("invalid_request", optionError);
       }
-      if (mode === "fyi") {
-        return yield* sendFyi({
-          scope,
-          send: input,
-          thread: target.thread,
-          senderThreadId: parent?.thread.id,
-          ids: Effect.map(requestKey(input.clientRequestId), (key) => ({
-            messageId: stableOperationMessageId({
-              scope,
-              requestKey: key,
-              operation: "thread-send",
-            }),
-            commandId: stableCommandId({ scope, requestKey: key, operation: "thread-send" }),
-          })),
-          threadManagement,
-          threadManagementFailure,
-        });
-      }
       const key = yield* requestKey(input.clientRequestId);
+      const commandId = stableCommandId({
+        scope,
+        requestKey: key,
+        operation: "thread-send",
+      });
       const sendOptions = resolveThreadSendDispatchOptions(
         input,
         stableOperationMessageId({
@@ -3913,14 +3899,36 @@ const make = Effect.gen(function* () {
           operation: "thread-send",
         }),
       );
+      const link = threadLinkFor(scope, input.threadId, target.thread.title);
+      if (requestedMode === "fyi" && canForwardFyiToThread(target.thread)) {
+        const held = yield* forwardFyi({
+          baseDir: serverConfig?.baseDir,
+          processRunner,
+          threadId: input.threadId,
+          link,
+          targetTitle: target.thread.title,
+          messageId: sendOptions.messageId,
+          message: input.message,
+          sender:
+            parent !== undefined
+              ? { threadId: parent.thread.id, title: parent.thread.title }
+              : scope.client?.senderThread,
+          ...(input.clientRequestId === undefined
+            ? {}
+            : { clientRequestId: input.clientRequestId }),
+          ...(input.silent === true ? { silent: true as const } : {}),
+          hasFallbackReceipt: () =>
+            input.clientRequestId === undefined
+              ? Effect.succeed(false)
+              : threadManagement.hasReceipt(commandId),
+        });
+        if (held !== undefined) return held;
+      }
+      const mode = requestedMode === "fyi" ? "auto" : requestedMode;
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
-          commandId: stableCommandId({
-            scope,
-            requestKey: key,
-            operation: "thread-send",
-          }),
+          commandId,
           threadId: input.threadId,
           ...(parent === undefined ? {} : { senderThreadId: parent.thread.id }),
           // A linked environment's agent has no thread here; the link names it.
@@ -3938,10 +3946,7 @@ const make = Effect.gen(function* () {
           creationSource: "mcp",
         })
         .pipe(
-          catchIdleOnlySkipped(
-            input.threadId,
-            threadLinkFor(scope, input.threadId, target.thread.title),
-          ),
+          catchIdleOnlySkipped(input.threadId, link),
           Effect.mapError((error) =>
             isThreadManagementError(error)
               ? threadManagementFailure(error)

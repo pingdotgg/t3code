@@ -66,8 +66,6 @@ import * as ThreadForkService from "./ThreadForkService.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
-import * as FyiDelivery from "../fork/fyi/FyiDelivery.ts";
-import * as FyiWakeWorker from "../fork/fyi/FyiWakeWorker.ts";
 import * as TransientFailureRecoveryWorker from "../fork/transientFailureRecovery/TransientFailureRecoveryWorker.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
@@ -108,8 +106,6 @@ const layerStores = Layer.mergeAll(
 export const layerEventSink = EventSink.layerFromStores.pipe(
   Layer.provide(Layer.merge(layerStores, ThreadViewers.layer)),
 );
-// Claude's adapter shares it through layer memoization, so its writes go through the one event sink.
-export const layerFyiDelivery = FyiDelivery.layer.pipe(Layer.provide(layerEventSink));
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
 );
@@ -133,7 +129,6 @@ const layerProviderEventIngestorProvided = ProviderEventIngestor.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerEventSink,
-      layerFyiDelivery,
       IdAllocator.layer,
       ProjectionStore.layer,
       ThreadCommandExecutor.layer,
@@ -193,7 +188,6 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
-      layerFyiDelivery,
       layerContextHandoffServiceProvided,
       layerEventSink,
       IdAllocator.layer,
@@ -227,7 +221,6 @@ const layerCheckpointRollbackServiceProvided = CheckpointRollbackService.layer.p
       ProjectStore.layer,
       layerCheckpointServiceProvided,
       layerEventSink,
-      layerFyiDelivery,
       IdAllocator.layer,
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,
@@ -471,7 +464,6 @@ export const layerProduction = Layer.mergeAll(
       ),
     ),
   ),
-  FyiWakeWorker.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   TransientFailureRecoveryWorker.layer.pipe(
     Layer.provide(
       Layer.mergeAll(

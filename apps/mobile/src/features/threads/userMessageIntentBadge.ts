@@ -1,27 +1,18 @@
 import type { OrchestrationV2UserMessageInputIntent } from "@t3tools/contracts";
-import type { OrchestrationV2TurnItem, RunId } from "@t3tools/contracts";
-import type { FyiCarrierRun } from "@t3tools/client-runtime/fork/fyi-marker";
 import { msg } from "gt-react-native";
 
-import type { AppSymbolName } from "../../components/ui/AppSymbol";
-import { resolveFyiIntentBadge } from "../../fork/fyi/fyiIntentBadge";
 import { m, type MessageResolver } from "../../i18n/messages";
 
 export interface UserMessageIntentBadgePresentation {
   readonly label: string;
   readonly accessibilityLabel: string;
-  readonly symbol?: AppSymbolName;
 }
 
 export function resolveUserMessageIntentBadge(
   intent: OrchestrationV2UserMessageInputIntent | undefined,
   unread = false,
   resolve: MessageResolver = m,
-  item?: OrchestrationV2TurnItem,
-  fyiRuns?: ReadonlyMap<RunId, FyiCarrierRun>,
 ): UserMessageIntentBadgePresentation | null {
-  const fyi = resolveFyiIntentBadge(item, fyiRuns);
-  if (fyi !== null) return fyi;
   if (unread && (intent === "steer" || intent === "promoted_queued_to_steer")) {
     return {
       label: resolve(msg("Steer · waiting to be read")),

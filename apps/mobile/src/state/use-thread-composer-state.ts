@@ -72,7 +72,6 @@ import {
 import { retainComposerAttachmentFileForPreview } from "../lib/composerAttachmentPreviewRetention";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { buildThreadFeed, createThreadFeedCache } from "../lib/threadActivity";
-import { useStableFyiRuns } from "../fork/fyi/useStableFyiRuns";
 import {
   acknowledgedThreadMessagesAtom,
   pruneCaughtUpAcknowledgedThreadMessages,
@@ -332,11 +331,6 @@ export function useThreadComposerState(input: {
       pendingCreation.length > 0 ? pendingCreationMessage : null,
     );
   })();
-
-  const fyiRuns = useStableFyiRuns(
-    selectedThreadFeed,
-    selectedThreadProjection?.projection.runs ?? [],
-  );
 
   const preferencesResult = useAtomValue(mobilePreferencesAtom);
   const followUpBehavior = AsyncResult.isSuccess(preferencesResult)
@@ -1047,7 +1041,6 @@ export function useThreadComposerState(input: {
     feedbackSubmissions,
     dismissFeedback,
     selectedThreadFeed,
-    fyiRuns,
     selectedThreadActivityRun,
     selectedThreadAnnouncedRun,
     selectedThreadDetailBehindShell,
