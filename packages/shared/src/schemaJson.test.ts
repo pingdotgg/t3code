@@ -66,4 +66,15 @@ Done.`),
       values: [1, 2],
     });
   });
+
+  it("strips a single leading UTF-8 BOM before decoding", () => {
+    expect(decodeLenientJson('\uFEFF{"enabled":true}')).toEqual({ enabled: true });
+    expect(decodeLenientJson('\uFEFF// comment\n{"values":[1, 2,],}')).toEqual({
+      values: [1, 2],
+    });
+    expect(decodeLenientJson('{"value":"\uFEFFkeep"}')).toEqual({ value: "\uFEFFkeep" });
+    for (const input of ["\uFEFF", '\uFEFF\uFEFF{"enabled":true}', "\uFEFF[,]"]) {
+      expect(() => decodeLenientJson(input)).toThrow();
+    }
+  });
 });
