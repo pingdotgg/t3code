@@ -1035,6 +1035,8 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     to: "source-control",
     scope: "environment-defaults",
     searchTerms: [
+      msg("Version Control"),
+      msg("Server environment"),
       "version control git GitHub GitLab Bitbucket Azure DevOps hosting integrations credentials scan server environment",
     ],
   },

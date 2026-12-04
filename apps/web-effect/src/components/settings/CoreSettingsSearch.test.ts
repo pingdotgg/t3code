@@ -16,4 +16,11 @@ describe("settings search", () => {
       assert.include(yield* idsFor("fr", "Nettoyage"), "speech-post-processing");
     }),
   );
+
+  it.effect("finds source control by its Japanese headings", () =>
+    Effect.gen(function* () {
+      assert.include(yield* idsFor("ja", "バージョン管理"), "source-control");
+      assert.include(yield* idsFor("ja", "サーバー環境"), "source-control");
+    }),
+  );
 });
