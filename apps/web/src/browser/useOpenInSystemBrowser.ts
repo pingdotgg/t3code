@@ -1,4 +1,8 @@
-import { AuthTerminalOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthTerminalOperateScope,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import { msg } from "gt-react";
 
@@ -14,12 +18,13 @@ import {
 } from "~/state/portForwards";
 import { useEnvironmentScope } from "~/state/session";
 import { toastManager } from "~/components/ui/toast";
+import { previewEnvironment } from "~/state/preview";
+import { useAtomCommand } from "~/state/use-atom-command";
 
-import {
-  probeBrowserRoute,
-  resolveReachableExternalServerUrl,
-  tunnelsEnvironmentLoopback,
-} from "./browserTargetResolver";
+import { canOpenLinksInApp } from "./browserLinkTarget";
+
+import { resolveWebSystemBrowserUrl, tunnelsEnvironmentLoopback } from "./browserTargetResolver";
+import { openUrlInPreview } from "./openFileInPreview";
 
 /** The port of an http(s) URL on localhost, 127.0.0.1 or ::1; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {
@@ -40,8 +45,10 @@ export function loopbackWebPort(url: string): number | null {
  */
 export function useOpenInSystemBrowser(
   environmentId: EnvironmentId | null,
+  threadRef?: ScopedThreadRef | null,
 ): (url: string) => Promise<void> {
   const environment = useEnvironment(environmentId);
+  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
   const forwardable =
     useEnvironmentScope(environmentId, AuthTerminalOperateScope) &&
     environment?.connection.phase === "connected" &&
@@ -62,44 +69,36 @@ export function useOpenInSystemBrowser(
         ),
       );
     if (!isElectron) {
-      // No forward on the web: use the environment's own private address, or refuse.
-      let reachable: string;
+      // No forward on the web: open the environment's private address or this machine's loopback.
+      let target: Awaited<ReturnType<typeof resolveWebSystemBrowserUrl>>;
       try {
-        reachable = resolveReachableExternalServerUrl(environmentId, url);
+        target = await resolveWebSystemBrowserUrl(environmentId, url);
       } catch {
         throw unreachable();
       }
-      // The private address is a guess: a server bound only to its own loopback refuses it.
-      const address = new URL(reachable);
-      const route = isLoopbackHost(address.hostname)
-        ? "unknown"
-        : await probeBrowserRoute(reachable);
-      if (route === "refused") {
-        throw new Error(
-          m(
-            msg`Nothing answers at ${{ address: address.host }}. The server for localhost:${{ port }} may only accept connections from its own machine.`,
-          ),
-        );
-      }
-      if (route === "blocked") {
-        // The toast button is a fresh click, so the browser still lets it open a tab.
-        const id = toastManager.add({
-          type: "warning",
-          title: m(msg("This link may not load")),
-          description: m(
-            msg`An https page can't check ${{ address: address.host }} before opening it. The server for localhost:${{ port }} may only accept connections from its own machine.`,
-          ),
-          actionProps: {
-            children: m(msg("Open anyway")),
-            onClick: () => {
-              toastManager.close(id);
-              void api.shell.openExternal(reachable);
-            },
-          },
-        });
+      if ("url" in target) {
+        await api.shell.openExternal(target.url);
         return;
       }
-      await api.shell.openExternal(reachable);
+      const reason = m(
+        target.refusal === "refused"
+          ? msg`Nothing answers at ${{ address: target.address }}. The server for localhost:${{ port }} may only accept connections from its own machine.`
+          : msg`An https page can't check ${{ address: target.address }} before opening it. The server for localhost:${{ port }} may only accept connections from its own machine.`,
+      );
+      if (!threadRef || !canOpenLinksInApp(threadRef)) throw new Error(reason);
+      // The environment's browser runs on its machine, so its localhost is the right one.
+      const id = toastManager.add({
+        type: "error",
+        title: m(msg("Unable to open in browser")),
+        description: reason,
+        actionProps: {
+          children: m(msg("Open preview")),
+          onClick: () => {
+            toastManager.close(id);
+            void openUrlInPreview({ threadRef, url, openPreview });
+          },
+        },
+      });
       return;
     }
     if (locality === "local" || !tunnelsEnvironmentLoopback(environment?.entry.target)) {

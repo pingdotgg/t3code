@@ -52,9 +52,51 @@ describe("browser target resolver", () => {
     expect(await probeBrowserRoute(`https://127.0.0.1:${port}/config.json`)).toBe("unknown");
     vi.stubGlobal("location", { protocol: "https:" });
     try {
-      // An https page may not request http, so it cannot tell whether the address answers.
-      expect(await probeBrowserRoute(`http://127.0.0.1:${port}/config.json`)).toBe("blocked");
+      // An https page may request http only on loopback, so it cannot check a private address.
+      expect(await probeBrowserRoute(`http://192.168.1.25:${port}/config.json`)).toBe("blocked");
+      expect(await probeBrowserRoute(`http://127.0.0.1:${port}/config.json`)).toBe("refused");
     } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("opens a loopback-only service at its original URL when the private address refuses it", async () => {
+    const { resolveWebSystemBrowserUrl } = await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
+    const realFetch = globalThis.fetch;
+    let privateAnswers = false;
+    // 192.168.1.25 stands for the environment's private address, which a loopback-only server refuses.
+    vi.stubGlobal("fetch", (input: string, init?: RequestInit) =>
+      new URL(input).hostname === "192.168.1.25"
+        ? privateAnswers
+          ? Promise.resolve(new Response(null))
+          : Promise.reject(new TypeError("Failed to fetch"))
+        : realFetch(input, init),
+    );
+    const server = NodeHttp.createServer((_request, response) => response.writeHead(200).end());
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as NodeNet.AddressInfo;
+    const link = `http://127.0.0.1:${port}/config.json`;
+    try {
+      expect(await resolveWebSystemBrowserUrl(environmentId, link)).toEqual({ url: link });
+      privateAnswers = true;
+      expect(await resolveWebSystemBrowserUrl(environmentId, link)).toEqual({
+        url: `http://192.168.1.25:${port}/config.json`,
+      });
+      privateAnswers = false;
+      await new Promise((resolve) => server.close(resolve));
+      expect(await resolveWebSystemBrowserUrl(environmentId, link)).toEqual({
+        refusal: "refused",
+        address: `192.168.1.25:${port}`,
+      });
+      vi.stubGlobal("location", { protocol: "https:" });
+      expect(await resolveWebSystemBrowserUrl(environmentId, link)).toEqual({
+        refusal: "blocked",
+        address: `192.168.1.25:${port}`,
+      });
+    } finally {
+      server.close();
       vi.unstubAllGlobals();
     }
   });

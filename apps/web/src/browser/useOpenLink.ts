@@ -27,7 +27,7 @@ export function useOpenLink(threadRef: ScopedThreadRef | null | undefined): (
   },
 ) => Promise<void> {
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
-  const openInSystemBrowser = useOpenInSystemBrowser(threadRef?.environmentId ?? null);
+  const openInSystemBrowser = useOpenInSystemBrowser(threadRef?.environmentId ?? null, threadRef);
   return async (url, options = {}) => {
     const targetThreadRef = options.threadRef ?? threadRef;
     const target = resolveLinkTarget({

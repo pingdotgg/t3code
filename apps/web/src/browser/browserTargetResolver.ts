@@ -119,13 +119,17 @@ export const resolveReachableExternalServerUrl = (
 
 /**
  * What this page learns by requesting `url`. Only http is probed: an untrusted certificate fails an
- * https request the same way a refused connection does. An https page may not request http at all.
+ * https request the same way a refused connection does.
  */
 export const probeBrowserRoute = async (
   url: string,
 ): Promise<"answers" | "refused" | "blocked" | "unknown"> => {
-  if (new URL(url).protocol !== "http:") return "unknown";
-  if (globalThis.location?.protocol === "https:") return "blocked";
+  const target = new URL(url);
+  if (target.protocol !== "http:") return "unknown";
+  // Browsers let an https page request http only on loopback.
+  if (globalThis.location?.protocol === "https:" && !isLoopbackHost(target.hostname)) {
+    return "blocked";
+  }
   try {
     await fetch(url, {
       method: "HEAD",
@@ -138,4 +142,24 @@ export const probeBrowserRoute = async (
   } catch (error) {
     return error instanceof DOMException && error.name === "TimeoutError" ? "unknown" : "refused";
   }
+};
+
+/**
+ * Where the web's system browser opens a loopback link from an environment, or why it can't.
+ * The environment's private address is a guess: a server bound only to loopback refuses it, and
+ * then only a browser on the environment's own machine reaches the original URL.
+ */
+export const resolveWebSystemBrowserUrl = async (
+  environmentId: EnvironmentId,
+  rawUrl: string,
+): Promise<
+  { readonly url: string } | { readonly refusal: "refused" | "blocked"; readonly address: string }
+> => {
+  const reachable = resolveReachableExternalServerUrl(environmentId, rawUrl);
+  const address = new URL(reachable);
+  if (isLoopbackHost(address.hostname)) return { url: reachable };
+  const route = await probeBrowserRoute(reachable);
+  if (route !== "refused" && route !== "blocked") return { url: reachable };
+  if ((await probeBrowserRoute(rawUrl)) === "answers") return { url: rawUrl };
+  return { refusal: route, address: address.host };
 };
