@@ -15104,8 +15104,20 @@
   "461ee89588d5a7df": "Matcha hela ord",
   "d4e4b2126eba7df0": "Använd reguljärt uttryck",
   "fdf7427f8ae3ab9f": ["Sök i ", ["project"]],
-  "a2a27acd6d1908e1": [["results"], "+ resultat i ", ["files"], " filer"],
-  "bf85cd584645f3df": [["results"], " resultat i ", ["files"], " filer"],
+  "b22081731a91c44d": [
+    ["results"],
+    "+ resultat i ",
+    ["files"],
+    " ",
+    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+  ],
+  "3a11ba8042e776cd": [
+    ["results"],
+    " resultat i ",
+    ["files"],
+    " ",
+    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+  ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
   "c1e21a2592faaa88": "Skriv för att söka i hela projektet.",
