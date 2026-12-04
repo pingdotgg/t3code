@@ -1479,14 +1479,13 @@ export function VoiceSettingsPanel() {
       })),
     }));
   const cloudChoices = cloudGroups.flatMap((group) => group.choices);
-  const unset = destination.offerFirstRunSetup === true;
   const destinationValue = destination.device
     ? DEVICE
     : destination.cloudProvider
       ? JSON.stringify(["cloud", destination.environmentId, destination.cloudProvider])
       : destination.environmentId
         ? JSON.stringify(["environment", destination.environmentId])
-        : unset
+        : destination.offerFirstRunSetup
           ? null
           : OFF;
   const cloudEnvironment = environments.find(
@@ -1632,10 +1631,8 @@ export function VoiceSettingsPanel() {
                   aria-label={gt`Transcribe with`}
                   className="min-w-0 @min-[32rem]/settings-row:w-auto @min-[32rem]/settings-row:max-w-72"
                 >
-                  <SelectValue>
-                    {unset ? (
-                      <span className="truncate text-muted-foreground">{gt`Not set`}</span>
-                    ) : (
+                  <SelectValue placeholder={gt`Not set`}>
+                    {destinationValue === null ? null : (
                       <span className="flex min-w-0 items-center gap-2">
                         {destination.device ? (
                           <LaptopIcon aria-hidden className="size-4" />
