@@ -289,7 +289,10 @@ export function ThreadMcpApp(props: {
             }
           : {
               // A framed row's border sits inside its width.
-              width: current.props.width - (current.props.app.prefersBorder === true ? 2 : 0),
+              width: Math.max(
+                0,
+                current.props.width - (current.props.app.prefersBorder === true ? 2 : 0),
+              ),
               maxHeight: MCP_APP_INLINE_MAX_HEIGHT,
             },
         platform: "mobile",
