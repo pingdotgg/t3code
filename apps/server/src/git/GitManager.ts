@@ -131,6 +131,7 @@ export type GitBranchPullRequest = NonNullable<VcsStatusResult["pr"]> & {
   readonly closedAt?: string | null;
   readonly mergedAt?: string | null;
   readonly headSha?: string | null;
+  readonly mergeCommitSha?: string;
 };
 
 interface SourceControlTextGenerationSettings {
@@ -380,6 +381,7 @@ interface PullRequestInfo extends OpenPrInfo, PullRequestHeadRemoteInfo {
   mergedAt?: string | null;
   updatedAt: Option.Option<DateTime.Utc>;
   headSha?: string | undefined;
+  mergeCommitSha?: string | undefined;
 }
 
 const pullRequestUpdatedAtDescOrder: Order.Order<PullRequestInfo> = Order.mapInput(
@@ -607,6 +609,7 @@ function toPullRequestInfo(summary: ChangeRequest): PullRequestInfo {
     baseRefName: summary.baseRefName,
     headRefName: summary.headRefName,
     ...(summary.headSha !== undefined ? { headSha: summary.headSha } : {}),
+    ...(summary.mergeCommitSha !== undefined ? { mergeCommitSha: summary.mergeCommitSha } : {}),
     state: summary.state ?? "open",
     ...(summary.isDraft === true ? { isDraft: true } : {}),
     closedAt: summary.closedAt ?? null,
@@ -3853,6 +3856,7 @@ export const make = Effect.gen(function* () {
       closedAt: latest.closedAt ?? null,
       mergedAt: latest.mergedAt ?? null,
       headSha: latest.headSha ?? null,
+      ...(latest.mergeCommitSha !== undefined ? { mergeCommitSha: latest.mergeCommitSha } : {}),
       // Hosting CLIs may target upstream; the PR URL identifies its actual repository.
       repositoryKey: pullRequestRepositoryKey(latest.url),
     };

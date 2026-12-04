@@ -26,7 +26,8 @@ it("names a fork's head repository from its owner when gh leaves nameWithOwner o
   });
 });
 
-it("reads lowercase closed and merged states", () => {
+it("reads lowercase states and keeps the merge commit only for merged pull requests", () => {
+  const mergeCommitSha = "3b2f958603a51d8c42c4ede02eee7b8cb310b2d9";
   const row = (number: number, state: string) => ({
     number,
     title: "PR",
@@ -34,10 +35,15 @@ it("reads lowercase closed and merged states", () => {
     baseRefName: "main",
     headRefName: "feature/status-lowercase-state",
     state,
+    mergeCommit: { oid: mergeCommitSha },
   });
   const decoded = decodeGitHubPullRequestListJson(
     JSON.stringify([row(16, "closed"), row(17, "merged"), row(18, "open")]),
   );
 
-  expect(Result.getOrThrow(decoded).map((pr) => pr.state)).toEqual(["closed", "merged", "open"]);
+  expect(Result.getOrThrow(decoded).map((pr) => [pr.state, pr.mergeCommitSha])).toEqual([
+    ["closed", undefined],
+    ["merged", mergeCommitSha],
+    ["open", undefined],
+  ]);
 });
