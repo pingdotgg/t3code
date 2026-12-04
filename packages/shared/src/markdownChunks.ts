@@ -1111,12 +1111,22 @@ function splitMarkdownBlocks(
           if (lineIndex > containedFootnotesParsedThrough) {
             // Parse this container's lines once; past the cap its definitions stay local.
             let end = lineIndex + 1;
-            while (
-              end < sourceLines.length &&
-              !BLANK_LINE.test(sourceLines[end]!) &&
-              (CONTAINER_MARKERS.test(sourceLines[end]!) || !opensNonParagraph(sourceLines[end]!))
-            ) {
-              end++;
+            while (end < sourceLines.length) {
+              let next = end;
+              while (next < sourceLines.length && BLANK_LINE.test(sourceLines[next]!)) next++;
+              const nextLine = sourceLines[next];
+              if (nextLine === undefined) break;
+              if (next === end) {
+                if (!CONTAINER_MARKERS.test(nextLine) && opensNonParagraph(nextLine)) break;
+              } else if (
+                // After blank lines only indented or container lines can continue it, up to the cap.
+                !(CONTAINER_MARKERS.test(nextLine) || /^[ \t]/.test(nextLine)) ||
+                lineStarts[next]! + nextLine.length - lineStarts[lineIndex]! >
+                  SHARED_FOOTNOTES_MAX_CHARS
+              ) {
+                break;
+              }
+              end = next + 1;
             }
             const charsFrom = (from: number) =>
               lineStarts[end - 1]! + sourceLines[end - 1]!.length - lineStarts[from]!;

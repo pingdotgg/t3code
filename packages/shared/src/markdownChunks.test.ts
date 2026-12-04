@@ -911,6 +911,7 @@ describe("chunked Markdown footnotes", () => {
     ["a quoted second paragraph", "> [^b]: Quoted\n>\n>     note", "", ""],
     ["a list item in a quote", "> - [^b]: Quoted note", "", ""],
     ["a quote in a list item", "- > [^b]: Quoted note", "", ""],
+    ["a list item's second paragraph", "- [^b]: Listed\n\n      note", "", ""],
     ["a quote before a long heading", "> [^b]: Quoted note", `\n# ${"h".repeat(66_000)}`, ""],
   ])("collects a footnote definition from %s", (_name, definition, after, collectedAfter) => {
     const source = `Real[^b] and[^c]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${definition}${after}`;
