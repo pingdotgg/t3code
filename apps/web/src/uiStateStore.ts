@@ -19,9 +19,17 @@ const LEGACY_PERSISTED_STATE_KEYS = [
   "codething:renderer-state:v1",
 ] as const;
 
+interface ProjectGroupOrderSlot {
+  readonly groupKey: string;
+  readonly checkoutKeys: readonly string[];
+}
+
+export type ProjectOrderEntry = string | ProjectGroupOrderSlot;
+
 export interface PersistedUiState {
   projectExpandedById?: Record<string, boolean>;
   projectOrder?: string[];
+  projectOrderEntries?: ProjectOrderEntry[];
   threadLastVisitedAtById?: Record<string, string>;
   collapsedProjectCwds?: string[];
   expandedProjectCwds?: string[];
@@ -36,7 +44,7 @@ export interface PersistedUiState {
 
 export interface UiProjectState {
   projectExpandedById: Record<string, boolean>;
-  projectOrder: string[];
+  projectOrder: ProjectOrderEntry[];
   sidebarProjectScopeKeys: string[];
 }
 
@@ -83,6 +91,39 @@ function sanitizeStringArray(value: unknown): string[] {
       value.filter((entry): entry is string => typeof entry === "string" && entry.length > 0),
     ),
   ];
+}
+
+function sanitizeProjectOrderEntries(value: readonly ProjectOrderEntry[]): ProjectOrderEntry[] {
+  const seenGroups = new Set<string>();
+  const seenCheckouts = new Set<string>();
+  return value.flatMap((entry): ProjectOrderEntry[] => {
+    if (typeof entry === "string") {
+      if (!entry || seenCheckouts.has(entry)) return [];
+      seenCheckouts.add(entry);
+      return [entry];
+    }
+    if (
+      !entry ||
+      typeof entry.groupKey !== "string" ||
+      !entry.groupKey ||
+      seenGroups.has(entry.groupKey)
+    ) {
+      return [];
+    }
+    const checkoutKeys = sanitizeStringArray(entry.checkoutKeys).filter(
+      (key) => !seenCheckouts.has(key),
+    );
+    if (checkoutKeys.length === 0) return [];
+    seenGroups.add(entry.groupKey);
+    for (const key of checkoutKeys) seenCheckouts.add(key);
+    return [{ groupKey: entry.groupKey, checkoutKeys }];
+  });
+}
+
+export function projectCheckoutOrder(projectOrder: readonly ProjectOrderEntry[]): string[] {
+  return projectOrder.flatMap((entry) =>
+    typeof entry === "string" ? [entry] : entry.checkoutKeys,
+  );
 }
 
 function sanitizeBooleanRecord(value: unknown): Record<string, boolean> {
@@ -136,8 +177,9 @@ export function parsePersistedState(parsed: PersistedUiState): UiState {
           return migrated;
         })()
       : sanitizeBooleanRecord(parsed.projectExpandedById);
-  const projectOrder =
-    parsed.projectOrder === undefined
+  const projectOrder = Array.isArray(parsed.projectOrderEntries)
+    ? sanitizeProjectOrderEntries(parsed.projectOrderEntries)
+    : parsed.projectOrder === undefined
       ? sanitizeStringArray(parsed.projectOrderCwds).map(legacyProjectCwdPreferenceKey)
       : sanitizeStringArray(parsed.projectOrder);
 
@@ -218,7 +260,8 @@ export function persistState(state: UiState): void {
       PERSISTED_STATE_KEY,
       JSON.stringify({
         projectExpandedById: state.projectExpandedById,
-        projectOrder: state.projectOrder,
+        projectOrder: projectCheckoutOrder(state.projectOrder),
+        projectOrderEntries: state.projectOrder,
         threadLastVisitedAtById: state.threadLastVisitedAtById,
         defaultAdvertisedEndpointKey: state.defaultAdvertisedEndpointKey,
         sidebarProjectScopeKeys: state.sidebarProjectScopeKeys,
@@ -380,21 +423,10 @@ export function setProjectExpanded(
 
 interface ProjectOrderGroup {
   readonly projectKey: string;
-  readonly isScratch?: boolean | undefined;
   readonly memberProjects: ReadonlyArray<{
     readonly physicalProjectKey: string;
     readonly workspaceRoot: string;
   }>;
-}
-
-export function projectGroupOrderKey(group: ProjectOrderGroup): string | null {
-  if (
-    group.isScratch ||
-    group.memberProjects.some((member) => member.physicalProjectKey === group.projectKey)
-  ) {
-    return null;
-  }
-  return `\0project-group:${group.projectKey}`;
 }
 
 export function reorderProjects(
@@ -408,44 +440,66 @@ export function reorderProjects(
   const targetIndex = currentGroups.findIndex((group) => group.projectKey === targetKey);
   if (sourceIndex < 0 || targetIndex < 0) return state;
 
-  const groups = [...currentGroups];
-  const [source] = groups.splice(sourceIndex, 1);
-  groups.splice(targetIndex, 0, source!);
+  const orderedGroups = [...currentGroups];
+  const [source] = orderedGroups.splice(sourceIndex, 1);
+  orderedGroups.splice(targetIndex, 0, source!);
 
-  const knownPhysicalKeys = new Set<string>();
-  const knownGroupKeys = new Set<string>();
-  const groupKeyByFirstMember = new Map<string, string>();
-  const physicalOrder = groups.flatMap((group) => {
-    const groupKey = projectGroupOrderKey(group);
-    const firstMember = group.memberProjects[0];
-    if (groupKey !== null && firstMember !== undefined) {
-      knownGroupKeys.add(groupKey);
-      groupKeyByFirstMember.set(firstMember.physicalProjectKey, groupKey);
+  const currentGroupKeys = new Set(currentGroups.map((group) => group.projectKey));
+  const groupByCheckout = new Map<string, string>();
+  for (const group of currentGroups) {
+    for (const member of group.memberProjects) {
+      groupByCheckout.set(member.physicalProjectKey, group.projectKey);
+      const legacyKey = legacyProjectCwdPreferenceKey(member.workspaceRoot);
+      if (!groupByCheckout.has(legacyKey)) groupByCheckout.set(legacyKey, group.projectKey);
     }
-    return group.memberProjects.map((member) => {
-      knownPhysicalKeys.add(member.physicalProjectKey);
-      knownPhysicalKeys.add(legacyProjectCwdPreferenceKey(member.workspaceRoot));
-      return member.physicalProjectKey;
-    });
-  });
+  }
+  const savedGroups = new Map(
+    state.projectOrder.flatMap((entry) =>
+      typeof entry === "string" ? [] : [[entry.groupKey, entry] as const],
+    ),
+  );
+  const orderedSlots = orderedGroups.map((group): ProjectGroupOrderSlot => ({
+    groupKey: group.projectKey,
+    checkoutKeys: [
+      ...group.memberProjects.map((member) => member.physicalProjectKey),
+      ...(savedGroups
+        .get(group.projectKey)
+        ?.checkoutKeys.filter((key) => !groupByCheckout.has(key)) ?? []),
+    ],
+  }));
 
-  // Unavailable checkouts retain their slots. A group key takes precedence when its members return.
-  let nextIndex = 0;
-  const projectOrder = state.projectOrder.flatMap((key) => {
-    if (knownGroupKeys.has(key)) return [];
-    if (!knownPhysicalKeys.has(key)) return [key];
-    const replacement = physicalOrder[nextIndex++];
-    return replacement === undefined ? [] : [replacement];
-  });
-  projectOrder.push(...physicalOrder.slice(nextIndex));
-
-  return {
-    ...state,
-    projectOrder: projectOrder.flatMap((key) => {
-      const groupKey = groupKeyByFirstMember.get(key);
-      return groupKey === undefined ? [key] : [groupKey, key];
-    }),
+  // Refill one slot per available folder and leave unavailable folders where they were saved.
+  const projectOrder: ProjectOrderEntry[] = [];
+  const replacedGroups = new Set<string>();
+  let nextSlot = 0;
+  const replaceGroup = (groupKey: string) => {
+    if (replacedGroups.has(groupKey)) return;
+    replacedGroups.add(groupKey);
+    const replacement = orderedSlots[nextSlot++];
+    if (replacement) projectOrder.push(replacement);
   };
+  const replaceCheckout = (checkoutKey: string) => {
+    const groupKey = groupByCheckout.get(checkoutKey);
+    if (groupKey !== undefined && !savedGroups.has(groupKey)) replaceGroup(groupKey);
+  };
+
+  for (const entry of state.projectOrder) {
+    if (typeof entry === "string") {
+      if (groupByCheckout.has(entry)) replaceCheckout(entry);
+      else projectOrder.push(entry);
+      continue;
+    }
+    if (currentGroupKeys.has(entry.groupKey)) {
+      replaceGroup(entry.groupKey);
+    } else {
+      const checkoutKeys = entry.checkoutKeys.filter((key) => !groupByCheckout.has(key));
+      if (checkoutKeys.length > 0) projectOrder.push({ groupKey: entry.groupKey, checkoutKeys });
+    }
+    for (const checkoutKey of entry.checkoutKeys) replaceCheckout(checkoutKey);
+  }
+  projectOrder.push(...orderedSlots.slice(nextSlot));
+
+  return { ...state, projectOrder };
 }
 
 interface UiStateStore extends UiState {

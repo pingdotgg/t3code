@@ -110,13 +110,11 @@ describe("uiStateStore pure functions", () => {
     const next = reorderProjects(state, [groupA, groupB, groupC], groupA.projectKey, keyC);
 
     expect(next.projectOrder).toEqual([
-      keyB,
+      { groupKey: keyB, checkoutKeys: [keyB] },
       offlineFirst,
-      keyC,
-      "\0project-group:github.com/example/alpha",
-      keyALocal,
+      { groupKey: keyC, checkoutKeys: [keyC] },
       offlineSecond,
-      keyARemote,
+      { groupKey: groupA.projectKey, checkoutKeys: [keyALocal, keyARemote] },
     ]);
   });
 });
@@ -236,7 +234,7 @@ describe("uiStateStore persistence", () => {
       projectExpandedById: {
         logical: false,
       },
-      projectOrder: ["physical-b", "physical-a"],
+      projectOrder: [{ groupKey: "group", checkoutKeys: ["physical-b", "physical-a"] }],
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
@@ -259,6 +257,7 @@ describe("uiStateStore persistence", () => {
         logical: false,
       },
       projectOrder: ["physical-b", "physical-a"],
+      projectOrderEntries: state.projectOrder,
       threadLastVisitedAtById: {
         "environment:thread-1": "2026-02-25T12:35:00.000Z",
       },
