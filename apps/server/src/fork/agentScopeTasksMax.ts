@@ -23,23 +23,19 @@ function stripRootCgroupSuffix(cgroupPath: string): string {
   return cgroupPath;
 }
 
-function parseCgroupPidsMaxPaths(proc1Cgroup: string | undefined, path: Path.Path): Array<string> {
-  if (proc1Cgroup === undefined) return ["/sys/fs/cgroup/pids.max"];
-  const paths: Array<string> = [];
+function parseCgroupV2PidsMaxPath(proc1Cgroup: string | undefined, path: Path.Path): string {
+  if (proc1Cgroup === undefined) return "/sys/fs/cgroup/pids.max";
   for (const line of proc1Cgroup.split("\n")) {
     const firstColon = line.indexOf(":");
     if (firstColon === -1) continue;
     const secondColon = line.indexOf(":", firstColon + 1);
     if (secondColon === -1) continue;
-    const controllers = line.slice(firstColon + 1, secondColon);
-    const cgroupPath = stripRootCgroupSuffix(line.slice(secondColon + 1).trim());
-    if (controllers === "") {
-      paths.push(path.join("/sys/fs/cgroup", cgroupPath, "pids.max"));
-    } else if (controllers.split(",").includes("pids")) {
-      paths.push(path.join("/sys/fs/cgroup/pids", cgroupPath, "pids.max"));
+    if (line.slice(firstColon + 1, secondColon) === "") {
+      const cgroupPath = stripRootCgroupSuffix(line.slice(secondColon + 1).trim());
+      return path.join("/sys/fs/cgroup", cgroupPath, "pids.max");
     }
   }
-  return paths.length > 0 ? paths : ["/sys/fs/cgroup/pids.max"];
+  return "/sys/fs/cgroup/pids.max";
 }
 
 function parseTasksMaxPermyriad(property: string): number | undefined {
@@ -62,25 +58,22 @@ const readSystemTasksMax = Effect.fn("ForkAgentScopeTasksMax.readSystemTasksMax"
     readOptionalString(fileSystem, "/proc/sys/kernel/pid_max"),
     readOptionalString(fileSystem, "/proc/1/cgroup"),
   ]);
-  const cgroupPidsMaxRaws = yield* Effect.forEach(
-    parseCgroupPidsMaxPaths(proc1Cgroup, path),
-    (pidsMaxPath) => readOptionalString(fileSystem, pidsMaxPath),
+  const cgroupPidsMaxRaw = yield* readOptionalString(
+    fileSystem,
+    parseCgroupV2PidsMaxPath(proc1Cgroup, path),
   );
 
-  // Mirrors systemd's system_tasks_max(): min of threads-max, pid_max - 1, and root cgroup pids.max.
+  // Mirrors systemd's system_tasks_max(): min of threads-max, pid_max - 1, and root cgroup v2 pids.max.
   const threadsMax = parsePositiveSafeInt(threadsMaxRaw) ?? SYSTEMD_TASKS_MAX;
   const rawPidMax = parsePositiveSafeInt(pidMaxRaw);
   const pidMax = rawPidMax !== undefined ? rawPidMax - 1 : SYSTEMD_TASKS_MAX;
-  const cgroupPidsMax = Math.min(
-    SYSTEMD_TASKS_MAX,
-    ...cgroupPidsMaxRaws.map((raw) => parsePositiveSafeInt(raw) ?? SYSTEMD_TASKS_MAX),
-  );
+  const cgroupPidsMax = parsePositiveSafeInt(cgroupPidsMaxRaw) ?? SYSTEMD_TASKS_MAX;
   return Math.min(threadsMax, pidMax, cgroupPidsMax);
 });
 
 /**
  * Converts percentage TasksMax values to explicit integers and removes any stale
- * runtime 50-TasksMaxScale.conf drop-in (systemd v255-v259 writes ~10x too low).
+ * runtime 50-TasksMaxScale.conf drop-in (systemd v244-v259 writes ~10x too low).
  */
 export const prepareAgentParentSliceProperties = Effect.fn(
   "ForkAgentScopeTasksMax.prepareProperties",
@@ -121,8 +114,7 @@ export const prepareAgentParentSliceProperties = Effect.fn(
   return properties.map((property) => {
     const permyriad = parseTasksMaxPermyriad(property);
     if (permyriad === undefined) return property;
-    const resolved =
-      permyriad === 10_000 ? systemMax : Number((BigInt(systemMax) * BigInt(permyriad)) / 10_000n);
+    const resolved = Number((BigInt(systemMax) * BigInt(permyriad)) / 10_000n);
     return `TasksMax=${Math.max(1, resolved)}`;
   });
 });

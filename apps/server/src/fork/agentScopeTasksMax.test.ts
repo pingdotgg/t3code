@@ -234,26 +234,6 @@ describe("fork/agentScopeTasksMax", () => {
       expectedTasksMax: "TasksMax=200",
     },
     {
-      label: "hybrid cgroup v1/v2 container pids controller limit",
-      kernel: {
-        threadsMax: "187403\n",
-        pidMax: "4194304\n",
-        proc1Cgroup: "11:pids:/\n1:name=systemd:/init.scope\n0::/init.scope\n",
-        cgroupFiles: { "/sys/fs/cgroup/pids/pids.max": "4096\n" },
-      },
-      expectedTasksMax: "TasksMax=1024",
-    },
-    {
-      label: "legacy cgroup v1 container pids controller limit",
-      kernel: {
-        threadsMax: "187403\n",
-        pidMax: "4194304\n",
-        proc1Cgroup: "11:pids:/container/app\n1:name=systemd:/container/app/init.scope\n",
-        cgroupFiles: { "/sys/fs/cgroup/pids/container/app/pids.max": "4096\n" },
-      },
-      expectedTasksMax: "TasksMax=1024",
-    },
-    {
       label: "all kernel and cgroup limits unreadable (fallback to systemd TASKS_MAX)",
       kernel: {},
       expectedTasksMax: "TasksMax=1048575",
