@@ -165,6 +165,10 @@ thread's rows, composer keys, and JS and UI frames.
   than scan retained history or decode completed threads just to discover no work remains.
 - Trace and provider logs must use asynchronous, serialized writes and rotation—synchronous appends
   stall the server event loop on slow disks (especially Windows).
+- Server directory watches go through `FileSystem.watch`, which hosts them in a worker thread on
+  macOS ([`WatchWorker.ts`](../../apps/server/src/fileWatch/WatchWorker.ts)). Closing a Node
+  `fs.watch` there waits on fseventsd, seconds when it is busy, so one closed on the server thread
+  freezes the event loop.
 - Background awareness and settlement work must coalesce per thread and ignore high-frequency
   transcript/tool-output deltas.
 
