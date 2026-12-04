@@ -22429,5 +22429,9 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "51da2f08ffbc85a3": "Revisión en curso",
+  "ac5a6debf67f60c9": "Revisado",
+  "8b02c56cb2c0466e": "Aprobado",
+  "304a48185faf2fa5": ["Volver a solicitar una revisión a ", ["login"]]
 }

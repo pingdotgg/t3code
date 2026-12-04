@@ -22496,5 +22496,9 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "51da2f08ffbc85a3": "Überprüfung läuft",
+  "ac5a6debf67f60c9": "Überprüft",
+  "8b02c56cb2c0466e": "Genehmigt",
+  "304a48185faf2fa5": ["Erneute Überprüfung von ", ["login"], " anfordern"]
 }

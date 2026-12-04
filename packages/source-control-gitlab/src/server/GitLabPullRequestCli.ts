@@ -53,6 +53,8 @@ import {
   decodeMaintainerEditsPermissionJson,
   decodeLabelNameJson,
   decodeLabelPermissionJson,
+  mergeReviewerStates,
+  resolveReviewerAvatars,
   decodeMergeMessagesJson,
   decodeMergeRequestDetailJson,
   decodeMergeRequestDiffsJson,
@@ -269,6 +271,14 @@ const SET_SELF_AS_REVIEWER_MUTATION = `mutation($projectPath: ID!, $iid: String!
   mergeRequestSetReviewers(
     input: { projectPath: $projectPath, iid: $iid, reviewerUsernames: $reviewers, operationMode: APPEND }
   ) { errors }
+}`;
+
+const encodeReviewerIds = Schema.encodeSync(
+  Schema.fromJsonString(Schema.Struct({ reviewer_ids: Schema.Array(Schema.Int) })),
+);
+
+const REREQUEST_REVIEW_MUTATION = `mutation($projectPath: ID!, $iid: String!, $userId: UserID!) {
+  mergeRequestReviewerRereview(input: { projectPath: $projectPath, iid: $iid, userId: $userId }) { errors }
 }`;
 
 const REQUEST_CHANGES_MUTATION = `mutation($projectPath: ID!, $iid: String!) {
@@ -2458,7 +2468,14 @@ export const make = Effect.gen(function* () {
           [mergeRequestDetail(input), labelPermission(input)],
           { concurrency: 2 },
         );
-        const labeled = { ...read, labels: colourLabels(read.labels, extras.labels) };
+        const labeled = {
+          ...read,
+          labels: colourLabels(read.labels, extras.labels),
+          reviewers: mergeReviewerStates(
+            read.reviewers,
+            resolveReviewerAvatars(extras.reviewers, read.url),
+          ),
+        };
         const viewerCanEditLabels = extras.viewerCanEditLabels;
         // Only a closed or merged merge request offers its branch for deletion, and only an open
         // fork's has maintainer edits to change, so each extra read is skipped elsewhere.
@@ -2900,27 +2917,44 @@ export const make = Effect.gen(function* () {
       },
     ),
 
-    setReviewerRequest: Effect.fn("GitLabPullRequestCli.setReviewerRequest")(function (input) {
-      return mergeRequestDetail(input).pipe(
-        Effect.flatMap((mergeRequest) => {
-          // GitLab replaces reviewer_ids wholesale.
-          const ids = new Set(mergeRequest.reviewerIds);
-          for (const reviewer of input.reviewers) {
-            const id = Number(reviewer.id);
-            if (!Number.isSafeInteger(id) || id <= 0) continue;
-            if (input.requested) ids.add(id);
-            else ids.delete(id);
-          }
-          return api({
-            cwd: input.cwd,
-            host: input.host,
-            path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}`,
-            method: "PUT",
-            stdin: JSON.stringify({ reviewer_ids: [...ids] }),
-          });
-        }),
-        Effect.asVoid,
-      );
+    setReviewerRequest: Effect.fn("GitLabPullRequestCli.setReviewerRequest")(function* (input) {
+      const mergeRequest = yield* mergeRequestDetail(input);
+      const ids = new Set(mergeRequest.reviewerIds);
+      const rerequests = new Set<number>();
+      for (const reviewer of input.reviewers) {
+        const id = Number(reviewer.id);
+        if (!Number.isSafeInteger(id) || id <= 0) continue;
+        if (input.requested) {
+          if (mergeRequest.reviewerIds.includes(id)) rerequests.add(id);
+          ids.add(id);
+        } else ids.delete(id);
+      }
+      // Reassigning an existing reviewer neither resets their state nor starts another Duo review.
+      if (
+        ids.size !== mergeRequest.reviewerIds.length ||
+        mergeRequest.reviewerIds.some((id) => !ids.has(id))
+      ) {
+        yield* api({
+          cwd: input.cwd,
+          host: input.host,
+          path: `projects/${projectPath(input.repository)}/merge_requests/${input.number}`,
+          method: "PUT",
+          stdin: encodeReviewerIds({ reviewer_ids: [...ids] }),
+        });
+      }
+      for (const id of rerequests) {
+        yield* graphqlMutation({
+          cwd: input.cwd,
+          host: input.host,
+          operation: "setReviewerRequest",
+          query: REREQUEST_REVIEW_MUTATION,
+          variables: {
+            projectPath: input.repository,
+            iid: String(input.number),
+            userId: `gid://gitlab/User/${id}`,
+          },
+        });
+      }
     }),
 
     runMergeRequestAction: Effect.fn("GitLabPullRequestCli.runMergeRequestAction")(

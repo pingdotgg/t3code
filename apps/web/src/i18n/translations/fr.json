@@ -22540,5 +22540,9 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "51da2f08ffbc85a3": "Relecture en cours",
+  "ac5a6debf67f60c9": "Relu",
+  "8b02c56cb2c0466e": "Approuvé",
+  "304a48185faf2fa5": ["Demander une nouvelle relecture à ", ["login"]]
 }

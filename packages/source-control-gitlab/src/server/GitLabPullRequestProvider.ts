@@ -44,7 +44,7 @@ const CAPABILITIES: PullRequestCapabilities = {
     resolve: true,
     verdicts: ["comment", "approve", "request-changes"],
   },
-  reviewers: { request: true, listCandidates: true, searchCandidates: true },
+  reviewers: { rerequest: true, request: true, listCandidates: true, searchCandidates: true },
   labels: true,
   edit: { changeRequest: true, comment: true, maintainerEdits: true },
   withheldFileDiff: true,
@@ -342,7 +342,7 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestChecks: (input) =>
       mergeRequestDetail(input).pipe(
-        Effect.map(({ state, checks }) => ({ state, checks })),
+        Effect.map(({ state, checks, reviewers }) => ({ state, checks, reviewers })),
         Effect.mapError(fail("getChangeRequestChecks")),
       ),
 

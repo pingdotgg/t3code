@@ -2262,6 +2262,47 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect("keeps every REST-assigned reviewer when GraphQL lists only the first page", () =>
+    Effect.gen(function* () {
+      const assigned = Array.from({ length: 101 }, (_, index) => ({
+        id: index + 1,
+        username: `user${index + 1}`,
+      }));
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output(mergeRequestJson({ reviewers: assigned }))))
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify({
+                data: {
+                  project: {
+                    mergeRequest: {
+                      userPermissions: { adminMergeRequest: false },
+                      reviewers: {
+                        nodes: assigned.slice(0, 100).map((user) => ({ username: user.username })),
+                      },
+                      approvedBy: { nodes: [] },
+                    },
+                  },
+                },
+              }),
+            ),
+          ),
+        );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+
+      const detail = yield* cli.getMergeRequestDetail({
+        cwd: "/w",
+        repository: "acme/web",
+        number: 7,
+      });
+
+      expect(detail.reviewers).toHaveLength(101);
+      expect(detail.reviewers?.every((reviewer) => reviewer.isRequested === true)).toBe(true);
+      expect(detail.reviewers?.[100]?.id).toBe("101");
+    }),
+  );
+
   it.effect.each([
     { answer: sourceBranchJson({}), expected: true },
     { answer: "not json", expected: false },
@@ -2682,6 +2723,65 @@ layer("GitLabPullRequestCli.layer", (it) => {
     }),
   );
 
+  it.effect(
+    "re-requests assigned reviewers through GitLab without replacing the reviewer set",
+    () =>
+      Effect.gen(function* () {
+        mockedExecute
+          .mockReturnValueOnce(Effect.succeed(output(mergeRequestJson({ reviewers: [reviewer] }))))
+          .mockReturnValueOnce(
+            Effect.succeed(
+              output(
+                JSON.stringify({
+                  data: { mergeRequestReviewerRereview: { errors: [] } },
+                }),
+              ),
+            ),
+          );
+        const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+        yield* cli.setReviewerRequest({
+          cwd: "/w",
+          host: "gitlab.example.com",
+          repository: "acme/web",
+          number: 7,
+          reviewers: [{ id: "5" }, { id: "5" }],
+          requested: true,
+        });
+        expect(argsOfCall(1)[1]).toBe("graphql");
+        expect(JSON.parse(callAt(1).stdin ?? "")).toMatchObject({
+          variables: { projectPath: "acme/web", iid: "7", userId: "gid://gitlab/User/5" },
+        });
+        expect(mockedExecute).toHaveBeenCalledTimes(2);
+      }),
+  );
+
+  it.effect("reports re-review refusals instead of claiming a new review was requested", () =>
+    Effect.gen(function* () {
+      mockedExecute
+        .mockReturnValueOnce(Effect.succeed(output(mergeRequestJson({ reviewers: [reviewer] }))))
+        .mockReturnValueOnce(
+          Effect.succeed(
+            output(
+              JSON.stringify({
+                data: { mergeRequestReviewerRereview: { errors: ["Not permitted"] } },
+              }),
+            ),
+          ),
+        );
+      const cli = yield* GitLabPullRequestCli.GitLabPullRequestCli;
+      const result = yield* cli
+        .setReviewerRequest({
+          cwd: "/w",
+          repository: "acme/web",
+          number: 7,
+          reviewers: [{ id: "5" }],
+          requested: true,
+        })
+        .pipe(Effect.flip);
+      expect(result._tag).toBe("GitLabMutationRefusedError");
+    }),
+  );
+
   it.effect("keeps a reviewer it cannot show when writing the set back", () =>
     Effect.gen(function* () {
       mockedExecute
@@ -2741,7 +2841,7 @@ layer("GitLabPullRequestCli.layer", (it) => {
         requested: true,
       });
 
-      expect(JSON.parse(callAt(1).stdin ?? "")).toEqual({ reviewer_ids: [5] });
+      expect(mockedExecute).toHaveBeenCalledTimes(1);
     }),
   );
   it.effect("reads blob ids for the marked paths at the merge request's head", () =>

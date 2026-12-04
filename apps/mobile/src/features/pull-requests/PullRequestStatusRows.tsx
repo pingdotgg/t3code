@@ -1,14 +1,20 @@
+import { pullRequestReviewerStateLabel } from "@t3tools/client-runtime/pull-request-reviewers";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import * as Dialog from "../../components/ui/Dialog";
+import { m as resolveMessage } from "../../i18n/messages";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { usePullRequestConnected } from "./usePullRequestConnected";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import type { PullRequestAction, PullRequestDetail } from "@t3tools/contracts";
+import type { PullRequestAction, PullRequestDetail, PullRequestReviewer } from "@t3tools/contracts";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../../lib/changeRequestTerm";
 import Animated from "react-native-reanimated";
 import { PR_ROW_LAYOUT, PR_DISCLOSURE_ENTER, PR_ROW_EXIT } from "./pullRequestAnimations";
 import { T, useGT, useMessages, select, plural, part } from "gt-react-native";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -305,6 +311,11 @@ export function PullRequestReviewersRow(props: RowProps) {
     composerPullRequests.activity(pullRequestTarget(props.params)),
   );
   const summary = pullRequestReviewSummary(props.pr, activity.data, m);
+  const reviewers = activity.data?.reviewers ?? props.pr.reviewers;
+  const requestReviewers = useAtomCommand(composerPullRequests.requestReviewers);
+  const [rerequesting, setRerequesting] = useState<string | null>(null);
+  const rerequestPending = useRef(false);
+
   const canWrite = useAtomValue(
     composerPullRequests.requestReviewers.permissionAtom(
       pullRequestTarget(props.params).environmentId,
@@ -317,6 +328,50 @@ export function PullRequestReviewersRow(props: RowProps) {
     props.pr.state === "open" &&
     props.pr.capabilities.reviewers.request &&
     props.pr.viewerPermissions.requestReviewers;
+  const rerequestReview = async (reviewer: PullRequestReviewer) => {
+    if (!canRequest || rerequestPending.current || !reviewer.id || reviewer.isRequested !== true)
+      return;
+    rerequestPending.current = true;
+    setRerequesting(reviewer.login);
+    const response = await requestReviewers({
+      ...pullRequestTarget(props.params),
+      input: {
+        ...pullRequestTarget(props.params).input,
+        reviewers: [{ id: reviewer.id, kind: "user" }],
+        requested: true,
+      },
+    }).finally(() => {
+      rerequestPending.current = false;
+      setRerequesting(null);
+    });
+    if (response._tag === "Success") {
+      activity.refresh();
+    } else {
+      const cause = squashAtomCommandFailure(response);
+      Dialog.alert(
+        gt`Couldn't update this review request. Try again.`,
+        cause instanceof Error
+          ? (errorDisplayMessage(cause, resolveMessage) ?? cause.message)
+          : gt`Try again.`,
+      );
+    }
+  };
+  const rerequestButton = (reviewer: PullRequestReviewer | undefined) =>
+    canRequest &&
+    props.pr.capabilities.reviewers.rerequest === true &&
+    reviewer?.id &&
+    reviewer.isRequested === true ? (
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`Request review again from ${{ login: reviewer.login }}`}
+        disabled={rerequesting !== null || reviewer.state === "reviewing"}
+        accessibilityState={{ disabled: rerequesting !== null || reviewer.state === "reviewing" }}
+        onPress={() => void rerequestReview(reviewer)}
+        className="min-h-11 min-w-11 items-center justify-center rounded-lg active:opacity-70 disabled:opacity-40"
+      >
+        <SymbolView name="arrow.clockwise" size={18} tintColorClassName="accent-icon-muted" />
+      </Pressable>
+    ) : null;
   return (
     <Animated.View layout={PR_ROW_LAYOUT}>
       <PullRequestCardRow
@@ -373,24 +428,37 @@ export function PullRequestReviewersRow(props: RowProps) {
               {review.outdated ? (
                 <Text className="shrink-0 text-sm text-foreground-muted">{gt`Outdated`}</Text>
               ) : null}
+              {rerequestButton(
+                reviewers.find(
+                  (reviewer) => reviewer.login.toLowerCase() === review.author?.login.toLowerCase(),
+                ),
+              )}
             </View>
           ))}
-          {props.pr.reviewers
+          {reviewers
             .filter(
               (reviewer) =>
-                !summary.reviews.some((review) => review.author?.login === reviewer.login),
+                !summary.reviews.some(
+                  (review) => review.author?.login.toLowerCase() === reviewer.login.toLowerCase(),
+                ),
             )
             .map((reviewer) => (
               <View
                 key={reviewer.login}
-                accessibilityLabel={gt`${{ login: reviewer.login }}, Review requested`}
+                accessibilityLabel={gt`${{ login: reviewer.login }}, ${{ state: pullRequestReviewerStateLabel(reviewer.state, m) }}`}
                 className="min-h-14 flex-row items-center gap-3 px-4 py-2"
               >
                 <SymbolView name="clock" size={18} tintColorClassName="accent-icon-muted" />
                 <PullRequestAvatar actor={reviewer} size={32} />
-                <Text className="min-w-0 flex-1 text-sm font-t3-medium" numberOfLines={1}>
-                  {reviewer.login}
-                </Text>
+                <View className="min-w-0 flex-1 gap-0.5">
+                  <Text className="text-sm font-t3-medium" numberOfLines={1}>
+                    {reviewer.login}
+                  </Text>
+                  <Text className="text-xs text-foreground-muted">
+                    {pullRequestReviewerStateLabel(reviewer.state, m)}
+                  </Text>
+                </View>
+                {rerequestButton(reviewer)}
               </View>
             ))}
           {canRequest ? (
