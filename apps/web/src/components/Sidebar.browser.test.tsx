@@ -41,6 +41,7 @@ import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
+import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { I18nProvider } from "../i18n/I18nProvider";
@@ -78,6 +79,7 @@ vi.mock("../state/entities", { spy: true });
 vi.mock("../state/environments", { spy: true });
 vi.mock("../hooks/useHandleNewThread", { spy: true });
 vi.mock("../hooks/useNowMinute", { spy: true });
+vi.mock("../hooks/useProjectGroupUpdate", { spy: true });
 vi.mock("../hooks/useThreadRouteTarget", { spy: true });
 vi.mock("./sidebar/SidebarThreadRow", { spy: true });
 vi.mock("../state/session", { spy: true });
@@ -225,6 +227,51 @@ describe("sidebar project folder new thread", () => {
     await userEvent.click(screen.getByRole("button", { name: "New thread in acme/demo-repo" }));
 
     expect(startThread).toHaveBeenCalledExactlyOnceWith(dev1ProjectRef);
+  });
+});
+
+describe("sidebar project folder pin", () => {
+  it("can pin with the keyboard and unpin without reopening the folder", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const beyond = project("Beyond");
+    const toggleProjectGroupPin = vi.fn();
+    vi.mocked(useProjectPin).mockReturnValue({
+      canPinProjectGroup: () => true,
+      setProjectGroupPinned: vi.fn(),
+      toggleProjectGroupPin,
+    });
+    stack.defer(() => vi.mocked(useProjectPin).mockRestore());
+    vi.mocked(useProjects).mockReturnValue([beyond]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([threadShell(beyond.id, 0)]);
+
+    const sidebar = () => (
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>
+    );
+    await using screen = await render(sidebar());
+    const folder = screen.getByRole("button", { name: /^Beyond/ });
+    await userEvent.click(folder);
+    await expect.element(folder).toHaveAttribute("aria-expanded", "false");
+    await userEvent.tab();
+    await userEvent.tab();
+    await expect.element(screen.getByRole("button", { name: "Pin Beyond" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    expect(toggleProjectGroupPin).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pinned: false }),
+    );
+    await expect.element(folder).toHaveAttribute("aria-expanded", "false");
+
+    vi.mocked(useProjects).mockReturnValue([{ ...beyond, pinnedAt: "2026-03-09T10:01:00.000Z" }]);
+    await screen.rerender(sidebar());
+    await userEvent.click(screen.getByRole("button", { name: "Unpin Beyond" }));
+    expect(toggleProjectGroupPin).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pinned: true }),
+    );
+    await expect.element(folder).toHaveAttribute("aria-expanded", "false");
   });
 });
 
