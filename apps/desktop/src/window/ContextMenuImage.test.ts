@@ -186,3 +186,44 @@ it("does not copy after the source frame closes during the request", async () =>
   await copyImage();
   expect(native.write).not.toHaveBeenCalled();
 });
+
+it("keeps the most recently copied iframe image when an earlier request finishes late", async () => {
+  const secondPng = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC",
+    "base64",
+  );
+  const slowResponse = Promise.withResolvers<Response>();
+  native.fetch
+    .mockReturnValueOnce(slowResponse.promise)
+    .mockResolvedValueOnce(new Response(Uint8Array.from(secondPng)));
+  native.createFromBuffer.mockImplementation((bytes: Buffer) => ({
+    isEmpty: () => false,
+    toPNG: () => bytes,
+  }));
+  let clipboardImageWidth: number | undefined;
+  native.write.mockImplementation(async ([item]: [{ blobs: Record<string, Blob> }]) => {
+    const bytes = Buffer.from(await item.blobs["image/png"]!.arrayBuffer());
+    clipboardImageWidth = bytes.readUInt32BE(16);
+  });
+
+  const firstCopy = copyImage({ srcURL: "http://localhost:8000/first.png" });
+  await copyImage({ srcURL: "http://localhost:8000/second.png" });
+  expect(clipboardImageWidth).toBe(1);
+
+  slowResponse.resolve(new Response(Uint8Array.from(sourcePng)));
+  await firstCopy;
+  expect(clipboardImageWidth).toBe(1);
+});
+
+it.each([
+  ["main frame", mainFrame, 0],
+  ["closed frame", { isDestroyed: vi.fn(() => true) }, 1],
+])("a later copy from a %s settles a pending iframe copy", async (_, frame, writes) => {
+  const slowResponse = Promise.withResolvers<Response>();
+  native.fetch.mockReturnValueOnce(slowResponse.promise);
+  const iframeCopy = copyImage();
+  await copyImage({ frame });
+  slowResponse.resolve(new Response(Uint8Array.from(sourcePng)));
+  await iframeCopy;
+  expect(native.write).toHaveBeenCalledTimes(writes);
+});
