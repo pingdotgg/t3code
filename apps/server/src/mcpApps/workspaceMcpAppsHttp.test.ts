@@ -24,6 +24,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import { fakeExecutor, type McpCall } from "./WorkspaceMcp.testkit.ts";
 import * as WorkspaceMcpAppsHttp from "./workspaceMcpAppsHttp.ts";
 import {
   buildWorkspaceAppsPayload,
@@ -134,42 +135,6 @@ describe("workspaceMcpAppsHttp", () => {
     expect(hardenWorkspaceMcpHtml("a".repeat(MCP_APP_MAX_HTML_BYTES + 1), undefined)).toBeNull();
   });
 });
-
-interface McpCall {
-  readonly url: string;
-  readonly method: string;
-  readonly authorization: string | undefined;
-}
-
-const fakeExecutor = (calls: Array<McpCall>, answerToolCall?: (attempt: number) => Response) =>
-  HttpClient.make((request) => {
-    const body =
-      request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
-    const method = body === "" ? request.method : (JSON.parse(body) as { method: string }).method;
-    calls.push({ url: request.url, method, authorization: request.headers.authorization });
-    if (method === "tools/call" && answerToolCall) {
-      const attempt = calls.filter((call) => call.method === "tools/call").length;
-      return Effect.succeed(HttpClientResponse.fromWeb(request, answerToolCall(attempt)));
-    }
-    const result =
-      method === "resources/list"
-        ? {
-            resources: [
-              {
-                uri: "ui://executor/plana-mallar/index.html",
-                name: "Plana Mallar",
-                mimeType: MCP_APP_MIME_TYPE,
-              },
-            ],
-          }
-        : {};
-    return Effect.succeed(
-      HttpClientResponse.fromWeb(
-        request,
-        Response.json({ jsonrpc: "2.0", id: 1, result }, { headers: { "mcp-session-id": "s1" } }),
-      ),
-    );
-  });
 
 /** The settings a policy document leaves in force over the built-in defaults. */
 const settingsUnderPolicy = (document: ManagedPolicyDocument) =>
@@ -423,9 +388,10 @@ effectIt.layer(NodeServices.layer)("workspace MCP app access", (it) => {
       const request = yield* workspaceRoutes(
         workspaceMcp,
         {},
-        fakeExecutor(calls, () =>
-          Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "boom" } }),
-        ),
+        fakeExecutor(calls, {
+          answerToolCall: () =>
+            Response.json({ jsonrpc: "2.0", id: 1, error: { code: -32000, message: "boom" } }),
+        }),
       );
       const workspace = yield* workspaceOf(request);
       calls.length = 0;
@@ -458,15 +424,16 @@ effectIt.layer(NodeServices.layer)("workspace MCP app access", (it) => {
       const request = yield* workspaceRoutes(
         workspaceMcp,
         {},
-        fakeExecutor(calls, (attempt) =>
-          attempt === 1
-            ? new Response("", { status: 404 })
-            : Response.json({
-                jsonrpc: "2.0",
-                id: 1,
-                result: { structuredContent: { execution: { value: [{ ok: true, value: 7 }] } } },
-              }),
-        ),
+        fakeExecutor(calls, {
+          answerToolCall: (attempt) =>
+            attempt === 1
+              ? new Response("", { status: 404 })
+              : Response.json({
+                  jsonrpc: "2.0",
+                  id: 1,
+                  result: { structuredContent: { execution: { value: [{ ok: true, value: 7 }] } } },
+                }),
+        }),
       );
       const workspace = yield* workspaceOf(request);
       calls.length = 0;
