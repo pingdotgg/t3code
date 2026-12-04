@@ -1,11 +1,15 @@
 import type { ProviderDriverKind, ProviderReplayTranscript } from "@t3tools/contracts";
 
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  PULL_REQUEST_LINKING_INSTRUCTIONS,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 export function materializeReplayTranscriptRuntimeInstructions(
   transcript: ProviderReplayTranscript,
   runtime: { readonly driver: ProviderDriverKind; readonly model: string },
 ): ProviderReplayTranscript {
+  if (runtime.driver === "muse") return materializeMuseRuntimeInstructions(transcript);
   const harness =
     runtime.driver === "cursor"
       ? "Cursor"
@@ -315,6 +319,35 @@ export function materializeReplayTranscriptRuntimeInstructions(
         };
       }
       return entry;
+    }),
+  };
+}
+
+function materializeMuseRuntimeInstructions(
+  transcript: ProviderReplayTranscript,
+): ProviderReplayTranscript {
+  return {
+    ...transcript,
+    entries: transcript.entries.map((entry) => {
+      if (entry.type !== "expect_outbound") return entry;
+      const frame = asFrame(entry.frame);
+      if (frame?.method !== "turn/start" || !isRecord(frame.params)) return entry;
+      const params = frame.params;
+      if (!Array.isArray(params.input)) return entry;
+      const [runtimePart, ...userParts] = params.input;
+      const text = promptPartText(runtimePart);
+      if (!text?.startsWith("<runtime_info>")) return entry;
+      const updated = text.replace(
+        /<pull_request_linking>\n[\s\S]*?\n<\/pull_request_linking>/u,
+        () => PULL_REQUEST_LINKING_INSTRUCTIONS,
+      );
+      return {
+        ...entry,
+        frame: {
+          ...frame,
+          params: { ...params, input: [{ type: "text", text: updated }, ...userParts] },
+        },
+      };
     }),
   };
 }
