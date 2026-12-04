@@ -56,6 +56,8 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
   losesForks: () => boolean,
   /** The environment's HTTP routes, such as voice transcription; unavailable when omitted. */
   http?: HttpClient.HttpClient,
+  /** Message sends close the socket after the server accepted them while this returns true. */
+  losesMessages: () => boolean = () => false,
 ) {
   const forks: Array<Extract<OrchestrationV2Command, { type: "thread.fork" }>> = [];
   const dispatched: Array<OrchestrationV2Command> = [];
@@ -64,6 +66,10 @@ const makeComposer = Effect.fn("ComposerApiTest.makeComposer")(function* (
     [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
       Effect.gen(function* () {
         dispatched.push(command);
+        if (command.type === "message.dispatch" && losesMessages()) {
+          yield* SubscriptionRef.set(session, Option.some(makeSession()));
+          return yield* socketClosed;
+        }
         if (command.type !== "thread.fork") return { sequence: 0 };
         forks.push(command);
         if (!losesForks()) return { sequence: forks.length };
@@ -163,6 +169,35 @@ it.effect("a side chat fork lost to a reconnect is resent once with the same ids
     expect(forks).toHaveLength(2);
     assert.deepStrictEqual(forks[1], forks[0]);
     expect(forks[0]!.targetThreadId).toBe(sideChatId);
+  }),
+);
+
+it.effect("a side chat question whose reply was lost resends until the server answers", () =>
+  Effect.gen(function* () {
+    let lost = 0;
+    const { composer, dispatched } = yield* makeComposer(
+      () => false,
+      undefined,
+      () => lost++ < 3,
+    );
+    const question = {
+      threadId: sourceThreadId,
+      text: "Why did the build fail?",
+      provider: ProviderInstanceId.make("codex"),
+      model: "gpt-5",
+      modelOptions: [],
+      attachments: [],
+      dispatchMode: "auto" as const,
+      freshContext: false,
+      threadMentions: [],
+      compactFirst: false,
+    };
+
+    yield* composer.sendPrompt(question, { resendUntilAnswered: true });
+
+    const sends = dispatched.filter((command) => command.type === "message.dispatch");
+    expect(sends).toHaveLength(4);
+    expect(new Set(sends.map((command) => command.commandId)).size).toBe(1);
   }),
 );
 

@@ -851,14 +851,17 @@ export class StartSideChat extends Command.Service<StartSideChat>()("t3/Composer
           Effect.tap((threadId) =>
             input.text.length > 0 || input.attachments.length > 0
               ? api
-                  .sendPrompt({
-                    ...input,
-                    threadId,
-                    titleSeed: deriveThreadTitleSeed(
-                      { text: input.text, attachments: input.attachments },
-                      messagesFor(locale),
-                    ),
-                  })
+                  .sendPrompt(
+                    {
+                      ...input,
+                      threadId,
+                      titleSeed: deriveThreadTitleSeed(
+                        { text: input.text, attachments: input.attachments },
+                        messagesFor(locale),
+                      ),
+                    },
+                    { resendUntilAnswered: true },
+                  )
                   // apps/web drops the side chat its message never reached.
                   .pipe(Effect.tapError(() => api.discardSideChat(threadId)))
               : Effect.void,

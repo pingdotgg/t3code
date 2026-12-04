@@ -57,7 +57,7 @@ import { scopeThreadShell } from "@t3tools/client-runtime/state/models";
 import { ThreadOpens } from "@t3tools/client-runtime/state/thread-search";
 import { withDeviceHubQuery } from "@t3tools/client-runtime/device/hub-access";
 import { openSpeechStream } from "@t3tools/client-runtime/voice-input";
-import { isLostTransportCause } from "@t3tools/client-runtime/rpc";
+import { isLostTransportCause, type WsRpcProtocolClient } from "@t3tools/client-runtime/rpc";
 import * as Operations from "@t3tools/client-runtime/operations";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -338,8 +338,15 @@ export class ComposerApi extends Context.Service<
       readonly files?: ReadonlyArray<StoredDraftFile> | undefined;
     }) => Effect.Effect<ReadonlyArray<StashEntry>>;
     readonly removeStash: (id: string) => Effect.Effect<ReadonlyArray<StashEntry>>;
-    /** `message.dispatch` with options, queue or steer delivery, and fresh sessions. */
-    readonly sendPrompt: (input: SendPromptInput) => Effect.Effect<void, ComposerError>;
+    /**
+     * `message.dispatch` with options, queue or steer delivery, and fresh sessions.
+     * `resendUntilAnswered` resends a send whose reply was lost on each new socket until the
+     * server answers, for a caller that cannot otherwise learn whether it landed.
+     */
+    readonly sendPrompt: (
+      input: SendPromptInput,
+      options?: { readonly resendUntilAnswered?: boolean },
+    ) => Effect.Effect<void, ComposerError>;
     /**
      * apps/web's held send: waits for `waitFor` in the page's upload queue, puts each landed
      * attachment in place of its chips, then sends. It runs whether or not the composer that
@@ -1159,7 +1166,10 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const sendPrompt = Effect.fn("ComposerApi.sendPrompt")(function* (sent: SendPromptInput) {
+  const sendPrompt = Effect.fn("ComposerApi.sendPrompt")(function* (
+    sent: SendPromptInput,
+    options?: { readonly resendUntilAnswered?: boolean },
+  ) {
     const input = yield* checkAttachments(sent);
     const client = yield* rpc.client;
     const modelSelection = toModelSelection(input.provider, input.model, input.modelOptions);
@@ -1186,33 +1196,41 @@ const make = Effect.gen(function* () {
     const commandId = yield* nextCommandId;
     const messageId = yield* nextMessageId;
     const environmentId = yield* rpc.environmentId;
-    yield* client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-      ...messageContext(
-        input.text,
-        environmentId,
-        input.threadMentions,
-        input.attachments,
-        input.annotations,
-        input.replyTo,
-      ),
-      type: "message.dispatch",
-      commandId,
-      threadId: input.threadId,
-      messageId,
-      createdBy: "user",
-      creationSource: "web",
-      text: sendText(input.text, input.attachments),
-      attachments: toChatAttachments(input.attachments),
-      ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
-      modelSelection,
-      ...(input.freshContext ? { freshContext: true } : {}),
-      ...(input.dispatchMode === "steer" ? { deliveryIntent: "steer" as const } : {}),
-      // After a compaction the message waits for it instead of steering it.
-      dispatchMode:
-        input.dispatchMode === "queue" || input.compactFirst
-          ? { type: "queue_after_active" }
-          : { type: "start_immediately" },
-    }).pipe(
+    const dispatch = (client: WsRpcProtocolClient) =>
+      client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
+        ...messageContext(
+          input.text,
+          environmentId,
+          input.threadMentions,
+          input.attachments,
+          input.annotations,
+          input.replyTo,
+        ),
+        type: "message.dispatch",
+        commandId,
+        threadId: input.threadId,
+        messageId,
+        createdBy: "user",
+        creationSource: "web",
+        text: sendText(input.text, input.attachments),
+        attachments: toChatAttachments(input.attachments),
+        ...(input.titleSeed === undefined ? {} : { titleSeed: input.titleSeed }),
+        modelSelection,
+        ...(input.freshContext ? { freshContext: true } : {}),
+        ...(input.dispatchMode === "steer" ? { deliveryIntent: "steer" as const } : {}),
+        // After a compaction the message waits for it instead of steering it.
+        dispatchMode:
+          input.dispatchMode === "queue" || input.compactFirst
+            ? { type: "queue_after_active" }
+            : { type: "start_immediately" },
+      });
+    // The server confirms a resent command id from its receipt, so a lost reply cannot restore a
+    // message it already accepted.
+    yield* (
+      options?.resendUntilAnswered === true
+        ? rpc.run(Operations.resendAfterSocketLoss(Effect.flatMap(rpc.client, dispatch), Infinity))
+        : dispatch(client)
+    ).pipe(
       Effect.mapError((cause) => new ComposerRequestError({ operation: "sendPrompt", cause })),
     );
     yield* uploads.claim(input.attachments.map((attachment) => attachment.id));
