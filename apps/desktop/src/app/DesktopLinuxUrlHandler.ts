@@ -133,7 +133,10 @@ export function renderAppImageUrlHandler(input: {
     `pid=${input.pid}`,
     'if [ -O "/proc/$pid" ] && [ "$(readlink "/proc/$pid/exe")" = "$exe" ]; then',
     '  mount="/proc/$pid/root${exe%/*}"',
-    '  APPDIR="$mount" APPIMAGE="$app" exec "$mount/AppRun" "$@"',
+    '  APPDIR="$mount" APPIMAGE="$app" "$mount/AppRun" "$@"',
+    "  status=$?",
+    // 126/127: the app exited before AppRun started, so launch it instead.
+    '  [ "$status" -eq 126 ] || [ "$status" -eq 127 ] || exit "$status"',
     "fi",
     "if ! grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status 2>/dev/null; then",
     '  exec "$app" "$@"',
