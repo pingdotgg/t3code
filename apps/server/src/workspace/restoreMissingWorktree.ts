@@ -320,17 +320,7 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
                   worktreePath: repository.worktreePath,
                 })),
               ],
-              (checkout) =>
-                finishPendingSubmodules(checkout).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new WorktreeRecreateError({
-                        worktreePath: checkout.worktreePath,
-                        branch,
-                        cause,
-                      }),
-                  ),
-                ),
+              finishPendingSubmodules,
               { discard: true },
             ),
           ),
