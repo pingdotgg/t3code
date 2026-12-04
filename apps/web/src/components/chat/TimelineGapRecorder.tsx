@@ -189,7 +189,8 @@ interface ViewportStretches {
   blank: number;
   overlap: number;
   scrollTop: number;
-  height: number;
+  /** The rows' part of the view above the composer, in content coordinates; null under FLASH_PX. */
+  seen: [number, number] | null;
   /** Drawn rows, in content coordinates, sorted by top. */
   drawn: [number, number][];
 }
@@ -226,7 +227,7 @@ function viewportStretches(monitor: Monitor): ViewportStretches | null {
     blank: 0,
     overlap: 0,
     scrollTop: viewport.scrollTop,
-    height: viewport.clientHeight,
+    seen: null,
     drawn: covered.map(([rowTop, rowBottom]) => [
       (rowTop - base) / zoom,
       (rowBottom - base) / zoom,
@@ -240,6 +241,7 @@ function viewportStretches(monitor: Monitor): ViewportStretches | null {
   const top = Math.max(view.top, base + (state.positionAtIndex(0) ?? 0) * zoom);
   const bottom = Math.min(composerTop(view), base + rowsBottom * zoom);
   if (bottom - top < FLASH_PX * zoom) return stretches;
+  stretches.seen = [(top - base) / zoom, (bottom - base) / zoom];
   let reached = top;
   let largest = 0;
   let overlap = 0;
@@ -561,10 +563,13 @@ function sampleBlankStretches(monitor: Monitor) {
     const moved = stretches && last ? stretches.scrollTop - last.scrollTop : 0;
     const direction = Math.sign(moved);
     if (travel && direction !== travel.direction) finishTravel(now);
-    if (!stretches || !last || direction === 0) return;
-    const from = Math.min(last.scrollTop, stretches.scrollTop);
-    const to = Math.max(last.scrollTop, stretches.scrollTop) + stretches.height;
-    const unmountedPx = Math.min(stretches.height, largestUncovered(last.drawn, from, to));
+    if (!stretches?.seen || !last?.seen || direction === 0) return;
+    const from = Math.min(last.seen[0], stretches.seen[0]);
+    const to = Math.max(last.seen[1], stretches.seen[1]);
+    const unmountedPx = Math.min(
+      stretches.seen[1] - stretches.seen[0],
+      largestUncovered(last.drawn, from, to),
+    );
     travel ??= {
       startedAt: now,
       from: last.scrollTop,

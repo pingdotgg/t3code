@@ -1746,6 +1746,37 @@ describe("MessagesTimeline messages", () => {
     expect(report!.largestPx).toBeGreaterThanOrEqual(110);
   });
 
+  it("reports a scroll through rows that were not drawn, not one over the space under the last row", async () => {
+    setup();
+    localStorage.removeItem("t3dev:timeline-gap-reports");
+    using _timers = fakeTimers();
+    const props = baseProps();
+    const entries = Array.from({ length: 120 }, (_, index) =>
+      message(`Turn ${index}:\n\n${"x ".repeat(200)}`, {}, `travel-${index}`),
+    );
+    await using screen = await renderElement(
+      <MessagesTimeline {...props} timelineEntries={entries} contentInsetEndAdjustment={200} />,
+    );
+    const travelReports = () =>
+      timelineGapDevApi
+        .gapReports()
+        .filter((report) => (report as { phase?: string }).phase === "scroll travel");
+    await vi.waitFor(() => expect(screen.text()).toContain("Turn 119:"));
+    await vi.waitFor(() => expect(timelineGapDevApi.checkGapsNow()).not.toEqual([]));
+    const viewport = props.listRef.current!.getScrollableNode()!;
+    const scrollInSteps = async (step: number) => {
+      for (let i = 0; i < 5; i++) {
+        viewport.scrollTop += step;
+        await act(() => vi.advanceTimersByTimeAsync(50));
+      }
+      await act(() => vi.advanceTimersByTimeAsync(100));
+    };
+    await scrollInSteps(-60);
+    expect(travelReports()).toEqual([]);
+    await scrollInSteps(-4000);
+    expect(travelReports()).toHaveLength(1);
+  });
+
   it("re-measures rows its hidden pane sized at another width once the pane shows again", async () => {
     const props = baseProps();
     const entries = Array.from({ length: 4 }, (_, index) =>
