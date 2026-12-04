@@ -174,16 +174,15 @@ export function RemoteFleetPanel() {
     return null;
   };
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads tunnel, profile, and local build update status over RPC on mount and after mutations
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- loads tunnel and profile status over RPC on mount and after mutations
   useEffect(() => {
     if (!primaryEnvironmentId || refreshTick < 0) return;
     let cancelled = false;
     void Promise.all([
       fetchTunnelStatus({ environmentId: primaryEnvironmentId, input: {} }),
       fetchProfileStatus({ environmentId: primaryEnvironmentId, input: {} }),
-      checkUpdate({ environmentId: primaryEnvironmentId, input: {} }),
     ])
-      .then(([t, p, u]) => {
+      .then(([t, p]) => {
         if (cancelled) return;
         const nextTunnel = t._tag === "Success" ? t.value : null;
         const nextProfile = p._tag === "Success" ? p.value : null;
@@ -208,15 +207,12 @@ export function RemoteFleetPanel() {
         if (inferred) {
           setCfDomain((prev) => prev || inferred);
         }
-        if (u._tag === "Success") {
-          setUpdateChecks((prev) => ({ ...prev, [primaryEnvironmentId]: u.value }));
-        }
       })
       .catch(() => {});
     return () => {
       cancelled = true;
     };
-  }, [primaryEnvironmentId, fetchTunnelStatus, fetchProfileStatus, checkUpdate, refreshTick]);
+  }, [primaryEnvironmentId, fetchTunnelStatus, fetchProfileStatus, refreshTick]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- polls GitHub Device Flow authorization while an active device code is pending
   useEffect(() => {
@@ -261,7 +257,9 @@ export function RemoteFleetPanel() {
   const remoteDiscovered = (profile?.environments ?? []).filter(
     (env) => env.environmentId !== profile?.localEnvironmentId,
   );
-  const localUpdate = updateChecks[primaryEnvironmentId] ?? null;
+  const connectedRemoteIds = remoteDiscovered
+    .filter((env) => connectedIdSet.has(env.environmentId))
+    .map((env) => env.environmentId);
 
   const step1Done = Boolean(profile?.signedIn && profile?.configRepo);
   const step2Done = Boolean(tunnel?.configured && tunnel?.enabled);
@@ -269,23 +267,18 @@ export function RemoteFleetPanel() {
   const hasBakedClientId = Boolean(profile?.githubClientId?.trim());
   const previewHostname = previewTunnelHostname(cfDomain, cfSlug);
 
-  const handleCheckAllUpdates = async () => {
+  const handleCheckRemoteUpdates = async () => {
+    if (connectedRemoteIds.length === 0) return;
     setCheckingUpdates(true);
     try {
-      const targetIds = Array.from(
-        new Set<EnvironmentId>([
-          primaryEnvironmentId,
-          ...connectedEnvironments.map((e) => e.environmentId),
-        ]),
-      );
-      const results = await Promise.all(targetIds.map((id) => runUpdateCheckForEnv(id)));
+      const results = await Promise.all(connectedRemoteIds.map((id) => runUpdateCheckForEnv(id)));
       const availableCount = results.filter((r) => r?.updateAvailable).length;
       toastManager.add({
         type: "success",
         title:
           availableCount > 0
-            ? gt`Update available on ${{ count: availableCount }} Mac(s)`
-            : gt`All checked Macs are up to date`,
+            ? gt`Update available on ${{ count: availableCount }} remote Mac(s)`
+            : gt`All connected remote Macs are up to date`,
       });
     } finally {
       setCheckingUpdates(false);
@@ -571,94 +564,6 @@ export function RemoteFleetPanel() {
 
   return (
     <div className="space-y-4">
-      {/* App Updates Bar (GitHub Releases, zero electron-updater) */}
-      <div className="rounded-xl border border-border bg-card/40 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <ArrowDownToLineIcon className="size-4 text-muted-foreground" />
-            <div>
-              <p className="text-sm font-medium text-foreground">
-                <T>mTalk Updates</T>
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {localUpdate?.current.releaseTag ? (
-                  <>
-                    <T>
-                      Running{" "}
-                      <span className="font-mono text-foreground">
-                        <Var>{localUpdate.current.releaseTag}</Var>
-                      </span>
-                    </T>
-                    {localUpdate.current.commit ? (
-                      <span className="font-mono"> ({localUpdate.current.commit})</span>
-                    ) : null}
-                  </>
-                ) : (
-                  <T>Running local build</T>
-                )}
-                {localUpdate?.latestTag && !localUpdate.updateAvailable ? (
-                  <>
-                    {" · "}
-                    <span className="text-success">
-                      <T>Up to date</T>
-                    </span>
-                  </>
-                ) : null}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            {localUpdate?.updateAvailable && localUpdate.latestTag ? (
-              localUpdate.current.canSelfUpdate ? (
-                <Button
-                  size="xs"
-                  disabled={updatingEnvId === primaryEnvironmentId}
-                  onClick={() =>
-                    void handleApplyUpdate(
-                      primaryEnvironmentId,
-                      gt`this Mac`,
-                      localUpdate.latestTag ?? undefined,
-                    )
-                  }
-                >
-                  <ArrowDownToLineIcon className="size-3.5" />
-                  {updatingEnvId === primaryEnvironmentId ? (
-                    <T>Downloading & restarting…</T>
-                  ) : (
-                    <T>
-                      Update to <Var>{localUpdate.latestTag}</Var>
-                    </T>
-                  )}
-                </Button>
-              ) : localUpdate.releaseUrl ? (
-                <a
-                  href={localUpdate.releaseUrl}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-accent"
-                >
-                  <T>
-                    Release <Var>{localUpdate.latestTag}</Var>
-                  </T>
-                  <ExternalLinkIcon className="size-3" />
-                </a>
-              ) : null
-            ) : null}
-
-            <Button
-              variant="outline"
-              size="xs"
-              disabled={checkingUpdates}
-              onClick={() => void handleCheckAllUpdates()}
-            >
-              <RefreshCwIcon className={`size-3.5 ${checkingUpdates ? "animate-spin" : ""}`} />
-              <T>Check for updates</T>
-            </Button>
-          </div>
-        </div>
-      </div>
-
       {/* Main Fleet Card: Guided 3-step flow until wired, then crisp Fleet Status */}
       <div className="rounded-xl border border-border bg-card/40 p-4 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1183,22 +1088,37 @@ export function RemoteFleetPanel() {
                 </div>
               </div>
 
-              {unlinkedCount > 0 ? (
-                <Button
-                  size="xs"
-                  disabled={connectingAll || connectingEnvId !== null}
-                  onClick={() => void handleConnectAllDiscovered()}
-                >
-                  <Link2Icon className="size-3.5" />
-                  {connectingAll ? (
-                    <T>Connecting all…</T>
-                  ) : (
-                    <T>
-                      Connect all (<Var>{unlinkedCount}</Var>)
-                    </T>
-                  )}
-                </Button>
-              ) : null}
+              <div className="flex items-center gap-1.5">
+                {connectedRemoteIds.length > 0 ? (
+                  <Button
+                    variant="outline"
+                    size="xs"
+                    disabled={checkingUpdates}
+                    onClick={() => void handleCheckRemoteUpdates()}
+                  >
+                    <RefreshCwIcon
+                      className={`size-3.5 ${checkingUpdates ? "animate-spin" : ""}`}
+                    />
+                    <T>Check remote updates</T>
+                  </Button>
+                ) : null}
+                {unlinkedCount > 0 ? (
+                  <Button
+                    size="xs"
+                    disabled={connectingAll || connectingEnvId !== null}
+                    onClick={() => void handleConnectAllDiscovered()}
+                  >
+                    <Link2Icon className="size-3.5" />
+                    {connectingAll ? (
+                      <T>Connecting all…</T>
+                    ) : (
+                      <T>
+                        Connect all (<Var>{unlinkedCount}</Var>)
+                      </T>
+                    )}
+                  </Button>
+                ) : null}
+              </div>
             </div>
 
             {profile.lastSyncError ? (
