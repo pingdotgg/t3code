@@ -263,6 +263,7 @@ export function historyCost(
 }
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
+const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -309,10 +310,18 @@ export function selectHistory(input: {
   // A usage-limit resume or a bare /compact is still history, but it carries no new user instruction.
   const isInstruction = (message: OrchestrationV2HistoricalMessage) =>
     message.role === "user" && !message.usageLimitResume && !isCompactionCommand(message);
+  // Tool items also carry role "assistant", so priority goes by kind. Conversation fills before
+  // tool activity, except the latest activity item, which holds the newest outcome.
+  const isTurn = (message: OrchestrationV2HistoricalMessage) =>
+    CONVERSATION_KINDS.has(message.kind);
   tryAdd(messages.findLastIndex(isInstruction));
-  tryAdd(messages.findLastIndex((message) => message.role === "assistant"));
+  tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
+  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
+  for (let index = messages.length - 1; index >= 0; index--) {
+    if (isTurn(messages[index]!)) tryAdd(index);
+  }
   for (let index = messages.length - 1; index >= 0; index--) tryAdd(index);
   const omittedItemIds = messages
     .filter((_, index) => !selected.has(index))
