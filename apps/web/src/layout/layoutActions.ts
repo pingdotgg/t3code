@@ -43,15 +43,7 @@ import { threadlessSurfacesRef } from "../threadlessSurfaces";
 
 function closedTabPosition(location: LayoutTabLocation) {
   const keys = (tabs: typeof location.pane.tabs) =>
-    tabs.flatMap(({ content }) =>
-      content.kind === "chat" ||
-      content.kind === "issues" ||
-      content.kind === "pull-requests" ||
-      content.kind === "workflows"
-        ? [layoutTabContentKey(content)]
-        : [],
-    );
-  // Surfaces reopen through their own placement rules, so only chats/pages anchor order.
+    tabs.map(({ content }) => layoutTabContentKey(content));
   return {
     paneId: location.pane.id,
     index: location.tabIndex,
