@@ -2,6 +2,7 @@ import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 
 import type { SidebarProjectSnapshot } from "~/sidebarProjectGrouping";
+import { useEnvironmentColors } from "~/state/environments";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -11,6 +12,7 @@ export function ProjectEnvironmentBadge(props: {
   readonly machineByEnvironmentId: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
 }) {
   const gt = useGT();
+  const colorByEnvironmentId = useEnvironmentColors();
   const remoteMembers = props.group.memberProjects
     .filter((member) => member.environmentId !== props.primaryEnvironmentId)
     .map((member) => ({
@@ -40,6 +42,7 @@ export function ProjectEnvironmentBadge(props: {
       <EnvironmentMachineIcon
         aria-hidden
         kind={props.machineByEnvironmentId.get(first.environmentId) ?? "server"}
+        color={colorByEnvironmentId.get(first.environmentId)}
         className="size-3.5"
       />
     </SharedTooltipTrigger>

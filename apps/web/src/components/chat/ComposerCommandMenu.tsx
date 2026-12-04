@@ -33,6 +33,7 @@ import { Badge } from "../ui/badge";
 import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { useEnvironmentColors } from "~/state/environments";
 import { PierreEntryIcon } from "./PierreEntryIcon";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { ComposerBanner } from "./ComposerBanner";
@@ -328,10 +329,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
       {props.item.type === "environment" ? (
-        <EnvironmentMachineIcon
-          kind={props.item.machine}
-          aria-hidden="true"
-          className="size-4 shrink-0 text-secondary-label"
+        <ComposerEnvironmentIcon
+          environmentId={props.item.environmentId}
+          machine={props.item.machine}
         />
       ) : null}
       {props.item.type === "model" ? (
@@ -447,5 +447,20 @@ function SkillSourceBadge(props: { kind: ProviderSkillSourceKind; showSkillSuffi
       <Icon aria-hidden="true" className="text-current" />
       {m(props.showSkillSuffix ? labels.skillLabel : labels.label)}
     </Badge>
+  );
+}
+
+function ComposerEnvironmentIcon(props: {
+  environmentId: EnvironmentId;
+  machine: EnvironmentMachineKind;
+}) {
+  const colorByEnvironmentId = useEnvironmentColors();
+  return (
+    <EnvironmentMachineIcon
+      kind={props.machine}
+      color={colorByEnvironmentId.get(props.environmentId)}
+      aria-hidden="true"
+      className="size-4 shrink-0 text-secondary-label"
+    />
   );
 }

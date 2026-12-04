@@ -20834,8 +20834,8 @@
   "2188f8c4a49df39f": "pull request pr geführtes review leitfaden vorlieben geschmack prompt eigener",
   "461a015c5a76d153": "befehle skripte setup ausführen dev-server checkout worktree t3.json import",
   "fa837fdbe5649031": "verfolgte ordner multi repo arbeitsbereich code-workspace neu scannen ordner hinzufügen",
-  "56530cce23d87a06": "Umgebungssymbol",
-  "1101a5eddb2993e3": "rechner symbol seitenleiste mac mini studio laptop desktop server cloud vm",
+  "05112528644f279f": "Umgebungssymbol und -farbe",
+  "882ec9246abb6fea": "rechner symbol farbe tönung seitenleiste mac mini studio laptop desktop server cloud vm machine color",
   "5c848638dd4603b3": "ausschalten einschalten deaktivieren aktivieren lokaler server agenten nur remote neustart",
   "58a065da212cdd50": "Netzwerkzugriff",
   "9664d6196205ab00": "backend freigeben remote kopplung lokaler rechner schnittstellen host neustart",
@@ -22496,5 +22496,14 @@
         "other": [["count"], " weitere warten außerhalb dieses Filters."]
       }
     ]
-  ]
+  ],
+  "bf7ee388e8051c26": "Rot",
+  "a3921c3c3df7bc3e": "Orange",
+  "24e81849d820824b": "Gelb",
+  "55f14f75416d2d48": "Grün",
+  "209c00050b472693": "Türkis",
+  "77bf647f4187558e": "Blau",
+  "c923dfc43619766f": "Lila",
+  "a71ecd85155db750": "Pink",
+  "75962607760e93ed": "Standard"
 }

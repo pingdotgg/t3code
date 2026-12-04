@@ -14,7 +14,11 @@ import {
 } from "@t3tools/client-runtime/link-request";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { PeerLinkHealth } from "@t3tools/client-runtime/state/peerLinks";
-import { AuthAccessWriteScope, type EnvironmentId } from "@t3tools/contracts";
+import {
+  AuthAccessWriteScope,
+  resolveEnvironmentColor,
+  type EnvironmentId,
+} from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { useGT, useMessages, plural, part, n } from "gt-react";
@@ -2189,7 +2193,11 @@ const FleetScene = memo(function FleetScene({
                   dimmed && "opacity-60",
                 )}
               >
-                <EnvironmentMachineIcon kind={node.machine ?? "server"} className="size-3.5" />
+                <EnvironmentMachineIcon
+                  kind={node.machine ?? "server"}
+                  color={resolveEnvironmentColor(environment?.serverConfig ?? null)}
+                  className="size-3.5"
+                />
                 <span
                   aria-hidden
                   className={cn(

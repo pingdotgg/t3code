@@ -1,6 +1,7 @@
 import {
   type ClientSettings,
   type EnvironmentId,
+  resolveEnvironmentColor,
   resolveEnvironmentMachineKind,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
@@ -37,6 +38,7 @@ export function useEnvironmentLookups() {
               ? gt`${{ label: environment.label }} (Local)`
               : environment.label,
           machine: resolveEnvironmentMachineKind(environment.serverConfig),
+          color: resolveEnvironmentColor(environment.serverConfig),
         },
       ] as const;
     }),

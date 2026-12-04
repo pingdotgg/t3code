@@ -1,4 +1,4 @@
-import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
+import type { EnvironmentColor, EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
 
 import { m, type MessageResolver } from "../i18n/messages";
@@ -19,6 +19,7 @@ export interface CommandPaletteProjectLocation {
   readonly kind: "local" | "remote";
   readonly label: string;
   readonly machine: EnvironmentMachineKind;
+  readonly color: EnvironmentColor | null;
 }
 
 interface ProjectItemsInput {
@@ -112,6 +113,7 @@ function ProjectLocationDescription(props: {
     kind: "remote",
     label: gt({ context: "machine location" })`Remote`,
     machine: "server",
+    color: null,
   };
   return (
     <span className="flex min-w-0 items-center gap-1">
@@ -128,6 +130,7 @@ function ProjectLocationDescription(props: {
           <EnvironmentMachineIcon
             aria-hidden
             kind={location.machine}
+            color={location.color}
             className={COMMAND_PALETTE_META_ICON_CLASS}
           />
         ) : null}

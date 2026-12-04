@@ -20791,8 +20791,8 @@
   "2188f8c4a49df39f": "pull request pr revisão guiada guia preferências gosto prompt personalizado",
   "461a015c5a76d153": "comandos scripts setup executar servidor dev checkout worktree t3.json importar",
   "fa837fdbe5649031": "pastas rastreadas multi repo workspace code-workspace reescanear adicionar pasta",
-  "56530cce23d87a06": "Ícone do ambiente",
-  "1101a5eddb2993e3": "máquina glifo barra lateral mac mini studio notebook desktop servidor nuvem vm",
+  "05112528644f279f": "Ícone e cor do ambiente",
+  "882ec9246abb6fea": "máquina ícone cor tom barra lateral mac mini studio notebook desktop servidor nuvem vm machine color",
   "5c848638dd4603b3": "desligar ligar desativar ativar servidor local agentes só remoto reiniciar",
   "58a065da212cdd50": "Acesso à rede",
   "9664d6196205ab00": "expor backend remoto pareamento máquina local interfaces host reiniciar",
@@ -22445,5 +22445,14 @@
         "other": [["count"], " outras aguardam fora deste filtro."]
       }
     ]
-  ]
+  ],
+  "bf7ee388e8051c26": "Vermelho",
+  "a3921c3c3df7bc3e": "Laranja",
+  "24e81849d820824b": "Amarelo",
+  "55f14f75416d2d48": "Verde",
+  "209c00050b472693": "Verde-azulado",
+  "77bf647f4187558e": "Azul",
+  "c923dfc43619766f": "Roxo",
+  "a71ecd85155db750": "Rosa",
+  "75962607760e93ed": "Padrão"
 }

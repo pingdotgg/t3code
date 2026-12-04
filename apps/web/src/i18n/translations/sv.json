@@ -20648,8 +20648,8 @@
   "2188f8c4a49df39f": "pull request pr guidad granskning guide inställningar smak prompt anpassad",
   "461a015c5a76d153": "kommandon skript konfiguration kör dev-server utcheckning worktree t3.json importera",
   "fa837fdbe5649031": "spårade mappar multi repo arbetsyta code-workspace skanna om lägg till mapp",
-  "56530cce23d87a06": "Miljöns ikon",
-  "1101a5eddb2993e3": "dator symbol sidofält mac mini studio laptop skrivbord server moln vm",
+  "05112528644f279f": "Miljöns ikon och färg",
+  "882ec9246abb6fea": "maskin ikon färg ton sidofält mac mini studio bärbar dator stationär server moln vm machine color",
   "5c848638dd4603b3": "stäng av slå på inaktivera aktivera lokal server agenter bara fjärr starta om",
   "58a065da212cdd50": "Nätverksåtkomst",
   "9664d6196205ab00": "exponera backend fjärr parkoppling lokal dator gränssnitt värd starta om",
@@ -22268,5 +22268,14 @@
         "other": [["count"], " till väntar utanför det här filtret."]
       }
     ]
-  ]
+  ],
+  "bf7ee388e8051c26": "Röd",
+  "a3921c3c3df7bc3e": "Orange",
+  "24e81849d820824b": "Gul",
+  "55f14f75416d2d48": "Grön",
+  "209c00050b472693": "Blågrön",
+  "77bf647f4187558e": "Blå",
+  "c923dfc43619766f": "Lila",
+  "a71ecd85155db750": "Rosa",
+  "75962607760e93ed": "Standard"
 }

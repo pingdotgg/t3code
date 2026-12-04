@@ -122,6 +122,7 @@ it("keeps focus in the search box when a click picks a search result", async () 
           projectDisplayName={null}
           environmentLabel={null}
           environmentMachine="server"
+          environmentColor={null}
           providerEntryByInstanceId={new Map()}
           isHighlighted={false}
           isRouteActive={false}

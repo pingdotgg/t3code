@@ -10,6 +10,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { pullRequestDetailToVcsStatus } from "@t3tools/client-runtime/state/pull-requests";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
+  resolveEnvironmentColor,
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type ProjectId,
@@ -1251,6 +1252,7 @@ export function ThreadRowTrailingStatus({ thread }: { thread: SidebarThreadSumma
         >
           <EnvironmentMachineIcon
             kind={remoteMachine}
+            color={resolveEnvironmentColor(environment?.serverConfig ?? null)}
             className="size-3 text-muted-foreground/60"
           />
         </SharedTooltipTrigger>

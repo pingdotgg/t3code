@@ -25,7 +25,11 @@ import {
   formatWorkingDurationLabel,
   resolveThreadWorkingStartedAt,
 } from "@t3tools/client-runtime/state/models";
-import { type EnvironmentId, type EnvironmentMachineKind } from "@t3tools/contracts";
+import {
+  type EnvironmentColor,
+  type EnvironmentId,
+  type EnvironmentMachineKind,
+} from "@t3tools/contracts";
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { canSnooze, type SnoozePreset } from "@t3tools/client-runtime/state/thread-settled";
@@ -607,6 +611,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
   readonly projectIconFallbacks: ReadonlyArray<EnvironmentProject> | undefined;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
+  readonly environmentColor?: EnvironmentColor | null | undefined;
   readonly pane?: "screen" | "sidebar";
   readonly showPendingDivider: boolean;
   readonly showTrailingDivider?: boolean;
@@ -770,6 +775,7 @@ export const ThreadListV2PendingRow = memo(function ThreadListV2PendingRow(props
           {props.environmentLabel && props.environmentMachine ? (
             <EnvironmentMachineSymbol
               kind={props.environmentMachine}
+              color={selected ? null : props.environmentColor}
               size={machineIconSize}
               tintColorClassName={
                 selected
@@ -907,6 +913,7 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
   readonly providerInstance: ThreadRowProviderInstance | null;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind;
+  readonly environmentColor?: EnvironmentColor | null | undefined;
   readonly rowLayout: SidebarRowLayout;
   readonly pane?: "screen" | "sidebar";
   readonly showTrailingDivider?: boolean;
@@ -1587,6 +1594,8 @@ export const ThreadListV2Row = memo(function ThreadListV2Row(props: {
       : null,
     environmentLabel: props.environmentLabel,
     environmentMachine: props.environmentMachine,
+    // The selected row's fill sets its own icon tint.
+    environmentColor: selected ? null : props.environmentColor,
     agents: providerInstance
       ? {
           instance: providerInstance,
@@ -1917,6 +1926,7 @@ export interface ThreadRowItemContent {
   readonly pullRequestAction?: { readonly label: string; readonly onPress: () => void } | null;
   readonly environmentLabel: string | null;
   readonly environmentMachine?: EnvironmentMachineKind | undefined;
+  readonly environmentColor?: EnvironmentColor | null | undefined;
   readonly agents: {
     readonly instance: ThreadRowProviderInstance;
     readonly iconUrl: string | null | undefined;
@@ -1980,6 +1990,7 @@ export function threadRowItemNode(
           {content.environmentMachine ? (
             <EnvironmentMachineSymbol
               kind={content.environmentMachine}
+              color={content.environmentColor}
               size={metrics.machineIconSize}
               tintColorClassName={tone.icon}
             />

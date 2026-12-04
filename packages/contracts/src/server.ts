@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { AcpRegistryUrlAuthAction } from "./acpRegistry.ts";
 import {
+  type EnvironmentColor,
   type EnvironmentMachineKind,
   ExecutionEnvironmentDescriptor,
   ServerSelfUpdateMethod,
@@ -818,6 +819,12 @@ export function resolveEnvironmentMachineKind(
   } | null,
 ): EnvironmentMachineKind {
   return config?.settings?.environmentIcon ?? config?.environment.platform.machine ?? "server";
+}
+
+export function resolveEnvironmentColor(
+  config: { readonly settings?: Pick<ServerSettings, "environmentColor"> } | null,
+): EnvironmentColor | null {
+  return config?.settings?.environmentColor ?? null;
 }
 
 const ServerUpsertKeybindingReplaceTarget = Schema.Struct({
