@@ -778,9 +778,7 @@ function ChatWithFind(props: { branchOpens: string[]; steps: number[] }) {
   return (
     <>
       <textarea aria-label="Composer" />
-      <div role="search">
-        <input aria-label="Search threads" />
-      </div>
+      <input type="search" aria-label="Search threads" />
       <ThreadFindBar
         open
         query="needle"
@@ -803,6 +801,7 @@ function ChatWithFind(props: { branchOpens: string[]; steps: number[] }) {
 it("steps an open find on Mod+G and Mod+Shift+G ahead of the branch picker chord", async () => {
   // appInit installs the command dispatcher before any chat mounts.
   using _dispatcher = { [Symbol.dispose]: registerCommands({}) };
+  const mod = navigator.platform.toLowerCase().includes("mac") ? "Meta" : "Control";
   const branchOpens: string[] = [];
   const steps: number[] = [];
   await using _screen = await render(
@@ -811,14 +810,14 @@ it("steps an open find on Mod+G and Mod+Shift+G ahead of the branch picker chord
   );
   await expect.element(page.getByRole("searchbox", { name: "Find in thread" })).toHaveFocus();
 
-  await userEvent.keyboard("{Control>}g{/Control}");
-  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
+  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
   await userEvent.click(page.getByRole("textbox", { name: "Composer" }));
-  await userEvent.keyboard("{Control>}{Shift>}G{/Shift}{/Control}");
+  await userEvent.keyboard(`{${mod}>}{Shift>}G{/Shift}{/${mod}}`);
   expect(steps).toEqual([1, -1, -1]);
   expect(branchOpens).toEqual([]);
 
-  await userEvent.click(page.getByRole("textbox", { name: "Search threads" }));
-  await userEvent.keyboard("{Control>}g{/Control}");
+  await userEvent.click(page.getByRole("searchbox", { name: "Search threads" }));
+  await userEvent.keyboard(`{${mod}>}g{/${mod}}`);
   expect(steps).toEqual([1, -1, -1]);
 });

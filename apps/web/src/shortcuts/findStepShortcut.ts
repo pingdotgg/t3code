@@ -3,6 +3,8 @@ import { findStepFromShortcut } from "../keybindings";
 import { isTerminalFocused } from "../lib/terminalFocus";
 import { registerCommands } from "./dispatcher";
 
+const SEARCH_FIELD_SELECTOR = '[role="search"], [role="searchbox"], input[type="search"]';
+
 /**
  * Steps an open find bar on Mod+G and Mod+Shift+G from anywhere but the terminal or another
  * search field. Capture phase, so the chord wins over the chat's Mod+Shift+G branch picker.
@@ -16,7 +18,8 @@ export function useFindStepShortcut(
     if (event.isComposing || event.keyCode === 229) return false;
     const delta = findStepFromShortcut(event);
     if (delta === null) return false;
-    const search = event.target instanceof Element ? event.target.closest('[role="search"]') : null;
+    const search =
+      event.target instanceof Element ? event.target.closest(SEARCH_FIELD_SELECTOR) : null;
     const owned = search === null ? !isTerminalFocused() : barRef.current?.contains(search);
     if (!owned) return false;
     event.preventDefault();
