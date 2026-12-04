@@ -1,5 +1,6 @@
 import * as NodeModule from "node:module";
 import * as NodeNet from "node:net";
+import * as NodeTls from "node:tls";
 
 import type * as Undici from "undici";
 
@@ -54,6 +55,29 @@ export function ignoreMacosTypeOfServiceEinval(
       throw error;
     }
   };
+}
+
+type CaStore = {
+  getCACertificates: typeof NodeTls.getCACertificates;
+  setDefaultCACertificates?: typeof NodeTls.setDefaultCACertificates | undefined;
+};
+
+/**
+ * Node trusts only its bundled roots, so a TLS-inspecting proxy whose CA is in the OS store
+ * (as `gh` and curl honor) fails every in-process fetch. Same as --use-system-ca, but at runtime.
+ */
+export function trustSystemCertificates(tls: CaStore = NodeTls): void {
+  const current = tls.getCACertificates("default");
+  // --use-openssl-ca roots are not enumerable; replacing the list would discard them.
+  if (current.length === 0) return;
+  const ca = [...new Set([...current, ...tls.getCACertificates("system")])];
+  if (tls.setDefaultCACertificates) {
+    tls.setDefaultCACertificates(ca);
+    return;
+  }
+  // Node 22.16-22.18 and 23 cannot replace the default store at runtime, so hand fetch the list.
+  const undici = requireUndici("undici") as typeof Undici;
+  undici.setGlobalDispatcher(new undici.Agent({ allowH2: false, connect: { ca } }));
 }
 
 /**
