@@ -43,8 +43,10 @@ const inputFromSettings = Effect.fn("cli.workspaceMcp.inputFromSettings")(functi
   flags: CliAuthLocationFlags,
   rerun: string,
 ) {
+  // The check only reads: preparing directories would create them and prune pending attachments.
   const config = yield* resolveCliAuthConfig(flags, yield* GlobalFlag.LogLevel, {
     quietLogs: true,
+    prepareDirectories: false,
   });
   const configurationFailed = (what: string) =>
     new WorkspaceMcpSmokeFailed({

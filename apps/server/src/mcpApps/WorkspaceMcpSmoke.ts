@@ -130,10 +130,17 @@ export const smokeWorkspaceMcp = Effect.fn("WorkspaceMcpSmoke.run")(function* (
   const host = endpoint.hostLabel;
   const cfg: WorkspaceMcpClient.McpEndpointConfig = { ...endpoint, token };
   // Error text can quote a request; the token and the URL's query string stay out of messages.
-  const scrub = (text: string) => {
-    const withoutToken = text.replaceAll(token, "<token>");
-    return parsed.search === "" ? withoutToken : withoutToken.replaceAll(parsed.search, "");
-  };
+  // A transport error quotes the URL as typed, which can differ from the normalized `search`.
+  const queryAt = input.url.indexOf("?");
+  const queries = [
+    queryAt === -1 ? "" : input.url.slice(queryAt).replace(/\/+$/, ""),
+    parsed.search,
+  ].filter((query) => query !== "");
+  const scrub = (text: string) =>
+    queries.reduce(
+      (scrubbed, query) => scrubbed.replaceAll(query, ""),
+      text.replaceAll(token, "<token>"),
+    );
   let reached: Exclude<WorkspaceMcpSmokePhase, "configuration"> = "connect";
   const failed = (
     what: string,

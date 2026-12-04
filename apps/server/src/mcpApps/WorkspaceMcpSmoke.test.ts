@@ -108,6 +108,13 @@ it.effect("fails in connect when nothing listens at the URL", () =>
     assert.equal(failed.phase, "connect");
     assert.include(failed.message, "127.0.0.1:9");
     assert.notInclude(failed.message, TOKEN);
+
+    const unescapedQuery = yield* smokeWorkspaceMcp({
+      url: "http://127.0.0.1:9/?team=secret value",
+      token: Redacted.make(TOKEN),
+    }).pipe(Effect.flip, Effect.provide(FetchHttpClient.layer));
+    assert.equal(unescapedQuery.phase, "connect");
+    assert.notInclude(unescapedQuery.message, "secret");
   }),
 );
 
