@@ -68,12 +68,16 @@ const ForkBotItemDue = Schema.String.check(
   Schema.makeFilter((value) => !Number.isNaN(Date.parse(value)) || "Not a real date"),
 );
 
-const DAY_MS = 24 * 60 * 60 * 1_000;
-
-/** When an item falls due: a bare date runs to the end of the day it names. */
+/** When an item falls due: a bare date runs to the end of that local day. */
 export function forkBotItemDueMs(due: string): number {
-  const ms = Date.parse(due);
-  return /^\d{4}-\d{2}-\d{2}$/.test(due) ? ms + DAY_MS - 1 : ms;
+  const dateOnly = /^(\d{4})-(\d{2})-(\d{2})$/.exec(due);
+  if (!dateOnly) return Date.parse(due);
+  return DateTime.toEpochMillis(
+    DateTime.makeZonedUnsafe(`${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}T23:59:59.999`, {
+      timeZone: DateTime.zoneMakeLocal(),
+      adjustForTimeZone: true,
+    }),
+  );
 }
 
 /** One thing in the user's queue: a decision only they can make, or an act only they can do. */

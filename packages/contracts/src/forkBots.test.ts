@@ -1,7 +1,12 @@
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { type ForkBotItem, forkBotReport, forkBotShellReport } from "./forkBots.ts";
+import {
+  type ForkBotItem,
+  forkBotItemDueMs,
+  forkBotReport,
+  forkBotShellReport,
+} from "./forkBots.ts";
 
 const NOW = DateTime.makeUnsafe("2026-12-03T12:00:00.000Z");
 const item = (id: string, kind: ForkBotItem["kind"], due?: string): ForkBotItem => ({
@@ -46,5 +51,19 @@ describe("forkBotReport", () => {
         NOW,
       ).due,
     ).toBe(true);
+  });
+
+  it("ends a bare due date at the end of that local day, not the UTC day", () => {
+    const localEnd = DateTime.toEpochMillis(
+      DateTime.makeZonedUnsafe("2026-12-05T23:59:59.999", {
+        timeZone: DateTime.zoneMakeLocal(),
+        adjustForTimeZone: true,
+      }),
+    );
+    expect(forkBotItemDueMs("2026-12-05")).toBe(localEnd);
+    const utcEnd = Date.parse("2026-12-05T23:59:59.999Z");
+    if (localEnd !== utcEnd) {
+      expect(forkBotItemDueMs("2026-12-05")).not.toBe(utcEnd);
+    }
   });
 });
