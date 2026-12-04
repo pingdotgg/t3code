@@ -113,6 +113,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     const mergeMs = facts?.state === "merged" ? parseMs(endedAtOf(facts)) : null;
     const linkedAtMs = parseMs(link.linkedAt);
     if (mergeMs !== null && linkedAtMs !== null && mergeMs < linkedAtMs) return [];
+    const watched = link.watch !== undefined;
     const view: SmartCleanupPullRequest = {
       url: link.url,
       repository: link.repository,
@@ -129,7 +130,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
               ? nowIso
               : DateTime.formatIso(DateTime.makeUnsafe(fresh.observedAt)),
     };
-    return [{ facts, view }];
+    return [{ facts, view, watched }];
   });
 
   const decide = (): {
@@ -140,23 +141,30 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
   } => {
     if (thread.handoff?.state === "departed") return { reason: "moved" };
     // A reason about the thread's pull requests as a set names the one, when there is only one.
-    const soleLink = links.length === 1 ? links[0] : undefined;
+    const sole = (among: typeof links) => (among.length === 1 ? among[0] : undefined);
     // The snooze rule reads the shell, which can show a cancelled follow-up in front of the
     // failed run. Given the failure itself, one that came after the snooze still wakes the thread.
     const failedRunAt = input.openWork?.failedRunAt ?? null;
+    // The shell still lists a link card whose run the user rewound. It asks nothing now.
+    const linkCard = input.openWork?.linkRequest ?? null;
+    const request =
+      linkCard?.rewound === true && thread.pendingRuntimeRequest?.id === linkCard.id
+        ? null
+        : thread.pendingRuntimeRequest;
     const snoozed = isSnoozed(
-      failedRunAt === null
-        ? thread
-        : { ...thread, status: "failed", latestRunCompletedAt: failedRunAt },
+      {
+        ...thread,
+        pendingRuntimeRequest: request,
+        ...(failedRunAt === null ? {} : { status: "failed", latestRunCompletedAt: failedRunAt }),
+      },
       nowMs,
     );
-    const request = thread.pendingRuntimeRequest;
     // A snooze that outlasts a question means the user chose to answer it later. A run blocked
     // on that question only waits. One that asked without a wait is still at work: an async
     // question, or a link card, which the shell lists as blocking.
     const snoozedRequest = request !== null && snoozed;
     const runWaitsOnSnooze =
-      snoozedRequest && request.blocking !== false && request.id !== input.openWork?.linkRequestId;
+      snoozedRequest && request.blocking !== false && request.id !== linkCard?.id;
     if (request !== null && !snoozedRequest) {
       return {
         reason: request.kind === "user_input" ? "question" : "approval",
@@ -186,7 +194,9 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     }
     if (thread.hasActionableProposedPlan) return { reason: "proposed_plan" };
     const tasks = thread.pendingBackgroundTasks ?? [];
-    if (tasks.some(isPullRequestWatchTask)) return { reason: "pull_request_watch", link: soleLink };
+    if (tasks.some(isPullRequestWatchTask)) {
+      return { reason: "pull_request_watch", link: sole(links.filter((link) => link.watched)) };
+    }
     // A monitor outlives the run that answered its last line. The shell loses that run behind
     // a follow-up cancelled before it started.
     const wakeRun =
@@ -207,7 +217,16 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
       recovery.runId === thread.latestRunId &&
       recovery.resetAt === thread.usageLimitResetAt
     ) {
-      return { reason: "usage_limit_reset", at: parseUtc(recovery.resetAt) };
+      // The recovery worker waits for a snooze that outlasts the reset.
+      const resetMs = parseMs(recovery.resetAt);
+      const snoozedPastReset =
+        snoozed &&
+        thread.snoozedUntil != null &&
+        resetMs !== null &&
+        DateTime.toEpochMillis(thread.snoozedUntil) > resetMs;
+      if (!snoozedPastReset) {
+        return { reason: "usage_limit_reset", at: parseUtc(recovery.resetAt) };
+      }
     }
     // Before a failure: a snooze set after it holds, and one set before it does not.
     if (snoozed) return { reason: "snoozed", at: thread.snoozedUntil };
@@ -254,16 +273,22 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
         ? { reason: "pull_request_open", link: open[0] }
         : { reason: "approved", link: approved };
     }
-    // Every link merged. A merge with no recorded time proves nothing about its order.
+    // Every link merged. A merge with no recorded time proves nothing about its order. Nor does
+    // any merge after a rewind: the shell then reports no background work, so a subagent an
+    // earlier run left running is unknown here.
     const mergedAtMs = links.map((link) => parseMs(link.view.endedAt));
-    if (mergedAtMs.length > 0 && mergedAtMs.every((ms) => ms !== null)) {
+    if (
+      thread.status !== "rolled_back" &&
+      mergedAtMs.length > 0 &&
+      mergedAtMs.every((ms) => ms !== null)
+    ) {
       // Every merge has to follow the last request: a later merge does not vouch for an earlier
       // one, and a message after a merge is a request no recorded result covers.
       if (Math.min(...mergedAtMs) >= DateTime.toEpochMillis(requestAt ?? thread.createdAt)) {
         return {
           reason: protections.length > 0 ? "protected" : "pull_request_merged",
           at: DateTime.makeUnsafe(Math.max(...mergedAtMs)),
-          link: soleLink,
+          link: sole(links),
         };
       }
     }

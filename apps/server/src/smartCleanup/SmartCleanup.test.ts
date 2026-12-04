@@ -571,7 +571,39 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             },
           },
           "running",
-          { openWork: { linkRequestId: RuntimeRequestId.make("link-card") } },
+          { openWork: { linkRequest: { id: RuntimeRequestId.make("link-card"), rewound: false } } },
+        ],
+        [
+          "a link card in a run the user rewound asks nothing",
+          {
+            ...merged,
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("link-card"),
+              kind: "user_input",
+              createdAt: now,
+              blocking: true,
+              userOnly: true,
+            },
+          },
+          "pull_request_merged",
+          { openWork: { linkRequest: { id: RuntimeRequestId.make("link-card"), rewound: true } } },
+        ],
+        [
+          "after a rewind the shell reports no background work, so a merge proves nothing",
+          { ...merged, status: "rolled_back" },
+          "no_recorded_outcome",
+        ],
+        [
+          "a snooze that outlasts the limit reset is what the thread waits for",
+          {
+            status: "failed",
+            lastErrorClass: "usage_limit",
+            usageLimitResetAt: resetAt,
+            limitRecovery: { runId: base.latestRunId!, resetAt, autoResume: true },
+            snoozedAt: now,
+            snoozedUntil: DateTime.add(now, { days: 1 }),
+          },
+          "snoozed",
         ],
         [
           "a monitor outlives the run that answered its last line",
@@ -805,7 +837,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             failedRunAt: null,
             backgroundWakeRun: false,
             waitingCard: false,
-            linkRequestId: null,
+            linkRequest: null,
             // The base thread's own request, five hours ago.
             request: { messageId: MessageId.make("request"), at: hoursAgo(5) },
             ...extra?.openWork,
@@ -828,6 +860,32 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         openWork: undefined,
       });
       assert.equal(twoOpen.reasonPullRequestUrl, "https://github.com/acme/app/pull/8");
+      // A watch names the watched pull request, not another one the thread links.
+      const watch: NonNullable<ThreadPullRequestLink["watch"]> = {
+        startedAt: DateTime.formatIso(hoursAgo(1)),
+        headSha: null,
+        failedChecks: [],
+        passed: false,
+        passedChecks: [],
+        remarksThrough: DateTime.formatIso(hoursAgo(1)),
+        remarkIds: [],
+        conflicting: false,
+        wakes: 0,
+      };
+      const watching = assessThread({
+        thread: {
+          ...base,
+          pullRequests: [
+            link("open"),
+            { ...link("open"), number: 8, url: "https://github.com/acme/app/pull/8", watch },
+          ],
+          pendingBackgroundTasks: [{ taskId: "pull-request-watch:8", kind: "background_task" }],
+        },
+        nowMs,
+        openWork: undefined,
+      });
+      assert.equal(watching.reason, "pull_request_watch");
+      assert.equal(watching.reasonPullRequestUrl, "https://github.com/acme/app/pull/8");
       // A reason about the pull requests as a set names the one, when the thread has only one.
       const ready = assessThread({ thread: { ...base, ...merged }, nowMs, openWork: undefined });
       assert.equal(ready.reasonPullRequestUrl, link("merged").url);
@@ -846,7 +904,6 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       const cleanup = yield* SmartCleanup.SmartCleanup;
       const parent = yield* createThread("parent", { pullRequests: [link("open")] });
       yield* completeRun(parent);
-      yield* rewindRun(parent);
       const rewound = yield* createThread("rewound", { pullRequests: [link("merged")] });
       yield* completeRun(rewound);
       yield* leaveCard(
@@ -854,6 +911,14 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         { type: "handoff_request", handoffStatus: "pending" },
         hoursAgo(3),
         yield* rewindRun(rewound),
+      );
+      const linkRewound = yield* createThread("link-rewound", { pullRequests: [link("merged")] });
+      yield* completeRun(linkRewound);
+      yield* leaveCard(
+        linkRewound,
+        { type: "link_request", reason: "Use the laptop", linkStatus: "pending" },
+        hoursAgo(3),
+        yield* rewindRun(linkRewound),
       );
       const held = yield* createThread("held", { pullRequests: [link("merged")] });
       yield* completeRun(held);
@@ -917,11 +982,18 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       const reasonOf = (threadId: ThreadId) =>
         report.rows.find((row) => row.threadId === threadId)?.reason;
       const store = yield* ProjectionStore.ProjectionStoreV2;
-      const facts = yield* store.getOpenWorkFacts([monitored, held]);
+      const facts = yield* store.getOpenWorkFacts([monitored, held, linkRewound]);
       assert.isTrue(facts.get(monitored)?.backgroundWakeRun);
       assert.isFalse(facts.get(held)?.backgroundWakeRun);
-      // A card in a run the user rewound is gone from the conversation, so it asks nothing.
-      assert.equal(reasonOf(rewound), "pull_request_merged");
+      // A card in a run the user rewound is gone from the conversation, so it asks nothing. The
+      // rewind itself leaves the thread not proven, and its reply is not quoted.
+      assert.equal(reasonOf(rewound), "no_recorded_outcome");
+      assert.equal(reasonOf(linkRewound), "no_recorded_outcome");
+      assert.isTrue(facts.get(linkRewound)?.linkRequest?.rewound);
+      assert.equal(
+        (yield* cleanup.inspect({ threadId: rewound })).reply?.text,
+        "Uploads are now deduplicated.",
+      );
       // A link card asks only until the user writes again; its row still says `waiting`.
       assert.equal(reasonOf(linkAsks), "question");
       assert.equal(reasonOf(linkPassed), "pull_request_merged");

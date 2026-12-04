@@ -164,28 +164,33 @@ describe("buildSmartCleanupView", () => {
 });
 
 describe("visibleSmartCleanupRows", () => {
-  it("leaves out a thread the tag filter hides, and the nested threads under it", () => {
+  it("lists only loaded, shown threads and the nested threads under them", () => {
     const rows = new Map(
       [
         row("hidden", "pull_request_merged"),
-        // Idle subagents are not in the live list, so only their parent names them hidden.
-        row("child", "follows_parent", "hidden"),
-        row("grandchild", "question", "child"),
+        // Idle subagents are not in the live list, so they follow the thread above them.
+        row("hidden-child", "follows_parent", "hidden"),
+        row("hidden-grandchild", "question", "hidden-child"),
         row("shown", "pull_request_merged"),
+        row("shown-child", "follows_parent", "shown"),
+        // Archived on another device: no longer loaded, so it can be a hidden thread.
+        row("gone", "pull_request_merged"),
       ].map((entry) => [entry.threadId, entry] as const),
     );
-    const isHidden = (threadId: ThreadId) => threadId === "hidden";
+    const standingOf = (threadId: ThreadId) =>
+      threadId === "hidden" ? "hidden" : threadId === "shown" ? "shown" : "absent";
+    const visible = visibleSmartCleanupRows(rows, standingOf);
 
-    expect([...visibleSmartCleanupRows(rows, isHidden).keys()]).toEqual(["shown"]);
+    expect([...visible.keys()]).toEqual(["shown", "shown-child"]);
     // A hidden thread that is still active is not news either.
     expect(
       smartCleanupLiveDelta(
-        visibleSmartCleanupRows(rows, isHidden),
+        visible,
         new Map([
           [ThreadId.make("hidden"), thread()],
           [ThreadId.make("shown"), thread()],
         ]),
-        isHidden,
+        (threadId) => threadId === "hidden",
       ),
     ).toEqual({ changed: [], arrivals: 0 });
   });

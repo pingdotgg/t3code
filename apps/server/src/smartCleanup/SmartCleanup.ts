@@ -25,9 +25,6 @@ import {
 import { assessThread } from "./assessThread.ts";
 
 const EXCERPT_CHARACTERS = 400;
-/** A reply can end on empty messages, and a rewind leaves some behind, so several are read. */
-const RECENT_REPLIES = 20;
-
 const excerptOf = (
   message: OrchestrationV2ConversationMessage | undefined,
 ): SmartCleanupExcerpt | null =>
@@ -155,21 +152,11 @@ const make = Effect.gen(function* () {
         requestId === undefined
           ? undefined
           : (yield* projections.getMessagesById(input.threadId, [requestId])).get(requestId);
-      const recent = yield* projections.getThreadRecords(input.threadId, ["messages", "runs"], {
-        messageRoles: ["assistant"],
-        recentMessageLimit: RECENT_REPLIES,
-        runStatuses: ["rolled_back"],
-      });
-      // A rewind takes a run's messages out of the conversation, so they are not quoted.
-      const rewound = new Set(recent.runs.map((run) => run.id));
-      const reply = recent.messages.findLast(
-        (message) =>
-          message.text.trim() !== "" && (message.runId === null || !rewound.has(message.runId)),
-      );
+      const reply = yield* projections.getLastReply(input.threadId);
       return {
         row,
         request: excerptOf(request),
-        reply: excerptOf(reply),
+        reply: excerptOf(reply ?? undefined),
       };
     },
     (effect, input) =>

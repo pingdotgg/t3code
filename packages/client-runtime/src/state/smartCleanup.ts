@@ -112,24 +112,29 @@ export function mergeSmartCleanupRows(
   return rows;
 }
 
+/** A thread in the loaded list is shown or hidden by the tag filter. Others are absent. */
+export type SmartCleanupThreadStanding = "shown" | "hidden" | "absent";
+
 /**
- * Rows the tag filter leaves visible. A nested row follows its parent, as in the sidebar: the
- * live list omits idle subagents, so the hidden set alone does not name them.
+ * Rows to list while a tag filter is on: those whose thread is loaded and shown. The list omits
+ * idle subagents, so an absent nested row follows the thread it is nested under. An absent listed
+ * thread (archived on another device) can be a hidden one, so it is left out.
  */
 export function visibleSmartCleanupRows(
   rows: ReadonlyMap<ThreadId, SmartCleanupRow>,
-  isHidden: (threadId: ThreadId) => boolean,
+  standingOf: (threadId: ThreadId) => SmartCleanupThreadStanding,
 ): ReadonlyMap<ThreadId, SmartCleanupRow> {
   // The step count ends a malformed parent cycle.
-  const hidden = (row: SmartCleanupRow, steps: number): boolean => {
-    if (isHidden(row.threadId)) return true;
+  const shown = (row: SmartCleanupRow, steps: number): boolean => {
+    const own = standingOf(row.threadId);
+    if (own !== "absent") return own === "shown";
     if (row.parentThreadId === null || steps > rows.size) return false;
-    if (isHidden(row.parentThreadId)) return true;
+    const above = standingOf(row.parentThreadId);
+    if (above !== "absent") return above === "shown";
     const parent = rows.get(row.parentThreadId);
-    return parent !== undefined && hidden(parent, steps + 1);
+    return parent !== undefined && shown(parent, steps + 1);
   };
-  const visible = new Map([...rows].filter(([, row]) => !hidden(row, 0)));
-  return visible.size === rows.size ? rows : visible;
+  return new Map([...rows].filter(([, row]) => shown(row, 0)));
 }
 
 /**
@@ -230,8 +235,10 @@ export function createSmartCleanupAtoms<R, E>(
     ) => Atom.Atom<ReadonlyMap<ThreadId, OrchestrationV2ThreadShell>>;
     /** False until the environment's thread list has arrived, when an empty list means nothing. */
     readonly liveThreadsLoadedAtom: (environmentId: EnvironmentId) => Atom.Atom<boolean>;
-    /** Keys of the threads the tag filter hides. The report lists none of them. */
+    /** Keys of the loaded threads the tag filter hides. The report lists none of them. */
     readonly hiddenThreadKeysAtom: Atom.Atom<ReadonlySet<string>>;
+    /** Some environment hides tags, so a thread that is not loaded can be a hidden one. */
+    readonly tagFilterActiveAtom: Atom.Atom<boolean>;
   },
 ) {
   // Never cached or persisted: closing the report drops it, and opening it reads again.
@@ -306,7 +313,7 @@ export function createSmartCleanupAtoms<R, E>(
   );
 
   /** Null until the environment's report arrives. */
-  const rowsAtom = Atom.family((environmentId: EnvironmentId) =>
+  const mergedRowsAtom = Atom.family((environmentId: EnvironmentId) =>
     Atom.make((get) => {
       const result = get(reportAtom(environmentId));
       const current = AsyncResult.getOrElse(result, () => null);
@@ -319,9 +326,49 @@ export function createSmartCleanupAtoms<R, E>(
       const own = Array.from(get(inspectedAtom).values())
         .filter((entry) => entry.environmentId === environmentId && entry.generatedAtMs === stamp)
         .map((entry) => [entry.threadId, entry.result] as const);
-      return visibleSmartCleanupRows(
-        mergeSmartCleanupRows(current, own),
-        get(hiddenAtom(environmentId)),
+      return mergeSmartCleanupRows(current, own);
+    }),
+  );
+
+  // The rows to list while a tag filter is on, or null while none is. The live list changes on
+  // every streaming tick; this only when a row comes or goes.
+  const visibleIdsAtom = Atom.family((environmentId: EnvironmentId) => {
+    let previous: ReadonlyArray<ThreadId> = [];
+    return Atom.make((get) => {
+      const rows = get(mergedRowsAtom(environmentId));
+      if (rows === null || !get(options.tagFilterActiveAtom)) return null;
+      const hidden = get(options.hiddenThreadKeysAtom);
+      // Until the list loads, no thread is known to be shown.
+      const live = get(options.liveThreadsLoadedAtom(environmentId))
+        ? get(options.liveThreadsAtom(environmentId))
+        : null;
+      const next =
+        live === null
+          ? []
+          : Array.from(
+              visibleSmartCleanupRows(rows, (threadId) =>
+                !live.has(threadId)
+                  ? "absent"
+                  : hidden.has(threadKey({ environmentId, threadId }))
+                    ? "hidden"
+                    : "shown",
+              ).keys(),
+            );
+      if (!arrayElementsEqual(previous, next)) previous = next;
+      return previous;
+    });
+  });
+
+  const rowsAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      const rows = get(mergedRowsAtom(environmentId));
+      const visible = get(visibleIdsAtom(environmentId));
+      if (rows === null || visible === null) return rows;
+      return new Map(
+        visible.flatMap((threadId) => {
+          const row = rows.get(threadId);
+          return row === undefined ? [] : [[threadId, row] as const];
+        }),
       );
     }),
   );
