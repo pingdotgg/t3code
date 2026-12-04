@@ -19,7 +19,10 @@ import {
   ACP_RAW_INPUT_PATH_KEYS,
   acpChangedPathsOfToolCall,
 } from "@t3tools/provider-acp/server/clientPolicy";
-import type { AcpAdapterV2Flavor } from "@t3tools/provider-acp/server/adapter";
+import type {
+  AcpAdapterV2Flavor,
+  AcpPromptSteerBoundary,
+} from "@t3tools/provider-acp/server/adapter";
 import { parseElicitationForm } from "@t3tools/provider-acp/server/elicitationForm";
 import {
   extractMcpToolCallIdentity,
@@ -809,8 +812,17 @@ export function normalizeAntigravityToolCall(
       ...(exitCode !== undefined ? { exitCode } : {}),
     };
   }
+  // agy reports run_command as completed even when the shell exits non-zero.
+  const status =
+    kind === "execute" &&
+    toolCall.status === "completed" &&
+    exitCode !== undefined &&
+    exitCode !== 0
+      ? "failed"
+      : toolCall.status;
   const normalized: AcpToolCallState = {
     ...toolCall,
+    ...(status !== undefined ? { status } : {}),
     ...(kind !== undefined ? { kind } : {}),
     ...(command !== undefined ? { command } : {}),
     ...(toolCall.title !== undefined ? { title: boundText(toolCall.title) } : {}),
@@ -1127,4 +1139,58 @@ export function antigravityToolMayChangeOutlivingSubagents(toolCall: AcpToolCall
 export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | undefined {
   const output = toolCall.data.rawOutput;
   return typeof output === "string" && output.trim() ? boundText(output.trim()) : undefined;
+}
+
+/**
+ * Antigravity ends each model reply with `usage_update`. When a prompt-steer arrives while a
+ * reply is in flight, `agy acp` can finish that reply first and then handle the steer in a
+ * follow-up reply within the same turn.
+ */
+export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
+  let replyOpen = false;
+  return {
+    onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
+      if (!replyOpen && !hasPendingSteers && hasAssistantReply) {
+        return "finalize_prior_reply";
+      }
+      if (replyOpen || hasPendingSteers || !previousPromptSettled) {
+        return "defer";
+      }
+      return "none";
+    },
+    onSessionUpdate: ({
+      notification,
+      ingestsOutput,
+      hasPendingSteers,
+      hasCompletedPreSteerReply,
+      isKnownToolCall,
+    }) => {
+      const update = notification.update;
+      if (update.sessionUpdate === "usage_update") {
+        replyOpen = false;
+        return hasPendingSteers ? "mark_reply_complete" : "none";
+      }
+      if (
+        !ingestsOutput ||
+        ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
+          isKnownToolCall)
+      ) {
+        return "none";
+      }
+      replyOpen = true;
+      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+    },
+    onPermissionRequest: ({ hasPendingSteers, hasCompletedPreSteerReply, isKnownToolCall }) => {
+      if (isKnownToolCall) return "none";
+      replyOpen = true;
+      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+    },
+    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
+      replyOpen = true;
+      return hasCompletedPreSteerReply && hasPendingSteers ? "release_deferred" : "none";
+    },
+    onReplyResumed: () => {
+      replyOpen = true;
+    },
+  };
 }

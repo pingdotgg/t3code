@@ -1,3 +1,5 @@
+import "~/index.css";
+
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -104,4 +106,59 @@ it("keeps typing in the search after clicking an option toggle", async () => {
   await expect.element(matchCase).toHaveFocus();
   await userEvent.keyboard(" ");
   await expect.element(matchCase).toHaveAttribute("aria-pressed", "false");
+});
+
+it("does not scroll the results when the pointer lands on a partly hidden row", async () => {
+  const previous = { ...search };
+  search.matches = Array.from({ length: 40 }, (_, index) => ({
+    path: "a.ts",
+    lineNumber: index + 1,
+    lineContent: `const value${index} = ${index};`,
+    matchRanges: [],
+  }));
+
+  try {
+    await using screen = await render(
+      <div className="flex h-105 flex-col overflow-hidden" data-testid="search-host">
+        <ProjectContentSearchDialog onOpenChange={vi.fn()} />
+      </div>,
+    );
+
+    const host = screen.getByTestId("search-host");
+    const viewport = screen.container.querySelector<HTMLElement>(
+      '[data-slot="scroll-area-viewport"]',
+    );
+    if (!viewport) throw new Error("Expected scroll-area-viewport");
+    expect(viewport.scrollTop).toBe(0);
+
+    const rows = Array.from(
+      viewport.querySelectorAll<HTMLButtonElement>("section button[type='button']"),
+    );
+    const viewportBottom = viewport.getBoundingClientRect().bottom;
+    const clippedIndex = rows.findIndex((row) => {
+      const rect = row.getBoundingClientRect();
+      return rect.top < viewportBottom - 4 && rect.bottom > viewportBottom;
+    });
+    expect(clippedIndex).toBeGreaterThan(0);
+
+    const clippedRow = rows[clippedIndex]!;
+    await userEvent.hover(host, {
+      position: {
+        x: 24,
+        y: Math.floor(
+          (clippedRow.getBoundingClientRect().top + viewportBottom) / 2 -
+            host.element().getBoundingClientRect().top,
+        ),
+      },
+    });
+    expect(clippedRow.classList.contains("bg-accent")).toBe(true);
+    expect(viewport.scrollTop).toBe(0);
+
+    await userEvent.hover(page.getByRole("combobox"));
+    await userEvent.keyboard("{ArrowDown}");
+    expect(rows[clippedIndex + 1]!.classList.contains("bg-accent")).toBe(true);
+    expect(viewport.scrollTop).toBeGreaterThan(0);
+  } finally {
+    Object.assign(search, previous);
+  }
 });
