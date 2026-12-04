@@ -385,6 +385,7 @@ describe("thread links", () => {
 
   it.each([
     ['<span title="`">note</span>', "`code`"],
+    ['```<b title="`">', ""],
     [
       '<span title="` > [Hidden](t3-thread://v2/env/attribute)">note</span>',
       "`[Hidden](t3-thread://v2/env/code)`",
@@ -394,6 +395,22 @@ describe("thread links", () => {
     const markdown = `${html} [Thread](t3-thread://v2/env/id) ${code}`;
     expect(replaceThreadLinks(markdown, (link, label) => `{${link.threadId}: ${label}}`)).toBe(
       `${html} {id: Thread} ${code}`,
+    );
+  });
+
+  it("keeps code spans inside a raw HTML block literal when a fence follows", () => {
+    const markdown =
+      '<div title="`">\n`[Code](t3-thread://v2/env/code)` [Live](t3-thread://v2/env/live)\n</div>\n\n```\nx\n```';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      markdown.replace("[Live](t3-thread://v2/env/live)", "{live}"),
+    );
+  });
+
+  it("ends a raw HTML block's code-span search at the block", () => {
+    const markdown =
+      '<script title="`">\n`\n</script>\n[Live](t3-thread://v2/env/live) `\n\n```\nx\n```';
+    expect(replaceThreadLinks(markdown, (link) => `{${link.threadId}}`)).toBe(
+      markdown.replace("[Live](t3-thread://v2/env/live)", "{live}"),
     );
   });
 
@@ -709,6 +726,26 @@ describe("hosted thread links", () => {
       [`[Example](https://example.com/?next=${hosted})`],
       [`[ ${hosted} ](https://example.com)`],
       [`[${hosted}](<https://example.com/a b> "Title")`],
+      [`[${hosted}]( https://example.com "Example")`],
+      [`[${hosted}](\n<https://example.com>)`],
+      [`[${hosted}]( "two words")`],
+      [`[${hosted}](<https://example.com/a\\>b>)`],
+      [
+        `[${hosted}]( https://example.com/a(b(c))) ${hosted}`,
+        `[${hosted}]( https://example.com/a(b(c))) ${relabeled}`,
+      ],
+      [
+        `[${hosted}](https://example.com/a\\(b) ${hosted}`,
+        `[${hosted}](https://example.com/a\\(b) ${relabeled}`,
+      ],
+      [
+        `[${hosted}](https://example.com/a(b ${hosted})`,
+        `[${relabeled}](https://example.com/a(b ${relabeled})`,
+      ],
+      [
+        `[${hosted}]( https://example.com) ${hosted}`,
+        `[${hosted}]( https://example.com) ${relabeled}`,
+      ],
       [`[${hosted}](t3-thread://v2/local/id "Title")`],
       [`[a](https://example.com/x_(y)) ${hosted}`, `[a](https://example.com/x_(y)) ${relabeled}`],
       [`(${hosted}) **${hosted}**`, `(${relabeled}) **${relabeled}**`],
@@ -724,6 +761,13 @@ describe("hosted thread links", () => {
         expected === undefined ? [] : [ref("there", "t1")],
       );
     }
+  });
+
+  it("rewrites a hosted link after many unclosed website links", () => {
+    const openers = "[x](".repeat(50_000);
+    expect(replaceThreadLinks(`${openers} <t3-thread://v2/local/prose>`, () => "linked")).toBe(
+      `${openers} linked`,
+    );
   });
 
   it("keeps Markdown reference link definitions intact when relabeling", () => {
