@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
+  selectTurnFoldSteerAnswerIds,
   turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "./turnFoldReplies.ts";
@@ -129,6 +131,45 @@ describe("turnFoldReplies", () => {
           { kind: "assistant", id: "final", text: `### Final review\n\n${answer.text}` },
         ]),
       ]).toEqual([]);
+    });
+
+    it("excludes delivery=async messages from terminal selection and keeps them inline", () => {
+      const asyncNote: TurnFoldReplyEntry = {
+        kind: "assistant",
+        id: "async-note",
+        text: "Background job finished.",
+        delivery: "async",
+      };
+      // Trailing async notification does not displace the non-async thin sign-off as terminal,
+      // so the substantive answer before the sign-off is still retained alongside the async note.
+      const withTrailingAsync: TurnFoldReplyEntry[] = [
+        answer,
+        watch,
+        { kind: "assistant", id: "final", text: "Watching #25632." },
+        asyncNote,
+      ];
+      expect(findTerminalTurnFoldAssistantIndex(withTrailingAsync)).toBe(2);
+      expect([...selectRetainedTurnFoldAssistantIds(withTrailingAsync)]).toEqual([
+        "async-note",
+        "answer",
+      ]);
+
+      // When the only assistant message is async, there is no terminal reply boundary.
+      const onlyAsync: TurnFoldReplyEntry[] = [{ kind: "work" }, asyncNote];
+      expect(findTerminalTurnFoldAssistantIndex(onlyAsync)).toBe(-1);
+      expect([...selectRetainedTurnFoldAssistantIds(onlyAsync)]).toEqual(["async-note"]);
+
+      // Async notifications between steer and steer replies do not break steer-answer detection.
+      const steeredWithAsync: TurnFoldReplyEntry[] = [
+        { kind: "steer" },
+        asyncNote,
+        { kind: "assistant", id: "steer-ans", text: "Handled steer." },
+        { kind: "assistant", id: "confirm", text: "All set." },
+      ];
+      expect([...selectTurnFoldSteerAnswerIds(steeredWithAsync)]).toEqual(["steer-ans"]);
+      expect([
+        ...selectTurnFoldSteerAnswerIds(steeredWithAsync, { includeConfirmingReply: true }),
+      ]).toEqual(["steer-ans", "confirm"]);
     });
   });
 });

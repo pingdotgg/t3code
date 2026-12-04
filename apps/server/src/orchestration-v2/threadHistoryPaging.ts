@@ -1,12 +1,16 @@
-import type {
-  OrchestrationV2ProjectedTurnItem,
-  OrchestrationV2ThreadProjection,
-  OrchestrationV2TurnItem,
-  ThreadId,
-  TurnItemId,
+import {
+  NonNegativeInt,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2ThreadProjection,
+  type OrchestrationV2TurnItem,
+  type ThreadId,
+  type TurnItemId,
 } from "@t3tools/contracts";
 import {
+  findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
+  selectTurnFoldSteerAnswerIds,
+  turnItemFoldReplyEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/shared/turnFoldReplies";
 import * as Schema from "effect/Schema";
@@ -82,16 +86,22 @@ export function normalizeDeferredWorkMode(
   return undefined;
 }
 
-export type ThreadHistoryCursorPayload = {
-  readonly v: 1;
-  readonly seq: number;
-  readonly st: string;
-  readonly si: string;
-  readonly p: number;
-  readonly o?: number;
-  readonly inclusive?: boolean;
-  readonly dt?: boolean;
-};
+const ThreadHistoryCursorPayloadSchema = Schema.Struct({
+  v: Schema.Literal(1),
+  seq: NonNegativeInt,
+  st: Schema.NonEmptyString,
+  si: Schema.NonEmptyString,
+  p: NonNegativeInt,
+  o: Schema.optionalKey(NonNegativeInt),
+  inclusive: Schema.optionalKey(Schema.Boolean),
+  dt: Schema.optionalKey(Schema.Boolean),
+});
+
+export type ThreadHistoryCursorPayload = typeof ThreadHistoryCursorPayloadSchema.Type;
+
+const decodeThreadHistoryCursorJson = Schema.decodeUnknownSync(
+  Schema.fromJsonString(ThreadHistoryCursorPayloadSchema),
+);
 
 type AssistantMessagePhase = Extract<
   OrchestrationV2TurnItem,
@@ -118,14 +128,16 @@ type HistoryRow = Pick<
     readonly deferredWork?: OrchestrationV2TurnItem["deferredWork"];
     readonly text?: string | undefined;
     readonly phase?: AssistantMessagePhase | undefined;
+    readonly delivery?: string | undefined;
     readonly streaming?: boolean | undefined;
     readonly attachments?: ReadonlyArray<unknown> | undefined;
     readonly hasAttachments?: boolean | undefined;
     readonly toolName?: string | null | undefined;
-    readonly questionAnswer?: unknown;
     readonly hasQuestionAnswer?: boolean | undefined;
+    readonly questionAnswer?: unknown;
     readonly input?: unknown;
     readonly isWorkspacePreparation?: boolean | undefined;
+    readonly isWorkflowSubagent?: boolean | undefined;
   };
 };
 /** What a caller that passes only the newest part of a history knows about the rows it left out. */
@@ -218,40 +230,12 @@ export function decodeThreadHistoryCursor(cursor: string): ThreadHistoryCursorPa
   if (cursor.length === 0 || cursor.length > THREAD_HISTORY_CURSOR_MAX_LENGTH) {
     throw new InvalidThreadHistoryCursorError();
   }
-  let parsed: unknown;
   try {
     const json = Buffer.from(cursor, "base64url").toString("utf8");
-    parsed = JSON.parse(json) as unknown;
+    return decodeThreadHistoryCursorJson(json);
   } catch {
     throw new InvalidThreadHistoryCursorError();
   }
-  if (
-    typeof parsed !== "object" ||
-    parsed === null ||
-    !("v" in parsed) ||
-    parsed.v !== 1 ||
-    !("seq" in parsed) ||
-    typeof parsed.seq !== "number" ||
-    !Number.isInteger(parsed.seq) ||
-    parsed.seq < 0 ||
-    !("st" in parsed) ||
-    typeof parsed.st !== "string" ||
-    parsed.st.length === 0 ||
-    !("si" in parsed) ||
-    typeof parsed.si !== "string" ||
-    parsed.si.length === 0 ||
-    !("p" in parsed) ||
-    typeof parsed.p !== "number" ||
-    !Number.isInteger(parsed.p) ||
-    parsed.p < 0 ||
-    ("o" in parsed &&
-      (typeof parsed.o !== "number" || !Number.isInteger(parsed.o) || parsed.o < 0)) ||
-    ("inclusive" in parsed && typeof parsed.inclusive !== "boolean") ||
-    ("dt" in parsed && typeof parsed.dt !== "boolean")
-  ) {
-    throw new InvalidThreadHistoryCursorError();
-  }
-  return parsed as ThreadHistoryCursorPayload;
 }
 
 function isThreadHistoryTurnStart(item: HistoryRow["item"]): boolean {
@@ -296,15 +280,6 @@ export function isFoldableTurnItemCandidate(item: HistoryRow["item"]): boolean {
     (item.type === "assistant_message" || item.type === "subagent" || item.type === "checkpoint")
   );
 }
-
-const INTERACTIVE_REQUEST_ITEM_TYPES: ReadonlySet<string> = new Set([
-  "user_input_request",
-  "approval_request",
-  "secret_request",
-  "link_request",
-  "feedback_request",
-  "handoff_request",
-]);
 
 function isTerminalSubagentStatus(status: OrchestrationV2TurnItem["status"] | undefined): boolean {
   return (
@@ -360,6 +335,7 @@ function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
       id: String(row.sourceItemId),
       text: item.text ?? "",
       ...(item.phase === undefined ? {} : { phase: item.phase }),
+      ...(item.delivery === "async" ? { delivery: "async" as const } : {}),
     };
   }
   if (
@@ -375,12 +351,7 @@ function rowToTurnFoldReplyEntry(row: HistoryRow): TurnFoldReplyEntry | null {
       ? { kind: "question-answer" }
       : { kind: "interactive-pause" };
   }
-  if (item.type === "reasoning") return { kind: "reasoning" };
-  if (INTERACTIVE_REQUEST_ITEM_TYPES.has(item.type)) return { kind: "interactive-pause" };
-  return {
-    kind: "work",
-    toolName: item.type === "dynamic_tool" ? (item.toolName ?? undefined) : undefined,
-  };
+  return turnItemFoldReplyEntry(item);
 }
 
 export type DeferredWorkGroup<Row extends HistoryRow> = {
@@ -394,6 +365,7 @@ type CompletedRunTurnFoldInfo<Row extends HistoryRow> = {
   readonly indexByRow: ReadonlyMap<Row, number>;
   readonly hasStreamingAssistant: boolean;
   readonly hasLiveSubagent: boolean;
+  readonly hasTerminalAssistant: boolean;
   readonly terminalAssistantIndex: number;
   readonly retainedAssistantIds: ReadonlySet<string>;
 };
@@ -416,13 +388,11 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
     const indexByRow = new Map<Row, number>();
     let hasStreamingAssistant = false;
     let hasLiveSubagent = false;
-    let terminalNonBlankIndex = -1;
-    let terminalFallbackIndex = -1;
+    let hasNonBlankAsyncAssistant = false;
+    let terminalBlankFallbackIndex = -1;
     const replyEntries: TurnFoldReplyEntry[] = [];
+    const replyEntryRowIndex: number[] = [];
     const finalAnswerIds: string[] = [];
-    const steerAnswerIds: string[] = [];
-    let awaitingSteerReply = false;
-    let steerReplyCandidate: string | null = null;
     for (let index = 0; index < runRows.length; index += 1) {
       const row = runRows[index]!;
       const { item } = row;
@@ -431,63 +401,45 @@ function computeCompletedRunTurnFoldInfo<Row extends HistoryRow>(
         if (item.streaming === true) hasStreamingAssistant = true;
         if (item.phase === "final_answer") finalAnswerIds.push(String(row.sourceItemId));
         if (!isWithdrawnAssistantItem(item)) {
-          terminalFallbackIndex = index;
-          if (!isBlankSettledAssistantItem(item)) terminalNonBlankIndex = index;
+          if (item.delivery === "async") {
+            if (!isBlankSettledAssistantItem(item)) hasNonBlankAsyncAssistant = true;
+          } else {
+            terminalBlankFallbackIndex = index;
+          }
         }
       } else if (item.type === "subagent" && !isTerminalSubagentStatus(item.status)) {
         hasLiveSubagent = true;
       }
-      // Match Web `deriveInFlightSteerAnswerIds` / Mobile `zenAnswerMessageIds` so zen mode
-      // keeps steer answers visible without expanding deferred turns.
-      if (
-        item.type !== "reasoning" &&
-        item.type !== "checkpoint" &&
-        item.type !== "system_notice" &&
-        item.type !== "todo_list" &&
-        !isWorkspacePreparationItem(item) &&
-        !(
-          item.type === "assistant_message" &&
-          (isWithdrawnAssistantItem(item) || isBlankSettledAssistantItem(item))
-        )
-      ) {
-        const isAssistantReply = item.type === "assistant_message";
-        if (steerReplyCandidate !== null && isAssistantReply) {
-          // Retain the confirming reply too so client zen derivation keeps the steer answer even
-          // when a non-deferred item follows before the terminal reply.
-          steerAnswerIds.push(steerReplyCandidate, String(row.sourceItemId));
-        }
-        steerReplyCandidate = null;
-        if (
-          item.type === "user_message" &&
-          (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
-        ) {
-          awaitingSteerReply = true;
-        } else if (item.type === "user_message") {
-          awaitingSteerReply = false;
-        } else if (isAssistantReply && awaitingSteerReply) {
-          steerReplyCandidate = String(row.sourceItemId);
-          awaitingSteerReply = false;
-        }
-      }
       const replyEntry = rowToTurnFoldReplyEntry(row);
-      if (replyEntry !== null) replyEntries.push(replyEntry);
+      if (replyEntry !== null) {
+        replyEntries.push(replyEntry);
+        replyEntryRowIndex.push(index);
+      }
     }
+    const terminalReplyEntryIndex = findTerminalTurnFoldAssistantIndex(replyEntries);
+    const terminalNonBlankIndex =
+      terminalReplyEntryIndex >= 0 ? replyEntryRowIndex[terminalReplyEntryIndex]! : -1;
+    const hasTerminalAssistant =
+      terminalNonBlankIndex >= 0 || (!hasNonBlankAsyncAssistant && terminalBlankFallbackIndex >= 0);
     const terminalAssistantIndex =
       terminalNonBlankIndex >= 0
         ? terminalNonBlankIndex
-        : terminalFallbackIndex >= 0
-          ? terminalFallbackIndex
+        : !hasNonBlankAsyncAssistant && terminalBlankFallbackIndex >= 0
+          ? terminalBlankFallbackIndex
           : runRows.length;
     const retainedAssistantIds = new Set(selectRetainedTurnFoldAssistantIds(replyEntries));
-    if (terminalAssistantIndex < runRows.length) {
+    if (hasTerminalAssistant) {
       retainedAssistantIds.add(String(runRows[terminalAssistantIndex]!.sourceItemId));
     }
     for (const id of finalAnswerIds) retainedAssistantIds.add(id);
-    for (const id of steerAnswerIds) retainedAssistantIds.add(id);
+    for (const id of selectTurnFoldSteerAnswerIds(replyEntries, { includeConfirmingReply: true })) {
+      retainedAssistantIds.add(id);
+    }
     infoByRunKey.set(key, {
       indexByRow,
       hasStreamingAssistant,
       hasLiveSubagent,
+      hasTerminalAssistant,
       terminalAssistantIndex,
       retainedAssistantIds,
     });
@@ -500,10 +452,12 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
   options?: {
     readonly inlineLimit?: number | undefined;
     readonly mode?: DeferredWorkMode | undefined;
+    readonly latestStartedRunId?: string | null | undefined;
   },
 ): ReadonlyArray<DeferredWorkGroup<Row>> {
   const inlineLimit = options?.inlineLimit ?? THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT;
   const mode = options?.mode ?? "work";
+  const latestStartedRunId = options?.latestStartedRunId ?? null;
   const blocked = new Set(
     items.flatMap(({ item }) =>
       item.runId != null &&
@@ -538,11 +492,17 @@ export function planDeferredWorkGroups<Row extends HistoryRow>(
           eligible =
             item.status === "completed" &&
             item.streaming !== true &&
+            item.delivery !== "async" &&
+            !itemHasAttachments(item) &&
             !runInfo.retainedAssistantIds.has(String(row.sourceItemId));
         } else if (item.type === "subagent") {
-          eligible = !runInfo.hasLiveSubagent && isTerminalSubagentStatus(item.status);
+          eligible =
+            !runInfo.hasLiveSubagent &&
+            isTerminalSubagentStatus(item.status) &&
+            item.isWorkflowSubagent !== true &&
+            (latestStartedRunId === null || item.runId !== latestStartedRunId);
         } else if (item.type === "checkpoint") {
-          eligible = true;
+          eligible = runInfo.hasTerminalAssistant;
         }
       }
     }
@@ -576,8 +536,9 @@ export function deferWorkHistoryRows<Row extends HistoryRow>(
   inlineLimit = THREAD_HISTORY_INLINE_WORK_ITEM_LIMIT,
   retainEntryId?: string,
   mode: DeferredWorkMode = "work",
+  latestStartedRunId?: string | null,
 ): Row[] {
-  const groups = planDeferredWorkGroups(items, { inlineLimit, mode });
+  const groups = planDeferredWorkGroups(items, { inlineLimit, mode, latestStartedRunId });
   if (groups.length === 0) return [...items];
   const omitted = new Set<Row>();
   const anchors = new Map<Row, Row>();
@@ -629,6 +590,7 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   readonly throughEntryId?: string | undefined;
   readonly snapshotSequence: number;
   readonly rowEncodedBytes?: ((row: Row) => number) | undefined;
+  readonly latestStartedRunId?: string | null | undefined;
 }): SelectTimelinePageResult<Row> {
   const cursor = decodeThreadHistoryCursor(input.cursor);
   const end = findCursorEndIndex(input.items, cursor);
@@ -637,7 +599,11 @@ export function selectDeferredWorkPage<Row extends HistoryRow>(input: {
   const anchor = input.items[start]!;
   let items: ReadonlyArray<Row>;
   if (cursor.dt === true) {
-    const group = planDeferredWorkGroups(input.items, { mode: "turn", inlineLimit: 0 }).find(
+    const group = planDeferredWorkGroups(input.items, {
+      mode: "turn",
+      inlineLimit: 0,
+      latestStartedRunId: input.latestStartedRunId,
+    }).find(
       (candidate) =>
         candidate.anchor.sourceThreadId === anchor.sourceThreadId &&
         candidate.anchor.sourceItemId === anchor.sourceItemId,

@@ -13310,7 +13310,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isUndefined(legacyAnchor!.item.deferredWork!.deferredTurn);
         assert.isUndefined(decodeThreadHistoryCursor(legacyAnchor!.item.deferredWork!.cursor).dt);
 
-        // Opt-in deferWork="turn" folds intermediate replies, completed subagents, and checkpoint items.
+        // Opt-in deferWork="turn" folds intermediate replies and mid-turn checkpoints, while
+        // keeping latest-run and workflow subagent turn items inline.
         const v2Window = yield* store.getThreadSnapshotWindow(threadId, {
           rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
           userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
@@ -13321,9 +13322,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         );
         assert.isFalse(v2ItemIds.has(String(run1.midItem1)));
         assert.isFalse(v2ItemIds.has(String(run1.midItem2)));
-        assert.isFalse(v2ItemIds.has(String(run1.subagentItem1)));
-        assert.isFalse(v2ItemIds.has(String(run1.subagentItem2)));
-        assert.isFalse(v2ItemIds.has(String(run1.workflowSubagentItem)));
+        assert.isTrue(v2ItemIds.has(String(run1.subagentItem1)));
+        assert.isTrue(v2ItemIds.has(String(run1.subagentItem2)));
+        assert.isTrue(v2ItemIds.has(String(run1.workflowSubagentItem)));
         assert.isFalse(v2ItemIds.has(String(run1.checkpointItemId)));
         assert.isTrue(v2ItemIds.has(String(run1.preSteerItem)));
         assert.isTrue(v2ItemIds.has(String(run1.finalItem)));
@@ -13492,6 +13493,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
           deferWork: "turn",
         });
+        const afterFollowupItemIds = new Set(
+          afterFollowup.projection.visibleTurnItems.map((row) => String(row.sourceItemId)),
+        );
+        // Once run1 is no longer the latest started run, its non-workflow completed subagent
+        // turn items defer while workflow subagent turn items stay visible inline.
+        assert.isFalse(afterFollowupItemIds.has(String(run1.subagentItem1)));
+        assert.isFalse(afterFollowupItemIds.has(String(run1.subagentItem2)));
+        assert.isTrue(afterFollowupItemIds.has(String(run1.workflowSubagentItem)));
         const afterFollowupSubagentIds = new Set(
           afterFollowup.projection.subagents.map((subagent) => subagent.id),
         );
@@ -13501,18 +13510,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isTrue(afterFollowupSubagentIds.has(run1.subagentId1));
         assert.isTrue(afterFollowupSubagentIds.has(run1.workflowSubagentId));
 
-        // Multi-page view=work expansion restores every deferred item, message, and subagent.
+        // Multi-page view=work expansion of run1 restores every deferred item, message, and subagent,
+        // while workflow subagents stayed inline and are not re-emitted inside the deferred group.
+        const afterFollowupAnchor = afterFollowup.projection.visibleTurnItems.find(
+          (row) => row.item.runId === run1.runId && row.item.deferredWork !== undefined,
+        );
+        assert.isDefined(afterFollowupAnchor?.item.deferredWork);
         const restoredItemIds = new Set<string>();
         const restoredMessageIds = new Set<string>();
         const restoredSubagentIds = new Set<string>();
-        let pageCursor: string | null = v2Anchor!.item.deferredWork!.cursor;
+        const seenCursors = new Set<string>();
+        let pageCursor: string | null = afterFollowupAnchor!.item.deferredWork!.cursor;
         let pages = 0;
         while (pageCursor !== null) {
+          assert.isFalse(seenCursors.has(pageCursor));
+          seenCursors.add(pageCursor);
           pages += 1;
           const page: OrchestrationV2ThreadHistoryPage = yield* store.getThreadHistoryPage(
             threadId,
             pageCursor,
-            String(v2Anchor!.sourceItemId),
+            String(afterFollowupAnchor!.sourceItemId),
             false,
             "work",
           );
@@ -13525,12 +13542,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           pageCursor = page.nextCursor;
         }
         assert.isAbove(pages, 1);
-        assert.equal(restoredItemIds.size, v2Anchor!.item.deferredWork!.itemCount);
+        assert.equal(restoredItemIds.size, afterFollowupAnchor!.item.deferredWork!.itemCount);
         assert.isTrue(restoredItemIds.has(String(run1.midItem1)));
         assert.isTrue(restoredItemIds.has(String(run1.midItem2)));
         assert.isTrue(restoredItemIds.has(String(run1.subagentItem1)));
         assert.isTrue(restoredItemIds.has(String(run1.subagentItem2)));
-        assert.isTrue(restoredItemIds.has(String(run1.workflowSubagentItem)));
+        assert.isFalse(restoredItemIds.has(String(run1.workflowSubagentItem)));
         assert.isTrue(restoredItemIds.has(String(run1.checkpointItemId)));
         assert.isFalse(restoredItemIds.has(String(run1.preSteerItem)));
         assert.isFalse(restoredItemIds.has(String(run1.finalItem)));
@@ -13540,7 +13557,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isFalse(restoredMessageIds.has(String(run1.finalMsgId)));
         assert.isTrue(restoredSubagentIds.has(String(run1.subagentId1)));
         assert.isTrue(restoredSubagentIds.has(String(run1.subagentId2)));
-        assert.isTrue(restoredSubagentIds.has(String(run1.workflowSubagentId)));
+        assert.isFalse(restoredSubagentIds.has(String(run1.workflowSubagentId)));
 
         // An idle/live subagent in a completed run prevents subagent deferral and keeps its subagent record.
         const run3 = yield* writeCompletedLongRun({ runIndex: 3, liveSubagent: true });
@@ -13564,7 +13581,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           run3.subagentId2,
         );
 
-        // Older history paging under mode="deferred-v2" folds older completed turns with dt=true.
+        // Older history paging under mode="deferred-turns" folds older completed turns with dt=true.
         const run3FirstRow = withLiveSubagent.projection.visibleTurnItems.find(
           (row) => row.item.runId === run3.runId,
         );
@@ -13580,11 +13597,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           }),
           undefined,
           false,
-          "deferred-v2",
+          "deferred-turns",
         );
         const olderItemIds = new Set(olderPage.items.map((row) => String(row.sourceItemId)));
         assert.isFalse(olderItemIds.has(String(run1.midItem1)));
         assert.isFalse(olderItemIds.has(String(run1.subagentItem1)));
+        assert.isTrue(olderItemIds.has(String(run1.workflowSubagentItem)));
         assert.isFalse(olderItemIds.has(String(run1.checkpointItemId)));
         assert.isTrue(olderItemIds.has(String(run1.preSteerItem)));
         assert.isTrue(olderItemIds.has(String(run1.finalItem)));
@@ -13592,6 +13610,543 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         assert.isDefined(olderAnchor?.item.deferredWork);
         assert.isTrue(olderAnchor!.item.deferredWork!.deferredTurn);
         assert.isTrue(decodeThreadHistoryCursor(olderAnchor!.item.deferredWork!.cursor).dt);
+      }),
+  );
+
+  it.effect(
+    "preserves turn deferral invariants across >500-reply turns, anchored snapshots, backing attachments, detached reads, and backing message budgets",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = DateTime.makeUnsafe("2026-09-29T12:00:00.000Z");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const modelSelection = { instanceId: providerInstanceId, model: "gpt-5.4" };
+        let eventSeq = 0;
+        const nextEventId = () => EventId.make(`event:defer-inv:${++eventSeq}`);
+
+        const createThread = (threadId: ThreadId, title: string) =>
+          store.apply({
+            id: nextEventId(),
+            type: "thread.created",
+            threadId,
+            occurredAt: now,
+            payload: {
+              id: threadId,
+              projectId: ProjectId.make("project:defer-inv"),
+              title,
+              providerInstanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: {
+                rootThreadId: threadId,
+                parentThreadId: null,
+                relationshipToParent: null,
+              },
+              forkedFrom: null,
+              createdBy: "user",
+              creationSource: "web",
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+            },
+          });
+
+        const createCompletedRun = (
+          threadId: ThreadId,
+          runId: RunId,
+          rootNodeId: NodeId,
+          userMessageId: MessageId,
+          runOrdinal: number,
+        ) =>
+          store.apply({
+            id: nextEventId(),
+            type: "run.created",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            driver,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: runOrdinal,
+              providerInstanceId,
+              modelSelection,
+              providerThreadId: null,
+              userMessageId,
+              rootNodeId,
+              activeAttemptId: null,
+              status: "completed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          });
+
+        const addUserPrompt = (
+          threadId: ThreadId,
+          runId: RunId,
+          nodeId: NodeId,
+          messageId: MessageId,
+          ordinal: number,
+          text: string,
+        ) =>
+          store.apply({
+            id: nextEventId(),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            nodeId,
+            driver,
+            providerInstanceId,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`item:${threadId}:u:${ordinal}`),
+              type: "user_message",
+              threadId,
+              runId,
+              nodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal,
+              status: "completed",
+              title: null,
+              createdBy: "user",
+              creationSource: "web",
+              messageId,
+              inputIntent: "turn_start",
+              text,
+              attachments: [],
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          });
+
+        const addWork = (
+          threadId: ThreadId,
+          runId: RunId,
+          nodeId: NodeId,
+          ordinal: number,
+          toolName?: string,
+        ) =>
+          store.apply({
+            id: nextEventId(),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            nodeId,
+            driver,
+            providerInstanceId,
+            occurredAt: now,
+            payload:
+              toolName !== undefined
+                ? {
+                    id: TurnItemId.make(`item:${threadId}:tool:${ordinal}`),
+                    type: "dynamic_tool",
+                    threadId,
+                    runId,
+                    nodeId,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal,
+                    status: "completed",
+                    title: toolName,
+                    toolName,
+                    input: null,
+                    output: "ok",
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  }
+                : {
+                    id: TurnItemId.make(`item:${threadId}:cmd:${ordinal}`),
+                    type: "command_execution",
+                    threadId,
+                    runId,
+                    nodeId,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal,
+                    status: "completed",
+                    title: `step ${ordinal}`,
+                    input: `echo ${ordinal}`,
+                    output: "ok",
+                    exitCode: 0,
+                    startedAt: now,
+                    completedAt: now,
+                    updatedAt: now,
+                  },
+          });
+
+        const addAssistant = (
+          threadId: ThreadId,
+          runId: RunId,
+          nodeId: NodeId,
+          ordinal: number,
+          text: string,
+          options?: {
+            readonly backingAttachments?: ReadonlyArray<{
+              readonly type: "image";
+              readonly id: string;
+              readonly name: string;
+              readonly mimeType: string;
+              readonly sizeBytes: number;
+            }>;
+            readonly delivery?: "async";
+          },
+        ) =>
+          Effect.gen(function* () {
+            const messageId = MessageId.make(`msg:${threadId}:a:${ordinal}`);
+            const itemId = TurnItemId.make(`item:${threadId}:a:${ordinal}`);
+            yield* store.apply({
+              id: nextEventId(),
+              type: "message.updated",
+              threadId,
+              runId,
+              nodeId,
+              driver,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: messageId,
+                threadId,
+                runId,
+                nodeId,
+                role: "assistant",
+                text,
+                attachments: options?.backingAttachments ?? [],
+                streaming: false,
+                createdAt: now,
+                updatedAt: now,
+                createdBy: "agent",
+                creationSource: "web",
+              },
+            });
+            yield* store.apply({
+              id: nextEventId(),
+              type: "turn-item.updated",
+              threadId,
+              runId,
+              nodeId,
+              driver,
+              providerInstanceId,
+              occurredAt: now,
+              payload: {
+                id: itemId,
+                type: "assistant_message",
+                threadId,
+                runId,
+                nodeId,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal,
+                status: "completed",
+                title: null,
+                messageId,
+                text,
+                ...(options?.delivery === undefined ? {} : { delivery: options.delivery }),
+                streaming: false,
+                startedAt: now,
+                completedAt: now,
+                updatedAt: now,
+              },
+            });
+            return { itemId, messageId };
+          });
+
+        // 1. >500 foldable intermediate replies after a work anchor still fold on cold open,
+        // and backing-message attachments + delivery="async" replies stay visible inline.
+        const longRepliesThread = ThreadId.make("thread:defer-inv:long-replies");
+        yield* createThread(longRepliesThread, "Long replies turn");
+        const runLong = RunId.make("run:defer-inv:long");
+        const nodeLong = NodeId.make("node:defer-inv:long");
+        const promptLong = MessageId.make("msg:defer-inv:long:u");
+        yield* createCompletedRun(longRepliesThread, runLong, nodeLong, promptLong, 1);
+        let ord = 1;
+        yield* addUserPrompt(
+          longRepliesThread,
+          runLong,
+          nodeLong,
+          promptLong,
+          ord++,
+          "Do 520 steps",
+        );
+        const anchorOrd = ord;
+        for (let i = 0; i < 10; i += 1) {
+          yield* addWork(longRepliesThread, runLong, nodeLong, ord++);
+        }
+        const attachedReply = yield* addAssistant(
+          longRepliesThread,
+          runLong,
+          nodeLong,
+          ord++,
+          "Attached generated image.",
+          {
+            backingAttachments: [
+              {
+                type: "image",
+                id: "att-backing-1",
+                name: "chart.png",
+                mimeType: "image/png",
+                sizeBytes: 128,
+              },
+            ],
+          },
+        );
+        const asyncReply = yield* addAssistant(
+          longRepliesThread,
+          runLong,
+          nodeLong,
+          ord++,
+          "Mid-turn async ping.",
+          { delivery: "async" },
+        );
+        let firstFoldedReplyId: TurnItemId | null = null;
+        for (let i = 0; i < 520; i += 1) {
+          const reply = yield* addAssistant(
+            longRepliesThread,
+            runLong,
+            nodeLong,
+            ord++,
+            `Intermediate reply ${i}`,
+          );
+          if (firstFoldedReplyId === null) firstFoldedReplyId = reply.itemId;
+        }
+        const finalLongReply = yield* addAssistant(
+          longRepliesThread,
+          runLong,
+          nodeLong,
+          ord++,
+          "Completed all 520 steps cleanly.",
+        );
+        const longSnap = yield* store.getThreadSnapshotWindow(longRepliesThread, {
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+          deferWork: "turn",
+        });
+        const longVisibleIds = new Set(
+          longSnap.projection.visibleTurnItems.map((row) => String(row.sourceItemId)),
+        );
+        assert.isTrue(longVisibleIds.has(`item:${longRepliesThread}:u:1`));
+        assert.isTrue(longVisibleIds.has(`item:${longRepliesThread}:cmd:${anchorOrd}`));
+        assert.isTrue(longVisibleIds.has(String(attachedReply.itemId)));
+        assert.isTrue(longVisibleIds.has(String(asyncReply.itemId)));
+        assert.isTrue(longVisibleIds.has(String(finalLongReply.itemId)));
+        assert.isFalse(longVisibleIds.has(String(firstFoldedReplyId!)));
+        const longAnchor = longSnap.projection.visibleTurnItems.find(
+          (row) => row.item.deferredWork !== undefined,
+        );
+        assert.isDefined(longAnchor?.item.deferredWork);
+        assert.isTrue(longAnchor!.item.deferredWork!.deferredTurn);
+
+        // 2. Anchored snapshot classifies against full-run metadata while keeping its row cutoff:
+        // a substantive answer before a trailing housekeeping tool + thin sign-off is retained
+        // by both full-run fold expansion and an anchored snapshot cut off before the sign-off.
+        const anchorThread = ThreadId.make("thread:defer-inv:anchored");
+        yield* createThread(anchorThread, "Anchored parity");
+        const runAnchor = RunId.make("run:defer-inv:anchor");
+        const nodeAnchor = NodeId.make("node:defer-inv:anchor");
+        const promptAnchor = MessageId.make("msg:defer-inv:anchor:u");
+        yield* createCompletedRun(anchorThread, runAnchor, nodeAnchor, promptAnchor, 1);
+        ord = 1;
+        yield* addUserPrompt(anchorThread, runAnchor, nodeAnchor, promptAnchor, ord++, "Review PR");
+        for (let i = 0; i < 160; i += 1) {
+          yield* addWork(anchorThread, runAnchor, nodeAnchor, ord++);
+        }
+        const substantiveAnswer = yield* addAssistant(
+          anchorThread,
+          runAnchor,
+          nodeAnchor,
+          ord++,
+          "Closed #25391, #24213, and #16016 as fixed, verified all contract schemas and client caches, updated the retry loop, and pushed the rebased branch cleanly after running every targeted test suite.",
+        );
+        const watchOrd = ord;
+        yield* addWork(
+          anchorThread,
+          runAnchor,
+          nodeAnchor,
+          ord++,
+          "mcp__t3-code__watch_pull_request",
+        );
+        const thinSignoff = yield* addAssistant(
+          anchorThread,
+          runAnchor,
+          nodeAnchor,
+          ord++,
+          "Watching PR now.",
+        );
+        const anchoredSnap = yield* store.getThreadSnapshotWindow(anchorThread, {
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+          deferWork: "turn",
+          anchorItemId: TurnItemId.make(`item:${anchorThread}:tool:${watchOrd}`),
+        });
+        const anchoredIds = new Set(
+          anchoredSnap.projection.visibleTurnItems.map((row) => String(row.sourceItemId)),
+        );
+        assert.isTrue(anchoredIds.has(String(substantiveAnswer.itemId)));
+        assert.isFalse(anchoredIds.has(String(thinSignoff.itemId)));
+
+        // 3. Detached turn-mode read into a large reply-only completed run (no foldable anchor)
+        // stays bounded without widening to read the start of the run.
+        const detachedThread = ThreadId.make("thread:defer-inv:detached");
+        yield* createThread(detachedThread, "Detached reply-only");
+        const runDetached = RunId.make("run:defer-inv:detached");
+        const nodeDetached = NodeId.make("node:defer-inv:detached");
+        const promptDetached = MessageId.make("msg:defer-inv:detached:u");
+        yield* createCompletedRun(detachedThread, runDetached, nodeDetached, promptDetached, 1);
+        ord = 1;
+        yield* addUserPrompt(
+          detachedThread,
+          runDetached,
+          nodeDetached,
+          promptDetached,
+          ord++,
+          "Reply-only stream",
+        );
+        let targetEntryId: TurnItemId | null = null;
+        let lastEntryId: TurnItemId | null = null;
+        for (let i = 0; i < 2_000; i += 1) {
+          const reply = yield* addAssistant(
+            detachedThread,
+            runDetached,
+            nodeDetached,
+            ord++,
+            `Note ${i}`,
+          );
+          if (i === 700) targetEntryId = reply.itemId;
+          lastEntryId = reply.itemId;
+        }
+        const detachedTrace = traceSqlStatements();
+        const detachedPage = yield* store
+          .getThreadHistoryPage(
+            detachedThread,
+            encodeThreadHistoryCursor({
+              snapshotSequence: 0,
+              sourceThreadId: detachedThread,
+              sourceItemId: lastEntryId!,
+              position: 2_000,
+              ordinal: ord - 1,
+            }),
+            String(targetEntryId!),
+            false,
+            "detached-turns",
+          )
+          .pipe(Effect.withTracer(detachedTrace.tracer));
+        assert.isTrue(detachedPage.detached);
+        assert.isTrue(detachedPage.items.some((row) => row.sourceItemId === targetEntryId));
+        assert.isFalse(
+          detachedPage.items.some((row) => row.sourceItemId === `item:${detachedThread}:u:1`),
+        );
+        // The detached read must not widen to read the entire reply-only run.
+        const widenedRangeReads = detachedTrace.statements.filter((statement) =>
+          /AND item\.ordinal >= \? AND item\.ordinal < \?/.test(statement),
+        );
+        assert.isEmpty(widenedRangeReads);
+
+        // 4. view=work expansion with dt=true includes backing messages[] bytes in the byte budget
+        // and carries dt=true on nextCursor when combined cost spills a row onto the next page.
+        const budgetThread = ThreadId.make("thread:defer-inv:msg-budget");
+        yield* createThread(budgetThread, "Backing message byte budget");
+        const runBudget = RunId.make("run:defer-inv:budget");
+        const nodeBudget = NodeId.make("node:defer-inv:budget");
+        const promptBudget = MessageId.make("msg:defer-inv:budget:u");
+        yield* createCompletedRun(budgetThread, runBudget, nodeBudget, promptBudget, 1);
+        ord = 1;
+        yield* addUserPrompt(
+          budgetThread,
+          runBudget,
+          nodeBudget,
+          promptBudget,
+          ord++,
+          "Big replies",
+        );
+        for (let i = 0; i < 155; i += 1) {
+          yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
+        }
+        // Each assistant reply is ~400 KiB: turn item (~400 KiB) + backing message (~400 KiB) = ~800 KiB.
+        // Four replies fit under 2 MiB if backing messages were ignored (~1.6 MiB),
+        // but exceed 2 MiB (~3.2 MiB combined) once backing messages are budgeted.
+        const largeBody = "x".repeat(400_000);
+        const bigReplies: Array<{ readonly itemId: TurnItemId; readonly messageId: MessageId }> =
+          [];
+        for (let i = 0; i < 4; i += 1) {
+          bigReplies.push(
+            yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, `${i}:${largeBody}`),
+          );
+        }
+        yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
+        yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, "Budget run finished.");
+        const budgetSnap = yield* store.getThreadSnapshotWindow(budgetThread, {
+          rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+          userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+          deferWork: "turn",
+        });
+        const budgetAnchor = budgetSnap.projection.visibleTurnItems.find(
+          (row) => row.item.deferredWork !== undefined,
+        );
+        assert.isDefined(budgetAnchor?.item.deferredWork);
+        const firstWorkPage = yield* store.getThreadHistoryPage(
+          budgetThread,
+          budgetAnchor!.item.deferredWork!.cursor,
+          String(budgetAnchor!.sourceItemId),
+          false,
+          "work",
+        );
+        assert.isNotNull(firstWorkPage.nextCursor);
+        assert.isTrue(decodeThreadHistoryCursor(firstWorkPage.nextCursor!).dt);
+        // Must have split the 4x ~800 KiB combined replies before exceeding the 2 MiB page budget.
+        const firstPageBigCount = (firstWorkPage.messages ?? []).filter((message) =>
+          bigReplies.some((reply) => reply.messageId === message.id),
+        ).length;
+        assert.isAbove(firstPageBigCount, 0);
+        assert.isBelow(firstPageBigCount, bigReplies.length);
+
+        // Following the dt=true continuation cursor restores all deferred big replies without loss.
+        const restoredBigMessageIds = new Set(
+          (firstWorkPage.messages ?? []).map((message) => message.id),
+        );
+        let budgetCursor: string | null = firstWorkPage.nextCursor;
+        const seenBudgetCursors = new Set<string>([budgetAnchor!.item.deferredWork!.cursor]);
+        while (budgetCursor !== null) {
+          assert.isFalse(seenBudgetCursors.has(budgetCursor));
+          seenBudgetCursors.add(budgetCursor);
+          const nextPage: OrchestrationV2ThreadHistoryPage = yield* store.getThreadHistoryPage(
+            budgetThread,
+            budgetCursor,
+            String(budgetAnchor!.sourceItemId),
+            false,
+            "work",
+          );
+          for (const message of nextPage.messages ?? []) restoredBigMessageIds.add(message.id);
+          if (nextPage.nextCursor !== null) {
+            assert.isTrue(decodeThreadHistoryCursor(nextPage.nextCursor).dt);
+          }
+          budgetCursor = nextPage.nextCursor;
+        }
+        for (const reply of bigReplies) {
+          assert.isTrue(restoredBigMessageIds.has(reply.messageId));
+        }
       }),
   );
 });

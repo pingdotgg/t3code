@@ -1869,7 +1869,11 @@ const OrchestrationV2TurnItemBaseFields = {
       cursor: TrimmedNonEmptyString,
       itemCount: PositiveInt,
       lastOrdinal: NonNegativeInt,
-      /** Present when the deferred range also hides user-visible non-work turn rows (e.g. replies or subagents). */
+      /**
+       * Present when the deferred range omits assistant messages or subagents (checkpoint-only
+       * folds may omit a non-work row without setting it). The cursor independently encodes the
+       * expansion mode (`dt`) used when loading the deferred range.
+       */
       deferredTurn: Schema.optionalKey(Schema.Literal(true)),
     }),
   ),
@@ -4534,7 +4538,7 @@ export const OrchestrationV2SubscribeThreadInput = Schema.Struct({
   requestCompletionMarker: Schema.optionalKey(Schema.Boolean),
   acceptBoundedSnapshot: Schema.optionalKey(Schema.Boolean),
   acceptDeferredWork: Schema.optionalKey(Schema.Boolean),
-  acceptDeferredWorkV2: Schema.optionalKey(Schema.Boolean),
+  acceptDeferredTurns: Schema.optionalKey(Schema.Boolean),
   acceptCompactTurnItems: Schema.optionalKey(Schema.Boolean),
   /** The client restores `*Omitted` bodies from records it already holds. */
   acceptDedupedBodies: Schema.optionalKey(Schema.Boolean),

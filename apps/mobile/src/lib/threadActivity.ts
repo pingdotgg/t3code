@@ -1268,15 +1268,17 @@ function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<Messa
 
 function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyEntry[] {
   if (entry.type === "message" && entry.message.role === "assistant") {
+    const assistantItem =
+      entry.message.projectedItem?.item.type === "assistant_message"
+        ? entry.message.projectedItem.item
+        : undefined;
     return [
       {
         kind: "assistant",
         id: entry.id,
         text: entry.message.text,
-        phase:
-          entry.message.projectedItem?.item.type === "assistant_message"
-            ? entry.message.projectedItem.item.phase
-            : undefined,
+        phase: assistantItem?.phase,
+        delivery: assistantItem?.delivery,
       },
     ];
   }
@@ -1422,7 +1424,14 @@ function deriveThreadFeedRunFolds(
     ) {
       continue;
     }
-    const terminalAssistantId = group.entries.findLast((entry) => entry.type === "message")?.id;
+    const terminalAssistantId = group.entries.findLast(
+      (entry) =>
+        entry.type === "message" &&
+        !(
+          entry.message.projectedItem?.item.type === "assistant_message" &&
+          entry.message.projectedItem.item.delivery === "async"
+        ),
+    )?.id;
     // Folded dividers lose their place in the turn, so only the latest stays visible.
     const visibleCompactionId = group.entries.findLast(
       (entry) => entry.type === "activity-group" && isContextCompactionActivityGroup(entry),
@@ -1775,10 +1784,15 @@ function zenAnswerMessageIds(
       awaitingReply = isSteerMessage(entry.message);
     } else if (reply !== null) {
       replies.push({ message: reply, index });
-      lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
-      if (awaitingReply) {
-        candidate = reply.id;
-        awaitingReply = false;
+      const isAsync =
+        reply.projectedItem?.item.type === "assistant_message" &&
+        reply.projectedItem.item.delivery === "async";
+      if (!isAsync) {
+        lastReplyByResponse.set(reply.runId ?? `runless:${userMessages}`, reply.id);
+        if (awaitingReply) {
+          candidate = reply.id;
+          awaitingReply = false;
+        }
       }
     }
   }

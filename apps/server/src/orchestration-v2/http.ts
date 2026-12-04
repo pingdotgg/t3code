@@ -258,7 +258,7 @@ export const layer = HttpApiBuilder.group(
             args.params.threadId,
             undefined,
             undefined,
-            args.query.deferWork === "2" ? "turn" : args.query.deferWork === "1",
+            args.query.deferWork === "1" ? (args.query.deferTurns === "1" ? "turn" : true) : false,
           ).pipe(traceLocalHandlerWork);
           const bounded = buildBoundedThreadProjection({
             projection: snapshot.projection,
@@ -296,11 +296,11 @@ export const layer = HttpApiBuilder.group(
               args.query.view === "work"
                 ? "work"
                 : args.query.detach === "1"
-                  ? args.query.deferWork === "2"
-                    ? "detached-v2"
+                  ? args.query.deferWork === "1" && args.query.deferTurns === "1"
+                    ? "detached-turns"
                     : "detached"
-                  : args.query.deferWork === "2"
-                    ? "deferred-v2"
+                  : args.query.deferWork === "1" && args.query.deferTurns === "1"
+                    ? "deferred-turns"
                     : args.query.deferWork === "1"
                       ? "deferred"
                       : undefined,

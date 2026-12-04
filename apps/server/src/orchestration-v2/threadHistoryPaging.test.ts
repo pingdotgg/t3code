@@ -1276,7 +1276,7 @@ describe("threadHistoryPaging", () => {
       expect(anchor.item.deferredWork!.deferredTurn).toBeUndefined();
     }
 
-    // Opt-in deferWork=2 (`mode: "turn"`) defers intermediate replies, completed subagents, and checkpoints.
+    // Opt-in deferWork=1&deferTurns=1 (`mode: "turn"`) defers intermediate replies, completed subagents, and checkpoints.
     const folded = deferWorkHistoryRows(timeline, undefined, undefined, "turn");
     const foldedIds = new Set(folded.map((row) => String(row.sourceItemId)));
     // Pre-anchor narration, pre-steer retained reply, steer, phase=final_answer, and terminal reply stay visible.
@@ -1308,9 +1308,12 @@ describe("threadHistoryPaging", () => {
     // Multi-page view=work expansion restores every deferred item (work + assistant + subagent + checkpoint)
     // and keeps dt=true across intermediate pages.
     const expanded: Array<string> = [];
+    const seenCursors = new Set<string>();
     let cursor: string | null = firstAnchor.item.deferredWork!.cursor;
     let pages = 0;
     while (cursor !== null) {
+      expect(seenCursors.has(cursor)).toBe(false);
+      seenCursors.add(cursor);
       pages += 1;
       const page: SelectTimelinePageResult<(typeof timeline)[number]> = selectDeferredWorkPage({
         items: timeline,
@@ -1333,12 +1336,21 @@ describe("threadHistoryPaging", () => {
     expect(expanded).not.toContain("item-165");
     expect(expanded).not.toContain("item-324");
 
-    // Any live subagent in the run keeps all subagents in that run visible.
-    const withLiveSubagent = timeline.map((row) =>
-      row.sourceItemId === "item-83" ? subagentRow(83, "running") : row,
-    );
+    // Any live subagent in the run keeps settled sibling subagents in that run visible too.
+    // Without the running sibling, item-83 was deferred (asserted above as foldedIds.has("item-83") === false).
+    const runningSibling = {
+      ...subagentRow(84, "running"),
+      sourceItemId: TurnItemId.make("item-83b"),
+      item: {
+        ...subagentRow(84, "running").item,
+        id: TurnItemId.make("item-83b"),
+        subagentId: "sub-83b",
+      },
+    };
+    const withLiveSubagent = [...timeline.slice(0, 84), runningSibling, ...timeline.slice(84)];
     const liveSubagentFolded = deferWorkHistoryRows(withLiveSubagent, undefined, undefined, "turn");
     expect(liveSubagentFolded.some((row) => row.sourceItemId === "item-83")).toBe(true);
+    expect(liveSubagentFolded.some((row) => row.sourceItemId === "item-83b")).toBe(true);
     expect(liveSubagentFolded.some((row) => row.sourceItemId === "item-82")).toBe(false);
 
     // A running turn never defers anything under mode=turn.
@@ -1493,5 +1505,213 @@ describe("threadHistoryPaging", () => {
     const retainedAnchor = retainedOnlyReply.find((row) => row.item.deferredWork !== undefined);
     expect(retainedAnchor?.item.deferredWork).toBeDefined();
     expect(retainedAnchor!.item.deferredWork!.deferredTurn).toBeUndefined();
+  });
+
+  it("keeps attachment-bearing replies, workflow/latest-run subagents, async replies, and replyless end checkpoints inline", () => {
+    const workItem = (index: number) => ({
+      ...makeRow(index),
+      item: { ...makeRow(index).item, runId: RUN, runStatus: "completed" },
+    });
+    const userRow = (index: number) => ({
+      ...makeRow(index),
+      item: {
+        ...makeRow(index).item,
+        type: "user_message" as const,
+        runId: RUN,
+        runStatus: "completed",
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        inputIntent: "turn_start" as const,
+        messageId: MessageId.make(`msg-u-${index}`),
+        text: "Run task",
+        attachments: [],
+      },
+    });
+    const assistantRow = (
+      index: number,
+      text: string,
+      extra?: {
+        readonly delivery?: "async";
+        readonly hasAttachments?: boolean;
+        readonly attachments?: ReadonlyArray<{ readonly id: string }>;
+      },
+    ) => ({
+      ...makeRow(index),
+      item: {
+        ...makeRow(index).item,
+        type: "assistant_message" as const,
+        runId: RUN,
+        runStatus: "completed",
+        messageId: MessageId.make(`msg-a-${index}`),
+        text,
+        streaming: false,
+        ...extra,
+      },
+    });
+    const subagentRow = (index: number, isWorkflowSubagent = false) => ({
+      ...makeRow(index),
+      item: {
+        ...makeRow(index).item,
+        type: "subagent" as const,
+        runId: RUN,
+        runStatus: "completed",
+        status: "completed" as const,
+        ...(isWorkflowSubagent ? { isWorkflowSubagent: true } : {}),
+      },
+    });
+    const checkpointRow = (index: number) => ({
+      ...makeRow(index),
+      item: {
+        ...makeRow(index).item,
+        type: "checkpoint" as const,
+        runId: RUN,
+        runStatus: "completed",
+      },
+    });
+
+    // 1. Attachment-bearing intermediate replies (inline attachments or backing-message flag) stay inline.
+    const withAttachments = [
+      userRow(0),
+      ...Array.from({ length: 80 }, (_, i) => workItem(1 + i)),
+      assistantRow(81, "Plain progress update"),
+      assistantRow(82, "Generated chart", { attachments: [{ id: "att-1" }] }),
+      assistantRow(83, "Generated report", { hasAttachments: true }),
+      ...Array.from({ length: 80 }, (_, i) => workItem(84 + i)),
+      assistantRow(164, "All done."),
+    ];
+    const foldedAttachments = deferWorkHistoryRows(withAttachments, undefined, undefined, "turn");
+    const attachmentIds = new Set(foldedAttachments.map((row) => String(row.sourceItemId)));
+    expect(attachmentIds.has("item-81")).toBe(false);
+    expect(attachmentIds.has("item-82")).toBe(true);
+    expect(attachmentIds.has("item-83")).toBe(true);
+    expect(attachmentIds.has("item-164")).toBe(true);
+
+    // 2. Workflow subagents and latest-run subagents stay inline.
+    const withSubagents = [
+      userRow(0),
+      ...Array.from({ length: 80 }, (_, i) => workItem(1 + i)),
+      subagentRow(81, false),
+      subagentRow(82, true),
+      ...Array.from({ length: 80 }, (_, i) => workItem(83 + i)),
+      assistantRow(163, "All done."),
+    ];
+    const olderRunFolded = deferWorkHistoryRows(
+      withSubagents,
+      undefined,
+      undefined,
+      "turn",
+      RunId.make("run:newer"),
+    );
+    const olderSubagentIds = new Set(olderRunFolded.map((row) => String(row.sourceItemId)));
+    expect(olderSubagentIds.has("item-81")).toBe(false);
+    expect(olderSubagentIds.has("item-82")).toBe(true);
+
+    const latestRunFolded = deferWorkHistoryRows(withSubagents, undefined, undefined, "turn", RUN);
+    const latestSubagentIds = new Set(latestRunFolded.map((row) => String(row.sourceItemId)));
+    expect(latestSubagentIds.has("item-81")).toBe(true);
+    expect(latestSubagentIds.has("item-82")).toBe(true);
+
+    // 3. Completed run ending with a checkpoint and no terminal assistant reply keeps the checkpoint inline.
+    const noReplyWithEndCheckpoint = [
+      userRow(0),
+      ...Array.from({ length: 160 }, (_, i) => workItem(1 + i)),
+      checkpointRow(161),
+    ];
+    const foldedNoReply = deferWorkHistoryRows(
+      noReplyWithEndCheckpoint,
+      undefined,
+      undefined,
+      "turn",
+    );
+    expect(foldedNoReply.some((row) => row.sourceItemId === "item-161")).toBe(true);
+    const noReplyAnchor = foldedNoReply.find((row) => row.item.deferredWork !== undefined);
+    expect(noReplyAnchor?.item.deferredWork).toBeDefined();
+    expect(decodeThreadHistoryCursor(noReplyAnchor!.item.deferredWork!.cursor).dt).toBeUndefined();
+
+    // 4. Completed run whose only nonblank assistant message has delivery="async" has no terminal boundary:
+    // the async message stays inline, nothing treats it as terminal, and checkpoints stay inline.
+    const onlyAsyncTimeline = [
+      userRow(0),
+      ...Array.from({ length: 80 }, (_, i) => workItem(1 + i)),
+      assistantRow(81, ""),
+      assistantRow(82, "Mid-turn async notification", { delivery: "async" }),
+      ...Array.from({ length: 80 }, (_, i) => workItem(83 + i)),
+      checkpointRow(163),
+    ];
+    const foldedOnlyAsync = deferWorkHistoryRows(onlyAsyncTimeline, undefined, undefined, "turn");
+    const onlyAsyncIds = new Set(foldedOnlyAsync.map((row) => String(row.sourceItemId)));
+    expect(onlyAsyncIds.has("item-82")).toBe(true);
+    expect(onlyAsyncIds.has("item-163")).toBe(true);
+
+    // 5. Trailing async message after a real terminal reply does not make the real terminal reply deferrable.
+    const trailingAsyncTimeline = [
+      userRow(0),
+      ...Array.from({ length: 80 }, (_, i) => workItem(1 + i)),
+      assistantRow(81, "Progress update"),
+      checkpointRow(82),
+      ...Array.from({ length: 80 }, (_, i) => workItem(83 + i)),
+      assistantRow(163, "Real final reply."),
+      assistantRow(164, "Late async note.", { delivery: "async" }),
+      checkpointRow(165),
+    ];
+    const foldedTrailingAsync = deferWorkHistoryRows(
+      trailingAsyncTimeline,
+      undefined,
+      undefined,
+      "turn",
+    );
+    const trailingAsyncIds = new Set(foldedTrailingAsync.map((row) => String(row.sourceItemId)));
+    expect(trailingAsyncIds.has("item-81")).toBe(false);
+    expect(trailingAsyncIds.has("item-82")).toBe(false);
+    expect(trailingAsyncIds.has("item-163")).toBe(true);
+    expect(trailingAsyncIds.has("item-164")).toBe(true);
+    expect(trailingAsyncIds.has("item-165")).toBe(true);
+  });
+
+  it("validates v1 history cursors via Effect Schema while keeping cursors without dt valid", () => {
+    const legacyCursor = encodeThreadHistoryCursor({
+      snapshotSequence: 5,
+      sourceThreadId: THREAD,
+      sourceItemId: TurnItemId.make("item-1"),
+      position: 0,
+      ordinal: 1,
+    });
+    expect(decodeThreadHistoryCursor(legacyCursor)).toEqual({
+      v: 1,
+      seq: 5,
+      st: THREAD,
+      si: "item-1",
+      p: 0,
+      o: 1,
+    });
+
+    const turnCursor = encodeThreadHistoryCursor({
+      snapshotSequence: 5,
+      sourceThreadId: THREAD,
+      sourceItemId: TurnItemId.make("item-1"),
+      position: 0,
+      inclusive: true,
+      deferredTurn: true,
+    });
+    expect(decodeThreadHistoryCursor(turnCursor)).toMatchObject({
+      v: 1,
+      inclusive: true,
+      dt: true,
+    });
+
+    const encodeRaw = (value: unknown) =>
+      Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+    for (const invalid of [
+      "",
+      "a".repeat(5_000),
+      "not-json",
+      encodeRaw({ v: 2, seq: 1, st: "t", si: "i", p: 0 }),
+      encodeRaw({ v: 1, seq: -1, st: "t", si: "i", p: 0 }),
+      encodeRaw({ v: 1, seq: 1, st: "", si: "i", p: 0 }),
+      encodeRaw({ v: 1, seq: 1, st: "t", si: "i", p: 0, dt: "yes" }),
+      encodeRaw({ v: 1, seq: 1, st: "t", si: "i", p: 0, o: -5 }),
+    ]) {
+      expect(() => decodeThreadHistoryCursor(invalid)).toThrow("Invalid thread history cursor.");
+    }
   });
 });

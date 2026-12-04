@@ -462,6 +462,10 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       ),
     );
 
+  // Bumped whenever a snapshot or deletion replaces the thread projection so in-flight
+  // deferred-turn jumps detect replacement even when both snapshots have historyCursor === null.
+  let snapshotGeneration = 0;
+
   const setThread = Effect.fn("EnvironmentThreadState.setThread")(function* (
     thread: OrchestrationV2ThreadProjection,
     options?: {
@@ -469,6 +473,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
       readonly history?: ThreadHistoryMeta;
     },
   ) {
+    snapshotGeneration += 1;
     const waiting = yield* Ref.get(awaitingCompletion);
     const sequence = yield* SubscriptionRef.get(lastSequence);
     // Atomic with concurrent history meta updates: never get-then-set the whole
@@ -519,6 +524,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
   // A 404 can arrive before the thread exists, so a miss asks HTTP again while mounted.
   let httpMisses = 0;
   const setDeleted = Effect.fn("EnvironmentThreadState.setDeleted")(function* () {
+    snapshotGeneration += 1;
     yield* Ref.set(awaitingCompletion, false);
     yield* SubscriptionRef.set(state, {
       data: Option.none(),
@@ -813,7 +819,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     const alreadyLoaded =
       jumping && current.data.value.visibleTurnItems.some(({ item }) => reachesTarget(item));
     const targetRunId = range?.runId ?? null;
-    const deferredTurnAnchors =
+    const allDeferredTurnAnchors =
       jumping && !alreadyLoaded && gapSeamItemId === undefined
         ? current.data.value.visibleTurnItems
             .filter(
@@ -824,18 +830,30 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             .map((row) => String(row.sourceItemId))
             .reverse()
         : [];
+    // Jumps without a known runId (mobile / citations) expand folds in bounded steps
+    // newest-first so they stop as soon as the target loads instead of blasting every fold.
+    const MAX_UNTARGETED_DEFERRED_TURN_EXPANDS = 2;
+    const deferredTurnAnchors =
+      targetRunId === null
+        ? allDeferredTurnAnchors.slice(0, MAX_UNTARGETED_DEFERRED_TURN_EXPANDS)
+        : allDeferredTurnAnchors;
+    const hasRemainingUntargetedDeferredTurns =
+      targetRunId === null && allDeferredTurnAnchors.length > deferredTurnAnchors.length;
     const hasOlderHistory =
       initialCursor !== null &&
       (workAnchorId !== undefined || fromGap || current.history.hasMoreHistory);
     if (!hasOlderHistory && deferredTurnAnchors.length === 0) return { _tag: "noop" };
     if (workAnchorId === undefined && current.history.loading) return { _tag: "busy" };
+    const startGeneration = snapshotGeneration;
     let requestCursor: string | null = initialCursor;
     const holdsPosition = (history: ThreadHistoryMeta, cursor: string | null) =>
-      cursor === null ? history.historyCursor === null : holdsHistoryCursor(history, cursor);
+      snapshotGeneration === startGeneration &&
+      (cursor === null ? history.historyCursor === null : holdsHistoryCursor(history, cursor));
     const isCurrent = (latest: EnvironmentThreadState) =>
-      workAnchorId === undefined
+      snapshotGeneration === startGeneration &&
+      (workAnchorId === undefined
         ? holdsPosition(latest.history, requestCursor)
-        : requestCursor !== null && workCursor(latest) === requestCursor;
+        : requestCursor !== null && workCursor(latest) === requestCursor);
     const staleResult = (
       latest: EnvironmentThreadState,
     ): ThreadHistoryController.ThreadHistoryLoadEarlierResult =>
@@ -881,6 +899,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
     // target in one step instead of re-rendering and re-scrolling for each page on the way.
     const runLoad = Effect.gen(function* () {
       if (deferredTurnAnchors.length > 0) {
+        let expandedAnyDeferredTurn = false;
         for (const anchorId of deferredTurnAnchors) {
           let latest = yield* SubscriptionRef.get(state);
           if (!isCurrent(latest)) return staleResult(latest);
@@ -895,7 +914,9 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           if (workCursorOf(latest, anchorId) === null) continue;
           const expanded = yield* loadEarlier(undefined, anchorId);
           if (expanded._tag === "error") return yield* failLoad(expanded.message);
+          if (expanded._tag === "loaded") expandedAnyDeferredTurn = true;
           latest = yield* SubscriptionRef.get(state);
+          if (!isCurrent(latest)) return staleResult(latest);
           if (
             latest.status !== "deleted" &&
             Option.isSome(latest.data) &&
@@ -909,10 +930,16 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
         if (
           !isCurrent(afterDeferred) ||
           afterDeferred.status === "deleted" ||
-          Option.isNone(afterDeferred.data) ||
-          requestCursor === null ||
-          (!fromGap && !afterDeferred.history.hasMoreHistory)
+          Option.isNone(afterDeferred.data)
         ) {
+          yield* clearLoadingIfCurrent();
+          return { _tag: "noop" } as const;
+        }
+        if (hasRemainingUntargetedDeferredTurns && expandedAnyDeferredTurn) {
+          yield* clearLoadingIfCurrent();
+          return { _tag: "loaded" } as const;
+        }
+        if (requestCursor === null || (!fromGap && !afterDeferred.history.hasMoreHistory)) {
           yield* clearLoadingIfCurrent();
           return { _tag: "noop" } as const;
         }
@@ -1298,7 +1325,7 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
             ? {
                 acceptBoundedSnapshot: true as const,
                 acceptDeferredWork: true as const,
-                acceptDeferredWorkV2: true as const,
+                acceptDeferredTurns: true as const,
                 acceptCompactTurnItems: true as const,
                 acceptCompactIds: true as const,
               }

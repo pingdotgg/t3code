@@ -783,7 +783,11 @@ function deriveTerminalAssistantMessageIds(timelineEntries: ReadonlyArray<Timeli
       nullTurnResponseIndex += 1;
       continue;
     }
-    if (message.role !== "assistant") {
+    if (
+      message.role !== "assistant" ||
+      (timelineEntry.projectedItem?.item.type === "assistant_message" &&
+        timelineEntry.projectedItem.item.delivery === "async")
+    ) {
       continue;
     }
 
@@ -1137,14 +1141,14 @@ function withoutSupersededBlankReplies(
 function timelineEntryToTurnFoldReplyEntry(entry: TimelineEntry): TurnFoldReplyEntry | null {
   if (entry.kind === "message" && entry.message.role === "assistant") {
     if (isBlankSettledReply(entry.message)) return null;
+    const assistantItem =
+      entry.projectedItem?.item.type === "assistant_message" ? entry.projectedItem.item : undefined;
     return {
       kind: "assistant",
       id: entry.id,
       text: entry.message.text,
-      phase:
-        entry.projectedItem?.item.type === "assistant_message"
-          ? entry.projectedItem.item.phase
-          : undefined,
+      phase: assistantItem?.phase,
+      delivery: assistantItem?.delivery,
     };
   }
   if (entry.kind === "work") {

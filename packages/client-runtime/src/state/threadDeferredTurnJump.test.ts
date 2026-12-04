@@ -14,8 +14,10 @@ import {
 import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
@@ -392,6 +394,239 @@ describe("EnvironmentThreadState.loadEarlier deferredTurn resolution", () => {
             );
             expect(secondMiss).toEqual({ _tag: "noop" });
             expect(requestedUrls).toHaveLength(2);
+          }).pipe(Effect.provide(layer));
+        }),
+      ),
+  );
+
+  it.effect(
+    "bounds untargeted jumps without runId, handles transient retry, and aborts cleanly on replacement snapshot",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const runs = [1, 2, 3, 4].map((index) => {
+            const runId = RunId.make(`run-b-${index}`);
+            const baseOrdinal = index * 200;
+            const anchor = makeCommandItem(`item-b${index}-anchor`, runId, baseOrdinal, {
+              cursor: `cursor-b${index}`,
+              itemCount: 160,
+              lastOrdinal: baseOrdinal + 159,
+              deferredTurn: true,
+            });
+            const midItem = makeAssistantItem(
+              `item-b${index}-mid`,
+              `msg-b${index}-mid`,
+              runId,
+              baseOrdinal + 80,
+              `Mid note ${index}`,
+            );
+            const midMessage = makeMessage(`msg-b${index}-mid`, runId, `Mid note ${index}`);
+            const finalItem = makeAssistantItem(
+              `item-b${index}-final`,
+              `msg-b${index}-final`,
+              runId,
+              baseOrdinal + 160,
+              `Final ${index}`,
+            );
+            const finalMessage = makeMessage(`msg-b${index}-final`, runId, `Final ${index}`);
+            return { index, runId, anchor, midItem, midMessage, finalItem, finalMessage };
+          });
+
+          const initialProjection: OrchestrationV2ThreadProjection = {
+            ...v2Projection,
+            messages: runs.map((run) => run.finalMessage),
+            turnItems: runs.flatMap((run) => [run.anchor, run.finalItem]),
+            visibleTurnItems: projectRows(runs.flatMap((run) => [run.anchor, run.finalItem])),
+          };
+          const replacementProjection: OrchestrationV2ThreadProjection = {
+            ...v2Projection,
+            messages: [runs[3]!.finalMessage],
+            turnItems: [runs[3]!.finalItem],
+            visibleTurnItems: projectRows([runs[3]!.finalItem]),
+          };
+
+          const streamQueue = yield* Queue.unbounded<unknown>();
+          const requestedCursors: string[] = [];
+          let failRun2Once = true;
+          let markRun1Started!: () => void;
+          const run1Started = new Promise<void>((resolve) => {
+            markRun1Started = resolve;
+          });
+          let releaseRun1!: () => void;
+          const run1Released = new Promise<void>((resolve) => {
+            releaseRun1 = resolve;
+          });
+
+          const fetchFn = ((input: RequestInfo | URL) => {
+            const url = new URL(String(input));
+            const cursor = url.searchParams.get("cursor") ?? "";
+            requestedCursors.push(cursor);
+            const matched = runs.find((run) => `cursor-b${run.index}` === cursor);
+            if (!matched) {
+              return Promise.resolve(new Response("Not found", { status: 404 }));
+            }
+            if (matched.index === 2 && failRun2Once) {
+              failRun2Once = false;
+              return Promise.resolve(new Response("Unavailable", { status: 503 }));
+            }
+            const respond = () =>
+              Response.json(
+                encodeHistoryPageJson({
+                  snapshotSequence: 20,
+                  items: projectRows([
+                    makeCommandItem(matched.anchor.id, matched.runId, matched.anchor.ordinal),
+                    matched.midItem,
+                  ]),
+                  messages: [matched.midMessage],
+                  nextCursor: null,
+                  hasMoreHistory: false,
+                }),
+              );
+            if (matched.index === 1) {
+              markRun1Started();
+              return run1Released.then(() => respond());
+            }
+            return Promise.resolve(respond());
+          }) satisfies typeof fetch;
+
+          const rpcSession = {
+            client: {
+              [ORCHESTRATION_V2_WS_METHODS.subscribeThread]: () =>
+                Stream.concat(
+                  Stream.make({ kind: "synchronized" as const, sequence: 20 }),
+                  Stream.fromQueue(streamQueue),
+                ),
+            },
+            initialConfig: Effect.succeed({}),
+            ready: Effect.void,
+            probe: Effect.void,
+            inboundFrames: Effect.succeed(0),
+            awaitingReply: Effect.succeed(false),
+            closed: Effect.never,
+          } as unknown as RpcSession.RpcSession;
+
+          const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+            target: TARGET,
+            state: yield* SubscriptionRef.make(CONNECTED_STATE),
+            session: yield* SubscriptionRef.make(Option.some(rpcSession)),
+            prepared: yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(
+              Option.some(PREPARED),
+            ),
+            connect: Effect.void,
+            disconnect: Effect.void,
+            retryNow: Effect.void,
+          });
+
+          const snapshotLoader = ThreadSnapshotLoader.ThreadSnapshotLoader.of({
+            load: () =>
+              Effect.succeed({
+                _tag: "present",
+                snapshot: {
+                  snapshotSequence: 20,
+                  projection: initialProjection,
+                },
+                history: {
+                  historyCursor: null,
+                  hasMoreHistory: false,
+                  latestLocalTurnOrdinal: 960,
+                },
+              }),
+          });
+
+          const layer = Layer.mergeAll(
+            Layer.succeed(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Layer.succeed(Persistence.EnvironmentCacheStore, cacheStoreStub),
+            Layer.succeed(ThreadSnapshotLoader.ThreadSnapshotLoader, snapshotLoader),
+            ThreadHistoryController.layer,
+            RpcHttp.layerRemoteHttpClient(fetchFn),
+          );
+
+          return yield* Effect.gen(function* () {
+            const stateRef = yield* makeEnvironmentThreadState(v2ThreadId);
+            const controller = yield* ThreadHistoryController.ThreadHistoryController;
+
+            yield* Stream.runHead(
+              Stream.filter(SubscriptionRef.changes(stateRef), (next) => Option.isSome(next.data)),
+            );
+
+            // 1. Untargeted jump without runId expands at most 2 folds per call (newest-first: run 4, run 3)
+            // instead of blasting all 4 folds at once.
+            const step1 = yield* controller.loadEarlier(
+              TARGET.environmentId,
+              v2ThreadId,
+              "msg-b2-mid",
+              undefined,
+              { detach: true },
+            );
+            expect(step1).toEqual({ _tag: "loaded" });
+            expect(requestedCursors).toEqual(["cursor-b4", "cursor-b3"]);
+            const afterStep1 = yield* SubscriptionRef.get(stateRef);
+            expect(afterStep1.history.loading).toBe(false);
+            expect(
+              Option.getOrThrow(afterStep1.data).visibleTurnItems.filter(
+                (row) => row.item.deferredWork?.deferredTurn === true,
+              ),
+            ).toHaveLength(2);
+
+            // 2. Next call hits transient 503 on run 2, surfaces error cleanly, and retry finds msg-b2-mid
+            // immediately without touching run 1.
+            const failed = yield* controller.loadEarlier(
+              TARGET.environmentId,
+              v2ThreadId,
+              "msg-b2-mid",
+              undefined,
+              { detach: true },
+            );
+            expect(failed._tag).toBe("error");
+            expect(requestedCursors).toEqual(["cursor-b4", "cursor-b3", "cursor-b2"]);
+
+            const retried = yield* controller.loadEarlier(
+              TARGET.environmentId,
+              v2ThreadId,
+              "msg-b2-mid",
+              undefined,
+              { detach: true },
+            );
+            expect(retried).toEqual({ _tag: "loaded" });
+            expect(requestedCursors).toEqual(["cursor-b4", "cursor-b3", "cursor-b2", "cursor-b2"]);
+            const afterRetry = yield* SubscriptionRef.get(stateRef);
+            expect(
+              Option.getOrThrow(afterRetry.data).messages.some((m) => m.id === "msg-b2-mid"),
+            ).toBe(true);
+            // Run 1 stayed collapsed because target was found in run 2.
+            expect(
+              Option.getOrThrow(afterRetry.data).visibleTurnItems.some(
+                (row) =>
+                  row.sourceItemId === "item-b1-anchor" &&
+                  row.item.deferredWork?.deferredTurn === true,
+              ),
+            ).toBe(true);
+
+            // 3. Replacement snapshot (also with historyCursor=null) arriving mid-jump aborts cleanly.
+            const inFlight = yield* controller
+              .loadEarlier(TARGET.environmentId, v2ThreadId, "msg-b1-mid", undefined, {
+                detach: true,
+              })
+              .pipe(Effect.forkScoped);
+            yield* Effect.promise(() => run1Started);
+            yield* Queue.offer(streamQueue, {
+              kind: "snapshot",
+              snapshotSequence: 25,
+              projection: replacementProjection,
+            });
+            yield* Stream.runHead(
+              Stream.filter(
+                SubscriptionRef.changes(stateRef),
+                (next) => Option.isSome(next.data) && next.data.value.visibleTurnItems.length === 1,
+              ),
+            );
+            releaseRun1();
+            const replacedResult = yield* Fiber.join(inFlight);
+            expect(replacedResult).toEqual({ _tag: "noop" });
+            const afterReplace = yield* SubscriptionRef.get(stateRef);
+            expect(afterReplace.history.loading).toBe(false);
+            expect(afterReplace.history.error).toBeNull();
+            expect(Option.getOrThrow(afterReplace.data).visibleTurnItems).toHaveLength(1);
           }).pipe(Effect.provide(layer));
         }),
       ),
