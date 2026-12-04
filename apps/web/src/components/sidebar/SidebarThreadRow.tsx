@@ -80,6 +80,7 @@ import { formatJarvisDay, jarvisRowDay } from "./jarvisSidebar.logic";
 import { SidebarJarvisCount, useJarvisWaitingCount } from "./SidebarJarvisCount";
 
 import type { MessageResolver } from "../../i18n/messages";
+import type { PairWaitingKind } from "../chat/pair/pairState";
 
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useOpenPrLink } from "../../lib/openPullRequestLink";
@@ -222,7 +223,7 @@ export function JumpHintBadge(props: { label: string }) {
 export const JUMP_HINT_SLOT_CLASS_NAME =
   "[&>:not([data-jump-hint])]:invisible [&>:not([data-jump-hint])]:absolute";
 
-function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
+export function WorkingDuration(props: { environmentId: EnvironmentId; startedAt: string | null }) {
   const startedMs = props.startedAt !== null ? Date.parse(props.startedAt) : Number.NaN;
   if (Number.isNaN(startedMs)) return null;
   return <WorkingDurationLabel environmentId={props.environmentId} startedMs={startedMs} />;
@@ -636,7 +637,7 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
   ),
 };
 
-const TOP_STATUS_ICONS = {
+export const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
   working: CircleDashedIcon,
   waiting: CircleDotDashedIcon,
@@ -649,7 +650,7 @@ const TOP_STATUS_ICONS = {
   woke: AlarmClockIcon,
 } as const;
 
-function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
+export function TopStatusIcon(props: { icon: keyof typeof TOP_STATUS_ICONS; className: string }) {
   const Icon = TOP_STATUS_ICONS[props.icon];
   return <Icon aria-hidden className={cn("shrink-0", props.className)} />;
 }
@@ -674,6 +675,7 @@ type SidebarThreadRowProps = {
   wokeAt: string | null;
   // Also true when the decision waits on a child the list does not show.
   hasDispatchDecision?: boolean | undefined;
+  pairWaiting?: PairWaitingKind | null | undefined;
   isActive: boolean;
   // Set on the active row only; scrolls it into view when a reveal is owed.
   revealRef?: ((row: HTMLElement, threadKey: string) => (() => void) | undefined) | undefined;
@@ -895,6 +897,7 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
     ...thread,
     lastVisitedAt,
     hasDispatchDecision: props.hasDispatchDecision === true,
+    pairWaiting: props.pairWaiting ?? null,
   });
   const cliSession = useThreadCliSession(thread.environmentId, thread.id);
   const lastVisitedDate = lastVisitedAt === undefined ? null : parseTimestampDate(lastVisitedAt);
