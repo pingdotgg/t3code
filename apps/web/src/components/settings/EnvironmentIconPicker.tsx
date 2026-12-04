@@ -1,15 +1,16 @@
 import {
   AuthSettingsWriteScope,
   ENVIRONMENT_MACHINE_KINDS,
+  EnvironmentColor,
   isEnvironmentMachineKind,
   resolveEnvironmentColor,
   resolveEnvironmentMachineKind,
-  type EnvironmentColor,
   type EnvironmentId,
   type ServerConfig,
 } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, type Msg } from "gt-react";
 
+import * as Schema from "effect/Schema";
 import { PaletteIcon } from "lucide-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
@@ -26,7 +27,7 @@ import {
   MenuSubTrigger,
 } from "../ui/menu";
 
-/** Each hue keeps 3:1 contrast against white and near-black, so icons read on both themes. */
+/** Each hue keeps 3:1 contrast on the default light and dark backgrounds. */
 const ENVIRONMENT_COLOR_PRESETS: ReadonlyArray<{
   readonly color: EnvironmentColor;
   readonly label: string | Msg;
@@ -42,6 +43,21 @@ const ENVIRONMENT_COLOR_PRESETS: ReadonlyArray<{
 ];
 
 const DEFAULT_COLOR_VALUE = "default";
+const isEnvironmentColor = Schema.is(EnvironmentColor);
+
+/** Older servers drop an unknown `environmentColor` patch key, so the picker hides there. */
+export function supportsEnvironmentColor(
+  serverConfig: Pick<ServerConfig, "environment"> | null,
+): boolean {
+  return serverConfig?.environment.capabilities.environmentColor === true;
+}
+
+export function environmentColorPatch(
+  value: string,
+): { readonly environmentColor: EnvironmentColor | null } | null {
+  if (value === DEFAULT_COLOR_VALUE) return { environmentColor: null };
+  return isEnvironmentColor(value) ? { environmentColor: value } : null;
+}
 
 export function resolveEnvironmentIconPickerLock(
   input: {
@@ -76,7 +92,7 @@ export function EnvironmentIconMenu({
   const detected = serverConfig?.environment.platform.machine ?? "server";
   const resolved = resolveEnvironmentMachineKind(serverConfig);
   const color = resolveEnvironmentColor(serverConfig);
-  const supportsColor = serverConfig?.environment.capabilities.environmentColor === true;
+  const supportsColor = supportsEnvironmentColor(serverConfig);
   const lockNotice =
     lock !== null ? (
       <>
@@ -134,8 +150,9 @@ export function EnvironmentIconMenu({
             <MenuRadioGroup
               value={color?.toLowerCase() ?? DEFAULT_COLOR_VALUE}
               onValueChange={(next) => {
-                if (lock !== null) return;
-                updateSettings({ environmentColor: next === DEFAULT_COLOR_VALUE ? null : next });
+                const patch = environmentColorPatch(next);
+                if (lock !== null || patch === null) return;
+                updateSettings(patch);
               }}
             >
               <MenuRadioItem value={DEFAULT_COLOR_VALUE} disabled={lock !== null}>
