@@ -161,7 +161,13 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
   let svgDepth = 0;
   let last = 0;
   // rehypePreserveBareAnchorPlaceholders: an `<a>` with no attributes that never closes is text.
-  const anchors: Array<{ element: Element; parent: Root | Element; tag: string } | null> = [];
+  // One that does close also closed the attributed anchor it opened in (`nested`), as `<a>` does.
+  const anchors: Array<{
+    element: Element;
+    parent: Root | Element;
+    tag: string;
+    nested: boolean;
+  } | null> = [];
   const text = (end: number) => {
     if (end <= last) return;
     const parent = stack.at(-1)!;
@@ -176,7 +182,7 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const tagName = match[2]?.toLowerCase();
     if (!tagName) continue;
     if (match[1]) {
-      if (tagName === "a") anchors.pop();
+      const anchor = tagName === "a" ? anchors.pop() : undefined;
       if (tagName === "p" && openParagraph(stack) < 0) {
         // A stray `</p>` is an empty paragraph to an HTML parser.
         (stack.at(-1)!.children as ElementContent[]).push({
@@ -193,6 +199,17 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
           if ((stack[index] as Element).tagName === "svg") svgDepth--;
         }
         stack.length = at;
+      }
+      if (anchor?.nested) {
+        anchors.pop();
+        const outer = stack.findLastIndex(
+          (node) => node.type === "element" && node.tagName === "a",
+        );
+        if (outer > 0) {
+          stack.length = outer;
+          anchor.parent.children.splice(anchor.parent.children.indexOf(anchor.element), 1);
+          (stack.at(-1)!.children as ElementContent[]).push(anchor.element);
+        }
       }
       continue;
     }
@@ -211,7 +228,8 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
       const paragraph = openParagraph(stack);
       if (paragraph > 0) stack.length = paragraph;
     }
-    if (!inSvg && tagName === "a" && anchors.at(-1) === null) {
+    const attributed = Boolean(match[3]?.trim());
+    if (!inSvg && attributed && tagName === "a" && anchors.at(-1) === null) {
       anchors.pop();
       const at = stack.findLastIndex((node) => node.type === "element" && node.tagName === "a");
       if (at > 0) stack.length = at;
@@ -235,7 +253,9 @@ function tokenize(html: string, offsetOf: (byte: number) => number): Tokenized {
     const parent = stack.at(-1)!;
     (parent.children as ElementContent[]).push(element);
     if (tagName === "a") {
-      anchors.push(match[3]?.trim() ? null : { element, parent, tag: match[0] });
+      anchors.push(
+        attributed ? null : { element, parent, tag: match[0], nested: anchors.at(-1) === null },
+      );
     }
     // The HTML parser ignores `/>` on elements that are not void, such as `<a/>`.
     if (!VOID.has(tagName) && (!match[4] || !inSvg)) {
