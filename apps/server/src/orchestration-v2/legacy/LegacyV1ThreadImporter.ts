@@ -468,10 +468,12 @@ const make = Effect.gen(function* () {
         thread.active_order_key,
         thread.deleted_at,
         projection.payload_json
+      -- CROSS JOIN pins the order: startup must read only the legacy threads' payloads,
+      -- not every v2 thread's, which is minutes on a large database from a cold cache.
       FROM orchestration_v2_legacy_imports AS legacy_import
-      INNER JOIN projection_threads AS thread
+      CROSS JOIN projection_threads AS thread
         ON thread.thread_id = legacy_import.thread_id
-      INNER JOIN orchestration_v2_projection_threads AS projection
+      CROSS JOIN orchestration_v2_projection_threads AS projection
         ON projection.thread_id = legacy_import.thread_id
       WHERE json_type(projection.payload_json, '$.pinnedAt') IS NULL
          OR json_type(projection.payload_json, '$.pinOrderKey') IS NULL
