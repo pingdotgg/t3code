@@ -55,7 +55,8 @@ const MIN_FLOW_PARSE_COST = 512;
 const SETEXT_EQUALS = /^ {0,3}=+[ \t]*\r?$/;
 // A plain line in this position cannot be a table, link definition, or block opener.
 const PLAIN_PROSE = /^ {0,3}[\p{L}\p{N}][^|\r]*\r?$/u;
-type FlowLineKind = "indented-code" | "paragraph";
+// "inline-code" is a paragraph line that starts inside a code span opened on an earlier line.
+type FlowLineKind = "indented-code" | "paragraph" | "inline-code";
 
 /** Classifies candidate lines in ascending, 1-based order, with one parse budget per document. */
 export function markdownFlowLineLookup(source: string) {
@@ -100,6 +101,11 @@ function classifyFlowLines(source: string) {
     if (node.type === "paragraph" && position) {
       for (let line = position.start.line; line <= position.end.line; line++) {
         kinds.set(line, "paragraph");
+      }
+      if (position.end.line > position.start.line) nodes.push(...node.children);
+    } else if (node.type === "inlineCode" && position) {
+      for (let line = position.start.line + 1; line <= position.end.line; line++) {
+        kinds.set(line, "inline-code");
       }
     } else if (node.type === "code" && position && i < topLevelCount) {
       const first = source[(position.start.offset ?? 0) + bomOffset];
@@ -369,7 +375,11 @@ function linkDestinationEnd(text: string, start: number): number {
 
 // Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
 function footnoteLabelKey(label: string): string {
-  return label.toLowerCase().toUpperCase();
+  return label
+    .replace(/[\t\n\r ]+/g, " ")
+    .replace(/^ | $/g, "")
+    .toLowerCase()
+    .toUpperCase();
 }
 
 /** Last lines of the footnote definitions inside quotes and lists, by first line. */
