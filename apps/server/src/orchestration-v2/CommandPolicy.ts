@@ -10,7 +10,6 @@ import {
   ProviderInstanceId,
   ThreadId,
 } from "@t3tools/contracts";
-import { hasSkillMention } from "@t3tools/shared/composerInlineTokens";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import { latestExecutedRun } from "@t3tools/shared/orchestrationV2ThreadError";
 import * as Context from "effect/Context";
@@ -116,9 +115,7 @@ export function resolveMessageDispatch(
     message.deliveryIntent,
   );
   // A provider runs a steered command in place of the turn's task, so commands wait.
-  // Mid-message `$skill` mentions are rewritten to a trailing `/skill` block,
-  // which Claude Code also holds until the turn ends, like a leading slash command.
-  return mode.type === "steer_active" && (isSlashCommand(message) || hasSkillMention(message.text))
+  return mode.type === "steer_active" && isSlashCommand(message)
     ? { type: "queue_after_active" }
     : mode;
 }
