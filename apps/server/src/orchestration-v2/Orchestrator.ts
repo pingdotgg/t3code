@@ -16002,9 +16002,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    const { runs } = yield* projectionStore
-      .getThreadRecords(threadId, ["runs"])
-      .pipe(Effect.mapError((cause) => new OrchestratorProjectionError({ threadId, cause })));
+    const { runs } = yield* getProjectionWithPendingEvents(threadId, events);
     const stopResult = runs.some(isActiveRun)
       ? yield* dispatchThreadStop(
           {
@@ -16282,7 +16280,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     // Every message passes through here, so the checks that read nothing come first. A steer
     // follow-up re-sends a message that already passed through here.
-    if (command.steerFollowUpOfRunId !== undefined || !isUserAuthoredSideChatTrigger(command))
+    if (
+      command.steerFollowUpOfRunId !== undefined ||
+      command.steerFollowUpAfterRunOrdinal !== undefined ||
+      !isUserAuthoredSideChatTrigger(command)
+    )
       return;
     yield* reopenDoneSideChats(command, thread, events);
 
@@ -16305,7 +16307,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         // One nobody has written in has no note to give, and its first question may be a draft
         // the user is still typing. Done, Discard and closing its tab still delete it.
         if (messages.length === 0) continue;
-        staysOpen = runs.some((run) => run.status === "queued" || isActiveRun(run));
+        const latest = latestStartedRun(runs);
+        staysOpen =
+          runs.some((run) => run.status === "queued" || isActiveRun(run)) ||
+          (latest !== undefined && (yield* awaitsCheckpointCapture(latest)));
       }
       // A side chat whose AI is still answering stays open, and so does every side chat above it,
       // so its note still has an open parent to carry it up when it is finished later.

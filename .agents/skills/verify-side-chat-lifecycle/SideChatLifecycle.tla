@@ -15,7 +15,9 @@ Below(t) == IF t = "L" THEN <<"B", "A">> ELSE IF t = "A" THEN <<"B">> ELSE <<>> 
 VARIABLES
   done,      \* "open" | "generating" | "ready": sideChat.done (null, or its outcome.status)
   req,       \* done.outcome.requestId; a new one per finish (sideChatOutcomeRequestId)
-  turn,      \* "idle" | "running" | "stopping": the chat's active run, if any (isActiveRun)
+  turn,      \* "idle" | "running" | "stopping" | "capturing": the chat's run, if any; "capturing"
+             \* is a completed run whose turn-end capture is pending (awaitsCheckpointCapture)
+  unread,    \* a steer the provider never read is pending on that run (requeueUnreadSteers)
   queued,    \* how many runs have status "queued"
   held,      \* whether they are queueHeld (Stop holds them; only a user's client message resumes)
   parked,    \* held queued runs of messages that reached the chat while it was done
@@ -24,12 +26,13 @@ VARIABLES
   finishes,  \* finishSideChat calls since the chat last opened
   landed     \* requestId of the outcome that landed since it last opened, or 0
 
-vars == <<done, req, turn, queued, held, parked, pending, nextReq, finishes, landed>>
+vars == <<done, req, turn, unread, queued, held, parked, pending, nextReq, finishes, landed>>
 
 Init ==
   /\ done = [c \in Chats |-> "open"]
   /\ req = [c \in Chats |-> 0]
   /\ turn = [c \in Chats |-> "idle"]
+  /\ unread = [c \in Chats |-> FALSE]
   /\ queued = [c \in Chats |-> 0]
   /\ held = [c \in Chats |-> FALSE]
   /\ parked = [c \in Chats |-> 0]
@@ -39,10 +42,11 @@ Init ==
   /\ landed = [c \in Chats |-> 0]
 
 \* One step inside a command: a record of the variables a command threads through.
-St == [done |-> done, req |-> req, turn |-> turn, queued |-> queued, held |-> held,
+St == [done |-> done, req |-> req, turn |-> turn, unread |-> unread, queued |-> queued, held |-> held,
        parked |-> parked, pending |-> pending, nextReq |-> nextReq, finishes |-> finishes, landed |-> landed]
 Commit(s) ==
-  /\ done' = s.done /\ req' = s.req /\ turn' = s.turn /\ queued' = s.queued /\ held' = s.held
+  /\ done' = s.done /\ req' = s.req /\ turn' = s.turn /\ unread' = s.unread
+  /\ queued' = s.queued /\ held' = s.held
   /\ parked' = s.parked
   /\ pending' = s.pending /\ nextReq' = s.nextReq /\ finishes' = s.finishes /\ landed' = s.landed
 
@@ -52,10 +56,13 @@ Finish(s, c) ==
             !.pending = @ \cup {<<c, s.nextReq>>}, !.nextReq = @ + 1,
             !.finishes[c] = @ + 1]
 
-\* stopSideChatRun: Stop only records an interrupt request; the run ends later (RunEnds).
-\* Then every queued run is cancelled.
+\* stopSideChatRun: Stop only records an interrupt request; the run ends later (RunEnds). It
+\* reads runs with the capture hold, so a run awaiting its capture is stopped too, which drops
+\* its unread steer. Then every queued run is cancelled.
 StopRun(s, c) ==
-  [s EXCEPT !.turn[c] = IF @ = "running" THEN "stopping" ELSE @, !.queued[c] = 0, !.held[c] = FALSE]
+  [s EXCEPT !.turn[c] = IF @ = "running" THEN "stopping" ELSE @,
+            !.unread[c] = IF s.turn[c] = "capturing" THEN FALSE ELSE @,
+            !.queued[c] = 0, !.held[c] = FALSE]
 
 \* dispatchSideChatDone, without discard.
 Done(c) ==
@@ -117,7 +124,7 @@ ExternalSend(c) ==
   /\ queued[c] + parked[c] < MaxQueued
   /\ IF done[c] /= "open"
        THEN /\ parked' = [parked EXCEPT ![c] = @ + 1]
-            /\ UNCHANGED <<done, req, turn, queued, held, pending, nextReq, finishes, landed>>
+            /\ UNCHANGED <<done, req, turn, unread, queued, held, pending, nextReq, finishes, landed>>
        ELSE Commit(StartOrQueue(St, c, FALSE))
 
 \* Stop on an open side chat: interrupt requested, queued runs held (holdStoppedThread).
@@ -125,13 +132,29 @@ Stop(c) ==
   /\ done[c] = "open" /\ turn[c] = "running"
   /\ turn' = [turn EXCEPT ![c] = "stopping"]
   /\ held' = [held EXCEPT ![c] = queued[c] > 0]
-  /\ UNCHANGED <<done, req, queued, parked, pending, nextReq, finishes, landed>>
+  /\ UNCHANGED <<done, req, unread, queued, parked, pending, nextReq, finishes, landed>>
 
-\* The provider ends the active run (completed, or interrupted after a stop).
+\* The provider ends the active run, interrupted after a stop or with nothing to capture.
 RunEnds(c) ==
-  /\ turn[c] /= "idle"
+  /\ turn[c] \in {"running", "stopping"}
   /\ turn' = [turn EXCEPT ![c] = "idle"]
+  /\ UNCHANGED <<done, req, unread, queued, held, parked, pending, nextReq, finishes, landed>>
+
+\* The provider completes the run before its turn-end capture commits, maybe with a steer it
+\* never read.
+RunCompletes(c) ==
+  /\ turn[c] = "running"
+  /\ turn' = [turn EXCEPT ![c] = "capturing"]
+  /\ \E u \in BOOLEAN : unread' = [unread EXCEPT ![c] = u]
   /\ UNCHANGED <<done, req, queued, held, parked, pending, nextReq, finishes, landed>>
+
+\* The capture commits; an unread steer still on the run is queued again (requeueUnreadSteers).
+CaptureCommits(c) ==
+  /\ turn[c] = "capturing"
+  /\ turn' = [turn EXCEPT ![c] = "idle"]
+  /\ unread' = [unread EXCEPT ![c] = FALSE]
+  /\ queued' = [queued EXCEPT ![c] = IF unread[c] THEN @ + 1 ELSE @]
+  /\ UNCHANGED <<done, req, held, parked, pending, nextReq, finishes, landed>>
 
 \* The next queued run starts once nothing is active and the queue is not held
 \* (startNextQueuedRun, which never starts one in a done side chat).
@@ -139,7 +162,7 @@ QueuedStarts(c) ==
   /\ done[c] = "open" /\ turn[c] = "idle" /\ queued[c] > 0 /\ ~held[c]
   /\ turn' = [turn EXCEPT ![c] = "running"]
   /\ queued' = [queued EXCEPT ![c] = @ - 1]
-  /\ UNCHANGED <<done, req, held, parked, pending, nextReq, finishes, landed>>
+  /\ UNCHANGED <<done, req, unread, held, parked, pending, nextReq, finishes, landed>>
 
 \* Send now or Resume on a parked run (queued-run.start, queue.resume): the learner's own
 \* action, so it reopens the chat like UserSend (D47) and lifts the hold; QueuedStarts runs it.
@@ -153,7 +176,7 @@ StartParked(c) ==
   /\ done[c] = "open" /\ turn[c] = "idle" /\ parked[c] > 0
   /\ turn' = [turn EXCEPT ![c] = "running"]
   /\ parked' = [parked EXCEPT ![c] = @ - 1]
-  /\ UNCHANGED <<done, req, queued, held, pending, nextReq, finishes, landed>>
+  /\ UNCHANGED <<done, req, unread, queued, held, pending, nextReq, finishes, landed>>
 
 \* SideChatLifecycleService.writeOutcome, then dispatchSideChatOutcomeComplete: only the
 \* generating request of the chat lands; a stale one emits the row unchanged.
@@ -165,15 +188,16 @@ OutcomeComplete(e) ==
               /\ landed' = [landed EXCEPT ![c] = e[2]]
          ELSE UNCHANGED <<done, landed>>
   /\ pending' = pending \ {e}
-  /\ UNCHANGED <<req, turn, queued, held, parked, nextReq, finishes>>
+  /\ UNCHANGED <<req, turn, unread, queued, held, parked, nextReq, finishes>>
 
 Next ==
   \/ \E c \in Chats : Done(c) \/ UserSend(c) \/ ExternalSend(c) \/ Stop(c) \/ RunEnds(c) \/ QueuedStarts(c)
-     \/ StartParked(c) \/ SendNow(c)
+     \/ StartParked(c) \/ SendNow(c) \/ RunCompletes(c) \/ CaptureCommits(c)
   \/ LessonSend
   \/ \E e \in pending : OutcomeComplete(e)
 
 Spec == Init /\ [][Next]_vars /\ \A x \in Chats : WF_vars(RunEnds(x)) /\ WF_vars(QueuedStarts(x))
+          /\ WF_vars(CaptureCommits(x))
         /\ \A r \in 1..MaxRequests, c \in Chats : WF_vars(OutcomeComplete(<<c, r>>))
 
 ---------------------------------------------------------------------------------

@@ -8,7 +8,7 @@ export function isPreviewFocused(): boolean {
   // A side chat shares the preview's right panel but is a chat, not the preview.
   return (
     activeElement.closest("[data-preview-panel-mode]") !== null &&
-    activeElement.closest("[data-side-chat-pane]") === null
+    activeElement.closest("[data-side-chat-pane], [data-side-chat-panel]") === null
   );
 }
 
