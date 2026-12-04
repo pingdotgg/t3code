@@ -255,6 +255,7 @@ function BotRowsPreview(props: { readonly layout: SidebarRowLayout }) {
               settlementSupported
               snoozeSupported={false}
               pinningSupported={false}
+              multiplePullRequestsSupported={false}
               isPinned={false}
               dropVerb={null}
               dragOverPinned={false}
