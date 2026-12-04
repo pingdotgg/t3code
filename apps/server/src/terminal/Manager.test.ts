@@ -1168,7 +1168,7 @@ it.layer(
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
-  it.effect.each(["raw", "deadline", "close"] as const)(
+  it.effect.each(["raw", "deadline", "close", "interrupt"] as const)(
     "keeps Enter behind a held overlong line that has no newline yet (%s)",
     (outcome) =>
       Effect.gen(function* () {
@@ -1208,11 +1208,16 @@ it.layer(
           expect(process.writes).toEqual(["y\r"]);
           return;
         }
-        if (outcome === "deadline") {
-          yield* TestClock.adjust("60 seconds");
+        if (outcome === "deadline" || outcome === "interrupt") {
+          // Ctrl+C cancels the held line at once; Enter typed after it would submit a partial line.
+          if (outcome === "interrupt") yield* manager.write({ ...target, data: "\x03" });
+          else yield* TestClock.adjust("60 seconds");
           expect((yield* Fiber.join(pasted).pipe(Effect.flip))._tag).toBe("TerminalWriteError");
           yield* Fiber.join(enter);
-          expect(process.writes).toEqual(["y\r", "\r"]);
+          const before = outcome === "interrupt" ? ["y\r", "\x03"] : ["y\r"];
+          expect(process.writes).toEqual(before);
+          yield* manager.write({ ...target, data: "n\r" });
+          expect(process.writes).toEqual([...before, "n\r"]);
           return;
         }
         process.emitData("$ ");

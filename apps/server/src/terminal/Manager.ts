@@ -2150,7 +2150,11 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const firstInputs = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<boolean> | true>();
   // Shells whose first input already started a watch, so later short input skips it.
   const watchedInputs = new WeakSet<PtyAdapter.PtyProcess>();
-  const heldLines = new WeakMap<PtyAdapter.PtyProcess, Deferred.Deferred<void>>();
+  // A held line resolves `true` once written; input typed after a failed one is dropped with it.
+  const heldLines = new WeakMap<
+    PtyAdapter.PtyProcess,
+    { readonly written: Deferred.Deferred<boolean>; readonly cancel: Deferred.Deferred<void> }
+  >();
   // Output that keeps arriving would otherwise start a probe as soon as the last one ends.
   const rawInputProbeSpacing = "250 millis";
   // Long enough for slow startup files; a shell with no line editor never reads raw.
@@ -4107,7 +4111,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
   const writeInput = Effect.fnUntraced(function* (
     input: TerminalWriteInput,
     viewerId: string | undefined,
-    hold: { release?: () => void },
+    hold: { release?: (written: boolean) => void },
   ) {
     const terminalId = input.terminalId;
     const phase = input.bracketedPaste ?? input.plainWrite;
@@ -4186,11 +4190,17 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
     if (!input.reply && canonicalLineBytes !== undefined) {
       // Input after a held line that has no Enter yet continues that line, so it keeps its place.
       let held = heldLines.get(process);
+      // Ctrl+C or Ctrl+D cancels the held line and reaches the shell at once.
+      if (held && /[\x03\x04]/.test(input.data)) {
+        Deferred.doneUnsafe(held.cancel, Effect.void);
+        held = undefined;
+      }
       while (held) {
-        yield* Deferred.await(held);
+        const written = yield* Deferred.await(held.written);
         if (session.process !== process || session.status !== "running") {
           return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
         }
+        if (!written) return;
         held = heldLines.get(process);
       }
       const overlong = exceedsCanonicalLine(input.data);
@@ -4198,15 +4208,25 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
         firstInputs.get(process) ??
         (overlong || !watchedInputs.has(process) ? yield* watchRawInput(session, process) : true);
       if (overlong && raw !== true) {
-        if (!/[\r\n]$/.test(input.data)) {
-          const line = Deferred.makeUnsafe<void>();
+        const line = /[\r\n]$/.test(input.data)
+          ? undefined
+          : { written: Deferred.makeUnsafe<boolean>(), cancel: Deferred.makeUnsafe<void>() };
+        if (line) {
           heldLines.set(process, line);
-          hold.release = () => {
+          hold.release = (written) => {
             if (heldLines.get(process) === line) heldLines.delete(process);
-            Deferred.doneUnsafe(line, Effect.void);
+            Deferred.doneUnsafe(line.written, Effect.succeed(written));
           };
         }
-        const ready = yield* Deferred.await(raw);
+        const ready = yield* line
+          ? Effect.raceFirst(
+              Deferred.await(raw),
+              Deferred.await(line.cancel).pipe(Effect.as("cancelled" as const)),
+            )
+          : Deferred.await(raw);
+        if (ready === "cancelled") {
+          return yield* writeError("Input cancelled before the shell was ready");
+        }
         if (session.process !== process || session.status !== "running") {
           return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
         }
@@ -4272,10 +4292,10 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
 
   const write: TerminalManager["Service"]["write"] = Effect.fn("terminal.write")(
     function* (input, viewerId) {
-      const hold: { release?: () => void } = {};
+      const hold: { release?: (written: boolean) => void } = {};
       // A held line lets later input through only once it is written or has failed.
       return yield* writeInput(input, viewerId, hold).pipe(
-        Effect.ensuring(Effect.sync(() => hold.release?.())),
+        Effect.onExit((exit) => Effect.sync(() => hold.release?.(Exit.isSuccess(exit)))),
       );
     },
   );
