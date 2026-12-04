@@ -3,7 +3,9 @@ import {
   type WorktreeRepositoryChoice,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { useEffect, useEffectEvent } from "react";
 
+import { subscribeDocumentReturn } from "~/lib/documentActivity";
 import { filesystemEnvironment } from "~/state/filesystem";
 import { useEnvironmentQuery } from "~/state/query";
 
@@ -41,6 +43,15 @@ export function useWorktreeRepositoryChoices(
         })
       : null,
   );
+  // A tracked folder can become a repository outside the app; until one has, re-read on return.
+  const awaitsRepository =
+    folders.data !== null && !folders.data.folders.some((folder) => folder.state === "git");
+  const refreshFolders = useEffectEvent(folders.refresh);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to the window's return to re-read folders changed outside the app
+  useEffect(() => {
+    if (!awaitsRepository) return;
+    return subscribeDocumentReturn(() => refreshFolders());
+  }, [awaitsRepository]);
   if (project === null || !tracksFolders) return NO_TRACKED_FOLDERS;
   if (folders.data === null) {
     // Unknown, whether loading or unreadable: the server decides, so a worktree send it cannot
