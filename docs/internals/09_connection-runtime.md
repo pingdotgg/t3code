@@ -10,8 +10,8 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   transport retries. Endpoint resolution and opening an RPC session are single attempts. Transient
   failures use jittered, capped exponential backoff that resets only after a connection stays up;
   offline and auth failures wait for an explicit wakeup.
-- Only an attempt the user asked for (`UserRequestedConnection`, set by an explicit retry) may
-  prompt them, as for an SSH password. Automatic attempts fail instead, and a failure that needs
+- Only an attempt the user asked for (`UserRequestedConnection`, set by a retry, which switching an
+  environment on also sends) may prompt them, as for an SSH password. Automatic attempts fail instead, and a failure that needs
   the user (`awaitsUser`) waits for their retry, not for a wakeup.
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline

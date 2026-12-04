@@ -206,6 +206,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     ]),
   );
   const disconnectedSshTargets = yield* Ref.make<ReadonlyArray<DesktopSshEnvironmentTarget>>([]);
+  const userRequestedAttempts = yield* Ref.make<ReadonlyArray<boolean>>([]);
 
   const storedDisabled = yield* Ref.make<ReadonlySet<EnvironmentId>>(
     new Set(options?.initialDisabled ?? []),
@@ -399,6 +400,8 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
   const connectRoute = (entry: ConnectionCatalogEntry, route: ConnectionRoute) =>
     Effect.gen(function* () {
       const target = route.target;
+      const requestedByUser = yield* ClientCapabilities.UserRequestedConnection;
+      yield* Ref.update(userRequestedAttempts, (current) => [...current, requestedByUser]);
       const credential =
         target._tag === "BearerConnectionTarget"
           ? yield* credentialStore.get(target.connectionId)
@@ -505,6 +508,7 @@ const makeHarness = Effect.fn("TestEnvironmentRegistry.makeHarness")(function* (
     storedRemoteTokens,
     storedDisabled,
     disconnectedSshTargets,
+    userRequestedAttempts,
     networkStatus,
     connectedRoutes,
   };
@@ -1320,6 +1324,38 @@ describe("EnvironmentRegistry", () => {
         expect(hasRoutes(yield* Ref.get(harness.storedTargets), SSH_CONNECTION.environmentId)).toBe(
           true,
         );
+      }).pipe(Effect.provide(harness.layer));
+    }),
+  );
+
+  it.effect("switching an SSH environment back on is a connection the user asked for", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness([SSH_CONNECTION], [SSH_PROFILE]);
+
+      yield* Effect.gen(function* () {
+        const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+        yield* registry.start;
+        yield* awaitConnectionState(
+          registry,
+          SSH_CONNECTION.environmentId,
+          (state) => state.phase === "connected",
+        );
+        expect(yield* Ref.get(harness.userRequestedAttempts)).toEqual([false]);
+
+        yield* registry.setEnabled(SSH_CONNECTION.environmentId, false);
+        yield* awaitConnectionState(
+          registry,
+          SSH_CONNECTION.environmentId,
+          (state) => state.phase === "available",
+        );
+        yield* registry.setEnabled(SSH_CONNECTION.environmentId, true);
+        yield* awaitConnectionState(
+          registry,
+          SSH_CONNECTION.environmentId,
+          (state) => state.phase === "connected",
+        );
+
+        expect((yield* Ref.get(harness.userRequestedAttempts)).at(-1)).toBe(true);
       }).pipe(Effect.provide(harness.layer));
     }),
   );

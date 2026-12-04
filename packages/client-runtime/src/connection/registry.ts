@@ -1163,10 +1163,17 @@ export const make = Effect.gen(function* () {
           nextEntries.set(environmentId, next);
           return nextEntries;
         });
+        // Switching on is the user's request, so its attempt may ask them to sign in.
         if (lease !== undefined) {
-          yield* enabled ? lease.supervisor.connect : lease.supervisor.disconnect;
+          if (enabled) {
+            yield* lease.supervisor.connect;
+            yield* lease.supervisor.retryNow;
+          } else {
+            yield* lease.supervisor.disconnect;
+          }
         } else if (enabled) {
-          yield* createServiceScope(next);
+          const supervisor = yield* createServiceScope(next);
+          yield* supervisor.retryNow;
         }
         // The supervisor only owns the RPC session. A managed SSH backend and
         // its tunnel outlive it, so switching off tears those down as well.
