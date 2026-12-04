@@ -1250,6 +1250,31 @@ describe("Working shelf (beta)", () => {
       expect(resolveSidebarDropVerb("active", "working")).toBeNull();
     });
 
+    it("keeps the inbox order intact when the Working shelf sits below Pinned", () => {
+      const workingFirst: readonly SidebarListItem[] = [
+        marker("pinned-header"),
+        row("p1", "pinned"),
+        marker("working-header"),
+        row("w1", "working"),
+        marker("pinned-divider"),
+        row("a1", "active"),
+        row("a2", "active"),
+        marker("settled-header"),
+        row("s1", "settled"),
+      ];
+      expect(resolveSidebarDropTarget(workingFirst, "a2", "w1")).toBeNull();
+      expect(resolveSidebarDropTarget(workingFirst, "p1", "a2")).toEqual({
+        section: "active",
+        pinnedOrder: [],
+        activeOrder: ["a1", "a2", "p1"],
+      });
+      expect(resolveSidebarDropTarget(workingFirst, "a2", "p1")).toEqual({
+        section: "pinned",
+        pinnedOrder: ["a2", "p1"],
+        activeOrder: ["a1"],
+      });
+    });
+
     it.each([
       ["pinned", "p1"],
       ["active", "a2"],
