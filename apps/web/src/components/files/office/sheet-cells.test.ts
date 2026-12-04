@@ -93,8 +93,11 @@ describe("selectCell", () => {
       selectCell({ row: 1, col: 2 }, [b2c2], { rows: [], columns: [{ start: 1, end: 1 }] }),
     ).toEqual(selectionAt({ row: 1, col: 2 }));
     expect(
-      selectCell({ row: 1, col: 2 }, [b2c2], { rows: [{ start: 1, end: 1 }], columns: [] }),
-    ).toEqual(selectionAt({ row: 1, col: 2 }));
+      selectCell({ row: 2, col: 1 }, [{ top: 1, bottom: 2, left: 1, right: 1 }], {
+        rows: [{ start: 1, end: 1 }],
+        columns: [],
+      }),
+    ).toEqual(selectionAt({ row: 2, col: 1 }));
     expect(selectCell({ row: 2, col: 2 }, [b2c2], none)).toEqual(selectionAt({ row: 2, col: 2 }));
     expect(selectCell({ row: 2, col: 2 }, [], none)).toEqual(selectionAt({ row: 2, col: 2 }));
   });
