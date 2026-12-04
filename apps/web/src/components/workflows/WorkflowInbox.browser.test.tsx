@@ -57,6 +57,8 @@ const state = vi.hoisted(() => ({
   commands: [] as Array<unknown>,
   fail: null as string | null,
   references: {} as Record<string, ReadonlyArray<unknown>>,
+  // What the live subscription says once an answer lands.
+  onAnswer: null as (() => void) | null,
 }));
 const canOperate = Atom.make(true);
 
@@ -99,6 +101,7 @@ vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
   useAtomCommand: (() => (value: { readonly input: unknown }) => {
     state.commands.push(value.input);
+    if (state.fail === null) state.onAnswer?.();
     return Promise.resolve(
       state.fail === null
         ? AsyncResult.success(undefined)
@@ -259,16 +262,29 @@ const touched = (subject: WorkflowRunSubject): WorkflowRunReference => ({
 /** The Workflows page's part: the pane state the address holds. */
 function QueueWithPane({
   deepLink = null,
-  scope = "needs-you",
+  scope: initialScope = "needs-you",
+  pane: initialPane = {},
 }: {
   readonly deepLink?: string | null;
   readonly scope?: "needs-you" | "all";
+  readonly pane?: WorkflowPaneState;
 }) {
-  const [pane, setPane] = useState<WorkflowPaneState>({});
+  const [pane, setPane] = useState<WorkflowPaneState>(initialPane);
   const [runId, setRunId] = useState<string | null>(deepLink);
   const [runOpen, setRunOpen] = useState(false);
+  const [scope, setScope] = useState(initialScope);
   return (
-    <div className="flex h-[700px]">
+    <div className="flex h-[700px] flex-col">
+      {/* The page's scope switch drops the run from the address, as this does. */}
+      <button
+        type="button"
+        onClick={() => {
+          setScope(scope === "all" ? "needs-you" : "all");
+          setRunId(null);
+        }}
+      >
+        Switch scope
+      </button>
       <WorkflowInbox
         environmentId={environmentId}
         scope={scope}
@@ -515,6 +531,130 @@ describe("WorkflowInbox run detail", () => {
       .element(screen.getByText("Run detail #101 Crash on start"))
       .not.toBeInTheDocument();
     expect(state.commands).toEqual([]);
+  });
+});
+
+describe("WorkflowInbox selection", () => {
+  it("stays on the run it shows when an answer reorders the list or the scope changes", async () => {
+    await using _ = await desktop();
+    const waiting = (runId: string, title: string, minute: number) => ({
+      ...run(runId, title),
+      updatedAt: at(minute),
+    });
+    state.snapshot = {
+      workflows: [],
+      runs: [waiting("a", "#1 Older", 1), waiting("b", "#2 Newer", 5)],
+      questions: [question("a", 1), question("b", 5)],
+    };
+    state.references = {};
+    state.commands = [];
+    state.fail = null;
+    // The subscription closes the question, and the run moves below the one still waiting.
+    state.onAnswer = () => {
+      state.snapshot = {
+        workflows: [],
+        runs: [
+          waiting("a", "#1 Older", 1),
+          { ...run("b", "#2 Newer"), status: "completed", updatedAt: at(6), endedAt: at(6) },
+        ],
+        questions: [question("a", 1)],
+      };
+    };
+    await using screen = await render(<QueueWithPane scope="all" />);
+    // All runs lists the newest change first; Needs you the oldest question first.
+    await expect.element(screen.getByText("b: bug or intended?")).toBeVisible();
+    await screen.getByRole("button", { name: "Switch scope" }).click();
+    await screen.getByRole("button", { name: "Switch scope" }).click();
+    expect(selectedRow()).toContain("#2 Newer");
+    screen.getByRole("listbox", { name: "Runs" }).element().focus();
+    await userEvent.keyboard("1");
+    await userEvent.keyboard("{Enter}");
+    await expect.element(screen.getByText("Run detail #2 Newer")).toBeVisible();
+    expect(selectedRow()).toContain("#2 Newer");
+    state.onAnswer = null;
+  });
+
+  it("shows the run a link names as itself, says so when there is none, and opens it when narrow", async () => {
+    state.snapshot = {
+      workflows: [],
+      runs: [
+        run("parent", "Release train"),
+        { ...run("child", "Build step"), parentRunId: "parent", status: "running" },
+        run("other", "Unrelated run"),
+      ],
+      questions: [question("other", 1)],
+    };
+    state.references = {};
+    {
+      await using _ = await desktop();
+      // A run another invoked shows as itself, not as the run that invoked it.
+      await using screen = await render(<QueueWithPane scope="all" deepLink="child" />);
+      await expect.element(screen.getByText("Run detail Build step")).toBeVisible();
+      expect(screen.getByText("Run detail Unrelated run").query()).toBeNull();
+    }
+    {
+      await using _ = await desktop();
+      // A link to no run says so, and offers no other run's actions.
+      await using screen = await render(<QueueWithPane scope="all" deepLink="gone" />);
+      await expect.element(screen.getByText("This run is not here")).toBeVisible();
+      expect(screen.getByRole("button", { name: /Bug/ }).query()).toBeNull();
+    }
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    await browserPage.viewport(420, 800);
+    try {
+      // Narrow, a link opens on the run, and Esc from its way back shows the list again.
+      await using screen = await render(<QueueWithPane scope="all" deepLink="parent" />);
+      await expect.element(screen.getByText("Run detail Release train")).toBeVisible();
+      screen.getByRole("button", { name: "Back to the list" }).element().focus();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(screen.getByRole("listbox", { name: "Runs" })).toHaveFocus();
+    } finally {
+      await browserPage.viewport(width, height);
+    }
+  });
+
+  it("shows any item the run lists from a saved link, and says why it cannot otherwise", async () => {
+    await using _ = await desktop();
+    const spec: WorkflowRunSubject = {
+      kind: "url",
+      key: "https://example.com/spec",
+      address: "https://example.com/spec",
+      title: "Release spec",
+      url: "https://example.com/spec",
+    };
+    state.snapshot = { workflows: [], runs: [run("a", "#1 Crash")], questions: [] };
+    state.references = { a: [touched(spec)] };
+    {
+      await using screen = await render(
+        <QueueWithPane
+          scope="all"
+          deepLink="a"
+          pane={{ pane: [{ kind: "url", key: spec.key }] }}
+        />,
+      );
+      await expect
+        .element(screen.getByRole("region", { name: "Linked item" }).getByText("Release spec"))
+        .toBeVisible();
+    }
+    {
+      await using screen = await render(
+        <QueueWithPane scope="all" pane={{ pane: [{ kind: "url", key: spec.key }] }} />,
+      );
+      await expect
+        .element(screen.getByText("This link does not say which run this is from."))
+        .toBeVisible();
+    }
+    // Where nothing has run at all, the link still says why, rather than vanishing.
+    state.snapshot = { workflows: [], runs: [], questions: [] };
+    {
+      await using screen = await render(
+        <QueueWithPane scope="all" pane={{ pane: [{ kind: "url", key: spec.key }] }} />,
+      );
+      await expect
+        .element(screen.getByText("This link does not say which run this is from."))
+        .toBeVisible();
+    }
   });
 });
 

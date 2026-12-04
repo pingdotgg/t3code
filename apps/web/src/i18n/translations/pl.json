@@ -23947,7 +23947,6 @@
   "a0853e7a9b995cd3": "Wróć do decyzji",
   "1513a15edb785f58": "Wróć do uruchomienia",
   "a9daa49a2cea608e": "Wróć do pytania",
-  "a308825643423dd3": "To uruchomienie już go nie listuje.",
   "b46c8cabe10d10dc": "Co zrobiło uruchomienie",
   "6bc7d41e095831d3": "Pokaż wszystkie",
   "fab2b840662befd1": "wróć do decyzji",
@@ -23971,5 +23970,17 @@
   "1cc2901cea59419c": "Sposób wyświetlania workflowów",
   "5a91caa9e89d9378": "Definicje",
   "bf25ea7a59cfa33d": "Potrzebuje Ciebie",
-  "ff20ebd6cbe36638": "Wszystkie uruchomienia"
+  "ff20ebd6cbe36638": "Wszystkie uruchomienia",
+  "cfb5a6c51e948b3f": "Ten link nie wskazuje, z którego uruchomienia to pochodzi.",
+  "c39d3d15fe08b066": "To uruchomienie już go nie listuje.",
+  "e9afc8b777d5ad22": "Tego uruchomienia tu nie ma",
+  "145e1f7503ba3b2c": [
+    "To środowisko nie ma uruchomienia z tym linkiem.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Powrót do uruchomień"
+    }
+  ]
 }

@@ -241,8 +241,8 @@ export function WorkflowInbox({
   const [showSkipped, setShowSkipped] = useState(false);
   // The row itself, not its key: one closed elsewhere stays shown where it was.
   const [picked, setPicked] = useState<WorkflowInboxRow | null>(null);
-  // On narrow screens the list and the detail take turns.
-  const [reading, setReading] = useState(false);
+  // On narrow screens the list and the detail take turns; a link to a run opens on the run.
+  const [reading, setReading] = useState(selectedRunId !== null);
   // Decisions are kept by question, so a draft or an answer is the same in either scope.
   const [answered, setAnswered] = useState<ReadonlyMap<string, Answered>>(() => new Map());
   const [pending, setPending] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -334,24 +334,52 @@ export function WorkflowInbox({
   const waiting = open.filter((row) => !answered.has(row.key)).length;
   const shownWaiting = allRuns ? 0 : queue.filter((row) => askOpen(row.ask)).length;
   const hiddenWaiting = waiting - shownWaiting;
-  // The pick follows across scopes: the same question, else the same run, else the first stop.
-  const selected =
-    (picked === null ? undefined : queueByKey.get(picked.key)) ??
-    (picked === null
-      ? queue.find((row) => names(row, selectedRunId) && stops(row.key))
-      : queue.find(
-          (row) =>
-            names(row, picked.runId) || (picked.ask !== null && row.ask?.key === picked.ask.key),
-        )) ??
-    queue.find((row) => stops(row.key)) ??
-    null;
-  // A run the address comes to name, as from a link, is picked; the list keeps its place otherwise.
+  // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
+  // a run another invoked, or one this scope does not list. Picking a row leaves it.
+  const [named, setNamed] = useState(selectedRunId);
   const [seenRunId, setSeenRunId] = useState(selectedRunId);
   if (selectedRunId !== seenRunId) {
     setSeenRunId(selectedRunId);
-    const named = queue.find((row) => names(row, selectedRunId) && stops(row.key));
-    if (named !== undefined && named.key !== selected?.key) setPicked(named);
+    setNamed(selectedRunId);
+    if (selectedRunId !== null) setReading(true);
   }
+  const namedNode = named === null ? undefined : nodeById.get(named);
+  // Only once the runs have loaded can a link be said to name none of them.
+  const namedMissing = named !== null && snapshot !== undefined && namedNode === undefined;
+  const namedRow = namedNode === undefined ? null : (workflowInboxRunRows([namedNode])[0] ?? null);
+  /** The row of the list that stands for `row`: itself, its question, or its piece of work. */
+  const listedRow = (row: WorkflowInboxRow) =>
+    queueByKey.get(row.key) ??
+    (row.ask === null
+      ? undefined
+      : queue.find((candidate) => candidate.ask?.key === row.ask?.key)) ??
+    (allRuns ? queueByKey.get(`run:${rootOf(row.runId)}`) : undefined) ??
+    null;
+  // The pick follows across scopes: the same question, else the same run, else the first stop.
+  const pickedRow =
+    picked === null
+      ? null
+      : (queueByKey.get(picked.key) ??
+        queue.find(
+          (row) =>
+            names(row, picked.runId) || (picked.ask !== null && row.ask?.key === picked.ask.key),
+        ) ??
+        null);
+  const selected: WorkflowInboxRow | null =
+    named !== null
+      ? namedRow === null
+        ? null
+        : (queueByKey.get(namedRow.key) ??
+          (namedRow.ask === null
+            ? undefined
+            : queue.find((row) => row.ask?.key === namedRow.ask?.key)) ??
+          namedRow)
+      : (pickedRow ?? queue.find((row) => stops(row.key)) ?? null);
+  /** The row the list highlights and J and K move from. */
+  const current = selected === null ? null : listedRow(selected);
+  // What shows is kept as picked, so the list reordering under it, an answer closing its question
+  // or a switch of scope never moves the detail to another run.
+  if (picked === null && (current ?? selected) !== null) setPicked(current ?? selected);
   const ask = selected?.ask ?? null;
   const deciding = askOpen(ask);
   // The run shows as the detail of a row that asks nothing, or in place of the question.
@@ -377,10 +405,20 @@ export function WorkflowInbox({
           ...(detail.data?.references ?? []),
           ...(rowDetail.data?.references ?? []),
         ]);
+  // A saved link can name any item the run lists, not only those with a view of their own.
+  const runReferences = [
+    ...(selected?.run?.subject === undefined ? [] : [selected.run.subject]),
+    ...(detail.data?.references ?? []),
+    ...(rowDetail.data?.references ?? []),
+  ];
+  // An item belongs to the run the link names; a link that names none shows no other run's.
   const shownReference =
-    shownTab === null || links === null
+    shownTab === null || selectedRunId === null
       ? null
-      : (links.inApp.find((reference) => showsReference(shownTab, reference)) ?? null);
+      : (runReferences.find((reference) => showsReference(shownTab, reference)) ?? null);
+  const referencesError = detail.error ?? rowDetail.error ?? null;
+  const referencesLoaded =
+    detail.data != null && (selected?.runId === detailRunId || rowDetail.data != null);
   const kindLabels = new Map(
     (snapshot?.workflows ?? []).flatMap((workflow) =>
       (workflow.asks ?? []).map(({ kind, label }) => [kind, label] as const),
@@ -425,6 +463,12 @@ export function WorkflowInbox({
       : "outside";
   };
   const focusList = () => listbox.current?.focus({ preventScroll: true });
+  // On a narrow screen the list is hidden while the detail shows: it is shown first, then focused.
+  const backToList = () => {
+    if (wide || !reading) return focusList();
+    setReading(false);
+    refocusUnderLinked.current = listbox.current;
+  };
   // A picked filter or order goes back to the list, once the picker has handed focus back to
   // its trigger; closing one without a pick leaves focus where it was.
   const filterApplied = useRef(false);
@@ -486,7 +530,7 @@ export function WorkflowInbox({
   const closeLayerOf = (target: EventTarget | null) => {
     if (target instanceof Node && viewerBox.current?.contains(target)) closeLinked();
     else if (runLayer) closeRun();
-    else focusList();
+    else backToList();
   };
   const layerScrollOf = (target: EventTarget | null) =>
     target === viewerScroll.current ? viewerScroll.current : runScroll.current;
@@ -550,6 +594,7 @@ export function WorkflowInbox({
     if (row?.key !== selected?.key) keepFocusInQueue(row);
     follow(row);
     setPicked(row);
+    setNamed(null);
     setArmed(null);
     if (key !== null) setReading(true);
   };
@@ -562,6 +607,7 @@ export function WorkflowInbox({
     keepFocusInQueue(row);
     follow(row);
     setPicked(row);
+    setNamed(null);
   });
 
   /** L: the subject, or else the first linked item, in place of the detail; again, closed. */
@@ -658,7 +704,7 @@ export function WorkflowInbox({
     const navigate = () => {
       if (event.key === "j" || event.key === "k") {
         event.preventDefault();
-        pick(workflowInboxStep(queue, selected?.key ?? null, event.key === "j" ? 1 : -1, stops));
+        pick(workflowInboxStep(queue, current?.key ?? null, event.key === "j" ? 1 : -1, stops));
         return true;
       }
       if (event.key === "l" && links !== null && links.inApp.length > 0) {
@@ -688,13 +734,13 @@ export function WorkflowInbox({
       case "widget":
         if (escape) {
           event.preventDefault();
-          focusList();
+          backToList();
         }
         return;
       case "control":
         if (escape) {
           event.preventDefault();
-          focusList();
+          backToList();
         } else navigate();
         return;
       // Reading the run or linked item: arrows and Page keys scroll it; J and K still move on.
@@ -713,7 +759,7 @@ export function WorkflowInbox({
     }
     const move = (step: 1 | -1) => {
       event.preventDefault();
-      pick(workflowInboxStep(queue, selected?.key ?? null, step, stops));
+      pick(workflowInboxStep(queue, current?.key ?? null, step, stops));
     };
     switch (event.key) {
       case "j":
@@ -847,7 +893,35 @@ export function WorkflowInbox({
         </Button>
       </div>
     );
+  // Why the linked item cannot show, once that is known; null while it loads or when it shows.
+  const viewerProblem =
+    shownReference !== null
+      ? null
+      : selectedRunId === null || namedMissing
+        ? gt`This link does not say which run this is from.`
+        : referencesError !== null
+          ? String(referencesError)
+          : referencesLoaded
+            ? gt`This run no longer lists it.`
+            : null;
+  const viewer =
+    shownTab === null ? null : (
+      <LinkedViewer
+        environmentId={environmentId}
+        tab={shownTab}
+        reference={shownReference}
+        problem={viewerProblem}
+        boxRef={viewerBox}
+        scrollRef={attachViewerScroll}
+        backTo={runShown ? "run" : "question"}
+        onBack={closeLinked}
+      />
+    );
   if (snapshot !== undefined && snapshot.runs.length === 0 && snapshot.workflows.length === 0) {
+    // A link to an item still shows, saying why it cannot, rather than vanishing.
+    if (viewer !== null) {
+      return <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">{viewer}</div>;
+    }
     return (
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         {problemAlert}
@@ -880,26 +954,8 @@ export function WorkflowInbox({
     );
   }
 
-  const listHidden = !wide && reading && selected !== null;
+  const listHidden = !wide && reading && (selected !== null || namedMissing);
   const previewHidden = !wide && !listHidden;
-  const viewer =
-    shownTab === null ? null : (
-      <LinkedViewer
-        environmentId={environmentId}
-        tab={shownTab}
-        reference={shownReference}
-        // A link can name an item the picked run does not have, as one opened with no run does.
-        missing={
-          shownReference === null &&
-          detail.data != null &&
-          (selected?.runId === detailRunId || rowDetail.data != null)
-        }
-        boxRef={viewerBox}
-        scrollRef={attachViewerScroll}
-        backTo={runShown ? "run" : "question"}
-        onBack={closeLinked}
-      />
-    );
   const linkActions = (
     <LinkActions hasInApp={(links?.inApp.length ?? 0) > 0} external={links?.external ?? []} />
   );
@@ -934,10 +990,9 @@ export function WorkflowInbox({
       <div className="flex min-h-0 min-w-0 flex-1">
         <section
           aria-label={allRuns ? gt`Workflow runs` : gt`Questions waiting on you`}
-          className={cn(
-            "min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]",
-            listHidden ? "hidden" : "flex",
-          )}
+          // An attribute, not a class: focus returns to the list once it is no longer hidden.
+          hidden={listHidden}
+          className="flex min-h-0 w-full flex-col border-r md:w-[42%] md:max-w-[620px] md:min-w-[340px]"
         >
           <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b px-2 py-1.5">
             <div className="relative min-w-36 flex-1">
@@ -1083,7 +1138,7 @@ export function WorkflowInbox({
                 role="listbox"
                 tabIndex={0}
                 aria-label={allRuns ? gt`Runs` : gt`Questions`}
-                aria-activedescendant={selected === null ? undefined : rowId(selected.key)}
+                aria-activedescendant={current === null ? undefined : rowId(current.key)}
                 className="group/list py-1 outline-none"
               >
                 {queue.map((row) => {
@@ -1095,7 +1150,7 @@ export function WorkflowInbox({
                       node={nodeById.get(row.runId) ?? null}
                       kindLabel={kindLabel(row.ask?.kind ?? "")}
                       asks={askOpen(row.ask)}
-                      current={row.key === selected?.key}
+                      current={row.key === current?.key}
                       answered={
                         answered.get(askKey)?.choice ??
                         (row.key === closedElsewhere?.key ? gt`Closed elsewhere` : null)
@@ -1130,6 +1185,25 @@ export function WorkflowInbox({
         >
           {snapshot === undefined ? (
             <div className="flex-1" />
+          ) : namedMissing ? (
+            <WorkflowsEmpty
+              title={gt`This run is not here`}
+              description={
+                <T>
+                  This environment has no run with that link.{" "}
+                  <button
+                    type="button"
+                    className="cursor-pointer underline underline-offset-2 hover:text-foreground"
+                    onClick={() => {
+                      setNamed(null);
+                      setReading(false);
+                    }}
+                  >
+                    Back to the runs
+                  </button>
+                </T>
+              }
+            />
           ) : selected === null ? (
             allRuns ? (
               <div className="flex-1" />
@@ -1709,7 +1783,7 @@ function LinkedViewer({
   environmentId,
   tab,
   reference,
-  missing,
+  problem,
   boxRef,
   scrollRef,
   backTo,
@@ -1721,8 +1795,8 @@ function LinkedViewer({
   readonly backTo: "run" | "question";
   /** Null until the run's references load, or when the run has no such item. */
   readonly reference: WorkflowRunSubject | null;
-  /** The run's references have loaded without the item, so it never will. */
-  readonly missing: boolean;
+  /** Why the item cannot show, once known: no run named, the run not loading, or no such item. */
+  readonly problem: string | null;
   readonly boxRef: React.RefObject<HTMLDivElement | null>;
   /** The scrolling body, which takes focus so the item can be read and tabbed through. */
   readonly scrollRef: (element: HTMLDivElement | null) => void;
@@ -1782,7 +1856,7 @@ function LinkedViewer({
           />
         ) : full === null ? (
           <p className="p-4 text-xs text-muted-foreground" role="status">
-            {missing ? <T>This run no longer lists it.</T> : <T>Loading…</T>}
+            {problem ?? <T>Loading…</T>}
           </p>
         ) : (
           <WorkflowReferencePanel

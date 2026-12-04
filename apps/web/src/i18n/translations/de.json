@@ -22407,7 +22407,6 @@
   "a0853e7a9b995cd3": "Zurück zur Entscheidung",
   "1513a15edb785f58": "Zurück zum Lauf",
   "a9daa49a2cea608e": "Zurück zur Frage",
-  "a308825643423dd3": "Diese Ausführung führt es nicht mehr auf.",
   "b46c8cabe10d10dc": "Was der Lauf getan hat",
   "6bc7d41e095831d3": "Alle anzeigen",
   "fab2b840662befd1": "zurück zur Entscheidung",
@@ -22431,5 +22430,17 @@
   "1cc2901cea59419c": "Anzeige der Workflows",
   "5a91caa9e89d9378": "Definitionen",
   "bf25ea7a59cfa33d": "Braucht dich",
-  "ff20ebd6cbe36638": "Alle Läufe"
+  "ff20ebd6cbe36638": "Alle Läufe",
+  "cfb5a6c51e948b3f": "Dieser Link nennt nicht die Ausführung, aus der das stammt.",
+  "c39d3d15fe08b066": "Diese Ausführung führt es nicht mehr auf.",
+  "e9afc8b777d5ad22": "Diesen Lauf gibt es hier nicht",
+  "145e1f7503ba3b2c": [
+    "Diese Umgebung hat keinen Lauf mit diesem Link.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Zurück zu den Läufen"
+    }
+  ]
 }

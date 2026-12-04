@@ -22353,7 +22353,6 @@
   "a0853e7a9b995cd3": "Voltar para a decisão",
   "1513a15edb785f58": "Voltar para a execução",
   "a9daa49a2cea608e": "Voltar para a pergunta",
-  "a308825643423dd3": "Esta execução não o lista mais.",
   "b46c8cabe10d10dc": "O que a execução fez",
   "6bc7d41e095831d3": "Mostrar tudo",
   "fab2b840662befd1": "voltar para a decisão",
@@ -22377,5 +22376,17 @@
   "1cc2901cea59419c": "Como mostrar workflows",
   "5a91caa9e89d9378": "Definições",
   "bf25ea7a59cfa33d": "Precisam de você",
-  "ff20ebd6cbe36638": "Todas as execuções"
+  "ff20ebd6cbe36638": "Todas as execuções",
+  "cfb5a6c51e948b3f": "Este link não diz de qual execução isto vem.",
+  "c39d3d15fe08b066": "Esta execução não o lista mais.",
+  "e9afc8b777d5ad22": "Esta execução não está aqui",
+  "145e1f7503ba3b2c": [
+    "Este ambiente não tem nenhuma execução com esse link.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Voltar às execuções"
+    }
+  ]
 }

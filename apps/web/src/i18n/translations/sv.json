@@ -22203,7 +22203,6 @@
   "a0853e7a9b995cd3": "Tillbaka till beslutet",
   "1513a15edb785f58": "Tillbaka till körningen",
   "a9daa49a2cea608e": "Tillbaka till frågan",
-  "a308825643423dd3": "Körningen listar det inte längre.",
   "b46c8cabe10d10dc": "Vad körningen gjorde",
   "6bc7d41e095831d3": "Visa alla",
   "fab2b840662befd1": "tillbaka till beslutet",
@@ -22227,5 +22226,17 @@
   "1cc2901cea59419c": "Visning av arbetsflöden",
   "5a91caa9e89d9378": "Definitioner",
   "bf25ea7a59cfa33d": "Behöver dig",
-  "ff20ebd6cbe36638": "Alla körningar"
+  "ff20ebd6cbe36638": "Alla körningar",
+  "cfb5a6c51e948b3f": "Länken säger inte vilken körning det kommer från.",
+  "c39d3d15fe08b066": "Körningen listar det inte längre.",
+  "e9afc8b777d5ad22": "Den här körningen finns inte här",
+  "145e1f7503ba3b2c": [
+    "Den här miljön har ingen körning med den länken.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Tillbaka till körningarna"
+    }
+  ]
 }

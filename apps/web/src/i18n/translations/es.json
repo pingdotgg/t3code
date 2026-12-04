@@ -22339,7 +22339,6 @@
   "a0853e7a9b995cd3": "Volver a la decisión",
   "1513a15edb785f58": "Volver a la ejecución",
   "a9daa49a2cea608e": "Volver a la pregunta",
-  "a308825643423dd3": "Esta ejecución ya no lo incluye.",
   "b46c8cabe10d10dc": "Lo que hizo la ejecución",
   "6bc7d41e095831d3": "Mostrar todo",
   "fab2b840662befd1": "volver a la decisión",
@@ -22363,5 +22362,17 @@
   "1cc2901cea59419c": "Cómo mostrar los flujos de trabajo",
   "5a91caa9e89d9378": "Definiciones",
   "bf25ea7a59cfa33d": "Te necesitan",
-  "ff20ebd6cbe36638": "Todas las ejecuciones"
+  "ff20ebd6cbe36638": "Todas las ejecuciones",
+  "cfb5a6c51e948b3f": "Este enlace no indica de qué ejecución proviene.",
+  "c39d3d15fe08b066": "Esta ejecución ya no lo incluye.",
+  "e9afc8b777d5ad22": "Esta ejecución no está aquí",
+  "145e1f7503ba3b2c": [
+    "Este entorno no tiene ninguna ejecución con ese enlace.",
+    " ",
+    {
+      "t": "button",
+      "i": 1,
+      "c": "Volver a las ejecuciones"
+    }
+  ]
 }
