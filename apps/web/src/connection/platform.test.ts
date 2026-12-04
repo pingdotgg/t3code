@@ -275,6 +275,21 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
+  it.effect("waits for the user after an SSH prompt nobody answered", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(
+        new Error(
+          "Error invoking remote method 'desktop:ensure-ssh-environment': SshPasswordPromptError: SSH authentication timed out for 127.0.0.1.",
+        ),
+      );
+
+      const error = yield* provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
+
+      expect(error).toMatchObject({ _tag: "ConnectionBlockedError", reason: "authentication" });
+    }),
+  );
+
   const failPairing = (serverVersion: string, message: string) => {
     const bridge = makeBridge([]);
     const fetchDescriptor = bridge.fetchSshEnvironmentDescriptor;
