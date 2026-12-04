@@ -345,6 +345,12 @@ function withPreferredPath(
   };
 }
 
+const supportsStableNpmTerminalPath = (platform: NodeJS.Platform) =>
+  platform === "darwin" || platform === "linux";
+
+const npmTerminalBinDirectory = (path: Path.Path, toolsDir: string, agentId: string) =>
+  path.join(toolsDir, agentId, ".npm-terminal-bin");
+
 export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManagedBinaryDirectories")(
   function* (input: {
     readonly cacheDir: string;
@@ -385,7 +391,29 @@ export const acpRegistryManagedBinaryDirectories = Effect.fn("acpRegistryManaged
           .exists(receipt.value.executablePath)
           .pipe(Effect.orElseSucceed(() => false)))
       ) {
-        directories.push(receipt.value.binDirectory);
+        if (receipt.value.distribution === "npx" && supportsStableNpmTerminalPath(input.platform)) {
+          const stableBin = npmTerminalBinDirectory(path, installsDirectory, receipt.value.agentId);
+          const agentRoot = path.dirname(stableBin);
+          // Initialize older receipts without replacing a link published by an installer.
+          yield* fileSystem
+            .symlink(path.relative(agentRoot, receipt.value.binDirectory), stableBin)
+            .pipe(Effect.ignore);
+          const link = yield* fileSystem.readLink(stableBin).pipe(Effect.option);
+          const segments = Option.getOrElse(link, () => "").split(path.sep);
+          if (
+            segments.length === 3 &&
+            segments[0] !== "" &&
+            segments[0] !== "." &&
+            segments[0] !== ".." &&
+            segments[1] === "npm" &&
+            segments[2] === "bin" &&
+            (yield* fileSystem.exists(stableBin).pipe(Effect.orElseSucceed(() => false)))
+          ) {
+            directories.push(stableBin);
+          }
+        } else {
+          directories.push(receipt.value.binDirectory);
+        }
       }
     }
 
@@ -1565,7 +1593,7 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
       ),
   );
 
-  const supportsNpmRetention = platform === "darwin" || platform === "linux";
+  const supportsNpmRetention = supportsStableNpmTerminalPath(platform);
   const stableVersion = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/u;
   const compareVersions = (left: string, right: string) =>
     left.localeCompare(right, "en", { numeric: true });
@@ -1638,6 +1666,25 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         continue;
       yield* fileSystem.remove(prefix, { recursive: true, force: true });
     }
+  });
+
+  const activateNpmTerminalBin = Effect.fn("AcpRegistryCatalog.activateNpmTerminalBin")(function* (
+    agent: AcpRegistryAgent,
+    receipt: AcpRegistryPackageInstallReceipt,
+  ) {
+    if (!supportsNpmRetention) return;
+    const stableBin = npmTerminalBinDirectory(path, installsDirectory, agent.id);
+    const agentRoot = path.dirname(stableBin);
+    const next = path.relative(agentRoot, receipt.binDirectory);
+    const previous = yield* fileSystem.readLink(stableBin).pipe(Effect.option);
+    if (Option.getOrUndefined(previous) === next) return;
+    const temporary = `${stableBin}.${yield* random.uuidV4()}.tmp`;
+    yield* fileSystem
+      .symlink(next, temporary)
+      .pipe(
+        Effect.andThen(fileSystem.rename(temporary, stableBin)),
+        Effect.ensuring(fileSystem.remove(temporary, { force: true }).pipe(Effect.ignore)),
+      );
   });
 
   const ensureGlobalPackage = Effect.fn("AcpRegistryCatalog.ensureGlobalPackage")(function* (
@@ -1738,7 +1785,9 @@ export const makeAcpRegistryCatalog = Effect.fn("AcpRegistryCatalog.make")(funct
         });
       }
       yield* writePackageReceipt(installed.value);
-      yield* pruneOldNpmInstalls(agent, packageSpec).pipe(
+      // Move existing terminals to the validated version before pruning any of their old targets.
+      yield* activateNpmTerminalBin(agent, installed.value).pipe(
+        Effect.andThen(pruneOldNpmInstalls(agent, packageSpec)),
         Effect.catch((cause) =>
           Effect.logWarning("Could not prune older ACP Registry npm installs.", cause),
         ),

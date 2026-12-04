@@ -703,6 +703,17 @@ describe("AcpRegistrySupport", () => {
         });
       const prefix = (version: string) => path.join(toolsDir, "example-agent", version, "npm");
       yield* install("1.2.3").pipe(Effect.scoped);
+      const [terminalPath] = yield* AcpRegistrySupport.acpRegistryManagedBinaryDirectories({
+        cacheDir,
+        toolsDir,
+        platform: "linux",
+        architecture: "x64",
+      });
+      expect(terminalPath).toBe(path.join(toolsDir, "example-agent", ".npm-terminal-bin"));
+      const terminalCommand = path.join(terminalPath!, "example-agent");
+      expect(yield* fs.realPath(terminalCommand)).toBe(
+        yield* fs.realPath(path.join(prefix("1.2.3"), "bin", "example-agent")),
+      );
       const lock = path.join(toolsDir, "example-agent", ".npm-install-lock");
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const deadPid = yield* Effect.gen(function* () {
@@ -763,6 +774,7 @@ describe("AcpRegistrySupport", () => {
       expect(selected.spawn.command).toBe(path.join(prefix("1.2.5"), "bin", "example-agent"));
       expect(yield* fs.exists(prefix("1.2.4"))).toBe(true);
       expect(yield* fs.exists(prefix("1.2.3"))).toBe(false);
+      expect(yield* fs.realPath(terminalCommand)).toBe(yield* fs.realPath(selected.spawn.command));
       const otherCatalog = yield* AcpRegistrySupport.makeAcpRegistryCatalog({
         cacheDir,
         toolsDir,
@@ -2764,7 +2776,7 @@ describe("acpRegistryManagedBinaryDirectories", () => {
         architecture: "x64",
       });
       expect(directories).toEqual([
-        globalBin,
+        path.join(cacheDir, "tools", "gemini", ".npm-terminal-bin"),
         path.join(cacheDir, "tools", "kimi", "1.50.0", "linux-x86_64", "cmd"),
         path.join(cacheDir, "tools", "kimi", "1.49.0", "linux-x86_64", "bin"),
       ]);
