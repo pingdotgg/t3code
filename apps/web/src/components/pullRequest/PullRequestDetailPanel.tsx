@@ -1213,21 +1213,27 @@ export function PullRequestDetailPanel({
       });
       return;
     }
+    const checkout = prepareThread.run({
+      reference: handoffSummary.url,
+      mode,
+      threadId: opened.threadId,
+    });
     const prepared = await prepareDraftCheckout(
       opened.draftId,
       projectRef,
-      prepareThread.run({
-        reference: handoffSummary.url,
-        mode,
-        threadId: opened.threadId,
-      }),
+      checkout,
       cancel.signal,
     );
-    setHandoff(null);
     if (cancel.signal.aborted || prepared._tag === "Cancelled") {
       if (!cancel.signal.aborted) toastManager.close(toastId);
+      // Dismissal frees the draft, but the server checkout runs on and a retry would race it.
+      void checkout.then(
+        () => setHandoff(null),
+        () => setHandoff(null),
+      );
       return;
     }
+    setHandoff(null);
     if (prepared._tag === "Failure") {
       toastManager.update(toastId, {
         type: "error",

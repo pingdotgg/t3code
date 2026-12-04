@@ -145,7 +145,7 @@ it.each(["button", "escape"] as const)(
     setup();
     const draftId = DraftId.make(`draft-dismiss-${dismissVia}`);
     const threadId = ThreadId.make(`thread-dismiss-${dismissVia}`);
-    type Prepared = {
+    const prepared = deferred<{
       _tag: "Success";
       value: {
         branch: string;
@@ -153,9 +153,7 @@ it.each(["button", "escape"] as const)(
         isOnPullRequestHead: boolean;
         pullRequest: { url: string };
       };
-    };
-    const first = Promise.withResolvers<Prepared>();
-    const second = Promise.withResolvers<Prepared>();
+    }>();
     state.newThread.mockImplementation(async (projectRef) => {
       useComposerDraftStore
         .getState()
@@ -164,7 +162,7 @@ it.each(["button", "escape"] as const)(
         });
       return { draftId, threadId };
     });
-    state.prepareThread.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    state.prepareThread.mockReturnValueOnce(prepared.promise);
     await using screen = await render(
       <ToastProvider>
         <FixChecksButton />
@@ -188,44 +186,12 @@ it.each(["button", "escape"] as const)(
       await userEvent.keyboard("{Escape}");
     }
     await expect.element(toast).not.toBeInTheDocument();
-    // Dismissing releases the button, any waiting send, and the draft lock before checkout settles.
-    await expect.element(fixButton).toBeEnabled();
     await expect(waitingSend).resolves.toBe(false);
     expect(readPendingWorkspaceDefault(draftId)).toBeNull();
-
-    await userEvent.click(fixButton);
-    await expect.element(toast).toBeVisible();
     await expect.element(fixButton).toBeDisabled();
-    await vi.waitFor(() => {
-      expect(state.prepareThread).toHaveBeenCalledTimes(2);
-    });
-    const secondWaitingSend = readPendingWorkspaceDefault(draftId);
-    expect(secondWaitingSend).not.toBeNull();
 
     await act(async () => {
-      if (dismissVia === "button") {
-        first.resolve({
-          _tag: "Success",
-          value: {
-            branch: "pr-stale",
-            worktreePath: "/repo-worktrees/pr-stale",
-            isOnPullRequestHead: true,
-            pullRequest: { url: "https://github.com/owner/repo/pull/1" },
-          },
-        });
-      } else {
-        first.reject(new Error("stale checkout failed"));
-      }
-      await first.promise.catch(() => {});
-    });
-
-    await expect.element(fixButton).toBeDisabled();
-    expect(readPendingWorkspaceDefault(draftId)).toBe(secondWaitingSend);
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch ?? null).toBeNull();
-    expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");
-
-    await act(async () => {
-      second.resolve({
+      prepared.resolve({
         _tag: "Success",
         value: {
           branch: "pr-1",
@@ -234,13 +200,14 @@ it.each(["button", "escape"] as const)(
           pullRequest: { url: "https://github.com/owner/repo/pull/1" },
         },
       });
-      await second.promise;
+      await prepared.promise;
     });
 
-    await expect(secondWaitingSend).resolves.toBe(true);
-    expect(readPendingWorkspaceDefault(draftId)).toBeNull();
     await expect.element(fixButton).toBeEnabled();
-    expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch).toBe("pr-1");
+    await vi.waitFor(() => {
+      expect(useComposerDraftStore.getState().getDraftSession(draftId)?.branch ?? null).toBeNull();
+      expect(useComposerDraftStore.getState().getComposerDraft(draftId)?.prompt ?? "").toBe("");
+    });
   },
 );
 

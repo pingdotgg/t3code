@@ -463,7 +463,6 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
   await expect.element(toast).toHaveFocus();
   await userEvent.keyboard("{Escape}");
   await expect.element(toast).not.toBeInTheDocument();
-  await expect.element(resolve).toBeEnabled();
   await expect(waitingSend).resolves.toBe(false);
   expect(readPendingWorkspaceDefault(checkoutDraftId)).toBeNull();
 
@@ -480,6 +479,7 @@ it("stops a detail-panel checkout handoff when its loading toast is dismissed", 
     await prepared.promise;
   });
 
+  await expect.element(resolve).toBeEnabled();
   await vi.waitFor(() => {
     expect(
       useComposerDraftStore.getState().getDraftSession(checkoutDraftId)?.branch ?? null,

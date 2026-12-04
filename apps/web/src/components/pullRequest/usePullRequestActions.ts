@@ -401,10 +401,6 @@ export function prepareDraftCheckout(
   checkout: Promise<PreparedCheckout>,
   signal?: AbortSignal,
 ): Promise<DraftCheckoutResult> {
-  if (signal?.aborted) {
-    void checkout.catch(() => {});
-    return Promise.resolve({ _tag: "Cancelled" });
-  }
   const { promise: result, resolve, reject } = Promise.withResolvers<DraftCheckoutResult>();
   const onAbort = () => resolve({ _tag: "Cancelled" });
   signal?.addEventListener("abort", onAbort, { once: true });
@@ -564,21 +560,27 @@ export function usePullRequestHandoffs({
       });
       return;
     }
+    const checkout = prepareThread.run({
+      reference: detail.url,
+      mode,
+      threadId: opened.threadId,
+    });
     const prepared = await prepareDraftCheckout(
       opened.draftId,
       projectRef,
-      prepareThread.run({
-        reference: detail.url,
-        mode,
-        threadId: opened.threadId,
-      }),
+      checkout,
       cancel.signal,
     );
-    setHandoff(null);
     if (cancel.signal.aborted || prepared._tag === "Cancelled") {
       if (!cancel.signal.aborted) toastManager.close(toastId);
+      // Dismissal frees the draft, but the server checkout runs on and a retry would race it.
+      void checkout.then(
+        () => setHandoff(null),
+        () => setHandoff(null),
+      );
       return;
     }
+    setHandoff(null);
     if (prepared._tag === "Failure") {
       toastManager.update(toastId, {
         type: "error",
