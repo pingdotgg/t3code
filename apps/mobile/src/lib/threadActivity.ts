@@ -1,8 +1,4 @@
-import {
-  filterChatFeedEntry,
-  resolveChatFeedDisplay,
-  resolveChatFeedPolicy,
-} from "../fork/chatMode/chatFeedPresentation";
+import { filterChatFeedEntry, resolveChatFeedDisplay } from "../fork/chatMode/chatFeedPresentation";
 import type {
   ThreadPendingApproval,
   ThreadPendingUserInput,
@@ -1096,7 +1092,8 @@ function groupAdjacentActivities(
       entry.activity.workEntry.questionAnswer !== undefined ||
       entry.activity.projectedItem.item.type === "compaction" ||
       entry.activity.projectedItem.item.type === "handoff" ||
-      entry.activity.projectedItem.item.type === "notification";
+      entry.activity.projectedItem.item.type === "notification" ||
+      entry.activity.projectedItem.item.type === "error";
     if (
       isStandaloneActivity ||
       entry.activity.prominent ||
@@ -1582,6 +1579,7 @@ function staysOutOfFold(entry: ThreadFeedEntry): boolean {
           activity.workEntry.questionAnswer !== undefined ||
           activity.projectedItem.item.type === "notification" ||
           activity.projectedItem.item.type === "handoff" ||
+          activity.projectedItem.item.type === "error" ||
           // A child still working outlives its settled launching run;
           // its group stays visible while any member is live.
           isLiveSubagentTurnItem(activity.projectedItem.item),
@@ -1623,12 +1621,6 @@ function presentationRestart(
     previous.display.toolCallVisibility !== display.toolCallVisibility ||
     previous.display.revealedMessageId !== display.revealedMessageId ||
     previous.display.chatPresentation !== display.chatPresentation ||
-    (previous.display.retryableWorkspacePreparationRunIds !==
-      display.retryableWorkspacePreparationRunIds &&
-      !setsEqual(
-        previous.display.retryableWorkspacePreparationRunIds ?? EMPTY_RUN_ID_SET,
-        display.retryableWorkspacePreparationRunIds ?? EMPTY_RUN_ID_SET,
-      )) ||
     !setsEqual(previous.expandedRunIds, expandedRunIds) ||
     !setsEqual(previous.expandedWorkGroupIds, expandedWorkGroupIds)
   ) {
@@ -1782,10 +1774,7 @@ export interface ThreadFeedDisplay {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
   readonly chatPresentation?: boolean;
-  readonly retryableWorkspacePreparationRunIds?: ReadonlySet<RunId> | undefined;
 }
-
-const EMPTY_RUN_ID_SET: ReadonlySet<RunId> = new Set();
 
 const DEFAULT_THREAD_FEED_DISPLAY: ThreadFeedDisplay = {
   toolCallVisibility: "showAll",
@@ -1836,7 +1825,6 @@ export function deriveThreadFeedPresentation(
     >
   > = [];
   const retainedFeedIndices: number[] = [];
-  const chatPolicy = resolveChatFeedPolicy(display.chatPresentation);
   const { toolCallVisibility, revealedMessageId, allowRunFolds } = resolveChatFeedDisplay(display);
   const isWorking = activeWorkStartedAt !== null && latestRun?.status !== "preparing";
   const activeRunId = unsettledRunId(latestRun);
@@ -1859,11 +1847,7 @@ export function deriveThreadFeedPresentation(
       if (!firstEntryByRun.has(runId)) firstEntryByRun.set(runId, index);
       lastEntryByRun.set(runId, index);
     }
-    const filteredEntry = filterChatFeedEntry(
-      entry,
-      chatPolicy,
-      display.retryableWorkspacePreparationRunIds,
-    );
+    const filteredEntry = filterChatFeedEntry(entry, display.chatPresentation);
     if (filteredEntry === null) continue;
     entry = filteredEntry;
     if (entry.type === "activity-group" && toolCallVisibility !== "showAll") {
@@ -1894,7 +1878,7 @@ export function deriveThreadFeedPresentation(
   const compactionItemRunIds = new Set<RunId>();
   for (const entry of feed) {
     if (
-      chatPolicy.showCompactionDividers &&
+      display.chatPresentation !== true &&
       entry.type === "message" &&
       entry.message.runId !== null &&
       isCompactionCommandMessage(entry.message)
@@ -1934,7 +1918,7 @@ export function deriveThreadFeedPresentation(
   const liveRunId =
     activeRunId ?? (runlessPrompt ? RunId.make(`runless:${runlessPrompt.id}`) : null);
   const liveFold =
-    !zen &&
+    !skipRunFolds &&
     isWorking &&
     activeWorkStartedAt !== null &&
     liveRunId !== null &&

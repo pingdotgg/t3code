@@ -291,7 +291,6 @@ export interface ThreadDetailScreenProps {
   readonly respondingUserInputId: RuntimeRequestId | null;
   readonly connectionStateLabel: EnvironmentConnectionPhase;
   readonly historyControls?: ThreadFeedHistoryControls;
-  readonly retryableWorkspacePreparationRunIds?: ReadonlySet<RunId> | undefined;
   readonly activeThreadBusy: boolean;
   readonly canStopThread: boolean;
   readonly queuedRunEdit: QueuedRunEdit | null;
@@ -1582,7 +1581,6 @@ function ThreadDetailBody(
                 <ThreadFeed
                   toolCallVisibility={toolCallVisibility}
                   chatPresentation={isChatThread(props.selectedThread.source)}
-                  retryableWorkspacePreparationRunIds={props.retryableWorkspacePreparationRunIds}
                   environmentId={props.environmentId}
                   threadId={props.selectedThread.id}
                   detailRef={props.selectedThreadDetailRef}

@@ -8,17 +8,27 @@ import {
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+const mocks = vi.hoisted(() => ({
+  projection: null as OrchestrationV2ThreadProjection | null,
+}));
+
 vi.mock("@react-navigation/native", () => ({
-  useRoute: () => ({ params: {} }),
+  useRoute: () => ({
+    params: { environmentId: "env-1", threadId: "thread-detail-1" },
+  }),
 }));
 vi.mock("../../state/entities", () => ({
   useProject: () => null,
   useQuietThreadShell: () => null,
 }));
 vi.mock("../../state/threads", () => ({
-  useEnvironmentThread: () => ({ data: { _tag: "None" } }),
+  useEnvironmentThread: () => ({
+    data: mocks.projection === null ? Option.none() : Option.some(mocks.projection),
+  }),
 }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useRemoteEnvironmentRuntime: () => null,
@@ -28,7 +38,7 @@ vi.mock("../../state/use-thread-outbox", () => ({
   useThreadOutboxMessages: () => ({}),
 }));
 
-import { threadDetailToShell } from "../../state/use-thread-selection";
+import { useThreadSelection } from "../../state/use-thread-selection";
 
 function makeProjection(tags?: ReadonlyArray<string>): OrchestrationV2ThreadProjection {
   const now = DateTime.makeUnsafe("2026-11-21T00:00:00.000Z");
@@ -92,21 +102,31 @@ function makeProjection(tags?: ReadonlyArray<string>): OrchestrationV2ThreadProj
   } as unknown as OrchestrationV2ThreadProjection;
 }
 
-describe("threadDetailToShell tag preservation (#521)", () => {
-  const environmentId = EnvironmentId.make("env-1");
+function readSelectionFor(projection: OrchestrationV2ThreadProjection) {
+  mocks.projection = projection;
+  let captured: ReturnType<typeof useThreadSelection> | null = null;
+  function Probe() {
+    captured = useThreadSelection();
+    return null;
+  }
+  renderToStaticMarkup(<Probe />);
+  return captured!;
+}
 
+describe("useThreadSelection detail-fallback tag preservation (#521, #581)", () => {
   it("preserves t3:chat tags when synthesizing a shell from thread detail", () => {
-    const shell = threadDetailToShell(environmentId, makeProjection([CHAT_THREAD_TAG]));
-    expect(shell.source.tags).toEqual([CHAT_THREAD_TAG]);
-    expect(isChatThread(shell.source)).toBe(true);
+    const selection = readSelectionFor(makeProjection([CHAT_THREAD_TAG]));
+    expect(selection.selectedThread?.environmentId).toBe(EnvironmentId.make("env-1"));
+    expect(selection.selectedThread?.source.tags).toEqual([CHAT_THREAD_TAG]);
+    expect(isChatThread(selection.selectedThread!.source)).toBe(true);
   });
 
   it("preserves absence of t3:chat for Classic thread details", () => {
-    const emptyTagShell = threadDetailToShell(environmentId, makeProjection([]));
-    expect(isChatThread(emptyTagShell.source)).toBe(false);
+    const emptyTagSelection = readSelectionFor(makeProjection([]));
+    expect(isChatThread(emptyTagSelection.selectedThread!.source)).toBe(false);
 
-    const omittedTagShell = threadDetailToShell(environmentId, makeProjection(undefined));
-    expect(isChatThread(omittedTagShell.source)).toBe(false);
-    expect("tags" in omittedTagShell.source).toBe(false);
+    const omittedTagSelection = readSelectionFor(makeProjection(undefined));
+    expect(isChatThread(omittedTagSelection.selectedThread!.source)).toBe(false);
+    expect("tags" in omittedTagSelection.selectedThread!.source).toBe(false);
   });
 });

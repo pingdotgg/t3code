@@ -17,6 +17,8 @@ import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveComposerSendPresentation } from "../../features/threads/composerSendPresentation";
+import { draftThreadShell } from "../../features/threads/draft-thread-shell";
+import { createPendingTurnAppender } from "../../features/threads/pending-thread-feed";
 import { buildProjectThreadStartTurnInput } from "../../lib/projectThreadStartTurn";
 import { buildThreadFeed, deriveThreadFeedPresentation } from "../../lib/threadActivity";
 import { pendingThreadCreationShell } from "../../state/pending-thread-creation";
@@ -26,10 +28,8 @@ import {
   type QueuedThreadMessage,
 } from "../../state/thread-outbox-model";
 import {
-  canShowChatAssistantMeta,
-  chatTerminalAssistantMessageIds,
+  resolveChatComposerSendPresentation,
   resolveChatFeedDisplay,
-  resolveChatFeedPolicy,
 } from "./chatFeedPresentation";
 
 const threadId = ThreadId.make("mobile-chat-thread");
@@ -475,61 +475,273 @@ describe("mobile Chat mode parity", () => {
     });
   });
 
-  it("marks every assistant message as terminal in Chat mode and hides Fork while keeping Classic Fork intact", () => {
-    const ids = chatTerminalAssistantMessageIds([
-      { type: "message", message: { role: "user", id: "u1" } },
-      { type: "message", message: { role: "assistant", id: "chat-reply:1" } },
-      { type: "message", message: { role: "assistant", id: "chat-reply:2" } },
-    ]);
-    expect([...ids]).toEqual(["chat-reply:1", "chat-reply:2"]);
+  it("keeps completed error standalone when adjacent to tools or requests and out of settled folds (#582)", () => {
+    const t0 = DateTime.makeUnsafe("2026-11-21T00:00:00.000Z");
+    const t1 = DateTime.makeUnsafe("2026-11-21T00:00:01.000Z");
+    const t2 = DateTime.makeUnsafe("2026-11-21T00:00:02.000Z");
+    const t3 = DateTime.makeUnsafe("2026-11-21T00:00:03.000Z");
+    const items: OrchestrationV2ProjectedTurnItem[] = [
+      {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-user-err"),
+        item: {
+          id: TurnItemId.make("item-user-err"),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 0,
+          type: "user_message",
+          status: "completed",
+          startedAt: t0,
+          updatedAt: t0,
+          completedAt: t0,
+          messageId: MessageId.make("u-err"),
+          text: "Run check",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "mobile",
+          inputIntent: "turn_start",
+        },
+      },
+      {
+        position: 1,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-cmd-adj"),
+        item: {
+          id: TurnItemId.make("item-cmd-adj"),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 1,
+          type: "command_execution",
+          status: "completed",
+          startedAt: t1,
+          updatedAt: t1,
+          completedAt: t1,
+          input: "pnpm test",
+          output: "ok",
+          exitCode: 0,
+        },
+      },
+      {
+        position: 2,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-completed-err"),
+        item: {
+          id: TurnItemId.make("item-completed-err"),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 2,
+          type: "error",
+          status: "completed",
+          startedAt: t2,
+          updatedAt: t2,
+          completedAt: t2,
+          failure: {
+            class: "provider_error",
+            message: "Transient tool warning",
+            code: null,
+            retryable: true,
+          },
+        },
+      },
+      {
+        position: 3,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-reply-err"),
+        item: {
+          id: TurnItemId.make("item-reply-err"),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 3,
+          type: "assistant_message",
+          status: "completed",
+          startedAt: t3,
+          updatedAt: t3,
+          completedAt: t3,
+          messageId: MessageId.make("a-err"),
+          text: "Done",
+          attachments: [],
+          streaming: false,
+        },
+      },
+    ];
 
-    // Chat mode + active run: copy/timestamp meta stays visible, Fork stays hidden.
-    expect(canShowChatAssistantMeta(true, true)).toEqual({
-      showMetaForTurn: true,
-      canForkForTurn: false,
-    });
-    // Chat mode + settled run: meta stays visible, Fork stays hidden.
-    expect(canShowChatAssistantMeta(true, false)).toEqual({
-      showMetaForTurn: true,
-      canForkForTurn: false,
-    });
-    // Classic mode + active run: neither meta nor Fork is visible.
-    expect(canShowChatAssistantMeta(false, true)).toEqual({
-      showMetaForTurn: false,
-      canForkForTurn: false,
-    });
-    // Classic mode + settled run: both meta and Fork are visible.
-    expect(canShowChatAssistantMeta(false, false)).toEqual({
-      showMetaForTurn: true,
-      canForkForTurn: true,
-    });
+    const feed = buildThreadFeed(items);
+    const settledRun = {
+      runId,
+      status: "completed" as const,
+      startedAt: "2026-11-21T00:00:00.000Z",
+      completedAt: "2026-11-21T00:00:03.000Z",
+    };
+
+    // Chat mode with Zen preference: completed error is standalone, never collapsed into work-toggle.
+    const chatPresented = deriveThreadFeedPresentation(
+      feed,
+      settledRun,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility: "zen", revealedMessageId: null, chatPresentation: true },
+    );
+    expect(chatPresented.some((entry) => entry.type === "work-toggle")).toBe(false);
+    expect(
+      chatPresented.some(
+        (entry) =>
+          entry.type === "activity-group" &&
+          entry.activities.some((a) => a.projectedItem.item.type === "error"),
+      ),
+    ).toBe(true);
+
+    // Classic settled run: completed error stays out of the "Worked for" fold too.
+    const classicPresented = deriveThreadFeedPresentation(
+      feed,
+      settledRun,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, chatPresentation: false },
+    );
+    expect(classicPresented.some((entry) => entry.type === "run-fold")).toBe(true);
+    expect(
+      classicPresented.some(
+        (entry) =>
+          entry.type === "activity-group" &&
+          entry.activities.some((a) => a.projectedItem.item.type === "error"),
+      ),
+    ).toBe(true);
   });
 
-  it("centralizes Chat vs Classic UI suppression in resolveChatFeedPolicy and filters compaction/interrupt rows", () => {
-    const chatPolicy = resolveChatFeedPolicy(true);
-    const classicPolicy = resolveChatFeedPolicy(false);
+  it("omits liveFold and pending-fold chrome in Chat mode while keeping Thinking and Sending rows (U5 / 2A)", () => {
+    const t0 = DateTime.makeUnsafe("2026-11-21T00:00:00.000Z");
+    const activeRun = {
+      runId,
+      status: "running" as const,
+      startedAt: "2026-11-21T00:00:00.000Z",
+      completedAt: null,
+    };
+    const feed = buildThreadFeed([
+      {
+        position: 0,
+        visibility: "local",
+        sourceThreadId: threadId,
+        sourceItemId: TurnItemId.make("item-u-active"),
+        item: {
+          id: TurnItemId.make("item-u-active"),
+          threadId,
+          runId,
+          nodeId,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          title: null,
+          ordinal: 0,
+          type: "user_message",
+          status: "completed",
+          startedAt: t0,
+          updatedAt: t0,
+          completedAt: t0,
+          messageId: MessageId.make("u-active"),
+          text: "Investigate",
+          attachments: [],
+          createdBy: "user",
+          creationSource: "mobile",
+          inputIntent: "turn_start",
+        },
+      },
+    ]);
 
-    expect(chatPolicy).toEqual({
-      active: true,
-      showUserIntentBadge: false,
-      showUserPromptLinkAction: false,
-      showSystemAttribution: false,
-      showCompactionDividers: false,
-      showRunInterruptRows: false,
-      showAssistantFork: false,
-      showActiveTurnDispatchChrome: false,
-    });
-    expect(classicPolicy).toEqual({
-      active: false,
-      showUserIntentBadge: true,
-      showUserPromptLinkAction: true,
-      showSystemAttribution: true,
-      showCompactionDividers: true,
-      showRunInterruptRows: true,
-      showAssistantFork: true,
-      showActiveTurnDispatchChrome: true,
-    });
+    const chatActive = deriveThreadFeedPresentation(
+      feed,
+      activeRun,
+      new Set(),
+      new Set(),
+      "2026-11-21T00:00:00.000Z",
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, chatPresentation: true },
+    );
+    expect(chatActive.some((entry) => entry.type === "run-fold")).toBe(false);
+    expect(chatActive.some((entry) => entry.type === "thinking")).toBe(true);
 
+    const classicActive = deriveThreadFeedPresentation(
+      feed,
+      activeRun,
+      new Set(),
+      new Set(),
+      "2026-11-21T00:00:00.000Z",
+      false,
+      undefined,
+      { toolCallVisibility: "showAll", revealedMessageId: null, chatPresentation: false },
+    );
+    expect(classicActive.some((entry) => entry.type === "run-fold")).toBe(true);
+
+    const appendPendingTurn = createPendingTurnAppender();
+    const pendingEntry = {
+      type: "message" as const,
+      id: "msg-pending-1",
+      createdAt: "2026-11-21T00:00:05.000Z",
+      pendingMessage: {
+        environmentId: EnvironmentId.make("env-1"),
+        threadId,
+        messageId: MessageId.make("msg-pending-1"),
+        commandId: CommandId.make("cmd-pending-1"),
+        text: "Hello",
+        attachments: [],
+        createdAt: "2026-11-21T00:00:05.000Z",
+      },
+      acknowledged: false,
+      message: {
+        id: MessageId.make("msg-pending-1"),
+        role: "user" as const,
+        text: "Hello",
+        attachments: [],
+        createdAt: "2026-11-21T00:00:05.000Z",
+        updatedAt: "2026-11-21T00:00:05.000Z",
+        runId: null,
+        streaming: false,
+        visibility: "local" as const,
+        sourceThreadId: threadId,
+      },
+    };
+    const chatPending = appendPendingTurn([pendingEntry], { zen: true });
+    expect(chatPending.some((entry) => entry.type === "pending-fold")).toBe(false);
+    expect(chatPending.some((entry) => entry.type === "thinking")).toBe(true);
+  });
+
+  it("filters compaction and run_interrupt_result rows in Chat mode while keeping Classic rows", () => {
     const t0 = DateTime.makeUnsafe("2026-11-21T00:00:00.000Z");
     const t1 = DateTime.makeUnsafe("2026-11-21T00:00:01.000Z");
     const t2 = DateTime.makeUnsafe("2026-11-21T00:00:02.000Z");
@@ -663,29 +875,6 @@ describe("mobile Chat mode parity", () => {
     expect(chatPresented).toHaveLength(1);
     expect(chatPresented[0]?.type).toBe("message");
 
-    const retryableChatPresented = deriveThreadFeedPresentation(
-      feed,
-      settledRun,
-      new Set(),
-      new Set(),
-      null,
-      false,
-      undefined,
-      {
-        toolCallVisibility: "showAll",
-        revealedMessageId: null,
-        chatPresentation: true,
-        retryableWorkspacePreparationRunIds: new Set([RunId.make("run-3")]),
-      },
-    );
-    expect(
-      retryableChatPresented.some(
-        (entry) =>
-          entry.type === "activity-group" &&
-          entry.activities.some((a) => a.projectedItem.item.type === "run_interrupt_result"),
-      ),
-    ).toBe(true);
-
     const activeCompactRun = {
       runId: RunId.make("run-compact"),
       status: "running" as const,
@@ -762,15 +951,46 @@ describe("mobile Chat mode parity", () => {
     ).toBe(true);
   });
 
-  it("simplifies active-turn composer send presentation to plain Send in Chat mode while keeping Classic dispatch chrome", () => {
-    const chatSend = resolveComposerSendPresentation({
-      editingQueuedMessage: false,
-      running: true,
-      canSteer: true,
-      followUpBehavior: "steer",
-      deliveryDeferred: false,
-      showActiveTurnDispatchChrome: resolveChatFeedPolicy(true).showActiveTurnDispatchChrome,
+  it("simplifies composer send presentation via resolveChatComposerSendPresentation and tags Chat drafts (U1, #626)", () => {
+    const chatDraft = draftThreadShell({
+      environmentId: EnvironmentId.make("env-1"),
+      threadId,
+      projectId: ProjectId.make("project-1"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdAt: "2026-11-21T00:00:00.000Z",
+      chat: true,
     });
+    expect(isChatThread(chatDraft.source)).toBe(true);
+
+    const classicDraft = draftThreadShell({
+      environmentId: EnvironmentId.make("env-1"),
+      threadId,
+      projectId: ProjectId.make("project-1"),
+      modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      createdAt: "2026-11-21T00:00:00.000Z",
+      chat: false,
+    });
+    expect(isChatThread(classicDraft.source)).toBe(false);
+
+    const chatSend = resolveChatComposerSendPresentation(
+      true,
+      resolveComposerSendPresentation({
+        editingQueuedMessage: false,
+        running: true,
+        canSteer: true,
+        followUpBehavior: "steer",
+        deliveryDeferred: false,
+      }),
+      false,
+    );
     expect(chatSend).toEqual({
       label: "Send",
       icon: "arrow.up",
@@ -779,14 +999,17 @@ describe("mobile Chat mode parity", () => {
       offersFollowUpChoice: false,
     });
 
-    const chatDeferredIdleSend = resolveComposerSendPresentation({
-      editingQueuedMessage: false,
-      running: false,
-      canSteer: true,
-      followUpBehavior: "steer",
-      deliveryDeferred: true,
-      showActiveTurnDispatchChrome: resolveChatFeedPolicy(true).showActiveTurnDispatchChrome,
-    });
+    const chatDeferredIdleSend = resolveChatComposerSendPresentation(
+      isChatThread(chatDraft.source),
+      resolveComposerSendPresentation({
+        editingQueuedMessage: false,
+        running: false,
+        canSteer: true,
+        followUpBehavior: "steer",
+        deliveryDeferred: true,
+      }),
+      false,
+    );
     expect(chatDeferredIdleSend).toEqual({
       label: "Send",
       icon: "arrow.up",
@@ -794,17 +1017,37 @@ describe("mobile Chat mode parity", () => {
       alternate: null,
       offersFollowUpChoice: false,
     });
-    expect(resolveChatFeedPolicy(true).showUserPromptLinkAction).toBe(false);
-    expect(resolveChatFeedPolicy(false).showUserPromptLinkAction).toBe(true);
 
-    const classicSend = resolveComposerSendPresentation({
-      editingQueuedMessage: false,
-      running: true,
-      canSteer: true,
-      followUpBehavior: "steer",
-      deliveryDeferred: false,
-      showActiveTurnDispatchChrome: resolveChatFeedPolicy(false).showActiveTurnDispatchChrome,
+    const chatQueuedEditSend = resolveChatComposerSendPresentation(
+      true,
+      resolveComposerSendPresentation({
+        editingQueuedMessage: true,
+        running: true,
+        canSteer: true,
+        followUpBehavior: "steer",
+        deliveryDeferred: true,
+      }),
+      true,
+    );
+    expect(chatQueuedEditSend).toEqual({
+      label: "Update queued message",
+      icon: "checkmark",
+      action: null,
+      alternate: null,
+      offersFollowUpChoice: false,
     });
+
+    const classicSend = resolveChatComposerSendPresentation(
+      isChatThread(classicDraft.source),
+      resolveComposerSendPresentation({
+        editingQueuedMessage: false,
+        running: true,
+        canSteer: true,
+        followUpBehavior: "steer",
+        deliveryDeferred: false,
+      }),
+      false,
+    );
     expect(classicSend).toEqual({
       label: "Steer",
       icon: "arrow.turn.left.up",

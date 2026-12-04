@@ -3,6 +3,7 @@ import { AddProjectSourceScreen } from "./AddProjectScreen";
 
 type AddProjectSourceRouteParams = {
   readonly environmentId?: string | string[];
+  readonly classicThread?: boolean;
 };
 
 export function AddProjectSourceRoute({

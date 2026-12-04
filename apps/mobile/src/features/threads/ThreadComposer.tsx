@@ -107,7 +107,7 @@ import {
   resolveComposerSendPresentation,
   type ComposerSendPresentation,
 } from "./composerSendPresentation";
-import { resolveChatFeedPolicy } from "../../fork/chatMode/chatFeedPresentation";
+import { resolveChatComposerSendPresentation } from "../../fork/chatMode/chatFeedPresentation";
 import { useSubmitAfterNativeImages } from "./useSubmitAfterNativeImages";
 import { ComposerCommandPopover } from "./ComposerCommandPopover";
 import { ComposerPopoverAnchor } from "./ComposerPopoverAnchor";
@@ -398,8 +398,7 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     codexFeedback: selectedProviderStatus?.driver === "codex",
     freshSession: props.onFreshSession !== undefined && draftContext === undefined,
   });
-  const chatPolicy = resolveChatFeedPolicy(props.chatPresentation);
-  const sendPresentation = resolveComposerSendPresentation(
+  const baseSendPresentation = resolveComposerSendPresentation(
     {
       editingQueuedMessage: queuedEdit !== null,
       running: props.activeThreadBusy && !draftRunsLocally,
@@ -408,8 +407,13 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       deliveryDeferred:
         !draftRunsLocally &&
         (props.connectionState !== "connected" || props.queueCount > 0 || attachmentsUploading),
-      showActiveTurnDispatchChrome: chatPolicy.showActiveTurnDispatchChrome,
     },
+    messages,
+  );
+  const sendPresentation = resolveChatComposerSendPresentation(
+    props.chatPresentation,
+    baseSendPresentation,
+    queuedEdit !== null,
     messages,
   );
   const sendLabel = sendPresentation.label;

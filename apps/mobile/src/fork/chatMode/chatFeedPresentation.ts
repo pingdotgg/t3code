@@ -3,60 +3,27 @@ import {
   isCompactionCommandMessage,
   type MessageId,
   type OrchestrationV2ProjectedTurnItem,
-  type RunId,
 } from "@t3tools/contracts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
+import { msg } from "gt-react-native";
+
+import type { ComposerSendPresentation } from "../../features/threads/composerSendPresentation";
+import { m, type MessageResolver } from "../../i18n/messages";
 
 interface ChatFilterableFeedEntry {
   readonly type: string;
   readonly message?: Parameters<typeof isCompactionCommandMessage>[0];
   readonly activities?: ReadonlyArray<{
-    readonly projectedItem: Pick<OrchestrationV2ProjectedTurnItem, "visibility" | "item">;
+    readonly projectedItem: Pick<OrchestrationV2ProjectedTurnItem, "item">;
   }>;
 }
 
-export interface ChatFeedPolicy {
-  readonly active: boolean;
-  readonly showUserIntentBadge: boolean;
-  readonly showUserPromptLinkAction: boolean;
-  readonly showSystemAttribution: boolean;
-  readonly showCompactionDividers: boolean;
-  readonly showRunInterruptRows: boolean;
-  readonly showAssistantFork: boolean;
-  readonly showActiveTurnDispatchChrome: boolean;
-}
-
-const CLASSIC_FEED_POLICY: ChatFeedPolicy = {
-  active: false,
-  showUserIntentBadge: true,
-  showUserPromptLinkAction: true,
-  showSystemAttribution: true,
-  showCompactionDividers: true,
-  showRunInterruptRows: true,
-  showAssistantFork: true,
-  showActiveTurnDispatchChrome: true,
-};
-
-const CHAT_FEED_POLICY: ChatFeedPolicy = {
-  active: true,
-  showUserIntentBadge: false,
-  showUserPromptLinkAction: false,
-  showSystemAttribution: false,
-  showCompactionDividers: false,
-  showRunInterruptRows: false,
-  showAssistantFork: false,
-  showActiveTurnDispatchChrome: false,
-};
-
-export function resolveChatFeedPolicy(chatPresentation: boolean | undefined): ChatFeedPolicy {
-  return chatPresentation === true ? CHAT_FEED_POLICY : CLASSIC_FEED_POLICY;
-}
+export const EMPTY_CHAT_MESSAGE_IDS: ReadonlySet<string> = new Set();
 
 export interface ChatFeedDisplayInput {
   readonly toolCallVisibility: ToolCallVisibility;
   readonly revealedMessageId: MessageId | null;
   readonly chatPresentation?: boolean;
-  readonly retryableWorkspacePreparationRunIds?: ReadonlySet<RunId> | undefined;
 }
 
 export function resolveChatFeedDisplay(display: ChatFeedDisplayInput): {
@@ -82,58 +49,32 @@ export function chatFeedDisplay(
   toolCallVisibility: ToolCallVisibility | undefined,
   revealedMessageId: MessageId | null,
   chatPresentation: boolean | undefined,
-  retryableWorkspacePreparationRunIds?: ReadonlySet<RunId>,
 ): ChatFeedDisplayInput {
   return {
     toolCallVisibility: toolCallVisibility ?? "showAll",
     revealedMessageId,
     chatPresentation: chatPresentation === true,
-    ...(retryableWorkspacePreparationRunIds === undefined
-      ? {}
-      : { retryableWorkspacePreparationRunIds }),
   };
 }
 
 function isSuppressedChatActivityItem(
-  projectedItem: Pick<OrchestrationV2ProjectedTurnItem, "visibility" | "item">,
-  policy: ChatFeedPolicy,
-  retryableWorkspacePreparationRunIds?: ReadonlySet<RunId>,
+  projectedItem: Pick<OrchestrationV2ProjectedTurnItem, "item">,
 ): boolean {
-  const { item, visibility } = projectedItem;
-  if (!policy.showCompactionDividers && item.type === "compaction") return true;
-  if (!policy.showRunInterruptRows) {
-    if (item.type === "run_interrupt_request") return true;
-    if (item.type === "run_interrupt_result") {
-      return !(
-        visibility === "local" &&
-        item.runId !== null &&
-        retryableWorkspacePreparationRunIds?.has(item.runId) === true
-      );
-    }
-  }
-  return false;
+  const { item } = projectedItem;
+  return item.type === "compaction" || item.type === "run_interrupt_result";
 }
 
 export function filterChatFeedEntry<TEntry extends ChatFilterableFeedEntry>(
   entry: TEntry,
-  policy: ChatFeedPolicy,
-  retryableWorkspacePreparationRunIds?: ReadonlySet<RunId>,
+  chatPresentation: boolean | undefined,
 ): TEntry | null {
-  if (policy.showCompactionDividers && policy.showRunInterruptRows) return entry;
+  if (chatPresentation !== true) return entry;
   if (entry.type === "message" && entry.message !== undefined) {
-    if (!policy.showCompactionDividers && isCompactionCommandMessage(entry.message)) {
-      return null;
-    }
-    return entry;
+    return isCompactionCommandMessage(entry.message) ? null : entry;
   }
   if (entry.type === "activity-group" && entry.activities !== undefined) {
     const activities = entry.activities.filter(
-      (activity) =>
-        !isSuppressedChatActivityItem(
-          activity.projectedItem,
-          policy,
-          retryableWorkspacePreparationRunIds,
-        ),
+      (activity) => !isSuppressedChatActivityItem(activity.projectedItem),
     );
     if (activities.length === 0) return null;
     if (activities.length === entry.activities.length) return entry;
@@ -142,30 +83,19 @@ export function filterChatFeedEntry<TEntry extends ChatFilterableFeedEntry>(
   return entry;
 }
 
-export function chatTerminalAssistantMessageIds(
-  feed: ReadonlyArray<{
-    readonly type: string;
-    readonly message?: { readonly role: string; readonly id: string };
-  }>,
-): Set<string> {
-  return new Set(
-    feed.flatMap((entry) =>
-      entry.type === "message" && entry.message?.role === "assistant" ? [entry.message.id] : [],
-    ),
-  );
-}
-
-export function canShowChatAssistantMeta(
+export function resolveChatComposerSendPresentation(
   chatPresentation: boolean | undefined,
-  assistantTurnStillInProgress: boolean,
-): {
-  readonly showMetaForTurn: boolean;
-  readonly canForkForTurn: boolean;
-} {
-  const policy = resolveChatFeedPolicy(chatPresentation);
+  presentation: ComposerSendPresentation,
+  editingQueuedMessage: boolean,
+  resolve: MessageResolver = m,
+): ComposerSendPresentation {
+  if (chatPresentation !== true || editingQueuedMessage) return presentation;
   return {
-    showMetaForTurn: policy.active || !assistantTurnStillInProgress,
-    canForkForTurn: policy.showAssistantFork && !assistantTurnStillInProgress,
+    label: resolve(msg({ context: "verb, sends the message" })`Send`),
+    icon: "arrow.up",
+    action: presentation.action,
+    alternate: null,
+    offersFollowUpChoice: false,
   };
 }
 

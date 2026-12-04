@@ -13,28 +13,43 @@ import { createRoot } from "react-dom/client";
 import { describe, expect, it, vi } from "vite-plus/test";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 
-const mocks = vi.hoisted(() => ({
-  projects: vi.fn(),
-  registry: vi.fn(),
-  draft: null as unknown as ComposerDraft,
-  serverConfig: null as unknown,
-  selectDetail: vi.fn(),
-  navigation: {
-    goBack: vi.fn(),
-    getState: () => ({
-      routeNames: ["Home", "NewTaskProject"],
-      index: 1,
-      routes: [
-        { key: "home", name: "Home" },
-        { key: "picker", name: "NewTaskProject" },
-      ],
-    }),
-    getParent: () => undefined,
-    canGoBack: () => true,
-    dispatch: vi.fn(),
-    navigate: vi.fn(),
-  },
-}));
+const mocks = vi.hoisted(() => {
+  let nextDraftSequence = 0;
+  return {
+    projects: vi.fn(),
+    registry: vi.fn(),
+    draft: null as unknown as ComposerDraft,
+    draftsByKey: {} as Record<string, ComposerDraft>,
+    serverConfig: null as unknown,
+    connectedEnvironments: [] as ReadonlyArray<{
+      readonly environmentId: EnvironmentId;
+      readonly connectionState: string;
+    }>,
+    openScratch: vi.fn(),
+    retargetSavedNewTaskDraft: vi.fn(),
+    selectDetail: vi.fn(),
+    routes: [
+      { key: "home", name: "Home" },
+      { key: "picker", name: "NewTaskProject" },
+    ] as ReadonlyArray<{ readonly key: string; readonly name: string; readonly params?: object }>,
+    navigation: {
+      goBack: vi.fn(),
+      getState: () => ({
+        routeNames: ["Home", "Thread", "NewTaskProject", "AddProject"],
+        index: mocks.routes.length - 1,
+        routes: mocks.routes,
+      }),
+      getParent: () => undefined,
+      canGoBack: () => true,
+      dispatch: vi.fn(),
+      navigate: vi.fn(),
+    },
+    nextDraftKey: () => `new-task:draft-${++nextDraftSequence}`,
+    resetDraftSequence: () => {
+      nextDraftSequence = 0;
+    },
+  };
+});
 
 vi.mock("react-native", () => ({
   Platform: { OS: "ios" },
@@ -63,7 +78,7 @@ vi.mock("react-native-safe-area-context", () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
 }));
 vi.mock("@react-navigation/native", () => ({
-  StackActions: { push: (name: string) => ({ type: "PUSH", name }) },
+  StackActions: { push: (name: string, params?: unknown) => ({ type: "PUSH", name, params }) },
   useFocusEffect: (effect: () => () => void) => React.useEffect(effect, [effect]),
   useIsFocused: () => true,
   useNavigation: () => mocks.navigation,
@@ -77,8 +92,31 @@ vi.mock("../../components/ui/AppText", () => ({
   ),
 }));
 vi.mock("../../components/ui/AppActivityIndicator", () => ({ AppActivityIndicator: () => null }));
-vi.mock("../../components/ui/AppBar", () => ({ AppBar: () => null }));
-vi.mock("../../components/ui/Button", () => ({ Button: () => null }));
+vi.mock("../../components/ui/AppBar", () => ({
+  AppBar: (props: {
+    actions?: ReadonlyArray<{ accessibilityLabel?: string; onPress?: () => void }>;
+  }) => (
+    <div>
+      {props.actions?.map((action) => (
+        <button
+          key={action.accessibilityLabel}
+          aria-label={action.accessibilityLabel}
+          onClick={action.onPress}
+          type="button"
+        >
+          {action.accessibilityLabel}
+        </button>
+      ))}
+    </div>
+  ),
+}));
+vi.mock("../../components/ui/Button", () => ({
+  Button: (props: { label: string; onPress?: () => void }) => (
+    <button aria-label={props.label} onClick={props.onPress} type="button">
+      {props.label}
+    </button>
+  ),
+}));
 vi.mock("../../components/ui/NavigationRow", () => ({
   NavigationRow: (props: { title: string; disabled?: boolean; onPress?: () => void }) => (
     <button
@@ -141,11 +179,11 @@ vi.mock("../../state/project-grouping", () => ({
   useMobileProjectGroupingSettings: () => ({ sidebarProjectGroupingMode: "none" }),
 }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => vi.fn() }));
+vi.mock("../../state/use-atom-command", () => ({ useAtomCommand: () => mocks.openScratch }));
 vi.mock("../../features/triage/usePrepareTriage", () => ({ usePrepareTriage: () => vi.fn() }));
 vi.mock("../../state/use-remote-environment-registry", () => ({
   useSavedRemoteConnections: () => ({ savedConnectionsById: {} }),
-  useRemoteConnectionStatus: () => ({ connectedEnvironments: [] }),
+  useRemoteConnectionStatus: () => ({ connectedEnvironments: mocks.connectedEnvironments }),
   setPendingConnectionError: vi.fn(),
 }));
 vi.mock("../../state/use-model-option-memory", () => ({
@@ -154,11 +192,12 @@ vi.mock("../../state/use-model-option-memory", () => ({
 }));
 vi.mock("../../state/use-composer-drafts", () => ({
   composerDraftsLoadedAtom: Atom.make(true),
-  useComposerDraft: () => mocks.draft,
-  getComposerDraftSnapshot: () => mocks.draft,
-  createNewTaskDraft: () => "new-task:draft-1",
+  useComposerDraft: (key: string | null) =>
+    key !== null && mocks.draftsByKey[key] ? mocks.draftsByKey[key] : mocks.draft,
+  getComposerDraftSnapshot: (key: string) => mocks.draftsByKey[key] ?? mocks.draft,
+  createNewTaskDraft: () => mocks.nextDraftKey(),
   retargetNewTaskDraft: vi.fn(),
-  retargetSavedNewTaskDraft: vi.fn(),
+  retargetSavedNewTaskDraft: mocks.retargetSavedNewTaskDraft,
   updateComposerDraftSettings: vi.fn(),
   setComposerDraftText: vi.fn(),
   useStickyComposerModelSelection: () => null,
@@ -235,6 +274,11 @@ import { NewTaskRouteScreen } from "../../features/threads/NewTaskRouteScreen";
 import { submittedThreadParams } from "../../features/threads/thread-route-state";
 import { ChatEditedMark } from "./ChatEditedMark";
 import { ClassicThreadHint, ClassicThreadToggle } from "./ClassicThreadToggle";
+import {
+  readClassicDraft,
+  resetClassicDraftStoreForTests,
+  setClassicDraft,
+} from "./classicDraftStore";
 
 const envId = EnvironmentId.make("env-1");
 const testProject: EnvironmentProject = {
@@ -255,6 +299,12 @@ const secondProject: EnvironmentProject = {
   title: "Server",
   workspaceRoot: "/workspace/server",
 };
+const scratchProject: EnvironmentProject = {
+  ...testProject,
+  id: ProjectId.make("scratch-1"),
+  title: "Scratch",
+  workspaceRoot: "/scratch",
+};
 
 const metadata = {
   threadId: "thread-new-1",
@@ -267,8 +317,20 @@ function setupEnvironment(projects: ReadonlyArray<EnvironmentProject> = [testPro
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   const registry = AtomRegistry.make();
   mocks.registry.mockReturnValue(registry);
+  resetClassicDraftStoreForTests();
+  mocks.resetDraftSequence();
   mocks.projects.mockReturnValue(projects);
+  mocks.connectedEnvironments = [];
+  mocks.openScratch.mockReset();
+  mocks.retargetSavedNewTaskDraft.mockReset().mockResolvedValue(true);
   mocks.selectDetail.mockReset();
+  mocks.navigation.dispatch.mockReset();
+  mocks.navigation.goBack.mockReset();
+  mocks.routes = [
+    { key: "home", name: "Home" },
+    { key: "picker", name: "NewTaskProject" },
+  ];
+  mocks.draftsByKey = {};
   mocks.draft = {
     text: "Ship mobile fix",
     attachments: [],
@@ -290,7 +352,7 @@ function setupEnvironment(projects: ReadonlyArray<EnvironmentProject> = [testPro
   return registry;
 }
 
-describe("ClassicThreadToggle and ChatEditedMark (#511, #514)", () => {
+describe("ClassicThreadToggle, classicDraftStore integration, and ChatEditedMark (#511, #514, #583-#585)", () => {
   it("toggles classicThread in NewTaskFlowProvider and stamps Chat vs Classic launch mode (#511)", async () => {
     const registry = setupEnvironment();
 
@@ -352,7 +414,7 @@ describe("ClassicThreadToggle and ChatEditedMark (#511, #514)", () => {
     expect(latestFlow!.buildPendingTaskMessage(metadata)?.creation?.chat).toBe(true);
   });
 
-  it("resets classicThread when a draft flow is cancelled, switched, or promoted (#511)", async () => {
+  it("isolates classicThread per draft and preserves Classic mode when reopening a saved draft (S6)", async () => {
     const registry = setupEnvironment();
     const routeA = { key: "thread-a", name: "Thread", params: { draft: { requestId: "req-a" } } };
     const routeB = { key: "thread-b", name: "Thread", params: { draft: { requestId: "req-b" } } };
@@ -374,11 +436,15 @@ describe("ClassicThreadToggle and ChatEditedMark (#511, #514)", () => {
     const root = createRoot(container);
     using _cleanup = { [Symbol.dispose]: () => act(() => root.unmount()) };
 
-    const renderFlow = async (flowKey: string | undefined) => {
+    const renderFlow = async (flowKey: string | undefined, routeDraftId?: string) => {
       await act(async () => {
         root.render(
           <RegistryContext.Provider value={registry}>
-            <NewTaskFlowProvider active={flowKey !== undefined} flowKey={flowKey}>
+            <NewTaskFlowProvider
+              active={flowKey !== undefined}
+              flowKey={flowKey}
+              routeDraftId={routeDraftId}
+            >
               <Harness />
             </NewTaskFlowProvider>
           </RegistryContext.Provider>,
@@ -396,31 +462,43 @@ describe("ClassicThreadToggle and ChatEditedMark (#511, #514)", () => {
       latestFlow!.setProject(testProject);
       toggle().click();
     });
-    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    const draftAKey = latestFlow!.draftKey!;
+    expect(readClassicDraft(draftAKey)).toBe(true);
     expect(hint()?.textContent).toBe("Classic");
 
-    // Cancel draft A (route popped back to Home) -> provider stays mounted at app root.
+    // Back out to Home -> open a fresh draft B -> starts in Chat mode.
     await act(async () => {
       pruneNewTaskFlowStates({ routes: [{ key: "home", name: "Home" }] });
     });
-    await renderFlow(undefined);
-    expect(toggle().getAttribute("aria-checked")).toBe("false");
-    expect(hint()).toBeNull();
-
-    // Open a new draft B -> starts fresh in Chat mode (classicThread: false).
     await renderFlow(flowB);
     await act(async () => {
       latestFlow!.setProject(testProject);
     });
+    expect(latestFlow!.draftKey).not.toBe(draftAKey);
     expect(toggle().getAttribute("aria-checked")).toBe("false");
     expect(hint()).toBeNull();
     expect(latestFlow!.buildPendingTaskMessage(metadata)?.creation?.chat).toBe(true);
 
-    // Enable Classic mode on draft B, then promote it to a live thread -> state is pruned.
-    await act(async () => {
-      toggle().click();
-    });
+    // Reopen saved draft A by draftId from Home -> Classic mode is preserved!
+    mocks.draftsByKey[draftAKey] = {
+      ...mocks.draft,
+      project: {
+        environmentId: envId,
+        projectId: testProject.id,
+        createdAt: "2026-11-21T00:00:00.000Z",
+      },
+    };
+    const reopenRoute = {
+      key: "thread-reopen",
+      name: "Thread",
+      params: { draft: { draftId: draftAKey } },
+    };
+    await renderFlow(newTaskFlowKey(reopenRoute)!, draftAKey);
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(hint()?.textContent).toBe("Classic");
     expect(latestFlow!.buildPendingTaskMessage(metadata)?.creation?.chat).toBe(false);
+
+    // Promoting flow B leaves no stale active flow.
     await act(async () => {
       pruneNewTaskFlowStates({
         routes: [
@@ -433,8 +511,6 @@ describe("ClassicThreadToggle and ChatEditedMark (#511, #514)", () => {
         ],
       });
     });
-    expect(toggle().getAttribute("aria-checked")).toBe("false");
-    expect(hint()).toBeNull();
   });
 
   it("preserves classicThread when switching projects within the same active draft (#511)", async () => {
@@ -484,7 +560,6 @@ describe("ClassicThreadToggle and ChatEditedMark (#511, #514)", () => {
     expect(toggle().getAttribute("aria-checked")).toBe("true");
     expect(hint()?.textContent).toBe("Classic");
 
-    // Pick another project inside the same active draft flow.
     await act(async () => {
       latestFlow!.setProject(secondProject);
     });
@@ -497,68 +572,78 @@ describe("ClassicThreadToggle and ChatEditedMark (#511, #514)", () => {
     });
   });
 
-  it("hides ClassicThreadToggle when listScopes is empty and hands off Classic from standalone picker (#511)", async () => {
-    const registry = setupEnvironment([]);
+  it("preserves standalone picker Classic toggle across AddProject push, hands off via route params, and does not mutate buried drafts (#583, S4, S5)", async () => {
+    const registry = setupEnvironment([testProject]);
+
+    // Seed an existing draft buried underneath a live thread on the stack (S5).
+    const buriedRoute = {
+      key: "thread-buried",
+      name: "Thread",
+      params: { draft: { requestId: "req-buried" } },
+    };
+    const buriedFlowKey = newTaskFlowKey(buriedRoute)!;
+    setClassicDraft("new-task:buried-chat", false);
+    mocks.routes = [
+      { key: "home", name: "Home" },
+      buriedRoute,
+      { key: "live-b", name: "Thread", params: { environmentId: "env-1", threadId: "live-1" } },
+      { key: "picker", name: "NewTaskProject" },
+    ];
 
     const container = document.createElement("div");
     const root = createRoot(container);
     using _cleanup = { [Symbol.dispose]: () => act(() => root.unmount()) };
 
-    const renderPicker = async (flowKey: string | undefined = undefined) => {
-      await act(async () => {
-        root.render(
-          <RegistryContext.Provider value={registry}>
-            <NewTaskFlowProvider active={flowKey !== undefined} flowKey={flowKey}>
-              <NewTaskRouteScreen route={{ params: undefined } as never} />
-            </NewTaskFlowProvider>
-          </RegistryContext.Provider>,
-        );
-      });
-    };
+    await act(async () => {
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider active={false} flowKey={buriedFlowKey}>
+            <NewTaskRouteScreen route={{ key: "picker", params: undefined } as never} />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      );
+    });
 
     const toggle = () =>
-      container.querySelector<HTMLButtonElement>('[data-testid="classic-thread-toggle"]');
+      container.querySelector<HTMLButtonElement>('[data-testid="classic-thread-toggle"]')!;
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
 
-    // Empty project list -> toggle is hidden under empty/loading states.
-    await renderPicker();
-    expect(toggle()).toBeNull();
-
-    // Non-empty project list -> toggle renders; toggling ON + picking a project hands off to the new draft flow.
-    mocks.projects.mockReturnValue([testProject]);
-    await renderPicker();
-    expect(toggle()).not.toBeNull();
-
-    // Toggle ON in standalone picker then back out to Home -> resets to false (no leak).
+    // Toggle Classic ON in standalone picker -> buried draft stays Chat.
     await act(async () => {
-      toggle()!.click();
+      toggle().click();
     });
-    expect(toggle()!.getAttribute("aria-checked")).toBe("true");
-    await act(async () => {
-      pruneNewTaskFlowStates({ routes: [{ key: "home", name: "Home" }] });
-    });
-    await renderPicker();
-    expect(toggle()!.getAttribute("aria-checked")).toBe("false");
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+    expect(readClassicDraft("new-task:buried-chat")).toBe(false);
 
-    // Toggle ON again + pick a project -> hands off to the new draft flow.
+    // Push AddProject from header "+" -> carries classicThread: true and pruning nav state does NOT reset picker.
     await act(async () => {
-      toggle()!.click();
+      container.querySelector<HTMLButtonElement>('[aria-label="Add project"]')!.click();
     });
-    expect(toggle()!.getAttribute("aria-checked")).toBe("true");
+    expect(mocks.navigation.dispatch).toHaveBeenCalledWith({
+      type: "PUSH",
+      name: "AddProject",
+      params: { classicThread: true },
+    });
+    await act(async () => {
+      pruneNewTaskFlowStates({
+        routes: [...mocks.routes, { key: "add-project", name: "AddProject" }],
+      });
+    });
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
 
+    // Pick project -> passes classicThread: true in draft route params, which persists on draft allocation.
     await act(async () => {
       container.querySelector<HTMLButtonElement>('[aria-label="App"]')!.click();
     });
     expect(mocks.selectDetail).toHaveBeenCalledTimes(1);
     const openedDetail = mocks.selectDetail.mock.calls[0]![0] as {
       name: string;
-      params: { draft: Record<string, unknown> };
+      params: { draft: { classicThread?: boolean } };
     };
+    expect(openedDetail.params.draft.classicThread).toBe(true);
+
     const openedRoute = { key: "thread-from-picker", name: "Thread", params: openedDetail.params };
     const openedFlowKey = newTaskFlowKey(openedRoute)!;
-
-    await act(async () => {
-      pruneNewTaskFlowStates({ routes: [{ key: "home", name: "Home" }, openedRoute] });
-    });
 
     let openedFlow: ReturnType<typeof useNewTaskFlow> | null = null;
     function DraftProbe() {
@@ -568,23 +653,167 @@ describe("ClassicThreadToggle and ChatEditedMark (#511, #514)", () => {
     await act(async () => {
       root.render(
         <RegistryContext.Provider value={registry}>
-          <NewTaskFlowProvider active flowKey={openedFlowKey}>
+          <NewTaskFlowProvider
+            active
+            flowKey={openedFlowKey}
+            routeClassicThread={openedDetail.params.draft.classicThread}
+          >
             <DraftProbe />
           </NewTaskFlowProvider>
         </RegistryContext.Provider>,
       );
     });
     expect(openedFlow!.classicThread).toBe(true);
+    await act(async () => {
+      openedFlow!.setProject(testProject);
+    });
+    expect(readClassicDraft(openedFlow!.draftKey!)).toBe(true);
     expect(container.querySelector('[data-testid="classic-thread-hint"]')?.textContent).toBe(
       "Classic",
     );
+  });
 
-    // Cancelling that newly opened draft clears its Classic state completely.
+  it("reads the latest Classic toggle after async openScratch completes and shows toggle for scratch-only users (#584, U6)", async () => {
+    const registry = setupEnvironment([]);
+    mocks.connectedEnvironments = [{ environmentId: envId, connectionState: "connected" }];
+    mocks.serverConfig = {
+      ...(mocks.serverConfig as object),
+      scratchWorkspaceRoot: "/scratch",
+    };
+    const pendingScratch = Promise.withResolvers<{
+      readonly _tag: "Success";
+      readonly value: EnvironmentProject;
+    }>();
+    mocks.openScratch.mockReturnValue(pendingScratch.promise);
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _cleanup = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
     await act(async () => {
-      pruneNewTaskFlowStates({ routes: [{ key: "home", name: "Home" }] });
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider active={false}>
+            <NewTaskRouteScreen route={{ key: "picker", params: undefined } as never} />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      );
     });
-    expect(openedFlow!.classicThread).toBe(false);
-    expect(container.querySelector('[data-testid="classic-thread-hint"]')).toBeNull();
+
+    // U6: zero projects + canStartScratch renders the Classic toggle!
+    const toggle = () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="classic-thread-toggle"]');
+    expect(toggle()).not.toBeNull();
+    expect(toggle()!.getAttribute("aria-checked")).toBe("false");
+
+    // Start scratch while toggle is OFF, then flip toggle ON before openScratch resolves.
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="Start without a project"]')!.click();
+    });
+    await act(async () => {
+      toggle()!.click();
+    });
+    expect(toggle()!.getAttribute("aria-checked")).toBe("true");
+
+    await act(async () => {
+      pendingScratch.resolve({ _tag: "Success", value: scratchProject });
+    });
+
+    expect(mocks.selectDetail).toHaveBeenCalledTimes(1);
+    const opened = mocks.selectDetail.mock.calls[0]![0] as {
+      params: { draft: { classicThread?: boolean } };
+    };
+    expect(opened.params.draft.classicThread).toBe(true);
+  });
+
+  it("clears a saved Classic draft back to Chat when retargeted with toggle turned OFF", async () => {
+    const registry = setupEnvironment([testProject]);
+    const savedDraftKey = "new-task:saved-classic";
+    setClassicDraft(savedDraftKey, true);
+    mocks.draftsByKey[savedDraftKey] = {
+      ...mocks.draft,
+      project: {
+        environmentId: envId,
+        projectId: testProject.id,
+        createdAt: "2026-11-21T00:00:00.000Z",
+      },
+    };
+
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _cleanup = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+    await act(async () => {
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider active={false}>
+            <NewTaskRouteScreen
+              route={{ key: "picker", params: { draftId: savedDraftKey } } as never}
+            />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      );
+    });
+
+    const toggle = () =>
+      container.querySelector<HTMLButtonElement>('[data-testid="classic-thread-toggle"]')!;
+    expect(toggle().getAttribute("aria-checked")).toBe("true");
+
+    // Flip toggle OFF and select project -> passes classicThread: false!
+    await act(async () => {
+      toggle().click();
+    });
+    await act(async () => {
+      container.querySelector<HTMLButtonElement>('[aria-label="App"]')!.click();
+    });
+    const opened = mocks.selectDetail.mock.calls[0]![0] as {
+      params: { draft: { draftId?: string; classicThread?: boolean } };
+    };
+    expect(opened.params.draft.draftId).toBe(savedDraftKey);
+    expect(opened.params.draft.classicThread).toBe(false);
+
+    // Destination applies classicThread: false and persists removal of the Classic marker!
+    const destRoute = { key: "dest", name: "Thread", params: opened.params };
+    let destFlow: ReturnType<typeof useNewTaskFlow> | null = null;
+    function DestProbe() {
+      destFlow = useNewTaskFlow();
+      return null;
+    }
+    await act(async () => {
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider
+            active
+            flowKey={newTaskFlowKey(destRoute)!}
+            routeDraftId={savedDraftKey}
+            routeClassicThread={false}
+          >
+            <DestProbe />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      );
+    });
+    expect(destFlow!.classicThread).toBe(false);
+    expect(readClassicDraft(savedDraftKey)).toBe(false);
+  });
+
+  it("hides ClassicThreadToggle when both listScopes is empty and scratch is unavailable", async () => {
+    const registry = setupEnvironment([]);
+    const container = document.createElement("div");
+    const root = createRoot(container);
+    using _cleanup = { [Symbol.dispose]: () => act(() => root.unmount()) };
+
+    await act(async () => {
+      root.render(
+        <RegistryContext.Provider value={registry}>
+          <NewTaskFlowProvider active={false}>
+            <NewTaskRouteScreen route={{ key: "picker", params: undefined } as never} />
+          </NewTaskFlowProvider>
+        </RegistryContext.Provider>,
+      );
+    });
+
+    expect(container.querySelector('[data-testid="classic-thread-toggle"]')).toBeNull();
   });
 
   it("renders ChatEditedMark only when editedAt is defined (#514)", () => {

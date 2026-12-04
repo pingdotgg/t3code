@@ -1,10 +1,5 @@
 import { ChatEditedMark } from "../../fork/chatMode/ChatEditedMark";
-import {
-  canShowChatAssistantMeta,
-  chatFeedDisplay,
-  chatTerminalAssistantMessageIds,
-  resolveChatFeedPolicy,
-} from "../../fork/chatMode/chatFeedPresentation";
+import { chatFeedDisplay, EMPTY_CHAT_MESSAGE_IDS } from "../../fork/chatMode/chatFeedPresentation";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
@@ -405,7 +400,6 @@ export interface ThreadFeedHistoryControls {
 export interface ThreadFeedProps {
   readonly toolCallVisibility?: ToolCallVisibility;
   readonly chatPresentation?: boolean;
-  readonly retryableWorkspacePreparationRunIds?: ReadonlySet<RunId> | undefined;
   readonly worktreeSetup?: WorktreeSetupCardProps | null;
   readonly preparingWorktree?: boolean;
   readonly queuedMessages: ReadonlyArray<QueuedThreadMessage>;
@@ -2313,9 +2307,8 @@ function renderFeedEntry(
     );
   }
 
-  const chatPolicy = resolveChatFeedPolicy(props.chatPresentation);
+  const isChat = props.chatPresentation === true;
   if (entry.type === "activity-group" && isContextCompactionActivityGroup(entry)) {
-    if (!chatPolicy.showCompactionDividers) return null;
     const label = entry.activities[0]!.summary;
     const item = entry.activities[0]!.projectedItem.item;
     const active =
@@ -2358,14 +2351,10 @@ function renderFeedEntry(
       message.role === "assistant" &&
       props.unsettledTurnId !== null &&
       message.runId === props.unsettledTurnId;
-    const { showMetaForTurn, canForkForTurn } = canShowChatAssistantMeta(
-      props.chatPresentation,
-      assistantTurnStillInProgress,
-    );
     const showAssistantMeta =
       message.role === "assistant" &&
-      props.terminalAssistantMessageIds.has(message.id) &&
-      showMetaForTurn &&
+      (isChat ||
+        (props.terminalAssistantMessageIds.has(message.id) && !assistantTurnStillInProgress)) &&
       !message.streaming;
 
     if (isUser && props.workflowOpening?.messageId === message.id) {
@@ -2387,7 +2376,6 @@ function renderFeedEntry(
       );
     }
     if (isCompactionCommandFeedEntry(entry)) {
-      if (!chatPolicy.showCompactionDividers) return null;
       // Stands in for the compaction item until the provider reports it.
       const active = props.unsettledTurnId !== null && message.runId === props.unsettledTurnId;
       const reason = idleCompactionOf(message);
@@ -2426,7 +2414,7 @@ function renderFeedEntry(
           skills={props.skills}
           linkHandlers={props.markdownLinkHandlers}
           renderImage={props.renderMarkdownImage}
-          showPromptLink={chatPolicy.showUserPromptLinkAction}
+          showPromptLink={!isChat}
         />
       );
     }
@@ -2442,7 +2430,7 @@ function renderFeedEntry(
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const intentBadge =
-        !chatPolicy.showUserIntentBadge || props.userMessageGrouping.continuesSteer
+        isChat || props.userMessageGrouping.continuesSteer
           ? null
           : resolveUserMessageIntentBadge(
               message.inputIntent,
@@ -2492,7 +2480,7 @@ function renderFeedEntry(
           className={cn("items-end", props.userMessageGrouping.groupedWithNext ? "mb-1" : "mb-2")}
           {...(enterAnimated ? { entering: FadeInDown.duration(220) } : {})}
         >
-          {chatPolicy.showSystemAttribution && presentation.attribution === "t3code" ? (
+          {!isChat && presentation.attribution === "t3code" ? (
             <Text className="mb-1 pr-1 font-t3-medium text-2xs text-foreground-muted opacity-60">
               {m(msg("Sent by T3 Code"))}
             </Text>
@@ -2750,7 +2738,7 @@ function renderFeedEntry(
                       : undefined
                   }
                   tintColor={iconSubtleColor}
-                  showPromptLink={chatPolicy.showUserPromptLinkAction}
+                  showPromptLink={!isChat}
                 />
               ) : null}
             </View>
@@ -2811,7 +2799,7 @@ function renderFeedEntry(
               buttonSize={props.replyActionSize.button}
               iconSize={props.replyActionSize.icon}
             />
-            {message.projectedItem && canForkForTurn ? (
+            {message.projectedItem && !isChat ? (
               <AssistantForkButton
                 environmentId={props.environmentId}
                 iconColor={iconSubtleColor}
@@ -3110,12 +3098,7 @@ function useThreadFeedPresentation(
       props.activeWorkStartedAt,
       props.runlessWorkActive ?? false,
       feedCache,
-      chatFeedDisplay(
-        props.toolCallVisibility,
-        revealedMessageId,
-        props.chatPresentation,
-        props.retryableWorkspacePreparationRunIds,
-      ),
+      chatFeedDisplay(props.toolCallVisibility, revealedMessageId, props.chatPresentation),
       messages,
       locale,
     ),
@@ -3895,6 +3878,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     contentWidth,
     skills: props.skills,
     workflowOpening,
+    chatPresentation: props.chatPresentation,
   };
   const reportHeaderMaterialVisibility = (visible: boolean) => {
     if (headerMaterialVisibleRef.current === visible) {
@@ -3970,7 +3954,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const presentedFeed = appendGuestPendingMessages(
     appendPendingTurn(
       useThreadFeedPresentation(props, expandedTurnIds, expandedWorkGroups, revealedMessageId),
-      { zen: props.toolCallVisibility === "zen" },
+      { zen: props.toolCallVisibility === "zen" || props.chatPresentation === true },
       m,
     ),
     guestShare,
@@ -4071,7 +4055,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   );
   const failedRunIds = failedFeedRunIds(props.feed, props.latestRun);
   const terminalAssistantMessageIds = (() => {
-    if (props.chatPresentation === true) return chatTerminalAssistantMessageIds(props.feed);
+    if (props.chatPresentation === true) return EMPTY_CHAT_MESSAGE_IDS;
     const terminalIdsByTurn = new Map<RunId, string>();
     for (const entry of props.feed) {
       if (entry.type === "message" && entry.message.role === "assistant" && entry.message.runId) {
@@ -4513,6 +4497,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
               if (isCompactionCommandFeedEntry(entry)) return "message:compaction";
               if (
                 entry.message.role === "assistant" &&
+                props.chatPresentation !== true &&
                 !terminalAssistantMessageIds.has(entry.message.id)
               ) {
                 return "message:assistant-progress";

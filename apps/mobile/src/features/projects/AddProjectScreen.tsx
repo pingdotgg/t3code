@@ -114,6 +114,7 @@ import {
   isMissingCloneParentBrowseFailure,
   resolveAddProjectEnvironment,
 } from "./AddProjectScreen.logic";
+import { applyChooserClassicThread } from "../../fork/chatMode/classicDraftStore";
 import { readNewTaskFlowState } from "../threads/new-task-flow-state";
 import {
   createNewTaskDraft,
@@ -805,7 +806,12 @@ function useOpenNewTaskDraft() {
     if (!isActiveRoute(navigation, originRoute)) return;
     selectDetail({
       name: "Thread",
-      params: { draft: carried ? { ...params, draftId: chooserDraft } : params },
+      params: {
+        draft: applyChooserClassicThread(
+          navigation.getState()?.routes ?? [],
+          carried ? { ...params, draftId: chooserDraft } : params,
+        ),
+      },
     });
   };
 }

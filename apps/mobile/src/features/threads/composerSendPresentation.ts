@@ -34,7 +34,6 @@ export function resolveComposerSendPresentation(
     readonly canSteer: boolean;
     readonly followUpBehavior: FollowUpBehavior;
     readonly deliveryDeferred: boolean;
-    readonly showActiveTurnDispatchChrome?: boolean;
   },
   resolve: MessageResolver = m,
 ): ComposerSendPresentation {
@@ -48,27 +47,17 @@ export function resolveComposerSendPresentation(
     };
   }
   if (!input.running) {
-    const showDeferred = input.deliveryDeferred && input.showActiveTurnDispatchChrome !== false;
     return {
-      label: showDeferred
+      label: input.deliveryDeferred
         ? resolve(ACTION_LABEL.queue)
         : resolve(msg({ context: "verb, sends the message" })`Send`),
-      icon: showDeferred ? "tray.and.arrow.up" : "arrow.up",
+      icon: input.deliveryDeferred ? "tray.and.arrow.up" : "arrow.up",
       action: null,
       alternate: null,
       offersFollowUpChoice: false,
     };
   }
   const action: ActiveTurnComposerAction = input.canSteer ? input.followUpBehavior : "queue";
-  if (input.showActiveTurnDispatchChrome === false) {
-    return {
-      label: resolve(msg({ context: "verb, sends the message" })`Send`),
-      icon: "arrow.up",
-      action,
-      alternate: null,
-      offersFollowUpChoice: false,
-    };
-  }
   const alternate = alternateComposerDispatchAction(action);
   return {
     label: resolve(ACTION_LABEL[action]),

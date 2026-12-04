@@ -5,10 +5,11 @@ import { SymbolView } from "../../components/ui/AppSymbol";
 import { AppText as Text } from "../../components/ui/AppText";
 import { useNewTaskFlow } from "../../features/threads/new-task-flow-provider";
 
-export function ClassicThreadToggle() {
+function ClassicThreadToggleControl(props: {
+  readonly classic: boolean;
+  readonly onToggle: (value: boolean) => void;
+}) {
   const gt = useGT();
-  const flow = useNewTaskFlow();
-  const classic = flow.classicThread === true;
   const label = gt`Classic thread`;
 
   return (
@@ -23,15 +24,15 @@ export function ClassicThreadToggle() {
       <Pressable
         accessibilityLabel={label}
         accessibilityRole="switch"
-        accessibilityState={{ checked: classic }}
+        accessibilityState={{ checked: props.classic }}
         className="flex-row items-center gap-3 bg-grouped-card px-4 py-3.5 active:opacity-65"
-        onPress={() => flow.setClassicThread?.(!classic)}
+        onPress={() => props.onToggle(!props.classic)}
         testID="classic-thread-toggle"
       >
         <Text className="min-w-0 flex-1 text-base font-t3-medium leading-snug text-foreground">
           {label}
         </Text>
-        {classic ? (
+        {props.classic ? (
           <SymbolView
             name="checkmark"
             size={16}
@@ -42,6 +43,28 @@ export function ClassicThreadToggle() {
       </Pressable>
     </View>
   );
+}
+
+function FlowClassicThreadToggle() {
+  const flow = useNewTaskFlow();
+  return (
+    <ClassicThreadToggleControl
+      classic={flow.classicThread === true}
+      onToggle={(value) => flow.setClassicThread?.(value)}
+    />
+  );
+}
+
+export function ClassicThreadToggle(props: {
+  readonly classic?: boolean;
+  readonly onToggle?: (value: boolean) => void;
+}) {
+  if (props.onToggle !== undefined) {
+    return (
+      <ClassicThreadToggleControl classic={props.classic === true} onToggle={props.onToggle} />
+    );
+  }
+  return <FlowClassicThreadToggle />;
 }
 
 export function ClassicThreadHint() {

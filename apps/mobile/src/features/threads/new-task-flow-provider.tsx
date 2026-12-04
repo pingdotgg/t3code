@@ -120,6 +120,11 @@ import {
   type WorktreeRepositorySelection,
 } from "@t3tools/client-runtime/state/thread-repositories";
 import { useConnectionsReady, useWorkspaceEnvironments } from "../../state/workspace";
+import {
+  commitAllocatedClassicDraft,
+  readFlowClassicThread,
+  useNewTaskClassicThread,
+} from "../../fork/chatMode/classicDraftStore";
 
 type WorkspaceMode = "local" | "worktree";
 
@@ -218,10 +223,7 @@ type NewTaskFlowContextValue = {
   readonly setStartFromOrigin: (value: boolean) => void;
   readonly buildPendingTaskMessage: (
     metadata: TurnCommandMetadata,
-    options?: {
-      readonly currentCheckoutBranch?: string | null;
-      readonly chat?: boolean;
-    },
+    options?: { readonly currentCheckoutBranch?: string | null },
   ) => QueuedThreadMessage | null;
   readonly setPrompt: (value: string) => void;
   readonly replaceAttachments: (attachments: ReadonlyArray<DraftComposerAttachment>) => void;
@@ -250,6 +252,7 @@ export function NewTaskFlowProvider(
     /** Identifies the draft route this flow serves; a new key starts a fresh flow. */
     flowKey?: string;
     routeDraftId?: string;
+    routeClassicThread?: boolean;
   }>,
 ) {
   const projects = useProjects();
@@ -318,7 +321,6 @@ export function NewTaskFlowProvider(
     draftKey: activeDraftKey,
     submitting,
     expandedProvider,
-    classicThread,
   } = flowState;
   // Continuations read the flow at use time, with the route's draft applied.
   const readFlow = (): NewTaskFlowState => {
@@ -332,6 +334,12 @@ export function NewTaskFlowProvider(
     );
     return resolution.kind === "open" ? resolution.flow : stored;
   };
+  const { classicThread, setClassicThread } = useNewTaskClassicThread({
+    flowKey,
+    activeDraftKey,
+    readDraftKey: () => readFlow().draftKey,
+    routeClassicThread: props.routeClassicThread,
+  });
   // Every flow write stores the route's draft binding along with it, so the
   // binding outlives the draft's project stamp (submit clears it).
   const updateFlow = (patch: Partial<NewTaskFlowState>) =>
@@ -609,7 +617,9 @@ export function NewTaskFlowProvider(
       retargetNewTaskDraft(current, target, options);
       return current;
     }
-    return createNewTaskDraft(target);
+    const allocatedDraftKey = createNewTaskDraft(target);
+    commitAllocatedClassicDraft(flowKey, allocatedDraftKey, props.routeClassicThread);
+    return allocatedDraftKey;
   };
 
   const setProject = (project: EnvironmentProject) => {
@@ -800,10 +810,7 @@ export function NewTaskFlowProvider(
 
   const buildPendingTaskMessage = (
     metadata: TurnCommandMetadata,
-    options?: {
-      readonly currentCheckoutBranch?: string | null;
-      readonly chat?: boolean;
-    },
+    options?: { readonly currentCheckoutBranch?: string | null },
   ): QueuedThreadMessage | null => {
     if (!selectedProject || !selectedProjectDraftKey) {
       return null;
@@ -865,7 +872,7 @@ export function NewTaskFlowProvider(
           ? { startFromOrigin: true }
           : {}),
         ...(mode === "worktree" ? worktreeCreation(workspaceSelection.repositories) : {}),
-        chat: options?.chat ?? !readFlow().classicThread,
+        chat: !readFlowClassicThread(flowKey, selectedProjectDraftKey, props.routeClassicThread),
       },
       createdAt: metadata.createdAt,
     };
@@ -1014,7 +1021,7 @@ export function NewTaskFlowProvider(
     },
     loadBranches,
     setRuntimeMode,
-    setClassicThread: (value: boolean) => updateFlow({ classicThread: value }),
+    setClassicThread,
     setSelectedModelOptions,
     setExpandedProvider: (value: string | null) => updateFlow({ expandedProvider: value }),
   } satisfies NewTaskFlowContextValue;
