@@ -60,16 +60,24 @@ export function OfficePages(props: {
     const timer = setTimeout(() => setMounted((n) => Math.min(props.pages.length, n + 50)), 0);
     return () => clearTimeout(timer);
   }, [mounted, props.pages.length]);
+  // The caller already chose the page for a jump; its scroll event must not re-derive one, since a jump clamped at the bottom would read as the last page.
+  const programmaticScrollTop = useRef<number>(undefined);
+  const scrollToRow = (row: HTMLDivElement, page: PageSize, y: number) => {
+    const root = scroller.current;
+    if (!root) return;
+    const before = root.scrollTop;
+    root.scrollTo({
+      top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
+    });
+    if (root.scrollTop !== before) programmaticScrollTop.current = root.scrollTop;
+  };
   useImperativeHandle(
     props.scrollRef,
     () =>
       (index: number, y = 0) => {
         const row = rows.current.get(index);
         const page = props.pages[index];
-        if (row && page)
-          scroller.current?.scrollTo({
-            top: row.offsetTop + y * Math.min(1, Math.max(0, width - 48) / page.width) - 24,
-          });
+        if (row && page) scrollToRow(row, page, y);
       },
     [props.pages, width],
   );
@@ -80,7 +88,13 @@ export function OfficePages(props: {
       data-office-pages
       onScroll={() => {
         const root = scroller.current;
-        if (!root || !props.onPageChange) return;
+        if (!root) return;
+        const programmaticTop = programmaticScrollTop.current;
+        if (programmaticTop !== undefined) {
+          programmaticScrollTop.current = undefined;
+          if (Math.abs(root.scrollTop - programmaticTop) <= 1) return;
+        }
+        if (!props.onPageChange) return;
         if (
           root.scrollHeight > root.clientHeight &&
           root.scrollTop + root.clientHeight >= root.scrollHeight - 1
