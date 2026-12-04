@@ -88,8 +88,8 @@ function AudioChip(props: AudioPreviewProps) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const onUnmount = useContext(AudioPreviewUnmountContext);
   const [loadedSource, setLoadedSource] = useState<string | null>(null);
-  const src = loadedSource ?? props.src;
   const [playing, setPlaying] = useState(false);
+  const src = playing ? (loadedSource ?? props.src) : props.src;
   const [ready, setReady] = useState(false);
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
