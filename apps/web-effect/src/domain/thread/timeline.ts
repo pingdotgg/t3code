@@ -76,7 +76,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
   type ChatAttachment,
-  type ComposerContextRecord,
+  ComposerContextRecord,
   type UserInputAttachmentAnswerPayload,
   parseGoalCommand,
   OrchestrationV2ExecutionNode,
@@ -348,6 +348,8 @@ export const ThreadRow = UiSchema.TaggedEnum({
     attachments: Schema.Array(FileRef),
     images: Schema.Array(ImageRef),
     context: Schema.Array(ContextChip),
+    /** The records its chips name, which a copy of it carries for a paste to bring back. */
+    records: Schema.optional(Schema.Array(ComposerContextRecord)),
     guest: Schema.NullOr(Schema.String),
     /** Who sent it when not the user: another agent's message folds to one line. */
     attribution: Schema.NullOr(Schema.Literals(["automation", "agent", "t3code", "guest"])),
@@ -2454,6 +2456,9 @@ export function projectThreadSnapshot(
               attachments: messageFiles(item),
               images: contextImages(item),
               context: contextChips(item),
+              ...((item.context?.records.length ?? 0) > 0
+                ? { records: item.context?.records ?? [] }
+                : {}),
               guest: item.context?.guest?.name ?? null,
               attribution: presentation.attribution,
               sender: item.linkedSender?.title?.trim() || null,

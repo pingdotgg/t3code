@@ -14,6 +14,7 @@ import {
 import { getSpeechModelDownloadOutcome } from "@t3tools/client-runtime/voice-input";
 import {
   ASSISTANT_CITATION_MAX_COMMENT_LENGTH,
+  type ComposerContextRecord,
   EnvironmentId,
   type EnvironmentSpeechModel,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
@@ -91,8 +92,11 @@ import {
   PickComposerFolder,
   PlayUploadedVideo,
   ImportDroppedThread,
+  ImportPastedAttachment,
+  PreparePastedContext,
   ResolveDroppedThreads,
 } from "./composer/attachmentCommands.ts";
+import { importPastedContext, pastedForeignThreads } from "./composer/contextPaste.ts";
 import { SnapShotDetails } from "./thread/SnapShotDetails.ts";
 import { THREAD_DRAG_TYPE, threadOfDomKey } from "./sidebar/SidebarRows.ts";
 import { I18n } from "../i18n/I18n.ts";
@@ -1293,6 +1297,12 @@ const promptEditorMessage = (event: PromptEditorEvent): ComposerMessage => {
       return ComposerMessage.PastedLongText({ text: event.text, selection: event.selection });
     case "PastedTooLarge":
       return ComposerMessage.PastedTooLarge({ reason: event.reason });
+    case "PastedContext":
+      return ComposerMessage.PastedContext({
+        text: event.text,
+        context: event.context,
+        selection: event.selection,
+      });
     case "PressedCitationComment":
       return ComposerMessage.PressedCitationComment({ start: event.start });
     case "PressedCitationSource":
@@ -1733,6 +1743,11 @@ const promptEditorArgs = (
   locale: locale ?? null,
   attributes,
   pasteAttachLimit: pasteAttachLimit(model),
+  copyContext: {
+    environmentId: props.environmentId,
+    threadId: props.threadId ?? null,
+    records: draftContextRecords(model, props.environmentId, reviewComments),
+  },
   submitRequest: model.pendingSend?.seq ?? 0,
 });
 
@@ -4354,6 +4369,111 @@ const attachLongPaste = (
   return step.evolve({ ...fields, pastedNames: [...$.model.pastedNames, name] }).run(...uploads);
 };
 
+const PASTED_ATTACHMENT_FAILURES = {
+  disconnected: msg("The environment it came from is not connected."),
+  unreachable: msg("The environment it came from is not reachable right now."),
+  unavailable: msg("The original attachment is no longer available."),
+  download: msg("Downloading it from the source failed."),
+} as const;
+
+/**
+ * The records the draft holds, as a copy of its chips carries them and a pasted copy of one finds
+ * them again. Files still uploading have no id to copy yet.
+ */
+const draftContextRecords = (
+  model: Pick<ComposerModel, "attachments" | "annotations" | "threadMentions" | "screenshots">,
+  environmentId: EnvironmentId,
+  reviewComments: ReadonlyArray<ReviewCommentContext>,
+): ReadonlyArray<ComposerContextRecord> => {
+  const { attachments, annotations, threadMentions, screenshots } = model;
+  if (
+    attachments.length === 0 &&
+    annotations.length === 0 &&
+    threadMentions.length === 0 &&
+    reviewComments.length === 0
+  ) {
+    return [];
+  }
+  return [
+    ...attachmentContextRecords("", attachments, attachments.map(attachmentContextId)),
+    // An annotation names its screenshot, so a copy of its chip brings the picture too.
+    ...annotations.map((record) => {
+      if (record.kind !== "preview-annotation") return record;
+      const screenshot = attachments.find((entry) => screenshots[entry.id] === record.contextId);
+      return screenshot === undefined
+        ? record
+        : { ...record, screenshotContextId: attachmentContextId(screenshot) };
+    }),
+    ...reviewComments.map(reviewCommentContextRecord),
+    ...threadMentions.map((mention) =>
+      threadContextRecord(
+        { environmentId: mention.environmentId ?? environmentId, threadId: mention.threadId },
+        mention.title,
+      ),
+    ),
+  ];
+};
+
+/**
+ * apps/web's context paste: the copied records join the draft, the text naming them goes where
+ * it was pasted (at the caret once the prompt has changed since), and the images and files are
+ * read again from where they were copied, each holding the send until it lands.
+ */
+const pasteContext = (
+  $: ComposerStep,
+  prepared: Extract<ComposerMessage, { readonly _tag: "PreparedPastedContext" }>,
+) => {
+  const imported = importPastedContext({
+    paste: { text: prepared.text, context: prepared.context },
+    environmentId: $.props.environmentId,
+    linked: new Set(prepared.linked),
+    existing: new Map(
+      draftContextRecords($.model, $.props.environmentId, $.reads.reviewComments).map((record) => [
+        record.contextId,
+        record,
+      ]),
+    ),
+    ids: prepared.ids,
+  });
+  const current = $.model.draft;
+  const caret = Math.min($.model.cursor ?? current.length, current.length);
+  const at = current === prepared.draft ? prepared.selection : { start: caret, end: caret };
+  const next = replaceRange(current, at.start, at.end, imported.text);
+  const added = new Set(imported.annotations.map((record) => record.contextId));
+  return writeDraft($, next.text, next.cursor, {
+    placeCaret: true,
+    ...(imported.reviewComments.length === 0
+      ? {}
+      : {
+          reviewComments: [
+            ...$.reads.reviewComments.filter(
+              (comment) => !imported.reviewComments.some((entry) => entry.id === comment.id),
+            ),
+            ...imported.reviewComments,
+          ],
+        }),
+  })
+    .evolve({
+      annotations: (list) => [
+        ...list.filter((entry) => !added.has(entry.contextId)),
+        ...imported.annotations,
+      ],
+      threadMentions: (list) =>
+        imported.threadMentions.reduce((mentions, mention) => withMention(mention)(mentions), list),
+      uploading: (count) => count + imported.attachments.length,
+    })
+    .run(
+      ...imported.attachments.map((entry) =>
+        ImportPastedAttachment.make({
+          sourceEnvironmentId: prepared.context.source.environmentId,
+          record: entry.record,
+          contextId: entry.contextId,
+          annotation: entry.annotation,
+        }),
+      ),
+    );
+};
+
 const pasteTooLarge = ($: ComposerStep, m: Messages, reason: "message" | "attachment") =>
   $.send(
     Toast.Owner,
@@ -5925,6 +6045,59 @@ export const ComposerNoDeps = ComposerDef.make({
     PastedLongText: ($, { text, selection }) =>
       attachLongPaste($, messagesFor($.reads.i18n.locale), text, selection),
     PastedTooLarge: ($, { reason }) => pasteTooLarge($, messagesFor($.reads.i18n.locale), reason),
+    PastedContext: ($, { text, context, selection }) =>
+      $.run(
+        PreparePastedContext.make({
+          environmentId: $.props.environmentId,
+          text,
+          context,
+          selection,
+          draft: $.model.draft,
+          readLinks: pastedForeignThreads({ text, context }, $.props.environmentId),
+        }),
+      ),
+    PreparedPastedContext: ($, prepared) => pasteContext($, prepared),
+    ReceivedPastedAttachment: ($, { contextId, annotation, file }) =>
+      $.combine(
+        ($) => $.evolve({ uploading: Math.max(0, $.model.uploading - 1) }),
+        ($) => {
+          // apps/web: a chip removed while its bytes were on their way takes nothing in.
+          const owned =
+            annotation === null
+              ? collectComposerContextReferences($.model.draft).some(
+                  (reference) => reference.contextId === contextId,
+                )
+              : $.model.annotations.some((entry) => entry.contextId === annotation);
+          if (!owned) return $.model;
+          const { fields, uploads } = intake(
+            $,
+            messagesFor($.reads.i18n.locale),
+            [file],
+            annotation === null ? { replaces: [[contextId]] } : { annotation },
+          );
+          return $.evolve(fields).run(...uploads);
+        },
+        ($) => (sendArmed($) ? submit($, false) : $.model),
+        ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
+      ),
+    FailedPastedAttachment: ($, { name, reason }) => {
+      const m = messagesFor($.reads.i18n.locale);
+      return $.evolve({
+        uploading: Math.max(0, $.model.uploading - 1),
+        // apps/web cancels a held send when one of its files cannot come.
+        sendAfterUpload: false,
+      }).send(
+        Toast.Owner,
+        Toast.add({
+          id: `composer-paste-import:${name}`,
+          variant: "error",
+          title: m(msg`Couldn't bring ${{ name }} into this message`),
+          description: m(
+            msg`${{ reason: m(PASTED_ATTACHMENT_FAILURES[reason]) }} Remove the chip or attach the file again.`,
+          ),
+        }),
+      );
+    },
     SucceededUploadFile: ($, payload) => {
       // An answer's file lands in its question's list, not the thread's draft.
       const asked = questionAttachment($, payload.pendingId);
@@ -7942,6 +8115,8 @@ export const Composer = ComposerNoDeps.pipe(
       PlayUploadedVideo.layer,
       ResolveDroppedThreads.layer,
       ImportDroppedThread.layer,
+      PreparePastedContext.layer,
+      ImportPastedAttachment.layer,
       LiveClientSettings.layer,
       LiveComposerCatalog.layer,
       LiveComposerNotices.layer,

@@ -1,3 +1,4 @@
+import { ComposerContextRecord, EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { Mount } from "effect/ui";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -53,6 +54,12 @@ const PromptEditorArgs = {
   attributes: Schema.Record(Schema.String, Schema.String),
   /** The largest pasted text the draft can attach as a file; null when it can attach none. */
   pasteAttachLimit: Schema.NullOr(Schema.Number),
+  /** The draft's records, which a copy of their chips carries, and where they were copied. */
+  copyContext: Schema.Struct({
+    environmentId: EnvironmentId,
+    threadId: Schema.NullOr(ThreadId),
+    records: Schema.Array(ComposerContextRecord),
+  }),
   /**
    * Raised to ask for the text to send. Edits reach the composer through this mount's events, so
    * under load a key press can arrive before the last edits do; the answer follows them all.
@@ -75,6 +82,7 @@ const stateOf = (args: Args): PromptEditorState => ({
   locale: args.locale ?? undefined,
   attributes: args.attributes,
   pasteAttachLimit: args.pasteAttachLimit,
+  copyContext: args.copyContext,
 });
 
 /**

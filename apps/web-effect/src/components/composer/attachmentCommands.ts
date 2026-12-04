@@ -6,8 +6,11 @@ import {
 } from "@t3tools/client-runtime/state/environmentHttpAuth";
 import { EnvironmentShells } from "@t3tools/client-runtime/state/shell";
 import {
+  ComposerContextClipboardFragment,
   EnvironmentId,
   EnvironmentRequestInvalidError,
+  FileContextRecord,
+  ImageContextRecord,
   type OrchestrationV2ThreadTranscript,
   ScopedThreadRef,
 } from "@t3tools/contracts";
@@ -15,9 +18,11 @@ import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { toKindScopedComposerContextId } from "@t3tools/shared/composerContextReferences";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { threadTranscriptHeader } from "@t3tools/shared/threadTranscript";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -26,6 +31,7 @@ import { desktopBridge } from "../../lib/desktop.ts";
 import * as Environments from "../../services/Environments.ts";
 import * as LinkedEnvironments from "../../services/LinkedEnvironments.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
+import { environmentRouter } from "../../queries/environment.ts";
 import { folderDropTarget } from "../desktop/drag/composerFolderDrop.ts";
 import { ComposerMessage } from "./composerState.ts";
 import { ThreadMention } from "../../domain/composer/composerSchemas.ts";
@@ -274,4 +280,115 @@ export class ImportDroppedThread extends Command.Service<ImportDroppedThread>()(
         );
     }),
   );
+}
+
+/**
+ * A context paste's fresh record ids, as apps/web mints them, and, when it names threads on other
+ * machines, the machines this one links to, whose threads its agent can read.
+ */
+export class PreparePastedContext extends Command.Service<PreparePastedContext>()(
+  "t3/ComposerPreparePastedContext",
+  {
+    args: {
+      environmentId: EnvironmentId,
+      text: Schema.String,
+      context: ComposerContextClipboardFragment,
+      selection: Schema.Struct({ start: Schema.Number, end: Schema.Number }),
+      draft: Schema.String,
+      readLinks: Schema.Boolean,
+    },
+    success: ComposerMessage,
+    mode: "queue",
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const linkedEnvironments = yield* Effect.serviceOption(LinkedEnvironments.LinkedEnvironments);
+      return ({ environmentId, readLinks, ...paste }) =>
+        Effect.gen(function* () {
+          const linked =
+            readLinks && Option.isSome(linkedEnvironments)
+              ? [...(yield* linkedEnvironments.value.names(environmentId)).keys()]
+              : [];
+          const ids = paste.context.records.map(() => SecureRandom.uuidV4Unsafe());
+          return ComposerMessage.PreparedPastedContext({ ...paste, ids, linked });
+        });
+    }),
+  );
+}
+
+const PastedAttachmentRecord = Schema.Union([ImageContextRecord, FileContextRecord]);
+
+/**
+ * apps/web's importAttachmentRecord: a pasted image or file is read from the machine it was
+ * copied on, to attach again here under its chip.
+ */
+export class ImportPastedAttachment extends Command.Service<ImportPastedAttachment>()(
+  "t3/ComposerImportPastedAttachment",
+  {
+    args: {
+      sourceEnvironmentId: EnvironmentId,
+      record: PastedAttachmentRecord,
+      contextId: Schema.String,
+      annotation: Schema.NullOr(Schema.String),
+    },
+    success: ComposerMessage,
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const route = yield* environmentRouter<ThreadApi.ThreadApi>();
+      const client = yield* HttpClient.HttpClient;
+      return ({ sourceEnvironmentId, record, contextId, annotation }) => {
+        const failed = (reason: "disconnected" | "unreachable" | "unavailable" | "download") =>
+          ComposerMessage.FailedPastedAttachment({ name: record.name, reason });
+        return route
+          .effect(
+            sourceEnvironmentId,
+            Effect.flatMap(ThreadApi.ThreadApi, (api) =>
+              api.absoluteAssetUrl({
+                _tag: "attachment",
+                attachmentId: record.attachmentId,
+                fileName: record.name,
+                mimeType: record.mimeType,
+              }),
+            ),
+          )
+          .pipe(
+            Effect.matchEffect({
+              onFailure: (error) =>
+                Effect.succeed(
+                  failed(
+                    error._tag === "EnvironmentNotConnectedError" ||
+                      error._tag === "EnvironmentNotRegisteredError"
+                      ? "disconnected"
+                      : error._tag === "RpcUnavailableError" ||
+                          Environments.isClientError(error.cause)
+                        ? "unreachable"
+                        : "unavailable",
+                  ),
+                ),
+              onSuccess: (url) =>
+                client.get(url).pipe(
+                  Effect.flatMap(HttpClientResponse.filterStatusOk),
+                  Effect.flatMap((response) => response.arrayBuffer),
+                  Effect.timeoutOrElse({
+                    duration: "60 seconds",
+                    orElse: () => Effect.fail("timed-out" as const),
+                  }),
+                  Effect.match({
+                    onSuccess: (bytes) =>
+                      ComposerMessage.ReceivedPastedAttachment({
+                        contextId,
+                        annotation,
+                        file: new File([bytes], record.name, { type: record.mimeType }),
+                      }),
+                    onFailure: () => failed("download"),
+                  }),
+                ),
+            }),
+          );
+      };
+    }),
+  ).pipe(Layer.provide(FetchHttpClient.layer));
 }

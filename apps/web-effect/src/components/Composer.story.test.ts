@@ -3,12 +3,21 @@ import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { CodexFeedbackSubmission } from "@t3tools/client-runtime/state/threads";
 import {
   ChatAttachmentId,
+  ComposerContextId,
+  EnvironmentId,
+  type ImageContextRecord,
+  type TerminalContextRecord,
   MessageId,
   ProjectId,
   ProviderInstanceId,
   RuntimeRequestId,
   ThreadId,
 } from "@t3tools/contracts";
+import {
+  collectComposerContextReferences,
+  formatComposerContextReference,
+  toKindScopedComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import { Story } from "effect/ui/testing";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -1188,5 +1197,118 @@ describe("Composer Codex /feedback", () => {
       (pending) => pending.command.name === "CodexFeedbackSubmissions.set",
     );
     assert.deepStrictEqual(set?.command.args, { arg: feedbackKey, value: [] });
+  });
+});
+
+describe("pasting copied context", () => {
+  const elsewhere = EnvironmentId.make("laptop");
+  const image: ImageContextRecord = {
+    version: 1,
+    kind: "image",
+    contextId: ComposerContextId.make("image_att-1"),
+    label: "shot.png",
+    attachmentId: "att-1",
+    name: "shot.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+  };
+  const terminal: TerminalContextRecord = {
+    version: 1,
+    kind: "terminal",
+    contextId: ComposerContextId.make("terminal_t-1"),
+    label: "Terminal 1 line 3",
+    terminalId: "term-1",
+    terminalLabel: "Terminal 1",
+    lineStart: 3,
+    lineEnd: 3,
+    text: "npm ERR!",
+  };
+  const text = `See ${formatComposerContextReference(image)} and ${formatComposerContextReference(terminal)}`;
+  const context = {
+    version: 1 as const,
+    source: { environmentId: elsewhere },
+    records: [image, terminal],
+  };
+  const chip = toKindScopedComposerContextId("image", "fresh-1");
+  const pasted = () => {
+    const s = Story.start(ComposerNoDeps, props)
+      .shared(DraftReviewComments, [])
+      .shared(CodexFeedbackSubmissions, []);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.keepPending("settings").keepPending("catalog").keepPending("notices");
+    s.send(ComposerMessage.UpdatedDraft({ value: "Hi " }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.PastedContext({ text, context, selection: { start: 3, end: 3 } }));
+    const prepare = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerPreparePastedContext",
+    );
+    assert.deepInclude(prepare?.command.args, { draft: "Hi ", readLinks: false });
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(
+      ComposerMessage.PreparedPastedContext({
+        text,
+        context,
+        selection: { start: 3, end: 3 },
+        draft: "Hi ",
+        ids: ["fresh-1", "fresh-2"],
+        linked: [],
+      }),
+    );
+    return s;
+  };
+
+  it("brings the records back with their chips and reads the image from its machine", () => {
+    const s = pasted();
+    assert.isTrue(s.current.model.draft.startsWith("Hi See "));
+    assert.deepStrictEqual(
+      collectComposerContextReferences(s.current.model.draft).map((ref) => ref.contextId),
+      [chip, terminal.contextId],
+    );
+    assert.deepStrictEqual(s.current.model.annotations, [terminal]);
+    const read = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerImportPastedAttachment",
+    );
+    assert.deepStrictEqual(read?.command.args, {
+      sourceEnvironmentId: elsewhere,
+      record: image,
+      contextId: chip,
+      annotation: null,
+    });
+    // The send waits for the image, as apps/web's pending draft work holds it.
+    assert.strictEqual(s.current.model.uploading, 1);
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+
+    s.send(
+      ComposerMessage.ReceivedPastedAttachment({
+        contextId: chip,
+        annotation: null,
+        file: new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" }),
+      }),
+    );
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    assert.deepInclude(s.current.model.pending[0], { status: "uploading", replaces: [chip] });
+    assert.deepInclude(
+      promptEditorRecords(s.current.model, undefined).find((record) => record.contextId === chip),
+      { upload: "uploading" },
+    );
+  });
+
+  it("a picture that cannot be read says why and stops holding the send", () => {
+    const s = pasted();
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(
+      ComposerMessage.FailedPastedAttachment({ name: "shot.png", reason: "disconnected" }),
+    ).sent(
+      Toast.Owner,
+      Toast.add({
+        id: "composer-paste-import:shot.png",
+        variant: "error",
+        title: "Couldn't bring shot.png into this message",
+        description:
+          "The environment it came from is not connected. Remove the chip or attach the file again.",
+      }),
+    );
+    assert.strictEqual(s.current.model.uploading, 0);
+    assert.deepStrictEqual(s.current.model.pending, []);
   });
 });

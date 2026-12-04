@@ -1,6 +1,7 @@
 import {
   AssistantCitation,
   ChatAttachmentId,
+  ComposerContextClipboardFragment,
   EnvironmentId,
   PreviewAnnotationContextRecord,
   ProjectId,
@@ -734,6 +735,35 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   },
   /** Pasted text that would overflow the prompt and cannot be attached either. */
   PastedTooLarge: { reason: Schema.Literals(["message", "attachment"]) },
+  /** Text a T3 copy made, with the records its chips name, pasted in place of `selection`. */
+  PastedContext: {
+    text: Schema.String,
+    context: ComposerContextClipboardFragment,
+    selection: Schema.Struct({ start: Schema.Number, end: Schema.Number }),
+  },
+  /**
+   * That paste with fresh ids for the records it brings and the machines this one links to. `draft`
+   * is the prompt it was pasted into; once the prompt has changed, it goes at the caret instead.
+   */
+  PreparedPastedContext: {
+    text: Schema.String,
+    context: ComposerContextClipboardFragment,
+    selection: Schema.Struct({ start: Schema.Number, end: Schema.Number }),
+    draft: Schema.String,
+    ids: Schema.Array(Schema.String),
+    linked: Schema.Array(EnvironmentId),
+  },
+  /** A pasted image or file, read from where it was copied, to attach under its chip. */
+  ReceivedPastedAttachment: {
+    contextId: Schema.String,
+    annotation: Schema.NullOr(Schema.String),
+    file: Schema.instanceOf(File),
+  },
+  /** A pasted image or file that could not be read from where it was copied. */
+  FailedPastedAttachment: {
+    name: Schema.String,
+    reason: Schema.Literals(["disconnected", "unreachable", "unavailable", "download"]),
+  },
   SucceededUploadFile: {
     attachment: UploadedAttachment,
     previewUrl: Schema.NullOr(Schema.String),

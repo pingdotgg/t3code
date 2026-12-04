@@ -28,6 +28,7 @@ import {
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
 import { turnItemOutputText } from "@t3tools/client-runtime/work-log/item-detail";
 import { TimestampFormat } from "@t3tools/contracts/settings";
+import { encodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
   collectComposerContextReferences,
   isAttachmentOnlyBootstrapPrompt,
@@ -189,6 +190,7 @@ import { WorkingTimer } from "./WorkingTimer.ts";
 import { collapsedPlanPreview, planExportMarkdown, planFileName } from "./proposedPlan.ts";
 import { WorktreeSetupCard } from "./WorktreeSetupCard.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
+import { copyWithContext } from "../../services/SidebarApi.ts";
 import { GetEntryDetail } from "../../queries/GetEntryDetail.ts";
 import { LiveScheduledTaskTitles } from "../../queries/LiveScheduledTaskTitles.ts";
 import { GetTaskFolderProjectIsWorktree } from "../../queries/GetTaskFolderProjectIsWorktree.ts";
@@ -344,13 +346,17 @@ export const TimelineRowEvents = UiSchema.TaggedEnum({
 const CopyText = Command.make(
   "t3/thread/CopyText",
   {
-    args: { id: Schema.String, text: Schema.String, kind: Schema.Literals(["text", "plan"]) },
+    args: {
+      id: Schema.String,
+      text: Schema.String,
+      kind: Schema.Literals(["text", "plan"]),
+      /** A sent message's records, for a paste into a composer to bring back. */
+      fragment: Schema.optional(Schema.String),
+    },
   },
-  ({ id, text, kind }) =>
-    Effect.tryPromise({
-      try: () => navigator.clipboard.writeText(text),
-      catch: (cause) => (cause instanceof Error ? cause.message : String(cause)),
-    }).pipe(
+  ({ id, text, kind, fragment }) =>
+    copyWithContext(text, fragment ?? null).pipe(
+      Effect.mapError(({ cause }) => (cause instanceof Error ? cause.message : String(cause))),
       Effect.match({
         onSuccess: () => TimelineRowMessage.SucceededCopyText({ id }),
         onFailure: (message) => TimelineRowMessage.FailedCopyText({ kind, message }),
@@ -3918,7 +3924,23 @@ export const TimelineRow = Html.component({
       PressedViewedImage: ($, gallery) => $.run(ShowLightbox.make(gallery)),
       ChangedAppFullscreen: ($, { fullscreen }) =>
         $.emit(TimelineRowEvents.ChangedAppFullscreen({ rowId: $.props.row.id, fullscreen })),
-      PressedCopy: ($, { id, text, kind }) => $.run(CopyText.make({ id, text, kind })),
+      PressedCopy: ($, { id, text, kind }) => {
+        // apps/web's MessageCopyButton: a sent message's copy carries its records beside the text.
+        const row = $.props.row;
+        const fragment =
+          row._tag === "UserMessage" && id === row.id && row.records !== undefined
+            ? encodeComposerContextFragment({
+                version: 1,
+                source: {
+                  environmentId: $.props.environmentId ?? GUEST_ENVIRONMENT_ID,
+                  threadId: $.props.threadId,
+                  messageId: MessageId.make(row.messageId),
+                },
+                records: [...row.records],
+              })
+            : null;
+        return $.run(CopyText.make({ id, text, kind, ...(fragment === null ? {} : { fragment }) }));
+      },
       SucceededCopyText: ($, { id }) =>
         $.evolve({ copiedId: id }).run(WaitBeforeCopyReset.make({ id })),
       FailedCopyText: ($, { kind, message }) => {

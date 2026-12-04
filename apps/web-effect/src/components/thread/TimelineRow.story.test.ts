@@ -1,4 +1,5 @@
-import { MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { ComposerContextId, MessageId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
@@ -170,6 +171,58 @@ describe("TimelineRow user message", () => {
       ).emitted(TimelineRowEvents.RequestedOpenThread({ threadId: other }));
     }),
   );
+
+  it("copying the message carries its records, so a paste brings its chips back", () => {
+    const record = {
+      version: 1 as const,
+      kind: "terminal" as const,
+      contextId: ComposerContextId.make("terminal_t-1"),
+      label: "Terminal 1 line 3",
+      terminalId: "term-1",
+      terminalLabel: "Terminal 1",
+      lineStart: 3,
+      lineEnd: 3,
+      text: "npm ERR!",
+    };
+    const text = "See [Terminal 1 line 3](t3-context://v1/terminal/terminal_t-1)";
+    const s = Story.start(TimelineRow, {
+      ...props,
+      environmentId: memoryEnvironmentId,
+      row: ThreadRow.UserMessage({
+        id: "u1",
+        messageId: "m1",
+        runId: null,
+        text,
+        createdAt: "",
+        attachments: [],
+        images: [],
+        context: [],
+        records: [record],
+        guest: null,
+        attribution: null,
+        sender: null,
+        intent: "turn_start",
+        unread: false,
+        rewind: null,
+      }),
+    });
+    s.send(TimelineRowMessage.PressedCopy({ id: "u1", text, kind: "text" }));
+    const args = s.pending.find((pending) => pending.command.name === "t3/thread/CopyText")?.command
+      .args;
+    const fragment =
+      typeof args === "object" &&
+      args !== null &&
+      "fragment" in args &&
+      typeof args.fragment === "string"
+        ? args.fragment
+        : null;
+    assert.deepStrictEqual(decodeComposerContextFragment(fragment), {
+      version: 1,
+      source: { environmentId: memoryEnvironmentId, threadId, messageId: MessageId.make("m1") },
+      records: [record],
+    });
+    for (const pending of s.pending) s.keepPending(pending.command);
+  });
 });
 
 describe("TimelineRow assistant message", () => {

@@ -82,16 +82,17 @@ import {
   markAsCompositionReplace,
 } from "@t3tools/client-runtime/composer-editor/undo-grouping";
 import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
+import type { ComposerContextClipboardFragment } from "@t3tools/contracts";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  encodeComposerContextClipboardHtml,
+} from "@t3tools/shared/composerContextClipboard";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { restorePastedMarkdownLinks } from "@t3tools/shared/markdownClipboard";
 
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../../lib/pasteAsText.ts";
-import {
-  clipboardHtmlImageContent,
-  imagesToAttachBesidePastedText,
-  pasteDecision,
-  shouldHandleComposerAttachmentPaste,
-} from "../attachmentFiles.ts";
+import { pasteDecision } from "../attachmentFiles.ts";
+import { copiedContextFragment, type CopyContext, planComposerPaste } from "../contextPaste.ts";
 import { citationBeforeCaret, citationCommentAnchorId } from "./citationAnchor.ts";
 import { reconcileControlledValue, type PromptSnapshot } from "./controlledValue.ts";
 import { markdownMathRanges } from "../../../lib/wordsMarkdown.ts";
@@ -126,6 +127,8 @@ export interface PromptEditorState {
   readonly attributes: Readonly<Record<string, string>>;
   /** The largest pasted text the draft can attach as a file; null when it can attach none. */
   readonly pasteAttachLimit: number | null;
+  /** The draft's records, which a copy of their chips carries. */
+  readonly copyContext: CopyContext;
 }
 
 export type PromptEditorEvent =
@@ -143,6 +146,13 @@ export type PromptEditorEvent =
       readonly selection: { readonly start: number; readonly end: number };
     }
   | { readonly _tag: "PastedTooLarge"; readonly reason: "message" | "attachment" }
+  /** Text a T3 copy made, with the records its chips name, to place in place of `selection`. */
+  | {
+      readonly _tag: "PastedContext";
+      readonly text: string;
+      readonly context: ComposerContextClipboardFragment;
+      readonly selection: { readonly start: number; readonly end: number };
+    }
   | { readonly _tag: "PressedCitationComment"; readonly start: number }
   | { readonly _tag: "PressedCitationSource"; readonly path: string }
   | { readonly _tag: "PressedMention"; readonly path: string }
@@ -890,37 +900,30 @@ export function createPromptEditor(
         pasteAsTextUntil = 0;
         // apps/web's onComposerPaste: Word adds a picture of its text, Copy Image adds the image's
         // URL, and a chat message adds its pictures beside its text.
-        const plainText = data.getData("text/plain");
-        const htmlImageContent =
-          files.length > 0 && plainText.length > 0
-            ? clipboardHtmlImageContent(data.getData("text/html"))
-            : "none";
-        if (
-          files.length > 0 &&
-          shouldHandleComposerAttachmentPaste({
-            files,
-            plainText,
-            bypassAutoAttachment: asText,
-            htmlIsOnlyImage: htmlImageContent === "only-image",
-          })
-        ) {
+        const { paste, attachFiles, besideText } = planComposerPaste({
+          data,
+          files,
+          asText,
+          plainTextOnly: asText || isInCode(view),
+        });
+        if (attachFiles) {
           event.preventDefault();
           emit({ _tag: "PastedFiles", files });
           return true;
         }
-        const besideText = imagesToAttachBesidePastedText({
-          files,
-          plainText,
-          bypassAutoAttachment: asText,
-          htmlHasImageAndText: htmlImageContent === "image-and-text",
-        });
         if (besideText.length > 0) emit({ _tag: "PastedFiles", files: besideText });
-        const text = pastedText(data, asText || isInCode(view));
+        const text = paste.text;
         const map = serializeEditorDoc(view.state.doc);
         const selection = {
           start: flatToMarkdown(map, pmToFlat(map, view.state.selection.from)),
           end: flatToMarkdown(map, pmToFlat(map, view.state.selection.to)),
         };
+        if (paste.context !== null && paste.context.records.length > 0) {
+          // The composer brings the records into the draft, so it places the text that names them.
+          event.preventDefault();
+          emit({ _tag: "PastedContext", text, context: paste.context, selection });
+          return true;
+        }
         const decision = pasteDecision({
           text,
           asText,
@@ -997,8 +1000,15 @@ export function createPromptEditor(
     const { from, to } = view.state.selection;
     if (from === to) return false;
     event.preventDefault();
-    // Chips copy as the Markdown they stand for, so a paste here or in apps/web rebuilds them.
-    event.clipboardData.setData("text/plain", serializeSelection(view.state.doc, from, to));
+    // Chips copy as the Markdown they stand for, so a paste here or in apps/web rebuilds them,
+    // with the records they name beside them.
+    const text = serializeSelection(view.state.doc, from, to);
+    const fragment = copiedContextFragment(text, state.copyContext);
+    event.clipboardData.setData("text/plain", text);
+    if (fragment !== null) {
+      event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
+      event.clipboardData.setData("text/html", encodeComposerContextClipboardHtml(text, fragment));
+    }
     if (cut) {
       editor
         .chain()
