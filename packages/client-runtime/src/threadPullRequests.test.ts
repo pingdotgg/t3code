@@ -359,6 +359,47 @@ describe("chain selection and badge state", () => {
     },
   );
 
+  it("does not stack PRs merged into a branch before that branch's own PR was linked", () => {
+    // Feature PRs landed on staging long before the staging -> main promotion PR existed.
+    const featureOne = link(1, {
+      source: "created",
+      linkedAt: "2026-01-01T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "merged",
+        headBranch: "feature/one",
+        baseBranch: "staging",
+        mergedAt: "2026-01-02T00:00:00.000Z",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      }),
+    });
+    const featureTwo = link(2, {
+      source: "created",
+      linkedAt: "2026-01-03T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "merged",
+        headBranch: "feature/two",
+        baseBranch: "staging",
+        mergedAt: "2026-01-04T00:00:00.000Z",
+        updatedAt: "2026-01-04T00:00:00.000Z",
+      }),
+    });
+    const promotion = link(3, {
+      source: "created",
+      linkedAt: "2026-02-01T00:00:00.000Z",
+      snapshot: snapshot({
+        state: "merged",
+        headBranch: "staging",
+        baseBranch: "main",
+        mergedAt: "2026-02-02T00:00:00.000Z",
+        updatedAt: "2026-02-02T00:00:00.000Z",
+      }),
+    });
+    expect(resolveThreadCurrentPullRequest([featureOne, featureTwo, promotion])).toMatchObject({
+      kind: "single",
+      link: { number: 3 },
+    });
+  });
+
   it("keeps the top native layer after completion and treats an unsynced layer as open", () => {
     const stack = {
       kind: "native" as const,

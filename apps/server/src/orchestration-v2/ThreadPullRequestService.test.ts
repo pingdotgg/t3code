@@ -1024,6 +1024,122 @@ describe("ThreadPullRequestServiceV2 reads", () => {
       }),
   );
 
+  it.effect(
+    "does not attribute a PR another shared-checkout thread created to threads that only share its branch",
+    () =>
+      Effect.gen(function* () {
+        const reference = {
+          projectId: ProjectId.make("project-1"),
+          repository: "acme/project",
+          number: 42,
+          url: "https://github.com/acme/project/pull/42",
+        };
+        const detected = {
+          number: 42,
+          url: reference.url,
+          title: "Promote staging",
+          baseRef: "main",
+          headRef: "staging",
+          state: "open" as const,
+          updatedAt: "2026-09-19T00:00:00.000Z",
+          closedAt: null,
+          mergedAt: null,
+          repositoryKey: "github.com/acme/project",
+        };
+        // Every thread works in the project checkout (no worktree), which sits on staging.
+        const owner = {
+          ...threadShell("owner"),
+          pullRequests: [
+            {
+              host: "github.com",
+              repository: "acme/project",
+              number: 42,
+              url: reference.url,
+              source: "created" as const,
+              linkedAt: "2026-09-19T00:00:00.000Z",
+              snapshot: null,
+              stack: null,
+            },
+          ],
+        };
+        const threads = [owner, threadShell("bystander-b"), threadShell("bystander-c")].map(
+          (thread) => ({ ...thread, branch: "staging" }),
+        );
+        const project: OrchestrationProjectShell = {
+          id: reference.projectId,
+          title: "Project",
+          workspaceRoot: "/workspace/project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        };
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.never,
+            getPullRequestSnapshot: () =>
+              Deferred.succeed(sweepStarted, undefined).pipe(
+                Effect.as({ snapshotSequence: 1, threads }),
+              ),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return { sequence: 2, storedEvents: [] };
+              }),
+          }),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            listShells: () => Effect.succeed([project]),
+            getShell: () => Effect.succeedSome(project),
+          }),
+          Layer.mock(GitManager.GitManager)({
+            branchPullRequest: () => Effect.succeed(detected),
+            checkedOutPullRequest: () => Effect.succeed(false),
+          }),
+          Layer.mock(PullRequestService.PullRequestService)({}),
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+            resolve: () =>
+              Effect.succeed({
+                canonicalKey: "github.com/acme/project",
+                locator: {
+                  source: "git-remote" as const,
+                  remoteName: "origin",
+                  remoteUrl: "git@github.com:acme/project.git",
+                },
+                provider: SourceControlProviderKind.make("github"),
+                owner: "acme",
+                name: "project",
+              }),
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
+          Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
+          ),
+          FileSystem.layerNoop({}),
+          Path.layer,
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        const attributed = commands.flatMap((command) =>
+          command.type === "thread.pull-request.sync" && command.branchPullRequest !== null
+            ? [command.threadId]
+            : [],
+        );
+        expect(attributed).not.toContain("bystander-b");
+        expect(attributed).not.toContain("bystander-c");
+      }),
+  );
+
   it.effect.each([
     { state: "closed", sameBranch: false },
     { state: "merged", sameBranch: false },
