@@ -1228,39 +1228,59 @@ describe("DesktopShellEnvironment", () => {
     }),
   );
 
-  it.effect("keeps asking pwsh when it outlasts the slow startup wait", () =>
-    Effect.gen(function* () {
-      const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows" };
-      let pwshProbes = 0;
-      yield* runShellEnvironment({
-        env,
-        platform: "win32",
-        handler: () => "",
-        processSpawner: ChildProcessSpawner.make((command) => {
-          if (command._tag !== "StandardCommand") return Effect.succeed(makeProcess(""));
-          if (command.command === "powershell.exe") {
-            return Effect.succeed(makeProcess(envOutput({ PATH: "C:\\mise\\shims;C:\\Windows" })));
-          }
-          pwshProbes += 1;
-          // Both startup probes and their slow retries outlast their timeouts.
-          if (pwshProbes <= 4) return Effect.succeed(makeSlowProcess("", "1 hour"));
-          return Effect.succeed(
-            makeProcess(envOutput({ PATH: "C:\\mise\\installs\\node\\bin;C:\\Windows" })),
-          );
-        }),
-        use: (service) =>
-          Effect.gen(function* () {
-            yield* service.installIntoProcess;
-            yield* TestClock.adjust("25 seconds");
-            assert.isFalse(yield* service.awaitUserShellDiscovery);
-            assert.notInclude(env.PATH, "C:\\mise\\installs\\node\\bin");
-            yield* TestClock.adjust("10 minutes");
-            return true;
+  it.effect.each(["timeout", "nonzero exit"] as const)(
+    "recovers the PowerShell 7 profile PATH after a startup %s",
+    (failure) =>
+      Effect.gen(function* () {
+        const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows" };
+        let pwshProbes = 0;
+        let failedProfile = false;
+        yield* runShellEnvironment({
+          env,
+          platform: "win32",
+          handler: () => "",
+          processSpawner: ChildProcessSpawner.make((command) => {
+            if (command._tag !== "StandardCommand") return Effect.succeed(makeProcess(""));
+            if (command.command === "powershell.exe") {
+              return Effect.succeed(
+                makeProcess(envOutput({ PATH: "C:\\mise\\shims;C:\\Windows" })),
+              );
+            }
+            if (failure === "nonzero exit") {
+              if (command.args.includes("-NoProfile")) {
+                return Effect.succeed(makeProcess(envOutput({ PATH: "C:\\Windows" })));
+              }
+              if (!failedProfile) {
+                failedProfile = true;
+                return Effect.succeed(makeProcess("", 7));
+              }
+            }
+            pwshProbes += 1;
+            // Both startup probes and their slow retries outlast their timeouts.
+            if (failure === "timeout" && pwshProbes <= 4)
+              return Effect.succeed(makeSlowProcess("", "1 hour"));
+            return Effect.succeed(
+              makeProcess(envOutput({ PATH: "C:\\mise\\installs\\node\\bin;C:\\Windows" })),
+            );
           }),
-      }).pipe(Effect.provide(Logger.layer([])));
+          use: (service) =>
+            Effect.gen(function* () {
+              yield* service.installIntoProcess;
+              if (failure === "timeout") {
+                yield* TestClock.adjust("25 seconds");
+                assert.isFalse(yield* service.awaitUserShellDiscovery);
+              }
+              // Windows PowerShell's PATH serves until PowerShell 7 answers.
+              assert.isTrue(yield* service.awaitDiscovery);
+              assert.include(env.PATH, "C:\\mise\\shims");
+              assert.notInclude(env.PATH, "C:\\mise\\installs\\node\\bin");
+              yield* TestClock.adjust("10 minutes");
+              return true;
+            }),
+        }).pipe(Effect.provide(Logger.layer([])));
 
-      assert.include(env.PATH, "C:\\mise\\installs\\node\\bin");
-    }),
+        assert.include(env.PATH, "C:\\mise\\installs\\node\\bin");
+      }),
   );
 
   it.effect("gives up on a Windows shell that survives the kill", () =>
