@@ -277,6 +277,29 @@ describe("omitOlderSettledShells", () => {
     });
   });
 
+  it("keeps at most three recent rows per project below the initial shell cut when requested", () => {
+    const projects = Array.from({ length: 100 }, (_, index) => {
+      const projectId = ProjectId.make(`project-${index}`);
+      return Array.from({ length: 5 }, (_, history) =>
+        row(`project-${index}-settled-${history}`, (index < 25 ? 0 : 10) + history, {
+          projectId,
+        }),
+      );
+    });
+    const result = omitOlderSettledShells({
+      threads: projects.flat(),
+      snapshotSequence: 7,
+      now,
+      keepRecentSettledByProject: true,
+    });
+    expect(omit(projects.flat()).threads).toHaveLength(25);
+    expect(result.threads).toHaveLength(300);
+    expect(result.threads.map((thread) => thread.id)).toEqual(
+      projects.flatMap((history) => history.slice(0, 3).map((thread) => thread.id)),
+    );
+    expect(result.olderSettled.counts).toEqual(omit(projects.flat()).olderSettled.counts);
+  });
+
   it("keeps threads tied with the 25th newest", () => {
     const result = omit([...newest, row("tie", 2.4), row("older", 2.5)]);
     expect(result.threads.map((thread) => thread.id).slice(25)).toEqual(["tie"]);

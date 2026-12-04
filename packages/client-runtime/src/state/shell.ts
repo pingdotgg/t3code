@@ -115,14 +115,17 @@ interface ShellSubscription {
 function shellIdentity(
   environment: Pick<ExecutionEnvironmentDescriptor, "serverVersion" | "databaseMigration">,
   flags: { readonly shellThreadFamilies?: boolean; readonly shellOlderSettled?: boolean },
+  keepRecentSettledByProject: boolean,
 ): ShellOriginIdentity {
   const omitIdleSubagents = flags.shellThreadFamilies === true;
+  const omitOlderSettled = flags.shellOlderSettled === true && omitIdleSubagents;
   return {
     serverVersion: environment.serverVersion,
     // Migrations rewrite projections without events, so a migrated server reloads.
     databaseMigration: environment.databaseMigration ?? null,
     omitIdleSubagents,
-    omitOlderSettled: flags.shellOlderSettled === true && omitIdleSubagents,
+    omitOlderSettled,
+    ...(omitOlderSettled && keepRecentSettledByProject ? { keepRecentSettledByProject: true } : {}),
   };
 }
 
@@ -134,9 +137,10 @@ function sameConnection(left: PreparedConnection, right: PreparedConnection): bo
 /** Null for a server whose descriptor does not name its shell flags; only its config does. */
 function descriptorShellIdentity(
   descriptor: ExecutionEnvironmentDescriptor | undefined,
+  keepRecentSettledByProject: boolean,
 ): ShellOriginIdentity | null {
   if (descriptor?.capabilities.shellThreadFamilies === undefined) return null;
-  return shellIdentity(descriptor, descriptor.capabilities);
+  return shellIdentity(descriptor, descriptor.capabilities, keepRecentSettledByProject);
 }
 
 function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity): boolean {
@@ -144,7 +148,8 @@ function sameShellIdentity(left: ShellOriginIdentity, right: ShellOriginIdentity
     left.serverVersion === right.serverVersion &&
     left.databaseMigration === right.databaseMigration &&
     left.omitIdleSubagents === right.omitIdleSubagents &&
-    left.omitOlderSettled === right.omitOlderSettled
+    left.omitOlderSettled === right.omitOlderSettled &&
+    left.keepRecentSettledByProject === right.keepRecentSettledByProject
   );
 }
 
@@ -182,6 +187,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
   const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
   const cache = yield* Persistence.EnvironmentCacheStore;
   const snapshotLoader = yield* ShellSnapshotLoader.ShellSnapshotLoader;
+  const keepRecentSettledByProject = snapshotLoader.keepRecentSettledByProject === true;
   const wakeups = yield* Effect.serviceOption(ConnectionWakeups.ConnectionWakeups);
   const environmentId = supervisor.target.environmentId;
   const cached = yield* cache.loadShell(environmentId).pipe(
@@ -548,6 +554,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     const answer = yield* snapshotLoader.load(prepared, {
       omitIdleSubagents: identity?.omitIdleSubagents === true,
       omitOlderSettled: identity?.omitOlderSettled === true,
+      ...(identity?.keepRecentSettledByProject ? { keepRecentSettledByProject: true } : {}),
       ...(resumeFrom === undefined ? {} : { resumeFrom }),
     });
     if (Option.isNone(answer)) return { kind: "failed" } satisfies HttpShellOutcome;
@@ -576,7 +583,7 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
           return [current.claimed && done ? null : current, next] as const;
         }
         if (current !== null) yield* Fiber.interrupt(current.fiber);
-        const identity = descriptorShellIdentity(prepared?.descriptor);
+        const identity = descriptorShellIdentity(prepared?.descriptor, keepRecentSettledByProject);
         if (prepared === null || identity === null) return [null, null] as const;
         // Items a closed session still has in flight must not land on the rows this loads.
         yield* Ref.set(activeSubscription, null);
@@ -636,7 +643,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       ORCHESTRATION_V2_WS_METHODS.subscribeShell,
       Effect.fn("EnvironmentShellState.makeSubscribeInput")(function* (session) {
         const identity = yield* session.initialConfig.pipe(
-          Effect.map((config) => shellIdentity(config.environment, config)),
+          Effect.map((config) =>
+            shellIdentity(config.environment, config, keepRecentSettledByProject),
+          ),
           Effect.orElseSucceed(() => null),
         );
         const { omitIdleSubagents, omitOlderSettled } = identity ?? {
@@ -692,6 +701,9 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         const omission = {
           ...(omitIdleSubagents ? { omitIdleSubagents: true as const } : {}),
           ...(omitOlderSettled ? { omitOlderSettled: true as const } : {}),
+          ...(identity?.keepRecentSettledByProject
+            ? { keepRecentSettledByProject: true as const }
+            : {}),
         };
         if (Option.isNone(current.snapshot) || !(resumingHeldRows || loaded?.kind === "snapshot")) {
           return { ...omission, requestCompletionMarker: true as const };

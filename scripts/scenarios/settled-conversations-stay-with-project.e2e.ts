@@ -53,15 +53,20 @@ const seed = Effect.fn("scenario.seedProjectHistory")(
         threadId,
       });
     });
+    const oldest = yield* create(atlas.id, "Oldest release");
+    yield* settle(oldest);
+    for (const name of ["Older release notes", "Previous release"]) {
+      yield* settle(yield* create(atlas.id, name));
+    }
     const earlier = yield* create(atlas.id, "Earlier release");
     yield* settle(earlier);
-    // The shell keeps the 25 most recently settled threads in the environment.
+    // Beacon fills the environment-wide window. Atlas still has its own recent rows.
     for (let index = 1; index <= 25; index += 1) {
       yield* settle(yield* create(beacon.id, `Beacon release ${index}`));
     }
     const atlasThread = yield* create(atlas.id, "Review release");
     const beaconThread = yield* create(beacon.id, "Review release");
-    return { earlier, atlasThread, beaconThread };
+    return { oldest, earlier, atlasThread, beaconThread };
   },
   Effect.scoped,
   Effect.provide(NodeCrypto.layer),
@@ -73,13 +78,14 @@ test(
   async ({ t3, app, browser, screen }) => {
     const atlas = await t3.project("Atlas");
     const beacon = await t3.project("Beacon");
-    const { earlier, atlasThread, beaconThread } = await runPromise(
+    const { oldest, earlier, atlasThread, beaconThread } = await runPromise(
       seed(app.baseUrl ?? "", atlas, beacon),
     );
     await t3.open({ threadId: atlasThread });
 
     const atlasRow = screen.getByRole("button", /^Review release,.*Atlas$/);
     const beaconRow = screen.getByRole("button", /^Review release,.*Beacon$/);
+    await expect(screen.getByRole("button", /^Oldest release,.*Atlas$/)).toHaveCount(0);
     await screen.getByRole("button", /^Earlier release,.*Atlas$/).press("Enter");
     await expect(browser).toHaveURL(new RegExp(`/${earlier}$`));
     await expect(screen.getByRole("heading", "Earlier release")).toBeVisible();
@@ -101,10 +107,10 @@ test(
     const history = screen.getByRole("dialog", "All conversations in Atlas");
     await expect(history.getByRole("button", /^Review release/)).toHaveCount(1);
     await expect(history.getByRole("button", /^Beacon release/)).toHaveCount(0);
-    const earlierRow = history.getByRole("button", /^Earlier release/);
-    await expect(earlierRow).toBeVisible();
-    await earlierRow.tap();
-    await expect(browser).toHaveURL(new RegExp(`/${earlier}$`));
-    await expect(screen.getByRole("heading", "Earlier release")).toBeVisible();
+    const oldestRow = history.getByRole("button", /^Oldest release/);
+    await expect(oldestRow).toBeVisible();
+    await oldestRow.tap();
+    await expect(browser).toHaveURL(new RegExp(`/${oldest}$`));
+    await expect(screen.getByRole("heading", "Oldest release")).toBeVisible();
   },
 );

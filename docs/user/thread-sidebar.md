@@ -168,8 +168,13 @@ To add a project to a workspace, drag its folder heading onto the workspace in t
 If the folder groups several checkouts, choose which checkout to add. To add a checkout on another machine,
 [link that machine from the environment that owns the workspace](remote-access.md#link-another-environment) first.
 
-Pinned threads stay above the folders, and Snoozed stays below them. To reorder threads by
-dragging or use the Working section, choose **Settings → General → Sidebar layout → List**.
+Drag an active thread within its folder to reorder it. With the keyboard, focus the
+thread and press **Shift+F10** or the **Menu** key, then choose **Move up** or
+**Move down**. The order is saved for the threads you rearrange. You can also drag
+a thread onto the composer to mention it.
+
+Pinned threads stay above the folders, and Snoozed stays below them.
+For one list with the Working section, choose **Settings → General → Sidebar layout → List**.
 In List, filter by project to open **All conversations** for that project. Projects without
 threads also appear under **Uncategorized Repositories**, with the same project menu. Each
 device keeps its own layout choice.

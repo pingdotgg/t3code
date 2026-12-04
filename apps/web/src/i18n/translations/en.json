@@ -13138,6 +13138,8 @@
   "0ad8139b912ad4fa": "Remove from T3 Code…",
   "aed763efb0a6d555": "New thread",
   "6e84ecf5a4e51f07": "{count, plural, one {At least {count} thread} other {At least {count} threads}}",
+  "035b0115bf807d00": "Move up",
+  "2b6c4d8b81e325b5": "Move down",
   "63c9c5d51a923eee": "All conversations",
   "a7133a04c11b724c": "All conversations in {project}"
 }

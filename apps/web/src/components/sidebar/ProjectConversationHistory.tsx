@@ -38,21 +38,6 @@ function projectConversationScopes(projects: readonly ScopedProjectRef[]): Older
   }));
 }
 
-// An open folder can need threads below the environment-wide shell cut even before history opens.
-export function LoadRecentProjectSettledThreads(props: {
-  readonly projects: readonly ScopedProjectRef[];
-  readonly threads: readonly EnvironmentThreadShell[];
-  readonly visibleCount: number;
-}) {
-  const shelf = useOlderSettledShelf({
-    scopes: projectConversationScopes(props.projects),
-    expanded: true,
-    visibleCount: props.visibleCount,
-  });
-  useOlderSettledShelfGrowth(shelf, props.threads.filter(shelf.isListed));
-  return null;
-}
-
 export function ProjectConversationHistory(props: {
   readonly project: SidebarProjectSnapshot;
   readonly delegatedUnderParent: ReadonlySet<string>;

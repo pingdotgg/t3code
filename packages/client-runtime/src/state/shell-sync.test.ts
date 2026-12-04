@@ -1172,6 +1172,7 @@ describe("environment shell cold start", () => {
     environment: { serverVersion: "1.0.0" },
   };
   const FAMILY_FLAGS = { omitIdleSubagents: true, omitOlderSettled: true };
+  const PROJECT_HISTORY_FLAGS = { ...FAMILY_FLAGS, keepRecentSettledByProject: true } as const;
 
   const makeColdStart = Effect.fn("test.makeColdStartShell")(function* (
     origin: Persistence.ShellCacheOrigin | undefined,
@@ -1181,6 +1182,7 @@ describe("environment shell cold start", () => {
     early?: {
       readonly serverResumes: boolean;
       readonly holdLoads?: boolean | "uninterruptible";
+      readonly keepRecentSettledByProject?: true;
     },
   ) {
     yield* TestClock.setTime(NOW);
@@ -1251,6 +1253,7 @@ describe("environment shell cold start", () => {
       clear: () => Effect.void,
     });
     const snapshotLoader = ShellSnapshotLoader.ShellSnapshotLoader.of({
+      ...(early?.keepRecentSettledByProject ? { keepRecentSettledByProject: true } : {}),
       load: (_prepared, options = {}) =>
         Queue.offer(loadOptions, options).pipe(
           Effect.andThen(holdLoad),
@@ -1392,6 +1395,32 @@ describe("environment shell cold start", () => {
       subscribes: { afterSequence: CACHED_SEQUENCE, httpSnapshotFallback: true },
     },
     {
+      label: "cached rows from before per-project recent history",
+      origin: { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
+      serverResumes: false,
+      config: FAMILY_CONFIG,
+      keepRecentSettledByProject: true as const,
+      loads: [PROJECT_HISTORY_FLAGS],
+      subscribes: {
+        afterSequence: HTTP_SEQUENCE,
+        knownProjectIdentities: "identities-1",
+        keepRecentSettledByProject: true,
+      },
+    },
+    {
+      label: "cached rows with per-project recent history",
+      origin: { ...RECENT_ORIGIN, ...PROJECT_HISTORY_FLAGS },
+      serverResumes: true,
+      config: FAMILY_CONFIG,
+      keepRecentSettledByProject: true as const,
+      loads: [{ ...PROJECT_HISTORY_FLAGS, resumeFrom: CACHED_SEQUENCE }],
+      subscribes: {
+        afterSequence: CACHED_SEQUENCE,
+        httpSnapshotFallback: true,
+        keepRecentSettledByProject: true,
+      },
+    },
+    {
       label: "rows the server cannot replay from",
       origin: { ...RECENT_ORIGIN, ...FAMILY_FLAGS },
       serverResumes: false,
@@ -1420,9 +1449,12 @@ describe("environment shell cold start", () => {
     },
   ])(
     "asks for the shell once the connection is prepared, with $label",
-    ({ origin, serverResumes, config, loads, subscribes, expires }) =>
+    ({ origin, serverResumes, config, loads, subscribes, expires, keepRecentSettledByProject }) =>
       Effect.gen(function* () {
-        const h = yield* makeColdStart(origin, { serverResumes });
+        const h = yield* makeColdStart(origin, {
+          serverResumes,
+          ...(keepRecentSettledByProject ? { keepRecentSettledByProject } : {}),
+        });
         expect(yield* Queue.take(h.loadOptions)).toEqual(loads[0]);
         if (!serverResumes) {
           // The rows are on screen before a socket exists, and are not live yet.

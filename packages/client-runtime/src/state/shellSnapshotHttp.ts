@@ -23,6 +23,7 @@ import {
 export interface ShellSnapshotOptions {
   readonly omitIdleSubagents?: boolean;
   readonly omitOlderSettled?: boolean;
+  readonly keepRecentSettledByProject?: boolean;
   /** The cursor of held rows loaded with these omissions; the server may answer `resumable`. */
   readonly resumeFrom?: number;
 }
@@ -55,6 +56,7 @@ export const fetchEnvironmentShellSnapshot = Effect.fn(
     query: {
       ...(input.omitIdleSubagents === true ? { omitIdleSubagents: "1" } : {}),
       ...(input.omitOlderSettled === true ? { omitOlderSettled: "1" } : {}),
+      ...(input.keepRecentSettledByProject === true ? { keepRecentSettledByProject: "1" } : {}),
       ...(input.resumeFrom === undefined ? {} : { resumeFrom: String(input.resumeFrom) }),
     },
   };
@@ -118,6 +120,7 @@ const decodeShellSnapshotResponse = (
 export class ShellSnapshotLoader extends Context.Service<
   ShellSnapshotLoader,
   {
+    readonly keepRecentSettledByProject?: true;
     readonly load: (
       prepared: PreparedConnection,
       options?: ShellSnapshotOptions,
@@ -125,36 +128,42 @@ export class ShellSnapshotLoader extends Context.Service<
   }
 >()("@t3tools/client-runtime/state/shellSnapshotHttp/ShellSnapshotLoader") {}
 
-export const layer: Layer.Layer<ShellSnapshotLoader, never, HttpClient.HttpClient> = Layer.effect(
-  ShellSnapshotLoader,
-  Effect.gen(function* () {
-    const httpClient = yield* HttpClient.HttpClient;
-    // Resolve the DPoP signer optionally: it is only needed for relay/DPoP
-    // connections, so the loader must not hard-require it.
-    const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
-    const remoteAuthorization = yield* Effect.serviceOption(
-      RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
-    );
-    return ShellSnapshotLoader.of({
-      load: Effect.fn("ShellSnapshotLoader.load")(function (prepared, options) {
-        return fetchEnvironmentShellSnapshot({
-          prepared,
-          signer,
-          remoteAuthorization,
-          ...options,
-        }).pipe(
-          Effect.map(Option.some<ShellHttpAnswer>),
-          Effect.provideService(HttpClient.HttpClient, httpClient),
-          Effect.catchCause((cause) =>
-            Effect.logWarning(
-              "Could not load the environment shell snapshot over HTTP; using the socket snapshot instead.",
-            ).pipe(
-              Effect.annotateLogs({ cause: Cause.pretty(cause) }),
-              Effect.as(Option.none<ShellHttpAnswer>()),
+export const layerWithOptions = (options: {
+  readonly keepRecentSettledByProject?: true;
+}): Layer.Layer<ShellSnapshotLoader, never, HttpClient.HttpClient> =>
+  Layer.effect(
+    ShellSnapshotLoader,
+    Effect.gen(function* () {
+      const httpClient = yield* HttpClient.HttpClient;
+      // Resolve the DPoP signer optionally: it is only needed for relay/DPoP
+      // connections, so the loader must not hard-require it.
+      const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+      const remoteAuthorization = yield* Effect.serviceOption(
+        RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorization,
+      );
+      return ShellSnapshotLoader.of({
+        ...options,
+        load: Effect.fn("ShellSnapshotLoader.load")(function (prepared, options) {
+          return fetchEnvironmentShellSnapshot({
+            prepared,
+            signer,
+            remoteAuthorization,
+            ...options,
+          }).pipe(
+            Effect.map(Option.some<ShellHttpAnswer>),
+            Effect.provideService(HttpClient.HttpClient, httpClient),
+            Effect.catchCause((cause) =>
+              Effect.logWarning(
+                "Could not load the environment shell snapshot over HTTP; using the socket snapshot instead.",
+              ).pipe(
+                Effect.annotateLogs({ cause: Cause.pretty(cause) }),
+                Effect.as(Option.none<ShellHttpAnswer>()),
+              ),
             ),
-          ),
-        );
-      }),
-    });
-  }),
-);
+          );
+        }),
+      });
+    }),
+  );
+
+export const layer = layerWithOptions({});

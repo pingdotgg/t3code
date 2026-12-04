@@ -35,6 +35,7 @@ import {
 import {
   getThreadSortTimestamp,
   planPinnedReorder,
+  planSingleActiveReorder,
   sortThreads,
   toSortableTimestamp,
   type ThreadSortInput,
@@ -384,6 +385,7 @@ export function planSidebarThreadDrop(input: {
   readonly activeKeysById: ReadonlyMap<string, string | null | undefined>;
   readonly activeReorderableKeys?: ReadonlySet<string>;
   readonly activeTimeOrdered?: boolean;
+  readonly projectReorder?: "atomic" | "single";
 }): SidebarThreadDropPlan {
   const {
     activeKey,
@@ -459,7 +461,22 @@ export function planSidebarThreadDrop(input: {
       ) {
         return { kind: "none" };
       }
-      const assignments = arrange(order, activeKeysById, activeReorderableKeys);
+      const single =
+        input.projectReorder === undefined
+          ? null
+          : planSingleActiveReorder({
+              currentIds: activeOrder,
+              orderedIds: order,
+              keysById: activeKeysById,
+              movedId: activeKey,
+              writable: activeReorderableKeys,
+            });
+      const assignments =
+        single !== null
+          ? [single]
+          : input.projectReorder === "single"
+            ? null
+            : arrange(order, activeKeysById, activeReorderableKeys);
       if (assignments === null) return { kind: "none" };
       return {
         kind: "move-active",
