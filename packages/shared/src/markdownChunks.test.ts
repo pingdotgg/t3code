@@ -763,6 +763,25 @@ describe("withMarkdownDefinitions", () => {
     expect(marker! - (definitions.length + 2)).toBe(text.indexOf("[ ]"));
   });
 
+  it.each([
+    ["a blockquote", "> [release]: /quoted", 'href="/quoted"'],
+    ["a list item", "- [release]: /listed", 'href="/listed"'],
+    ["a quote in a list item", "1. > [release]:\n   > /nested", 'href="/nested"'],
+    [
+      "a quote with escapes",
+      '> [release]: <a\\<b&amp;c> "T \\"q\\" &amp;"',
+      'href="a%3Cb&#x26;c" title="T &#x22;q&#x22; &#x26;"',
+    ],
+    ["a quoted paragraph", "> Text\n> [release]: /quoted", 'href="/later"'],
+    ["a quoted fence", "> ```\n> [release]: /fenced\n> ```", 'href="/later"'],
+  ])("resolves references from definitions in %s", (_, sources, expected) => {
+    const text = `[Release notes][release]\n\n${"x".repeat(4100)}\n\n## Sources\n\n${sources}\n\n[release]: /later`;
+    const { chunks, definitions } = splitMarkdown(text);
+    expect(chunks).toHaveLength(2);
+    expect(html(withMarkdownDefinitions(chunks[0]!.text, definitions))).toContain(expected);
+    expect(html(text)).toContain(expected);
+  });
+
   it("keeps shared definitions out of a trailing unclosed code fence", () => {
     const text = "[ref]: /dst\n\n```text\nshown";
     const { definitions } = splitMarkdown(text);
