@@ -184,6 +184,9 @@ export const make = Effect.gen(function* () {
   const prompts = yield* DesktopSshPasswordPrompts.DesktopSshPasswordPrompts;
   const runtimeContext = yield* Effect.context<DesktopSshEnvironmentRuntimeServices>();
   const passwordPrompt = SshAuth.SshPasswordPrompt.of(makePasswordPrompt(prompts));
+  const noPasswordPrompt = yield* SshAuth.SshPasswordPrompt.pipe(
+    Effect.provide(SshAuth.SshPasswordPrompt.disabledLayer),
+  );
 
   return DesktopSshEnvironment.of({
     discoverHosts: Effect.fn("desktop.ssh.discoverHosts")(function* (input) {
@@ -192,13 +195,19 @@ export const make = Effect.gen(function* () {
     resolveHost: Effect.fn("desktop.ssh.resolveHost")(function* (alias) {
       return yield* resolveSshTarget(alias.trim());
     }, Effect.provide(runtimeContext)),
-    ensureEnvironment: Effect.fn("desktop.ssh.ensureEnvironment")(
-      function* (target, ensureOptions) {
-        return yield* manager.ensureEnvironment(target, ensureOptions);
-      },
-      Effect.provideService(SshAuth.SshPasswordPrompt, passwordPrompt),
-      Effect.provide(runtimeContext),
-    ),
+    ensureEnvironment: Effect.fn("desktop.ssh.ensureEnvironment")(function* (
+      target,
+      ensureOptions,
+    ) {
+      return yield* manager
+        .ensureEnvironment(target, ensureOptions)
+        .pipe(
+          Effect.provideService(
+            SshAuth.SshPasswordPrompt,
+            ensureOptions?.interactive === false ? noPasswordPrompt : passwordPrompt,
+          ),
+        );
+    }, Effect.provide(runtimeContext)),
     finishTunnelClaim: manager.finishTunnelClaim,
     disconnectEnvironment: Effect.fn("desktop.ssh.disconnectEnvironment")(
       function* (target) {

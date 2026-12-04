@@ -239,6 +239,7 @@ const makeSshBroker = Effect.fn("clientRuntime.connection.broker.makeSsh")(funct
       expectedEnvironmentId: target.environmentId,
       target: profile.target,
       ...(savedToken === undefined ? {} : { bearerToken: savedToken }),
+      interactive: yield* ClientCapabilities.UserRequestedConnection,
     });
     if (prepared.bearerToken !== savedToken) {
       yield* credentials.put(

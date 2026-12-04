@@ -985,17 +985,23 @@ describe("EnvironmentSupervisor", () => {
 
   it.effect("waits for the user after they dismissed a prompt the attempt needed", () =>
     Effect.gen(function* () {
+      const requestedByUser: boolean[] = [];
       const harness = yield* makeHarness({
         prepare: (attempt) =>
-          attempt === 1
-            ? Effect.fail(
-                new ConnectionBlockedError({
-                  reason: "authentication",
-                  detail: "SSH authentication cancelled.",
-                  awaitsUser: true,
-                }),
-              )
-            : Effect.succeed(PREPARED_CONNECTION),
+          ClientCapabilities.UserRequestedConnection.pipe(
+            Effect.tap((requested) => Effect.sync(() => void requestedByUser.push(requested))),
+            Effect.andThen(
+              attempt === 1
+                ? Effect.fail(
+                    new ConnectionBlockedError({
+                      reason: "authentication",
+                      detail: "SSH authentication cancelled.",
+                      awaitsUser: true,
+                    }),
+                  )
+                : Effect.succeed(PREPARED_CONNECTION),
+            ),
+          ),
       });
       const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
         initiallyDesired: true,
@@ -1009,7 +1015,7 @@ describe("EnvironmentSupervisor", () => {
 
       yield* supervisor.retryNow;
       yield* awaitState(supervisor.state, (state) => state.phase === "connected");
-      expect(yield* Ref.get(harness.prepareCount)).toBe(2);
+      expect(requestedByUser).toEqual([false, true]);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 

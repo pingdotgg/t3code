@@ -464,6 +464,8 @@ export const DesktopSshPasswordPromptCancelledResultSchema = Schema.Struct({
 export const DesktopSshEnvironmentEnsureOptionsSchema = Schema.Struct({
   issuePairingToken: Schema.optionalKey(Schema.Boolean),
   claimTunnel: Schema.optionalKey(Schema.Boolean),
+  /** `false` fails a login that needs a password instead of asking the user for one. */
+  interactive: Schema.optionalKey(Schema.Boolean),
 });
 
 export type DesktopSshEnvironmentEnsureOptions =

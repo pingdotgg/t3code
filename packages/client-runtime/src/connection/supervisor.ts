@@ -37,6 +37,7 @@ import type { ConnectionPersistenceError } from "../platform/persistence.ts";
 import { safeErrorLogAttributes } from "../errors/safeLog.ts";
 import { NETWORK_BLOCKING_HINT } from "../errors/network.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
+import * as ClientCapabilities from "../platform/capabilities.ts";
 import {
   connectionRouteId,
   connectionRouteKind,
@@ -1626,6 +1627,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         (scope) =>
           runAttempt(attempt, nextGeneration, latestFailure, pendingRetry, ignoreOffline).pipe(
             Scope.provide(scope),
+            Effect.provideService(ClientCapabilities.UserRequestedConnection, retryRequested),
             Effect.catchCause((cause) =>
               logUnexpectedFailure("attempt", cause).pipe(
                 Effect.as(failureFromCause(target, cause, generation === nextGeneration, false)),

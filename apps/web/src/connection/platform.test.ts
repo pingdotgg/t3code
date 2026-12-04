@@ -275,6 +275,25 @@ describe("desktop SSH pairing", () => {
     }),
   );
 
+  it.effect("waits for the user when the host refuses the SSH login", () =>
+    Effect.gen(function* () {
+      const bridge = makeBridge([]);
+      vi.spyOn(bridge, "ensureSshEnvironment").mockRejectedValue(
+        new Error(
+          "Error invoking remote method 'desktop:ensure-ssh-environment': SshCommandError: user@127.0.0.1: Permission denied (publickey,password).",
+        ),
+      );
+
+      const error = yield* provisionDesktopSshEnvironment(bridge, TARGET).pipe(Effect.flip);
+
+      expect(error).toMatchObject({
+        _tag: "ConnectionBlockedError",
+        reason: "authentication",
+        awaitsUser: true,
+      });
+    }),
+  );
+
   it.effect("waits for the user after an SSH prompt nobody answered", () =>
     Effect.gen(function* () {
       const bridge = makeBridge([]);
@@ -335,10 +354,14 @@ describe("desktop SSH pairing", () => {
         target: TARGET,
         expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
         bearerToken: "saved-token",
+        interactive: false,
       });
 
       expect(prepared.bearerToken).toBe("saved-token");
-      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, { issuePairingToken: false });
+      expect(ensure).toHaveBeenCalledExactlyOnceWith(TARGET, {
+        issuePairingToken: false,
+        interactive: false,
+      });
       expect(calls).toEqual(["ensure", "descriptor", "session"]);
     }),
   );
@@ -353,6 +376,7 @@ describe("desktop SSH pairing", () => {
           target: TARGET,
           expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
           bearerToken: "saved-token",
+          interactive: true,
         },
       );
 
@@ -373,6 +397,7 @@ describe("desktop SSH pairing", () => {
           target: TARGET,
           expectedEnvironmentId: EnvironmentId.make("environment-ssh"),
           bearerToken: "saved-token",
+          interactive: true,
         },
       );
 
@@ -389,6 +414,7 @@ describe("desktop SSH pairing", () => {
         target: TARGET,
         expectedEnvironmentId: EnvironmentId.make("some-other-machine"),
         bearerToken: "saved-token",
+        interactive: true,
       }).pipe(Effect.flip);
 
       expect(error).toMatchObject({ reason: "configuration" });

@@ -67,6 +67,15 @@ export class PrimaryEnvironmentAuth extends Context.Service<
   }
 >()("@t3tools/client-runtime/platform/capabilities/PrimaryEnvironmentAuth") {}
 
+/**
+ * Whether the user asked for the current connection attempt. Only such an
+ * attempt may ask them for anything, like an SSH password.
+ */
+export const UserRequestedConnection = Context.Reference<boolean>(
+  "@t3tools/client-runtime/platform/capabilities/UserRequestedConnection",
+  { defaultValue: () => false },
+);
+
 export class SshEnvironmentGateway extends Context.Service<
   SshEnvironmentGateway,
   {
@@ -89,6 +98,8 @@ export class SshEnvironmentGateway extends Context.Service<
       readonly expectedEnvironmentId: EnvironmentId;
       readonly target: DesktopSshEnvironmentTarget;
       readonly bearerToken?: string;
+      /** Without it, a login that needs a password fails instead of prompting. */
+      readonly interactive: boolean;
     }) => Effect.Effect<PreparedSshEnvironment, ConnectionAttemptError>;
     readonly disconnect: (
       target: DesktopSshEnvironmentTarget,

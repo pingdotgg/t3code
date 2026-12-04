@@ -187,11 +187,20 @@ export function currentClientMetadata() {
   });
 }
 
+// Phrases of a dismissed password prompt and of sshd refusing the login.
+const SSH_LOGIN_NEEDS_USER = [
+  "cancel",
+  "ssh authentication timed out",
+  "permission denied (",
+  "authentication failed",
+  "too many authentication failures",
+];
+
 function sshPreparationError(cause: unknown) {
   const message = cause instanceof Error ? cause.message : String(cause);
   const normalized = message.toLowerCase();
-  // A prompt the user cancelled or left unanswered; retrying on its own would prompt again.
-  if (normalized.includes("cancel") || normalized.includes("ssh authentication timed out")) {
+  // Retrying on its own would fail the same way, or ask for a password nobody requested.
+  if (SSH_LOGIN_NEEDS_USER.some((phrase) => normalized.includes(phrase))) {
     return new ConnectionBlockedError({
       reason: "authentication",
       detail: message,
@@ -224,6 +233,7 @@ const ensureDesktopSshEnvironment = (
   bridge: DesktopBridge,
   target: DesktopSshEnvironmentTarget,
   claimTunnel: boolean,
+  interactive: boolean,
 ) =>
   Effect.tryPromise({
     try: (signal) => {
@@ -237,6 +247,7 @@ const ensureDesktopSshEnvironment = (
         promise: bridge.ensureSshEnvironment(target, {
           issuePairingToken: true,
           ...(claimTunnel ? { claimTunnel } : {}),
+          ...(interactive ? {} : { interactive }),
         }),
         signal,
       };
@@ -262,10 +273,13 @@ export const provisionDesktopSshEnvironment = Effect.fn(
   target: DesktopSshEnvironmentTarget,
   expectedEnvironmentId?: EnvironmentId,
   claimTunnel = false,
+  interactive = true,
 ) {
   return yield* Effect.uninterruptibleMask((restore) =>
     Effect.gen(function* () {
-      const bootstrap = yield* restore(ensureDesktopSshEnvironment(bridge, target, claimTunnel));
+      const bootstrap = yield* restore(
+        ensureDesktopSshEnvironment(bridge, target, claimTunnel, interactive),
+      );
       const claim = bootstrap.tunnelClaim;
       const provisioned = yield* restore(
         authenticateDesktopSshEnvironment(bridge, bootstrap, expectedEnvironmentId),
@@ -349,12 +363,17 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       readonly target: DesktopSshEnvironmentTarget;
       readonly expectedEnvironmentId: EnvironmentId;
       readonly bearerToken?: string;
+      readonly interactive: boolean;
     },
   ) {
     const bearerToken = input.bearerToken;
     if (bearerToken !== undefined) {
       const bootstrap = yield* Effect.tryPromise({
-        try: () => bridge.ensureSshEnvironment(input.target, { issuePairingToken: false }),
+        try: () =>
+          bridge.ensureSshEnvironment(input.target, {
+            issuePairingToken: false,
+            ...(input.interactive ? {} : { interactive: false }),
+          }),
         catch: sshPreparationError,
       });
       // Check identity before sending saved credentials or pairing.
@@ -387,6 +406,8 @@ export const prepareDesktopSshEnvironment = Effect.fn("web.connectionPlatform.ss
       bridge,
       input.target,
       input.expectedEnvironmentId,
+      false,
+      input.interactive,
     );
     return { bootstrap: provisioned.bootstrap, bearerToken: provisioned.bearerToken };
   },
