@@ -176,17 +176,6 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
     setTerminalOpen(nextOpen);
   };
   const toggleTerminalVisibilityStable = useStableCallback(toggleTerminalVisibility);
-  // The server never started a failed pane's shell, so it would never list it for reconcile to drop.
-  const dropDrawerTerminalIfOpenFails = async (
-    threadRef: ScopedThreadRef,
-    launched: NonNullable<ReturnType<typeof terminalActions.launchTerminal>>,
-  ) => {
-    const result = await launched.result;
-    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      storeCloseTerminal(threadRef, launched.terminalId);
-      focusActiveDrawerTerminal(threadRef);
-    }
-  };
   const splitTerminal = (direction: "horizontal" | "vertical" = "horizontal") => {
     if (!activeThreadRef || hasReachedSplitLimit) return;
     const launched = terminalActions.launchTerminal({
@@ -194,20 +183,22 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
         direction === "vertical"
           ? storeSplitTerminalVertical(activeThreadRef, terminalId)
           : storeSplitTerminal(activeThreadRef, terminalId),
+      unplace: terminalActions.dropFailedDrawerTerminal,
     });
     if (!launched) return;
     focusTerminal(activeThreadRef, launched.terminalId);
-    void dropDrawerTerminalIfOpenFails(activeThreadRef, launched);
+    void launched.result;
   };
   const splitTerminalStable = useStableCallback(splitTerminal);
   const createNewTerminal = () => {
     if (!activeThreadRef) return;
     const launched = terminalActions.launchTerminal({
       place: (terminalId) => storeNewTerminal(activeThreadRef, terminalId),
+      unplace: terminalActions.dropFailedDrawerTerminal,
     });
     if (!launched) return;
     focusTerminal(activeThreadRef, launched.terminalId);
-    void dropDrawerTerminalIfOpenFails(activeThreadRef, launched);
+    void launched.result;
   };
   const createNewTerminalStable = useStableCallback(createNewTerminal);
   const closeTerminal = (terminalId: string) => {
@@ -271,7 +262,11 @@ export function useChatTerminalActions(input: ChatTerminalActionsInput) {
           ? storeNewTerminal(activeThreadRef, terminalId)
           : storeEnsureTerminal(activeThreadRef, terminalId, { open: true }),
       ...(reusableTerminalId === null
-        ? { size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS } }
+        ? {
+            size: { cols: SCRIPT_TERMINAL_COLS, rows: SCRIPT_TERMINAL_ROWS },
+            // The thread error below reports why.
+            unplace: terminalActions.dropDrawerTerminal,
+          }
         : { terminalId: reusableTerminalId }),
       location: { cwd: targetCwd, worktreePath: targetWorktreePath },
       stopOnSettle: script.stopOnSettle ?? false,
