@@ -12986,6 +12986,126 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
   );
 
+  it.effect.each([
+    "activity",
+    "spawn then activity",
+    "activity then spawn",
+    "empty spawn then activity",
+  ] as const)("titles Codex native subagents from %s", (source) =>
+    Effect.gen(function* () {
+      const replayFinished = yield* Deferred.make<void>();
+      const activity = {
+        type: "subAgentActivity",
+        id: "activity",
+        kind: "started",
+        agentThreadId: RESUME_CHILD_THREAD,
+        agentPath: "/root/review_example",
+      };
+      const prompt = "Review the sample report.";
+      const spawn = {
+        type: "collabAgentToolCall",
+        id: "spawn",
+        tool: "spawnAgent",
+        status: "completed",
+        senderThreadId: RESUME_NATIVE_THREAD,
+        receiverThreadIds: [RESUME_CHILD_THREAD],
+        prompt: source === "empty spawn then activity" ? null : prompt,
+        model: "gpt-5.4",
+        agentsStates: { [RESUME_CHILD_THREAD]: { status: "running", message: null } },
+      };
+      const items =
+        source === "activity"
+          ? [activity]
+          : source === "activity then spawn"
+            ? [activity, spawn]
+            : [spawn, activity];
+      const marker = "SUBAGENT_TITLE_REPLAY_FINISHED";
+      const harness = yield* makeCodexReplayHarness(
+        makeCodexReplayTranscript({
+          scenario: "subagent-title",
+          entries: [
+            ...codexReplayPreamble({
+              nativeThreadId: RESUME_NATIVE_THREAD,
+              nativeTurnId: RESUME_NATIVE_TURN,
+              prompt: RESUME_PROMPT,
+            }),
+            ...[
+              ...items,
+              {
+                type: "agentMessage",
+                id: "marker",
+                text: marker,
+                phase: "final_answer",
+                memoryCitation: null,
+              },
+            ].map((item) => ({
+              type: "emit_inbound" as const,
+              frame: {
+                method: "item/completed",
+                params: {
+                  item,
+                  threadId: RESUME_NATIVE_THREAD,
+                  turnId: RESUME_NATIVE_TURN,
+                  completedAtMs: 1782622441000,
+                },
+              },
+            })),
+          ],
+        }),
+        (event) =>
+          event.type === "message.updated" && event.message.text === marker
+            ? Deferred.succeed(replayFinished, undefined)
+            : Effect.void,
+      );
+      const turn = makeCodexTestTurnInput({
+        threadId: harness.threadId,
+        providerThread: harness.providerThread,
+        now: yield* DateTime.now,
+        attemptId: RunAttemptId.make("attempt-subagent-title"),
+        text: RESUME_PROMPT,
+      });
+      yield* harness.runtime.startTurn(turn);
+      yield* Deferred.await(replayFinished);
+      const fallback = "Review example";
+      const generic = `${turn.appThread.title} subagent 1`;
+      const initial = {
+        activity: fallback,
+        "spawn then activity": prompt,
+        "activity then spawn": fallback,
+        "empty spawn then activity": generic,
+      };
+      const expectedUpdates = {
+        activity: [],
+        "spawn then activity": [],
+        "activity then spawn": [{ from: fallback, to: prompt }],
+        "empty spawn then activity": [{ from: generic, to: fallback }],
+      };
+      const titleUpdates = harness.events.flatMap((event) =>
+        event.type === "subagent.updated" && event.childTitle !== undefined
+          ? [event.childTitle]
+          : [],
+      );
+      assert.deepEqual(titleUpdates, expectedUpdates[source]);
+      const children = harness.events.flatMap((event) =>
+        event.type === "app_thread.created" ? [event] : [],
+      );
+      assert.deepEqual(
+        children.map((event) => event.appThread.title),
+        [initial[source]],
+      );
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   it.effect.each(["activity", "spawn", "activity then spawn"] as const)(
     "creates a child from %s without the parent's effort",
     (source) =>

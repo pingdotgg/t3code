@@ -2420,7 +2420,7 @@ layer("ProviderEventIngestorV2", (it) => {
       }),
   );
 
-  it.effect("moves a native subagent's thread to its later model through a database lock", () =>
+  it.effect("updates a native subagent's thread with its later model and title", () =>
     Effect.gen(function* () {
       const now = yield* DateTime.now;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -2539,6 +2539,33 @@ layer("ProviderEventIngestorV2", (it) => {
         (yield* projectionStore.getThread(childThreadId)).modelSelection,
         reportedSelection,
       );
+
+      const childTitle = { from: "review design", to: "Review the worker report." };
+      const titled = yield* ingest({ ...subagentUpdated, childTitle });
+      assert.deepEqual(
+        titled.map((stored) => stored.event.type),
+        ["subagent.updated", "thread.metadata-updated"],
+      );
+      const named = yield* projectionStore.getThread(childThreadId);
+      assert.equal(named.title, childTitle.to);
+      assert.deepEqual(named.modelSelection, reportedSelection);
+
+      yield* eventSink.write({
+        events: [
+          {
+            ...rootEvent,
+            id: yield* idAllocator.allocate.event({ threadId: childThreadId, providerSessionId }),
+            type: "thread.metadata-updated",
+            threadId: childThreadId,
+            payload: { ...named, title: "Manual name", titleRenamed: true },
+          },
+        ],
+      });
+      yield* ingest({
+        ...subagentUpdated,
+        childTitle: { from: "Manual name", to: childTitle.to },
+      });
+      assert.equal((yield* projectionStore.getThread(childThreadId)).title, "Manual name");
     }).pipe(
       // Fresh: the shared test layer has already built the ingestor this replaces.
       Effect.provide(
