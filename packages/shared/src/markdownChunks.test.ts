@@ -952,6 +952,11 @@ describe("chunked Markdown footnotes", () => {
     expect(footnotes).toBeUndefined();
   });
 
+  it("does not count a quoted definition too long to share as a reference", () => {
+    const source = `${"lead ".repeat(900)}\n\n> [^a]: ${"x".repeat(66_000)}\n\n# Next\nReal[^b]\n\n[^a]: A\n[^b]: B`;
+    expect(splitMarkdown(source).footnotes?.chunkRefs.flat()).toEqual(["b"]);
+  });
+
   it("keeps every byte when a quoted definition is nested too deeply to parse", () => {
     const source = `Real[^b]\n\n${"lead ".repeat(900).trimEnd()}\n\n# Notes\n\n${"> ".repeat(8000)}[^b]: note`;
     const { chunks, footnotes } = splitMarkdown(source);
@@ -1033,7 +1038,7 @@ describe("chunked Markdown footnotes", () => {
       "",
       `[^c] ${"<!-- ](<".repeat(16_000)}`,
       "",
-      "Literal ](see[^b]) but [link](x[^a]), [link]([^a]\u00a0), and [link]([^b]<) are destinations.",
+      "Literal ](see[^b]) but [link](x[^a]), [link]([^a]\u00a0), [link](x[^c]\u0000), and [link]([^b]<) are destinations.",
       "",
       "x\n\t[^a]:",
       "",
@@ -1303,6 +1308,7 @@ describe("chunked Markdown footnotes", () => {
     ["a continued quote line", "> `open\n> Quote[^a]`"],
     ["a list marker that cannot interrupt", "`open\n2. Item[^a]`"],
     ["a list paragraph after a quote", "> x\n2. `[^a]\n   3. `"],
+    ["a list marker after a quote and a definition", "> x\n[^n]: note\n\n`[^a]\n2. `"],
   ])("keeps code spans paired across %s", (_name, block) => {
     const text = [
       `Filler ${"x".repeat(4100)}`,

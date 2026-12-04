@@ -365,7 +365,8 @@ function linkDestinationEnd(text: string, start: number): number {
   for (; j < text.length; j++) {
     const c = text[j]!;
     if (c === ")") return j;
-    if (c === "(" || /[\x00-\x20\x7f]/.test(c)) return -1;
+    // Parsing turns NUL into U+FFFD, which a destination may contain.
+    if (c === "(" || /[\x01-\x20\x7f]/.test(c)) return -1;
     if (c === "\\") j++;
   }
   return -1;
@@ -924,6 +925,7 @@ function splitMarkdownBlocks(
   let containedFootnoteEnd = -1;
   let containedFootnotes = new Map<number, number>();
   let containedFootnotesParsedThrough = -1;
+  let containedFootnotesSkipped = false;
   let pendingFootnoteBlanks: string[] = [];
 
   const finishFootnoteDef = () => {
@@ -1004,6 +1006,7 @@ function splitMarkdownBlocks(
     }
     const dedented = indent < listContentIndent;
     let handledAsFootnote = false;
+    let skippedContainedFootnote = false;
     let interruptedFootnote = false;
     let closedBlock = false;
     let plainProse = false;
@@ -1131,10 +1134,10 @@ function splitMarkdownBlocks(
               start = lineIndex;
               while (start > flowStart && CONTAINER_MARKERS.test(sourceLines[start - 1]!)) start--;
             }
-            containedFootnotes =
-              charsFrom(start) <= SHARED_FOOTNOTES_MAX_CHARS
-                ? readContainedFootnotes(sourceLines.slice(start, end), start)
-                : new Map();
+            containedFootnotesSkipped = charsFrom(start) > SHARED_FOOTNOTES_MAX_CHARS;
+            containedFootnotes = containedFootnotesSkipped
+              ? new Map()
+              : readContainedFootnotes(sourceLines.slice(start, end), start);
             containedFootnotesParsedThrough = end - 1;
           }
           const containedEnd = containedFootnotes.get(lineIndex);
@@ -1142,6 +1145,7 @@ function splitMarkdownBlocks(
             fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(containerMarkers.length));
             containedFootnoteEnd = containedEnd;
           }
+          skippedContainedFootnote = containedFootnotesSkipped;
         }
         if (fnMatch) {
           const label = fnMatch[1]!;
@@ -1162,6 +1166,7 @@ function splitMarkdownBlocks(
             nestedListIndents.length = 0;
           }
           paragraphOpen = false;
+          afterQuote = false;
           openedStandaloneBlock = false;
           handledAsFootnote = true;
         } else {
@@ -1418,6 +1423,7 @@ function splitMarkdownBlocks(
             !inIndentedCode &&
             !isDefinition &&
             !containedFootnote &&
+            !skippedContainedFootnote &&
             !BLANK_LINE.test(line) &&
             !isSpanningBlockOpen(line)
           ) {
