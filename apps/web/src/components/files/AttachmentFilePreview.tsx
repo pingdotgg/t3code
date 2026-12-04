@@ -443,7 +443,7 @@ export function AttachmentFilePreview(props: {
         )}
       </p>
       {revealLabel ? (
-        <Button variant="outline" size="sm" className="mt-3" onClick={reveal}>
+        <Button type="button" variant="secondary" size="sm" className="mt-3" onClick={reveal}>
           <FolderOpenIcon />
           {revealLabel}
         </Button>
