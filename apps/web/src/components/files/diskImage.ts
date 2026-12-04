@@ -204,7 +204,12 @@ async function inflate(input: Uint8Array<ArrayBuffer>, outputLength: number) {
   return output;
 }
 
-function parseBlockTable(name: string, table: Uint8Array, dataForkOffset: number): Partition {
+function parseBlockTable(
+  name: string,
+  table: Uint8Array,
+  dataForkOffset: number,
+  sourceSize: number,
+): Partition {
   const view = viewOf(table);
   if (table.length < 204 || ascii(table, 0, 4) !== "mish") throw damaged();
   const dataOffset = u64(view, 24);
@@ -218,15 +223,28 @@ function parseBlockTable(name: string, table: Uint8Array, dataForkOffset: number
     if (type === CHUNK_END) break;
     const length = u64(view, at + 16) * SECTOR;
     if (length === 0) continue;
-    // Zero and free runs are never materialized, so only stored chunks need a size bound.
-    if (length > MAX_CHUNK_BYTES && type !== CHUNK_ZERO && type !== CHUNK_IGNORE) throw damaged();
-    chunks.push({
-      type,
-      start: u64(view, at + 8) * SECTOR,
-      length,
-      compressedOffset: dataForkOffset + dataOffset + u64(view, at + 24),
-      compressedLength: u64(view, at + 32),
-    });
+    const start = u64(view, at + 8) * SECTOR;
+    const compressedOffset = dataForkOffset + dataOffset + u64(view, at + 24);
+    const compressedLength = u64(view, at + 32);
+    if (
+      !Number.isSafeInteger(start + length) ||
+      !Number.isSafeInteger(compressedOffset + compressedLength)
+    )
+      throw damaged();
+    // Zero, free and raw runs are never materialized whole, so only compressed chunks need a size bound.
+    if (
+      length > MAX_CHUNK_BYTES &&
+      type !== CHUNK_ZERO &&
+      type !== CHUNK_IGNORE &&
+      type !== CHUNK_RAW
+    )
+      throw damaged();
+    if (
+      type === CHUNK_RAW &&
+      (compressedLength !== length || compressedOffset + compressedLength > sourceSize)
+    )
+      throw damaged();
+    chunks.push({ type, start, length, compressedOffset, compressedLength });
   }
   chunks.sort((a, b) => a.start - b.start);
   // Overlapping chunks would let one small read decompress the same range many times over.
@@ -255,7 +273,7 @@ const unescapeXml = (text: string) =>
   );
 
 /** Reads the `blkx` partitions from the UDIF property list; workers have no DOMParser. */
-function parsePartitions(plist: string, dataForkOffset: number): Partition[] {
+function parsePartitions(plist: string, dataForkOffset: number, sourceSize: number): Partition[] {
   const key = plist.indexOf("<key>blkx</key>");
   if (key < 0) throw damaged();
   const start = plist.indexOf("<array>", key);
@@ -277,7 +295,7 @@ function parsePartitions(plist: string, dataForkOffset: number): Partition[] {
     } catch {
       throw damaged();
     }
-    partitions.push(parseBlockTable(unescapeXml(name), table, dataForkOffset));
+    partitions.push(parseBlockTable(unescapeXml(name), table, dataForkOffset, sourceSize));
   }
   if (partitions.length === 0) throw damaged();
   return partitions;
@@ -299,11 +317,26 @@ class PartitionReader {
 
   async read(offset: number, length: number): Promise<Uint8Array<ArrayBuffer>> {
     if (offset < 0 || length < 0 || offset + length > this.size) throw damaged();
-    const output = new Uint8Array(length);
     const end = offset + length;
-    const chunks = this.partition.chunks.filter(
+    const matched = this.partition.chunks.filter(
       (chunk) => chunk.start < end && chunk.start + chunk.length > offset,
     );
+    const only = matched.length === 1 ? matched[0] : undefined;
+    if (only?.type === CHUNK_RAW && only.start <= offset && only.start + only.length >= end)
+      return this.source.read(only.compressedOffset + (offset - only.start), length);
+    const chunks = matched.map((chunk) => {
+      if (chunk.type !== CHUNK_RAW) return chunk;
+      const from = Math.max(offset, chunk.start);
+      const to = Math.min(end, chunk.start + chunk.length);
+      return {
+        type: CHUNK_RAW,
+        start: from,
+        length: to - from,
+        compressedOffset: chunk.compressedOffset + (from - chunk.start),
+        compressedLength: to - from,
+      };
+    });
+    const output = new Uint8Array(length);
     // Hold this read's chunks: loading the rest may evict cached ones before the copy.
     const held = new Map<Chunk, Uint8Array<ArrayBuffer>>();
     for (const chunk of chunks) {
@@ -331,7 +364,7 @@ class PartitionReader {
     for (const chunk of stored)
       if (chunk.type !== CHUNK_RAW && chunk.type !== CHUNK_ZLIB && chunk.type !== CHUNK_ADC)
         throw new PreviewError({ code: "disk-image-compression-unsupported" });
-    // Adjacent compressed chunks share one request.
+    // Adjacent stored chunks share one request.
     const sorted = stored.toSorted((a, b) => a.compressedOffset - b.compressedOffset);
     const groups: Chunk[][] = [];
     for (const chunk of sorted) {
@@ -361,15 +394,14 @@ class PartitionReader {
           chunk.compressedOffset - base,
           chunk.compressedOffset - base + chunk.compressedLength,
         );
-        if (chunk.type === CHUNK_RAW && input.length !== chunk.length) throw damaged();
         const output =
           chunk.type === CHUNK_RAW
-            ? input.slice()
+            ? input
             : chunk.type === CHUNK_ADC
               ? decompressAdc(input, chunk.length)
               : await inflate(input.slice(), chunk.length);
         into.set(chunk, output);
-        this.remember(chunk, output);
+        if (chunk.type !== CHUNK_RAW) this.remember(chunk, output);
       }
     }
   }
@@ -552,7 +584,7 @@ export async function listDiskImage(source: ByteSource): Promise<DiskImageListin
   if (plistLength > MAX_PLIST_BYTES) throw new PreviewError({ code: "archive-metadata-too-large" });
   if (plistOffset + plistLength > source.size) throw damaged();
   const plist = new TextDecoder().decode(await source.read(plistOffset, plistLength));
-  const partitions = parsePartitions(plist, u64(trailerView, 24));
+  const partitions = parsePartitions(plist, u64(trailerView, 24), source.size);
   let apfs = false;
   for (const partition of partitions) {
     // UDIF names end in "(<type> : <index>)"; inspect the type so volume labels are not skipped.
