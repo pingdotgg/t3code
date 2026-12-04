@@ -100,7 +100,7 @@ export function LinearIssueLaunchBar({
     if (opened === null) {
       toastManager.add({
         type: "error",
-        title: m(msg("Could not open a chat for {displayKey}"), { displayKey: detail.displayKey }),
+        title: m(msg`Could not open a chat for ${{ displayKey: detail.displayKey }}`),
         description: m(msg("Try again from the project, or open a thread first.")),
       });
       return;
@@ -119,10 +119,10 @@ export function LinearIssueLaunchBar({
             if (next) pick(next as ProjectId);
           }}
         >
-          <SelectTrigger aria-label={gt("Project to start in")} className="w-48" size="sm">
+          <SelectTrigger aria-label={gt`Project to start in`} className="w-48" size="sm">
             <SelectValue>
               {projects.find((project) => project.id === target.projectId)?.title ??
-                gt("Choose a project")}
+                gt`Choose a project`}
             </SelectValue>
           </SelectTrigger>
           <SelectPopup>
@@ -148,9 +148,7 @@ export function LinearIssueLaunchBar({
         <Menu>
           <MenuTrigger
             disabled={launchDetail === null}
-            render={
-              <Button size="icon-sm" variant="outline" aria-label={gt("More ways to start")} />
-            }
+            render={<Button size="icon-sm" variant="outline" aria-label={gt`More ways to start`} />}
           >
             <ChevronDownIcon aria-hidden />
           </MenuTrigger>
@@ -249,7 +247,7 @@ export function LinearIssueRelations({
     rows.push({
       key: "project",
       icon: <FolderKanbanIcon className="size-3.5" />,
-      label: gt("Project"),
+      label: gt`Project`,
       value: (
         <span className="min-w-0 truncate">
           {containers.map((container) => container.name).join(" › ")}
@@ -261,7 +259,7 @@ export function LinearIssueRelations({
     rows.push({
       key: "branch",
       icon: <GitBranchIcon className="size-3.5" />,
-      label: gt("Branch", { $context: "git branch" }),
+      label: gt({ context: "git branch" })`Branch`,
       value: <span className="min-w-0 truncate font-mono text-xs">{detail.branchName}</span>,
     });
   }
@@ -269,7 +267,7 @@ export function LinearIssueRelations({
     rows.push({
       key: "priority",
       icon: <SignalIcon className="size-3.5" />,
-      label: gt("Priority"),
+      label: gt`Priority`,
       value: <span className="min-w-0 truncate">{detail.priorityLabel}</span>,
     });
   }
@@ -277,25 +275,25 @@ export function LinearIssueRelations({
   const groups: Array<[string, string, ReactNode, ReadonlyArray<IssueRelatedRef>]> = [
     [
       "parent",
-      gt("Parent", { $context: "parent issue" }),
+      gt({ context: "parent issue" })`Parent`,
       <CornerLeftUpIcon key="parent" className="size-3.5" />,
       detail.parent ? [detail.parent] : [],
     ],
     [
       "sub-issues",
-      gt("Sub-issues"),
+      gt`Sub-issues`,
       <ListTreeIcon key="sub" className="size-3.5" />,
       detail.subIssues ?? [],
     ],
     [
       "blocked-by",
-      gt("Blocked by"),
+      gt`Blocked by`,
       <OctagonAlertIcon key="by" className="size-3.5" />,
       sortBlockers(detail.blockedBy ?? []),
     ],
     [
       "blocking",
-      gt("Blocking", { $context: "issues this issue blocks" }),
+      gt({ context: "issues this issue blocks" })`Blocking`,
       <HandIcon key="blocking" className="size-3.5" />,
       detail.blocks ?? [],
     ],

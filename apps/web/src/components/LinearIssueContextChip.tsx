@@ -108,7 +108,7 @@ function LinearIssuePreview({ record }: { readonly record: LinearIssueContextRec
           {record.comments.slice(-2).map((comment) => (
             <div key={comment.createdAt + (comment.author ?? "")} className="line-clamp-2">
               <span className="font-medium">
-                {comment.author ?? gt("Unknown", { $context: "comment author" })}
+                {comment.author ?? gt({ context: "comment author" })`Unknown`}
               </span>{" "}
               <span className="text-muted-foreground">{comment.body.trim()}</span>
             </div>
@@ -139,10 +139,7 @@ export function LinearIssueContextChip(props: {
             kind="linear-issue"
             tabIndex={0}
             render={<a href={record.url} target="_blank" rel="noreferrer" />}
-            aria-label={gt("Linear issue, {identifier}: {title}", {
-              identifier: record.identifier,
-              title: record.title,
-            })}
+            aria-label={gt`Linear issue, ${{ identifier: record.identifier }}: ${{ title: record.title }}`}
             data-markdown-copy={props.copyMarkdown}
             className="no-underline"
           >

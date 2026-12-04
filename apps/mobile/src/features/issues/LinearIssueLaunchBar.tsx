@@ -97,8 +97,8 @@ export function LinearIssueLaunchBar(props: {
       })
       .catch((error: unknown) =>
         Dialog.alert(
-          gt("Could not start a chat"),
-          error instanceof Error ? error.message : gt("The draft could not be created."),
+          gt`Could not start a chat`,
+          error instanceof Error ? error.message : gt`The draft could not be created.`,
         ),
       )
       .finally(() => {
@@ -111,7 +111,7 @@ export function LinearIssueLaunchBar(props: {
     <View className="gap-2">
       {target.bound ? null : (
         <Menu
-          title={gt("Start in project")}
+          title={gt`Start in project`}
           actions={projects.map((project) => ({
             id: project.id,
             title: project.title,
@@ -121,33 +121,33 @@ export function LinearIssueLaunchBar(props: {
         >
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel={gt("Project to start in")}
+            accessibilityLabel={gt`Project to start in`}
             className="min-h-11 flex-row items-center gap-2 rounded-xl bg-grouped-card px-3 active:opacity-70"
           >
             <SymbolView name="folder.fill" size={14} tintColorClassName="accent-icon-muted" />
             <Text className="min-w-0 flex-1 text-sm" numberOfLines={1}>
               {projects.find((project) => project.id === launchProjectId)?.title ??
-                gt("Choose a project to start in")}
+                gt`Choose a project to start in`}
             </Text>
             <SymbolView name="chevron.down" size={12} tintColorClassName="accent-icon-muted" />
           </Pressable>
         </Menu>
       )}
       <SplitButton
-        label={gt("Start chat")}
+        label={gt`Start chat`}
         icon="plus.bubble"
         loading={startingChat}
         disabled={startingChat || launchProjectId === null}
         onPress={() => startChat("worktree")}
-        menuTitle={gt("Start chat in")}
+        menuTitle={gt`Start chat in`}
         actions={[
           {
             id: "worktree",
             title: detail.branchName
-              ? gt("New worktree · {branch}", { branch: detail.branchName })
-              : gt("New worktree"),
+              ? gt`New worktree · ${{ branch: detail.branchName }}`
+              : gt`New worktree`,
           },
-          { id: "local", title: gt("Local checkout") },
+          { id: "local", title: gt`Local checkout` },
         ]}
         onPressAction={(id) => {
           if (id === "worktree" || id === "local") startChat(id);
@@ -155,7 +155,7 @@ export function LinearIssueLaunchBar(props: {
       />
       {canRunPipeline ? (
         <Button
-          label={gt("Run pipeline")}
+          label={gt`Run pipeline`}
           icon="point.3.connected.trianglepath.dotted"
           tone="secondary"
           fullWidth

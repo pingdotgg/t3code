@@ -155,8 +155,8 @@ function IssueBrowseTeams(props: {
     <View className="flex-1 bg-screen">
       {props.header === undefined ? (
         <AppBar
-          title={gt("Projects")}
-          subtitle={gt("Choose a team")}
+          title={gt`Projects`}
+          subtitle={gt`Choose a team`}
           onBack={() => navigation.goBack()}
         />
       ) : null}
@@ -170,12 +170,10 @@ function IssueBrowseTeams(props: {
           <AppActivityIndicator className="my-12" colorClassName="accent-icon" />
         ) : props.teams.length === 0 ? (
           <EmptyState
-            title={props.error ? gt("Couldn't load teams") : gt("Nothing to browse")}
+            title={props.error ? gt`Couldn't load teams` : gt`Nothing to browse`}
             detail={
               props.error ??
-              gt(
-                "Connect Linear in a computer's Settings → Source control & issues to browse its teams.",
-              )
+              gt`Connect Linear in a computer's Settings → Source control & issues to browse its teams.`
             }
             variant="plain"
           />
@@ -186,7 +184,7 @@ function IssueBrowseTeams(props: {
             icon="person.2"
             title={team.name ?? team.scope}
             detail={teamDetail(team, several ? environments : null)}
-            accessibilityLabel={gt("Team {team}", { team: team.name ?? team.scope })}
+            accessibilityLabel={gt`Team ${{ team: team.name ?? team.scope }}`}
             onPress={() => navigation.dispatch(StackActions.push("IssueBrowse", { team }))}
           />
         ))}
@@ -275,7 +273,7 @@ function IssueBrowseLevel(props: {
         seed: first,
         entries: held?.entries ?? [],
         cursor: nextCursor,
-        error: failure instanceof Error ? failure.message : gt("The next page failed."),
+        error: failure instanceof Error ? failure.message : gt`The next page failed.`,
       });
       return;
     }
@@ -336,7 +334,7 @@ function IssueBrowseLevel(props: {
             container
               ? [
                   {
-                    title: gt("Issue state"),
+                    title: gt`Issue state`,
                     icon:
                       state === "open"
                         ? "line.3.horizontal.decrease.circle"
@@ -367,7 +365,7 @@ function IssueBrowseLevel(props: {
         {!first ? (
           query.error && !query.isPending ? (
             <EmptyState
-              title={project ? gt("Couldn't load this project") : gt("Couldn't load projects")}
+              title={project ? gt`Couldn't load this project` : gt`Couldn't load projects`}
               detail={query.error}
               variant="plain"
             />
@@ -406,16 +404,16 @@ function IssueBrowseLevel(props: {
               <View>
                 <View className="px-4 pb-1">
                   <PullRequestSectionHeading>
-                    {milestone ? gt("Issues") : gt("No milestone")}
+                    {milestone ? gt`Issues` : gt`No milestone`}
                   </PullRequestSectionHeading>
                 </View>
                 {nested.length === 0 ? (
                   <Text className="px-4 py-2 text-sm text-foreground-muted">
                     {state === "open"
-                      ? gt("No open issues here.")
+                      ? gt`No open issues here.`
                       : state === "closed"
-                        ? gt("No closed issues here.")
-                        : gt("No issues here.")}
+                        ? gt`No closed issues here.`
+                        : gt`No issues here.`}
                   </Text>
                 ) : null}
                 {nested.map(({ entry, depth }) => (
@@ -438,12 +436,12 @@ function IssueBrowseLevel(props: {
                     {loadingMore ? (
                       <AppActivityIndicator
                         colorClassName="accent-icon"
-                        accessibilityLabel={gt("Loading more issues")}
+                        accessibilityLabel={gt`Loading more issues`}
                       />
                     ) : (
                       <Button
-                        label={held?.error ? gt("Try again") : gt("Load more")}
-                        accessibilityLabel={gt("Load more issues")}
+                        label={held?.error ? gt`Try again` : gt`Load more`}
+                        accessibilityLabel={gt`Load more issues`}
                         onPress={() => void loadMore()}
                       />
                     )}
@@ -452,8 +450,8 @@ function IssueBrowseLevel(props: {
               </View>
             ) : active.length === 0 && completed.length === 0 ? (
               <EmptyState
-                title={gt("No projects")}
-                detail={gt("{team} has no projects yet.", { team: teamName })}
+                title={gt`No projects`}
+                detail={gt`${{ team: teamName }} has no projects yet.`}
                 variant="plain"
               />
             ) : null}

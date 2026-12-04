@@ -60,9 +60,12 @@ export const IssueListRow = memo(function IssueListRow(props: {
                 },
               )}`
             : null,
-          props.blocked ? gt("blocked", { $context: "issue state" }) : null,
+          props.blocked ? gt({ context: "issue state" })`blocked` : null,
           subIssueCount
-            ? gt("{count, plural, other {{count} sub-issues}}", { count: subIssueCount })
+            ? gt`${plural(
+                { count: subIssueCount },
+                { other: part`${{ count: subIssueCount }} sub-issues` },
+              )}`
             : null,
         ]
           .filter(Boolean)
@@ -120,7 +123,7 @@ export const IssueListRow = memo(function IssueListRow(props: {
               </View>
               {props.blocked ? (
                 <Text className="shrink-0 rounded-full bg-danger/15 px-1.5 text-2xs font-t3-medium text-danger-foreground">
-                  {gt("Blocked", { $context: "issue status badge" })}
+                  {gt({ context: "issue status badge" })`Blocked`}
                 </Text>
               ) : null}
               {subIssueCount > 0 ? (
