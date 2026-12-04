@@ -4,6 +4,8 @@ import { Story } from "effect/ui/testing";
 import { assert, it, layer } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
+import { FetchHttpClient } from "effect/http";
 
 import {
   AskBinary,
@@ -98,3 +100,61 @@ layer(AskBinary.layer.pipe(Layer.provide(FakeWorker)))("AskBinary", (it) => {
     }),
   );
 });
+
+/** A worker that lists a disk image from its URL, reading only the ranges it needs. */
+const DiskImageWorker = Layer.succeed(BinaryWorker, {
+  host: {
+    start: Effect.void,
+    stop: Effect.void,
+    ask: (request) =>
+      "src" in request
+        ? Effect.succeed({
+            type: "archive",
+            volume: "Installer",
+            sizeBytes: 4_000_000_000,
+            entries: [
+              { path: "App.app", size: 0, modified: null, directory: true },
+              {
+                path: "Applications",
+                size: 0,
+                modified: null,
+                directory: false,
+                link: "/Applications",
+              },
+            ],
+          })
+        : Effect.die("a disk image is not downloaded whole"),
+  },
+  showEntry: () => Effect.succeed({ kind: "unsupported" }),
+  closeEntry: Effect.void,
+});
+
+layer(OpenBinary.layer.pipe(Layer.provide(DiskImageWorker), Layer.provide(FetchHttpClient.layer)))(
+  "OpenBinary",
+  (it) => {
+    it.effect("lists a .dmg from its URL with its volume name and size", () =>
+      Effect.gen(function* () {
+        const messages = yield* Stream.runCollect(
+          OpenBinary.make({ url: "/files/Installer.dmg", name: "Installer.dmg", kind: "archive" })
+            .stream,
+        );
+        assert.deepStrictEqual(Array.from(messages), [
+          BinaryPreviewMessage.LoadedFile({ sizeBytes: 4_000_000_000 }),
+          BinaryPreviewMessage.ReceivedArchive({
+            volume: "Installer",
+            entries: [
+              { path: "App.app", size: 0, modified: null, directory: true },
+              {
+                path: "Applications",
+                size: 0,
+                modified: null,
+                directory: false,
+                link: "/Applications",
+              },
+            ],
+          }),
+        ]);
+      }),
+    );
+  },
+);

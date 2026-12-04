@@ -48,6 +48,8 @@ const ArchiveEntry = Schema.Struct({
   size: Schema.Number,
   modified: Schema.NullOr(Schema.String),
   directory: Schema.Boolean,
+  /** Where a symbolic link points, when the format records it. */
+  link: Schema.optional(Schema.String),
 });
 type ArchiveEntry = typeof ArchiveEntry.Type;
 
@@ -77,7 +79,12 @@ type WorkerRequest = typeof WorkerRequest.Type;
 type WorkerResult =
   | { readonly type: "password"; readonly incorrect: boolean }
   | ({ readonly type: "error" } & PreviewFailure)
-  | { readonly type: "archive"; readonly entries: ReadonlyArray<ArchiveEntry> }
+  | {
+      readonly type: "archive";
+      readonly entries: ReadonlyArray<ArchiveEntry>;
+      readonly volume?: string;
+      readonly sizeBytes?: number;
+    }
   | { readonly type: "entry"; readonly path: string; readonly bytes: Uint8Array<ArrayBuffer> }
   | { readonly type: "sqlite"; readonly tables: ReadonlyArray<typeof Table.Type> }
   | ({ readonly type: "rows" } & typeof Rows.Type);
@@ -93,6 +100,8 @@ type BinaryPreviewProps = typeof BinaryPreviewProps.Type;
 const BinaryPreviewModel = Schema.Struct({
   sizeBytes: Schema.NullOr(Schema.Number),
   archive: Schema.NullOr(Schema.Array(ArchiveEntry)),
+  /** A disk image's volume name, which labels its root folder. */
+  volume: Schema.NullOr(Schema.String),
   tables: Schema.NullOr(Schema.Array(Table)),
   rows: Schema.NullOr(Rows),
   entry: Schema.NullOr(Schema.Struct({ path: Schema.String, view: EntryView })),
@@ -116,7 +125,7 @@ export const BinaryPreviewMessage = UiSchema.TaggedEnum({
   LoadedFile: { sizeBytes: Schema.Number },
   RequestedPassword: { incorrect: Schema.Boolean },
   FailedPreview: { failure: PreviewFailure },
-  ReceivedArchive: { entries: Schema.Array(ArchiveEntry) },
+  ReceivedArchive: { entries: Schema.Array(ArchiveEntry), volume: Schema.optional(Schema.String) },
   ReceivedDatabase: { tables: Schema.Array(Table) },
   ReceivedRows: { rows: Rows },
   ReceivedEntry: { path: Schema.String, view: EntryView },
@@ -134,6 +143,7 @@ type BinaryPreviewMessage = typeof BinaryPreviewMessage.Type;
 const initialModel: BinaryPreviewModel = {
   sizeBytes: null,
   archive: null,
+  volume: null,
   tables: null,
   rows: null,
   entry: null,
@@ -228,12 +238,20 @@ export class BinaryWorker extends Context.Service<
   );
 }
 
-type OpenRequest = {
-  readonly type: "open";
-  readonly name: string;
-  readonly kind: "archive" | "sqlite";
-  readonly bytes: ArrayBuffer;
-};
+type OpenRequest =
+  | {
+      readonly type: "open";
+      readonly name: string;
+      readonly kind: "archive" | "sqlite";
+      readonly bytes: ArrayBuffer;
+    }
+  // Disk images run to gigabytes, so the worker reads only the ranges it needs.
+  | {
+      readonly type: "open";
+      readonly name: string;
+      readonly kind: "archive";
+      readonly src: string;
+    };
 
 const replyMessage = (
   worker: BinaryWorker["Service"],
@@ -249,7 +267,12 @@ const replyMessage = (
       return Effect.succeed(BinaryPreviewMessage.FailedPreview({ failure }));
     }
     case "archive":
-      return Effect.succeed(BinaryPreviewMessage.ReceivedArchive({ entries: result.entries }));
+      return Effect.succeed(
+        BinaryPreviewMessage.ReceivedArchive({
+          entries: result.entries,
+          ...(result.volume === undefined ? {} : { volume: result.volume }),
+        }),
+      );
     case "sqlite":
       return Effect.succeed(BinaryPreviewMessage.ReceivedDatabase({ tables: result.tables }));
     case "rows": {
@@ -293,6 +316,18 @@ export class OpenBinary extends Command.Service<OpenBinary>()("t3/files/OpenBina
         Stream.unwrap(
           Effect.gen(function* () {
             yield* worker.host.start;
+            if (kind === "archive" && /\.dmg$/i.test(name)) {
+              const result = yield* worker.host.ask(
+                { type: "open", name, kind, src: url },
+                { answers: opens, timeout: "30 seconds" },
+              );
+              const listed = yield* replyMessage(worker, result);
+              return Stream.fromIterable(
+                result.type === "archive" && result.sizeBytes !== undefined
+                  ? [BinaryPreviewMessage.LoadedFile({ sizeBytes: result.sizeBytes }), listed]
+                  : [listed],
+              );
+            }
             const bytes = yield* readPreviewBytes(url, ARCHIVE_MAX_BYTES, "file-too-large").pipe(
               Effect.provideService(HttpClient.HttpClient, http),
             );
@@ -395,6 +430,7 @@ interface FolderRow {
   directory: boolean;
   size: number;
   modified: string | null;
+  link?: string | undefined;
 }
 
 /** The current folder's rows, with directories summing their contents' sizes, as apps/web. */
@@ -427,6 +463,7 @@ function folderRows(entries: ReadonlyArray<ArchiveEntry>, folder: string) {
         directory,
         size: item.size,
         modified: item.modified,
+        link: directory ? undefined : item.link,
       });
     }
   }
@@ -447,7 +484,8 @@ export const BinaryPreviewNoDeps = Html.component({
     RequestedPassword: ($, { incorrect }) =>
       $.evolve({ busy: false, incorrectPassword: incorrect }),
     FailedPreview: ($, { failure }) => $.evolve({ busy: false, error: failure }),
-    ReceivedArchive: ($, { entries }) => $.evolve({ busy: false, archive: entries }),
+    ReceivedArchive: ($, { entries, volume }) =>
+      $.evolve({ busy: false, archive: entries, volume: volume ?? null }),
     ReceivedDatabase: ($, { tables }) => {
       const first = tables[0];
       if (first === undefined) return $.evolve({ busy: false, tables });
@@ -552,7 +590,10 @@ export const BinaryPreviewNoDeps = Html.component({
               ).ref(ArchiveBackRef),
               h.span
                 .class("min-w-0 flex-1 truncate")
-                .children(model.selectedPath ?? (model.folder || m(msg("Archive contents")))),
+                .children(
+                  model.selectedPath ??
+                    (model.folder || model.volume || m(msg("Archive contents"))),
+                ),
               h.span
                 .class("shrink-0 text-muted-foreground")
                 .children(
@@ -736,6 +777,11 @@ export const BinaryPreviewNoDeps = Html.component({
                               "size-4 shrink-0 text-muted-foreground",
                             ),
                             h.span.class("truncate").children(item.path.slice(model.folder.length)),
+                            item.link
+                              ? h.span
+                                  .class("min-w-0 shrink-[4] truncate text-muted-foreground")
+                                  .children(`→ ${item.link}`)
+                              : null,
                           ),
                       ),
                       h.td
