@@ -282,25 +282,31 @@ export function SmartCleanupPage() {
                       </button>
                       {open ? (
                         <ul className="divide-y border-y">
-                          {entries.slice(0, pages[bucket] ?? SECTION_PAGE).map((entry) => (
-                            <SmartCleanupRowView
-                              key={entry.key}
-                              entry={entry}
-                              expanded={expanded}
-                              onToggleExpanded={toggleExpanded}
-                              place={[
-                                entry.parentTitle === null
-                                  ? undefined
-                                  : gt`Part of ${{ parent: entry.parentTitle }}`,
-                                projectTitles.get(projectKey(entry)),
-                                view.environments.length > 1
-                                  ? hostLabel(entry.environmentId)
-                                  : undefined,
-                              ]
-                                .filter((part) => part !== undefined)
-                                .join(" · ")}
-                            />
-                          ))}
+                          {entries
+                            // A row with open evidence stays listed past the page.
+                            .filter(
+                              (entry, index) =>
+                                index < (pages[bucket] ?? SECTION_PAGE) || expanded.has(entry.key),
+                            )
+                            .map((entry) => (
+                              <SmartCleanupRowView
+                                key={entry.key}
+                                entry={entry}
+                                expanded={expanded}
+                                onToggleExpanded={toggleExpanded}
+                                place={[
+                                  entry.parentTitle === null
+                                    ? undefined
+                                    : gt`Part of ${{ parent: entry.parentTitle }}`,
+                                  projectTitles.get(projectKey(entry)),
+                                  view.environments.length > 1
+                                    ? hostLabel(entry.environmentId)
+                                    : undefined,
+                                ]
+                                  .filter((part) => part !== undefined)
+                                  .join(" · ")}
+                              />
+                            ))}
                         </ul>
                       ) : null}
                       {open && entries.length > (pages[bucket] ?? SECTION_PAGE) ? (

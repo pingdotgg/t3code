@@ -135,23 +135,34 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
   const decide = (): {
     readonly reason: SmartCleanupReason;
     readonly at?: DateTime.Utc | null | undefined;
-    /** The pull request the reason is about, when a thread links more than one. */
+    /** The pull request the reason is about. */
     readonly link?: (typeof links)[number] | undefined;
   } => {
     if (thread.handoff?.state === "departed") return { reason: "moved" };
+    // The snooze rule reads the shell, which can show a cancelled follow-up in front of the
+    // failed run. Given the failure itself, one that came after the snooze still wakes the thread.
+    const failedRunAt = input.openWork?.failedRunAt ?? null;
+    const snoozed = isSnoozed(
+      failedRunAt === null
+        ? thread
+        : { ...thread, status: "failed", latestRunCompletedAt: failedRunAt },
+      nowMs,
+    );
     const request = thread.pendingRuntimeRequest;
     // A snooze that outlasts a question means the user chose to answer it later. A run blocked
-    // on that question only waits; one that asked without blocking is still at work.
-    const snoozedRequest = request !== null && isSnoozed(thread, nowMs);
-    const runWaitsOnSnooze = snoozedRequest && request.blocking !== false;
+    // on that question only waits. One that asked without a wait is still at work: an async
+    // question, or a link card, which the shell lists as blocking.
+    const snoozedRequest = request !== null && snoozed;
+    const runWaitsOnSnooze =
+      snoozedRequest && request.blocking !== false && request.id !== input.openWork?.linkRequestId;
     if (request !== null && !snoozedRequest) {
       return {
         reason: request.kind === "user_input" ? "question" : "approval",
         at: request.createdAt,
       };
     }
-    // A move, feedback or link card outlives its run, and no pending request records it.
-    if (input.openWork?.waitingCard === true && !isSnoozed(thread, nowMs)) {
+    // A move or feedback card outlives its run, and no pending request records it.
+    if (input.openWork?.waitingCard === true && !snoozed) {
       return { reason: "approval" };
     }
     if ((thread.pendingGuestMessageCount ?? 0) > 0) return { reason: "guest_message" };
@@ -187,14 +198,14 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     ) {
       return { reason: "usage_limit_reset", at: parseUtc(recovery.resetAt) };
     }
-    // Before a failure: `isSnoozed` is false when the failure came after the snooze.
-    if (isSnoozed(thread, nowMs)) return { reason: "snoozed", at: thread.snoozedUntil };
-    // The shell shows a cancelled follow-up, not the failed run before it.
-    if (thread.status === "failed" || input.openWork?.failedRun === true) {
-      return thread.status === "failed" && thread.lastErrorClass === "usage_limit"
+    // Before a failure: a snooze set after it holds, and one set before it does not.
+    if (snoozed) return { reason: "snoozed", at: thread.snoozedUntil };
+    if (thread.status === "failed") {
+      return thread.lastErrorClass === "usage_limit"
         ? { reason: "usage_limit", at: parseUtc(thread.usageLimitResetAt) }
         : { reason: "failed", at: thread.latestRunCompletedAt };
     }
+    if (failedRunAt !== null) return { reason: "failed", at: failedRunAt };
     // A held message starts only when the user sends it.
     if (input.openWork?.heldRun === true) return { reason: "queue_held" };
     // A subagent (local, or delegated from a linked machine), side chat or workflow step settles
@@ -267,6 +278,6 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     requestAt,
     resultAt: thread.latestRunCompletedAt ?? null,
     pullRequests: links.map((entry) => entry.view),
-    ...(link === undefined || links.length < 2 ? {} : { reasonPullRequestUrl: link.view.url }),
+    ...(link === undefined ? {} : { reasonPullRequestUrl: link.view.url }),
   };
 }

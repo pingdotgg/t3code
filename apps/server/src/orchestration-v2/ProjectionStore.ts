@@ -238,10 +238,15 @@ export interface ProjectionOpenWorkFacts {
   /** A queued run that waits for the user. */
   readonly heldRun: boolean;
   readonly liveRun: boolean;
-  /** The run that ended last failed. */
-  readonly failedRun: boolean;
-  /** A move, feedback or link card waits for the user's answer. No run holds these. */
+  /** When the run that ended last failed. Null when it did not fail. */
+  readonly failedRunAt: DateTime.Utc | null;
+  /** A move or feedback card waits for the user's answer. No run holds these. */
   readonly waitingCard: boolean;
+  /**
+   * The newest waiting link card, by the id the shell gives it as a pending request. The shell
+   * decides if it still asks; this only tells that request apart from one a run waits on.
+   */
+  readonly linkRequestId: RuntimeRequestId | null;
   readonly request: { readonly messageId: MessageId; readonly at: DateTime.Utc } | null;
 }
 
@@ -9510,8 +9515,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly queued_run: number;
         readonly held_run: number;
         readonly live_run: number;
-        readonly failed_run: number;
+        readonly failed_run_at: string | null;
         readonly waiting_card: number;
+        readonly link_card_id: string | null;
         readonly request_message_id: string | null;
         readonly request_at: string | null;
       }>`
@@ -9532,8 +9538,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               WHERE run.thread_id = t.value
                 AND run.status IN ('preparing', 'starting', 'running', 'waiting')
             ) AS live_run,
-            coalesce((
-              SELECT candidate.status = 'failed'
+            (
+              SELECT CASE WHEN candidate.status = 'failed'
+                THEN coalesce(candidate.completed_at, candidate.requested_at) END
               FROM orchestration_v2_projection_runs candidate
               WHERE candidate.thread_id = t.value
                 AND candidate.status <> 'queued'
@@ -9545,12 +9552,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ORDER BY candidate.completed_at IS NULL DESC, candidate.completed_at DESC,
                 candidate.ordinal DESC, candidate.run_id DESC
               LIMIT 1
-            ), 0) AS failed_run,
+            ) AS failed_run_at,
             EXISTS (
               SELECT 1 FROM orchestration_v2_projection_turn_items card
               WHERE card.thread_id = t.value AND card.status = 'waiting'
-                AND card.type IN ('handoff_request', 'feedback_request', 'link_request')
+                AND card.type IN ('handoff_request', 'feedback_request')
             ) AS waiting_card,
+            (
+              SELECT link.turn_item_id FROM orchestration_v2_projection_turn_items link
+              WHERE link.thread_id = t.value
+                AND link.type = 'link_request' AND link.status = 'waiting'
+              ORDER BY link.updated_at DESC, link.turn_item_id DESC
+              LIMIT 1
+            ) AS link_card_id,
             request.message_id AS request_message_id,
             request.updated_at AS request_at
           FROM json_each(${encodeIdList(threadIds)}) t
@@ -9560,7 +9574,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY message.updated_at DESC, message.message_id DESC
             LIMIT 1
           )
-        ) WHERE queued_run OR held_run OR live_run OR failed_run OR waiting_card
+        ) WHERE queued_run OR held_run OR live_run OR waiting_card
+          OR failed_run_at IS NOT NULL OR link_card_id IS NOT NULL
           OR request_message_id IS NOT NULL
       `.pipe(
         Effect.map(
@@ -9572,8 +9587,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   queuedRun: row.queued_run === 1,
                   heldRun: row.held_run === 1,
                   liveRun: row.live_run === 1,
-                  failedRun: row.failed_run === 1,
+                  failedRunAt:
+                    row.failed_run_at === null ? null : DateTime.makeUnsafe(row.failed_run_at),
                   waitingCard: row.waiting_card === 1,
+                  linkRequestId:
+                    row.link_card_id === null ? null : RuntimeRequestId.make(row.link_card_id),
                   request:
                     row.request_message_id === null || row.request_at === null
                       ? null

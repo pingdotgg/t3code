@@ -99,7 +99,7 @@ export const SmartCleanupRow = Schema.Struct({
   /** When the last run ended. */
   resultAt: Schema.NullOr(Schema.DateTimeUtc),
   pullRequests: Schema.Array(SmartCleanupPullRequest),
-  /** Which of several linked pull requests the reason is about. */
+  /** The linked pull request the reason is about, when it is about one. */
   reasonPullRequestUrl: Schema.optionalKey(TrimmedNonEmptyString),
 });
 export type SmartCleanupRow = typeof SmartCleanupRow.Type;
@@ -162,7 +162,7 @@ export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string
     ]),
     thread.limitRecovery == null
       ? null
-      : [thread.limitRecovery.autoResume, thread.limitRecovery.resetAt],
+      : [thread.limitRecovery.autoResume, thread.limitRecovery.resetAt, thread.limitRecovery.runId],
     thread.lastErrorClass ?? null,
     thread.lastError ?? null,
     thread.usageLimitResetAt ?? null,

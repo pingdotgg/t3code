@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   type OrchestrationV2AppThread,
   type OrchestrationV2ThreadShell,
   ProjectId,
@@ -10,6 +11,7 @@ import {
   type PullRequestSummary,
   RunId,
   RuntimeRequestId,
+  smartCleanupRevision,
   type SmartCleanupReason,
   ThreadId,
   TurnItemId,
@@ -233,32 +235,41 @@ const queueHeldRun = Effect.fn(function* (threadId: ThreadId) {
   });
 });
 
-/** A card that asks the user to move the thread, left unanswered after its run ended. */
-const askToMove = Effect.fn(function* (threadId: ThreadId) {
+/** A card the agent left for the user at `at`, still unanswered after its run ended. */
+const leaveCard = Effect.fn(function* (
+  threadId: ThreadId,
+  card:
+    | { readonly type: "handoff_request"; readonly handoffStatus: "pending" }
+    | {
+        readonly type: "link_request";
+        readonly reason: string;
+        readonly linkStatus: "pending";
+      },
+  at: DateTime.Utc,
+) {
   const store = yield* ProjectionStore.ProjectionStoreV2;
-  const id = TurnItemId.make(`item:${threadId}:move`);
+  const id = TurnItemId.make(`item:${threadId}:card`);
   yield* store.apply({
     id: EventId.make(`event:${id}`),
     type: "turn-item.updated",
     threadId,
-    occurredAt: hoursAgo(4),
+    occurredAt: at,
     payload: {
       id,
       threadId,
       runId: RunId.make(`run:${threadId}`),
-      nodeId: null,
+      nodeId: NodeId.make(`node:${threadId}`),
       providerThreadId: null,
       providerTurnId: null,
       nativeItemRef: null,
       parentItemId: null,
       ordinal: 1,
       status: "waiting",
-      title: "Move this thread",
-      startedAt: hoursAgo(4),
+      title: null,
+      startedAt: at,
       completedAt: null,
-      updatedAt: hoursAgo(4),
-      type: "handoff_request",
-      handoffStatus: "pending",
+      updatedAt: at,
+      ...card,
     },
   });
 });
@@ -396,7 +407,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "failed",
         ],
         [
-          "a move, feedback or link card that waits for an answer blocks the same merge",
+          "a move or feedback card that waits for an answer blocks the same merge",
           merged,
           "approval",
           { openWork: { waitingCard: true } },
@@ -423,7 +434,36 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "a failed run behind a cancelled follow-up still needs a repair",
           { ...merged, status: "cancelled" },
           "failed",
-          { openWork: { failedRun: true } },
+          { openWork: { failedRunAt: hoursAgo(4) } },
+        ],
+        [
+          "that hidden failure wakes a thread snoozed before it",
+          {
+            ...merged,
+            status: "cancelled",
+            snoozedAt: hoursAgo(6),
+            snoozedUntil: DateTime.add(now, { days: 1 }),
+          },
+          "failed",
+          { openWork: { failedRunAt: hoursAgo(4) } },
+        ],
+        [
+          "a snoozed link card does not hold the run that asked without a wait",
+          {
+            ...merged,
+            status: "running",
+            snoozedAt: now,
+            snoozedUntil: DateTime.add(now, { days: 1 }),
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("link-card"),
+              kind: "user_input",
+              createdAt: hoursAgo(1),
+              blocking: true,
+              userOnly: true,
+            },
+          },
+          "running",
+          { openWork: { linkRequestId: RuntimeRequestId.make("link-card") } },
         ],
         [
           "a monitor outlives the run that answered its last line",
@@ -648,8 +688,9 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             queuedRun: false,
             heldRun: false,
             liveRun: false,
-            failedRun: false,
+            failedRunAt: null,
             waitingCard: false,
+            linkRequestId: null,
             // The base thread's own request, five hours ago.
             request: { messageId: MessageId.make("request"), at: hoursAgo(5) },
             ...extra?.openWork,
@@ -672,6 +713,12 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         openWork: undefined,
       });
       assert.equal(twoOpen.reasonPullRequestUrl, "https://github.com/acme/app/pull/8");
+      // A recovery made for another run changes the verdict, so it changes the digest.
+      const recovery = { resetAt, autoResume: true };
+      assert.notEqual(
+        smartCleanupRevision({ ...base, limitRecovery: { ...recovery, runId: RunId.make("a") } }),
+        smartCleanupRevision({ ...base, limitRecovery: { ...recovery, runId: RunId.make("b") } }),
+      );
     }),
   );
 
@@ -689,7 +736,21 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       yield* agentRequest(asked, "Also fix the retry path", hoursAgo(1));
       const carded = yield* createThread("carded", { pullRequests: [link("merged")] });
       yield* completeRun(carded);
-      yield* askToMove(carded);
+      yield* leaveCard(carded, { type: "handoff_request", handoffStatus: "pending" }, hoursAgo(4));
+      const withLinkCard = (name: string, at: DateTime.Utc) =>
+        Effect.gen(function* () {
+          const threadId = yield* createThread(name, { pullRequests: [link("merged")] });
+          yield* completeRun(threadId);
+          yield* leaveCard(
+            threadId,
+            { type: "link_request", reason: "Use the laptop", linkStatus: "pending" },
+            at,
+          );
+          return threadId;
+        });
+      // The user wrote five hours ago: after the first card, before the second.
+      const linkPassed = yield* withLinkCard("link-passed", hoursAgo(6));
+      const linkAsks = yield* withLinkCard("link-asks", hoursAgo(4));
       const child = yield* createThread("child", {
         lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
       });
@@ -723,6 +784,11 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       // The run ended and its change merged, but a card still waits for the user's answer.
       assert.equal(report.rows.find((row) => row.threadId === carded)?.reason, "approval");
       assert.equal((yield* cleanup.inspect({ threadId: carded })).row?.reason, "approval");
+      // A link card asks only until the user writes again; its row still says `waiting`.
+      const reasonOf = (threadId: ThreadId) =>
+        report.rows.find((row) => row.threadId === threadId)?.reason;
+      assert.equal(reasonOf(linkAsks), "question");
+      assert.equal(reasonOf(linkPassed), "pull_request_merged");
       // An agent's request after the merge is a request, so the merge no longer proves done, and
       // the report and inspect agree and quote it.
       assert.equal(

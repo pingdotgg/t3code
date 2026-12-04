@@ -211,7 +211,11 @@ export function SmartCleanupRouteScreen() {
                   </Pressable>
                   {open
                     ? entries
-                        .slice(0, pages[bucket] ?? SECTION_PAGE)
+                        // A row with open evidence stays listed past the page.
+                        .filter(
+                          (entry, index) =>
+                            index < (pages[bucket] ?? SECTION_PAGE) || expanded.has(entry.key),
+                        )
                         .map((entry) => (
                           <SmartCleanupRowView
                             key={entry.key}
