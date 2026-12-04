@@ -425,6 +425,11 @@ describe("ACP Registry probe", () => {
 
   it.effect.each([
     {
+      name: "an empty cursor",
+      cursor: "",
+      expected: ["", undefined],
+    },
+    {
       name: "an unaltered cursor at the limit",
       cursor: ` ${"c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH - 2)} `,
       expected: [null, ` ${"c".repeat(ACP_REGISTRY_SESSION_CURSOR_MAX_LENGTH - 2)} `],

@@ -63,6 +63,10 @@ describe("projectMonogram", () => {
     expect(projectMonogram("\u1A20\u1A65\u1A75\u1A60\u200D\u1A36 Alpha")).toBe(
       "\u1A20\u1A65\u1A60\u1A75\u200D\u1A36A",
     );
+    expect(projectMonogram("श्री")).toBe("श्री");
+    expect(projectMonogram("ശ്രീ")).toBe("ശ്രീ");
+    expect(projectMonogram("क्")).toBe("क्क्");
+    expect(projectMonogram("a्क")).toBe("A्कA्क");
   });
 
   it("keeps Khmer subscript consonants in the first cluster", () => {
