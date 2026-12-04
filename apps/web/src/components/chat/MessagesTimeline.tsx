@@ -12,7 +12,7 @@ import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
 import { ThreadFindTimelineContext } from "./ThreadFindProvider";
 import { MarkdownFindContext } from "./markdownFindContext";
-import { useChatCanvas } from "./ChatCanvasContext";
+import { ChatCanvasTimelineContext } from "./ChatCanvasContext";
 import { WorkLogBlock } from "./WorkLog";
 import { TimelinePendingApprovalRow } from "./TimelinePendingApprovalRow";
 import type { WorktreeSetupSnapshot } from "@t3tools/contracts";
@@ -174,15 +174,6 @@ const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
   <div className="h-[var(--workspace-titlebar-scroll-fade-height)]" />
 );
-// A floating preview over the lower half of a narrow chat covers the timeline's last rows,
-// so the end must scroll them above it as it does for the composer.
-function resolveTimelineEndInset(composerInset: number, canvas: ReturnType<typeof useChatCanvas>) {
-  const frame = canvas?.layout.overlapsChat ? canvas.layout.frame : null;
-  const height = canvas?.container.height ?? 0;
-  if (!frame || frame.y + frame.height / 2 < height / 2) return composerInset;
-  return Math.max(composerInset, Math.ceil(height - frame.y));
-}
-
 function TimelineListFooter({
   composerInset,
   onGrow,
@@ -209,9 +200,13 @@ function TimelineListFooter({
   return (
     <div>
       <div ref={contentRef}>{children}</div>
-      {status}
-      <div aria-hidden style={{ height: composerInset }} />
-      <div aria-hidden className="h-3 sm:h-4" />
+      <div className="relative min-h-4 overflow-clip">
+        {status === null ? null : (
+          <div className="pointer-events-none absolute inset-x-0 top-0">{status}</div>
+        )}
+        <div aria-hidden style={{ height: composerInset }} />
+        <div aria-hidden className="h-3 sm:h-4" />
+      </div>
     </div>
   );
 }
@@ -285,7 +280,7 @@ interface MessagesTimelineProps {
   /** The footer shows present-turn cards, so Stop belongs below them rather than on a row. */
   presentTurnShown?: boolean;
   footer?: ReactNode;
-  /** A transient line drawn in the gap after everything else, taking no height. */
+  /** A transient line in the timeline's existing end padding. */
   footerStatus?: ReactNode;
 
   listRef: React.RefObject<LegendListRef | null>;
@@ -473,8 +468,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
   historyControls,
 }: MessagesTimelineProps) {
   const gt = useGT();
-  const canvas = useChatCanvas();
-  const contentInsetEndAdjustment = resolveTimelineEndInset(composerInsetEnd, canvas);
+  const canvas = use(ChatCanvasTimelineContext);
+  const previewEndInset = canvas?.previewEndInset;
+  const contentInsetEndAdjustment =
+    previewEndInset == null ? composerInsetEnd : Math.max(composerInsetEnd, previewEndInset);
   const [stopPhase, setStopPhase] = useStopPhase({
     runId: latestRun?.runId ?? null,
     canInterrupt,
@@ -789,8 +786,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     !canResume &&
     parentThreadLink === null &&
     historyControls === undefined &&
-    footer === null &&
-    footerStatus === null;
+    footer === null;
   const [listOpening, setListOpening] = useState<TimelineListOpening>(() =>
     nextListOpening({ mounted: false }, !showsEmptyState, listIdentityKey),
   );
@@ -1486,24 +1482,25 @@ const ConversationTimeline = memo(function ConversationTimeline({
   };
 
   if (showsEmptyState) {
-    if (hideEmptyPlaceholder) {
-      return (
-        <>
-          {activityAnnouncer}
-          <div className="h-full min-h-0" data-timeline-loading="true" />
-        </>
-      );
-    }
     return (
       <>
         {activityAnnouncer}
         <div
-          className="flex h-full items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
-          style={{ paddingBottom: emptyPlaceholderInset }}
+          className="relative flex h-full min-h-0 items-center justify-center ps-(--chat-lane-inset-start) pe-(--chat-lane-inset-end)"
+          data-timeline-loading={hideEmptyPlaceholder ? "true" : undefined}
+          style={{ paddingBottom: hideEmptyPlaceholder ? undefined : emptyPlaceholderInset }}
         >
-          <p className="text-sm text-muted-foreground">
-            <T>Send a message to start the conversation.</T>
-          </p>
+          {footerStatus === null ? null : (
+            <div className="chat-composer-lane pointer-events-none absolute inset-x-0 top-0">
+              {listHeaderLeadingContent}
+              {footerStatus}
+            </div>
+          )}
+          {hideEmptyPlaceholder ? null : (
+            <p className="text-sm text-muted-foreground">
+              <T>Send a message to start the conversation.</T>
+            </p>
+          )}
         </div>
       </>
     );

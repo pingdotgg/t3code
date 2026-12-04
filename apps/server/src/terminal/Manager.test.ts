@@ -896,6 +896,58 @@ it.layer(
     }),
   );
 
+  it.effect("moves query replies off a viewer that falls behind until it catches up", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      const stalled = yield* Stream.toPull(manager.attachOutputStream(input, "stalled"));
+      yield* stalled;
+      const process = ptyAdapter.processes[0]!;
+      const write = (viewerId: string, data: string) =>
+        manager.write(
+          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data, reply: true },
+          viewerId,
+        );
+
+      yield* publishPastOutputBudget(manager, process);
+      yield* write("stalled", "\x1b[1;1R");
+      yield* stalled;
+      yield* write("stalled", "\x1b[2;1R");
+      const stopLive = yield* manager.attachStream(input, () => Effect.void, undefined, "live");
+      yield* Effect.addFinalizer(() => Effect.sync(stopLive));
+      yield* write("live", "\x1b[2;2R");
+
+      yield* publishPastOutputBudget(manager, process);
+      yield* write("stalled", "\x1b[3;1R");
+      yield* write("live", "\x1b[3;2R");
+      yield* stalled;
+      yield* write("stalled", "\x1b[4;1R");
+      expect(process.writes).toEqual(["\x1b[2;1R", "\x1b[3;2R"]);
+    }),
+  );
+
+  it.effect("keeps query replies with a viewer when one of its output streams ends", () =>
+    Effect.gen(function* () {
+      const { manager, ptyAdapter } = yield* createManager();
+      const input = openInput();
+      const stopOther = yield* manager.attachStream(input, () => Effect.void, undefined, "other");
+      yield* Effect.addFinalizer(() => Effect.sync(stopOther));
+      const kept = yield* Stream.toPull(manager.attachOutputStream(input, "owner"));
+      yield* kept;
+      const write = (viewerId: string, data: string) =>
+        manager.write(
+          { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID, data, reply: true },
+          viewerId,
+        );
+
+      yield* write("owner", "\x1b[1;1R");
+      yield* Stream.runHead(manager.attachOutputStream(input, "owner"));
+      yield* write("other", "\x1b[2;2R");
+      yield* write("owner", "\x1b[2;1R");
+      expect(ptyAdapter.processes[0]!.writes).toEqual(["\x1b[1;1R", "\x1b[2;1R"]);
+    }),
+  );
+
   it.effect.each(["complete", "abort", "timeout", "close"] as const)(
     "releases pending terminal input after paste %s",
     (interruption) =>
@@ -1008,6 +1060,7 @@ it.layer(
         ).pipe(Effect.forkScoped({ startImmediately: true }));
         yield* answerProbe(true);
         process.emitData("Starting shell\n");
+        yield* TestClock.adjust("250 millis");
         yield* answerProbe(true);
         yield* TestClock.adjust("10 seconds");
         yield* answerProbe(true);
@@ -1034,6 +1087,7 @@ it.layer(
           return;
         }
         process.emitData("$ ");
+        yield* TestClock.adjust("250 millis");
         yield* answerProbe(false);
         yield* Fiber.join(pending);
         expect(process.writes).toEqual(["y\r", first, second]);
@@ -1041,6 +1095,76 @@ it.layer(
         yield* manager.write({ ...target, data: first });
         expect(process.writes).toEqual(["y\r", first, second, first]);
         expect(yield* Queue.size(probes)).toBe(0);
+      }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
+  it.effect.each(["startup", "ready", "deadline"] as const)(
+    "holds an overlong command sent after a short first input until the shell reads raw (%s)",
+    (shell) =>
+      Effect.gen(function* () {
+        const probes = yield* Queue.unbounded<Deferred.Deferred<boolean>>();
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          canonicalInput: () =>
+            Effect.gen(function* () {
+              const probe = yield* Deferred.make<boolean>();
+              yield* Queue.offer(probes, probe);
+              return yield* Deferred.await(probe);
+            }),
+        });
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const process = ptyAdapter.processes[0]!;
+        process.onKill = () => process.emitExit({ exitCode: 0, signal: 0 });
+        const answerProbe = (canonical: boolean) =>
+          Queue.take(probes).pipe(Effect.flatMap((probe) => Deferred.succeed(probe, canonical)));
+        const line = `echo ${"x".repeat(5_000)}\r`;
+
+        yield* manager.write({ ...target, data: "y\r" });
+        expect(process.writes).toEqual(["y\r"]);
+        if (shell === "ready") {
+          yield* answerProbe(false);
+          // Past startup, a program reading canonical input gets what it is sent.
+          yield* manager.write({ ...target, data: line });
+          expect(process.writes).toEqual(["y\r", line]);
+          expect(yield* Queue.size(probes)).toBe(0);
+          return;
+        }
+        const pending = yield* manager
+          .write({ ...target, data: line })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        expect(process.writes).toEqual(["y\r"]);
+        yield* answerProbe(true);
+        process.emitData("Starting line editor\n");
+        yield* TestClock.adjust("250 millis");
+        yield* answerProbe(true);
+        expect(process.writes).toEqual(["y\r"]);
+
+        if (shell === "deadline") {
+          yield* TestClock.adjust("60 seconds");
+          const error = yield* Fiber.join(pending).pipe(Effect.flip);
+          expect(error._tag).toBe("TerminalWriteError");
+          expect(process.writes).toEqual(["y\r"]);
+          yield* Queue.take(probes);
+          // Short input no longer waits, but a retried overlong line looks again.
+          yield* manager.write({ ...target, data: "n\r" });
+          expect(yield* Queue.size(probes)).toBe(0);
+          const retry = yield* manager
+            .write({ ...target, data: line })
+            .pipe(Effect.forkScoped({ startImmediately: true }));
+          yield* answerProbe(true);
+          expect(process.writes).toEqual(["y\r", "n\r"]);
+          process.emitData("$ ");
+          yield* TestClock.adjust("250 millis");
+          yield* answerProbe(false);
+          yield* Fiber.join(retry);
+          expect(process.writes).toEqual(["y\r", "n\r", line]);
+          return;
+        }
+        process.emitData("$ ");
+        yield* TestClock.adjust("250 millis");
+        yield* answerProbe(false);
+        yield* Fiber.join(pending);
+        expect(process.writes).toEqual(["y\r", line]);
       }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
   );
 
