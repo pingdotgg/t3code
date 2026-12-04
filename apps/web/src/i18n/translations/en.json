@@ -11710,7 +11710,6 @@
   "af7899e312a4e8a6": "Add a comment…",
   "2460963f1dc69e20": ["Comment on lines ", ["rangeLabel"]],
   "e0148ba13fb4142d": "Comment",
-  "40ef11933aa35e8e": "⌘/Ctrl Enter to send",
   "fb7f161a96a63695": "Loading diff…",
   "b69b7d542a6b90d3": "Retry loading diff",
   "77b6eadd6d957a32": "Partial diff preview",
@@ -22007,5 +22006,13 @@
   "08ec49219b8af68b": "Listing this disk image needs more than 128 MB of data.",
   "4759a926847895e6": "This disk image contains more than 100,000 entries.",
   "329513aa4f6f5551": "This disk image uses a compression format that cannot be previewed. Zlib and ADC images are supported.",
-  "9f09c8b236bb151d": "This file is stored compressed and cannot be previewed."
+  "9f09c8b236bb151d": "This file is stored compressed and cannot be previewed.",
+  "be7ff035ead03fdb": [["shortcut"], " to send"],
+  "64b7380f4187297c": "The speech engine is busy.",
+  "0f9626425493a0bf": "No speech model is loaded.",
+  "2dcf064bdd98aea1": "Model memory status is unavailable.",
+  "7a04546cd84a02fd": "The model reloads the next time you transcribe.",
+  "dc6f407ba5e69d41": "Model memory",
+  "eeb001ea5e6cefc8": "Could not unload the model",
+  "adbdddea9a7ee3ec": "Unload now"
 }

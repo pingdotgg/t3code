@@ -1,7 +1,9 @@
 import type {
   OrchestrationV2ProjectedTurnItem,
   OrchestrationV2Subagent,
+  OrchestrationV2ThreadHistoryPage,
   OrchestrationV2ThreadProjection,
+  OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { isOrchestrationV2TurnItemVisible } from "@t3tools/shared/orchestrationV2Timeline";
 
@@ -394,4 +396,64 @@ export function historyGapSeamsByRow<Row extends { readonly id: string }>(
 
 export function shouldShowLoadEarlierControl(history: ThreadHistoryMeta): boolean {
   return history.hasMoreHistory || history.error !== null;
+}
+
+// Steers join a running turn; every other user message opens one. The timeline shows every
+// notification as a response boundary, whether it opened its run or arrived mid-run.
+function startsTurn(item: OrchestrationV2TurnItem): boolean {
+  return (
+    item.type === "notification" ||
+    (item.type === "user_message" &&
+      item.inputIntent !== "steer" &&
+      item.inputIntent !== "promoted_queued_to_steer")
+  );
+}
+
+/** Per-click bounds on automatic "Load earlier" continuation to protect memory and host load. */
+export const MAX_AUTO_CONTINUE_HISTORY_PAGES = 16;
+export const MAX_AUTO_CONTINUE_HISTORY_ITEMS = 4_000;
+export const MAX_AUTO_CONTINUE_HISTORY_BYTES = 8 * 1_048_576;
+
+export interface EarlierHistoryContinuationBudget {
+  readonly pages: number;
+  readonly items: number;
+  readonly bytes: number;
+}
+
+export const EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET: EarlierHistoryContinuationBudget = {
+  pages: 0,
+  items: 0,
+  bytes: 0,
+};
+
+/**
+ * Advances the per-click continuation budget with `page` and returns the next budget when
+ * "Load earlier" should fetch another page to reach the preceding user message (or, when none
+ * exists earlier, an agent turn or notification boundary), or `null` when it should stop.
+ */
+export function nextEarlierHistoryContinuationBudget(
+  page: Pick<
+    OrchestrationV2ThreadHistoryPage,
+    "items" | "hasMoreHistory" | "detached" | "hasEarlierUserMessage"
+  >,
+  budget: EarlierHistoryContinuationBudget,
+): EarlierHistoryContinuationBudget | null {
+  if (page.detached === true || !page.hasMoreHistory) {
+    return null;
+  }
+  const wantsMore =
+    page.hasEarlierUserMessage === true || !page.items.some(({ item }) => startsTurn(item));
+  if (!wantsMore) {
+    return null;
+  }
+  const pages = budget.pages + 1;
+  const items = budget.items + page.items.length;
+  if (pages >= MAX_AUTO_CONTINUE_HISTORY_PAGES || items >= MAX_AUTO_CONTINUE_HISTORY_ITEMS) {
+    return null;
+  }
+  const bytes = budget.bytes + JSON.stringify(page.items).length;
+  if (bytes >= MAX_AUTO_CONTINUE_HISTORY_BYTES) {
+    return null;
+  }
+  return { pages, items, bytes };
 }
