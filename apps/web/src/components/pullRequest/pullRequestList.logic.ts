@@ -74,6 +74,14 @@ function normalize(value: string | null | undefined): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+// Folding alone composes a stored "cafe\u0301" into "café", which "cafe" no longer reaches.
+function filterQueryMatcher(query: string): (value: string) => boolean {
+  const plain = query.trim().toLowerCase();
+  const folded = foldPullRequestCompletionSearch(query.trim());
+  return (value) =>
+    value.toLowerCase().includes(plain) || foldPullRequestCompletionSearch(value).includes(folded);
+}
+
 export function pullRequestLabelColor(color: string | null): string | null {
   const hex = color?.trim().replace(/^#/, "") ?? "";
   return /^[0-9a-fA-F]{6}$/.test(hex) ? `#${hex}` : null;
@@ -140,12 +148,9 @@ export function pullRequestAuthorChoices(
   hosted: ReadonlyArray<PullRequestActor>,
   query: string,
 ): ReadonlyArray<PullRequestAuthorFacet> {
-  const needle = normalize(query);
+  const matches = filterQueryMatcher(query);
   const loaded = facets.filter(
-    (facet) =>
-      needle === null ||
-      facet.actor.login.toLowerCase().includes(needle) ||
-      facet.actor.name?.toLowerCase().includes(needle),
+    (facet) => matches(facet.actor.login) || matches(facet.actor.name ?? ""),
   );
   const known = new Map(facets.map((facet) => [normalize(facet.actor.login), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.actor.login)));
@@ -261,10 +266,8 @@ export function pullRequestLabelChoices(
   hosted: ReadonlyArray<PullRequestLabel>,
   query: string,
 ): ReadonlyArray<PullRequestLabelFacet> {
-  const needle = normalize(query);
-  const loaded = facets.filter(
-    (facet) => needle === null || facet.name.toLowerCase().includes(needle),
-  );
+  const matches = filterQueryMatcher(query);
+  const loaded = facets.filter((facet) => matches(facet.name));
   const known = new Map(facets.map((facet) => [normalize(facet.name), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.name)));
   const added: PullRequestLabelFacet[] = [];
@@ -679,6 +682,25 @@ export function mergePullRequestLists(
     nextCursors,
     truncatedEnvironments: [...truncatedEnvironments],
   };
+}
+
+/** A continuation answered with the cursors it asked with read nothing new, so it is read again. */
+export function samePullRequestListCursors(
+  left: Readonly<Record<string, PullRequestListCursors>>,
+  right: Readonly<Record<string, PullRequestListCursors>> | null,
+): boolean {
+  if (right === null) return false;
+  const flatten = (cursors: Readonly<Record<string, PullRequestListCursors>>) =>
+    Object.entries(cursors)
+      .flatMap(([environmentId, byRepository]) =>
+        Object.entries(byRepository).map(([key, cursor]) => `${environmentId} ${key} ${cursor}`),
+      )
+      .toSorted();
+  const leftKeys = flatten(left);
+  const rightKeys = flatten(right);
+  return (
+    leftKeys.length === rightKeys.length && leftKeys.every((key, index) => key === rightKeys[index])
+  );
 }
 
 /** Project errors do not count: the priority reads cover the same projects and are skipped here. */

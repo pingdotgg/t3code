@@ -18,6 +18,7 @@ import {
   matchesPullRequestFilters,
   matchesPullRequestQuery,
   mergePullRequestLists,
+  samePullRequestListCursors,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
   groupPullRequestsByInvolvement,
@@ -505,7 +506,7 @@ describe("remembered pull request list controls", () => {
   // regression: a pasted search over 200 characters reset every remembered control
   it("keeps every control when long text is remembered", () => {
     const storage = makeStorage();
-    const [long, kept] = [`${"a".repeat(199)}${"😀".repeat(30)}`, "a".repeat(199)];
+    const [long, kept] = [`${"a".repeat(198)}🇺🇸 rest`, "a".repeat(198)];
     const labels = Array.from({ length: 11 }, (_, index) => `label-${index}`);
     const text = (value: string) => ({ host: value, q: value, author: value });
     const controls = { involvement: "authored", state: "merged" } as const;
@@ -695,6 +696,27 @@ describe("merging the environments' own listings", () => {
         detail: null,
       },
     ]);
+  });
+
+  it("tells a continuation answered with the cursors it asked with from one that moved on", () => {
+    const asked = { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "b" } };
+
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/web": "b", "github.com acme/docs": "a" } },
+        asked,
+      ),
+    ).toBe(true);
+    expect(samePullRequestListCursors({ [ENV_1]: { "github.com acme/docs": "a" } }, asked)).toBe(
+      false,
+    );
+    expect(
+      samePullRequestListCursors(
+        { [ENV_1]: { "github.com acme/docs": "a", "github.com acme/web": "c" } },
+        asked,
+      ),
+    ).toBe(false);
+    expect(samePullRequestListCursors(asked, null)).toBe(false);
   });
 
   it("keeps continuations from every project batch on the same environment", () => {
@@ -1086,6 +1108,20 @@ describe("filter picker choices", () => {
       { name: "size:XL", color: "d93f0b", count: 7 },
       { name: "bug", color: null, count: 0 },
     ]);
+  });
+
+  it("matches loaded authors and labels when the search types accents as combining marks", () => {
+    const authors = [{ actor: actor("renee", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
+    const labels = [{ name: "am\u00e9lioration", color: null, count: 1 }];
+
+    expect(pullRequestAuthorChoices(authors, [], "Rene\u0301e")).toEqual(authors);
+    expect(pullRequestLabelChoices(labels, [], "ame\u0301lioration")).toEqual(labels);
+  });
+
+  it("keeps matching a decomposed loaded label by the letters before its combining mark", () => {
+    const labels = [{ name: "cafe\u0301", color: null, count: 1 }];
+
+    expect(pullRequestLabelChoices(labels, [], "cafe")).toEqual(labels);
   });
 
   it("restores a selected label's color and count from loaded facets or host labels", () => {
