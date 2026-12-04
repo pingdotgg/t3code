@@ -117,9 +117,9 @@ export const appImageUrlHandlerPath = (
 const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
 
 // The AppImage runtime mounts through setuid fusermount, which no_new_privs callers cannot run.
-// A running app's own mount needs no new one; a cold start extracts instead. The /tmp mount
-// path outlives the app and anyone can recreate it, so reuse it only while our own process
-// still runs from it.
+// A running app's own mount needs no new one; a cold start extracts instead. /tmp paths outlive
+// the app and anyone can recreate them: reach the mount through /proc/<pid>/root, which stops
+// resolving when our process exits, and extract into a private directory.
 export function renderAppImageUrlHandler(input: {
   readonly appImagePath: string;
   readonly executablePath: string;
@@ -132,13 +132,17 @@ export function renderAppImageUrlHandler(input: {
     `exe=${shellWord(input.executablePath)}`,
     `pid=${input.pid}`,
     'if [ -O "/proc/$pid" ] && [ "$(readlink "/proc/$pid/exe")" = "$exe" ]; then',
-    '  mount="${exe%/*}"',
+    '  mount="/proc/$pid/root${exe%/*}"',
     '  APPDIR="$mount" APPIMAGE="$app" exec "$mount/AppRun" "$@"',
     "fi",
-    "if grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status 2>/dev/null; then",
-    "  export APPIMAGE_EXTRACT_AND_RUN=1",
+    "if ! grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status 2>/dev/null; then",
+    '  exec "$app" "$@"',
     "fi",
-    'exec "$app" "$@"',
+    "tmp=$(mktemp -d) || exit 1",
+    'TMPDIR="$tmp" APPIMAGE_EXTRACT_AND_RUN=1 "$app" "$@"',
+    "status=$?",
+    'rm -rf "$tmp"',
+    'exit "$status"',
     "",
   ].join("\n");
 }
@@ -224,7 +228,10 @@ export const make = Effect.gen(function* () {
         yield* fileSystem.makeDirectory(environment.path.dirname(appImageHandlerPath), {
           recursive: true,
         });
-        yield* fileSystem.writeFileString(appImageHandlerPath, script, { mode: 0o755 });
+        // A link opened now must not read a half-written script.
+        const staging = `${appImageHandlerPath}.${process.pid}.tmp`;
+        yield* fileSystem.writeFileString(staging, script, { mode: 0o755 });
+        yield* fileSystem.rename(staging, appImageHandlerPath);
       }
       execTarget = appImageHandlerPath;
     }
