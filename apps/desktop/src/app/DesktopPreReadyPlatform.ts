@@ -15,6 +15,8 @@ import * as DesktopEarlyElectronStartup from "./DesktopEarlyElectronStartup.ts";
 import { trimmedString } from "./DesktopConfig.ts";
 import { resolveDesktopAppBranding } from "./DesktopEnvironment.ts";
 import {
+  appImageUrlHandlerPath,
+  renderAppImageUrlHandler,
   renderUrlHandlerDesktopEntry,
   replacedVersionedAppImagePath,
 } from "./DesktopLinuxUrlHandler.ts";
@@ -139,6 +141,28 @@ export const make = Effect.gen(function* () {
             }
           } catch {}
         }
+        let execTarget =
+          Option.getOrUndefined(linuxDesktopEntryConfig.launcherPath) ?? process.execPath;
+        if (Option.isNone(linuxDesktopEntryConfig.launcherPath) && Option.isSome(appImagePath)) {
+          const handlerPath = appImageUrlHandlerPath(
+            applicationsDir,
+            linux.linuxDesktopEntryName,
+            NodePath.posix.join,
+          );
+          const script = renderAppImageUrlHandler({
+            appImagePath: appImagePath.value,
+            mountDir: NodePath.posix.dirname(process.execPath),
+          });
+          let currentScript: string | null = null;
+          try {
+            currentScript = NodeFS.readFileSync(handlerPath, "utf8");
+          } catch {}
+          if (currentScript !== script) {
+            NodeFS.mkdirSync(NodePath.posix.dirname(handlerPath), { recursive: true });
+            NodeFS.writeFileSync(handlerPath, script, { encoding: "utf8", mode: 0o755 });
+          }
+          execTarget = handlerPath;
+        }
         NodeFS.writeFileSync(
           desktopEntryPath,
           renderUrlHandlerDesktopEntry({
@@ -146,13 +170,7 @@ export const make = Effect.gen(function* () {
               isDevelopment: linux.isDevelopment,
               appVersion: Electron.app.getVersion(),
             }).displayName,
-            execTarget:
-              Option.getOrUndefined(
-                Option.orElse(
-                  linuxDesktopEntryConfig.launcherPath,
-                  () => linuxDesktopEntryConfig.appImagePath,
-                ),
-              ) ?? process.execPath,
+            execTarget,
             scheme: ElectronProtocol.getDesktopScheme(linux.isDevelopment),
             ...(iconPath === undefined ? {} : { iconPath }),
           }),

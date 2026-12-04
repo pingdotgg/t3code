@@ -108,6 +108,36 @@ function parseUrlHandlerExecTarget(entry: string): string | null {
   ).replaceAll("%%", "%");
 }
 
+export const appImageUrlHandlerPath = (
+  applicationsDir: string,
+  desktopEntryName: string,
+  join: (...segments: ReadonlyArray<string>) => string,
+): string => join(applicationsDir, "..", desktopEntryName.replace(/\.desktop$/u, ""), "open-url");
+
+const shellWord = (value: string) => `'${value.replaceAll("'", `'"'"'`)}'`;
+
+// The AppImage runtime mounts through setuid fusermount, which no_new_privs callers cannot run.
+// A running app's own mount needs no new one; a cold start extracts instead.
+export function renderAppImageUrlHandler(input: {
+  readonly appImagePath: string;
+  readonly mountDir: string;
+}): string {
+  return [
+    "#!/bin/sh",
+    "# Written by T3 Code: opens links in the AppImage without mounting it again.",
+    `app=${shellWord(input.appImagePath)}`,
+    `mount=${shellWord(input.mountDir)}`,
+    'if [ -x "$mount/AppRun" ]; then',
+    '  APPDIR="$mount" APPIMAGE="$app" exec "$mount/AppRun" "$@"',
+    "fi",
+    "if grep -q '^NoNewPrivs:[[:space:]]*1' /proc/self/status 2>/dev/null; then",
+    "  export APPIMAGE_EXTRACT_AND_RUN=1",
+    "fi",
+    'exec "$app" "$@"',
+    "",
+  ].join("\n");
+}
+
 const APPIMAGE_NAME_VERSION = /\d+\.\d+\.\d+/u;
 
 // An updater from before version-free AppImage names deletes its own file and installs the update
@@ -158,6 +188,11 @@ export const make = Effect.gen(function* () {
     environment.linuxApplicationsDir,
     environment.linuxDesktopEntryName,
   );
+  const appImageHandlerPath = appImageUrlHandlerPath(
+    environment.linuxApplicationsDir,
+    environment.linuxDesktopEntryName,
+    environment.path.join,
+  );
   const iconsDir = environment.path.join(environment.linuxApplicationsDir, "..", "icons");
   const iconPath = environment.path.join(iconsDir, `${environment.linuxDesktopEntryName}.png`);
   const hicolorDir = environment.path.join(iconsDir, "hicolor");
@@ -167,11 +202,26 @@ export const make = Effect.gen(function* () {
     // Distribution packages that run on a shared Electron set
     // T3CODE_DESKTOP_LAUNCHER_PATH, because process.execPath is that Electron.
     // Inside the mounted AppImage, process.execPath points at a transient
-    // /tmp/.mount_* path — the handler must launch the AppImage itself.
-    const execTarget = environment.desktopLauncherPath.pipe(
-      Option.orElse(() => environment.appImagePath),
-      Option.getOrElse(() => process.execPath),
-    );
+    // /tmp/.mount_* path — the handler must reach the AppImage itself.
+    const launcherPath = Option.getOrUndefined(environment.desktopLauncherPath);
+    const appImagePath = Option.getOrUndefined(environment.appImagePath);
+    let execTarget = launcherPath ?? process.execPath;
+    if (launcherPath === undefined && appImagePath !== undefined) {
+      const script = renderAppImageUrlHandler({
+        appImagePath,
+        mountDir: environment.path.dirname(process.execPath),
+      });
+      const currentScript = yield* fileSystem
+        .readFileString(appImageHandlerPath)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (currentScript !== script) {
+        yield* fileSystem.makeDirectory(environment.path.dirname(appImageHandlerPath), {
+          recursive: true,
+        });
+        yield* fileSystem.writeFileString(appImageHandlerPath, script, { mode: 0o755 });
+      }
+      execTarget = appImageHandlerPath;
+    }
     const content = renderUrlHandlerDesktopEntry({
       displayName: environment.displayName,
       execTarget,
