@@ -78,8 +78,12 @@ function PairingForm({
   readonly linked: { readonly label: string; readonly host: string | null } | null;
 }) {
   const gt = useGT();
-  const { connectionPairingUrl, onChangeConnectionPairingUrl, onConnectPress } =
-    useRemoteConnections();
+  const {
+    connectionPairingUrl,
+    onChangeConnectionPairingUrl,
+    onConnectPress,
+    connectedEnvironments,
+  } = useRemoteConnections();
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [initialPairing] = useState(() => parsePairingUrl(routePairingUrl || connectionPairingUrl));
@@ -235,9 +239,20 @@ function PairingForm({
         <View collapsable={false} className="gap-6.5">
           {!routeFor && !linked ? (
             <GitHubFleetSection
+              connectedEnvironmentIds={
+                new Set(connectedEnvironments.map((env) => env.environmentId))
+              }
               onConnectPairingUrl={(pairingUrl, expectedEnvironmentId) =>
                 onConnectPress(pairingUrl, expectedEnvironmentId)
               }
+              onConnectedAny={() => {
+                void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                if (!navigation.canGoBack()) {
+                  navigation.dispatch(StackActions.replace("Home"));
+                } else {
+                  leaveSettingsPage(navigation, workspaceHasColumns(), "SettingsEnvironments");
+                }
+              }}
             />
           ) : null}
 

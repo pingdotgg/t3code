@@ -37,10 +37,12 @@ interface CachedMobileProfile {
 }
 
 export function GitHubFleetSection(props: {
+  readonly connectedEnvironmentIds?: ReadonlySet<string>;
   readonly onConnectPairingUrl: (
     pairingUrl: string,
     expectedEnvironmentId?: MtalkPublishedEnvironment["environmentId"],
   ) => Promise<{ readonly ok: boolean; readonly error: string | null }>;
+  readonly onConnectedAny?: () => void;
 }) {
   const gt = useGT();
   const isLight = useAppearancePreferences().themeAppearance === "light";
@@ -272,12 +274,15 @@ export function GitHubFleetSection(props: {
     setStatusError(null);
   };
 
-  const handleConnectEnvironment = async (env: MtalkPublishedEnvironment) => {
-    if (!profile || !tokens) return;
+  const handleConnectEnvironment = async (
+    env: MtalkPublishedEnvironment,
+    options?: { readonly notifyOnSuccess?: boolean },
+  ): Promise<boolean> => {
+    if (!profile || !tokens) return false;
     const ordered = sortPublishedEndpoints(env.endpoints);
     if (ordered.length === 0) {
       setStatusError(gt`No endpoints published for ${{ label: env.label }}.`);
-      return;
+      return false;
     }
     setConnectingEnvId(env.environmentId);
     setStatusError(null);
@@ -305,7 +310,12 @@ export function GitHubFleetSection(props: {
       }
       if (!connectedAny) {
         setStatusError(lastErr ?? gt`Could not reach ${{ label: env.label }}.`);
+        return false;
       }
+      if (options?.notifyOnSuccess !== false) {
+        props.onConnectedAny?.();
+      }
+      return true;
     } finally {
       setConnectingEnvId(null);
     }
@@ -314,12 +324,18 @@ export function GitHubFleetSection(props: {
   const handleConnectAll = async () => {
     if (!profile) return;
     setConnectingAll(true);
+    let anyConnected = false;
     try {
       for (const env of profile.environments) {
-        await handleConnectEnvironment(env);
+        if (props.connectedEnvironmentIds?.has(env.environmentId)) continue;
+        const ok = await handleConnectEnvironment(env, { notifyOnSuccess: false });
+        if (ok) anyConnected = true;
       }
     } finally {
       setConnectingAll(false);
+    }
+    if (anyConnected) {
+      props.onConnectedAny?.();
     }
   };
 
@@ -393,7 +409,7 @@ export function GitHubFleetSection(props: {
 
                 <View className="flex-row items-center justify-between gap-2">
                   <Pressable onPress={() => void Linking.openURL(deviceAuth.verificationUri)}>
-                    <Text className="text-xs font-t3-medium text-accent underline">
+                    <Text className="text-xs font-t3-medium text-foreground underline">
                       <T>Open github.com/login/device</T>
                     </Text>
                   </Pressable>
@@ -461,7 +477,7 @@ export function GitHubFleetSection(props: {
               </View>
               <View className="flex-row items-center gap-3">
                 <Pressable disabled={busy} onPress={() => void handleRefreshFleet()}>
-                  <Text className="text-xs font-t3-medium text-accent">
+                  <Text className="text-xs font-t3-medium text-foreground">
                     {busy ? gt`Syncing…` : gt`Sync`}
                   </Text>
                 </Pressable>
@@ -473,7 +489,9 @@ export function GitHubFleetSection(props: {
               </View>
             </View>
 
-            {profile.environments.length > 1 ? (
+            {profile.environments.filter(
+              (env) => !props.connectedEnvironmentIds?.has(env.environmentId),
+            ).length > 1 ? (
               <Pressable
                 disabled={connectingAll || connectingEnvId !== null}
                 onPress={() => void handleConnectAll()}
@@ -498,32 +516,48 @@ export function GitHubFleetSection(props: {
               </Text>
             ) : (
               <View className="gap-2">
-                {profile.environments.map((env) => (
-                  <View
-                    key={env.environmentId}
-                    className="flex-row items-center justify-between gap-2 rounded-2xl bg-subtle px-3.5 py-3"
-                  >
-                    <View className="flex-1">
-                      <Text className="text-sm font-t3-medium text-foreground">{env.label}</Text>
-                      <Text numberOfLines={1} className="text-xs text-foreground-muted">
-                        {env.endpoints.map((ep) => ep.kind).join(" · ") || gt`No endpoints`}
-                      </Text>
-                    </View>
-                    <Pressable
-                      disabled={connectingAll || connectingEnvId === env.environmentId}
-                      onPress={() => void handleConnectEnvironment(env)}
-                      style={{
-                        backgroundColor: primaryBtnBg,
-                        opacity: connectingAll || connectingEnvId === env.environmentId ? 0.5 : 1,
-                      }}
-                      className="rounded-full px-4 py-2"
+                {profile.environments.map((env) => {
+                  const isConnected =
+                    props.connectedEnvironmentIds?.has(env.environmentId) === true;
+                  return (
+                    <View
+                      key={env.environmentId}
+                      className="flex-row items-center justify-between gap-2 rounded-2xl bg-subtle px-3.5 py-3"
                     >
-                      <Text style={{ color: primaryBtnText }} className="text-xs font-t3-semibold">
-                        {connectingEnvId === env.environmentId ? gt`Connecting…` : gt`Connect`}
-                      </Text>
-                    </Pressable>
-                  </View>
-                ))}
+                      <View className="flex-1">
+                        <Text className="text-sm font-t3-medium text-foreground">{env.label}</Text>
+                        <Text numberOfLines={1} className="text-xs text-foreground-muted">
+                          {env.endpoints.map((ep) => ep.kind).join(" · ") || gt`No endpoints`}
+                        </Text>
+                      </View>
+                      {isConnected ? (
+                        <View className="rounded-full border border-border-subtle px-3 py-1.5">
+                          <Text className="text-xs font-t3-medium text-foreground-muted">
+                            <T>Connected</T>
+                          </Text>
+                        </View>
+                      ) : (
+                        <Pressable
+                          disabled={connectingAll || connectingEnvId === env.environmentId}
+                          onPress={() => void handleConnectEnvironment(env)}
+                          style={{
+                            backgroundColor: primaryBtnBg,
+                            opacity:
+                              connectingAll || connectingEnvId === env.environmentId ? 0.5 : 1,
+                          }}
+                          className="rounded-full px-4 py-2"
+                        >
+                          <Text
+                            style={{ color: primaryBtnText }}
+                            className="text-xs font-t3-semibold"
+                          >
+                            {connectingEnvId === env.environmentId ? gt`Connecting…` : gt`Connect`}
+                          </Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  );
+                })}
               </View>
             )}
           </>
