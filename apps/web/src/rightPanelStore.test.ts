@@ -1696,4 +1696,127 @@ describe("rightPanelStore", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("keeps a valid activeSurfaceId when restoring a closed PR tab and rejects invalid stashed PR numbers", async () => {
+    const store = useRightPanelStore.getState();
+    const sessionStore = new Map<string, string>();
+    const sessionStorageStub = {
+      getItem: (key: string) => sessionStore.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        sessionStore.set(key, value);
+      },
+      removeItem: (key: string) => {
+        sessionStore.delete(key);
+      },
+    };
+    vi.stubGlobal("window", { sessionStorage: sessionStorageStub });
+    try {
+      const revealUrl = "https://github.com/pingdotgg/t3code/pull/1#issuecomment-42";
+      store.openPullRequest(refA, {
+        projectId: "proj-1",
+        repository: "pingdotgg/t3code",
+        number: 1,
+        revealUrl,
+      });
+      store.close(refA);
+      reloadForChunkLoadError(vi.fn());
+
+      // Overwrite shared localStorage so refA is absent, then recover.
+      const { storage, name } = useRightPanelStore.persist.getOptions();
+      const persisted = await storage!.getItem(name!);
+      const persistedState =
+        persisted && typeof persisted.state === "object" && persisted.state !== null
+          ? (persisted.state as Record<string, unknown>)
+          : {};
+      await storage!.setItem(name!, {
+        ...persisted!,
+        state: { ...persistedState, byThreadKey: {} } as never,
+      });
+      useRightPanelStore.setState(useRightPanelStore.getInitialState());
+      await useRightPanelStore.persist.rehydrate();
+
+      const restored = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+      expect(restored.isOpen).toBe(false);
+      expect(restored.activeSurfaceId).toBe("pull-request:proj-1:pingdotgg%2Ft3code:1");
+      expect(restored.surfaces).toEqual([
+        expect.objectContaining({ kind: "pull-request", number: 1, revealUrl }),
+      ]);
+
+      // Invalid PR numbers (e.g. -1.5, 0) in sessionStorage must be ignored.
+      sessionStore.set(
+        "t3code:pending-pr-reveals",
+        JSON.stringify({
+          [scopedThreadKey(refA)]: [
+            {
+              active: true,
+              surface: {
+                id: "pull-request:proj-1:pingdotgg%2Ft3code:-1.5",
+                kind: "pull-request",
+                projectId: "proj-1",
+                repository: "pingdotgg/t3code",
+                number: -1.5,
+                revealUrl,
+              },
+            },
+          ],
+        }),
+      );
+      await reloadRightPanelStore();
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
+      ).toEqual([]);
+      expect(sessionStore.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("consumes a pending reveal stash even when window.localStorage getter throws", async () => {
+    const sessionStore = new Map<string, string>();
+    const sessionStorageStub = {
+      getItem: (key: string) => sessionStore.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        sessionStore.set(key, value);
+      },
+      removeItem: (key: string) => {
+        sessionStore.delete(key);
+      },
+    };
+    const blockedWindow = {};
+    Object.defineProperty(blockedWindow, "localStorage", {
+      get() {
+        throw new DOMException("blocked", "SecurityError");
+      },
+    });
+    Object.defineProperty(blockedWindow, "sessionStorage", {
+      value: sessionStorageStub,
+    });
+    vi.stubGlobal("window", blockedWindow);
+    try {
+      sessionStore.set(
+        "t3code:pending-pr-reveals",
+        JSON.stringify({
+          [scopedThreadKey(refA)]: [
+            {
+              active: true,
+              surface: {
+                id: "pull-request:proj-1:pingdotgg%2Ft3code:1",
+                kind: "pull-request",
+                projectId: "proj-1",
+                repository: "pingdotgg/t3code",
+                number: 1,
+                revealUrl: "https://github.com/pingdotgg/t3code/pull/1#issuecomment-42",
+              },
+            },
+          ],
+        }),
+      );
+      vi.resetModules();
+      await import("./rightPanelStore");
+      expect(sessionStore.size).toBe(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.resetModules();
+    }
+  });
 });

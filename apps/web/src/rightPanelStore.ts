@@ -468,6 +468,15 @@ const VALID_PULL_REQUEST_DETAIL_TABS = new Set<PullRequestDetailTab>([
   "code",
 ]);
 
+function getLocalStorage(): Storage | undefined {
+  if (typeof window === "undefined") return undefined;
+  try {
+    return window.localStorage;
+  } catch {
+    return undefined;
+  }
+}
+
 function getSessionStorage(): Storage | null {
   if (typeof window === "undefined") return null;
   try {
@@ -501,7 +510,8 @@ function parseStashedPullRequestReveal(value: unknown): StashedPullRequestReveal
     typeof candidate.projectId !== "string" ||
     typeof candidate.repository !== "string" ||
     typeof candidate.number !== "number" ||
-    !Number.isFinite(candidate.number) ||
+    !Number.isInteger(candidate.number) ||
+    candidate.number <= 0 ||
     typeof candidate.revealUrl !== "string"
   ) {
     return null;
@@ -608,6 +618,8 @@ function restorePendingPullRequestReveals(state: RightPanelStoreState): RightPan
         surfaces.push(surface);
         if (active) {
           isOpen = true;
+          activeSurfaceId = surface.id;
+        } else if (activeSurfaceId === null) {
           activeSurfaceId = surface.id;
         }
         threadChanged = true;
@@ -1696,9 +1708,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
     {
       name: RIGHT_PANEL_STORAGE_KEY,
       version: RIGHT_PANEL_STORAGE_VERSION,
-      storage: createJSONStorage(() =>
-        resolveStorage(typeof window !== "undefined" ? window.localStorage : undefined),
-      ),
+      storage: createJSONStorage(() => resolveStorage(getLocalStorage())),
       partialize: (state) => ({
         byThreadKey: Object.fromEntries(
           Object.entries(state.byThreadKey).flatMap(([threadKey, threadState]) =>
