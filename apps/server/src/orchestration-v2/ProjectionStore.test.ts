@@ -7770,7 +7770,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         ])})) WHERE thread_id = ${readThreadId}`;
       const linkedTo = (number: number) =>
         projectionStore
-          .getPullRequestSnapshot({ linkedPullRequestNumber: number })
+          .getPullRequestSnapshot({ pullRequestNumber: number })
           .pipe(
             Effect.map((snapshot) =>
               snapshot.threads
@@ -7780,6 +7780,14 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           );
       assert.deepEqual(yield* linkedTo(42), [readThreadId]);
       assert.deepEqual(yield* linkedTo(43), []);
+      yield* sql`UPDATE orchestration_v2_projection_threads
+        SET payload_json = json_set(payload_json, '$.branchPullRequest', json(${JSON.stringify({
+          projectId: "project:shell-read",
+          repository: "acme/project",
+          number: 43,
+          url: "https://github.com/acme/project/pull/43",
+        })})) WHERE thread_id = ${readThreadId}`;
+      assert.deepEqual(yield* linkedTo(43), [readThreadId]);
       yield* settledPayload(null, DateTime.formatIso(now));
       assert.isFalse(
         (yield* projectionStore.getPullRequestSnapshot({})).threads.some(

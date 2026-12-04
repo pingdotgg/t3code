@@ -1487,17 +1487,17 @@ describe("ThreadPullRequestServiceV2 reads", () => {
             streamDomainEvents: Stream.never,
             getPullRequestSnapshot: (options) =>
               Effect.gen(function* () {
-                if (options.linkedPullRequestNumber === undefined) {
+                if (options.pullRequestNumber === undefined) {
                   yield* Deferred.succeed(sweepStarted, undefined);
                 }
                 return {
                   snapshotSequence: 1,
                   threads:
-                    options.linkedPullRequestNumber === undefined
+                    options.pullRequestNumber === undefined
                       ? threads
                       : threads.filter((thread) =>
                           (thread.pullRequests ?? []).some(
-                            (entry) => entry.number === options.linkedPullRequestNumber,
+                            (entry) => entry.number === options.pullRequestNumber,
                           ),
                         ),
                 };
@@ -1562,6 +1562,154 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           "owner-thread": reference,
           ...(othersKeepIt ? { "fresh-thread": reference } : { "bystander-thread": null }),
         });
+      }),
+  );
+
+  it.effect.each(["startup", "link"] as const)(
+    "a settled thread on the shared checkout drops a branch PR another thread linked (on $0)",
+    (trigger) =>
+      Effect.gen(function* () {
+        const reference = {
+          projectId: ProjectId.make("project-1"),
+          repository: "acme/project",
+          number: 41,
+          url: "https://github.com/acme/project/pull/41",
+        };
+        const link = {
+          host: "github.com",
+          repository: "acme/project",
+          number: 41,
+          url: reference.url,
+          source: "created" as const,
+          linkedAt: "2026-09-20T00:00:00.000Z",
+          snapshot: null,
+          stack: null,
+        };
+        const settled = { settledAt: NOW, branchPullRequest: reference };
+        let owner: OrchestrationV2ThreadShell = {
+          ...threadShell("owner-thread"),
+          branch: "staging",
+          pullRequests: trigger === "startup" ? [link] : [],
+        };
+        // The sweep never reads settled threads, so only a release reaches these.
+        const bystander = { ...threadShell("bystander-thread"), branch: "staging", ...settled };
+        const worktree = {
+          ...threadShell("worktree-thread"),
+          branch: "staging",
+          worktreePath: "/workspace/worktree",
+          ...settled,
+        };
+        const threads = () => [owner, bystander, worktree];
+        const project: OrchestrationProjectShell = {
+          id: owner.projectId,
+          title: "Project",
+          workspaceRoot: "/workspace/project",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        };
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const linked = yield* Deferred.make<void>();
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = Layer.mergeAll(
+          Layer.mock(Orchestrator.OrchestratorV2)({
+            streamDomainEvents: Stream.fromEffect(Deferred.await(sweepStarted)).pipe(
+              Stream.drain,
+              Stream.concat(
+                trigger === "link"
+                  ? Stream.fromEffect(
+                      Effect.sync(() => {
+                        owner = { ...owner, pullRequests: [link] };
+                        return {
+                          type: "thread.pull-request-synced",
+                          threadId: owner.id,
+                          payload: owner,
+                        } as unknown as OrchestrationV2DomainEvent;
+                      }),
+                    )
+                  : Stream.empty,
+              ),
+              Stream.concat(
+                Stream.fromEffect(Deferred.succeed(linked, undefined)).pipe(Stream.drain),
+              ),
+              Stream.concat(Stream.never),
+            ),
+            getPullRequestSnapshot: (options) =>
+              Effect.gen(function* () {
+                const read = {
+                  snapshotSequence: 1,
+                  threads: threads().filter(
+                    (thread) =>
+                      (options.threadId === undefined || thread.id === options.threadId) &&
+                      (!options.unsettledOnly || thread.settledAt === null) &&
+                      (options.pullRequestNumber === undefined ||
+                        thread.branchPullRequest?.number === options.pullRequestNumber ||
+                        (thread.pullRequests ?? []).some(
+                          (entry) => entry.number === options.pullRequestNumber,
+                        )),
+                  ),
+                };
+                if (options.threadId === undefined && options.pullRequestNumber === undefined) {
+                  yield* Deferred.succeed(sweepStarted, undefined);
+                }
+                return read;
+              }),
+            dispatch: (command) =>
+              Effect.sync(() => {
+                commands.push(command);
+                return { sequence: 2, storedEvents: [] };
+              }),
+          }),
+          Layer.mock(ProjectStore.ProjectStoreV2)({
+            listShells: () => Effect.succeed([project]),
+            getShell: () => Effect.succeedSome(project),
+          }),
+          Layer.mock(GitManager.GitManager)({
+            branchPullRequest: () => Effect.succeed(null),
+          }),
+          Layer.mock(PullRequestService.PullRequestService)({
+            notifyLinkedThreadsChanged: Effect.void,
+          }),
+          Layer.mock(RepositoryIdentityResolver.RepositoryIdentityResolver)({
+            resolve: () =>
+              Effect.succeed({
+                canonicalKey: "github.com/acme/project",
+                locator: {
+                  source: "git-remote" as const,
+                  remoteName: "origin",
+                  remoteUrl: "git@github.com:acme/project.git",
+                },
+                provider: SourceControlProviderKind.make("github"),
+                owner: "acme",
+                name: "project",
+              }),
+          }),
+          Layer.mock(BackgroundPolicy.BackgroundPolicy)({}),
+          Layer.succeed(ServerActivation.ServerActivation, Deferred.await(activation)),
+          Layer.succeed(
+            SecureRandom.SecureRandom,
+            SecureRandom.make((size) => new Uint8Array(size).fill(1)),
+          ),
+          FileSystem.layerNoop({ exists: () => Effect.succeed(true) }),
+          Path.layer,
+        );
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(linked);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies));
+
+        expect(
+          commands.flatMap((command) =>
+            command.type === "thread.pull-request.sync"
+              ? [{ threadId: command.threadId, branchPullRequest: command.branchPullRequest }]
+              : [],
+          ),
+        ).toEqual([{ threadId: bystander.id, branchPullRequest: null }]);
       }),
   );
 });

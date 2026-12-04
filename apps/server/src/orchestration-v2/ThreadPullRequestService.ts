@@ -118,7 +118,13 @@ interface RefreshRequest {
   readonly threadId: ThreadId | null;
   readonly refresh: boolean;
   readonly backfill?: boolean;
+  /** Only release the thread's linked PRs from other threads, with no lookup. */
+  readonly release?: boolean;
 }
+
+type PullRequestSnapshot = Effect.Success<
+  ReturnType<Orchestrator.OrchestratorV2["Service"]["getPullRequestSnapshot"]>
+>;
 
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -222,9 +228,93 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  // A PR a thread linked is that thread's. Other project-root threads drop a saved copy of it,
+  // including settled ones, which the sweep never reads.
+  const releaseClaimedBranchPullRequests = Effect.fn(
+    "ThreadPullRequestServiceV2.releaseClaimedBranchPullRequests",
+  )(function* (snapshot: PullRequestSnapshot, skip: ReadonlySet<ThreadId> = new Set()) {
+    const holders = snapshot.threads.filter(
+      (thread) =>
+        thread.archivedAt === null &&
+        thread.worktreePath === null &&
+        thread.branchPullRequest != null &&
+        !skip.has(thread.id),
+    );
+    const linkers = snapshot.threads.flatMap((thread) => {
+      const links = visibleThreadPullRequests(thread.pullRequests ?? []);
+      return links.length === 0 ? [] : [{ id: thread.id, links }];
+    });
+    yield* Effect.forEach(
+      holders,
+      (thread) =>
+        Effect.gen(function* () {
+          const saved = thread.branchPullRequest!;
+          const key = sourceControlDefinitions.parseChangeRequestUrl(saved.url)?.link;
+          if (key === undefined) return;
+          const claimants = linkers.filter((linker) =>
+            linker.links.some((link) => threadPullRequestKeysEqual(link, key)),
+          );
+          if (claimants.length === 0 || claimants.some((linker) => linker.id === thread.id)) {
+            return;
+          }
+          const project = yield* projectStore.getShell(thread.projectId);
+          if (Option.isNone(project)) return;
+          const uuid = yield* random.uuidV4();
+          yield* orchestrator.dispatch({
+            type: "thread.pull-request.sync",
+            commandId: CommandId.make(`server:thread-pull-request:${thread.id}:${uuid}`),
+            threadId: thread.id,
+            projectId: thread.projectId,
+            snapshotSequence: snapshot.snapshotSequence,
+            expected: {
+              workspaceRoot: project.value.workspaceRoot,
+              branch: thread.branch,
+              worktreePath: thread.worktreePath,
+              linkedPullRequest: thread.linkedPullRequest ?? null,
+              branchPullRequest: saved,
+            },
+            branchPullRequest: null,
+          });
+        }).pipe(
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterruptsOnly(cause),
+            (cause) =>
+              Effect.logWarning("claimed branch pull request release failed", {
+                threadId: thread.id,
+                cause: Cause.pretty(cause),
+              }),
+          ),
+        ),
+      { discard: true },
+    );
+  });
+
+  const releaseLinkedPullRequests = Effect.fn(
+    "ThreadPullRequestServiceV2.releaseLinkedPullRequests",
+  )(function* (threadId: ThreadId) {
+    const { threads } = yield* orchestrator.getPullRequestSnapshot({ threadId });
+    const numbers = new Set(
+      threads.flatMap((thread) =>
+        visibleThreadPullRequests(thread.pullRequests ?? []).map((link) => link.number),
+      ),
+    );
+    yield* Effect.forEach(
+      numbers,
+      (number) =>
+        orchestrator
+          .getPullRequestSnapshot({ pullRequestNumber: number })
+          .pipe(Effect.flatMap((snapshot) => releaseClaimedBranchPullRequests(snapshot))),
+      { discard: true },
+    );
+  });
+
   const synchronize = Effect.fn("ThreadPullRequestServiceV2.synchronize")(function* (
     request: RefreshRequest,
   ) {
+    if (request.release) {
+      if (request.threadId !== null) yield* releaseLinkedPullRequests(request.threadId);
+      return;
+    }
     const [threadSnapshot, projectShells] = yield* Effect.all([
       readThreadSnapshot(request),
       projectStore.listShells(),
@@ -364,7 +454,7 @@ export const make = Effect.gen(function* () {
               ? new Set<ThreadId>()
               : new Set(
                   (yield* orchestrator.getPullRequestSnapshot({
-                    linkedPullRequestNumber: detectedKey.number,
+                    pullRequestNumber: detectedKey.number,
                   })).threads
                     .filter((thread) =>
                       visibleThreadPullRequests(thread.pullRequests ?? []).some((link) =>
@@ -547,15 +637,26 @@ export const make = Effect.gen(function* () {
       );
     }
     if (request.threadId === null) noPullRequestRechecks.retain(groups);
+    // Threads synced above already dropped a PR another thread linked; this reaches the rest.
+    if (request.backfill) {
+      yield* releaseClaimedBranchPullRequests(
+        threadSnapshot,
+        new Set(threads.map((thread) => thread.id)),
+      );
+    }
   });
 
   // At most one queued request per thread, so a turn end's events share one lookup.
   // A request after that lookup starts queues another, so later host changes are still read.
   const queuedThreadRequests = new Map<ThreadId, { threadId: ThreadId; refresh: boolean }>();
+  const queuedReleases = new Set<ThreadId>();
 
   const worker = yield* makeDrainableWorker((request: RefreshRequest) =>
     Effect.suspend(() => {
-      if (request.threadId !== null) queuedThreadRequests.delete(request.threadId);
+      if (request.threadId !== null) {
+        if (request.release) queuedReleases.delete(request.threadId);
+        else queuedThreadRequests.delete(request.threadId);
+      }
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
@@ -579,6 +680,13 @@ export const make = Effect.gen(function* () {
       const request = { threadId, refresh };
       queuedThreadRequests.set(threadId, request);
       return worker.enqueue(request);
+    });
+
+  const enqueueRelease = (threadId: ThreadId) =>
+    Effect.suspend(() => {
+      if (queuedReleases.has(threadId)) return Effect.void;
+      queuedReleases.add(threadId);
+      return worker.enqueue({ threadId, refresh: false, release: true });
     });
 
   const linkedThreadsChange = makeLinkedThreadsChangeDetector();
@@ -609,6 +717,10 @@ export const make = Effect.gen(function* () {
       case "thread.unsettled":
       case "checkpoint.captured":
         return enqueueThread(event.threadId, true);
+      case "thread.pull-request-synced":
+        return visibleThreadPullRequests(event.payload.pullRequests ?? []).length === 0
+          ? Effect.void
+          : enqueueRelease(event.threadId);
       case "run.updated":
         if (
           event.payload.status === "completed" ||
