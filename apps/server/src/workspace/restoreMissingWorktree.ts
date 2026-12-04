@@ -297,6 +297,15 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
                   branch,
                 }),
               ),
+              Effect.mapError((cause) =>
+                cause._tag === "WorktreeRecreateNoBaseError"
+                  ? cause
+                  : new WorktreeRecreateError({
+                      worktreePath: checkout.worktreePath,
+                      branch,
+                      cause,
+                    }),
+              ),
             ),
         })
         .pipe(
@@ -311,11 +320,22 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
                   worktreePath: repository.worktreePath,
                 })),
               ],
-              finishPendingSubmodules,
+              (checkout) =>
+                finishPendingSubmodules(checkout).pipe(
+                  Effect.mapError(
+                    (cause) =>
+                      new WorktreeRecreateError({
+                        worktreePath: checkout.worktreePath,
+                        branch,
+                        cause,
+                      }),
+                  ),
+                ),
               { discard: true },
             ),
           ),
           Effect.mapError((cause) =>
+            cause._tag === "WorktreeRecreateError" ||
             cause._tag === "WorktreeRecreateNoBaseError" ||
             cause._tag === "TaskFolderCheckoutBlockedError"
               ? cause
