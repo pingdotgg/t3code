@@ -161,25 +161,17 @@ describe("VcsDriverRegistry", () => {
 
   it.effect("reads only a failed work-tree probe as no repository", () =>
     Effect.gen(function* () {
-      // An existing folder: a missing cwd is "no repository" before Git's message is read.
-      const cwd = globalThis.process.cwd();
-      const badConfig = makeFailingLayer({
-        ...processOutput(""),
-        exitCode: ChildProcessSpawner.ExitCode(128),
-        stderr: "fatal: bad config line 1 in file .git/config",
-      });
       const probeFailure = yield* VcsDriverRegistry.VcsDriverRegistry.pipe(
-        Effect.flatMap((registry) => registry.detect({ cwd })),
-        Effect.provide(badConfig),
+        Effect.flatMap((registry) => registry.detect({ cwd: "/repo" })),
+        Effect.provide(
+          makeFailingLayer({
+            ...processOutput(""),
+            exitCode: ChildProcessSpawner.ExitCode(128),
+            stderr: "fatal: bad config line 1 in file .git/config",
+          }),
+        ),
       );
       assert.equal(probeFailure, null);
-      // A caller that needs a repository gets Git's reason, not "no repository".
-      const resolveFailure = yield* VcsDriverRegistry.VcsDriverRegistry.pipe(
-        Effect.flatMap((registry) => registry.resolve({ cwd })),
-        Effect.provide(badConfig),
-        Effect.flip,
-      );
-      assert.equal(resolveFailure._tag, "VcsProcessExitError");
 
       // A newline in the root path makes detection ask for it again, and main surfaced that failure.
       const fallbackFailure = yield* VcsDriverRegistry.VcsDriverRegistry.pipe(

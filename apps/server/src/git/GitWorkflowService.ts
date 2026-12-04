@@ -15,6 +15,7 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
   type GitManagerServiceError,
+  type VcsError,
   type GitPreparePullRequestThreadInput,
   type GitPreparePullRequestThreadResult,
   type GitPullRequestRefInput,
@@ -27,7 +28,6 @@ import {
   type VcsStatusLocalResult,
   type VcsStatusRemoteResult,
   type VcsStatusResult,
-  type VcsError,
 } from "@t3tools/contracts";
 
 import { trimAsciiWhitespace } from "@t3tools/contracts";
@@ -200,11 +200,8 @@ function nonRepositoryListRefs(): VcsListRefsResult {
   };
 }
 
-// Status reads a repository Git cannot use as none; a command that needs one says why it failed.
-const resolveFailureDetail = (cause: VcsError, fallback: string) =>
-  cause._tag === "VcsProcessExitError" && cause.operation === GitVcsDriver.WORK_TREE_PROBE_OPERATION
-    ? "Git cannot use the repository here. Check its Git configuration, such as a core.worktree that points outside this folder."
-    : fallback;
+const detectionDetail = (cause: VcsError, fallback: string) =>
+  cause._tag === "VcsRepositoryDetectionError" ? cause.detail : fallback;
 
 /** @public */
 export const make = Effect.gen(function* () {
@@ -230,7 +227,7 @@ export const make = Effect.gen(function* () {
           new GitManagerError({
             operation,
             cwd,
-            detail: resolveFailureDetail(
+            detail: detectionDetail(
               cause,
               "Failed to resolve the VCS driver for this Git workflow.",
             ),
@@ -252,7 +249,7 @@ export const make = Effect.gen(function* () {
             operation,
             command: "vcs-route",
             cwd,
-            detail: resolveFailureDetail(
+            detail: detectionDetail(
               cause,
               "Failed to resolve the VCS driver for this Git command.",
             ),
@@ -286,23 +283,22 @@ export const make = Effect.gen(function* () {
   const detectGitRepositoryForCommand = Effect.fn(
     "GitWorkflowService.detectGitRepositoryForCommand",
   )(function* (operation: string, cwd: string) {
-    return yield* registry.resolve({ cwd }).pipe(
-      Effect.as(true),
-      Effect.catchTags({ VcsUnsupportedOperationError: () => Effect.succeed(false) }),
+    const handle = yield* registry.detect({ cwd }).pipe(
       Effect.mapError(
         (cause) =>
           new GitCommandError({
             operation,
             command: "vcs-route",
             cwd,
-            detail: resolveFailureDetail(
-              cause,
-              "Failed to detect a VCS repository for this Git command.",
-            ),
+            detail: "Failed to detect a VCS repository for this Git command.",
             cause,
           }),
       ),
     );
+    if (!handle) {
+      return false;
+    }
+    return true;
   });
 
   const routeGitManager =
