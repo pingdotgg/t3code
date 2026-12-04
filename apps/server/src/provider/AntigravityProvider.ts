@@ -371,9 +371,13 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
       { onlyIfMissing: true, startImmediately: false },
     );
   });
-  const resetUsage = Effect.gen(function* () {
+  // A permission change or manual refresh must not wait out the throttle or an older read.
+  const invalidateUsageRead = Effect.gen(function* () {
     lastUsageReadAt = undefined;
     yield* FiberHandle.clear(usageRead);
+  });
+  const resetUsage = Effect.gen(function* () {
+    yield* invalidateUsageRead;
     if (options.clearUsage) yield* options.clearUsage;
   });
 
@@ -474,6 +478,7 @@ export const makeAntigravityProvider = Effect.fn("makeAntigravityProvider")(func
     haveSettingsChanged: () => false,
     initialSnapshot: () => getSnapshot,
     checkProvider: checkProvider(),
+    invalidateUsageCache: invalidateUsageRead,
     enrichSnapshot: ({ publishSnapshot }) =>
       Stream.merge(
         SubscriptionRef.changes(metadata),
