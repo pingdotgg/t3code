@@ -351,37 +351,32 @@ function RedeemableSegment({
   );
 }
 
-function SegmentTriggers({
-  account,
-  window,
-  reset,
-  redeem,
-  refillPercent,
-  color,
-  now,
-  index,
-  showAccountName,
-}: SegmentPayload & {
+type SegmentTriggerProps = SegmentPayload & {
   readonly refillPercent: number;
   readonly color: string;
   readonly now: number;
   readonly index: number;
   readonly showAccountName: boolean;
-}) {
-  const popover = use(SegmentPopoverContext) ?? undefined;
-  const payload: SegmentPayload = { account, window, reset, redeem };
+};
+
+// A lone account's bar is a plain capsule; the outlook line says what the pace tick would.
+function SegmentTriggers(props: SegmentTriggerProps) {
+  return props.showAccountName ? (
+    <SharedSegmentTriggers {...props} />
+  ) : (
+    <LoneSegmentTrigger {...props} />
+  );
+}
+
+function useSegmentLabel(account: LimitAccount, window: LimitPoolMember["window"], now: number) {
+  const m = useMessages();
+  const gt = useGT();
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  // A lone account's bar is a plain capsule; the outlook line says what the pace tick would.
-  const [segmentRef, paceMark] = usePaceMark(showAccountName ? timeLeft : null);
-  const m = useMessages();
-  const resetsIn = formatResetsIn(window, now, m);
-  const refillIn = formatResetsIn(window, now, m, "refill");
   const credits = account.limits.resetCredits?.availableCount ?? 0;
-  const gt = useGT();
-  const segmentLabel = [
+  return [
     gt`${{ name: account.displayName ?? (account.email ? accountInitials(account.email) : account.driver) }}: ${{ remaining }}% left`,
-    resetsIn,
+    formatResetsIn(window, now, m),
     timeLeft === null ? null : gt`${{ timeLeft }}% of the window left`,
     credits
       ? gt`${plural(
@@ -395,33 +390,66 @@ function SegmentTriggers({
   ]
     .filter(Boolean)
     .join(", ");
-  if (!showAccountName) {
-    return (
-      <PopoverTrigger
-        handle={popover}
-        payload={payload}
-        openOnHover
-        render={
-          <button
-            type="button"
-            style={{ gridColumn: index, gridRow: 1 }}
-            aria-label={segmentLabel}
-            className="relative h-6 min-w-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-          />
-        }
+}
+
+function LoneSegmentTrigger({
+  account,
+  window,
+  reset,
+  redeem,
+  color,
+  now,
+  index,
+}: SegmentTriggerProps) {
+  const popover = use(SegmentPopoverContext) ?? undefined;
+  const payload: SegmentPayload = { account, window, reset, redeem };
+  const segmentLabel = useSegmentLabel(account, window, now);
+  return (
+    <PopoverTrigger
+      handle={popover}
+      payload={payload}
+      openOnHover
+      render={
+        <button
+          type="button"
+          style={{ gridColumn: index, gridRow: 1 }}
+          aria-label={segmentLabel}
+          className="relative h-6 min-w-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        />
+      }
+    >
+      <span
+        aria-hidden
+        className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-muted"
       >
         <span
-          aria-hidden
-          className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-muted"
-        >
-          <span
-            className="absolute inset-y-0 left-0 rounded-full"
-            style={{ width: `${remaining}%`, backgroundColor: color }}
-          />
-        </span>
-      </PopoverTrigger>
-    );
-  }
+          className="absolute inset-y-0 left-0 rounded-full"
+          style={{ width: `${remainingPercent(window)}%`, backgroundColor: color }}
+        />
+      </span>
+    </PopoverTrigger>
+  );
+}
+
+function SharedSegmentTriggers({
+  account,
+  window,
+  reset,
+  redeem,
+  refillPercent,
+  color,
+  now,
+  index,
+}: SegmentTriggerProps) {
+  const popover = use(SegmentPopoverContext) ?? undefined;
+  const payload: SegmentPayload = { account, window, reset, redeem };
+  const remaining = remainingPercent(window);
+  const [segmentRef, paceMark] = usePaceMark(paceRemainingPercent(window, now));
+  const m = useMessages();
+  const resetsIn = formatResetsIn(window, now, m);
+  const refillIn = formatResetsIn(window, now, m, "refill");
+  const credits = account.limits.resetCredits?.availableCount ?? 0;
+  const segmentLabel = useSegmentLabel(account, window, now);
   return (
     <>
       <PopoverTrigger
@@ -446,7 +474,7 @@ function SegmentTriggers({
               className="absolute inset-y-0 left-0 rounded-md opacity-35"
               style={{ width: `${remaining}%`, backgroundColor: color }}
             />
-            {showAccountName && remaining < 100 && reset && refillPercent > 0 ? (
+            {remaining < 100 && reset && refillPercent > 0 ? (
               <div
                 aria-hidden
                 className="absolute inset-y-0 right-0 opacity-20"
@@ -474,18 +502,8 @@ function SegmentTriggers({
           {index}
         </span>
         <div className="relative hidden h-full min-w-0 items-center gap-1.5 overflow-hidden rounded-md px-2 text-xs @2xl/pool:flex">
-          {showAccountName ? (
-            <AccountName
-              account={account}
-              className="min-w-0 truncate font-medium text-foreground"
-            />
-          ) : null}
-          {/* A single-account bar repeats the headline percentage. */}
-          {showAccountName ? (
-            <span className="shrink-0 font-semibold text-foreground tabular-nums">
-              {remaining}%
-            </span>
-          ) : null}
+          <AccountName account={account} className="min-w-0 truncate font-medium text-foreground" />
+          <span className="shrink-0 font-semibold text-foreground tabular-nums">{remaining}%</span>
           {resetsIn || credits ? (
             <span className="ms-auto flex min-w-0 items-center gap-1.5 overflow-hidden rounded-sm bg-background/85 px-1.5 py-0.5 text-2xs whitespace-nowrap text-foreground tabular-nums">
               {refillIn ?? ""}

@@ -22,7 +22,6 @@ import {
   collectLimitPools,
   elapsedShare,
   exhaustedUsageWindow,
-  paceOf,
   paceRemainingPercent,
   limitOutlook,
   usesChatGptSharing,
@@ -217,9 +216,9 @@ describe("pace", () => {
   it("places the clock three fifths through a five-hour window with two hours left", () => {
     expect(elapsedShare(window, now)).toBeCloseTo(0.6);
     expect(paceRemainingPercent(window, now)).toBe(40);
-    expect(paceOf(window, now)).toBe("under");
-    expect(paceOf({ ...window, usedPercent: 62 }, now)).toBe("on");
-    expect(paceOf({ ...window, usedPercent: 80 }, now)).toBe("ahead");
+    expect(limitOutlook(window, now).pace).toBe("under");
+    expect(limitOutlook({ ...window, usedPercent: 62 }, now).pace).toBe("on");
+    expect(limitOutlook({ ...window, usedPercent: 80 }, now).pace).toBe("ahead");
   });
 
   it("projects a run-out only when spending outpaces the window", () => {

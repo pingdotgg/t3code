@@ -11,6 +11,8 @@ import {
   type LimitPoolWindow,
   paceRemainingPercent,
   remainingPercent,
+  limitAtRisk,
+  type LimitOutlook,
   limitOutlook,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, formatLimitOutlook, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
@@ -47,9 +49,9 @@ export interface ThreadDetailsUsageInput {
 
 export type UsageTone = "error" | "warning" | null;
 
-function limitTone(left: number, runsOutIn: number | null): UsageTone {
-  if (left <= 10) return "error";
-  if (left <= 20 || runsOutIn !== null) return "warning";
+function limitTone(outlook: LimitOutlook): UsageTone {
+  if (outlook.remainingPercent <= 10) return "error";
+  if (outlook.remainingPercent <= 20 || limitAtRisk(outlook)) return "warning";
   return null;
 }
 
@@ -258,7 +260,7 @@ function LimitRow({
     <UsageRow
       label={window.label}
       fill={left}
-      tone={limitTone(left, outlook.runsOutIn)}
+      tone={limitTone(outlook)}
       tick={timeLeft}
       value={`${left}%`}
       ariaValue={gt`${{ left }}% left`}
@@ -310,7 +312,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
     <UsageRow
       label={window.label}
       fill={left}
-      tone={limitTone(left, window.runsOutIn)}
+      tone={limitTone(window)}
       tick={window.paceRemainingPercent}
       value={`${left}%`}
       ariaValue={gt`${{ left }}% left`}

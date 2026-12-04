@@ -761,10 +761,7 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
-      runsOutIn:
-        meanElapsed === null || first.windowDurationMins === undefined
-          ? null
-          : projectRunOut(timedUsed, meanElapsed, first.windowDurationMins * MINUTE),
+      runsOutIn: projectRunOut(timedUsed, meanElapsed, first.windowDurationMins),
       resets,
     };
   });
@@ -810,11 +807,6 @@ export function paceRemainingPercent(
 
 export type LimitPace = "ahead" | "on" | "under";
 
-export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPace | null {
-  const elapsed = elapsedShare(window, now);
-  return elapsed === null ? null : paceOfShares(window.usedPercent, elapsed);
-}
-
 export interface LimitOutlook {
   readonly remainingPercent: number;
   readonly pace: LimitPace | null;
@@ -827,10 +819,7 @@ export function limitOutlook(window: ServerProviderUsageWindow, now: number): Li
   return {
     remainingPercent: remainingPercent(window),
     pace: elapsed === null ? null : paceOfShares(window.usedPercent, elapsed),
-    runsOutIn:
-      elapsed === null || window.windowDurationMins === undefined
-        ? null
-        : projectRunOut(window.usedPercent, elapsed, window.windowDurationMins * MINUTE),
+    runsOutIn: projectRunOut(window.usedPercent, elapsed, window.windowDurationMins),
   };
 }
 
@@ -839,9 +828,14 @@ export function limitAtRisk(outlook: LimitOutlook): boolean {
 }
 
 // Only past the "ahead" margin, so a burst early in a window does not predict a run-out.
-function projectRunOut(usedPercent: number, elapsed: number, windowMs: number): number | null {
-  if (usedPercent >= 100 || paceOfShares(usedPercent, elapsed) !== "ahead") return null;
-  return Math.max(0, ((100 * elapsed) / usedPercent - elapsed) * windowMs);
+function projectRunOut(
+  usedPercent: number,
+  elapsed: number | null,
+  windowDurationMins: number | undefined,
+): number | null {
+  if (elapsed === null || windowDurationMins === undefined || usedPercent >= 100) return null;
+  if (paceOfShares(usedPercent, elapsed) !== "ahead") return null;
+  return Math.max(0, ((100 * elapsed) / usedPercent - elapsed) * windowDurationMins * MINUTE);
 }
 
 function paceOfShares(usedPercent: number, elapsed: number): LimitPace {
