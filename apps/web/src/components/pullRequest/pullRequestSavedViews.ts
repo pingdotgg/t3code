@@ -52,6 +52,7 @@ export function pullRequestSavedViewPatch(
     environmentId: preferences.environmentId,
     projectId: preferences.projectId,
     host: preferences.host,
+    org: preferences.org,
     q: preferences.q,
     draft: preferences.draft,
     review: preferences.review,

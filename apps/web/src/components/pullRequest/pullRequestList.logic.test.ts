@@ -16,6 +16,11 @@ import {
   findProjectForRepository,
   findScopedProject,
   mergePullRequestLists,
+  narrowPullRequestsToFilters,
+  pullRequestOrgs,
+  pullRequestProjectInOrg,
+  pullRequestRepositoryOrg,
+  resolveOrgScope,
   pullRequestEntryKey,
   pullRequestListAnsweredEmpty,
   groupPullRequestsByInvolvement,
@@ -985,5 +990,62 @@ describe("filter picker choices", () => {
       { name: "size:XL", color: "d93f0b", count: 7 },
       { name: "bug", color: null, count: 0 },
     ]);
+  });
+});
+
+describe("the org filter", () => {
+  const owned = (owner?: string) => ({
+    repositoryIdentity: owner === undefined ? null : { owner },
+  });
+
+  it("reads a nested group as everything before the repository's own name", () => {
+    expect(pullRequestRepositoryOrg("pingdotgg/t3code")).toBe("pingdotgg");
+    expect(pullRequestRepositoryOrg("group/sub/name")).toBe("group/sub");
+    expect(pullRequestRepositoryOrg("orphan")).toBe("");
+  });
+
+  it("lists each owner once whatever its casing, and skips projects without one", () => {
+    expect(
+      pullRequestOrgs([
+        owned("pingdotgg"),
+        owned("Acme"),
+        owned("acme"),
+        owned(),
+        owned("group/sub"),
+      ]),
+    ).toEqual(["Acme", "group/sub", "pingdotgg"]);
+  });
+
+  it("matches a project's owner without regard to case", () => {
+    expect(pullRequestProjectInOrg(owned("Acme"), "acme")).toBe(true);
+    expect(pullRequestProjectInOrg(owned("acme-labs"), "acme")).toBe(false);
+    expect(pullRequestProjectInOrg(owned(), "acme")).toBe(false);
+    expect(pullRequestProjectInOrg(owned(), undefined)).toBe(true);
+  });
+
+  it("drops an org no project belongs to once the projects are known", () => {
+    const projects = [owned("Acme"), owned("pingdotgg")];
+    expect(resolveOrgScope("acme", projects, true)).toBe("Acme");
+    expect(resolveOrgScope("gone", projects, true)).toBeUndefined();
+    expect(resolveOrgScope("gone", projects, false)).toBe("gone");
+    expect(resolveOrgScope(undefined, projects, true)).toBeUndefined();
+  });
+
+  it("drops cached rows from other orgs as soon as one is chosen", () => {
+    const rows = [
+      entry({ repository: "Acme/app", number: 1 }),
+      entry({ repository: "acme-labs/app", number: 2 }),
+      entry({ repository: "group/sub/name", number: 3 }),
+    ];
+    const narrow = (org: string | undefined) =>
+      narrowPullRequestsToFilters(rows, {
+        state: "open",
+        projectId: undefined,
+        host: undefined,
+        org,
+      }).map((row) => row.number);
+    expect(narrow("acme")).toEqual([1]);
+    expect(narrow("group/sub")).toEqual([3]);
+    expect(narrow(undefined)).toEqual([1, 2, 3]);
   });
 });

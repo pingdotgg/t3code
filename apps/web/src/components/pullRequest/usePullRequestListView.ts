@@ -23,6 +23,9 @@ import {
   pullRequestEntryViewer,
   pullRequestEnvironmentSetKey,
   pullRequestHostActions,
+  pullRequestOrgs,
+  pullRequestProjectInOrg,
+  resolveOrgScope,
   resolveProjectScope,
   resolveQueryEnvironmentIds,
   resolveSelectedEnvironmentId,
@@ -93,9 +96,12 @@ export function usePullRequestScope(
   const environmentLabels = new Map(
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
-  const scopedProjectId = resolveProjectScope(search.projectId, projects, projectsKnown);
-  const scopedProject = findScopedProject(projects, scopedEnvironmentId, scopedProjectId);
-  const scopedProjects = pullRequestFilterProjects(projects, environmentLabels, scopedProject);
+  const orgs = pullRequestOrgs(projects);
+  const scopedOrg = resolveOrgScope(search.org, projects, projectsKnown);
+  const orgProjects = projects.filter((project) => pullRequestProjectInOrg(project, scopedOrg));
+  const scopedProjectId = resolveProjectScope(search.projectId, orgProjects, projectsKnown);
+  const scopedProject = findScopedProject(orgProjects, scopedEnvironmentId, scopedProjectId);
+  const scopedProjects = pullRequestFilterProjects(orgProjects, environmentLabels, scopedProject);
 
   const selectedHost = search.selectedHost ?? search.host;
   // A named server still connecting is kept named rather than falling back: falling back while it
@@ -123,7 +129,7 @@ export function usePullRequestScope(
       : findScopedProject(projects, selectedEnvironmentId, linkedProjectId ?? scopedProjectId);
   const queryEnvironmentIds = resolveQueryEnvironmentIds(
     environmentIds,
-    projects,
+    orgProjects,
     scopedProject,
     scopedProjectId,
     projectsKnown,
@@ -140,8 +146,18 @@ export function usePullRequestScope(
     readonly projectIds?: ReadonlyArray<ProjectId>;
   }> => {
     const plain = queryEnvironmentIds.map((environmentId) => ({ environmentId }));
-    if (!projectsKnown || scopedProjectId !== undefined) return plain;
-    return pullRequestProjectQueries(projects, queryEnvironmentIds, availability, unreachable);
+    if (scopedProjectId !== undefined) return plain;
+    if (scopedOrg === undefined) {
+      if (!projectsKnown) return plain;
+      return pullRequestProjectQueries(projects, queryEnvironmentIds, availability, unreachable);
+    }
+    return pullRequestProjectQueries(
+      projects,
+      queryEnvironmentIds,
+      availability,
+      unreachable,
+      (project) => pullRequestProjectInOrg(project, scopedOrg),
+    );
   };
   const environmentQueries = queriesFor(hostAvailability);
   // What the page reads once a refresh forgets host reads; refresh must refetch these too.
@@ -192,6 +208,8 @@ export function usePullRequestScope(
     scopedProjectId,
     scopedProject,
     scopedProjects,
+    orgs,
+    scopedOrg,
     selectedProject,
     queryEnvironmentIds,
     environmentQueries,

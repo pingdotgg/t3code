@@ -161,6 +161,40 @@ describe("assignment query limits", () => {
   });
 });
 
+describe("narrowing the listing to some projects", () => {
+  const projects = [
+    project("app", "env-1", "github.com/acme/app"),
+    project("tools", "env-1", "github.com/acme/tools"),
+    project("site", "env-1", "github.com/other/site"),
+    project("docs", "env-2", "github.com/other/docs"),
+  ];
+
+  it("names the kept projects rather than asking a server for all of them", () => {
+    const queries = pullRequestProjectQueries(
+      projects,
+      envs("env-1", "env-2"),
+      undefined,
+      undefined,
+      (candidate) => candidate.repositoryIdentity?.canonicalKey?.includes("/acme/") === true,
+    );
+    expect(queries).toEqual([{ environmentId: "env-1", projectIds: ["app", "tools"] }]);
+  });
+
+  it("still asks a server for everything when every project of its is kept", () => {
+    const queries = pullRequestProjectQueries(
+      projects,
+      envs("env-1", "env-2"),
+      undefined,
+      undefined,
+      (candidate) => candidate.repositoryIdentity?.canonicalKey?.includes("/other/") === true,
+    );
+    expect(queries).toEqual([
+      { environmentId: "env-1", projectIds: ["site"] },
+      { environmentId: "env-2" },
+    ]);
+  });
+});
+
 describe("one server per repository", () => {
   it("lets the first server list a repository both hold", () => {
     const assignment = assignProjectsToEnvironments(

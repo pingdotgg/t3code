@@ -176,22 +176,24 @@ export function assignProjectsToEnvironments(
   return assignment;
 }
 
-export function pullRequestProjectQueries(
-  projects: ReadonlyArray<AssignableProject>,
+export function pullRequestProjectQueries<Project extends AssignableProject>(
+  projects: ReadonlyArray<Project>,
   environmentIds: ReadonlyArray<EnvironmentId>,
   hostAvailability?: PullRequestHostAvailability,
   unreachableEnvironmentIds?: ReadonlySet<EnvironmentId>,
+  included?: (project: Project) => boolean,
 ): ReadonlyArray<{
   readonly environmentId: EnvironmentId;
   readonly projectIds?: ReadonlyArray<ProjectId>;
 }> {
   const assignment = assignProjectsToEnvironments(
-    projects,
+    included === undefined ? projects : projects.filter(included),
     environmentIds,
     environmentIds[0],
     hostAvailability,
     unreachableEnvironmentIds,
   );
+  // Counted over every project: a server is asked for all of its projects only when none are left out.
   const totals = new Map<EnvironmentId, number>();
   for (const project of projects)
     totals.set(project.environmentId, (totals.get(project.environmentId) ?? 0) + 1);

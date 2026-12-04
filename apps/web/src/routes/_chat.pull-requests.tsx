@@ -66,6 +66,7 @@ export const Route = createFileRoute("/_chat/pull-requests")({
       : {}),
     // Always include free-text keys to override numeric values in the parent route's unvalidated search.
     q: typeof raw.q === "string" && raw.q ? sliceSearchText(raw.q) : undefined,
+    org: typeof raw.org === "string" && raw.org ? sliceSearchText(raw.org) : undefined,
     ...(raw.draft === "only" || raw.draft === "hide" ? { draft: raw.draft } : {}),
     ...(raw.review === "approved" ||
     raw.review === "changes-requested" ||

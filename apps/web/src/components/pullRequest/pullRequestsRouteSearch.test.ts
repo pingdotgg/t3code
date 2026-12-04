@@ -42,6 +42,13 @@ describe("pull requests route search", () => {
     expect(matchedSearch("/pull-requests?labels=4089")?.labels).toBeUndefined();
   });
 
+  it("keeps a text org up to the length limit and drops other shapes", () => {
+    expect(matchedSearch("/pull-requests?org=pingdotgg")?.org).toBe("pingdotgg");
+    expect(matchedSearch(`/pull-requests?org=${"a".repeat(300)}`)?.org).toBe("a".repeat(200));
+    expect(matchedSearch("/pull-requests?org=4089")?.org).toBeUndefined();
+    expect(matchedSearch("/pull-requests?org=")?.org).toBeUndefined();
+  });
+
   it("cuts a long author and label before an emoji the limit would split", () => {
     const author = "a".repeat(199);
     const label = "b".repeat(199);

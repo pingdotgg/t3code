@@ -238,19 +238,58 @@ export function filterPullRequestsByInvolvement<Entry extends ScopedEntry>(
   return entries;
 }
 
+interface OwnedProject {
+  readonly repositoryIdentity?: { readonly owner?: string | undefined } | null | undefined;
+}
+
+/** GitLab nests groups, so the owner is everything before the repository's own name. */
+export function pullRequestRepositoryOrg(repository: string): string {
+  return repository.slice(0, Math.max(0, repository.lastIndexOf("/")));
+}
+
+export function pullRequestProjectInOrg(project: OwnedProject, org: string | undefined): boolean {
+  return (
+    org === undefined || project.repositoryIdentity?.owner?.toLowerCase() === org.toLowerCase()
+  );
+}
+
+export function pullRequestOrgs(projects: ReadonlyArray<OwnedProject>): ReadonlyArray<string> {
+  const byKey = new Map<string, string>();
+  for (const project of projects) {
+    const owner = project.repositoryIdentity?.owner;
+    if (owner !== undefined && !byKey.has(owner.toLowerCase())) {
+      byKey.set(owner.toLowerCase(), owner);
+    }
+  }
+  return [...byKey.values()].sort((left, right) => left.localeCompare(right));
+}
+
+/** An org no project belongs to would filter the list to nothing with no option showing it. */
+export function resolveOrgScope(
+  org: string | undefined,
+  projects: ReadonlyArray<OwnedProject>,
+  projectsKnown: boolean,
+): string | undefined {
+  if (org === undefined || !projectsKnown) return org;
+  return pullRequestOrgs(projects).find((known) => known.toLowerCase() === org.toLowerCase());
+}
+
 export function narrowPullRequestsToFilters<Entry extends PullRequestListEntry>(
   entries: ReadonlyArray<Entry>,
   filters: {
     readonly state: PullRequestListState;
     readonly projectId: string | undefined;
     readonly host: string | undefined;
+    readonly org?: string | undefined;
   },
 ): ReadonlyArray<Entry> {
+  const org = filters.org?.toLowerCase();
   return entries.filter(
     (entry) =>
       (filters.state === "all" || entry.state === filters.state) &&
       (filters.projectId === undefined || entry.projectId === filters.projectId) &&
-      (filters.host === undefined || entry.host === filters.host),
+      (filters.host === undefined || entry.host === filters.host) &&
+      (org === undefined || pullRequestRepositoryOrg(entry.repository).toLowerCase() === org),
   );
 }
 
