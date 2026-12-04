@@ -2402,9 +2402,58 @@ it.effect.each([
   ({ start }) => idleReleaseAroundRun(start),
 );
 
-it.effect(
-  "ProviderSessionManagerV2 does not keep a session without native resume for 30 minutes after a usage limit",
-  () =>
+const usageLimitFailure = makeProviderFailure({
+  class: "usage_limit",
+  message: "You have reached your quota for this period.",
+  retryable: false,
+});
+
+it.effect.each([
+  {
+    name: "a usage limit",
+    workflowThread: false,
+    terminal: { status: "failed", failureItemOrdinal: 1, failure: usageLimitFailure },
+    released: true,
+  },
+  {
+    name: "a transient provider error",
+    workflowThread: false,
+    terminal: {
+      status: "failed",
+      failureItemOrdinal: 1,
+      failure: makeProviderFailure({
+        class: "provider_error",
+        message: "Antigravity stopped this turn because of an error.",
+        retryable: true,
+      }),
+    },
+    released: false,
+  },
+  {
+    name: "a usage limit that resets within the idle window",
+    workflowThread: false,
+    terminal: {
+      status: "failed",
+      failureItemOrdinal: 1,
+      failure: { ...usageLimitFailure, resetAt: "1970-01-01T00:10:00.000Z" },
+    },
+    released: false,
+  },
+  {
+    name: "a completed turn",
+    workflowThread: false,
+    terminal: { status: "completed", failure: null },
+    released: false,
+  },
+  {
+    name: "a completed turn on a workflow's thread",
+    workflowThread: true,
+    terminal: { status: "completed", failure: null },
+    released: true,
+  },
+] as const)(
+  "ProviderSessionManagerV2 releases a session without native resume after 2 minutes only when nothing will continue it: $name",
+  ({ workflowThread, terminal, released }) =>
     Effect.gen(function* () {
       const state = yield* Ref.make(emptyState);
       const capabilities = {
@@ -2417,7 +2466,7 @@ it.effect(
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
         const now = yield* DateTime.now;
-        const threadId = ThreadId.make("thread-usage-limit-idle-release");
+        const threadId = ThreadId.make("thread-idle-release-after-turn");
         const providerSessionId = yield* idAllocator.allocate.providerSession({
           providerInstanceId: modelSelection.instanceId,
           threadId,
@@ -2432,7 +2481,7 @@ it.effect(
           runtimePolicy,
         });
         const subscriber = yield* runtime.subscribeEvents!;
-        const terminal = yield* subscriber.events.pipe(
+        const terminalSeen = yield* subscriber.events.pipe(
           Stream.filter((event) => event.type === "turn.terminal"),
           Stream.runHead,
           Effect.forkScoped,
@@ -2445,8 +2494,19 @@ it.effect(
           nativeThreadId: `native-${threadId}`,
         });
         const runId = idAllocator.derive.run({ threadId, ordinal: 1 });
+        const appThread = (yield* projectionStore.getThreadProjection(threadId)).thread;
         yield* runtime.resumeTurn!({
-          appThread: (yield* projectionStore.getThreadProjection(threadId)).thread,
+          appThread: workflowThread
+            ? {
+                ...appThread,
+                workflowRun: {
+                  environmentId: EnvironmentId.make("environment-provider-session-manager"),
+                  runId: "workflow-run",
+                  workflow: "fan-out",
+                  step: "item",
+                },
+              }
+            : appThread,
           threadId,
           runId,
           runOrdinal: 1,
@@ -2466,22 +2526,15 @@ it.effect(
           providerThreadId: providerThread.id,
           providerTurnId: idAllocator.derive.providerTurn({
             driver: CODEX_DRIVER,
-            nativeTurnId: "native-turn-usage-limit",
+            nativeTurnId: "native-turn-idle-release",
           }),
           runOrdinal: 1,
-          failureItemOrdinal: 1,
-          status: "failed",
-          failure: makeProviderFailure({
-            class: "usage_limit",
-            message: "You have reached your quota for this period.",
-            retryable: false,
-          }),
           threadDisposition: "reusable",
+          ...terminal,
         });
-        yield* Fiber.join(terminal);
-        // Nothing can continue this thread until the limit resets, so its process is not kept.
+        yield* Fiber.join(terminalSeen);
         yield* TestClock.adjust("2 minutes");
-        assert.isFalse(yield* manager.isLive(providerSessionId));
+        assert.equal(yield* manager.isLive(providerSessionId), !released);
       }).pipe(Effect.provide(layerTest({ state, capabilities })));
     }),
 );

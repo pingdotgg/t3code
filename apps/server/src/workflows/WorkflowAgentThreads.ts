@@ -311,8 +311,26 @@ const make = Effect.gen(function* () {
         yield* noteLinked(threadId, turn.startedAt);
         if (run.status !== "completed") {
           // Interrupted or cancelled is someone stopping it; the rest is the turn dying.
-          const ending = run.status === "failed" ? ("failed" as const) : ("stopped" as const);
-          return { ending, detail: run.status, reply: "" };
+          if (run.status !== "failed")
+            return { ending: "stopped" as const, detail: run.status, reply: "" };
+          const { turnItems } = yield* threads
+            .getThreadRecords(threadId, ["turnItems"], {
+              turnItemRunId: run.id,
+              turnItemTypes: ["error"],
+            })
+            .pipe(Effect.orElseSucceed(() => ({ turnItems: [] })));
+          const failure = turnItems
+            .flatMap((item) => (item.type === "error" ? [item.failure] : []))
+            .at(-1);
+          if (failure === undefined)
+            return { ending: "failed" as const, detail: run.status, reply: "" };
+          const resets = failure.resetAt == null ? "" : `, resets at ${failure.resetAt}`;
+          return {
+            ending: "failed" as const,
+            detail: `${run.status} (${failure.class}${resets}): ${failure.message}`,
+            reply: "",
+            failureClass: failure.class,
+          };
         }
         const records = yield* threads
           .getThreadRecords(threadId, ["messages", "turnItems", "providerTurns"], {

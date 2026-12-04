@@ -1,8 +1,9 @@
-import type {
-  ModelSelection,
-  OrchestrationV2ThreadLaunchWorkspaceStrategy,
-  ProviderInteractionMode,
-  RuntimeMode,
+import {
+  type ModelSelection,
+  OrchestrationV2ProviderFailureClass,
+  type OrchestrationV2ThreadLaunchWorkspaceStrategy,
+  type ProviderInteractionMode,
+  type RuntimeMode,
 } from "@t3tools/contracts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import * as Context from "effect/Context";
@@ -58,6 +59,8 @@ export const AgentResult = Schema.Struct({
   reply: Schema.String,
   /** What the agent submitted against the output schema, when it did. */
   output: Schema.optional(Schema.Json),
+  /** The provider's failure class, for a turn that failed on one; a usage limit is not tried again. */
+  failureClass: Schema.optional(OrchestrationV2ProviderFailureClass),
 });
 export type AgentResult = typeof AgentResult.Type;
 

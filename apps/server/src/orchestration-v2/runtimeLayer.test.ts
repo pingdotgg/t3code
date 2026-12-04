@@ -12966,6 +12966,111 @@ it.layer(layerSharedApplicationDataPlaneTest)("workflow agent replies", (it) => 
       });
     }),
   );
+
+  it.effect("says which provider failure ended a step's turn", () =>
+    Effect.gen(function* () {
+      const projects = yield* ProjectService.ProjectService;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const projectId = ProjectId.make("workflow-failure");
+      const threadId = ThreadId.make("workflow-failure");
+      yield* projects.create({
+        commandId: CommandId.make(`${threadId}:project`),
+        projectId,
+        title: "Workflow failure",
+        workspaceRoot: "/tmp/workflow-failure",
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make(`${threadId}:thread`),
+        threadId,
+        projectId,
+        title: "Workflow failure",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+      });
+      const now = yield* DateTime.now;
+      const providerThreadId = ProviderThreadId.make(`${threadId}:provider-thread`);
+      const step = RunId.make(`${threadId}:run:1`);
+      const nodeId = NodeId.make(`${step}:node`);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${step}:run`),
+            type: "run.updated",
+            threadId,
+            runId: step,
+            occurredAt: now,
+            payload: {
+              id: step,
+              threadId,
+              ordinal: 1,
+              providerInstanceId: modelSelection.instanceId,
+              modelSelection,
+              providerThreadId,
+              userMessageId: MessageId.make(`${step}:prompt`),
+              rootNodeId: nodeId,
+              activeAttemptId: RunAttemptId.make(`${step}:attempt`),
+              status: "failed",
+              requestedAt: now,
+              startedAt: now,
+              completedAt: now,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+          {
+            id: EventId.make(`${step}:error`),
+            type: "turn-item.updated",
+            threadId,
+            runId: step,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`${step}:error`),
+              threadId,
+              runId: step,
+              nodeId,
+              providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "failed",
+              title: null,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "error",
+              failure: {
+                class: "usage_limit",
+                message: "You have reached your quota for this period.",
+                code: null,
+                retryable: false,
+                resetAt: "2026-12-05T00:00:00.000Z",
+              },
+            },
+          },
+        ],
+      });
+
+      const result = yield* Effect.gen(function* () {
+        const agents = yield* WorkflowAgents;
+        return yield* agents.result({ threadId, turnId: step });
+      }).pipe(Effect.provide(layerWorkflowAgentThreads));
+      assert.deepEqual(result, {
+        ending: "failed",
+        detail:
+          "failed (usage_limit, resets at 2026-12-05T00:00:00.000Z): You have reached your quota for this period.",
+        reply: "",
+        failureClass: "usage_limit",
+      });
+    }),
+  );
 });
 
 it.layer(
@@ -13200,7 +13305,9 @@ it.layer(
         assert.nestedPropertyVal(
           outcome,
           "result.detail",
-          restart === "retry settled" ? "failed" : "it was not done after 1m",
+          restart === "retry settled"
+            ? "failed (provider_error): Provider start timed out."
+            : "it was not done after 1m",
         );
       }),
   );

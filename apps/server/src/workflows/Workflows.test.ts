@@ -3917,6 +3917,33 @@ it.effect("a workflow can take an agent's failure as an answer and go on", () =>
           ],
         );
 
+        // A usage limit would stop another try too, so its failure is the answer at once.
+        const limited = yield* workflows.start(
+          "fallback",
+          { project: "p1" },
+          { idempotencyKey: "usage-limit" },
+        );
+        yield* agents.started(limited.runId, "first/0");
+        yield* agents.end(limited.runId, "first/0", {
+          ending: "failed",
+          detail: "failed (usage_limit, resets at 2026-12-05T00:00:00.000Z): Quota reached.",
+          failureClass: "usage_limit",
+        });
+        yield* agents.started(limited.runId, "second/0");
+        yield* agents.end(limited.runId, "second/0", { output: { head: "xyz" } });
+        const quota = yield* workflows.waitFor(limited.runId, status("completed", "paused"));
+        assert.equal(
+          quota.result,
+          "xyz after: the agent's turn was cut short: failed (usage_limit, resets at 2026-12-05T00:00:00.000Z): Quota reached.",
+        );
+        assert.deepStrictEqual(
+          (yield* workflows.get(limited.runId)).steps.map((step) => [step.name, step.status]),
+          [
+            ["first", "failed"],
+            ["second", "completed"],
+          ],
+        );
+
         // An agent that cannot be started at all is an answer too.
         const lost = yield* workflows.start(
           "fallback",
