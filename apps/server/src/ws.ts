@@ -2428,6 +2428,13 @@ export const layerWsRpc = (
                         message: cause.message,
                         cause,
                       }),
+                    ThreadLaunchRepositoryUnusableError: (cause) =>
+                      new OrchestrationV2ThreadLaunchError({
+                        commandId: input.commandId,
+                        projectId: input.projectId,
+                        message: cause.message,
+                        cause,
+                      }),
                     TaskFolderError: (cause) =>
                       new OrchestrationV2ThreadLaunchError({
                         commandId: input.commandId,
@@ -3868,12 +3875,10 @@ export const layerWsRpc = (
                 initialConfig,
                 liveUpdates,
                 {
-                  resolveAvailableEditors: () =>
-                    Fiber.join(editorResult).pipe(Effect.map((value) => value.availableEditors)),
+                  // The snapshot may hold stale editors from an expired cache; deliver its refresh.
+                  resolveAvailableEditors: () => externalLauncher.resolveSettledAvailableEditors(),
                   resolveFileManagerRevealKind: () =>
-                    Fiber.join(editorResult).pipe(
-                      Effect.map((value) => value.shellRevealInFileManagerKind),
-                    ),
+                    externalLauncher.resolveSettledFileManagerRevealKind(),
                 },
                 {
                   resolveTargets: () => Fiber.join(remoteTargets),
