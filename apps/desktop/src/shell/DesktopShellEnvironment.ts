@@ -710,8 +710,8 @@ const ShellEnvironmentCache = Schema.fromJsonString(
     version: Schema.Literal(1),
     key: Schema.String,
     environment: ShellEnvironmentPatch,
-    // Written while only a fallback shell answered, so a later fallback answer may replace it.
-    fromFallback: Schema.optionalKey(Schema.Literal(true)),
+    // Only the user's own shell marks its cache; unmarked caches (including older ones) a fallback may replace.
+    fromUserShell: Schema.optionalKey(Schema.Literal(true)),
   }),
 );
 const encodeCacheKey = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -833,7 +833,7 @@ export const make = Effect.gen(function* () {
             version: 1,
             key,
             environment: cached,
-            ...(final ? {} : { fromFallback: true as const }),
+            ...(final ? { fromUserShell: true as const } : {}),
           });
           yield* fileSystem.makeDirectory(environment.stateDir, { recursive: true });
           yield* fileSystem.writeFileString(cachePath + ".tmp", encoded, { mode: 0o600 });
@@ -895,7 +895,7 @@ export const make = Effect.gen(function* () {
         const restored: ShellEnvironmentPatch = Object.fromEntries(
           Object.keys(ShellEnvironmentPatch.fields).map((name) => [name, baseline[name] ?? null]),
         );
-        if (!cache.value.fromFallback) yield* Ref.set(trusted, Option.some(restored));
+        if (cache.value.fromUserShell) yield* Ref.set(trusted, Option.some(restored));
         yield* publish(restored);
       }
       yield* Effect.forkIn(refresh, scope);
