@@ -30,7 +30,7 @@ export function providerDimensions(
 
 const DATED_SNAPSHOT = /-\d{8}$/u;
 // Some agents report the model they ran with the effort level appended, as in `gemini-4-neon-low`.
-const EFFORT_SUFFIX = /-(?:minimal|low|medium|high|xhigh|max)$/u;
+const EFFORT_SUFFIX = /-(?:extra-low|minimal|low|medium|high|xhigh|max)$/u;
 
 const MANIFEST_LABELS: ReadonlyMap<string, string> = new Map(
   Object.values(BUNDLED_MODEL_MANIFEST.providers ?? {}).flatMap((catalog) =>

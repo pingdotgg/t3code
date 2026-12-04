@@ -35,6 +35,7 @@ const providers = [
     models: [
       { slug: "gemini-4-neon", aliases: ["antigravity-default"] },
       { slug: "gemini-4-hydrogen" },
+      { slug: "gemini-3.5-flash" },
     ],
   },
 ].map(
@@ -338,6 +339,7 @@ describe("provider usage reporting", () => {
     expect(label("antigravity", "gemini-4-hydrogen")).toBe("gemini-4-hydrogen");
     expect(label("antigravity", "antigravity-default")).toBe("gemini-4-neon");
     expect(label("antigravity", "gemini-4-neon-low")).toBe("gemini-4-neon");
+    expect(label("antigravity", "gemini-3.5-flash-extra-low")).toBe("gemini-3.5-flash");
     expect(label("pi", "pi-local")).toBe("custom:pi");
     expect(label("pi", "/Users/jane/models/qwen-coder.gguf")).toBe("custom:pi");
   });
