@@ -1468,12 +1468,11 @@ function splitMarkdownBlocks(
             : indent >= fenceIndent
               ? continued.slice(fenceIndent)
               : "";
+          const isListSpanningHtml =
+            Boolean(fenceIndent) &&
+            SPANNING_BLOCKS.some(([open]) => open !== DISPLAY_MATH_OPEN && open.test(fenceContent));
           const listCloser =
-            fenceIndent &&
-            (FENCE_OPEN.test(fenceContent) ||
-              SPANNING_BLOCKS.some(
-                ([open]) => open !== DISPLAY_MATH_OPEN && open.test(fenceContent),
-              ))
+            fenceIndent && (FENCE_OPEN.test(fenceContent) || isListSpanningHtml)
               ? blockCloser(fenceContent)
               : null;
           const indentedCode: boolean =
@@ -1618,7 +1617,8 @@ function splitMarkdownBlocks(
             !containedFootnote &&
             !skippedContainedFootnote &&
             !BLANK_LINE.test(line) &&
-            !isSpanningBlockOpen(line)
+            !isSpanningBlockOpen(line) &&
+            !isListSpanningHtml
           ) {
             isBodyLine[lineIndex] =
               ATX_HEADING.test(line) || thematicBreak || setextHeading
