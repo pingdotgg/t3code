@@ -13859,9 +13859,9 @@
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
   "6837963e9a802a65": "Bieżący folder",
-  "ea8ce1c79f81b25d": "Zmienianie remote do pushowania",
-  "18cf05cd2cd7dd0e": "Remote do pushowania",
-  "8ba218cd9a65f767": "Nie wybrano",
-  "00c1e5d0b43e70be": "To repozytorium ma kilka remote'ów, a dla tej gałęzi nie wybrano jeszcze żadnego. Gałąź będzie śledzić ten, który wybierzesz.",
-  "db3369af717edbfb": "Do którego remote wypchnąć?"
+  "a2ae39d9e5617123": "Zmienianie remote do pushowania",
+  "ed3724ee16d8c070": "Remote do pushowania",
+  "c5a52704929406cd": "Nie wybrano",
+  "ecfe742567c6195d": "To repozytorium ma kilka remote'ów, a dla tej gałęzi nie wybrano jeszcze żadnego. Gałąź będzie śledzić ten, który wybierzesz.",
+  "65f0163041d1347c": "Do którego remote wypchnąć?"
 }

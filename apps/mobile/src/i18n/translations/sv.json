@@ -12688,9 +12688,9 @@
   "2df76011417604dd": "Tråden fortsätter i en tom mapp. Konversationen finns kvar här.",
   "9ed416604a3e6a5f": "Konversationen följer med tråden. Filerna ligger kvar i den nuvarande mappen.",
   "6837963e9a802a65": "Nuvarande mapp",
-  "ea8ce1c79f81b25d": "Ändrar fjärrarkiv för push",
-  "18cf05cd2cd7dd0e": "Fjärrarkiv för push",
-  "8ba218cd9a65f767": "Inte valt",
-  "00c1e5d0b43e70be": "Det här arkivet har flera fjärrarkiv och grenen har inget valt ännu. Den kommer att spåra det du väljer.",
-  "db3369af717edbfb": "Till vilket fjärrarkiv vill du pusha?"
+  "a2ae39d9e5617123": "Ändrar fjärrarkiv för push",
+  "ed3724ee16d8c070": "Fjärrarkiv för push",
+  "c5a52704929406cd": "Inte valt",
+  "ecfe742567c6195d": "Det här arkivet har flera fjärrarkiv och grenen har inget valt ännu. Den kommer att spåra det du väljer.",
+  "65f0163041d1347c": "Till vilket fjärrarkiv vill du pusha?"
 }
