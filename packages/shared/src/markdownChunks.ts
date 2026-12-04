@@ -22,7 +22,7 @@ const LIST_ITEM = /^( {0,3}(?:[-*+]|\d{1,9}[.)]))([ \t]+|(?=\r?$))/;
 // Further markers on an item's first line open nested items that start on the same line.
 const NESTED_LIST_MARKER = /([-*+]|\d{1,9}[.)])([ \t]+|(?=\r?$))/gy;
 const BLOCK_QUOTE = /^ {0,3}>/;
-const QUOTE_MARKERS = /^(?: {0,3}>[ \t]?)*/;
+const QUOTE_MARKER = /^ {0,3}>[ \t]?/;
 const DISPLAY_MATH_OPEN = /^ {0,3}\$\$/;
 // CommonMark HTML blocks of types 1-5 and display math run past blank lines until their closer.
 const SPANNING_BLOCKS: ReadonlyArray<readonly [open: RegExp, close: RegExp]> = [
@@ -867,10 +867,15 @@ function scanQuoteLine(
   column: number,
   previous: QuoteLine | null,
 ): QuoteLine | null {
-  const markers = QUOTE_MARKERS.exec(source)![0];
-  const depth = markers.split(">").length - 1;
+  // Inside an open fence or HTML block, a `>` past the block's own quote depth is content.
+  const fenceDepth =
+    typeof previous?.closer === "function" && previous.column === column ? previous.depth : null;
+  let depth = 0;
+  let text = source;
+  for (let marker; depth !== fenceDepth && (marker = QUOTE_MARKER.exec(text)); depth++) {
+    text = text.slice(marker[0].length);
+  }
   if (depth === 0) return null;
-  const text = source.slice(markers.length);
   const prev = previous?.depth === depth && previous.column === column ? previous : null;
   const line = { depth, column, text, paragraph: false, inItem: false };
   const blank = BLANK_LINE.test(text);
@@ -1424,7 +1429,6 @@ function splitMarkdownBlocks(
               item && opensItem ? itemFenceIndent : contentColumn,
               previousQuote,
             );
-            if (lineQuote?.kind === "literal") isBodyLine[lineIndex] = 0;
             if (lineQuote?.kind === "delimiter") {
               isBodyLine[lineIndex - 1] = 4;
               quotedRows.set(lineIndex - 1, previousQuote!.text);

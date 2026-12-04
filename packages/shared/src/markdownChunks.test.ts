@@ -1138,6 +1138,8 @@ describe("chunked Markdown footnotes", () => {
     ["quoted list item", "> - x\n> | `l | [^1] | r` |\n> | - | - | - |", []],
     ["quote in a list item", "- > | `l | [^1] | r` |\n  > | - | - | - |", ["1"]],
     ["quote outside a list item", "- > | `l | [^1] | r` |\n> | - | - | - |", []],
+    ["quoted fence holding a quote marker", "> ```\n> > x\n> ```\n> actual[^1]", ["1"]],
+    ["loose list item in a quote", "> - a\n>\n>     b [^1]", ["1"]],
   ])("matches GFM footnotes around a table boundary: %s", (_name, block, refs) => {
     const filler = "filler paragraph text.\n\n".repeat(10);
     const text = `${filler}${block}\n\n${filler}[^1]: note\n`;
