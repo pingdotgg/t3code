@@ -47,6 +47,14 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("keeps code span URLs literal after long prose and past the parse budget", () => {
+    const code = "Use `example\nhttps://example.test/example.mp4\nend`.";
+    const attachments = (body: string) =>
+      split(body).filter((segment) => segment.kind === "attachment");
+    expect(attachments(`${"Release notes.\n\n".repeat(1100)}${code}`)).toEqual([]);
+    expect(attachments(`${code}\n\n`.repeat(33))).toEqual([]);
+  });
+
   it("does not let an already lifted link open a code span", () => {
     const example = "Use ``example``";
     const first = "https://example.test/first.mp4";

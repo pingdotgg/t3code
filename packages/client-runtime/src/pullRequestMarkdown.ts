@@ -365,29 +365,33 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
   } | null = null;
   let openComment = false;
 
-  // Blank lines around a run are dropped, but never leading spaces: four of them open an
-  // indented code block, so trimming a run would silently turn code into prose.
   // A code span cannot cross a blank line, so only a backtick since the last one can open it.
   // Lines are scanned once each, so long runs of candidates stay linear.
   let scannedLines = 0;
-  let lastBlank = -1;
+  let scannedOffset = 0;
+  let paragraphLine = 0;
+  let paragraphOffset = 0;
   let lastBacktick = -1;
   const paragraphHasBacktick = () => {
     for (; scannedLines < markdown.length; scannedLines += 1) {
       const text = markdown[scannedLines]!;
-      if (!text.trim()) lastBlank = scannedLines;
-      else if (text.includes("`")) lastBacktick = scannedLines;
+      scannedOffset += text.length + 1;
+      if (!text.trim()) {
+        paragraphLine = scannedLines + 1;
+        paragraphOffset = scannedOffset;
+      } else if (text.includes("`")) lastBacktick = scannedLines;
     }
-    return lastBacktick > lastBlank;
+    return lastBacktick >= paragraphLine;
   };
 
+  // Blank lines around a run are dropped, but never leading spaces: four of them open an
+  // indented code block, so trimming a run would silently turn code into prose.
   const flushMarkdown = () => {
     const joined = markdown.join("\n");
     const text = joined.replace(/^(?:\r?\n)+/u, "");
     const sourceOffset = markdownStart + joined.length - text.length;
     markdown.length = 0;
-    scannedLines = 0;
-    lastBlank = -1;
+    scannedLines = scannedOffset = paragraphLine = paragraphOffset = 0;
     lastBacktick = -1;
     if (text.trim().length > 0) {
       segments.push({
@@ -503,15 +507,23 @@ function splitBodyAt(body: string, baseOffset: number): ReadonlyArray<PullReques
     }
 
     const bareAttachment = attachmentFromLine(line);
-    if (markdown.at(-1)?.trim() && (bareAttachment || STANDALONE_VIDEO_TAG_PATTERN.test(line))) {
-      if (!inlineCodeLine && inlineBudget > 0 && paragraphHasBacktick()) {
+    if (
+      markdown.at(-1)?.trim() &&
+      (bareAttachment || STANDALONE_VIDEO_TAG_PATTERN.test(line)) &&
+      paragraphHasBacktick()
+    ) {
+      if (!inlineCodeLine) {
         const blank = /(?:\r?\n|\r(?!\n))[ \t]*(?:\r?\n|\r)/gu;
         blank.lastIndex = lineStart - baseOffset;
-        const source = body.slice(markdownStart - baseOffset, blank.exec(body)?.index);
-        if ((inlineBudget -= Math.max(512, source.length)) >= 0)
-          inlineCodeLine = markdownFlowLineLookup(source);
+        const start = markdownStart - baseOffset + paragraphOffset;
+        const source = body.slice(start, blank.exec(body)?.index);
+        // Past the budget a line that may sit in a code span stays text rather than become media.
+        inlineCodeLine =
+          (inlineBudget -= Math.max(512, source.length)) >= 0
+            ? markdownFlowLineLookup(source)
+            : () => "inline-code";
       }
-      if (inlineCodeLine?.(markdown.length + 1) === "inline-code") {
+      if (inlineCodeLine(markdown.length - paragraphLine + 1) === "inline-code") {
         markdown.push(line);
         continue;
       }
