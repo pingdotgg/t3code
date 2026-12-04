@@ -18,6 +18,7 @@ import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMuta
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { makeManualOnlyProviderMaintenanceCapabilities } from "@t3tools/provider-core/server/maintenanceResolver";
 import * as Schema from "effect/Schema";
+import { antigravityServesT3Code } from "./acp/AntigravityAcpSupport.ts";
 import {
   applyProviderCompatibility,
   ProviderCompatibilityPolicy,
@@ -129,24 +130,44 @@ describe("provider compatibility", () => {
     );
   });
 
-  it("marks Antigravity below 1.5 broken and recommends 1.5.22 in the bundled manifest", () => {
+  it("supports Antigravity from 1.5.1 and recommends 1.5.22 in the bundled manifest", () => {
     const policies = decodeCompatibilityPolicies(bundledManifest.compatibility);
     const antigravity = ProviderDriverKind.make("antigravity");
-    for (const version of [
-      "1.1.1",
-      "1.3.0",
-      "1.4.1",
-      "1.4.5",
-      "1.4.9",
-      "agy_acp_server_1.4.5",
-      "1.4.5-beta",
-    ]) {
+    for (const [version, expected] of [
+      ["1.1.1", "broken"],
+      ["1.3.0", "broken"],
+      ["1.4.1", "broken"],
+      ["1.4.5", "broken"],
+      ["1.4.9", "broken"],
+      ["agy_acp_server_1.4.5", "broken"],
+      ["1.4.5-beta", "broken"],
+      // Not `broken`: the driver refuses 1.5.0 with its own message about allowlisted editors.
+      ["1.5.0", "unsupported"],
+      ["v1.5.0", "unsupported"],
+      ["agy_acp_server_1.5.0", "unsupported"],
+      ["1.5.0-beta", "unsupported"],
+      ["1.5.1", "supported"],
+      ["v1.5.1", "supported"],
+      ["agy_acp_server_1.5.1", "supported"],
+      ["1.5.11", "supported"],
+    ] as const) {
       const advisory = resolveProviderCompatibility(policies, antigravity, version);
-      assert.strictEqual(advisory?.status, "broken", version);
+      assert.strictEqual(advisory?.status, expected, version);
+      // The policy supports exactly the versions a session start accepts.
+      assert.strictEqual(antigravityServesT3Code(version), expected === "supported", version);
     }
     const supported = resolveProviderCompatibility(policies, antigravity, "1.5.11");
-    assert.strictEqual(supported?.status, "supported");
     assert.strictEqual(supported?.recommendedRange, ">=1.5.22 <2");
+    // 0.1.13 is the first release that refuses 1.5.0. Earlier ones still run it, and their managed
+    // install refuses a runtime rated `unsupported` or `broken`.
+    for (const [t3CodeVersion, expected] of [
+      ["0.1.12", "supported"],
+      ["0.1.13", "unsupported"],
+    ] as const) {
+      const advisory = resolveProviderCompatibility(policies, antigravity, "1.5.0", t3CodeVersion);
+      assert.strictEqual(advisory?.status, expected, t3CodeVersion);
+      assert.strictEqual(advisory?.recommendedRange, ">=1.5.22 <2", t3CodeVersion);
+    }
     // Stable releases before 0.1.10 cannot install the CLI, so they keep the policy they shipped with.
     assert.strictEqual(
       resolveProviderCompatibility(policies, antigravity, "1.4.5", "0.1.9")?.status,
