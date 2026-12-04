@@ -1,4 +1,5 @@
-import type { IssueDetail } from "@t3tools/contracts";
+import { EnvironmentId, type IssueDetail } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -53,14 +54,53 @@ const detail = vi.hoisted(() => ({
   linkedPullRequests: [],
 })) as unknown as IssueDetail;
 
-const state = vi.hoisted(() => ({ openLink: vi.fn(async () => {}) }));
+const state = vi.hoisted(() => ({
+  openLink: vi.fn(async () => {}),
+  comment: vi.fn(async (_value: unknown): Promise<AsyncResult.AsyncResult<void, string>> =>
+    AsyncResult.success(undefined),
+  ),
+}));
 
 vi.mock(import("~/browser/useOpenLink"), () => ({ useOpenLink: () => state.openLink }));
-vi.mock(import("./IssueThreadLinks"), () => ({ IssueThreadLinks: (() => null) as never }));
+vi.mock(import("~/state/use-atom-command"), async (original) => {
+  const actual = await original();
+  const { issueEnvironment } = await import("~/state/issues");
+  return {
+    useAtomCommand: ((command, options) =>
+      command.label === issueEnvironment.comment.label
+        ? state.comment
+        : actual.useAtomCommand(command, options)) as typeof actual.useAtomCommand,
+  };
+});
+vi.mock(import("~/state/session"), async (original) => ({
+  ...(await original()),
+  useEnvironmentScope: () => true,
+}));
 vi.mock(import("~/state/issues"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const actual = await original();
   const detailAtom = Atom.make(AsyncResult.success(detail));
+  const serviceDeskDetail = {
+    ...detail,
+    tracker: "jira",
+    host: "example.atlassian.net",
+    scope: "SUP",
+    key: "SUP-12",
+    displayKey: "SUP-12",
+    url: "https://example.atlassian.net/browse/SUP-12",
+    capabilities: { ...detail.capabilities, comment: true },
+    viewerPermissions: { ...detail.viewerPermissions, comment: true },
+    commentAudiences: true,
+  };
+  const serviceDeskAtom = Atom.make(AsyncResult.success(serviceDeskDetail));
+  const otherIssueAtom = Atom.make(
+    AsyncResult.success({
+      ...serviceDeskDetail,
+      key: "SUP-13",
+      displayKey: "SUP-13",
+      url: "https://example.atlassian.net/browse/SUP-13",
+    }),
+  );
   const candidatesAtom = Atom.make(
     AsyncResult.success({
       labels: [
@@ -79,7 +119,12 @@ vi.mock(import("~/state/issues"), async (original) => {
     ...actual,
     issueEnvironment: {
       ...actual.issueEnvironment,
-      detail: (() => detailAtom) as never,
+      detail: (({ input }: { input: { key: string } }) =>
+        input.key === "SUP-12"
+          ? serviceDeskAtom
+          : input.key === "SUP-13"
+            ? otherIssueAtom
+            : detailAtom) as never,
       candidates: (() => candidatesAtom) as never,
       comment: { ...actual.issueEnvironment.comment, permissionAtom: () => allowed },
     },
@@ -160,18 +205,35 @@ describe("IssueDetailPanel", () => {
         <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />
       </RightPanelSheet>,
     );
-    await act(() =>
-      (page.getByRole("button", { name: "Edit title" }).element() as HTMLElement).click(),
-    );
+    const editTitleButton = page.getByRole("button", { name: "Edit title" });
+    await act(() => (editTitleButton.element() as HTMLElement).click());
     const input = page.getByRole("textbox", { name: "Issue title" });
     await expect.element(input).toHaveFocus();
 
     await userEvent.keyboard("{Escape}");
     await expect.element(input).not.toBeInTheDocument();
+    await expect.element(editTitleButton).toHaveFocus();
     expect(onCloseSheet).not.toHaveBeenCalled();
 
     await userEvent.keyboard("{Escape}");
-    expect(onCloseSheet).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(onCloseSheet).toHaveBeenCalledTimes(1));
+  });
+
+  it("returns focus to Edit description when cancelling the description edit", async () => {
+    setComments([]);
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const editDescriptionButton = screen.getByRole("button", { name: "Edit description" });
+    await editDescriptionButton.click();
+    const editor = screen.getByRole("textbox", { name: "Description" });
+    await expect.element(editor).toHaveFocus();
+
+    await userEvent.keyboard("{Tab}");
+    await expect.element(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await expect.element(editor).not.toBeInTheDocument();
+    await expect.element(editDescriptionButton).toHaveFocus();
   });
 
   it("finds a label when the search has surrounding spaces", async () => {
@@ -196,5 +258,121 @@ describe("IssueDetailPanel", () => {
 
     await expect.element(page.getByRole("option", { name: "alice" })).toBeInTheDocument();
     await expect.element(page.getByRole("option", { name: "bob" })).not.toBeInTheDocument();
+  });
+
+  it("goes back to an internal note after a reply to the customer is posted", async () => {
+    state.comment.mockClear();
+    await using _screen = await render(
+      <IssueDetailPanel
+        environmentId={"env-1" as never}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key: "SUP-12" }}
+      />,
+    );
+    const field = page.getByRole("textbox", { name: "Add a comment" });
+    const send = page.getByRole("button", { name: "Comment", exact: true });
+
+    await page.getByRole("button", { name: "Internal note" }).click();
+    await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
+    await userEvent.fill(field, "We have shipped a fix.");
+    await send.click();
+    await expect.element(page.getByRole("button", { name: "Internal note" })).toBeInTheDocument();
+    await userEvent.fill(field, "Customer confirmed on a call.");
+    await send.click();
+    await vi.waitFor(() =>
+      expect(
+        state.comment.mock.calls.map(
+          ([value]) => (value as { input: { audience?: string } }).input.audience,
+        ),
+      ).toEqual(["public", "internal"]),
+    );
+  });
+
+  it("keeps an expanded comment expanded after switching to another tab and back", async () => {
+    setComments([
+      {
+        id: "long",
+        author: null,
+        body: Array.from({ length: 40 }, (_, index) => `Log line ${index + 1}`).join("\n\n"),
+        createdAt: "2026-01-02T00:00:00.000Z",
+        url: `${url}#issuecomment-long`,
+      },
+    ]);
+    const threadRef = { environmentId: "env-1", threadId: "thread-1" } as never;
+    const issueTab = (
+      <IssueDetailPanel
+        key="issue-tab"
+        environmentId={"env-1" as never}
+        reference={reference}
+        threadRef={threadRef}
+      />
+    );
+    await using screen = await render(issueTab);
+    await screen.getByRole("button", { name: "Show full comment" }).click();
+    await expect.element(screen.getByRole("button", { name: "Show less" })).toBeInTheDocument();
+
+    await screen.rerender(<div>Another tab</div>);
+    await screen.rerender(issueTab);
+
+    await expect
+      .element(screen.getByRole("button", { name: "Show less" }))
+      .toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("keeps an unsent draft and its audience across issues until it posts", async () => {
+    state.comment.mockClear();
+    state.comment.mockResolvedValueOnce(AsyncResult.failure(Cause.fail("Try again")));
+    const panel = (key: string) => (
+      <IssueDetailPanel
+        key={key}
+        environmentId={EnvironmentId.make("draft-env")}
+        reference={{ ...reference, tracker: "jira" as never, scope: "SUP", key }}
+      />
+    );
+    const body = "The billing portal is available again.";
+    await using screen = await render(panel("SUP-12"));
+    const field = screen.getByRole("textbox", { name: "Add a comment" });
+    const send = screen.getByRole("button", { name: "Comment", exact: true });
+    const internal = screen.getByRole("button", { name: "Internal note" });
+    const reply = screen.getByRole("button", { name: "Reply to customer" });
+
+    await userEvent.fill(field, body);
+    await internal.click();
+    await page.getByRole("menuitemradio", { name: "Reply to customer" }).click();
+
+    await screen.rerender(panel("SUP-13"));
+    await expect.element(field).toHaveValue("");
+    await expect.element(internal).toBeInTheDocument();
+
+    await screen.rerender(panel("SUP-12"));
+    await expect.element(field).toHaveValue(body);
+    await expect.element(reply).toBeInTheDocument();
+    await send.click();
+    await expect.element(send).toBeEnabled();
+    await expect.element(field).toHaveValue(body);
+
+    await send.click();
+    await expect.element(field).toHaveValue("");
+    await expect.element(field).toHaveFocus();
+    await expect.element(internal).toBeInTheDocument();
+    expect(state.comment).toHaveBeenLastCalledWith(
+      expect.objectContaining({ input: expect.objectContaining({ body, audience: "public" }) }),
+    );
+  });
+
+  it("returns focus to Link to thread when Escape closes the thread picker", async () => {
+    setComments([]);
+    await using screen = await render(
+      <IssueDetailPanel environmentId={"env-1" as never} reference={reference} />,
+    );
+    const linkButton = screen.getByRole("button", { name: "Link to thread" });
+    await act(() => (linkButton.element() as HTMLElement).focus());
+
+    await userEvent.keyboard("{Enter}");
+    const search = page.getByPlaceholder("Search threads or projects...");
+    await expect.element(search).toHaveFocus();
+
+    await userEvent.keyboard("{Escape}");
+    await expect.element(search).not.toBeInTheDocument();
+    await expect.element(linkButton).toHaveFocus();
   });
 });

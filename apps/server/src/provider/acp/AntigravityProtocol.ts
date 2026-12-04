@@ -183,8 +183,16 @@ const isAskQuestionForm = Schema.is(
 const isAskQuestionField = Schema.is(
   Schema.Struct({ title: Schema.String, description: Schema.optional(Schema.String) }),
 );
+const isOtherField = Schema.is(
+  Schema.Struct({ type: Schema.Literal("string"), title: Schema.Literal("Other") }),
+);
+const ASK_QUESTION_ID = /^q\d+$/;
 
-/** agy's ask_question puts each question in its field's title and a count in the message. */
+/**
+ * agy's ask_question sends each question as choice `qN` with an "Other" text field `qN_other`,
+ * the question in the field's title, keys in lexical order (q1, q10, q2), and a count in the
+ * message.
+ */
 export const extractAntigravityElicitationForm: NonNullable<
   AcpAdapterV2Flavor["extractElicitationForm"]
 > = (request) => {
@@ -192,16 +200,48 @@ export const extractAntigravityElicitationForm: NonNullable<
   const form = parseElicitationForm(request.requestedSchema, request.message);
   if (form === undefined) return undefined;
   const { properties } = request.requestedSchema;
+  // The shared parser folds a single choice's `qN_other`; fold a multi-select's here too.
+  const multiSelectValues = new Map(
+    form.questions.flatMap((question) =>
+      question.multiSelect && isOtherField(properties[`${question.id}_other`])
+        ? [[question.id, new Set(question.options.map((option) => option.value ?? option.label))]]
+        : [],
+    ),
+  );
+  const folded = new Set([...multiSelectValues.keys()].map((id) => `${id}_other`));
+  const visible = form.questions.filter((question) => !folded.has(question.id));
+  const ordered = visible.every((question) => ASK_QUESTION_ID.test(question.id))
+    ? visible.toSorted((left, right) => Number(left.id.slice(1)) - Number(right.id.slice(1)))
+    : visible;
+  const questions = ordered.map((parsed, index) => {
+    const question = multiSelectValues.has(parsed.id)
+      ? { ...parsed, allowCustomAnswer: true }
+      : parsed;
+    const field = properties[question.id];
+    if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
+      return question;
+    }
+    return { ...question, header: `Question ${index + 1}`, question: field.title.trim() };
+  });
   return {
-    questions: form.questions.map((question, index) => {
-      const field = properties[question.id];
-      if (!isAskQuestionField(field) || field.description?.trim() || !field.title.trim()) {
-        return question;
-      }
-      return { ...question, header: `Question ${index + 1}`, question: field.title.trim() };
-    }),
+    questions,
     respond: (answers) => {
-      const content = form.content(answers);
+      // Typed text and attachment references (appended to the selection) go to `qN_other`.
+      const prepared: Record<string, unknown> = { ...answers };
+      for (const [id, values] of multiSelectValues) {
+        const answer = answers[id];
+        const extra =
+          typeof answer === "string"
+            ? [answer]
+            : Array.isArray(answer)
+              ? answer.filter((item) => !values.has(item))
+              : [];
+        if (extra.length === 0) continue;
+        const selected = Array.isArray(answer) ? answer.filter((item) => values.has(item)) : [];
+        prepared[id] = selected.length > 0 ? selected : undefined;
+        prepared[`${id}_other`] = extra.join("\n");
+      }
+      const content = form.content(prepared);
       return content === undefined ? { action: "cancel" } : { action: "accept", content };
     },
   };
@@ -737,7 +777,18 @@ export function normalizeAntigravityToolCall(
   if (cwd !== undefined) data.cwd = cwd;
   if (imagePath !== undefined) data.imagePath = imagePath;
   if (kind === "edit") {
-    const content = Array.isArray(data.content) ? data.content : [];
+    const failed = toolCall.status === "failed";
+    // A failed edit changed nothing, and an omitted marker (possibly merged from an earlier
+    // frame) would hide its error text.
+    const content = (Array.isArray(data.content) ? data.content : []).filter(
+      (entry) =>
+        !failed ||
+        !(
+          Predicate.isObject(entry) &&
+          Predicate.isObject(entry.patch) &&
+          entry.patch.format === "omitted"
+        ),
+    );
     // Full-access edits report only a path; without a hunk the checkpoint diff is the review.
     data.content = content.some((entry) => Predicate.isObject(entry) && entry.type === "diff")
       ? withAntigravityEditPatches(
@@ -745,7 +796,9 @@ export function normalizeAntigravityToolCall(
           data,
           toolCall.status === "pending" ? readPreEditFile : undefined,
         )
-      : [...content, { type: "diff", patch: { format: "omitted" } }];
+      : failed
+        ? content
+        : [...content, { type: "diff", patch: { format: "omitted" } }];
   }
   if (kind === "execute") {
     data.item = {
@@ -1046,6 +1099,29 @@ export function classifyAntigravitySubagentToolCall(
   }
   const meta = readToolMeta(toolCall, rawPayload);
   return Predicate.isObject(meta) && meta.is_mcp_tool_call === true ? "mcp" : "subagent";
+}
+
+const ANTIGRAVITY_DETACHED_SUBAGENT_CONTROL_TITLES = new Set([
+  "Run send_message",
+  "Running send_message",
+  "Run send_message?",
+  "Run manage_subagents",
+  "Running manage_subagents",
+  "Run manage_subagents?",
+]);
+
+/** Native swarm and subagent coordination tools that can wake, park, or kill detached children. */
+export function antigravityToolMayChangeOutlivingSubagents(toolCall: AcpToolCallState): boolean {
+  const swarm = identifyAntigravitySwarmToolCall(toolCall);
+  if (swarm !== undefined) return !swarm.mcp;
+  if (
+    toolCall.title === undefined ||
+    !ANTIGRAVITY_DETACHED_SUBAGENT_CONTROL_TITLES.has(toolCall.title.trim())
+  ) {
+    return false;
+  }
+  const meta = readToolMeta(toolCall);
+  return !(Predicate.isObject(meta) && meta.is_mcp_tool_call === true);
 }
 
 export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | undefined {
