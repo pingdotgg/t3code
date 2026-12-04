@@ -521,6 +521,7 @@ export interface LimitPoolWindow {
   readonly usedPercent: number;
   readonly pace: LimitPace | null;
   readonly paceRemainingPercent: number | null;
+  readonly runsOutIn: number | null;
   readonly resets: ReadonlyArray<{
     readonly member: LimitPoolMember;
     readonly at: number;
@@ -760,6 +761,10 @@ function poolWindows(accounts: readonly LimitAccount[], now: number): readonly L
       remainingPercent: Math.round(100 - usedPercent),
       pace: meanElapsed === null ? null : paceOfShares(timedUsed, meanElapsed),
       paceRemainingPercent: meanElapsed === null ? null : Math.round((1 - meanElapsed) * 100),
+      runsOutIn:
+        meanElapsed === null || first.windowDurationMins === undefined
+          ? null
+          : projectRunOut(timedUsed, meanElapsed, first.windowDurationMins * MINUTE),
       resets,
     };
   });
@@ -808,6 +813,19 @@ export type LimitPace = "ahead" | "on" | "under";
 export function paceOf(window: ServerProviderUsageWindow, now: number): LimitPace | null {
   const elapsed = elapsedShare(window, now);
   return elapsed === null ? null : paceOfShares(window.usedPercent, elapsed);
+}
+
+/** Time from now until spend at the current rate empties the window, when that lands before its reset. */
+export function runsOutIn(window: ServerProviderUsageWindow, now: number): number | null {
+  const elapsed = elapsedShare(window, now);
+  if (elapsed === null || window.windowDurationMins === undefined) return null;
+  return projectRunOut(window.usedPercent, elapsed, window.windowDurationMins * MINUTE);
+}
+
+// Only past the "ahead" margin, so a burst early in a window does not predict a run-out.
+function projectRunOut(usedPercent: number, elapsed: number, windowMs: number): number | null {
+  if (usedPercent >= 100 || paceOfShares(usedPercent, elapsed) !== "ahead") return null;
+  return Math.max(0, ((100 * elapsed) / usedPercent - elapsed) * windowMs);
 }
 
 function paceOfShares(usedPercent: number, elapsed: number): LimitPace {

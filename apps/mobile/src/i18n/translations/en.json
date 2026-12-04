@@ -11686,9 +11686,6 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
   "25c7d7571a5d3ccf": "Don't allow",
-  "b00acc791a8e0a29": "Ahead of pace",
-  "552e139c0166cffe": "On pace",
-  "e9a32d3bc6c4b17d": "Under pace",
   "b6ce3d3b43671157": "Account",
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], "% left"],
   "10dd7f02db88e9bd": [
@@ -11811,9 +11808,6 @@
     "% of the pool"
   ],
   "427c46cf712e8cb6": "Reset credits",
-  "3511278d5dd9baa7": "ahead of pace",
-  "0917c826a5fdee5a": "on pace",
-  "6cd96f5df77bdddd": "under pace",
   "00820760aab71c06": "Reset applied. Your windows have cleared.",
   "4a026afae5f2ff86": "Nothing to reset right now.",
   "31f9b9adac633168": "No reset credit left.",
@@ -12615,5 +12609,8 @@
   "0ee67c40e79362f8": "Workspace folder missing",
   "2df76011417604dd": "This thread will continue in an empty folder. Its conversation stays here.",
   "9ed416604a3e6a5f": "The conversation stays with the thread. Files stay in their current folder.",
-  "6837963e9a802a65": "Current folder"
+  "6837963e9a802a65": "Current folder",
+  "a945a6b908426a80": "Limit reached",
+  "4dba4198ec9b3270": ["Runs out in about ", ["duration"]],
+  "b0c9d20da39e4c77": "On track to last until reset"
 }

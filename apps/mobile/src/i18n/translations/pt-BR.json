@@ -11878,9 +11878,6 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Permitir",
   "25c7d7571a5d3ccf": "Não permitir",
-  "b00acc791a8e0a29": "Acima do ritmo",
-  "552e139c0166cffe": "No ritmo",
-  "e9a32d3bc6c4b17d": "Abaixo do ritmo",
   "b6ce3d3b43671157": "Conta",
   "ab1e5c251a7e98be": [
     "Segmento ",
@@ -12011,9 +12008,6 @@
     "% do total"
   ],
   "427c46cf712e8cb6": "Créditos de redefinição",
-  "3511278d5dd9baa7": "acima do ritmo",
-  "0917c826a5fdee5a": "no ritmo",
-  "6cd96f5df77bdddd": "abaixo do ritmo",
   "00820760aab71c06": "Redefinição aplicada. Suas janelas foram zeradas.",
   "4a026afae5f2ff86": "Nada para redefinir no momento.",
   "31f9b9adac633168": "Nenhum crédito de redefinição restante.",
@@ -12815,5 +12809,8 @@
   "0ee67c40e79362f8": "Pasta de trabalho ausente",
   "2df76011417604dd": "Esta conversa continuará em uma pasta vazia. O histórico permanece aqui.",
   "9ed416604a3e6a5f": "O histórico da conversa é mantido. Os arquivos ficam na pasta atual.",
-  "6837963e9a802a65": "Pasta atual"
+  "6837963e9a802a65": "Pasta atual",
+  "a945a6b908426a80": "Limite atingido",
+  "4dba4198ec9b3270": ["Acaba em cerca de ", ["duration"]],
+  "b0c9d20da39e4c77": "Dura até redefinir"
 }

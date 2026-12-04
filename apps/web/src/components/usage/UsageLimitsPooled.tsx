@@ -38,12 +38,13 @@ import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
   cursorUsageWindowDetails,
   formatDuration,
+  formatLimitOutlook,
   formatResetsIn,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
@@ -370,7 +371,8 @@ function SegmentTriggers({
   const payload: SegmentPayload = { account, window, reset, redeem };
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  const [segmentRef, paceMark] = usePaceMark(timeLeft);
+  // A lone account's bar is a plain capsule; the outlook line says what the pace tick would.
+  const [segmentRef, paceMark] = usePaceMark(showAccountName ? timeLeft : null);
   const m = useMessages();
   const resetsIn = formatResetsIn(window, now, m);
   const refillIn = formatResetsIn(window, now, m, "refill");
@@ -392,6 +394,33 @@ function SegmentTriggers({
   ]
     .filter(Boolean)
     .join(", ");
+  if (!showAccountName) {
+    return (
+      <PopoverTrigger
+        handle={popover}
+        payload={payload}
+        openOnHover
+        render={
+          <button
+            type="button"
+            style={{ gridColumn: index, gridRow: 1 }}
+            aria-label={segmentLabel}
+            className="relative h-6 min-w-0 cursor-pointer rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+          />
+        }
+      >
+        <span
+          aria-hidden
+          className="absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-muted"
+        >
+          <span
+            className="absolute inset-y-0 left-0 rounded-full"
+            style={{ width: `${remaining}%`, backgroundColor: color }}
+          />
+        </span>
+      </PopoverTrigger>
+    );
+  }
   return (
     <>
       <PopoverTrigger
@@ -416,7 +445,7 @@ function SegmentTriggers({
               className="absolute inset-y-0 left-0 rounded-md opacity-35"
               style={{ width: `${remaining}%`, backgroundColor: color }}
             />
-            {remaining < 100 && reset && refillPercent > 0 ? (
+            {showAccountName && remaining < 100 && reset && refillPercent > 0 ? (
               <div
                 aria-hidden
                 className="absolute inset-y-0 right-0 opacity-20"
@@ -549,10 +578,12 @@ function LegendRow({
 function PoolBar({
   pool,
   color,
+  warn,
   now,
 }: {
   readonly pool: LimitPoolWindow;
   readonly color: string;
+  readonly warn: boolean;
   readonly now: number;
 }) {
   const restores = new Map(pool.resets.map((reset) => [reset.member.account.key, reset]));
@@ -571,7 +602,13 @@ function PoolBar({
               window={member.window}
               reset={restores.get(member.account.key)}
               refillPercent={member.refillPercent}
-              color={normalizeProviderAccentColor(member.account.accentColor) ?? color}
+              color={
+                warn
+                  ? "var(--color-warning-foreground)"
+                  : pool.columns.length > 1
+                    ? (normalizeProviderAccentColor(member.account.accentColor) ?? color)
+                    : "var(--color-primary)"
+              }
               now={now}
               index={position + 1}
               showAccountName={pool.columns.length > 1}
@@ -595,7 +632,7 @@ function PoolBar({
   );
 }
 
-function PoolWindowCard({
+function PoolWindowRow({
   pool,
   color,
   now,
@@ -608,40 +645,47 @@ function PoolWindowCard({
   readonly label?: string | null | undefined;
   readonly description?: string | undefined;
 }) {
+  const gt = useGT();
   const m = useMessages();
+  const shared = pool.columns.length > 1;
+  const nextReset = pool.resets.find((reset) => reset.at > now);
   const nextRefill = pool.resets.find((reset) => reset.at > now && reset.restoresPercent > 0);
+  const outlook = formatLimitOutlook(pool, m);
+  const warn = pool.runsOutIn !== null || pool.remainingPercent <= 0;
   return (
-    <div className="grid items-center gap-x-6 gap-y-3 rounded-lg border border-border/60 p-4 md:grid-cols-[11rem_minmax(0,1fr)]">
-      <div className="flex flex-col gap-1">
-        {label !== null ? (
-          <span className="text-sm font-medium text-foreground">{label ?? pool.label}</span>
-        ) : null}
-        <span className="flex items-baseline gap-2">
-          <span className="text-3xl font-semibold text-foreground tabular-nums">
-            {pool.remainingPercent}%
-          </span>
-          <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
-            <span>
-              <T context="remaining usage percentage">left</T>
-            </span>
-            {pool.pace ? <PaceIcon pace={pool.pace} /> : null}
-          </span>
+    <div className="flex flex-col gap-1.5 px-4 py-3.5">
+      <div className="flex items-baseline justify-between gap-4">
+        <span className="min-w-0 truncate text-sm font-medium text-foreground">
+          {label === null ? null : (label ?? pool.label)}
         </span>
-        {nextRefill && pool.columns.length > 1 ? (
-          <span className="text-xs text-muted-foreground tabular-nums">
-            <T context="usage limit refill">
-              <span className="font-medium text-foreground">
-                ↻ +<Var>{nextRefill.restoresPercent}</Var>%
-              </span>{" "}
-              in <Var>{formatDuration(nextRefill.at - now, m)}</Var>
-            </T>
-          </span>
-        ) : null}
+        <span className="shrink-0 text-sm text-muted-foreground tabular-nums">
+          <span className="font-semibold text-foreground">{pool.remainingPercent}%</span>{" "}
+          <T context="remaining usage percentage">left</T>
+        </span>
       </div>
-      <PoolBar pool={pool} color={color} now={now} />
-      {description ? (
-        <p className="text-xs text-muted-foreground md:col-span-2">{description}</p>
+      <PoolBar pool={pool} color={color} warn={warn} now={now} />
+      {outlook || nextReset ? (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 text-xs tabular-nums">
+          <span className={warn ? "text-warning-foreground" : "text-muted-foreground"}>
+            {outlook ?? ""}
+          </span>
+          {shared && nextRefill ? (
+            <span className="text-muted-foreground">
+              <T context="usage limit refill">
+                <span className="font-medium text-foreground">
+                  ↻ +<Var>{nextRefill.restoresPercent}</Var>%
+                </span>{" "}
+                in <Var>{formatDuration(nextRefill.at - now, m)}</Var>
+              </T>
+            </span>
+          ) : nextReset && !shared ? (
+            <span className="text-muted-foreground">
+              {gt`Resets in ${{ duration: formatDuration(nextReset.at - now, m) }}`}
+            </span>
+          ) : null}
+        </div>
       ) : null}
+      {description ? <p className="text-xs text-muted-foreground">{description}</p> : null}
     </div>
   );
 }
@@ -652,8 +696,8 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
   const windows = displayLimitWindows(pool);
   const m = useMessages();
   return (
-    <section className="flex flex-col gap-3">
-      <h2 className="flex items-center gap-2 text-sm font-medium text-foreground">
+    <section className="flex flex-col gap-2">
+      <h2 className="flex items-center gap-2 px-4 text-sm font-medium text-foreground">
         <ProviderInstanceIcon
           driverKind={pool.driver}
           displayName={label}
@@ -663,20 +707,22 @@ function PoolSection({ pool, now }: { readonly pool: LimitPool; readonly now: nu
         />
         {label}
       </h2>
-      {windows.map((window) => {
-        const details =
-          pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
-        return (
-          <PoolWindowCard
-            key={`${window.kind}:${window.id}`}
-            pool={window}
-            color={color}
-            now={now}
-            label={details?.label}
-            description={details?.description}
-          />
-        );
-      })}
+      <div className="divide-y divide-border/60 overflow-hidden rounded-xl border border-border/60 bg-card">
+        {windows.map((window) => {
+          const details =
+            pool.driver === "cursor" ? cursorUsageWindowDetails(window.id, pool, m) : undefined;
+          return (
+            <PoolWindowRow
+              key={`${window.kind}:${window.id}`}
+              pool={window}
+              color={color}
+              now={now}
+              label={details?.label}
+              description={details?.description}
+            />
+          );
+        })}
+      </div>
     </section>
   );
 }

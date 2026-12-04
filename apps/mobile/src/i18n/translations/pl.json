@@ -12907,9 +12907,6 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Zezwól",
   "25c7d7571a5d3ccf": "Nie zezwalaj",
-  "b00acc791a8e0a29": "Powyżej tempa",
-  "552e139c0166cffe": "W tempie",
-  "e9a32d3bc6c4b17d": "Poniżej tempa",
   "b6ce3d3b43671157": "Konto",
   "ab1e5c251a7e98be": [
     "Segment ",
@@ -13044,9 +13041,6 @@
     "% puli"
   ],
   "427c46cf712e8cb6": "Kredyty resetu",
-  "3511278d5dd9baa7": "powyżej tempa",
-  "0917c826a5fdee5a": "w tempie",
-  "6cd96f5df77bdddd": "poniżej tempa",
   "00820760aab71c06": "Zastosowano reset. Twoje okna zostały wyczyszczone.",
   "4a026afae5f2ff86": "Nie ma teraz czego resetować.",
   "31f9b9adac633168": "Brak kredytów resetu.",
@@ -13859,5 +13853,8 @@
   "0ee67c40e79362f8": "Brak folderu roboczego",
   "2df76011417604dd": "Ten wątek będzie kontynuowany w pustym folderze. Historia rozmowy zostanie tutaj.",
   "9ed416604a3e6a5f": "Historia rozmowy zostanie w wątku. Pliki pozostaną w bieżącym folderze.",
-  "6837963e9a802a65": "Bieżący folder"
+  "6837963e9a802a65": "Bieżący folder",
+  "a945a6b908426a80": "Osiągnięto limit",
+  "4dba4198ec9b3270": ["Skończy się za około ", ["duration"]],
+  "b0c9d20da39e4c77": "Wystarczy do resetu"
 }

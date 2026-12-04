@@ -11881,9 +11881,6 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Permitir",
   "25c7d7571a5d3ccf": "No permitir",
-  "b00acc791a8e0a29": "Por encima del ritmo",
-  "552e139c0166cffe": "Al ritmo",
-  "e9a32d3bc6c4b17d": "Por debajo del ritmo",
   "b6ce3d3b43671157": "Cuenta",
   "ab1e5c251a7e98be": [
     "Segmento ",
@@ -12015,9 +12012,6 @@
     "% del total"
   ],
   "427c46cf712e8cb6": "Créditos de restablecimiento",
-  "3511278d5dd9baa7": "por encima del ritmo",
-  "0917c826a5fdee5a": "al ritmo",
-  "6cd96f5df77bdddd": "por debajo del ritmo",
   "00820760aab71c06": "Restablecimiento aplicado. Tus ventanas se han vaciado.",
   "4a026afae5f2ff86": "Ahora mismo no hay nada que restablecer.",
   "31f9b9adac633168": "No quedan créditos de restablecimiento.",
@@ -12823,5 +12817,8 @@
   "0ee67c40e79362f8": "Falta la carpeta de trabajo",
   "2df76011417604dd": "Este hilo continuará en una carpeta vacía. La conversación se queda aquí.",
   "9ed416604a3e6a5f": "La conversación sigue en el hilo. Los archivos se quedan en su carpeta actual.",
-  "6837963e9a802a65": "Carpeta actual"
+  "6837963e9a802a65": "Carpeta actual",
+  "a945a6b908426a80": "Límite alcanzado",
+  "4dba4198ec9b3270": ["Se agota en unos ", ["duration"]],
+  "b0c9d20da39e4c77": "Te alcanza hasta el reinicio"
 }

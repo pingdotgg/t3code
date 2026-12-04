@@ -10444,9 +10444,6 @@
   "4cfac1a091aae90a": "Tudo concluído",
   "89ff0ce41685e2e8": ["Recolher tarefas, ", ["done"], " de ", ["total"], " concluídas"],
   "fded5ecafb4a8e2c": ["Expandir tarefas, ", ["done"], " de ", ["total"], " concluídas"],
-  "b00acc791a8e0a29": "Acima do ritmo",
-  "552e139c0166cffe": "No ritmo",
-  "e9a32d3bc6c4b17d": "Abaixo do ritmo",
   "0424f7ef1bbd30f8": "Limites",
   "4dd4656ecbf1e048": "Configurar",
   "f70dcd91536eb023": "Janela de contexto",
@@ -21501,9 +21498,6 @@
   "53e3445f40979e50": "Lê o histórico de conversas.",
   "c28218a21b0c1bc4": "Consulta no Grok Build o uso da sua conta com a chave de API que você deu ao T3 Code.",
   "dd05e52097323d6a": "Lê o histórico de sessões.",
-  "7c9ec5cf59c9dbda": "Acima do ritmo: consumindo mais rápido do que a janela passa",
-  "5c8b7faca2aff2b3": "No ritmo da janela",
-  "3ea87db0d6b77043": "Abaixo do ritmo: sobra margem para o resto da janela",
   "00820760aab71c06": "Redefinição aplicada. Suas janelas foram zeradas.",
   "4a026afae5f2ff86": "Nada para redefinir no momento.",
   "31f9b9adac633168": "Nenhum crédito de redefinição restante.",
@@ -21527,7 +21521,6 @@
     ["timeLeft"],
     "% da janela restante"
   ],
-  "6977df3fb154ad9c": [["remaining"], "% restante · ", ["timeLeft"], "% da janela restante"],
   "b7d2b3e87fd73e81": [["remaining"], "% restante"],
   "8916271b7399914a": ["Redefine ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Redefine ", ["resetsAt"]],
@@ -22445,5 +22438,9 @@
         "other": [["count"], " outras aguardam fora deste filtro."]
       }
     ]
-  ]
+  ],
+  "a945a6b908426a80": "Limite atingido",
+  "4dba4198ec9b3270": ["Acaba em cerca de ", ["duration"]],
+  "b0c9d20da39e4c77": "Dura até redefinir",
+  "e5e8ba5c8b18773d": ["Redefine em ", ["duration"]]
 }

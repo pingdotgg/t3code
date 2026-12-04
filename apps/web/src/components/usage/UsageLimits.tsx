@@ -12,13 +12,12 @@ import { useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { resetCreditFailureText } from "@t3tools/client-runtime/state/usage";
 import {
-  type LimitPace,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
   type ResetCreditChoice,
+  runsOutIn,
 } from "@t3tools/shared/usageLimits";
-import { GaugeIcon, TrendingDownIcon, TrendingUpIcon } from "lucide-react";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { Fragment, useLayoutEffect, useState } from "react";
 
@@ -40,46 +39,20 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
-import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatLimitOutlook,
+  formatResetsIn,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
+import { cn } from "../../lib/utils";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-
-const PACE: Record<LimitPace, { readonly label: string; readonly icon: typeof GaugeIcon }> = {
-  ahead: {
-    label: msg("Ahead of pace: spending faster than the window elapses"),
-    icon: TrendingUpIcon,
-  },
-  on: { label: msg("On pace with the window"), icon: GaugeIcon },
-  under: {
-    label: msg("Under pace: headroom left for the rest of the window"),
-    icon: TrendingDownIcon,
-  },
-};
 
 export function barColor(driver: ServerProvider["driver"]): string {
   const presentation = Object.values(PROVIDER_PRESENTATION).find(
     (entry) => entry.driverKind === driver,
   );
   return presentation?.color ?? "var(--foreground)";
-}
-
-export function PaceIcon({ pace }: { readonly pace: LimitPace }) {
-  const Icon = PACE[pace].icon;
-  const m = useMessages();
-  return (
-    <SharedTooltipTrigger
-      render={
-        <span
-          role="img"
-          aria-label={m(PACE[pace].label)}
-          className="inline-flex text-muted-foreground"
-        />
-      }
-      label={m(PACE[pace].label)}
-    >
-      <Icon className="size-3.5" aria-hidden />
-    </SharedTooltipTrigger>
-  );
 }
 
 // The tick sits in a transparent gap cut from the bar, clamped so it stays inside at 0% and 100%.
@@ -134,6 +107,12 @@ function WindowBar({
   const m = useMessages();
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
+  const runsOut = runsOutIn(window, now);
+  const outlook = formatLimitOutlook(
+    { remainingPercent: remaining, pace: paceOf(window, now), runsOutIn: runsOut },
+    m,
+  );
+  const fill = runsOut !== null || remaining <= 0 ? "var(--color-warning-foreground)" : color;
   const [barRef, paceMark] = usePaceMark(timeLeft);
   const resetsIn = formatResetsIn(window, now, m);
   const resetsAt = window.resetsAt
@@ -163,11 +142,8 @@ function WindowBar({
       label={
         <>
           <div className="flex flex-col gap-0.5">
-            <span className="text-foreground">
-              {timeLeft !== null
-                ? gt`${{ remaining }}% left · ${{ timeLeft }}% of the window left`
-                : gt`${{ remaining }}% left`}
-            </span>
+            <span className="text-foreground">{gt`${{ remaining }}% left`}</span>
+            {outlook ? <span className="text-foreground">{outlook}</span> : null}
             {timeLeft !== null ? (
               <span className="text-muted-foreground">
                 <T>The line is where even spending would be.</T>
@@ -190,7 +166,7 @@ function WindowBar({
         {remaining > 0 ? (
           <div
             className="absolute inset-y-1.5 left-0 rounded-full"
-            style={{ width: `${remaining}%`, backgroundColor: color }}
+            style={{ width: `${remaining}%`, backgroundColor: fill }}
           />
         ) : null}
       </div>
@@ -230,20 +206,25 @@ export function LimitWindows({
       }
     >
       {windows.map((window) => {
-        const pace = paceOf(window, now);
+        const remaining = remainingPercent(window);
+        const warn = remaining <= 0 || runsOutIn(window, now) !== null;
         const resetsIn = formatResetsIn(window, now, m);
         return (
           <Fragment key={window.id}>
             <span className="flex min-w-0 items-center gap-2 text-xs">
               <span className="truncate text-muted-foreground">{window.label}</span>
-              <span className="ms-auto shrink-0 font-medium text-foreground tabular-nums">
-                {gt`${{ remaining: remainingPercent(window) }}% left`}
+              <span
+                className={cn(
+                  "ms-auto shrink-0 font-medium tabular-nums",
+                  warn ? "text-warning-foreground" : "text-foreground",
+                )}
+              >
+                {gt`${{ remaining }}% left`}
               </span>
             </span>
             <WindowBar color={color} window={window} now={now} />
-            <span className="flex items-center gap-2 text-xs whitespace-nowrap text-muted-foreground tabular-nums">
-              {pace ? <PaceIcon pace={pace} /> : null}
-              <span className="ms-auto shrink-0">{resetsIn ?? ""}</span>
+            <span className="text-end text-xs whitespace-nowrap text-muted-foreground tabular-nums">
+              {resetsIn ?? ""}
             </span>
           </Fragment>
         );

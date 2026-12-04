@@ -10247,9 +10247,6 @@
   "4cfac1a091aae90a": "All done",
   "89ff0ce41685e2e8": ["Collapse tasks, ", ["done"], " of ", ["total"], " completed"],
   "fded5ecafb4a8e2c": ["Expand tasks, ", ["done"], " of ", ["total"], " completed"],
-  "b00acc791a8e0a29": "Ahead of pace",
-  "552e139c0166cffe": "On pace",
-  "e9a32d3bc6c4b17d": "Under pace",
   "0424f7ef1bbd30f8": "Limits",
   "4dd4656ecbf1e048": "Set up",
   "f70dcd91536eb023": "Context window",
@@ -21204,9 +21201,6 @@
   "53e3445f40979e50": "Reads its conversation history.",
   "c28218a21b0c1bc4": "Asks Grok Build for your account's usage, using the API key you gave T3 Code.",
   "dd05e52097323d6a": "Reads its session history.",
-  "7c9ec5cf59c9dbda": "Ahead of pace: spending faster than the window elapses",
-  "5c8b7faca2aff2b3": "On pace with the window",
-  "3ea87db0d6b77043": "Under pace: headroom left for the rest of the window",
   "00820760aab71c06": "Reset applied. Your windows have cleared.",
   "4a026afae5f2ff86": "Nothing to reset right now.",
   "31f9b9adac633168": "No reset credit left.",
@@ -21230,7 +21224,6 @@
     ["timeLeft"],
     "% of the window left"
   ],
-  "6977df3fb154ad9c": [["remaining"], "% left · ", ["timeLeft"], "% of the window left"],
   "b7d2b3e87fd73e81": [["remaining"], "% left"],
   "8916271b7399914a": ["Resets ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Resets ", ["resetsAt"]],
@@ -22137,5 +22130,9 @@
         "other": [["count"], " more wait outside this filter."]
       }
     ]
-  ]
+  ],
+  "a945a6b908426a80": "Limit reached",
+  "4dba4198ec9b3270": ["Runs out in about ", ["duration"]],
+  "b0c9d20da39e4c77": "On track to last until reset",
+  "e5e8ba5c8b18773d": ["Resets in ", ["duration"]]
 }

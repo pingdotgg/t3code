@@ -24,10 +24,11 @@ import {
   exhaustedUsageWindow,
   paceOf,
   paceRemainingPercent,
+  runsOutIn,
   usesChatGptSharing,
   resolveNewThreadModelSelection,
 } from "./usageLimits.ts";
-import { collectLimitNotices } from "./usageLimitsCopy.ts";
+import { collectLimitNotices, formatLimitOutlook } from "./usageLimitsCopy.ts";
 
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
@@ -219,6 +220,25 @@ describe("pace", () => {
     expect(paceOf(window, now)).toBe("under");
     expect(paceOf({ ...window, usedPercent: 62 }, now)).toBe("on");
     expect(paceOf({ ...window, usedPercent: 80 }, now)).toBe("ahead");
+  });
+
+  it("projects a run-out only when spending outpaces the window", () => {
+    // 80% spent in 3 of 5 hours leaves 20% at 80/3 per hour: 45 minutes, well before the reset.
+    expect(runsOutIn({ ...window, usedPercent: 80 }, now)).toBeCloseTo(45 * 60_000);
+    expect(runsOutIn({ ...window, usedPercent: 62 }, now)).toBeNull();
+    expect(runsOutIn({ ...window, usedPercent: 100 }, now)).toBeNull();
+  });
+
+  it("says in one sentence whether the window lasts until it resets", () => {
+    const at = (usedPercent: number) => ({
+      remainingPercent: 100 - usedPercent,
+      pace: paceOf({ ...window, usedPercent }, now),
+      runsOutIn: runsOutIn({ ...window, usedPercent }, now),
+    });
+    expect(formatLimitOutlook(at(80))).toBe("Runs out in about 45m");
+    expect(formatLimitOutlook(at(40))).toBe("On track to last until reset");
+    expect(formatLimitOutlook(at(100))).toBe("Limit reached");
+    expect(formatLimitOutlook({ remainingPercent: 50, pace: null, runsOutIn: null })).toBeNull();
   });
 });
 

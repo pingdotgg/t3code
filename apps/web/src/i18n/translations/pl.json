@@ -11385,9 +11385,6 @@
   "4cfac1a091aae90a": "Wszystko gotowe",
   "89ff0ce41685e2e8": ["Zwiń zadania, ukończono ", ["done"], " z ", ["total"]],
   "fded5ecafb4a8e2c": ["Rozwiń zadania, ukończono ", ["done"], " z ", ["total"]],
-  "b00acc791a8e0a29": "Powyżej tempa",
-  "552e139c0166cffe": "W tempie",
-  "e9a32d3bc6c4b17d": "Poniżej tempa",
   "0424f7ef1bbd30f8": "Limity",
   "4dd4656ecbf1e048": "Skonfiguruj",
   "f70dcd91536eb023": "Okno kontekstu",
@@ -23092,9 +23089,6 @@
   "53e3445f40979e50": "Odczytuje historię konwersacji.",
   "c28218a21b0c1bc4": "Pyta Grok Build o użycie Twojego konta przy użyciu klucza API podanego w T3 Code.",
   "dd05e52097323d6a": "Odczytuje historię sesji.",
-  "7c9ec5cf59c9dbda": "Przed tempem: zużywanie szybciej niż mija okno",
-  "5c8b7faca2aff2b3": "W tempie okna",
-  "3ea87db0d6b77043": "Pod tempem: zapas na resztę okna",
   "00820760aab71c06": "Reset zastosowany. Twoje okna zostały wyczyszczone.",
   "4a026afae5f2ff86": "Obecnie nie ma czego resetować.",
   "31f9b9adac633168": "Brak pozostałego kredytu resetu.",
@@ -23118,7 +23112,6 @@
     ["timeLeft"],
     "%"
   ],
-  "6977df3fb154ad9c": ["Zostało ", ["remaining"], "% · okna zostało ", ["timeLeft"], "%"],
   "b7d2b3e87fd73e81": ["Zostało ", ["remaining"], "%"],
   "8916271b7399914a": ["Resetuje się ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Resetuje się ", ["resetsAt"]],
@@ -24046,5 +24039,9 @@
         "other": [["count"], " kolejnych czeka poza tym filtrem."]
       }
     ]
-  ]
+  ],
+  "a945a6b908426a80": "Osiągnięto limit",
+  "4dba4198ec9b3270": ["Skończy się za około ", ["duration"]],
+  "b0c9d20da39e4c77": "Wystarczy do resetu",
+  "e5e8ba5c8b18773d": ["Reset za ", ["duration"]]
 }

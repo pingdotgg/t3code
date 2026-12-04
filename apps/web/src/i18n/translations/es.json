@@ -10404,9 +10404,6 @@
   "4cfac1a091aae90a": "Todo listo",
   "89ff0ce41685e2e8": ["Contraer tareas, ", ["done"], " de ", ["total"], " completadas"],
   "fded5ecafb4a8e2c": ["Expandir tareas, ", ["done"], " de ", ["total"], " completadas"],
-  "b00acc791a8e0a29": "Por encima del ritmo",
-  "552e139c0166cffe": "Al ritmo",
-  "e9a32d3bc6c4b17d": "Por debajo del ritmo",
   "0424f7ef1bbd30f8": "Límites",
   "4dd4656ecbf1e048": "Configurar",
   "f70dcd91536eb023": "Ventana de contexto",
@@ -21471,9 +21468,6 @@
   "53e3445f40979e50": "Lee su historial de conversaciones.",
   "c28218a21b0c1bc4": "Consulta a Grok Build el uso de tu cuenta con la clave de API que diste a T3 Code.",
   "dd05e52097323d6a": "Lee su historial de sesiones.",
-  "7c9ec5cf59c9dbda": "Por encima del ritmo: gastas más rápido de lo que avanza la ventana",
-  "5c8b7faca2aff2b3": "Al ritmo de la ventana",
-  "3ea87db0d6b77043": "Por debajo del ritmo: queda margen para el resto de la ventana",
   "00820760aab71c06": "Restablecimiento aplicado. Tus ventanas se han vaciado.",
   "4a026afae5f2ff86": "Ahora mismo no hay nada que restablecer.",
   "31f9b9adac633168": "No quedan créditos de restablecimiento.",
@@ -21494,13 +21488,6 @@
     ": queda un ",
     ["remaining"],
     "%, queda un ",
-    ["timeLeft"],
-    "% de la ventana"
-  ],
-  "6977df3fb154ad9c": [
-    "Queda un ",
-    ["remaining"],
-    "% · queda un ",
     ["timeLeft"],
     "% de la ventana"
   ],
@@ -22429,5 +22416,9 @@
         "other": [["count"], " más esperan fuera de este filtro."]
       }
     ]
-  ]
+  ],
+  "a945a6b908426a80": "Límite alcanzado",
+  "4dba4198ec9b3270": ["Se agota en unos ", ["duration"]],
+  "b0c9d20da39e4c77": "Te alcanza hasta el reinicio",
+  "e5e8ba5c8b18773d": ["Se reinicia en ", ["duration"]]
 }

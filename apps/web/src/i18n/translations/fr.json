@@ -10481,9 +10481,6 @@
   "4cfac1a091aae90a": "Tout est terminé",
   "89ff0ce41685e2e8": ["Replier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
   "fded5ecafb4a8e2c": ["Déplier les tâches, ", ["done"], " sur ", ["total"], " terminées"],
-  "b00acc791a8e0a29": "En avance sur le rythme",
-  "552e139c0166cffe": "Dans le rythme",
-  "e9a32d3bc6c4b17d": "En dessous du rythme",
   "0424f7ef1bbd30f8": "Limites",
   "4dd4656ecbf1e048": "Configurer",
   "f70dcd91536eb023": "Fenêtre de contexte",
@@ -21592,9 +21589,6 @@
   "53e3445f40979e50": "Lit son historique de conversations.",
   "c28218a21b0c1bc4": "Demande à Grok Build l’utilisation de votre compte, avec la clé d’API fournie à T3 Code.",
   "dd05e52097323d6a": "Lit son historique de sessions.",
-  "7c9ec5cf59c9dbda": "En avance : consommation plus rapide que l’écoulement de la fenêtre",
-  "5c8b7faca2aff2b3": "Au rythme de la fenêtre",
-  "3ea87db0d6b77043": "En dessous du rythme : de la marge pour le reste de la fenêtre",
   "00820760aab71c06": "Réinitialisation appliquée. Vos fenêtres ont été remises à zéro.",
   "4a026afae5f2ff86": "Rien à réinitialiser pour le moment.",
   "31f9b9adac633168": "Plus aucun crédit de réinitialisation.",
@@ -21618,7 +21612,6 @@
     ["timeLeft"],
     " % de la fenêtre restant"
   ],
-  "6977df3fb154ad9c": [["remaining"], " % restant · ", ["timeLeft"], " % de la fenêtre restant"],
   "b7d2b3e87fd73e81": [["remaining"], " % restant"],
   "8916271b7399914a": ["Réinitialisation ", ["resetsAt"], " · ", ["resetsIn"]],
   "655e5ff47f47156c": ["Réinitialisation ", ["resetsAt"]],
@@ -22540,5 +22533,9 @@
         "other": [["count"], " autres attendent hors de ce filtre."]
       }
     ]
-  ]
+  ],
+  "a945a6b908426a80": "Limite atteinte",
+  "4dba4198ec9b3270": ["Épuisé dans environ ", ["duration"]],
+  "b0c9d20da39e4c77": "Suffisant jusqu’à la réinitialisation",
+  "e5e8ba5c8b18773d": ["Réinitialisation dans ", ["duration"]]
 }

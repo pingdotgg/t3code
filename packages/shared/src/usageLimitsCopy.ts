@@ -10,6 +10,7 @@ import type { M } from "gt-i18n";
 import {
   collectExternalUsageLinks as collectExternalUsageLinksWith,
   cursorUsageWindowDetails as cursorUsageWindowDetailsBase,
+  type LimitPace,
   type LimitPool,
   type LimitPresentations,
   providersWithLimits,
@@ -129,6 +130,30 @@ export function collectLimitNotices(
     }
   }
   return [...notices];
+}
+
+/** One sentence answering "will this last until it resets?", or null when there is no clock to judge by. */
+export function formatLimitOutlook(
+  outlook: {
+    readonly remainingPercent: number;
+    readonly pace: LimitPace | null;
+    readonly runsOutIn: number | null;
+  },
+  resolve: M = mFallback,
+): string | null {
+  if (outlook.remainingPercent <= 0) return resolve(msg("Limit reached"));
+  if (outlook.runsOutIn !== null) {
+    const duration = formatRoughDuration(outlook.runsOutIn, resolve);
+    return resolve(msg`Runs out in about ${{ duration }}`);
+  }
+  return outlook.pace ? resolve(msg("On track to last until reset")) : null;
+}
+
+// A projection is a guess, so it reads in one unit: "8h", not "8h 18m".
+function formatRoughDuration(ms: number, resolve: M): string {
+  if (ms >= DAY) return resolve(msg`${{ days: Math.round(ms / DAY) }}d`);
+  if (ms >= HOUR) return resolve(msg`${{ hours: Math.round(ms / HOUR) }}h`);
+  return resolve(msg`${{ minutes: Math.max(1, Math.round(ms / MINUTE)) }}m`);
 }
 
 /** @public */

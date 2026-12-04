@@ -17,8 +17,14 @@ import {
   paceRemainingPercent,
   remainingPercent,
   resetCountdown,
+  runsOutIn,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
+import {
+  formatDuration,
+  formatLimitOutlook,
+  limitsNotice,
+  resetCreditChoices,
+} from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { type ReactNode, use, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
@@ -42,12 +48,6 @@ import {
 } from "./usageLimitsRefresh";
 import { usageProviderKind, useProviderColors } from "./usageProviders";
 
-const PACE_LABEL = {
-  ahead: msg("ahead of pace"),
-  on: msg("on pace"),
-  under: msg("under pace"),
-} as const;
-
 type Driver = ServerProvider["driver"];
 
 function useBarColor(driver: Driver): string | null {
@@ -64,8 +64,13 @@ function WindowRow(props: {
   const { window, now } = props;
   const remaining = remainingPercent(window);
   const timeLeft = paceRemainingPercent(window, now);
-  const pace = paceOf(window, now);
+  const runsOut = runsOutIn(window, now);
+  const warn = runsOut !== null && remaining > 10;
   const m = useMessages();
+  const outlook = formatLimitOutlook(
+    { remainingPercent: remaining, pace: paceOf(window, now), runsOutIn: runsOut },
+    m,
+  );
   const resetsIn = resetLabels(window, now, m)?.full;
   const [barWidth, setBarWidth] = useState(0);
   const tickX =
@@ -81,13 +86,13 @@ function WindowRow(props: {
         className={
           remaining <= 10
             ? "h-full rounded-full bg-red-500"
-            : remaining <= 30
+            : remaining <= 30 || warn
               ? "h-full rounded-full bg-amber-500"
               : "h-full rounded-full bg-foreground"
         }
         style={[
           { flex: remaining },
-          remaining > 30 && props.color ? { backgroundColor: props.color } : null,
+          remaining > 30 && !warn && props.color ? { backgroundColor: props.color } : null,
         ]}
       />
       <View style={{ flex: 100 - remaining }} />
@@ -135,10 +140,16 @@ function WindowRow(props: {
           />
         ) : null}
       </View>
-      {pace || resetsIn ? (
+      {outlook || resetsIn ? (
         <View className="flex-row justify-between gap-3">
-          <Text className="text-xs text-foreground-tertiary">
-            {pace ? m(PACE_LABEL[pace]) : ""}
+          <Text
+            className={
+              runsOut !== null || remaining <= 0
+                ? "shrink text-xs text-warning-foreground"
+                : "shrink text-xs text-foreground-tertiary"
+            }
+          >
+            {outlook ?? ""}
           </Text>
           <Text className="text-xs tabular-nums text-foreground-tertiary">{resetsIn ?? ""}</Text>
         </View>

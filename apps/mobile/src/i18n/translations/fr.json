@@ -11931,9 +11931,6 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Autoriser",
   "25c7d7571a5d3ccf": "Ne pas autoriser",
-  "b00acc791a8e0a29": "En avance sur le rythme",
-  "552e139c0166cffe": "Dans le rythme",
-  "e9a32d3bc6c4b17d": "En dessous du rythme",
   "b6ce3d3b43671157": "Compte",
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], " % restant"],
   "10dd7f02db88e9bd": [
@@ -12056,9 +12053,6 @@
     " % du quota"
   ],
   "427c46cf712e8cb6": "Crédits de réinitialisation",
-  "3511278d5dd9baa7": "en avance",
-  "0917c826a5fdee5a": "au rythme",
-  "6cd96f5df77bdddd": "en dessous du rythme",
   "00820760aab71c06": "Réinitialisation appliquée. Vos fenêtres ont été remises à zéro.",
   "4a026afae5f2ff86": "Rien à réinitialiser pour le moment.",
   "31f9b9adac633168": "Plus aucun crédit de réinitialisation.",
@@ -12868,5 +12862,8 @@
   "0ee67c40e79362f8": "Dossier de travail introuvable",
   "2df76011417604dd": "Cette conversation continuera dans un dossier vide. Son historique reste ici.",
   "9ed416604a3e6a5f": "L’historique de la conversation est conservé. Les fichiers restent dans leur dossier actuel.",
-  "6837963e9a802a65": "Dossier actuel"
+  "6837963e9a802a65": "Dossier actuel",
+  "a945a6b908426a80": "Limite atteinte",
+  "4dba4198ec9b3270": ["Épuisé dans environ ", ["duration"]],
+  "b0c9d20da39e4c77": "Suffisant jusqu’à la réinitialisation"
 }

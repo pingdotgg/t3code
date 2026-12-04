@@ -8,15 +8,15 @@ import {
   type UsageLimitSourceSnapshots,
 } from "@t3tools/contracts";
 import {
-  type LimitPace,
   type LimitPoolWindow,
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  runsOutIn,
 } from "@t3tools/shared/usageLimits";
-import { formatDuration, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { formatDuration, formatLimitOutlook, limitsNotice } from "@t3tools/shared/usageLimitsCopy";
 import { Link } from "@tanstack/react-router";
-import { msg, useGT, useLocale, useMessages } from "gt-react";
+import { useGT, useLocale, useMessages } from "gt-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { usePrimarySettings } from "../../hooks/useSettings";
@@ -38,12 +38,6 @@ import {
   resolveThreadHttpQuotas,
 } from "./ThreadDetailsUsage.logic";
 
-const PACE_LABEL: Record<LimitPace, string> = {
-  ahead: msg("Ahead of pace"),
-  on: msg("On pace"),
-  under: msg("Under pace"),
-};
-
 export interface ThreadDetailsUsageInput {
   readonly providerInstanceId: ProviderInstanceId | null;
   readonly model: string | null;
@@ -54,9 +48,9 @@ export interface ThreadDetailsUsageInput {
 
 export type UsageTone = "error" | "warning" | null;
 
-function limitTone(left: number): UsageTone {
+function limitTone(left: number, runsOutIn: number | null): UsageTone {
   if (left <= 10) return "error";
-  if (left <= 20) return "warning";
+  if (left <= 20 || runsOutIn !== null) return "warning";
   return null;
 }
 
@@ -251,14 +245,15 @@ function LimitRow({
   const m = useMessages();
   const timestampFormat = usePrimarySettings((settings) => settings.timestampFormat);
   const left = remainingPercent(window);
-  const pace = paceOf(window, now);
   const timeLeft = paceRemainingPercent(window, now);
+  const runsOut = runsOutIn(window, now);
   const resetsAt = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
   const details = [
     accountLabel || null,
-    pace && timeLeft !== null
-      ? `${m(PACE_LABEL[pace])} · ${gt`${{ timeLeft }}% of the window left`}`
-      : null,
+    formatLimitOutlook(
+      { remainingPercent: left, pace: paceOf(window, now), runsOutIn: runsOut },
+      m,
+    ),
     window.resetsAt && resetsAt > now
       ? gt`Resets in ${{ duration: formatDuration(resetsAt - now, m) }} · ${{ time: formatUpcomingTimestamp(window.resetsAt, timestampFormat, now, undefined, m) }}`
       : null,
@@ -267,7 +262,7 @@ function LimitRow({
     <UsageRow
       label={window.label}
       fill={left}
-      tone={limitTone(left)}
+      tone={limitTone(left, runsOut)}
       tick={timeLeft}
       value={`${left}%`}
       ariaValue={gt`${{ left }}% left`}
@@ -307,7 +302,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
         }
       : null;
   const details = [
-    window.pace ? m(PACE_LABEL[window.pace]) : null,
+    formatLimitOutlook(window, m),
     next && reset
       ? accounts > 1
         ? gt`+${{ percent: next.restoresPercent }}% in ${{ duration: reset.duration }} · ${{ time: reset.time }}`
@@ -319,7 +314,7 @@ function PoolRow({ window, now }: { readonly window: LimitPoolWindow; readonly n
     <UsageRow
       label={window.label}
       fill={left}
-      tone={limitTone(left)}
+      tone={limitTone(left, window.runsOutIn)}
       tick={window.paceRemainingPercent}
       value={`${left}%`}
       ariaValue={gt`${{ left }}% left`}
