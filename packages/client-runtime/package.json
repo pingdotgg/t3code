@@ -159,6 +159,10 @@
       "types": "./src/scheduledTaskWorktree.ts",
       "default": "./src/scheduledTaskWorktree.ts"
     },
+    "./scheduled-task-spent": {
+      "types": "./src/scheduledTaskSpent.ts",
+      "default": "./src/scheduledTaskSpent.ts"
+    },
     "./connection": {
       "types": "./src/connection/index.ts",
       "default": "./src/connection/index.ts"

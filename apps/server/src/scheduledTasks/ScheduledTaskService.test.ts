@@ -873,11 +873,16 @@ it.effect("an unbound task's launch carries its name as a chosen title", () =>
         interactionMode: "default",
         threadMode: "new_thread",
       } as const);
-      yield* service.runNow({ id });
+      const { task } = yield* service.runNow({ id });
 
       assert.deepEqual(yield* Ref.get(launchInputs), [
         { title: "Nightly triage", titleRenamed: true },
       ]);
+      // A new-thread task keeps no thread binding, so this is the only way back to the run.
+      assert.equal(task.threadId, null);
+      assert.equal(task.lastRunThreadId, launched);
+      const [listed] = (yield* service.list()).tasks;
+      assert.equal(listed?.lastRunThreadId, launched);
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
