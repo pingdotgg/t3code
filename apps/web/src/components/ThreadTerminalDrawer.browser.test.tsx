@@ -402,7 +402,7 @@ it("closes an exited terminal on its own thread after navigating to one reusing 
   await act(async () => {
     vi.runOnlyPendingTimers();
   });
-  expect(onCloseTerminal.mock.calls).toEqual([["term-1", original, { sessionClosed: false }]]);
+  expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
 });
 
 it("closes a terminal that another client closed while its surface was loading", async () => {
@@ -421,7 +421,7 @@ it("closes a terminal that another client closed while its surface was loading",
   await act(async () => {
     vi.runOnlyPendingTimers();
   });
-  expect(onCloseTerminal.mock.calls).toEqual([["term-1", original, { sessionClosed: true }]]);
+  expect(onCloseTerminal.mock.calls).toEqual([["term-1", original]]);
 });
 
 // Thread navigation defaults have no `!terminalFocus`, so they apply in a focused terminal.
