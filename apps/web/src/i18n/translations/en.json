@@ -9094,13 +9094,7 @@
   "c1c9ebabaa960f8c": "Revert and keep changes",
   "a1aa5adb2216d8b8": ["Approval from ", ["title"]],
   "a78c8455ab1af621": "Failed to submit approval decision.",
-  "3c3c80c2618f768d": [
-    "Approval needed from ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "ec9420ed25e7ec28": "Your approval is needed",
   "1b1131295f62c44c": "Provider process is gone. Interrupt or restart the child thread to respond.",
   "410ca2b79a82f31f": [
     "Couldn't load output: ",

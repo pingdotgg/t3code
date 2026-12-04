@@ -10180,13 +10180,7 @@
   "c1c9ebabaa960f8c": "Przywróć i zachowaj zmiany",
   "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
   "a78c8455ab1af621": "Nie udało się przesłać decyzji zatwierdzenia.",
-  "3c3c80c2618f768d": [
-    "Wymagane zatwierdzenie od ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "ec9420ed25e7ec28": "Potrzebna jest twoja zgoda",
   "1b1131295f62c44c": "Proces dostawcy zniknął. Przerwij albo uruchom ponownie wątek podrzędny, aby odpowiedzieć.",
   "410ca2b79a82f31f": [
     "Nie udało się wczytać wyjścia: ",

@@ -9237,13 +9237,7 @@
   "c1c9ebabaa960f8c": "Revertir y conservar los cambios",
   "a1aa5adb2216d8b8": ["Aprobación de ", ["title"]],
   "a78c8455ab1af621": "No se pudo enviar la decisión de aprobación.",
-  "3c3c80c2618f768d": [
-    "Se necesita la aprobación de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "ec9420ed25e7ec28": "Se necesita tu aprobación",
   "1b1131295f62c44c": "El proceso del proveedor ya no existe. Interrumpe o reinicia el hilo secundario para responder.",
   "410ca2b79a82f31f": [
     "No se pudo cargar la salida: ",

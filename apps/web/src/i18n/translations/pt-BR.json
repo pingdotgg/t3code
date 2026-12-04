@@ -9277,13 +9277,7 @@
   "c1c9ebabaa960f8c": "Reverter e manter as alterações",
   "a1aa5adb2216d8b8": ["Aprovação de ", ["title"]],
   "a78c8455ab1af621": "Falha ao enviar a decisão de aprovação.",
-  "3c3c80c2618f768d": [
-    "Aprovação necessária de ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "ec9420ed25e7ec28": "Sua aprovação é necessária",
   "1b1131295f62c44c": "O processo do provedor não existe mais. Interrompa ou reinicie a thread filha para responder.",
   "410ca2b79a82f31f": [
     "Não foi possível carregar a saída: ",

@@ -13,7 +13,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { Unresolved } from "~/i18n/messages";
 
 interface ComposerPendingApprovalActionsProps {
-  presentation?: "composer" | "inline";
+  presentation?: "composer" | "inline" | "card";
   requestId: RuntimeRequestId;
   isResponding: boolean;
   canRespond: boolean;
@@ -78,7 +78,15 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
         const content = (
           <>
             {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
-            <span className={presentation === "inline" ? "whitespace-normal" : "max-w-40 truncate"}>
+            <span
+              className={
+                presentation === "inline"
+                  ? "whitespace-normal"
+                  : presentation === "card"
+                    ? "max-w-40 whitespace-normal wrap-anywhere"
+                    : "max-w-40 truncate"
+              }
+            >
               {option.label}
             </span>
           </>
@@ -96,7 +104,7 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
             <Button
               key={option.decision}
               {...buttonProps}
-              size="xs"
+              size={presentation === "card" ? "sm-multiline" : "xs"}
               variant={option.decision === "accept" ? "default" : "outline"}
             >
               {content}
@@ -116,7 +124,11 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
               presentation === "inline" ? (
                 <InlineButton tone="muted" aria-label={gt`More approval options`} />
               ) : (
-                <Button size="icon-xs" variant="outline" aria-label={gt`More approval options`} />
+                <Button
+                  size={presentation === "card" ? "icon-sm" : "icon-xs"}
+                  variant="outline"
+                  aria-label={gt`More approval options`}
+                />
               )
             }
           >

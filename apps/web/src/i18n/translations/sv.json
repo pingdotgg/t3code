@@ -9193,13 +9193,7 @@
   "c1c9ebabaa960f8c": "Återställ och behåll ändringar",
   "a1aa5adb2216d8b8": ["Godkännande från ", ["title"]],
   "a78c8455ab1af621": "Det gick inte att skicka godkännandebeslutet.",
-  "3c3c80c2618f768d": [
-    "Godkännande behövs från ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "ec9420ed25e7ec28": "Ditt godkännande behövs",
   "1b1131295f62c44c": "Leverantörsprocessen finns inte längre. Avbryt eller starta om undertråden för att svara.",
   "410ca2b79a82f31f": [
     "Kunde inte läsa in utdata: ",

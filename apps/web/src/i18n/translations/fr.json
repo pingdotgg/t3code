@@ -9299,13 +9299,7 @@
   "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
-  "3c3c80c2618f768d": [
-    "Approbation requise par ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
+  "ec9420ed25e7ec28": "Votre approbation est nécessaire",
   "1b1131295f62c44c": "Le processus du fournisseur n’existe plus. Interrompez ou redémarrez le fil enfant pour répondre.",
   "410ca2b79a82f31f": [
     "Impossible de charger la sortie : ",
