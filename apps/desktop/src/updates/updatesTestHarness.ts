@@ -45,6 +45,8 @@ export interface UpdatesHarnessOptions {
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
   readonly wslBackend?: boolean;
+  /** Fails writes of the quiet relaunch marker, as on a full or read-only disk. */
+  readonly failQuietRelaunchMarkerWrite?: boolean;
 }
 
 export function makeHarness(options: UpdatesHarnessOptions = {}) {
@@ -287,13 +289,22 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     exists: (path) => Effect.succeed(!deletedFiles.has(path)),
     makeDirectory: () => Effect.void,
     writeFileString: (path, data) =>
-      Effect.sync(() => {
-        if (isInstallRecord(path)) installRecords.set(path, data);
-        else {
-          if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
-          updateMarkerContents.set(path, data);
-        }
-      }),
+      options.failQuietRelaunchMarkerWrite && path.includes("desktop-quiet-relaunch.json")
+        ? Effect.fail(
+            PlatformError.systemError({
+              module: "FileSystem",
+              method: "writeFileString",
+              _tag: "PermissionDenied",
+              pathOrDescriptor: path,
+            }),
+          )
+        : Effect.sync(() => {
+            if (isInstallRecord(path)) installRecords.set(path, data);
+            else {
+              if (path.endsWith("/desktop-update-restart")) updateRestartMarkers.add(path);
+              updateMarkerContents.set(path, data);
+            }
+          }),
     rename: (from, to) =>
       Effect.sync(() => {
         const contents = updateMarkerContents.get(from);

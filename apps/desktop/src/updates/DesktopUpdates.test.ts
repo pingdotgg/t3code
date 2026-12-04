@@ -1653,6 +1653,40 @@ describe("DesktopUpdates under a managed policy", () => {
   );
 
   it.effect(
+    "installQuiet defers the install when the quiet-relaunch marker cannot be written",
+    () => {
+      const harness = makeHarness({ failQuietRelaunchMarkerWrite: true });
+
+      return Effect.scoped(
+        Effect.gen(function* () {
+          const updates = yield* DesktopUpdates.DesktopUpdates;
+          yield* updates.configure;
+
+          harness.emit("update-available", { version: "1.2.4" });
+          harness.emit("update-downloaded", { version: "1.2.4" });
+          yield* flushCallbacks;
+
+          const result = yield* updates.installQuiet({
+            mode: "ui-only",
+            expectedVersion: "1.2.4",
+          });
+          assert.isFalse(result.accepted);
+          assert.isFalse(result.failed);
+          assert.equal(harness.quitAndInstalls(), 0);
+          assert.deepEqual(harness.installSteps, []);
+          assert.isUndefined(harness.quietRelaunchMarker());
+          assert.equal(result.state.status, "downloaded");
+
+          // The deferred install released its action, so a manual install still goes through.
+          const manual = yield* updates.install;
+          assert.isTrue(manual.accepted);
+          assert.equal(harness.quitAndInstalls(), 1);
+        }),
+      ).pipe(Effect.provide(Layer.merge(TestClock.layer(), harness.layer)));
+    },
+  );
+
+  it.effect(
     "setAutomationMode persists preference and triggers background download when update is available",
     () => {
       const harness = makeHarness();

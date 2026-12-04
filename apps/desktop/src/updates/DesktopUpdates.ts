@@ -1015,14 +1015,24 @@ export const make = Effect.gen(function* () {
           const isUiOnlySwap = quietOptions?.mode === "ui-only";
 
           if (quietOptions !== undefined && downloadedVersion !== null) {
-            yield* writeQuietRelaunchMarker(environment.baseDir, downloadedVersion).pipe(
+            const markerWritten = yield* writeQuietRelaunchMarker(
+              environment.baseDir,
+              downloadedVersion,
+            ).pipe(
               Effect.provideContext(markerServices),
+              Effect.as(true),
               Effect.catch((error) =>
-                logUpdaterWarning("Could not write the quiet relaunch marker.", {
-                  errorTag: error._tag,
-                }),
+                logUpdaterWarning(
+                  "Could not write the quiet relaunch marker; deferring the quiet install.",
+                  { errorTag: error._tag },
+                ).pipe(Effect.as(false)),
               ),
             );
+            // Without the marker the next boot reveals its window, so a quiet install would not be quiet.
+            if (!markerWritten) {
+              yield* resetInstallAction;
+              return { accepted: false, completed: false, failed: false };
+            }
           }
 
           if (isUiOnlySwap) {
