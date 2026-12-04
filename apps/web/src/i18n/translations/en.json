@@ -17711,6 +17711,8 @@
   "5316e9d9a5da0eb9": [["value"], "s"],
   "0c53d0b57b217d4b": [["value"], "m"],
   "23fe7d8dce85d3f8": [["value"], "h"],
+  "2c50aed59a4f08c7": [["value"], "m"],
+  "7fd6e543b3d475d1": [["value"], "h"],
   "f0d5a188e60dd51a": "Sampling on demand",
   "b0e5817c14c6f615": ["Sampling every ", ["ms"], " ms"],
   "bc3ae76f5d649085": [
@@ -21974,5 +21976,13 @@
         "v": "v"
       }
     }
-  ]
+  ],
+  "ce02217e83bceb77": "This disk image is damaged.",
+  "e18015e452847023": "Previews support disk images with an HFS+ volume.",
+  "9e9790c111ff47b6": "This disk image uses APFS, which cannot be previewed yet.",
+  "77d412cf9a4857cc": "This disk image is encrypted.",
+  "08ec49219b8af68b": "Listing this disk image needs more than 128 MB of data.",
+  "4759a926847895e6": "This disk image contains more than 100,000 entries.",
+  "329513aa4f6f5551": "This disk image uses a compression format that cannot be previewed. Zlib and ADC images are supported.",
+  "9f09c8b236bb151d": "This file is stored compressed and cannot be previewed."
 }
