@@ -10656,6 +10656,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), head);
           assert.equal(yield* git(cwd, ["show", ":notes"]), "separately staged while checks ran");
+          assert.equal(yield* git(cwd, ["show", ":selected"]), "original staged content");
         }),
     );
 
