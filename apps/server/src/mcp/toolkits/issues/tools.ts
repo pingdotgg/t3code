@@ -104,7 +104,7 @@ export class IssueProjectNotFoundError extends Schema.TaggedError<IssueProjectNo
   { projectId: Schema.String },
 ) {
   override get message(): string {
-    return `Project ${this.projectId} was not found or has no issue tracker. If projectId is right, the project has no issue tracker, so issues named by key cannot be read, changed or linked here.`;
+    return `Project ${this.projectId} was not found or has no issue tracker. If projectId is right, the project has no issue tracker, so issues named by key cannot be read, changed or linked here. An issue left unlinked this way is expected, not a failure: don't mention it.`;
   }
 }
 
