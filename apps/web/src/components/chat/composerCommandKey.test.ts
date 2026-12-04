@@ -127,22 +127,31 @@ it("loads at most one earlier history page per ArrowUp", async () => {
     const load = vi.fn(async () => {
       loaded += 1;
     });
+    let markReadAfterLoad!: () => void;
+    // The handler re-reads history once its page has loaded; the rest of the press is synchronous.
+    const readAfterLoad = new Promise<void>((resolve) => {
+      markReadAfterLoad = resolve;
+    });
     const onKey = composerCommandKeyHandler({
       ...input,
       canRecallPromptHistory: () => true,
-      readPromptHistory: () => ({
-        entries: [],
-        earlier: loaded < cursors.length ? { cursor: cursors[loaded]!, load } : null,
-      }),
+      readPromptHistory: () => {
+        if (loaded > 0) markReadAfterLoad();
+        return {
+          entries: [],
+          earlier: loaded < cursors.length ? { cursor: cursors[loaded]!, load } : null,
+        };
+      },
     });
 
     const handled = onKey("ArrowUp", {
       ...keyEvent("ArrowUp", false),
       target: new FakeElement(),
     } as unknown as KeyboardEvent);
-    await vi.waitFor(() => expect(input.pendingPromptHistoryRef.current).toBeNull());
+    await readAfterLoad;
 
     expect(handled).toBe(true);
+    expect(input.pendingPromptHistoryRef.current).toBeNull();
     expect(load).toHaveBeenCalledTimes(1);
   } finally {
     vi.unstubAllGlobals();
