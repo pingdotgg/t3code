@@ -830,8 +830,9 @@ export const make = Effect.gen(function* () {
       const thread = yield* projections.getThread(threadId);
       if (thread.deletedAt !== null || thread.settledOverride !== "settled") return yield* dequeue;
       if (thread.worktreePath !== worktreePath) return yield* dequeue;
-      const settledAtMs = toMillis(thread.settledAt);
-      if (settledAtMs === null) return yield* dequeue;
+      const settledAt = thread.settledAt;
+      const settledAtMs = toMillis(settledAt);
+      if (settledAt === null || settledAtMs === null) return yield* dequeue;
       // The run that started this settlement's script dequeues it once its command is written.
       if (settleActionRunAt.get(threadId) === settledAtMs) return;
       // The parent's worktree belongs to the parent; shared-worktree children
@@ -860,7 +861,8 @@ export const make = Effect.gen(function* () {
         // An unwritten command stays queued: a re-emitted settlement or a restart retries it.
         Effect.flatMap((written) =>
           written
-            ? dequeue
+            ? // The script that ran is for the thread's current settlement, which may be newer.
+              pendingSettleScripts.settle(threadId, settledAt)
             : Effect.sync(() => {
                 if (settleActionRunAt.get(threadId) === settledAtMs) {
                   settleActionRunAt.delete(threadId);
