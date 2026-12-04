@@ -333,6 +333,15 @@ function pendingRevealAt(node: HTMLElement, pending: PendingReveal | null): Pend
   return Math.abs(node.scrollTop - clampedTop) > 1 ? null : pending;
 }
 
+// Other modified keys belong to the browser, OS, and app shortcuts.
+const MODIFIED_SCROLL_KEYS = new Set([
+  "Shift+ ",
+  "Alt+ArrowDown",
+  "Alt+ArrowUp",
+  "Control+Home",
+  "Control+End",
+]);
+
 function ScaledRows(
   props: Omit<Parameters<typeof RowPage>[0], "page" | "rowHeights"> & {
     hasHorizontalOverflow: boolean;
@@ -656,25 +665,16 @@ function ScaledRows(
       tabIndex={0}
       className="min-h-0 flex-1 overflow-auto"
       onKeyDown={(event) => {
-        if (event.defaultPrevented) return;
-        const isAltArrow =
-          event.altKey &&
-          !event.ctrlKey &&
-          !event.metaKey &&
-          !event.shiftKey &&
-          (event.key === "ArrowDown" || event.key === "ArrowUp");
-        const isCtrlHomeEnd =
-          event.ctrlKey &&
-          !event.altKey &&
-          !event.metaKey &&
-          !event.shiftKey &&
-          (event.key === "Home" || event.key === "End");
+        const modifiers =
+          (event.altKey ? "Alt+" : "") +
+          (event.ctrlKey ? "Control+" : "") +
+          (event.metaKey ? "Meta+" : "") +
+          (event.shiftKey ? "Shift+" : "");
         if (
-          ((event.altKey || event.ctrlKey || event.metaKey) && !isAltArrow && !isCtrlHomeEnd) ||
-          (event.shiftKey && event.key !== " ")
-        ) {
+          event.defaultPrevented ||
+          (modifiers && !MODIFIED_SCROLL_KEYS.has(modifiers + event.key))
+        )
           return;
-        }
         const node = event.currentTarget;
         const delta =
           event.key === "ArrowDown"

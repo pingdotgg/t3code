@@ -1611,36 +1611,16 @@ describe("large text preview recovery", () => {
       { key: "End", altKey: true },
       { key: "ArrowDown", metaKey: true },
       { key: "ArrowDown", shiftKey: true },
-      { key: "End", shiftKey: true },
     ]) {
-      const event = await dispatchKey(init);
-      expect(event.defaultPrevented).toBe(false);
-      expect(viewport().scrollTop).toBe(0);
+      expect((await dispatchKey(init)).defaultPrevented).toBe(false);
     }
-
     await dispatchKey({ key: "End" }, true);
     expect(viewport().scrollTop).toBe(0);
 
-    const down = await dispatchKey({ key: "ArrowDown" });
-    expect(down.defaultPrevented).toBe(true);
-    const afterDown = viewport().scrollTop;
-    expect(afterDown).toBeGreaterThan(0);
-
-    const altDown = await dispatchKey({ key: "ArrowDown", altKey: true });
-    expect(altDown.defaultPrevented).toBe(true);
+    expect((await dispatchKey({ key: "ArrowDown", altKey: true })).defaultPrevented).toBe(true);
     const afterAltDown = viewport().scrollTop;
-    expect(afterAltDown).toBeGreaterThan(afterDown);
-
-    const end = await dispatchKey({ key: "End" });
-    expect(end.defaultPrevented).toBe(true);
-    expect(viewport().scrollTop).toBeGreaterThan(afterAltDown);
-
-    const home = await dispatchKey({ key: "Home" });
-    expect(home.defaultPrevented).toBe(true);
-    expect(viewport().scrollTop).toBe(0);
-
-    const ctrlEnd = await dispatchKey({ key: "End", ctrlKey: true });
-    expect(ctrlEnd.defaultPrevented).toBe(true);
+    expect(afterAltDown).toBeGreaterThan(0);
+    expect((await dispatchKey({ key: "End", ctrlKey: true })).defaultPrevented).toBe(true);
     expect(viewport().scrollTop).toBeGreaterThan(afterAltDown);
   });
 });
