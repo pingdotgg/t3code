@@ -327,9 +327,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
           list,
           measuredEndOffset,
           () =>
-            isStale() ||
-            readCurrentFollow().mode !== "following" ||
-            legendListRef.current !== list,
+            isStale() || readCurrentFollow().mode !== "following" || legendListRef.current !== list,
         ),
       );
     });
