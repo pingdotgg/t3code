@@ -2,6 +2,7 @@ import { Atom } from "effect/reactivity";
 import {
   ArrowLeftIcon,
   ArrowRightIcon,
+  BotIcon,
   ChartNoAxesColumnIcon,
   LayoutDashboardIcon,
   NotebookTextIcon,
@@ -53,6 +54,7 @@ import { readIssueListPreferences } from "../issue/issueListPreferences";
 import { IssueGlyph } from "../issue/issuePresentation";
 import { notesSearchFromUrl } from "../notes/notesSearch.logic";
 import { useSlackPageEnvironmentId } from "../slack/page/useSlackPageEnvironmentId";
+import { useJarvisEnabled } from "../jarvis/useJarvisToday";
 import { isSidebarUtilityPage, useNavigateToMainApp } from "./mainAppLocation";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
@@ -340,6 +342,28 @@ const SidebarBoardItem = memo(function SidebarBoardItem({
   );
 });
 
+const SidebarJarvisItem = memo(function SidebarJarvisItem({
+  closeMobileSidebar,
+}: {
+  closeMobileSidebar: () => void;
+}) {
+  const navigate = useNavigate();
+  const enabled = useJarvisEnabled();
+  if (!enabled) return null;
+
+  return (
+    <SidebarUtilityItem
+      icon={<BotIcon />}
+      // oxlint-disable-next-line t3code/no-untranslated-copy -- product name
+      label="Jarvis"
+      onClick={() => {
+        closeMobileSidebar();
+        void navigate({ to: "/jarvis" });
+      }}
+    />
+  );
+});
+
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
   hiddenDecisionCount,
 }: {
@@ -431,6 +455,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu({
             </>
           ) : null}
           <SidebarSlackItem closeMobileSidebar={closeMobileSidebar} />
+          <SidebarJarvisItem closeMobileSidebar={closeMobileSidebar} />
           <SidebarBoardItem
             closeMobileSidebar={closeMobileSidebar}
             hiddenDecisionCount={hiddenDecisionCount}
