@@ -529,10 +529,10 @@ export class VoiceInputController {
   }
 
   appMovedToBackground(): Promise<void> | void {
+    // A timer alert or app switch must not cost the user what they already said.
+    if (this.state.phase === "recording") return this.stop();
     return this.interruptRecording(
-      this.state.phase === "preparing"
-        ? this.text(msg("Voice input stopped when the app moved to the background."))
-        : undefined,
+      this.text(msg("Voice input stopped when the app moved to the background.")),
     );
   }
 

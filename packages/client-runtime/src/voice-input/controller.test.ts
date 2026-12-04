@@ -917,6 +917,22 @@ describe("VoiceInputController", () => {
     expect(releaseRecording).toHaveBeenCalledOnce();
   });
 
+  it("keeps what was already recorded when the app reaches the background", async () => {
+    const transcribe = vi.fn(async () => "spoken words");
+    const harness = createHarness({
+      getTranscriber: () => ({ prepare: async () => preparedTranscription(transcribe) }),
+    });
+    await harness.controller.start();
+    expect(harness.controller.currentState.phase).toBe("recording");
+
+    await harness.controller.appMovedToBackground();
+
+    expect(transcribe).toHaveBeenCalledOnce();
+    expect(harness.commits).toEqual([
+      { text: "hello spoken words", selection: { start: 18, end: 18 } },
+    ]);
+  });
+
   it("cancels preparation when the app reaches the background", async () => {
     const preparation = deferred<PreparedVoiceTranscription>();
     const preparationEntered = deferred<AbortSignal>();
