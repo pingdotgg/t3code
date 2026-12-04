@@ -80,6 +80,7 @@ import { canTurnThreadIntoProject, turnThreadIntoProject } from "./turnThreadInt
 import { threadCanArchive } from "../home/threadArchive";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
 import {
+  THREAD_LIST_V2_SETTLED_PAGE_COUNT,
   threadListV2ShowMoreAccessibilityLabel,
   resolveThreadListV2SnoozeGateExpiryMs,
   resolveThreadListV2SnoozeMenuSelection,
@@ -360,77 +361,22 @@ const LEGACY_MENU_ACTIONS: UnresolvedMenuAction[] = [
 function ThreadListV2Section(props: {
   readonly label: string;
   readonly pane?: "screen" | "sidebar";
-  readonly tone?: "default" | "snoozed";
-  readonly disclosure?: {
-    readonly expanded: boolean;
-    readonly disabled?: boolean;
-    readonly onToggle: () => void;
-    readonly accessibilityLabel: string;
-    readonly accessibilityHint: string;
-  };
 }) {
-  const snoozed = props.tone === "snoozed";
   const sidebarPane = props.pane === "sidebar";
-  const className = cn(
-    "mb-1.5 mt-4 flex-row items-center gap-2.5",
-    props.pane === "sidebar" ? "px-3" : "px-5",
-  );
-  const content = (
-    <>
+  return (
+    <View
+      className={cn("mb-1.5 mt-4 flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5")}
+    >
       <Text
         className={cn(
           "text-xs font-t3-medium",
-          sidebarPane
-            ? "text-drawer-foreground-muted"
-            : snoozed
-              ? "text-foreground-secondary"
-              : "text-foreground-tertiary",
+          sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-tertiary",
         )}
       >
         {props.label}
       </Text>
-      <View
-        className={cn(
-          "h-px flex-1",
-          snoozed ? "bg-primary/20" : sidebarPane ? "bg-drawer-border" : "bg-border",
-        )}
-      />
-      {props.disclosure ? (
-        <SymbolView
-          name="chevron.down"
-          size={10}
-          tintColorClassName={
-            sidebarPane
-              ? "accent-drawer-foreground-muted"
-              : snoozed
-                ? "accent-icon-muted"
-                : "accent-foreground-muted"
-          }
-          type="monochrome"
-          style={{ transform: [{ rotate: props.disclosure.expanded ? "180deg" : "0deg" }] }}
-        />
-      ) : null}
-    </>
-  );
-
-  return props.disclosure ? (
-    <Pressable
-      accessibilityHint={props.disclosure.accessibilityHint}
-      accessibilityLabel={props.disclosure.accessibilityLabel}
-      accessibilityRole="button"
-      accessibilityState={{
-        disabled: props.disclosure.disabled,
-        expanded: props.disclosure.expanded,
-      }}
-      className={className}
-      disabled={props.disclosure.disabled}
-      onPress={props.disclosure.onToggle}
-      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
-    >
-      {content}
-    </Pressable>
-  ) : (
-    <View className={className}>{content}</View>
+      <View className={cn("h-px flex-1", sidebarPane ? "bg-drawer-border" : "bg-border")} />
+    </View>
   );
 }
 
@@ -496,23 +442,41 @@ const SHELF_COPY = {
 function ThreadListV2ShelfHeader(
   props: ThreadListV2ShelfHeaderProps & { readonly kind: keyof typeof SHELF_COPY },
 ) {
-  const gt = useGT();
   const m = useMessages();
   const copy = SHELF_COPY[props.kind];
-  const label = m(copy.label);
+  const sidebarPane = props.pane === "sidebar";
+  const textToneClassName = sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted";
   return (
-    <ThreadListV2Section
-      label={props.expanded ? label : gt`${{ label }} (${{ count: props.count }})`}
-      pane={props.pane}
-      tone={props.kind === "snoozed" ? "snoozed" : "default"}
-      disclosure={{
-        expanded: props.expanded,
+    <Pressable
+      accessibilityHint={m(props.expanded ? copy.collapse : copy.expand)}
+      accessibilityLabel={m(copy.count({ count: props.count }))}
+      accessibilityRole="button"
+      accessibilityState={{
         disabled: props.disabled,
-        onToggle: props.onToggle,
-        accessibilityLabel: m(copy.count({ count: props.count })),
-        accessibilityHint: m(props.expanded ? copy.collapse : copy.expand),
+        expanded: props.expanded,
       }}
-    />
+      className={cn("min-h-8 flex-row items-center gap-2", sidebarPane ? "px-3" : "px-5")}
+      disabled={props.disabled}
+      onPress={props.onToggle}
+      style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
+    >
+      <Text
+        className={cn("min-w-0 flex-1 text-xs font-t3-medium", textToneClassName)}
+        numberOfLines={1}
+      >
+        {m(copy.label)}
+      </Text>
+      <Text className={cn("shrink-0 text-xs tabular-nums", textToneClassName)}>{props.count}</Text>
+      <SymbolView
+        name="chevron.down"
+        size={12}
+        tintColorClassName={
+          sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
+        }
+        type="monochrome"
+        style={{ transform: [{ rotate: props.expanded ? "0deg" : "-90deg" }] }}
+      />
+    </Pressable>
   );
 }
 
@@ -543,16 +507,18 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const sidebarPane = props.pane === "sidebar";
+  const nextPageCount = Math.min(props.hiddenCount, THREAD_LIST_V2_SETTLED_PAGE_COUNT);
   const label =
     props.state === "loading"
       ? gt({ context: "older threads are loading" })`Loading`
       : props.state === "failed"
         ? gt`Could not load older threads. Retry`
         : gt`${plural(
-            { count: props.hiddenCount },
+            { count: nextPageCount },
             {
-              one: part`Show more (${{ count: props.hiddenCount }} settled hidden)`,
-              other: part`Show more (${{ count: props.hiddenCount }} settled hidden)`,
+              one: part`Show ${{ count: nextPageCount }} more`,
+              other: part`Show ${{ count: nextPageCount }} more`,
             },
           )}`;
   return (
@@ -565,15 +531,22 @@ export const ThreadListV2ShowMoreRow = memo(function ThreadListV2ShowMoreRow(pro
       }
       disabled={props.state === "loading"}
       onPress={props.onPress}
-      className="mx-4 mt-2 items-center rounded-lg border border-dashed border-border py-2.5"
+      className={cn("min-h-9 flex-row items-center gap-2.5", sidebarPane ? "px-3" : "px-5")}
       style={({ pressed }) => ({ opacity: pressed ? 0.6 : 1 })}
     >
-      <Text
-        className={
-          props.pane === "sidebar"
-            ? "text-xs font-t3-medium text-drawer-foreground-muted"
-            : "text-xs font-t3-medium text-foreground-muted"
+      <SymbolView
+        name="chevron.down"
+        size={14}
+        tintColorClassName={
+          sidebarPane ? "accent-drawer-foreground-muted" : "accent-foreground-muted"
         }
+        type="monochrome"
+      />
+      <Text
+        className={cn(
+          "min-w-0 flex-1 text-sm",
+          sidebarPane ? "text-drawer-foreground-muted" : "text-foreground-muted",
+        )}
       >
         {label}
       </Text>
