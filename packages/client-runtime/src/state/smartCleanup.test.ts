@@ -25,6 +25,7 @@ import {
   type SmartCleanupCheckStates,
   smartCleanupLiveDelta,
   type SmartCleanupEnvironmentInput,
+  smartCleanupPullRequestHref,
   startSmartCleanupCheck,
   visibleSmartCleanupRows,
   withholdForThreadsUnder,
@@ -503,9 +504,28 @@ describe("check states", () => {
     // The older check ends last, and it failed. The newer one succeeded.
     states = finishSmartCleanupCheck(states, "row", 2, false);
     states = finishSmartCleanupCheck(states, "row", 1, true);
-    expect(states.get("row")).toEqual({ pending: 0, failed: false, turn: 2 });
-    // A scan drops the states. A check that outlives it changes nothing.
-    expect(finishSmartCleanupCheck(new Map(), "row", 2, true).size).toBe(0);
+    expect(states.get("row")).toEqual({ pending: [], failed: false, turn: 2 });
+  });
+
+  it("does not let a check from before a scan end a check started after it", () => {
+    // Check 1 started, then "Scan again" dropped the states, then check 2 started.
+    const afterScan = startSmartCleanupCheck(new Map(), "row", 2);
+    const lateAnswer = finishSmartCleanupCheck(afterScan, "row", 1, true);
+    expect(lateAnswer.get("row")).toEqual({ pending: [2], failed: false, turn: 2 });
+    expect(finishSmartCleanupCheck(lateAnswer, "row", 2, false).get("row")?.pending).toEqual([]);
+    // With no newer check, the late answer changes nothing either.
+    expect(finishSmartCleanupCheck(new Map(), "row", 1, true).size).toBe(0);
+  });
+});
+
+describe("smartCleanupPullRequestHref", () => {
+  it("opens only web addresses", () => {
+    expect(smartCleanupPullRequestHref("https://github.com/acme/app/pull/7")).toBe(
+      "https://github.com/acme/app/pull/7",
+    );
+    expect(smartCleanupPullRequestHref("HTTP://forge.local/pr/7")).toBe("HTTP://forge.local/pr/7");
+    expect(smartCleanupPullRequestHref("some-app://open?path=x")).toBeNull();
+    expect(smartCleanupPullRequestHref("javascript:alert(1)")).toBeNull();
   });
 });
 

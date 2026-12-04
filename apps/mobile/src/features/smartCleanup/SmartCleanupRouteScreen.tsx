@@ -5,6 +5,7 @@ import {
   type SmartCleanupCheckState,
   type SmartCleanupCheckStates,
   type SmartCleanupEntry,
+  smartCleanupPullRequestHref,
   startSmartCleanupCheck,
 } from "@t3tools/client-runtime/state/smart-cleanup";
 import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -316,7 +317,7 @@ function SmartCleanupRowView({
   const m = useMessages();
   const openThread = useOpenThread();
   const inspect = useAtomCommand(smartCleanup.inspect, { label: "Smart cleanup check" });
-  const checking = (checkState?.pending ?? 0) > 0;
+  const checking = (checkState?.pending.length ?? 0) > 0;
   const checkFailed = checkState?.failed ?? false;
   const { row } = entry;
   const expanded = expandedKeys.has(entry.key);
@@ -475,16 +476,21 @@ function SmartCleanupEvidence({
           {fact}
         </Text>
       ))}
-      {row.pullRequests.map((pullRequest) => (
-        <Text
-          key={pullRequest.url}
-          accessibilityRole="link"
-          className="text-sm text-foreground-muted"
-          onPress={() => void Linking.openURL(pullRequest.url).catch(() => undefined)}
-        >
-          {`${pullRequest.repository}#${pullRequest.number}: ${pullRequestLine(pullRequest)}`}
-        </Text>
-      ))}
+      {row.pullRequests.map((pullRequest) => {
+        const href = smartCleanupPullRequestHref(pullRequest.url);
+        return (
+          <Text
+            key={pullRequest.url}
+            accessibilityRole={href === null ? "text" : "link"}
+            className="text-sm text-foreground-muted"
+            {...(href === null
+              ? {}
+              : { onPress: () => void Linking.openURL(href).catch(() => undefined) })}
+          >
+            {`${pullRequest.repository}#${pullRequest.number}: ${pullRequestLine(pullRequest)}`}
+          </Text>
+        );
+      })}
       {entry.bucket === "ready" ? (
         <Text className="text-sm text-foreground-muted">
           {gt`Settling closes idle terminals, stops actions set to stop, ends pull request watches, and can run the project's settle action. Un-settle does not undo these.`}

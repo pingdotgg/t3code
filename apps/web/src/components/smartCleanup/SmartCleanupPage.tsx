@@ -5,6 +5,7 @@ import {
   type SmartCleanupCheckState,
   type SmartCleanupCheckStates,
   type SmartCleanupEntry,
+  smartCleanupPullRequestHref,
   startSmartCleanupCheck,
 } from "@t3tools/client-runtime/state/smart-cleanup";
 import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
@@ -389,7 +390,7 @@ function SmartCleanupRowView({
   const m = useMessages();
   const inspect = useAtomCommand(smartCleanup.inspect, { label: "Smart cleanup check" });
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const checking = (checkState?.pending ?? 0) > 0;
+  const checking = (checkState?.pending.length ?? 0) > 0;
   const checkFailed = checkState?.failed ?? false;
   const { row } = entry;
   const expanded = expandedKeys.has(entry.key);
@@ -558,17 +559,25 @@ function SmartCleanupEvidence({
         {facts.map((fact) => (
           <li key={fact}>{fact}</li>
         ))}
-        {row.pullRequests.map((pullRequest) => (
-          <li key={pullRequest.url}>
-            <InlineButton
-              tone="muted"
-              render={<a href={pullRequest.url} target="_blank" rel="noopener noreferrer" />}
-            >
-              {`${pullRequest.repository}#${pullRequest.number}`}
-            </InlineButton>
-            {`: ${pullRequestLine(pullRequest)}`}
-          </li>
-        ))}
+        {row.pullRequests.map((pullRequest) => {
+          const href = smartCleanupPullRequestHref(pullRequest.url);
+          const name = `${pullRequest.repository}#${pullRequest.number}`;
+          return (
+            <li key={pullRequest.url}>
+              {href === null ? (
+                name
+              ) : (
+                <InlineButton
+                  tone="muted"
+                  render={<a href={href} target="_blank" rel="noopener noreferrer" />}
+                >
+                  {name}
+                </InlineButton>
+              )}
+              {`: ${pullRequestLine(pullRequest)}`}
+            </li>
+          );
+        })}
       </ul>
       {entry.bucket === "ready" ? (
         <p className="text-muted-foreground">

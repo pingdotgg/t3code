@@ -109,9 +109,10 @@ const liveRevision = (thread: OrchestrationV2ThreadShell) => {
 const snoozeEndOf = (row: SmartCleanupRow) =>
   row.snoozeEndsAt === undefined ? null : DateTime.toEpochMillis(row.snoozeEndsAt);
 
-/** One row's checks ("Why?", "Check again"): how many are under way, and if the newest failed. */
+/** One row's checks ("Why?", "Check again"): the ones under way, and if the newest failed. */
 export interface SmartCleanupCheckState {
-  readonly pending: number;
+  /** The turns under way. A check counts only while its own turn is here. */
+  readonly pending: ReadonlyArray<number>;
   readonly failed: boolean;
   /** The newest check started. An older one that ends late does not decide `failed`. */
   readonly turn: number;
@@ -129,7 +130,7 @@ export const startSmartCleanupCheck = (
   turn: number,
 ): SmartCleanupCheckStates =>
   new Map(states).set(key, {
-    pending: (states.get(key)?.pending ?? 0) + 1,
+    pending: [...(states.get(key)?.pending ?? []), turn],
     failed: states.get(key)?.failed ?? false,
     turn,
   });
@@ -141,14 +142,22 @@ export const finishSmartCleanupCheck = (
   failed: boolean,
 ): SmartCleanupCheckStates => {
   const state = states.get(key);
-  // A scan in between dropped the states: the check was for the report it replaced.
-  if (state === undefined) return states;
+  // A scan in between dropped the states, and the row can have a newer check by now. A check
+  // from before the scan was for the report it replaced: it ends no check that is listed.
+  if (state === undefined || !state.pending.includes(turn)) return states;
   return new Map(states).set(key, {
     ...state,
-    pending: state.pending - 1,
+    pending: state.pending.filter((pending) => pending !== turn),
     failed: turn === state.turn ? failed : state.failed,
   });
 };
+
+/**
+ * The address to open for a linked pull request, or null. A link is stored as it was given, so
+ * only a web address is opened: any other scheme could start another application.
+ */
+export const smartCleanupPullRequestHref = (url: string): string | null =>
+  /^https?:\/\//i.test(url) ? url : null;
 
 /** A report's rows, with each later inspect replacing or removing its row. */
 export function mergeSmartCleanupRows(
