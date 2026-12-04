@@ -24,6 +24,7 @@ import {
 } from "@t3tools/source-control-core/server/discovery";
 import { findAuthenticatedGitLabHost, parseGitLabAuthStatusHosts } from "./gitLabAuthStatus.ts";
 import { gitLabRemoteHost } from "./gitLabHost.ts";
+import { gitLabWebHost } from "../shared/definition.ts";
 
 const decodeLinkSubject = Schema.decodeUnknownEffect(
   Schema.fromJsonString(
@@ -256,7 +257,7 @@ export const make = Effect.gen(function* () {
       );
       return context.requestedHost?.toLowerCase() === resolved.cliHost.toLowerCase()
         ? resolved.cliHost.toLowerCase()
-        : resolved.webHost;
+        : gitLabWebHost(resolved.webHost);
     }),
     resolveLink: (input) => {
       // Automatic enrichment must not send ambient CLI credentials to a host from message text.

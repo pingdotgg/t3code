@@ -37,14 +37,17 @@ const splitWebHost = "gitlab.example.test:8443";
 const splitCliHost = "GitLab-SSH.example.test";
 const splitMrPath = "/team/repo/-/merge_requests/42";
 
-const makeSplitHostCli = (configFor: (host: string, attempt: number) => string | null) =>
+const makeSplitHostCli = (
+  configFor: (host: string, attempt: number) => string | null,
+  remotes = [`git@${splitCliHost}:team/repo.git`],
+) =>
   Effect.gen(function* () {
     const configHosts: string[] = [];
     const runs: SourceControlHost.SourceControlProcessInput[] = [];
     const glab = yield* GitLabCli.make.pipe(
       Effect.provide(
         TestSourceControlHost.layer({
-          git: { remotes: TestSourceControlHost.gitRemotes([`git@${splitCliHost}:team/repo.git`]) },
+          git: { remotes: TestSourceControlHost.gitRemotes(remotes) },
           process: {
             run: (input) => {
               if (input.args[0] !== "config") {
@@ -57,6 +60,8 @@ const makeSplitHostCli = (configFor: (host: string, attempt: number) => string |
                       web_url: `https://${splitWebHost}${splitMrPath}`,
                       target_branch: "main",
                       source_branch: "feature/mr",
+                      source_project_id: 7,
+                      target_project_id: 8,
                     }),
                   ),
                 );
@@ -94,6 +99,8 @@ it.effect("opens a merge request on a split host through the glab login host", (
     assert.strictEqual(result.url, reference);
     assert.strictEqual(runs[0]?.env?.GITLAB_HOST, splitCliHost);
     assert.strictEqual(runs[0]?.args.at(-1), `https://${splitCliHost}${splitMrPath}`);
+    assert.deepStrictEqual(runs[1]?.args, ["api", "projects/7"]);
+    assert.strictEqual(runs[1]?.env?.GITLAB_HOST, splitCliHost);
   }),
 );
 
@@ -103,6 +110,14 @@ it.effect.each([
     api: splitWebHost,
     requested: splitWebHost,
     expected: [splitCliHost, splitCliHost],
+    lookups: 1,
+  },
+  {
+    name: "keeps a requested login host over another remote's api_host alias",
+    api: "login-b.example.test",
+    requested: "login-b.example.test",
+    remotes: [`git@${splitCliHost}:team/repo.git`, "git@login-b.example.test:team/repo.git"],
+    expected: ["login-b.example.test", "login-b.example.test"],
     lookups: 1,
   },
   {
@@ -129,8 +144,10 @@ it.effect.each([
   },
 ])("$name", ({ api, requested, expected, lookups, ...scenario }) =>
   Effect.gen(function* () {
-    const { glab, configHosts, runs } = yield* makeSplitHostCli((host, attempt) =>
-      "failFirst" in scenario && attempt === 1 ? null : host === splitCliHost ? `${api}\n` : "",
+    const { glab, configHosts, runs } = yield* makeSplitHostCli(
+      (host, attempt) =>
+        "failFirst" in scenario && attempt === 1 ? null : host === splitCliHost ? `${api}\n` : "",
+      "remotes" in scenario ? scenario.remotes : undefined,
     );
     yield* glab.execute({ cwd: "/repo", host: requested, args: ["api", "user"] });
     yield* glab.execute({ cwd: "/repo", host: requested, args: ["api", "user"] });

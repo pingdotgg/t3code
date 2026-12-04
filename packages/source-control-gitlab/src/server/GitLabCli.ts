@@ -613,7 +613,12 @@ export const make = Effect.gen(function* () {
     const remoteHosts = remoteUrls.flatMap((url) => gitLabRemoteHost(url) ?? []);
     const fallbackHost =
       remoteHosts.find((candidate) => candidate.toLowerCase() === host.toLowerCase()) ?? host;
-    const candidates = new Set([...remoteHosts, fallbackHost]);
+    // A remote whose login host is the one requested outranks another remote's api_host alias.
+    const candidates = new Set([
+      ...remoteHosts.filter((candidate) => candidate === fallbackHost),
+      ...remoteHosts,
+      fallbackHost,
+    ]);
     let settled = true;
     for (const cliHost of candidates) {
       const result = yield* run(
@@ -707,6 +712,7 @@ export const make = Effect.gen(function* () {
   // glab's MR JSON names a fork's source project only by `source_project_id`.
   const resolveSourceProjectPaths = Effect.fn("GitLabCli.resolveSourceProjectPaths")(function* (
     cwd: string,
+    host: string | undefined,
     records: ReadonlyArray<NormalizedGitLabMergeRequestRecord>,
     paths: Map<number, string | null>,
   ) {
@@ -718,7 +724,11 @@ export const make = Effect.gen(function* () {
     yield* Effect.forEach(
       ids,
       (id) =>
-        execute({ cwd, args: ["api", `projects/${id}`] }).pipe(
+        execute({
+          cwd,
+          ...(host === undefined ? {} : { host }),
+          args: ["api", `projects/${id}`],
+        }).pipe(
           Effect.flatMap((result) => decodeGitLabProjectPath(result.stdout.trim())),
           Effect.map((project) => project.path_with_namespace),
           Effect.orElseSucceed(() => null),
@@ -778,7 +788,12 @@ export const make = Effect.gen(function* () {
         }
         // Only a fork head can match a fork's merge request, so other lookups skip the API calls.
         const records = sourceProjectPaths
-          ? yield* resolveSourceProjectPaths(input.cwd, decoded.success, sourceProjectPaths)
+          ? yield* resolveSourceProjectPaths(
+              input.cwd,
+              undefined,
+              decoded.success,
+              sourceProjectPaths,
+            )
           : decoded.success;
         items.push(...records.map(toSummaryWithOptionalUpdatedAt));
         // Count raw entries: the decoder drops invalid ones, which would end paging early.
@@ -815,7 +830,11 @@ export const make = Effect.gen(function* () {
                 );
               }
 
-              return resolveSourceProjectPaths(input.cwd, [decoded.success], new Map()).pipe(
+              // A project id names a project only on the instance that served the merge request.
+              const host = /^https?:\/\//iu.test(input.reference)
+                ? URL.parse(input.reference)?.host
+                : undefined;
+              return resolveSourceProjectPaths(input.cwd, host, [decoded.success], new Map()).pipe(
                 Effect.map(([record]) => toSummaryWithOptionalUpdatedAt(record!)),
               );
             }),

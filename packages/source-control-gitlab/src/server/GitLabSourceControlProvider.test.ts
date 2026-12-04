@@ -219,6 +219,30 @@ it.effect.each([
   }),
 );
 
+it.effect("answers gitlab.com for an unmapped altssh.gitlab.com checkout", () =>
+  Effect.gen(function* () {
+    const remoteUrl = "ssh://git@altssh.gitlab.com:443/team/repo.git";
+    const provider = yield* makeProvider({
+      resolveHost: () =>
+        Effect.succeed({ cliHost: "altssh.gitlab.com", webHost: "altssh.gitlab.com" }),
+    });
+    const host = yield* provider.resolveRemoteWebHost!({
+      cwd: "/repo",
+      context: {
+        provider: {
+          kind: SourceControlProviderKind.make("gitlab"),
+          name: "GitLab",
+          baseUrl: "https://gitlab.com",
+        },
+        remoteName: "origin",
+        remoteUrl,
+      },
+      resolveContext: () => Effect.die("Unexpected remote discovery"),
+    });
+    assert.strictEqual(host, "gitlab.com");
+  }),
+);
+
 it.effect("keeps the login host's casing when configuration fails after provider routing", () =>
   Effect.gen(function* () {
     const cliHost = "SSH.Example.Test";
