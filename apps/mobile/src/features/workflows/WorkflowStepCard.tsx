@@ -18,7 +18,7 @@ import {
 } from "@t3tools/contracts";
 import {
   isAtomCommandInterrupted,
-  squashAtomCommandFailure,
+  atomCommandFailureMessage,
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { T, Var, useGT } from "gt-react-native";
@@ -29,6 +29,7 @@ import { RelativeTime } from "../../components/RelativeTime";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
+import { m } from "../../i18n/messages";
 import { cn } from "../../lib/cn";
 import { useEnvironments } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
@@ -36,7 +37,7 @@ import { useOpenLinkedThreadRead } from "../threads/useOpenLinkedThread";
 
 export function reportFailure(title: string, result: AtomCommandResult<unknown, unknown>) {
   if (result._tag !== "Failure" || isAtomCommandInterrupted(result)) return;
-  Dialog.alert(title, String(squashAtomCommandFailure(result)));
+  Dialog.alert(title, atomCommandFailureMessage(result, m));
 }
 
 /** Markdown's emphasis marks, which plain text would show as asterisks and backticks. */
