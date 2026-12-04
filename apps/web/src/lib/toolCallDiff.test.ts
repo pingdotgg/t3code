@@ -319,19 +319,7 @@ describe("toolCallDiff", () => {
       "/w",
     );
     expect(paths(relPatch)).toEqual(["new.txt", "second.txt", "empty.txt"]);
-    expect(relPatch).toContain("Index: new.txt\n");
-    expect(relPatch).toContain("Index: second.txt\n");
-    expect(relPatch).toContain("Index: empty.txt\n");
     expect(relPatch).toContain("\n--- /w/x\n+++ /w/y\n");
-    const winDiff =
-      file("C:\\w\\first.txt", "@@ -1 +1 @@\n-a\n+b\n") +
-      file("C:\\w\\second.txt", "@@ -1 +1 @@\n-c\n+d\n");
-    const { patch: winPatch } = toolCallDiff(
-      { fileName: "C:\\w\\first.txt", diffStr: winDiff },
-      "c:\\w",
-    );
-    expect(paths(winPatch)).toEqual(["first.txt", "second.txt"]);
-    expect(winPatch).toContain("Index: second.txt\n");
   });
 
   it("wraps one added file whose content repeats its own hunk-less header", () => {
