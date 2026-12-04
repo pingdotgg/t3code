@@ -47,6 +47,7 @@ const fakeEngine = (): WorkbookEngine => {
 
 it("other sheets still open after a sheet times out", async () => {
   const shown: Array<number> = [];
+  const scrolls: Array<number> = [];
   const notices: Array<string> = [];
   let engines = 0;
   let laidOut = () => {};
@@ -66,8 +67,11 @@ it("other sheets still open after a sheet times out", async () => {
     opened: () => {},
     showLayout: (_engine, layout) => {
       shown.push(layout.info.activeSheet);
+      scrolls.push(layout.info.initialScrollY);
       laidOut();
     },
+    // The reader has scrolled sheet 0 down before switching.
+    scrollOf: (sheet) => (sheet === 0 ? { x: 0, y: 400 } : undefined),
     notice: (text) => notices.push(text),
     fail: (cause) => assert.fail(String(cause)),
   });
@@ -78,6 +82,8 @@ it("other sheets still open after a sheet times out", async () => {
   // The stopped worker is replaced, back on the sheet that was shown, with the failure noted.
   assert.strictEqual(engines, 2);
   assert.strictEqual(notices.at(-1), "This sheet could not be opened.");
+  // The reopened sheet stays where the reader had scrolled it.
+  assert.deepStrictEqual(scrolls, [0, 400]);
 
   const switched = nextLayout();
   workbook.show(2);

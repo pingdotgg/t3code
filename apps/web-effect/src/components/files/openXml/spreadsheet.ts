@@ -1052,15 +1052,19 @@ function mountGrid(
   }
   read();
   schedule();
-  return () => {
-    controller.abort();
-    readController?.abort();
-    revealController?.abort();
-    cancelAnimationFrame(raf);
-    resize.disconnect();
-    window.removeEventListener("resize", schedule);
-    painted?.frame.bitmap.close();
-    root.remove();
+  return {
+    sheet,
+    scroll: () => ({ x: root.scrollLeft, y: root.scrollTop }),
+    close: () => {
+      controller.abort();
+      readController?.abort();
+      revealController?.abort();
+      cancelAnimationFrame(raf);
+      resize.disconnect();
+      window.removeEventListener("resize", schedule);
+      painted?.frame.bitmap.close();
+      root.remove();
+    },
   };
 }
 
@@ -1094,6 +1098,8 @@ export function openWorkbook<E extends WorkbookEngine>(options: {
   readonly signal: AbortSignal;
   readonly opened: (tabs: ReadonlyArray<SheetTab>) => void;
   readonly showLayout: (engine: E, layout: SheetLayout, target: CellAddr | undefined) => void;
+  /** Where the reader has scrolled `sheet`, while it is still on screen. */
+  readonly scrollOf: (sheet: number) => { readonly x: number; readonly y: number } | undefined;
   readonly notice: (text: string) => void;
   readonly fail: (cause: unknown) => void;
 }) {
@@ -1132,6 +1138,13 @@ export function openWorkbook<E extends WorkbookEngine>(options: {
             }
           }
         }
+        // A reopened workbook keeps the sheet still on screen where the reader has scrolled it.
+        const kept = resume && !target ? options.scrollOf(layout.info.activeSheet) : undefined;
+        if (kept)
+          layout = {
+            ...layout,
+            info: { ...layout.info, initialScrollX: kept.x, initialScrollY: kept.y },
+          };
         reopening = false;
         if (!tabsShown) {
           tabsShown = true;
@@ -1244,7 +1257,7 @@ export function mountSpreadsheet(
   surface.append(notice, gridSlot, tablist);
   node.append(surface);
 
-  let closeGrid = () => {};
+  let shownGrid: ReturnType<typeof mountGrid> | undefined;
   let tabs: ReadonlyArray<SheetTab> = [];
   const buttons: Array<HTMLButtonElement> = [];
 
@@ -1302,9 +1315,9 @@ export function mountSpreadsheet(
       );
     },
     showLayout: ({ engine }, layout, target) => {
-      closeGrid();
+      shownGrid?.close();
       setStatus("");
-      closeGrid = mountGrid(gridSlot, engine, layout, {
+      shownGrid = mountGrid(gridSlot, engine, layout, {
         m,
         setNotice: setStatus,
         initialCell: target,
@@ -1322,6 +1335,7 @@ export function mountSpreadsheet(
         button.tabIndex = selected ? 0 : -1;
       });
     },
+    scrollOf: (sheet) => (shownGrid?.sheet === sheet ? shownGrid.scroll() : undefined),
     notice: (text) => {
       notice.textContent = text;
       notice.hidden = text.length === 0;
@@ -1343,7 +1357,7 @@ export function mountSpreadsheet(
     scrollTo: () => {},
     close: () => {
       controller.abort();
-      closeGrid();
+      shownGrid?.close();
       workbook.close();
       surface.remove();
     },
