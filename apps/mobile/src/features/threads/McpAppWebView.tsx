@@ -287,7 +287,11 @@ export function ThreadMcpApp(props: {
               width: current.props.width,
               height: current.props.height ?? MCP_APP_INLINE_MAX_HEIGHT,
             }
-          : { width: current.props.width, maxHeight: MCP_APP_INLINE_MAX_HEIGHT },
+          : {
+              // A framed row's border sits inside its width.
+              width: current.props.width - (current.props.app.prefersBorder === true ? 2 : 0),
+              maxHeight: MCP_APP_INLINE_MAX_HEIGHT,
+            },
         platform: "mobile",
         locale: Intl.DateTimeFormat().resolvedOptions().locale,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,

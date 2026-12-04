@@ -210,8 +210,11 @@ describe("McpAppFrame", () => {
         onSendMessage={undefined}
       />,
     );
-    const row = screen.getByTitle("Demo app").element().parentElement!.parentElement!;
-    await expect.element(row).toHaveStyle({ height: "321px", borderTopWidth: width });
+    const frame = screen.getByTitle("Demo app").element() as HTMLIFrameElement;
+    await expect
+      .element(frame.parentElement!.parentElement!)
+      .toHaveStyle({ height: "321px", borderTopWidth: width });
+    expect(frame.clientHeight).toBe(321);
   });
 
   it("answers an app whose document carries the bootstrap", async () => {
