@@ -22,6 +22,7 @@ import { memo, type ReactNode, Suspense, use } from "react";
 
 import { canOpenLinksInApp, resolveLinkTarget } from "../../browser/browserLinkTarget";
 import { useOpenLink } from "../../browser/useOpenLink";
+import { isElectron } from "../../env";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
@@ -157,7 +158,7 @@ function useFetchedTurnItem(
         item !== wireItem
           ? null
           : detail.data?.item === null
-            ? gt("Output is no longer available.")
+            ? gt`Output is no longer available.`
             : detail.error,
       empty: fetches && item !== wireItem,
     },
@@ -181,7 +182,7 @@ function ToolOutputImages(props: ToolOutputState) {
       key={resource.index}
       environmentId={props.environmentId}
       resource={resource}
-      alt={gt("Tool output image")}
+      alt={gt`Tool output image`}
       maxHeightRem={16}
       onImageExpand={props.onImageExpand}
     />
@@ -244,7 +245,9 @@ function WebSearchResultLink(props: {
             event,
             preference: linkTargetPreference,
             canOpenInApp: canOpenLinksInApp(props.threadRef),
-          }) !== "app"
+          }) !== "app" &&
+          // Chromium downloads Alt-clicked links, so desktop sends them to the system browser itself.
+          !(isElectron && event.altKey)
         ) {
           return;
         }
@@ -448,7 +451,7 @@ export const V2ItemInspector = memo(function V2ItemInspector(props: V2ItemInspec
                   </WebSearchResultLink>
                 ) : (
                   <p className="font-medium text-foreground">
-                    {result.title ?? result.url ?? gt("Search result")}
+                    {result.title ?? result.url ?? gt`Search result`}
                   </p>
                 )}
                 {result.snippet ? <p className="text-muted-foreground">{result.snippet}</p> : null}

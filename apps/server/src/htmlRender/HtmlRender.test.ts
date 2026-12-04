@@ -182,6 +182,20 @@ describe("HtmlRender", () => {
     }).pipe(Effect.provide(layerTest)),
   );
 
+  it.effect("rejects viewport height units after abruptly closed or bang-closed comments", () =>
+    Effect.gen(function* () {
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      for (const page of [
+        "<!--><style>body{height:100vh}</style>",
+        "<!---><style>body{height:100vh}</style>",
+        '<!-- note --!><div style="height:100vh">hi</div>',
+      ]) {
+        const error = yield* htmlRender.prepare(page).pipe(Effect.flip);
+        expect(error).toBeInstanceOf(HtmlRender.HtmlRenderViewportHeightError);
+      }
+    }).pipe(Effect.provide(layerTest)),
+  );
+
   it.effect("inlines an SVG behind processing instructions and a doctype subset", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -499,7 +513,7 @@ describe("HtmlRender", () => {
           expect(error.message).toBe(
             "Headless Chrome could not render the page: the browser could not be started.",
           );
-          expect(error).toMatchObject({ cause: { code: "ENOTDIR" } });
+          expect(error).toMatchObject({ cause: { cause: { code: "ENOTDIR" } } });
         }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
       );
     },

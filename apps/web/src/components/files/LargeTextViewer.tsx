@@ -1,4 +1,4 @@
-import { msg, T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useEffect, useImperativeHandle, useRef, useState, type RefObject } from "react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { toastManager } from "~/components/ui/toast";
@@ -18,6 +18,7 @@ import { previewFailureText } from "./previewFailureMessages";
 import VirtualTablePreview from "./VirtualTablePreview";
 
 const FIRST_SCREEN_BYTES = 16 * 1024;
+const PREFIX_WAIT_MS = 1_000;
 
 function firstScreen(text: string, delimiter: "," | "\t" | null, complete: boolean) {
   if (!text || text.includes("\0")) return [];
@@ -85,7 +86,8 @@ export default function LargeTextViewer(props: {
   readonly wordWrap?: boolean;
 }) {
   const gt = useGT();
-  const countFormat = new Intl.NumberFormat(useFormattingLocale());
+  const locale = useFormattingLocale();
+  const countFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
   const [initial] = useState(() => {
     const cached = props.src === undefined ? undefined : recentFirstScreens.get(props.src);
@@ -122,8 +124,12 @@ export default function LargeTextViewer(props: {
       setPages(screen.pages);
       setMeta(screen.meta);
     };
+    let workerStarted = false;
+    let prefixTimer: ReturnType<typeof setTimeout> | undefined;
     const startWorker = () => {
-      if (controller.signal.aborted) return;
+      clearTimeout(prefixTimer);
+      if (workerStarted || controller.signal.aborted) return;
+      workerStarted = true;
       const engine = new Worker(new URL("./largeText.worker.ts", import.meta.url), {
         type: "module",
       });
@@ -214,10 +220,17 @@ export default function LargeTextViewer(props: {
       scheduleWorker();
     } else if (props.src) {
       const src = props.src;
+      // A stalled prefix must neither hold back the worker nor keep its connection busy.
+      const prefix = new AbortController();
+      controller.signal.addEventListener("abort", () => prefix.abort(), { once: true });
+      prefixTimer = setTimeout(() => {
+        prefix.abort();
+        startWorker();
+      }, PREFIX_WAIT_MS);
       void fetch(src, {
         headers: { Range: `bytes=0-${FIRST_SCREEN_BYTES - 1}` },
         cache: "no-store",
-        signal: controller.signal,
+        signal: prefix.signal,
       })
         .then(async (response) => {
           if (
@@ -240,6 +253,7 @@ export default function LargeTextViewer(props: {
     } else startWorker();
     return () => {
       controller.abort();
+      clearTimeout(prefixTimer);
       copyPending.current?.reject(new Error(m(msg("Preview closed."))));
       copyPending.current = null;
       worker.current?.terminate();
@@ -295,14 +309,14 @@ export default function LargeTextViewer(props: {
       const staged = await text;
       if (clipboardSession.current === session) {
         session.staged = staged;
-        toastManager.add({ type: "info", title: gt("File ready to copy. Press Copy again.") });
+        toastManager.add({ type: "info", title: gt`File ready to copy. Press Copy again.` });
       }
     } catch (cause) {
       if (clipboardSession.current === session) {
         toastManager.add({
           type: "error",
-          title: gt("Could not copy file"),
-          description: thrownErrorMessage(cause, m) ?? gt("Try again."),
+          title: gt`Could not copy file`,
+          description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
         });
       }
     }
@@ -326,19 +340,28 @@ export default function LargeTextViewer(props: {
         {!meta.complete
           ? null
           : props.delimiter
-            ? `${gt("{count, plural, one {{formatted} row} other {{formatted} rows}}", {
-                count: rowCount,
-                formatted: countFormat.format(rowCount),
-              })} · ${gt("{count, plural, one {{formatted} column} other {{formatted} columns}}", {
-                count: columnCount,
-                formatted: countFormat.format(columnCount),
-              })}`
-            : gt("{count, plural, one {{formatted} line} other {{formatted} lines}}", {
-                count: meta.count,
-                formatted: countFormat.format(meta.count),
-              })}
+            ? `${gt`${plural(
+                { count: rowCount },
+                {
+                  one: part`${{ formatted: countFormat.format(rowCount) }} row`,
+                  other: part`${{ formatted: countFormat.format(rowCount) }} rows`,
+                },
+              )}`} · ${gt`${plural(
+                { count: columnCount },
+                {
+                  one: part`${{ formatted: countFormat.format(columnCount) }} column`,
+                  other: part`${{ formatted: countFormat.format(columnCount) }} columns`,
+                },
+              )}`}`
+            : gt`${plural(
+                { count: meta.count },
+                {
+                  one: part`${{ formatted: countFormat.format(meta.count) }} line`,
+                  other: part`${{ formatted: countFormat.format(meta.count) }} lines`,
+                },
+              )}`}
         {meta.complete && meta.sizeBytes !== undefined
-          ? ` · ${meta.sizeBytes === 0 ? gt("0 bytes") : formatAttachmentSize(meta.sizeBytes, messages)}`
+          ? ` · ${meta.sizeBytes === 0 ? gt`0 bytes` : formatAttachmentSize(meta.sizeBytes, messages, locale)}`
           : null}
       </div>
       {!meta.complete ? (

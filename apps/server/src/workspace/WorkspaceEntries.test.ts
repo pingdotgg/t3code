@@ -467,6 +467,27 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
   });
 
   describe("search", () => {
+    it.effect("keeps the leading dot of a dotfile query", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ prefix: "t3code-workspace-dotfile-", git: true });
+        yield* writeTextFile(cwd, "gitattributes-help.md");
+        yield* writeTextFile(cwd, ".gitattributes");
+        yield* writeTextFile(cwd, "src/githubClient.ts");
+        yield* writeTextFile(cwd, ".github/workflows/ci.yml");
+        yield* git(cwd, ["add", "-A"]);
+
+        const first = (query: string) =>
+          searchWorkspaceEntries({ cwd, query, limit: 5, kind: "file" }).pipe(
+            Effect.map((result) => result.entries[0]?.path),
+          );
+
+        expect(yield* first(".gitattributes")).toBe(".gitattributes");
+        expect(yield* first(".github")).toBe(".github/workflows/ci.yml");
+        expect(yield* first("@.gitattributes")).toBe(".gitattributes");
+        expect(yield* first("./.gitattributes")).toBe(".gitattributes");
+      }),
+    );
+
     it.effect("applies the file filter before limiting search results", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTempDir({ prefix: "t3code-workspace-file-limit-" });

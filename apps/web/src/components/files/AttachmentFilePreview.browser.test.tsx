@@ -79,7 +79,6 @@ import {
   updateClientSettings,
 } from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { initializeI18n } from "~/i18n/initializeI18n";
 import { startI18n, whenLocaleReady } from "~/i18n/runtime";
 import { ensureLocalApi } from "~/localApi";
 import { refreshTheme, setAppearanceMode } from "~/hooks/useTheme";
@@ -350,6 +349,23 @@ describe("bounded binary previews", () => {
       await expect
         .element(screen.getByRole("alert"))
         .toHaveTextContent("Entry previews are limited to 10 MB.");
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("keeps keyboard focus inside an archive preview when opening a folder", async () => {
+    const bytes = await new JSZip()
+      .file("docs/notes.txt", "hello")
+      .generateAsync({ type: "arraybuffer" });
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      await using screen = await render(<BinaryViewer src={src} name="focus.zip" kind="archive" />);
+      const docs = screen.getByRole("button", { name: "docs" });
+      await expect.element(docs).toBeVisible();
+      (docs.element() as HTMLElement).focus();
+      await userEvent.keyboard("{Enter}");
+      await expect.element(screen.getByRole("button", { name: "Parent folder" })).toHaveFocus();
     } finally {
       URL.revokeObjectURL(src);
     }
@@ -806,6 +822,7 @@ describe("bounded binary previews", () => {
           <I18nProvider>
             <BinaryViewer src={archiveSrc} name="bundle.zip" kind="archive" />
           </I18nProvider>,
+          { locale: false },
         );
         await vi.waitFor(() => {
           expect(screen.container.textContent).toContain("1.000 Einträge");
@@ -821,6 +838,7 @@ describe("bounded binary previews", () => {
           <I18nProvider>
             <BinaryViewer src={sqliteSrc} name="catalog.sqlite" kind="sqlite" />
           </I18nProvider>,
+          { locale: false },
         );
         await vi.waitFor(() => {
           expect(screen.container.textContent).toContain("items (1.050 Zeilen)");
@@ -833,8 +851,6 @@ describe("bounded binary previews", () => {
       URL.revokeObjectURL(sqliteSrc);
       await setLanguage("en");
       __resetClientSettingsPersistenceForTests();
-      // Restore the GT fallback locale for tests that render without an I18nProvider.
-      initializeI18n(() => {});
     }
   });
 });
@@ -1098,6 +1114,56 @@ describe("large text preview recovery", () => {
       );
       await vi.waitFor(() => expect(screen.container.textContent).toContain("current-40"), 10_000);
       expect(screen.container.textContent).not.toContain("old-");
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  });
+
+  it("indexes the file when its first-screen response body stalls", async () => {
+    const src = URL.createObjectURL(
+      new Blob(["Event,Details\n" + `Build finished,${"x".repeat(220)}\n`.repeat(5_000)]),
+    );
+    const originalFetch = window.fetch;
+    const stalledSignals: AbortSignal[] = [];
+    using _fetch = stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const signal = init?.signal;
+        if (
+          input !== src ||
+          new Headers(init?.headers).get("Range") !== "bytes=0-16383" ||
+          !signal
+        ) {
+          return originalFetch(input, init);
+        }
+        stalledSignals.push(signal);
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              signal.addEventListener("abort", () => controller.error(signal.reason));
+            },
+          }),
+          {
+            status: 206,
+            headers: { "content-length": "16384", "content-range": "bytes 0-16383/1130014" },
+          },
+        );
+      }),
+    );
+    try {
+      using _timers = fakeTimers();
+      await using screen = await render(
+        <div style={{ display: "flex", height: 600, width: 600 }}>
+          <LargeTextViewer src={src} name="events.csv" delimiter="," />
+        </div>,
+      );
+      await vi.waitFor(() => expect(stalledSignals).toHaveLength(1));
+      await act(() => vi.advanceTimersByTimeAsync(1_000));
+      // The stalled request must release its connection once the worker takes over.
+      expect(stalledSignals[0]!.aborted).toBe(true);
+      await vi.waitFor(() =>
+        expect(screen.container.textContent).toContain("5,000 rows · 2 columns"),
+      );
     } finally {
       URL.revokeObjectURL(src);
     }
@@ -1392,6 +1458,27 @@ describe("large text preview recovery", () => {
     expect(screen.container.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("shows quoted CSV column headers on the first paint after a BOM and blank line", async () => {
+    using _worker = stubGlobal(
+      "Worker",
+      class extends EventTarget {
+        postMessage = vi.fn();
+        terminate = vi.fn();
+      },
+    );
+    await using screen = await render(
+      <div className="flex h-64 w-[600px]">
+        <LargeTextViewer
+          name="inventory.csv"
+          text={'\uFEFF\r\n"Item, name",Quantity\r\nBolts,30\r\n'}
+          delimiter=","
+        />
+      </div>,
+    );
+    await expect.element(screen.getByRole("columnheader", { name: "Item, name" })).toBeVisible();
+    await expect.element(screen.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
+  });
+
   it.each([
     [1024, false],
     [1025, true],
@@ -1436,14 +1523,13 @@ describe("large text preview recovery", () => {
         <I18nProvider>
           <LargeTextViewer name="log.txt" text={"line\n".repeat(1234)} delimiter={null} />
         </I18nProvider>,
+        { locale: false },
       );
       const status = () => screen.container.querySelector('[role="status"]')?.textContent ?? "";
       await vi.waitFor(() => expect(status()).toMatch(/^1\.234 Zeilen/), 10_000);
     } finally {
       await setLanguage("en");
       __resetClientSettingsPersistenceForTests();
-      // Restore the GT fallback locale for tests that render without an I18nProvider.
-      initializeI18n(() => {});
     }
   });
 
@@ -1811,14 +1897,13 @@ it("groups a truncated attachment's byte count in the app language, not the brow
           file={file}
         />
       </I18nProvider>,
+      { locale: false },
     );
     const byteCount = () => /Datei mit (\S+) Byte/.exec(screen.container.textContent ?? "")?.[1];
     await vi.waitFor(() => expect(byteCount()).toBe("2.345.678"), 10_000);
   } finally {
     await setLanguage("en");
     __resetClientSettingsPersistenceForTests();
-    // Restore the GT fallback locale for tests that render without an I18nProvider.
-    initializeI18n(() => {});
   }
 });
 
@@ -2679,6 +2764,33 @@ it.each(["rtf", "epub", "ods"] as const)(
     expect(screen.container.querySelector('[role="alert"]')).toBeNull();
   },
 );
+
+it("does not call an OpenDocument sheet empty when its values are beyond the column limit", async () => {
+  const file = await new JSZip()
+    .file(
+      "content.xml",
+      '<office:document><table:table table:name="Shipments"><table:table-row><table:table-cell table:number-columns-repeated="50"/><table:table-cell office:value-type="string"><text:p>Final shipment</text:p></table:table-cell></table:table-row></table:table></office:document>',
+    )
+    .generateAsync({ type: "blob" });
+  await using screen = await render(
+    <div style={{ display: "flex", height: 400, width: 600 }}>
+      <AttachmentFilePreview
+        name="shipments.ods"
+        mimeType="application/octet-stream"
+        sizeBytes={file.size}
+        file={file}
+      />
+    </div>,
+  );
+  await vi.waitFor(
+    () => expect(screen.container.textContent).toContain("Limited to 500 rows and 50 columns"),
+    { timeout: 10_000 },
+  );
+  expect(screen.container.textContent).not.toContain("This sheet is empty.");
+  expect(screen.container.textContent).toContain(
+    "This sheet has values beyond the previewed columns.",
+  );
+});
 
 it("opens each spreadsheet sheet at its own reading position", async () => {
   const table = (name: string) =>
