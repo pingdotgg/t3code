@@ -345,11 +345,9 @@ function interruptsFootnoteDefinition(line: string): boolean {
   );
 }
 
-const FOOTNOTE_INDENT_AFTER_QUOTE = /^[ \t]? {0,3}$/;
-
 /** End of a link destination's `)` from `start`, or -1 for titles and nested parentheses. */
 function linkDestinationEnd(text: string, start: number): number {
-  // Every scan stops at the next `(` or `<`, so the scans of one paragraph do not overlap.
+  // Every scan stops at the next `(`, so the scans of one paragraph do not overlap.
   let j = start;
   if (text[j] === "<") {
     for (j++; j < text.length && text[j] !== ">"; j++) {
@@ -361,7 +359,7 @@ function linkDestinationEnd(text: string, start: number): number {
   for (; j < text.length; j++) {
     const c = text[j]!;
     if (c === ")") return j;
-    if (c === "(" || c === "<" || /\s/.test(c)) return -1;
+    if (c === "(" || /[\x00-\x20\x7f]/.test(c)) return -1;
     if (c === "\\") j++;
   }
   return -1;
@@ -725,21 +723,6 @@ function extractFootnoteRefs(
   let commentUnclosed = false;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
   let openBrackets = 0;
-  // The current line's leading `>` markers and indentation, tracked forward.
-  let scanned = 0;
-  let prefixEnd = 0;
-  let quoteEnd = 0;
-  const isAtLineStart = (i: number) => {
-    for (; scanned < i; scanned++) {
-      const c = text[scanned];
-      if (c === "\n") prefixEnd = quoteEnd = scanned + 1;
-      else if (prefixEnd === scanned && (c === " " || c === "\t" || c === ">")) {
-        prefixEnd++;
-        if (c === ">") quoteEnd = prefixEnd;
-      }
-    }
-    return prefixEnd === i && FOOTNOTE_INDENT_AFTER_QUOTE.test(text.slice(quoteEnd, i));
-  };
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
@@ -843,12 +826,9 @@ function extractFootnoteRefs(
         j++;
       }
       if (j > i + 2 && text[j] === "]") {
-        const isDefAtLineStart = !tableCell && text[j + 1] === ":" && isAtLineStart(i);
-        if (!isDefAtLineStart) {
-          const label = text.slice(i + 2, j);
-          if (definedKeys.has(footnoteLabelKey(label))) {
-            refs.push(label);
-          }
+        const label = text.slice(i + 2, j);
+        if (definedKeys.has(footnoteLabelKey(label))) {
+          refs.push(label);
         }
         i = j;
       }
@@ -916,7 +896,6 @@ function splitMarkdownBlocks(
   // The outermost list item's content column; a line indented less is outside every item.
   let listContentIndent = Infinity;
   const nestedListIndents: number[] = [];
-  let listMarker = "";
   let emptyListItem = false;
   let paragraphOpen = false;
   let inTable = false;
@@ -1215,16 +1194,12 @@ function splitMarkdownBlocks(
           const marker = item?.[1];
           let itemContent = item ? content.slice(item[0].length) : "";
           const itemIsEmpty = BLANK_LINE.test(itemContent);
-          const markerKind = marker?.at(-1);
-          const continuesList =
-            dedented && listContentIndent !== Infinity && markerKind === listMarker;
           const opensItem: boolean =
             item !== null &&
             (!paragraphOpen ||
-              continuesList ||
-              (itemIsEmpty &&
-                ((dedented && listContentIndent !== Infinity) ||
-                  survivingItems < nestedListIndents.length)) ||
+              (dedented && listContentIndent !== Infinity) ||
+              survivingItems < nestedListIndents.length ||
+              (afterQuote && !BLOCK_QUOTE.test(line)) ||
               (!itemIsEmpty && (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
           if (
             survivingItems < nestedListIndents.length &&
@@ -1246,7 +1221,6 @@ function splitMarkdownBlocks(
             const itemIndent = itemIsEmpty || startsIndentedCode ? markerEnd + 1 : paddedColumn;
             if (dedented) {
               listContentIndent = itemIndent;
-              listMarker = markerKind!;
             } else {
               nestedListIndents.push(itemIndent);
             }

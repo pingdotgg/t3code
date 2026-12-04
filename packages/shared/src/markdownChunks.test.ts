@@ -1020,7 +1020,9 @@ describe("chunked Markdown footnotes", () => {
       "",
       `[^c] ${"<!-- ](<".repeat(16_000)}`,
       "",
-      "Literal ](see[^b]) but [link](x[^a]) is a destination.",
+      "Literal ](see[^b]) but [link](x[^a]), [link]([^a]\u00a0), and [link]([^b]<) are destinations.",
+      "",
+      "x\n\t[^a]:",
       "",
       filler,
       "",
@@ -1031,7 +1033,7 @@ describe("chunked Markdown footnotes", () => {
 
     const { chunks, footnotes } = splitMarkdown(text);
     expect(chunks.length).toBeGreaterThan(1);
-    expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b", "c", "b", "c", "a", "c", "b"]);
+    expect(footnotes?.chunkRefs.flat()).toEqual(["a", "b", "c", "b", "c", "a", "c", "b", "a"]);
   });
 
   it("ignores footnote look-alikes inside inline HTML tags but not between or in malformed tags", () => {
@@ -1259,6 +1261,8 @@ describe("chunked Markdown footnotes", () => {
     ["a thematic break", "***\nText[^a]`"],
     ["an equals Setext underline", "===\nText[^a]`"],
     ["a dash Setext underline", "---\nText[^a]`"],
+    ["a different list after a list item", "- `[^a]\n2. `"],
+    ["a list after a lazy quote continuation", ">x\n`[^a]\n2. `"],
   ])(
     "scans %s that interrupts a paragraph apart from the surrounding code spans",
     (_name, block) => {
