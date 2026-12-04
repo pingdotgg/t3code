@@ -9,6 +9,7 @@ import {
   type ThreadId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
+import { canonicalRepositoryPath } from "@t3tools/shared/git";
 import { resolveSelectableModel, type SelectableModelOption } from "@t3tools/shared/model";
 import type { AsyncResult } from "effect/reactivity";
 import type {
@@ -27,25 +28,51 @@ import {
   visibleThreadPullRequests,
 } from "./threadPullRequests.ts";
 
+/** The repository URL a change request, commit or page URL is in; else the value itself. */
+function repositoryUrlOf(value: string): string {
+  const changeRequest = sourceControlClients.parseChangeRequestUrl(value);
+  if (changeRequest !== null) return changeRequest.link.repositoryUrl;
+  const commit = sourceControlClients.parseCommitUrl(value);
+  if (commit !== null) {
+    const url = new URL(value);
+    const depth = commit.link.repository.split("/").length;
+    return `${url.origin}/${url.pathname.split("/").filter(Boolean).slice(0, depth).join("/")}`;
+  }
+  return sourceControlClients.repositoryUrlFromPage(value) ?? value;
+}
+
+// Only the host knows how deep its repository paths go, so a path is a repository when the host
+// reads a change request built below it as that repository's. A deeper page never passes.
+function isRepositoryRoot(kind: string, host: string, path: string, webUrl: string): boolean {
+  const changeRequestUrl = sourceControlClients
+    .find(kind)
+    ?.changeRequestUrl({ host, repository: path, number: 1, webUrl });
+  const parsed = changeRequestUrl
+    ? sourceControlClients.parseChangeRequestUrl(changeRequestUrl)
+    : null;
+  return parsed !== null && parsed.link.repository === canonicalRepositoryPath(path);
+}
+
 function readRepository(value: string): PromptLinkRepository | null {
-  const page = sourceControlClients.repositoryUrlFromPage(value) ?? value;
   let url: URL;
   try {
-    url = new URL(page);
+    url = new URL(repositoryUrlOf(value));
   } catch {
     return null;
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return null;
   // A link may only clone from a host T3 Code knows.
-  if ((sourceControlClients.recognizeRemote(url.href)?.kind ?? "unknown") === "unknown")
-    return null;
+  const kind = sourceControlClients.recognizeRemote(url.href)?.kind ?? "unknown";
+  if (kind === "unknown") return null;
   const path = url.pathname
     .replace(/\/+$/u, "")
     .replace(/\.git$/iu, "")
     .replace(/^\/+/u, "");
   const segments = path.split("/");
   if (segments.length < 2 || segments.some((segment) => /^(?:\.+)?$/u.test(segment))) return null;
-  return { host: url.hostname.toLowerCase(), path, url: `${url.origin}/${path}` };
+  const host = url.hostname.toLowerCase();
+  const webUrl = `${url.origin}/${path}`;
+  return isRepositoryRoot(kind, host, path, webUrl) ? { host, path, url: webUrl } : null;
 }
 
 /** Reads a link's repository and pull request URLs with every built-in source control host. */

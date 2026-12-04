@@ -49,6 +49,27 @@ describe("parseNewThreadLink", () => {
       ["https://github.com/octocat/Hello-World?tab=readme-ov-file", github("octocat/Hello-World")],
       ["https://github.com/octocat/Hello-World/#readme", github("octocat/Hello-World")],
       ["https://github.com/octocat/Hello-World/tree/main", github("octocat/Hello-World")],
+      ["https://github.com/octocat/Hello-World/pull/3/files", github("octocat/Hello-World")],
+      [
+        "https://github.com/octocat/Hello-World/commit/0123456789abcdef0123456789abcdef01234567",
+        github("octocat/Hello-World"),
+      ],
+      [
+        "https://bitbucket.org/atlassian/radar/pull-requests/92",
+        {
+          host: "bitbucket.org",
+          path: "atlassian/radar",
+          url: "https://bitbucket.org/atlassian/radar",
+        },
+      ],
+      [
+        "https://gitlab.com/group/sub/project/-/merge_requests/4",
+        {
+          host: "gitlab.com",
+          path: "group/sub/project",
+          url: "https://gitlab.com/group/sub/project",
+        },
+      ],
       [
         "https://bitbucket.org/atlassian/python-bitbucket/src/main/README.md",
         {
@@ -103,6 +124,16 @@ describe("parseNewThreadLink", () => {
   it("refuses repositories and pull requests it cannot read", () => {
     for (const repo of ["../etc", "https://example.test/a/b", "file:///etc/passwd", "a"]) {
       expect(parse({ prompt: "x", repo }).ok).toBe(false);
+    }
+    // Pages that are not a repository, and Bitbucket Data Center routes no definition reads.
+    for (const repo of [
+      "https://github.com/a/b/issues/9",
+      "https://github.com/a/b/c",
+      "https://bitbucket.org/ws/web/downloads",
+      "https://bitbucket.example.test/projects/PROJ/repos/web/browse",
+      "https://bitbucket.example.test/scm/proj/web.git",
+    ]) {
+      expect(parse({ prompt: "x", repo }).ok, repo).toBe(false);
     }
     for (const pr of ["a/b", "https://example.test/a/b/pull/1", "https://github.com/a/b/pull/0"]) {
       expect(parse({ pr }).ok).toBe(false);
