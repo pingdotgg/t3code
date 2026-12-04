@@ -1,4 +1,5 @@
 import {
+  AcpRegistryOperationError,
   EnvironmentId,
   ProjectId,
   ProviderDriverKind,
@@ -7,6 +8,7 @@ import {
   type ServerProvider,
   type AcpRegistryConfigurableProvider,
 } from "@t3tools/contracts";
+import { AsyncResult } from "effect/reactivity";
 import type { ComponentProps } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
@@ -172,6 +174,66 @@ it("does not import with provider management alone", async () => {
   expect(screen.button("Import").disabled).toBe(true);
   await screen.click("Import");
   expect(commands.import).not.toHaveBeenCalled();
+});
+
+it("keeps Delete off and Import retryable after a failed history copy", async () => {
+  setup();
+  commands.import.mockResolvedValueOnce(
+    AsyncResult.fail(
+      new AcpRegistryOperationError({
+        reason: "session_import_failed",
+        message: "Could not import the ACP session history.",
+        threadId: ThreadId.make("thread-history-pending"),
+      }),
+    ),
+  );
+  await using screen = await renderSection();
+  await screen.click("List sessions");
+  await screen.click("Import");
+  await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await expect.element(screen.getByRole("button", { name: "Import", exact: true })).toBeEnabled();
+});
+
+it.each([
+  {
+    name: "a failed history copy",
+    result: AsyncResult.fail(
+      new AcpRegistryOperationError({
+        reason: "session_import_failed",
+        message: "Could not import the ACP session history.",
+        threadId: ThreadId.make("thread-history-pending"),
+      }),
+    ),
+    importLabel: "Import",
+  },
+  {
+    name: "an import",
+    result: AsyncResult.success({ threadId: ThreadId.make("thread-imported"), imported: true }),
+    importLabel: "Imported",
+  },
+])("keeps ownership from $name through a stale refresh", async ({ result, importLabel }) => {
+  setup();
+  await using screen = await renderSection();
+  await screen.click("List sessions");
+  let finishRefresh!: (value: unknown) => void;
+  commands.list.mockReturnValueOnce(
+    new Promise((resolve) => {
+      finishRefresh = resolve;
+    }),
+  );
+  await screen.click("Refresh");
+  commands.import.mockResolvedValueOnce(result);
+  await screen.click("Import");
+  await act(async () =>
+    finishRefresh({ _tag: "Success", value: { sessions: [session], nextCursor: null } }),
+  );
+  await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await expect
+    .element(screen.getByRole("button", { name: importLabel, exact: true }))
+    .toBeInTheDocument();
+
+  await screen.click("Refresh");
+  await expect.element(screen.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
 });
 
 it("rechecks task access after confirming deletion", async () => {
