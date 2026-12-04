@@ -13,6 +13,7 @@ import {
   reviewBody,
   schemas,
   type Lead,
+  type Cursor,
   type Post,
 } from "./domain.ts";
 import type { Reader } from "./reader.ts";
@@ -24,6 +25,16 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
   const leadAt = (id: string) => store.entry(`${PREFIX}lead/${id}`, S.Lead);
   const personAt = (key: string) => store.entry(`${PREFIX}${key}`, S.Person);
   const seenAt = (id: string) => store.entry(`${PREFIX}seen/${id}`, Schema.Boolean);
+  const finished = (lead: Lead) =>
+    lead.reviewRunId !== null &&
+    (lead.status === "reviewed" || lead.status === "skipped" || lead.status === "expired");
+  const sameCursor = (left: Cursor, right: Cursor) =>
+    left.sinceId === right.sinceId &&
+    left.nextToken === right.nextToken &&
+    left.newestId === right.newestId &&
+    left.startedAt === right.startedAt &&
+    left.coveredThrough === right.coveredThrough &&
+    left.windowEnd === right.windowEnd;
   const read = <A>(work: () => Promise<A>) =>
     Effect.tryPromise({
       try: work,
@@ -97,7 +108,8 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         leadAt(id).update((current) => {
           if (Option.isNone(current)) throw new Error("Lead does not exist");
           const lead = current.value;
-          return (lead.reviewRunId !== null && lead.reviewRunId !== run.id) ||
+          return finished(lead) ||
+            (lead.reviewRunId !== null && lead.reviewRunId !== run.id) ||
             lead.post.lane !== saved.post.lane ||
             (lead.status === "imported" && recheck !== true)
             ? lead
@@ -225,14 +237,22 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
         store.transaction(
           Effect.gen(function* () {
             const current = yield* leadAt(id).get;
-            if (Option.isNone(current)) return null;
+            if (Option.isNone(current) || finished(current.value)) return null;
             if (
               (current.value.reviewRunId !== null && current.value.reviewRunId !== run.id) ||
               current.value.post.lane !== post.lane ||
               (current.value.status === "imported" && recheck !== true)
             )
               return null;
-            if (recheck !== true && Option.isSome(yield* seenAt(id).get)) return null;
+            if (recheck !== true && Option.isSome(yield* seenAt(id).get)) {
+              if (current.value.reviewRunId === run.id)
+                yield* update((lead) => ({
+                  ...lead,
+                  status: "skipped",
+                  reason: "Seen history arrived before review opened",
+                }));
+              return null;
+            }
             if (current.value.reviewRunId === run.id && current.value.expiresAt !== null)
               return current.value.expiresAt;
             const known = yield* rememberPerson(post);
@@ -377,8 +397,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
               const receipt = yield* receiptAt.get;
               if (Option.isSome(receipt)) return receipt.value;
               const existing = Option.getOrElse(yield* historyAt.get, emptyCursor);
-              if (existing.sinceId !== before.sinceId || existing.nextToken !== before.nextToken)
-                throw new Error("Reply cursor changed");
+              if (!sameCursor(existing, before)) throw new Error("Reply cursor changed");
               for (const reply of page.replies) {
                 yield* store
                   .entry(`${PREFIX}reply/${reply.postId}`, Schema.String)
@@ -399,7 +418,8 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                 nextToken: page.nextToken,
                 newestId: page.nextToken === null ? null : newest,
                 startedAt: null,
-                completedAt: page.nextToken === null ? reader.now() : before.completedAt,
+                coveredThrough: page.nextToken === null ? reader.now() : before.coveredThrough,
+                windowEnd: null,
               };
               yield* historyAt.set(next);
               yield* receiptAt.set(next);
@@ -445,8 +465,8 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
               const windowStart = isoAfter(now, -72 * 60 * 60 * 1000);
               const uncovered =
                 current.startedAt === null &&
-                current.completedAt !== null &&
-                Date.parse(windowStart) > Date.parse(current.completedAt);
+                current.coveredThrough !== null &&
+                Date.parse(windowStart) > Date.parse(current.coveredThrough);
               const gap = reset || uncovered;
               if (gap) {
                 yield* store
@@ -463,7 +483,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                   .set({
                     previous: current,
                     restartedAt: now,
-                    from: current.completedAt ?? current.startedAt!,
+                    from: current.coveredThrough ?? current.startedAt!,
                     to: windowStart,
                     reason: reset
                       ? "Recent-search continuation exceeded retention; manual archive backfill needed"
@@ -475,10 +495,11 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                     ...current,
                     nextToken: null,
                     newestId: null,
-                    startedAt: isoAfter(now, -72 * 60 * 60 * 1000),
+                    startedAt: windowStart,
+                    windowEnd: now,
                   }
                 : current.startedAt === null
-                  ? { ...current, startedAt: isoAfter(now, -72 * 60 * 60 * 1000) }
+                  ? { ...current, startedAt: windowStart, windowEnd: now }
                   : current;
               const result = { cursor, gap };
               yield* cursorAt.set(cursor);
@@ -513,11 +534,7 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                 const receipt = yield* receiptAt.get;
                 if (Option.isSome(receipt)) return receipt.value;
                 const existingCursor = Option.getOrElse(yield* cursorAt.get, emptyCursor);
-                // The first read adds its lookback locally. Other cursor fields must still be current.
-                if (
-                  existingCursor.sinceId !== before.sinceId ||
-                  existingCursor.nextToken !== before.nextToken
-                )
+                if (!sameCursor(existingCursor, before))
                   throw new Error("Cursor changed; refusing stale page");
                 let newest = before.newestId ?? before.sinceId;
                 for (const post of page.posts) {
@@ -548,7 +565,9 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                   nextToken: page.nextToken,
                   newestId: page.nextToken === null ? null : newest,
                   startedAt: page.nextToken === null ? null : before.startedAt,
-                  completedAt: page.nextToken === null ? reader.now() : before.completedAt,
+                  coveredThrough:
+                    page.nextToken === null ? before.windowEnd : before.coveredThrough,
+                  windowEnd: page.nextToken === null ? null : before.windowEnd,
                 };
                 yield* cursorAt.set(next);
                 yield* receiptAt.set(next);
@@ -614,7 +633,6 @@ export function createWorkflows(api: typeof Api, reader: Reader) {
                   ...existing.value,
                   status: "imported",
                   reason: "Seen in prior response script; explicit recheck required",
-                  importedStatus: existing.value.importedStatus ?? "seen",
                 });
               }
             }
