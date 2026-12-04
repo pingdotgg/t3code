@@ -22507,7 +22507,6 @@
   "abc72c5cddb81b2a": "Der Agent hat einen Plan vorgeschlagen und wartet auf deine Entscheidung.",
   "67ad057c92ac6a21": "Öffne den Thread und nimm den Plan an oder ändere ihn.",
   "7a04c6f87256ec22": "Der letzte Lauf ist fehlgeschlagen.",
-  "61267a37dc60728e": "Öffne den Thread und versuche es erneut, oder erledige ihn, wenn die Arbeit nicht mehr nötig ist.",
   "5d00bdbf1380f60c": "Der letzte Lauf wurde an einem Nutzungslimit gestoppt.",
   "6a3b2e5e8f0c753e": "Setze den Thread fort, nachdem das Limit zurückgesetzt wurde.",
   "8ff99e3aec95b29d": "Der letzte Lauf wurde gestoppt, bevor er fertig war.",
@@ -22649,5 +22648,8 @@
   "dfb267e38ba7d393": "Prüfe, ob die Änderung noch gebraucht wird. Öffne den Pull Request wieder, wenn ja.",
   "f4ac5445d091212d": "Prüfe, ob der Pull Request gemergt werden kann, und merge ihn dann.",
   "e35b01a5bbd3bf52": "Der verknüpfte Pull Request ist ein Entwurf.",
-  "a2719bc2959ea2a4": "Markiere ihn als bereit zum Review, wenn die Arbeit fertig ist."
+  "a2719bc2959ea2a4": "Markiere ihn als bereit zum Review, wenn die Arbeit fertig ist.",
+  "2d0bf5cb5a89748c": "Öffne den Thread und versuche es erneut.",
+  "912ff2ea376d6085": "Eine eingereihte Nachricht wartet auf ihren Start.",
+  "1842ce4007861b8b": "Warte, bis sie startet. Öffne den Thread, wenn sie nicht startet."
 }

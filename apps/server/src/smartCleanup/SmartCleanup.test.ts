@@ -580,9 +580,9 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           { openWork: { queuedRun: true, failedRunAt: hoursAgo(4) } },
         ],
         [
-          "a queued run blocks the same merge",
+          "a queued message blocks the same merge, and is not called work under way",
           merged,
-          "running",
+          "queued",
           { openWork: { queuedRun: true } },
         ],
         [
@@ -807,7 +807,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           { openWork: { liveRun: true } },
         ],
         [
-          "a snoozed question with a queued run is work under way",
+          "a snoozed question does not hide a message that is queued",
           {
             ...merged,
             snoozedAt: now,
@@ -818,7 +818,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
               createdAt: hoursAgo(1),
             },
           },
-          "running",
+          "queued",
           { openWork: { queuedRun: true } },
         ],
         [

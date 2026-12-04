@@ -22456,7 +22456,6 @@
   "abc72c5cddb81b2a": "O agente propôs um plano e aguarda sua decisão.",
   "67ad057c92ac6a21": "Abra a thread e aceite ou altere o plano.",
   "7a04c6f87256ec22": "A última execução falhou.",
-  "61267a37dc60728e": "Abra a thread e tente novamente, ou conclua-a se o trabalho não for mais necessário.",
   "5d00bdbf1380f60c": "A última execução parou em um limite de uso.",
   "6a3b2e5e8f0c753e": "Retome a thread depois que o limite renovar.",
   "8ff99e3aec95b29d": "A última execução parou antes de terminar.",
@@ -22598,5 +22597,8 @@
   "dfb267e38ba7d393": "Verifique se a mudança ainda é necessária. Reabra o pull request se for.",
   "f4ac5445d091212d": "Verifique se o pull request pode ser mesclado e depois faça o merge.",
   "e35b01a5bbd3bf52": "O pull request vinculado é um rascunho.",
-  "a2719bc2959ea2a4": "Marque-o como pronto para revisão quando o trabalho estiver pronto."
+  "a2719bc2959ea2a4": "Marque-o como pronto para revisão quando o trabalho estiver pronto.",
+  "2d0bf5cb5a89748c": "Abra a thread e tente novamente.",
+  "912ff2ea376d6085": "Uma mensagem na fila aguarda para começar.",
+  "1842ce4007861b8b": "Aguarde ela começar. Abra a thread se ela não começar."
 }

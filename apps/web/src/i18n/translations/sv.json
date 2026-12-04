@@ -22293,7 +22293,6 @@
   "abc72c5cddb81b2a": "Agenten föreslog en plan och väntar på ditt beslut.",
   "67ad057c92ac6a21": "Öppna tråden och godkänn eller ändra planen.",
   "7a04c6f87256ec22": "Den senaste körningen misslyckades.",
-  "61267a37dc60728e": "Öppna tråden och försök igen, eller markera den som klar om arbetet inte behövs.",
   "5d00bdbf1380f60c": "Den senaste körningen stannade vid en användningsgräns.",
   "6a3b2e5e8f0c753e": "Återuppta tråden när gränsen har återställts.",
   "8ff99e3aec95b29d": "Den senaste körningen stannade innan den var klar.",
@@ -22435,5 +22434,8 @@
   "dfb267e38ba7d393": "Kontrollera om ändringen fortfarande behövs. Öppna pull requesten igen om den gör det.",
   "f4ac5445d091212d": "Kontrollera att pull requesten kan mergas och merga den sedan.",
   "e35b01a5bbd3bf52": "Den länkade pull requesten är ett utkast.",
-  "a2719bc2959ea2a4": "Markera den som redo för granskning när arbetet är klart."
+  "a2719bc2959ea2a4": "Markera den som redo för granskning när arbetet är klart.",
+  "2d0bf5cb5a89748c": "Öppna tråden och försök igen.",
+  "912ff2ea376d6085": "Ett köat meddelande väntar på att starta.",
+  "1842ce4007861b8b": "Vänta tills det startar. Öppna tråden om det inte gör det."
 }

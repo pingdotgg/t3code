@@ -166,7 +166,6 @@ export function remoteWorkParentKeys(
       );
     }
     for (const thread of threads) {
-      if (!isActive(thread)) continue;
       const key = threadKey({ environmentId, threadId: thread.id });
       const nestedUnder = thread.lineage.parentThreadId;
       if (!isListedThreadLineage(thread.lineage) && nestedUnder !== null) {
@@ -175,7 +174,9 @@ export function remoteWorkParentKeys(
       const parent = thread.delegatedFrom;
       if (parent === undefined) continue;
       givers.set(key, threadKey(parent));
-      if (parent.environmentId === environmentId) continue;
+      // A settled thread still passes a hold up: the task it gave can get new work after it.
+      // Only an active task on another machine starts one.
+      if (parent.environmentId === environmentId || !isActive(thread)) continue;
       const row = rows?.get(thread.id);
       if (row?.reason !== "follows_parent" || liveRevision(thread) !== row.revision) {
         keys.add(threadKey(parent));

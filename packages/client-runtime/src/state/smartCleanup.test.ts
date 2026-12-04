@@ -350,6 +350,11 @@ describe("remoteWorkParentKeys with a local subagent in the chain", () => {
     ]);
 
     expect(held([thread({ id: top }), thread({ id: subagent, lineage: nested })])).toEqual(both);
+    // A settled subagent still passes the hold up: its task got new work after it settled.
+    const settled = { settledOverride: "settled" as const, settledAt: assessedAt };
+    expect(
+      held([thread({ id: top }), thread({ id: subagent, lineage: nested, ...settled })]),
+    ).toEqual(both);
     // The thread list leaves an idle subagent out. Its row still names its parent.
     expect(held([thread({ id: top })])).toEqual(both);
   });

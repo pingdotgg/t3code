@@ -25,7 +25,7 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
   },
   failed: {
     why: msg("The last run failed."),
-    next: msg("Open the thread and try again, or settle it if the work is not needed."),
+    next: msg("Open the thread and try again."),
   },
   usage_limit: {
     why: msg("The last run stopped at a usage limit."),
@@ -70,6 +70,10 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
   running: {
     why: msg("The agent is at work."),
     next: msg("Wait for the run to end."),
+  },
+  queued: {
+    why: msg("A queued message waits to start."),
+    next: msg("Wait for it to start. Open the thread if it does not."),
   },
   background_work: {
     why: msg("Background work is still running."),

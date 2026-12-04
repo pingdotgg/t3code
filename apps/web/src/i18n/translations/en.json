@@ -22148,7 +22148,6 @@
   "abc72c5cddb81b2a": "The agent proposed a plan and waits for your decision.",
   "67ad057c92ac6a21": "Open the thread and accept or change the plan.",
   "7a04c6f87256ec22": "The last run failed.",
-  "61267a37dc60728e": "Open the thread and try again, or settle it if the work is not needed.",
   "5d00bdbf1380f60c": "The last run stopped at a usage limit.",
   "6a3b2e5e8f0c753e": "Resume the thread after the limit resets.",
   "8ff99e3aec95b29d": "The last run stopped before it ended.",
@@ -22290,5 +22289,8 @@
   "dfb267e38ba7d393": "Check if the change is still needed. Reopen the pull request if it is.",
   "f4ac5445d091212d": "Check that the pull request can merge, then merge it.",
   "e35b01a5bbd3bf52": "The linked pull request is a draft.",
-  "a2719bc2959ea2a4": "Mark it ready for review when the work is ready."
+  "a2719bc2959ea2a4": "Mark it ready for review when the work is ready.",
+  "2d0bf5cb5a89748c": "Open the thread and try again.",
+  "912ff2ea376d6085": "A queued message waits to start.",
+  "1842ce4007861b8b": "Wait for it to start. Open the thread if it does not."
 }

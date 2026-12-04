@@ -74,7 +74,6 @@ export interface AssessThreadInput {
 const ERROR_CHARACTERS = 400;
 
 const LIVE_STATUSES: ReadonlySet<OrchestrationV2ThreadShell["status"]> = new Set([
-  "queued",
   "preparing",
   "starting",
   "running",
@@ -208,15 +207,19 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     const queueBlocked =
       (thread.status === "failed" || failedRunAt !== null) && input.openWork?.liveRun !== true;
     if (
-      (input.openWork?.queuedRun === true && !queueBlocked) ||
-      (!runWaitsOnSnooze &&
-        (input.openWork?.liveRun === true ||
-          thread.activityRunStatus != null ||
-          LIVE_STATUSES.has(thread.status) ||
-          // A new message is given time to start its run. A held one starts no run.
-          (input.openWork?.heldRun !== true && threadHasQueuedTurnStart(thread, nowMs))))
+      !runWaitsOnSnooze &&
+      (input.openWork?.liveRun === true ||
+        thread.activityRunStatus != null ||
+        LIVE_STATUSES.has(thread.status) ||
+        // A new message is given time to start its run. A held one starts no run.
+        (input.openWork?.heldRun !== true && threadHasQueuedTurnStart(thread, nowMs)))
     ) {
       return { reason: "running", at: thread.activityRunStartedAt ?? thread.latestRunStartedAt };
+    }
+    // A queued message with no run at work. What it waits for is not recorded (a limit of the
+    // provider it was queued for can hold it), so the row does not say the agent is at work.
+    if ((input.openWork?.queuedRun === true || thread.status === "queued") && !queueBlocked) {
+      return { reason: "queued" };
     }
     // An accepted move waits for the turn to end, so the blockers above come first. A failed
     // move leaves the thread here.
