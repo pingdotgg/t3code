@@ -51,17 +51,20 @@ describe("MCP app asset responses", () => {
           undefined,
         );
         yield* fs.writeFileString(file, html);
+        const proof = "document-proof";
+        const asset = {
+          path: file,
+          mimeType: "text/html",
+          renderIntent: "mcp-app" as const,
+          mcpAppDocumentProof: proof,
+        };
         for (const method of ["GET", "HEAD"] as const) {
           const response = HttpServerResponse.toWeb(
-            yield* assetFileResponse(
-              { path: file, mimeType: "text/html", renderIntent: "mcp-app" },
-              "bytes=0-1",
-              undefined,
-              method,
-            ),
+            yield* assetFileResponse(asset, "bytes=0-1", undefined, method, true),
           );
           const expected = injectMcpAppDocumentBootstrap(
             injectMcpAppCookieBootstrap(injectMcpAppThemeBootstrap(html)),
+            proof,
           );
           expect(response.status).toBe(200);
           expect(response.headers.get("content-length")).toBe(
@@ -69,6 +72,8 @@ describe("MCP app asset responses", () => {
           );
           expect(response.headers.get("etag")).toBeNull();
           expect(response.headers.get("last-modified")).toBeNull();
+          expect(response.headers.get("cache-control")).toBe("private, no-store");
+          expect(response.headers.get("referrer-policy")).toBe("no-referrer");
           expect(response.headers.get("content-security-policy")).toBe(
             "sandbox allow-scripts allow-forms allow-popups allow-downloads",
           );
@@ -76,6 +81,8 @@ describe("MCP app asset responses", () => {
             method === "HEAD" ? "" : expected,
           );
         }
+        const fetched = HttpServerResponse.toWeb(yield* assetFileResponse(asset));
+        expect(yield* Effect.promise(() => fetched.text())).not.toContain(proof);
         for (const download of [false, true]) {
           const response = HttpServerResponse.toWeb(
             yield* assetFileResponse({
