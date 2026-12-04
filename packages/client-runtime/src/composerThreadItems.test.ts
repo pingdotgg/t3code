@@ -173,6 +173,7 @@ describe("matchComposerEnvironmentItems", () => {
       }).map((item) => item.label);
     expect(match("Caf\u00e9", "cafe\u0301")).toEqual(["Caf\u00e9"]);
     expect(match("Cafe\u0301", "caf\u00e9")).toEqual(["Cafe\u0301"]);
+    expect(match("J\u030c", "j\u030c")).toEqual(["J\u030c"]);
   });
 
   it("offers the other machines matching the query, never the composer's own", () => {
