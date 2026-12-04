@@ -216,6 +216,7 @@ const make = Effect.gen(function* () {
                 cause._tag === "NativeHistoryUnsupportedError"
                   ? "This agent can resume the session but cannot load its history."
                   : "Could not import the ACP session history.",
+              threadId,
               cause,
             }),
         ),
