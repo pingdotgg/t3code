@@ -18,7 +18,9 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import {
   contextUsageForHandoff,
+  DEFAULT_HANDOFF_TOKEN_CAP,
   handoffBudget,
+  handoffByteCap,
   handoffCoverage,
   historyCost,
   historyResponseItems,
@@ -181,6 +183,76 @@ describe("handoff budget", () => {
     assert.deepEqual(selected.messages, messages);
     assert.equal(selected.omittedItems, 2);
     assert.isAtMost(historyCost(selected.messages, selected.context), 3_000);
+  });
+
+  describe("verbose command output at the default budget", () => {
+    const item = (id: string, run: number) => ({
+      id: TurnItemId.make(id),
+      threadId,
+      runId: RunId.make(`run:${run}`),
+      nodeId: null,
+      providerThreadId: providerThread.id,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "completed" as const,
+      title: null,
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+    });
+    const user = (run: number, text: string) =>
+      historicalMessage({ ...item(`u${run}`, run), type: "user_message", text })!;
+    const assistant = (run: number, text: string) =>
+      historicalMessage({ ...item(`a${run}`, run), type: "assistant_message", text })!;
+    const command = (run: number, n: number, output: string) =>
+      historicalMessage({
+        ...item(`c${run}-${n}`, run),
+        type: "command_execution",
+        input: `step ${n}`,
+        output,
+        exitCode: 0,
+      })!;
+    const budget = handoffByteCap(DEFAULT_HANDOFF_TOKEN_CAP);
+    const conversationIds = (candidates: ReadonlyArray<OrchestrationV2HistoricalMessage>) =>
+      candidates
+        .filter((m) => m.kind === "user_message" || m.kind === "assistant_message")
+        .map((m) => m.itemId);
+
+    it("keeps the latest assistant reply when the thread ends on command output", () => {
+      const candidates = [
+        user(1, "Original task: " + "R".repeat(1_500)),
+        assistant(1, "Detailed plan: " + "P".repeat(8_000)),
+        user(2, "Proceed with step 2"),
+        ...[1, 2, 3, 4].map((n) => command(2, n, String(n).repeat(15_000))),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-2", budget });
+      assert.include(
+        selected.messages.map((m) => m.itemId),
+        TurnItemId.make("a1"),
+      );
+    });
+
+    it("keeps user and assistant turns that fit before recent command output", () => {
+      const candidates = [
+        user(1, "Initial requirements: " + "R".repeat(1_800)),
+        assistant(1, "Architecture proposal: " + "A".repeat(6_000)),
+        user(2, "Scope constraint: " + "U".repeat(1_000)),
+        assistant(2, "Simplified plan: " + "B".repeat(5_000)),
+        user(3, "Design refinement: " + "V".repeat(2_500)),
+        assistant(3, "Implementation report: " + "C".repeat(5_000)),
+        user(4, "Audit request: " + "W".repeat(800)),
+        assistant(4, "Audit findings: " + "D".repeat(5_500)),
+        user(5, "yes do all three and fix the audit issues"),
+        ...[1, 2, 3].map((n) => command(5, n, "M".repeat(8_500))),
+        assistant(5, "Merged and pushed; running deploy."),
+        ...[1, 2, 3].map((n) => command(6, n, "K".repeat(8_500))),
+        assistant(6, "Deployed and verified: " + "F".repeat(3_800)),
+      ];
+      const selected = selectHistory({ messages: candidates, coverage: "runs 1-6", budget });
+      assert.deepEqual(conversationIds(selected.messages), conversationIds(candidates));
+    });
   });
 
   it("points history recovery at the omitted items instead of a read from the thread's start", () => {
