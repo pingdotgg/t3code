@@ -86,6 +86,7 @@ internal object AttachmentImporter {
 
     if (isImage) {
       val rawBytes = readUriBytes(context, uri) ?: return null
+      if (rawBytes.isEmpty()) return null
       if (!treatImagesOnlyAsImage && options.maxImageBytes > 0 && rawBytes.size > options.maxImageBytes.toLong() * 8) {
         return savePlainFile(rawBytes, outDir, displayName, mime)
       }
@@ -97,6 +98,10 @@ internal object AttachmentImporter {
       val fileName = "${UUID.randomUUID()}.$ext"
       val dest = File(outDir, fileName)
       copyUriToFile(context, uri, dest)
+      if (dest.length() <= 0L) {
+        dest.delete()
+        return null
+      }
       val (w, h, thumbRel) = extractVideoMetadata(dest, outDir)
       return PickedAttachment(
         path = "$ATTACHMENTS_REL_DIR/$fileName",
@@ -114,6 +119,10 @@ internal object AttachmentImporter {
     val fileName = "${UUID.randomUUID()}.$ext"
     val dest = File(outDir, fileName)
     copyUriToFile(context, uri, dest)
+    if (dest.length() <= 0L) {
+      dest.delete()
+      return null
+    }
     return PickedAttachment(
       path = "$ATTACHMENTS_REL_DIR/$fileName",
       name = displayName,

@@ -1,6 +1,7 @@
 package com.margelo.nitro.app.t3uikit
 
 import android.Manifest
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,8 +9,11 @@ import android.content.res.Configuration
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -28,6 +32,7 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -56,6 +61,8 @@ import com.margelo.nitro.renderer.HybridViewController
 import com.margelo.nitro.renderer.HybridViewControllerSpec
 import com.margelo.nitro.renderer.ListScrollActivity
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import java.nio.ByteBuffer
 import java.time.Instant
 import java.time.ZoneId
@@ -490,6 +497,85 @@ class HybridT3UIKit : HybridT3UIKitSpec(), ActivityAttachment {
             true
           }.getOrDefault(false)
           if (cont.isActive) cont.resume(ok)
+        }
+      }
+    }
+
+  override fun saveToMediaLibrary(
+    url: String,
+    mimeType: String,
+    name: String,
+    toastMessage: String,
+  ): Promise<Unit> =
+    Promise.async {
+      if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        error("Saving to the gallery needs Android 10 or later.")
+      }
+      val baseMime = mimeType.substringBefore(';').trim().lowercase(Locale.ROOT)
+      val video = baseMime.startsWith("video/")
+      val kind = if (video) "video" else "image"
+      val context = AndroidHost.context
+      withContext(Dispatchers.IO) {
+        val resolver = context.contentResolver
+        val safeName = name.substringAfterLast('/').ifBlank { if (video) "video.mp4" else "image.png" }
+        val values = ContentValues().apply {
+          put(MediaStore.MediaColumns.DISPLAY_NAME, safeName)
+          put(MediaStore.MediaColumns.MIME_TYPE, baseMime)
+          put(
+            MediaStore.MediaColumns.RELATIVE_PATH,
+            "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/T3 Code",
+          )
+          put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val collection = if (video) {
+          MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+          MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        }
+        val target =
+          resolver.insert(collection, values)
+            ?: error("Could not create the $kind in the gallery.")
+        runCatching {
+          val parsed = Uri.parse(url)
+          if (parsed.scheme == "http" || parsed.scheme == "https") {
+            val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+              connectTimeout = 15_000
+              readTimeout = 60_000
+              instanceFollowRedirects = true
+            }
+            try {
+              val status = connection.responseCode
+              if (status !in 200..299) {
+                error("Could not download the $kind ($status).")
+              }
+              connection.inputStream.use { from ->
+                val output = resolver.openOutputStream(target) ?: error("Could not write the $kind.")
+                output.use { from.copyTo(it) }
+              }
+            } finally {
+              connection.disconnect()
+            }
+          } else {
+            val input = resolver.openInputStream(parsed) ?: error("The $kind is no longer available.")
+            input.use { from ->
+              val output = resolver.openOutputStream(target) ?: error("Could not write the $kind.")
+              output.use { from.copyTo(it) }
+            }
+          }
+          resolver.update(
+            target,
+            ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) },
+            null,
+            null,
+          )
+        }.onFailure {
+          resolver.delete(target, null, null)
+          throw it
+        }
+      }
+      if (toastMessage.isNotBlank()) {
+        mainHandler.post {
+          Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
         }
       }
     }

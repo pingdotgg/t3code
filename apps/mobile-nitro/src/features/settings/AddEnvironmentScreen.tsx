@@ -3,7 +3,7 @@ import { hasRelayRoute } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import * as Cause from "effect/Cause";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -41,6 +41,13 @@ export function AddEnvironmentScreen() {
   const theme = useTheme();
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   // A pairing link (`t3nitro://connections/new?pairingUrl=…`) fills the form; it never connects.
   const linkedPairingUrl =
     (useRoute().params as SettingsRoutes["AddEnvironment"])?.pairingUrl ?? "";
@@ -118,9 +125,14 @@ export function AddEnvironmentScreen() {
     setError(null);
     void runAtomCommand(appAtomRegistry, connectPairingUrl, buildPairingUrl(host, code)).then(
       (result) => {
+        if (!mountedRef.current) return;
         setConnecting(false);
-        if (result._tag === "Success") navigation.goBack();
-        else setError(firstError(result.cause));
+        if (result._tag !== "Success") {
+          setError(firstError(result.cause));
+          return;
+        }
+        if (!navigation.isFocused()) return;
+        navigation.goBack();
       },
     );
   };

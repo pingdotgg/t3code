@@ -20,7 +20,8 @@ import {
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Platform } from "nitro-ui-core";
 import { ScrollView, ScrollViewContent, Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -67,11 +68,17 @@ function useNowMinuteMs(): number {
   return Date.parse(`${minute}:00Z`);
 }
 
+/** Collapsed pill height (42pt minHeight + 2pt border) + 12pt bottom offset + 8pt breathing room. */
+const HOST_PRESSURE_COLLAPSED_CLEARANCE = 64;
+
 /**
  * apps/mobile's HostPressurePill: one warning pill however many machines are strained.
  * Expands in place to explain CPU/memory/disk breakdown, per-agent usage, Force stop, and hide options.
  */
-export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
+export function HostPressurePill(props: {
+  readonly onOpenThread: OpenThread;
+  readonly onClearanceChange?: (clearance: number) => void;
+}) {
   const theme = useTheme();
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
@@ -82,25 +89,36 @@ export function HostPressurePill(props: { readonly onOpenThread: OpenThread }) {
   const now = useNowMinuteMs();
   const [expanded, setExpanded] = useState(false);
 
-  if (!loaded) return null;
-
   const strained: Strained[] = [];
-  for (const [environmentId, config] of configs) {
-    const pressure = config.hostPressure;
-    const connected = presentations.get(environmentId)?.connection.phase === "connected";
-    if (!connected || pressure === undefined) continue;
-    const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
-    if (kinds.length > 0) {
-      strained.push({
-        environmentId,
-        label: config.environment.label,
-        pressure,
-        kinds,
-        canForceStop: config.environment.capabilities.threadForceStop === true,
-      });
+  if (loaded) {
+    for (const [environmentId, config] of configs) {
+      const pressure = config.hostPressure;
+      const connected = presentations.get(environmentId)?.connection.phase === "connected";
+      if (!connected || pressure === undefined) continue;
+      const kinds = shownHostPressureKinds(dismissals, { environmentId, pressure }, now);
+      if (kinds.length > 0) {
+        strained.push({
+          environmentId,
+          label: config.environment.label,
+          pressure,
+          kinds,
+          canForceStop: config.environment.capabilities.threadForceStop === true,
+        });
+      }
     }
   }
-  if (strained.length === 0) return null;
+  const visible = loaded && strained.length > 0;
+  const clearance = visible
+    ? Platform.OS === "android"
+      ? insets.bottom + HOST_PRESSURE_COLLAPSED_CLEARANCE
+      : HOST_PRESSURE_COLLAPSED_CLEARANCE
+    : 0;
+  const { onClearanceChange } = props;
+  useEffect(() => {
+    onClearanceChange?.(clearance);
+  }, [clearance, onClearanceChange]);
+
+  if (!visible) return null;
 
   const only = strained.length === 1 ? strained[0]! : null;
   const title =

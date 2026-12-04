@@ -16,7 +16,7 @@ import { useMemo, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { randomUUID, t3Platform } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { environmentCatalog, environmentPresentations } from "../../state/environments.ts";
@@ -233,6 +233,11 @@ function ThreadTerminal(props: {
     error: sessionsError,
   } = props.knownSessions;
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const fontSizeFormat = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const appearance = theme.appearance;
@@ -569,7 +574,7 @@ function ThreadTerminal(props: {
         {
           id: "terminal-font-decrease",
           title: m(
-            msg`A- ${{ size: Math.max(MIN_TERMINAL_FONT_SIZE, fontSize - TERMINAL_FONT_SIZE_STEP).toFixed(1) }} pt`,
+            msg`A- ${{ size: fontSizeFormat.format(Math.max(MIN_TERMINAL_FONT_SIZE, fontSize - TERMINAL_FONT_SIZE_STEP)) }} pt`,
           ),
           icon: "textformat.size.smaller",
           disabled: fontSize <= MIN_TERMINAL_FONT_SIZE,
@@ -578,7 +583,7 @@ function ThreadTerminal(props: {
         {
           id: "terminal-font-increase",
           title: m(
-            msg`A+ ${{ size: Math.min(MAX_TERMINAL_FONT_SIZE, fontSize + TERMINAL_FONT_SIZE_STEP).toFixed(1) }} pt`,
+            msg`A+ ${{ size: fontSizeFormat.format(Math.min(MAX_TERMINAL_FONT_SIZE, fontSize + TERMINAL_FONT_SIZE_STEP)) }} pt`,
           ),
           icon: "textformat.size.larger",
           disabled: fontSize >= MAX_TERMINAL_FONT_SIZE,

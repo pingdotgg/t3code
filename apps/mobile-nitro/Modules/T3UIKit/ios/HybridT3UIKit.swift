@@ -2,7 +2,9 @@ internal import AVFoundation
 internal import Foundation
 internal import NitroModules
 internal import NitroUIRenderer
+internal import Photos
 internal import UIKit
+internal import UniformTypeIdentifiers
 
 final class HybridT3UIKit: HybridT3UIKitSpec {
   @MainActor private static var sheet: SheetController?
@@ -210,6 +212,73 @@ final class HybridT3UIKit: HybridT3UIKitSpec {
           continuation.resume(returning: completed)
         }
         presenter.present(share, animated: true)
+      }
+    }
+  }
+
+  func saveToMediaLibrary(url: String, mimeType: String, name: String, toastMessage: String) throws
+    -> any Promise<Void>
+  {
+    let _ = toastMessage
+    return .async {
+      guard let target = URL(string: url) else {
+        throw RuntimeError("Invalid media URL.")
+      }
+      let baseMime =
+        mimeType.split(separator: ";", maxSplits: 1).first?
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .lowercased() ?? ""
+      let isVideo = baseMime.hasPrefix("video/")
+      let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+      guard status == .authorized || status == .limited else {
+        throw RuntimeError("Allow Photos access in Settings to save media.")
+      }
+
+      let localURL: URL
+      var cleanupURL: URL?
+      if target.isFileURL {
+        localURL = target
+      } else {
+        let (downloaded, response) = try await URLSession.shared.download(from: target)
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+          try? FileManager.default.removeItem(at: downloaded)
+          throw RuntimeError("Could not download media (\(http.statusCode)).")
+        }
+        let ext =
+          UTType(mimeType: baseMime)?.preferredFilenameExtension
+          ?? (name as NSString).pathExtension
+        let staged = FileManager.default.temporaryDirectory.appendingPathComponent(
+          ext.isEmpty ? UUID().uuidString : "\(UUID().uuidString).\(ext)")
+        try? FileManager.default.removeItem(at: staged)
+        try FileManager.default.moveItem(at: downloaded, to: staged)
+        localURL = staged
+        cleanupURL = staged
+      }
+      defer {
+        if let cleanupURL {
+          try? FileManager.default.removeItem(at: cleanupURL)
+        }
+      }
+
+      try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+        PHPhotoLibrary.shared().performChanges({
+          let options = PHAssetResourceCreationOptions()
+          options.uniformTypeIdentifier = UTType(mimeType: baseMime)?.identifier
+          options.originalFilename = name
+          PHAssetCreationRequest.forAsset().addResource(
+            with: isVideo ? .video : .photo, fileURL: localURL, options: options)
+        }, completionHandler: { saved, error in
+          if saved {
+            continuation.resume()
+          } else {
+            continuation.resume(
+              throwing: error
+                ?? RuntimeError(
+                  isVideo
+                    ? "Photos could not save this video."
+                    : "Photos could not save this image."))
+          }
+        })
       }
     }
   }

@@ -23,7 +23,7 @@ import { fileDisplayName } from "@t3tools/shared/path";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 
-import { m as mNow, type MessageResolver } from "../../i18n/messages.ts";
+import { currentFormattingLocale, m as mNow, type MessageResolver } from "../../i18n/messages.ts";
 
 import type { ComposerChip } from "../../ui/ComposerEditor.tsx";
 import { chipIcons, fileIconAssets } from "../../ui/icons/chipIcons.ts";
@@ -122,9 +122,13 @@ function chipColor(theme: Theme, accent: string): string {
   return color;
 }
 
-function sizeDetail(record: KnownRecord | undefined): string {
+function sizeDetail(
+  record: KnownRecord | undefined,
+  resolve: MessageResolver,
+  locale: string,
+): string {
   return record !== undefined && (record.kind === "file" || record.kind === "image")
-    ? formatAttachmentSize(record.sizeBytes)
+    ? formatAttachmentSize(record.sizeBytes, resolve, locale)
     : "";
 }
 
@@ -139,6 +143,7 @@ export interface ComposerChipInputs {
   /** The previous result's inline tokens, so a chip keeps while backspace removes its space. */
   readonly previous: ReadonlyArray<ComposerInlineToken>;
   readonly resolve?: MessageResolver;
+  readonly locale?: string;
 }
 
 /**
@@ -206,6 +211,7 @@ export function composerChips(input: ComposerChipInputs): {
     color: chipColor(theme, look.accent),
   });
   const resolve = input.resolve ?? mNow;
+  const locale = input.locale ?? currentFormattingLocale();
   const chips: ComposerChip[] = [
     ...inline.map((token) =>
       token.type === "skill"
@@ -225,7 +231,7 @@ export function composerChips(input: ComposerChipInputs): {
             )
           : reference.label,
         presentation(reference.kind, known),
-        sizeDetail(known),
+        sizeDetail(known, resolve, locale),
         known !== undefined && "path" in known && typeof known.path === "string"
           ? known.path
           : known !== undefined && "name" in known && typeof known.name === "string"

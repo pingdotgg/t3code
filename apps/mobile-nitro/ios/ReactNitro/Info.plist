@@ -32,6 +32,8 @@
 	<string>Find NitroUI dev servers on your network.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Allow T3 Code to use your microphone for voice input.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Allow T3 Code to save images and videos to your photo library.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

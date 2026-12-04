@@ -24,7 +24,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -339,20 +339,50 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
   const canManage = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
-  const [pending, setPending] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
+  const [updatingProviders, setUpdatingProviders] = useState<
+    ReadonlySet<ServerProvider["instanceId"]>
+  >(() => new Set());
+  const updatingProvidersRef = useRef(new Set<ServerProvider["instanceId"]>());
   const [error, setError] = useState<string | null>(null);
   if (config === null) return null;
   const providerBusy = config.providers.some(
     (provider) =>
       provider.updateState?.status === "running" || provider.updateState?.status === "queued",
   );
-  const run = async (key: string, action: () => Promise<AtomCommandResult<unknown, unknown>>) => {
-    if (pending !== null) return;
-    setPending(key);
+  const runRefresh = async () => {
+    if (refreshingRef.current || providerBusy || updatingProvidersRef.current.size > 0) return;
+    refreshingRef.current = true;
+    setRefreshing(true);
     setError(null);
-    const result = await action();
-    setPending(null);
+    const result = await runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
+      environmentId: props.environmentId,
+      input: { refreshModels: true, reloadSecrets: true },
+    });
+    refreshingRef.current = false;
+    setRefreshing(false);
     setError(failureText(result, mNow));
+  };
+  // Provider updates run concurrently on the server; only environment-wide refresh waits for them.
+  const runProviderUpdate = (provider: ServerProvider) => {
+    const instanceId = provider.instanceId;
+    if (refreshingRef.current || updatingProvidersRef.current.has(instanceId) || !canManage) return;
+    updatingProvidersRef.current.add(instanceId);
+    setUpdatingProviders((previous) => new Set(previous).add(instanceId));
+    setError(null);
+    void runAtomCommand(appAtomRegistry, serverEnvironment.updateProvider, {
+      environmentId: props.environmentId,
+      input: { provider: provider.driver, instanceId },
+    }).then((result) => {
+      updatingProvidersRef.current.delete(instanceId);
+      setUpdatingProviders((previous) => {
+        const next = new Set(previous);
+        next.delete(instanceId);
+        return next;
+      });
+      setError(failureText(result, mNow));
+    });
   };
 
   return (
@@ -361,16 +391,9 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
         icon="arrow.clockwise"
         title={m(msg("Refresh providers"))}
         busyTitle={m(msg("Refreshing…"))}
-        busy={pending === "refresh"}
-        disabled={!canRead || providerBusy}
-        onPress={() =>
-          void run("refresh", () =>
-            runAtomCommand(appAtomRegistry, serverEnvironment.refreshProviders, {
-              environmentId: props.environmentId,
-              input: { refreshModels: true, reloadSecrets: true },
-            }),
-          )
-        }
+        busy={refreshing}
+        disabled={!canRead || refreshing || providerBusy || updatingProviders.size > 0}
+        onPress={() => void runRefresh()}
       />
       {config.providers
         .filter((provider) => provider.enabled)
@@ -381,6 +404,7 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
             : m(msg("Not installed"));
           const latest = provider.versionAdvisory?.latestVersion;
           const update = provider.updateState;
+          const providerUpdating = updatingProviders.has(provider.instanceId);
           return (
             <View key={provider.instanceId}>
               <TextBlock
@@ -404,16 +428,9 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
                 <ActionRow
                   icon="arrow.up.circle"
                   title={m(msg`Update ${{ provider: name }}`)}
-                  busy={pending === provider.instanceId}
-                  disabled={!canManage || providerBusy}
-                  onPress={() =>
-                    void run(provider.instanceId, () =>
-                      runAtomCommand(appAtomRegistry, serverEnvironment.updateProvider, {
-                        environmentId: props.environmentId,
-                        input: { provider: provider.driver, instanceId: provider.instanceId },
-                      }),
-                    )
-                  }
+                  busy={providerUpdating}
+                  disabled={!canManage || refreshing || providerUpdating}
+                  onPress={() => runProviderUpdate(provider)}
                 />
               ) : null}
             </View>

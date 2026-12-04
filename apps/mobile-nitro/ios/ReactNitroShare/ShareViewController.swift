@@ -356,8 +356,9 @@ final class ShareViewController: UIViewController {
     let accessed = url.startAccessingSecurityScopedResource()
     defer { if accessed { url.stopAccessingSecurityScopedResource() } }
 
+    let rawUrlName = url.lastPathComponent.trimmingCharacters(in: .whitespacesAndNewlines)
     let originalName = sanitizedFileName(
-      url.lastPathComponent.isEmpty ? (suggestedName ?? "") : url.lastPathComponent,
+      rawUrlName.isEmpty ? (suggestedName ?? "") : rawUrlName,
       fallback: "shared-\(shareType)-\(index + 1)"
     )
     let dest = dir.appendingPathComponent("\(index)-\(originalName)")

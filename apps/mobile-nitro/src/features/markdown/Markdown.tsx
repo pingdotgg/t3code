@@ -12,7 +12,12 @@ import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { appearanceTypographyAtom, useAppearanceTypography } from "../../ui/fonts.ts";
 import { type Theme, useTheme } from "../../ui/theme.ts";
-import { type MarkdownImage, markdownLinksJson, markdownParts } from "./markdownDocument.ts";
+import {
+  type MarkdownImage,
+  markdownLinksJson,
+  markdownParts,
+  markdownWithMultilineFileLinks,
+} from "./markdownDocument.ts";
 import { fileLinkColor, markdownStyleJson } from "./markdownStyle.ts";
 
 interface NativeMarkdownProps extends SharedViewProps {
@@ -67,11 +72,13 @@ export function prewarmMarkdown(
     const parts = markdownParts(text);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      prewarmHost.prewarm(part.text, styleJson, markdownLinksJson(part.text, fileColor), width);
+      const prepared = markdownWithMultilineFileLinks(part.text);
+      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
     }
     return;
   }
-  prewarmHost.prewarm(text, styleJson, markdownLinksJson(text, fileColor), width);
+  const prepared = markdownWithMultilineFileLinks(text);
+  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
 }
 
 export type { MarkdownImage };
@@ -155,7 +162,8 @@ const MarkdownText = memo(function MarkdownText(props: {
   const requestLayout = useContext(RootLayoutContext);
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography);
-  const linksJson = markdownLinksJson(props.text, fileLinkColor(theme));
+  const preparedText = markdownWithMultilineFileLinks(props.text);
+  const linksJson = markdownLinksJson(preparedText, fileLinkColor(theme));
   const { onLinkPress, onImagePress, onTaskListItemPress, onBlockSlotsLayout } = props;
   const imagePress = onImagePress ?? onLinkPress;
   const bind = useCallback(
@@ -190,7 +198,7 @@ const MarkdownText = memo(function MarkdownText(props: {
       styleJson={styleJson}
       linksJson={linksJson}
       blockSlotsJson={props.blockSlotsJson ?? ""}
-      markdown={props.text}
+      markdown={preparedText}
       streaming={props.streaming ?? false}
       ref={bind}
     />

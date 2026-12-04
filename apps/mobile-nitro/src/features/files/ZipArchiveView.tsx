@@ -16,7 +16,12 @@ import { msg, part, plural } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import {
+  currentFormattingLocale,
+  m as mNow,
+  useFormattingLocale,
+  useMessages,
+} from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -156,6 +161,7 @@ function ZipArchiveSession(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const sizeBytes = props.sizeBytes ?? 0;
   const [state, setState] = useState<ArchiveState>({
     status: "loading",
@@ -179,7 +185,7 @@ function ZipArchiveSession(props: {
           status: "failed" as const,
           title: mNow(msg("Too large to browse here")),
           detail: mNow(
-            msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES) }}. Save the ZIP to open it in another app.`,
+            msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES, mNow, currentFormattingLocale()) }}. Save the ZIP to open it in another app.`,
           ),
           retry: false,
         };
@@ -208,7 +214,7 @@ function ZipArchiveSession(props: {
                 status: "failed" as const,
                 title: mNow(msg("Too large to browse here")),
                 detail: mNow(
-                  msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES) }}. Save the ZIP to open it in another app.`,
+                  msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES, mNow, currentFormattingLocale()) }}. Save the ZIP to open it in another app.`,
                 ),
                 retry: false,
               };
@@ -244,7 +250,7 @@ function ZipArchiveSession(props: {
             status: "failed" as const,
             title: mNow(msg("Too large to browse here")),
             detail: mNow(
-              msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES) }}. Save the ZIP to open it in another app.`,
+              msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES, mNow, currentFormattingLocale()) }}. Save the ZIP to open it in another app.`,
             ),
             retry: false,
           };
@@ -296,8 +302,8 @@ function ZipArchiveSession(props: {
         <Text fontSize={15} fontWeight="medium" color={theme.foreground}>
           {state.receivedBytes > 0
             ? sizeBytes > 0
-              ? `${formatAttachmentSize(state.receivedBytes)} / ${formatAttachmentSize(sizeBytes)}`
-              : formatAttachmentSize(state.receivedBytes)
+              ? `${formatAttachmentSize(state.receivedBytes, m, locale)} / ${formatAttachmentSize(sizeBytes, m, locale)}`
+              : formatAttachmentSize(state.receivedBytes, m, locale)
             : m(msg("Opening ZIP..."))}
         </Text>
         {sizeBytes > 0 && state.receivedBytes > 0 ? (
@@ -478,7 +484,7 @@ function ZipArchiveSession(props: {
               </Text>
               <Text fontSize={12} color={theme.muted}>
                 {entry
-                  ? formatAttachmentSize(entry.sizeBytes)
+                  ? formatAttachmentSize(entry.sizeBytes, m, locale)
                   : isCollapsed
                     ? m(
                         msg`${plural(
@@ -507,6 +513,7 @@ function ZipEntryPreview(props: {
   const { entry } = props;
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const [rendered, setRendered] = useState(true);
   const kind = filePreviewKind({ name: entry.name, mimeType: entry.mimeType });
   const isSvg = /\.svg$/i.test(entry.name) || entry.mimeType === "image/svg+xml";
@@ -540,7 +547,7 @@ function ZipEntryPreview(props: {
             {entry.name}
           </Text>
           <Text fontSize={11} color={theme.muted} numberOfLines={1}>
-            {`${props.archiveName} · ${formatAttachmentSize(entry.sizeBytes)}`}
+            {`${props.archiveName} · ${formatAttachmentSize(entry.sizeBytes, m, locale)}`}
           </Text>
         </View>
         {hasRenderedMode ? (
@@ -569,7 +576,7 @@ function ZipEntryPreview(props: {
           icon="doc"
           title={m(msg("Too large to browse here"))}
           detail={m(
-            msg`Previews stop at ${{ size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES) }}. Save the file to open it in another app.`,
+            msg`Previews stop at ${{ size: formatAttachmentSize(ARCHIVE_ENTRY_MAX_BYTES, m, locale) }}. Save the file to open it in another app.`,
           )}
         />
       ) : kind === "image" && !isSvg ? (

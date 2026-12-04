@@ -236,7 +236,11 @@ function AssetFile(props: FileProps & { readonly view: AssetViewKind }) {
               icon: "doc.on.doc",
               onPress: () => copyText(props.path),
             },
-            ...urlMenuItems(url, m),
+            ...urlMenuItems(
+              url,
+              m,
+              props.view === "image" || props.view === "video" ? { name: props.title } : undefined,
+            ),
           ],
         }}
       />

@@ -108,6 +108,11 @@ export function useFormattingLocale(): string {
   return formattingLocale;
 }
 
+/** Non-hook snapshot of the active formatting locale for async helpers and stores. */
+export function currentFormattingLocale(): string {
+  return formattingLocale;
+}
+
 /** Activates the saved `language` setting; "system" follows `systemLocales`, the device's order. */
 export async function applyLanguage(
   language: string,

@@ -1,4 +1,6 @@
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
+import { imageMimeType } from "@t3tools/shared/image";
+import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 import { useCallback, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -14,7 +16,13 @@ import { ImageGalleryView } from "../../ui/ImageGalleryView.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { shareUrl } from "../../ui/uikit.ts";
+import {
+  alert,
+  impactHaptic,
+  mediaLibraryKind,
+  saveToMediaLibrary,
+  shareUrl,
+} from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 
 export type ImageGalleryItem = {
@@ -80,27 +88,80 @@ export function ExternalFilePreview(props: {
   );
 }
 
+export interface UrlMediaInfo {
+  readonly name: string;
+  readonly mimeType?: string | undefined;
+}
+
+function inferMediaMimeType(name: string, url: string, mimeType?: string): string | null {
+  if (mimeType && mimeType.trim().length > 0) return mimeType;
+  const fromName = imageMimeType({ name, mimeType: "" }) ?? videoMimeType({ name, mimeType: "" });
+  if (fromName !== null) return fromName;
+  try {
+    const path = new URL(url).pathname;
+    return (
+      imageMimeType({ name: path, mimeType: "" }) ?? videoMimeType({ name: path, mimeType: "" })
+    );
+  } catch {
+    return null;
+  }
+}
+
 /** The menu items for a file's signed URL, like apps/mobile's media actions. */
-export function urlMenuItems(url: string | null, resolve: MessageResolver) {
-  return url === null
-    ? []
-    : [
-        {
-          id: "share",
-          title: resolve(msg("Save or share")),
-          icon: "square.and.arrow.up",
-          onPress: () => shareUrl(url),
-        },
-        {
-          id: "open",
-          title:
-            Platform.OS === "android"
-              ? resolve(msg("Open in Browser"))
-              : resolve(msg("Open in Safari")),
-          icon: "safari",
-          onPress: () => openUrl(url),
-        },
-      ];
+export function urlMenuItems(url: string | null, resolve: MessageResolver, media?: UrlMediaInfo) {
+  if (url === null) return [];
+  const mimeType = media ? inferMediaMimeType(media.name, url, media.mimeType) : null;
+  const libraryKind = mimeType ? mediaLibraryKind(mimeType) : null;
+  const saveItem =
+    libraryKind !== null && mimeType !== null && media !== undefined
+      ? [
+          {
+            id: "save-to-library",
+            title:
+              libraryKind === "video" ? resolve(msg("Save video")) : resolve(msg("Save image")),
+            icon: "tray.and.arrow.down",
+            onPress: () => {
+              const folder = libraryKind === "video" ? "Movies/T3 Code" : "Pictures/T3 Code";
+              const toastMessage =
+                Platform.OS === "android" ? resolve(msg`Saved to ${{ folder }}`) : "";
+              void saveToMediaLibrary(url, mimeType, media.name, toastMessage).then(
+                () => {
+                  impactHaptic();
+                },
+                (error: unknown) => {
+                  void alert(
+                    libraryKind === "video"
+                      ? resolve(msg("Could not save video"))
+                      : resolve(msg("Could not save image")),
+                    error instanceof Error ? error.message : resolve(msg("Try again.")),
+                  );
+                },
+              );
+            },
+          },
+        ]
+      : [];
+  return [
+    ...saveItem,
+    {
+      id: "share",
+      title:
+        libraryKind !== null
+          ? resolve(msg({ context: "verb, opens the system share sheet" })`Share`)
+          : resolve(msg("Save or share")),
+      icon: "square.and.arrow.up",
+      onPress: () => shareUrl(url),
+    },
+    {
+      id: "open",
+      title:
+        Platform.OS === "android"
+          ? resolve(msg("Open in Browser"))
+          : resolve(msg("Open in Safari")),
+      icon: "safari",
+      onPress: () => openUrl(url),
+    },
+  ];
 }
 
 /**
@@ -137,6 +198,15 @@ function AssetImagePreview(props: {
   );
 }
 
+function inferredImageMimeType(title: string, url: string | null): string {
+  return (
+    imageMimeType({ name: title, mimeType: "" }) ??
+    (url
+      ? (imageMimeType({ name: url.split("?", 1)[0] ?? "", mimeType: "" }) ?? "image/png")
+      : "image/png")
+  );
+}
+
 function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
   const theme = useTheme();
   const m = useMessages();
@@ -145,7 +215,13 @@ function ImagePreview(params: { readonly title: string; readonly url: string | n
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: params.title }}
-        menu={{ title: m(msg("Image")), items: urlMenuItems(url, m) }}
+        menu={{
+          title: m(msg("Image")),
+          items: urlMenuItems(url, m, {
+            name: params.title,
+            mimeType: inferredImageMimeType(params.title, url),
+          }),
+        }}
       />
       <FittedImage url={url} />
     </View>
@@ -210,7 +286,19 @@ function GalleryPreview(props: {
           text: currentItem?.title ?? m(msg("Image")),
           ...(subtitle === undefined ? {} : { subtitle }),
         }}
-        menu={{ title: m(msg("Image")), items: urlMenuItems(currentUrl, m) }}
+        menu={{
+          title: m(msg("Image")),
+          items: urlMenuItems(
+            currentUrl,
+            m,
+            currentItem
+              ? {
+                  name: currentItem.title,
+                  mimeType: inferredImageMimeType(currentItem.title, currentUrl),
+                }
+              : undefined,
+          ),
+        }}
       />
       <View
         layout={{

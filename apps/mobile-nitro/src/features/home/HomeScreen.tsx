@@ -698,7 +698,11 @@ function ChatsContent() {
                 };
 
   const [rows] = useState(() => createListDataSource<Rows>({ isContentEqualByType: rowContent }));
-  const listBottomPadding = Platform.OS === "android" ? insets.bottom + 88 : 16;
+  const [noticeClearance, setNoticeClearance] = useState(0);
+  const listBottomPadding = Math.max(
+    noticeClearance,
+    Platform.OS === "android" ? insets.bottom + 88 : 16,
+  );
   const chatsList = useMemo(
     () => (
       <List
@@ -901,6 +905,7 @@ function ChatsContent() {
         />
       )}
       <HostPressurePill
+        onClearanceChange={setNoticeClearance}
         onOpenThread={(target) =>
           selectSplitDetail<DetailRoutes, "Thread">(stackNavigation, splitRole, "Thread", {
             environmentId: target.environmentId,

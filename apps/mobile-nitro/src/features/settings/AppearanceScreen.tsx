@@ -10,7 +10,7 @@ import { msg, type Msg } from "gt-i18n";
 import { Platform } from "nitro-ui-core";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { t3Platform } from "../../platform/native.ts";
 import { preferencesAtom, savePreferences } from "../../state/preferences.ts";
 import {
@@ -548,6 +548,11 @@ export function AppearanceScreen() {
   const typography = useAppearanceTypography();
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
+  const terminalFontSizeFormat = new Intl.NumberFormat(locale, {
+    minimumFractionDigits: 1,
+    maximumFractionDigits: 1,
+  });
   const systemColorsAvailable = isSystemColorsAvailable();
   const systemPalettes = systemColorsAvailable ? readSystemColorPalettes() : null;
   const availableThemes = MOBILE_THEME_OPTIONS.filter(
@@ -729,7 +734,9 @@ export function AppearanceScreen() {
             max={MAX_TERMINAL_FONT_SIZE}
             step={TERMINAL_FONT_SIZE_STEP}
             value={appearance.terminalFontSize}
-            valueLabel={m(msg`${{ size: appearance.terminalFontSize.toFixed(1) }} pt`)}
+            valueLabel={m(
+              msg`${{ size: terminalFontSizeFormat.format(appearance.terminalFontSize) }} pt`,
+            )}
             onChange={(terminalFontSize) => void savePreferences({ terminalFontSize })}
           />
         ) : null}

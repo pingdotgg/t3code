@@ -671,13 +671,15 @@ export async function addSharedAttachmentFiles(input: {
     const problem =
       accepted.length >= remaining
         ? mNow(ATTACHMENT_LIMIT_MESSAGE)
-        : kind !== "image" && config !== null && maxUploadBytes === undefined
-          ? mNow(
-              msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
-            )
-          : kind !== "image" && picked.sizeBytes > fileLimit
-            ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
-            : null;
+        : picked.sizeBytes <= 0
+          ? mNow(msg`'${{ name: picked.name }}' is empty or could not be read.`)
+          : kind !== "image" && config !== null && maxUploadBytes === undefined
+            ? mNow(
+                msg`'${{ name: picked.name }}' was skipped because this server does not support files.`,
+              )
+            : kind !== "image" && picked.sizeBytes > fileLimit
+              ? fileAttachmentTooLargeMessage(picked.name, fileLimit, mNow)
+              : null;
     if (problem === null) {
       accepted.push({ ...picked, kind, id: randomUUID() });
     } else {

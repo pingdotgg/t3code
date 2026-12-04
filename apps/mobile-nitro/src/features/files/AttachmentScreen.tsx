@@ -14,7 +14,7 @@ import { useState } from "react";
 import { useRoute } from "nitro-ui-navigation";
 import { ScrollView, ScrollViewContent, View } from "nitro-ui-renderer";
 
-import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { useAssetUrl } from "../../state/assets.ts";
@@ -70,6 +70,7 @@ const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ra
 export function ThreadAttachmentScreen() {
   const theme = useTheme();
   const m = useMessages();
+  const locale = useFormattingLocale();
   const params = useRoute().params as DetailRoutes["ThreadAttachment"];
   const { attachment } = params;
   const url = useAssetUrl(params.environmentId, {
@@ -85,7 +86,7 @@ export function ThreadAttachmentScreen() {
   const textual = kind === "text" || kind === "markdown" || isSvg;
   const subtitle =
     attachment.sizeBytes > 0
-      ? m(msg`Attachment · ${{ size: formatAttachmentSize(attachment.sizeBytes) }}`)
+      ? m(msg`Attachment · ${{ size: formatAttachmentSize(attachment.sizeBytes, m, locale) }}`)
       : m(msg("Attachment"));
 
   return (
@@ -110,7 +111,13 @@ export function ThreadAttachmentScreen() {
         <>
           <NavigationBar
             title={{ text: attachment.name, subtitle }}
-            menu={{ title: m(msg("File actions")), items: urlMenuItems(url, m) }}
+            menu={{
+              title: m(msg("File actions")),
+              items: urlMenuItems(url, m, {
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+              }),
+            }}
           />
           {isZip ? (
             <ZipArchiveView name={attachment.name} url={url} sizeBytes={attachment.sizeBytes} />

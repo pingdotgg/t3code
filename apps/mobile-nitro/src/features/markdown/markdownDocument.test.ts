@@ -4,6 +4,7 @@ import {
   extractInlineMarkdownImageUrls,
   markdownLinksJson,
   markdownParts,
+  markdownWithMultilineFileLinks,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
 
@@ -147,6 +148,32 @@ describe("markdownLinksJson", () => {
     expect(entries.map((entry: { icon: string }) => entry.icon)).toEqual([
       "file-icons/pierre_default.png",
       "file-icons/pierre_default.png",
+    ]);
+  });
+
+  it("links file paths split across lines inside inline code spans and blockquotes", () => {
+    const markdown = [
+      "Open `/Users/me/Mobile",
+      "Documents/spec.md` and:",
+      "> Check `/Users/me/My",
+      "> Folder/notes.md:10`",
+      "```",
+      "`/Users/me/Fenced",
+      "Code/ignored.md`",
+      "```",
+    ].join("\n");
+    const prepared = markdownWithMultilineFileLinks(markdown);
+    expect(prepared).toContain(
+      "[/Users/me/Mobile Documents/spec.md](</Users/me/Mobile Documents/spec.md>)",
+    );
+    expect(prepared).toContain(
+      "[/Users/me/My Folder/notes.md:10](</Users/me/My Folder/notes.md:10>)",
+    );
+    expect(prepared).toContain("`/Users/me/Fenced\nCode/ignored.md`");
+    const entries = JSON.parse(markdownLinksJson(prepared, "#0096af"));
+    expect(entries.map((entry: { pill: { label: string } }) => entry.pill.label)).toEqual([
+      "spec.md",
+      "notes.md · L10",
     ]);
   });
 });

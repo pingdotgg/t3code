@@ -1,6 +1,7 @@
 import { T3UIKit } from "app-t3uikit";
 import * as Base64 from "effect/encoding/Base64";
 import { msg } from "gt-i18n";
+import { Platform } from "nitro-ui-core";
 
 import { m } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
@@ -256,6 +257,36 @@ export function shareUrl(url: string): void {
 export function shareFile(bytes: Uint8Array, fileName: string): Promise<boolean> {
   native ??= new T3UIKit();
   return native.shareFile(Base64.encode(bytes), fileName);
+}
+
+const LIBRARY_IMAGE_MIME_TYPE = /^image\/(png|jpe?g|gif|webp|heic|heif)$/i;
+// Photos only takes the containers AVFoundation reads; Android's MediaStore takes any of these.
+const LIBRARY_VIDEO_MIME_TYPE =
+  Platform.OS === "ios"
+    ? /^video\/(mp4|quicktime|x-m4v)$/i
+    : /^video\/(mp4|quicktime|3gpp|webm|x-matroska)$/i;
+
+function baseMimeType(mimeType: string): string {
+  return mimeType.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+}
+
+/** Whether `mimeType` can be saved straight to Photos (iOS) or Gallery (Android). */
+export function mediaLibraryKind(mimeType: string): "image" | "video" | null {
+  const type = baseMimeType(mimeType);
+  if (LIBRARY_IMAGE_MIME_TYPE.test(type)) return "image";
+  if (LIBRARY_VIDEO_MIME_TYPE.test(type)) return "video";
+  return null;
+}
+
+/** Saves an image or video URL to Photos on iOS, or Pictures/Movies/T3 Code on Android. */
+export function saveToMediaLibrary(
+  url: string,
+  mimeType: string,
+  name: string,
+  toastMessage = "",
+): Promise<void> {
+  native ??= new T3UIKit();
+  return native.saveToMediaLibrary(url, baseMimeType(mimeType), name, toastMessage);
 }
 
 /** See T3UIKit.setHardwareKeyboardCommands. */

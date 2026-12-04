@@ -141,7 +141,7 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
-import { useMessages } from "../../i18n/messages.ts";
+import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 
 // apps/mobile's composer: a 44 pt row in a pill (52 pt / r26 on phone, 62 pt / r31 on iPad split).
@@ -498,6 +498,7 @@ export function Composer(props: {
         ] as const,
     ),
   );
+  const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
   const chipsFor = (text: string) => {
     const result = composerChips({
@@ -508,6 +509,7 @@ export function Composer(props: {
       theme,
       previous: inlineTokens.current,
       resolve: m,
+      locale,
     });
     inlineTokens.current = result.inlineTokens;
     return result.chips;
@@ -522,7 +524,7 @@ export function Composer(props: {
     const text = draftRef.current;
     editor.current?.setChips(text, latestChipsFor.current(text));
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- re-chips only when those change
-  }, [chipInputsKey, theme, m]);
+  }, [chipInputsKey, theme, m, locale]);
 
   const track = (text: string, range: Selection | null) => {
     selection.current = range;

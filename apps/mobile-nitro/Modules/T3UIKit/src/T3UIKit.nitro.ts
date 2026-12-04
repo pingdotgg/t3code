@@ -147,6 +147,17 @@ export declare class T3UIKit extends HybridObject {
    */
   shareFile(base64: string, fileName: string): Promise<boolean>;
 
+  /**
+   * Saves an image or video URL (remote HTTP(S) or local file) to Photos on iOS, or to
+   * Pictures/T3 Code or Movies/T3 Code on Android 10+. Shows `toastMessage` on Android when non-empty.
+   */
+  saveToMediaLibrary(
+    url: string,
+    mimeType: string,
+    name: string,
+    toastMessage: string,
+  ): Promise<void>;
+
   /** An alert with a text field; resolves the text, or undefined when cancelled. */
   prompt(title: string, initialValue: string, confirmTitle: string): Promise<string | undefined>;
 
