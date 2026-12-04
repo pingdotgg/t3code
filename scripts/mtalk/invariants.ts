@@ -93,11 +93,17 @@ function listTrackedFiles(rootDir: string): ReadonlyArray<string> {
     const out = NodeChildProcess.execFileSync("git", ["ls-files"], {
       cwd: rootDir,
       encoding: "utf8",
+      // The default 1 MB is smaller than this repo's file list, and the overflow threw into the
+      // catch below, so every file-based rule ran on nothing.
+      maxBuffer: 256 * 1024 * 1024,
     });
-    return out
-      .split("\n")
-      .map((line) => line.trim())
-      .filter(Boolean);
+    return (
+      out
+        .split("\n")
+        .map((line) => line.trim())
+        // `.repos/` holds vendored read-only references, not code the app ships.
+        .filter((line) => line.length > 0 && !line.startsWith(".repos/"))
+    );
   } catch {
     return [];
   }
@@ -198,6 +204,24 @@ export function checkInvariants(rootDir: string = REPO_ROOT): ReadonlyArray<Viol
           detail: `Contains ${name} (${re.source})`,
         });
       }
+    }
+  }
+
+  // A merge that takes upstream's copy of a file whole brings its product name back.
+  const brandFiles = [
+    ...sourceFiles.filter((f) => !f.startsWith("apps/docs/")),
+    ...tracked.filter((f) => /^apps\/[^/]+\/src\/i18n\/translations\/[^/]+\.json$/.test(f)),
+  ];
+  for (const rel of brandFiles) {
+    const full = NodePath.join(rootDir, rel);
+    if (!NodeFS.existsSync(full)) continue;
+    const count = NodeFS.readFileSync(full, "utf8").split("T3 Code").length - 1;
+    if (count > 0) {
+      violations.push({
+        rule: "upstream-brand",
+        file: rel,
+        detail: `Says "T3 Code" ${count} time(s); it should say mTalk`,
+      });
     }
   }
 

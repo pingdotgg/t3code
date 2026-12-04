@@ -61,7 +61,7 @@ it; never discard it.
    stripped paths and writes `mtalk/SYNC-REPORT.md`. Exit code 2 means content conflicts remain.
 2. Resolve what remains by the changelog's rule for the owning feature. Defaults:
    - `pnpm-lock.yaml`: take upstream's, then `vp i`.
-   - Translation catalogs: take upstream's, then `vp run i18n:generate`.
+   - Translation catalogs: take upstream's, then re-apply the rename (`T3 Code` → `mTalk`).
    - Identity surfaces (`app.config.ts`, `package.json`, `pnpm-workspace.yaml`, server config):
      upstream's logic and dependencies, mTalk's names, IDs, port, paths, and stripped packages.
    - Anything else: start from upstream's version and re-apply the fork edit.

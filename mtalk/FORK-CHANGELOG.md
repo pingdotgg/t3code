@@ -15,7 +15,7 @@ Each entry has:
 - **On conflict**: the rule the sync follows without asking.
 - **Still works when**: the check that proves the feature survived a merge.
 
-Last synced with upstream: `6b12843cbe` (2026-12-02).
+Last synced with upstream: `a542d25f85` (2026-12-04).
 
 ---
 
@@ -43,9 +43,11 @@ Last synced with upstream: `6b12843cbe` (2026-12-02).
   (`scripts/build-desktop-artifact.ts`), `apps/server/src/config.ts`, every `package.json` version
   (reset to `0.0.1`), and user-facing copy including translation catalogs.
 - **On conflict:** take upstream's logic, keep mTalk's names, IDs, port and paths. Translation
-  catalogs: take upstream, then re-run `vp run i18n:generate`.
-- **Still works when:** `vp run check:mtalk` passes and no new `~/.t3`, `t3code://`, `3773` or
-  `T3 Code` product strings appear in the merge diff outside vendored references.
+  catalogs: take upstream's copy, then re-apply the rename (`T3 Code` → `mTalk`). Taking upstream's
+  copy alone brings "T3 Code" back, as the 2026-12-04 sync did to both `zh.json` files.
+- **Still works when:** `vp run check:mtalk` passes (its `upstream-brand` rule fails on any
+  "T3 Code" in product source or translation catalogs) and no new `~/.t3`, `t3code://` or `3773`
+  appears in the merge diff outside vendored references.
 
 ### Global Antigravity CLI
 
