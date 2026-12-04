@@ -137,6 +137,13 @@ function preparedFor(target: ConnectionTarget): PreparedConnection {
   return { ...PREPARED_CONNECTION, target };
 }
 
+// After a mobile resume the second connect is the replacement. Failing it
+// leaves the probe and the socket check to decide.
+const failingReplacement = (attempt: number, target: ConnectionTarget) =>
+  attempt === 2
+    ? Effect.fail(transient("Replacement failed."))
+    : Effect.succeed(preparedFor(target));
+
 function transient(message = "Connection failed.") {
   return new ConnectionTransientError({
     reason: "transport",
@@ -1340,11 +1347,15 @@ describe("EnvironmentSupervisor", () => {
     readonly checkHost?: (check: number) => ConnectionDriver.RouteCheck;
     readonly hostCheckMs?: number;
     readonly awaitingReply?: (attempt: number) => boolean;
+    readonly replacement?: "fails";
   }) =>
     Effect.gen(function* () {
       const hostChecks = yield* Ref.make<ReadonlyArray<string>>([]);
       const harness = yield* makeHarness({
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        prepare:
+          options?.replacement === "fails"
+            ? failingReplacement
+            : (_attempt, target) => Effect.succeed(preparedFor(target)),
         initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
         probe: options?.probe ?? ((attempt) => (attempt === 1 ? Effect.never : Effect.void)),
         // The first socket is the silent one, so what was sent on it stays unanswered.
@@ -1363,7 +1374,7 @@ describe("EnvironmentSupervisor", () => {
     "replaces a LAN socket that stays silent while its host answers afresh (%s)",
     (wakeup) =>
       Effect.gen(function* () {
-        const harness = yield* makeSilentSocketHarness();
+        const harness = yield* makeSilentSocketHarness({ replacement: "fails" });
         const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
           initiallyDesired: true,
         }).pipe(Effect.provide(harness.dependencies));
@@ -1378,9 +1389,175 @@ describe("EnvironmentSupervisor", () => {
           supervisor.state,
           (state) => state.phase === "connected" && state.generation === 2,
         );
-        expect(yield* Ref.get(harness.hostChecks)).toEqual(["BearerConnectionTarget"]);
+        // The replacement's own check, then the socket check's.
+        expect(yield* Ref.get(harness.hostChecks)).toEqual([
+          "BearerConnectionTarget",
+          "BearerConnectionTarget",
+        ]);
         expect(yield* Ref.get(harness.releaseCount)).toBe(1);
       }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("ends only once the old socket closed when its replacement is still connecting", () =>
+    Effect.gen(function* () {
+      const finishClose = yield* Deferred.make<void>();
+      const harness = yield* makeHarness({
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        probe: () => Effect.never,
+        ready: (attempt) => (attempt === 2 ? Effect.never : Effect.void),
+        release: (attempt) => (attempt === 1 ? Deferred.await(finishClose) : Effect.void),
+      });
+      const scope = yield* Scope.make();
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies), Scope.provide(scope));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-probe");
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+
+      const ending = yield* Scope.close(scope, Exit.void).pipe(Effect.forkChild);
+      yield* TestClock.adjust("1 second");
+      expect(ending.pollUnsafe()).toBeUndefined();
+      yield* Deferred.succeed(finishClose, undefined);
+      yield* Fiber.join(ending);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("a resume replaces a dead socket without waiting for its probe to time out", () =>
+    Effect.gen(function* () {
+      // The socket check gives a remote socket 2.5 seconds, and its probe 15.
+      const harness = yield* makeSilentSocketHarness();
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      const phases = yield* Ref.make<ReadonlyArray<string>>([]);
+      yield* SubscriptionRef.changes(supervisor.state).pipe(
+        Stream.runForEach((state) => Ref.update(phases, (seen) => [...seen, state.phase])),
+        Effect.forkScoped,
+      );
+      const sessions = yield* Ref.make(0);
+      yield* SubscriptionRef.changes(supervisor.session).pipe(
+        Stream.runForEach((session) =>
+          Option.isNone(session) ? Ref.update(sessions, (gaps) => gaps + 1) : Effect.void,
+        ),
+        Effect.forkScoped,
+      );
+
+      yield* harness.wake("application-active-probe");
+      yield* TestClock.adjust("149 millis");
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+
+      yield* TestClock.adjust("1 millis");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      // The session on screen never read as disconnected.
+      expect(new Set(yield* Ref.get(phases))).toEqual(new Set(["connected"]));
+      expect(yield* Ref.get(sessions)).toBe(0);
+      yield* TestClock.adjust("1 millis");
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("keeps a live socket that answers before its replacement connects", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        probe: (attempt) => (attempt === 1 ? Effect.sleep("300 millis") : Effect.void),
+        ready: (attempt) => (attempt === 1 ? Effect.void : Effect.sleep("1 second")),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-probe");
+      yield* TestClock.adjust("5 seconds");
+
+      expect((yield* SubscriptionRef.get(supervisor.state)).generation).toBe(1);
+      // The replacement started, and closed when the probe answered.
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+      expect(yield* Ref.get(harness.releaseCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("finishes a replacement still connecting when the socket is declared dead", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        ready: (attempt) => (attempt === 1 ? Effect.void : Effect.sleep("2 seconds")),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-long");
+      // The long resume gives up on the probe at 1.5 seconds.
+      yield* TestClock.adjust("1500 millis");
+      yield* awaitState(supervisor.state, (state) => state.phase === "connecting");
+
+      yield* TestClock.adjust("650 millis");
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      // The replacement was not restarted.
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("gives an adopted replacement the snapshot time of an ordinary connect", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        // Longer than the 15 seconds one route gets before it reaches synchronizing.
+        ready: (attempt) => (attempt === 1 ? Effect.void : Effect.sleep("20 seconds")),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(TARGET_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("application-active-long");
+      yield* TestClock.adjust("21 seconds");
+
+      yield* awaitState(
+        supervisor.state,
+        (state) => state.phase === "connected" && state.generation === 2,
+      );
+      expect(yield* Ref.get(harness.sessionCount)).toBe(2);
+    }).pipe(Effect.provide(TestClock.layer())),
+  );
+
+  it.effect("starts no replacement once the socket has delivered a frame", () =>
+    Effect.gen(function* () {
+      const frames = yield* Ref.make(0);
+      const harness = yield* makeHarness({
+        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
+        probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
+        inboundFrames: Ref.get(frames),
+        checkHost: () => Effect.succeed("answered"),
+      });
+      const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
+        initiallyDesired: true,
+      }).pipe(Effect.provide(harness.dependencies));
+
+      yield* awaitState(supervisor.state, (state) => state.phase === "connected");
+      yield* harness.wake("network-changed");
+      yield* TestClock.adjust("550 millis");
+      // The resume arms a replacement for 700 ms, and the frame arrives first.
+      yield* harness.wake("application-active-probe");
+      yield* Ref.update(frames, (count) => count + 1);
+      yield* TestClock.adjust("450 millis");
+
+      expect(yield* Ref.get(harness.sessionCount)).toBe(1);
+    }).pipe(Effect.provide(TestClock.layer())),
   );
 
   it.effect.each([
@@ -1391,7 +1568,7 @@ describe("EnvironmentSupervisor", () => {
     "replaces a remote socket whose host answers in %i ms after %i ms of silence",
     ([hostCheckMs, silentMs]) =>
       Effect.gen(function* () {
-        const harness = yield* makeSilentSocketHarness({ hostCheckMs });
+        const harness = yield* makeSilentSocketHarness({ hostCheckMs, replacement: "fails" });
         const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
           initiallyDesired: true,
         }).pipe(Effect.provide(harness.dependencies));
@@ -1406,7 +1583,10 @@ describe("EnvironmentSupervisor", () => {
           supervisor.state,
           (state) => state.phase === "connected" && state.generation === 2,
         );
-        expect(yield* Ref.get(harness.hostChecks)).toEqual(["RelayConnectionTarget"]);
+        // The replacement checks the host too, more than once while it is slow to answer.
+        expect(new Set(yield* Ref.get(harness.hostChecks))).toEqual(
+          new Set(["RelayConnectionTarget"]),
+        );
       }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -1451,7 +1631,7 @@ describe("EnvironmentSupervisor", () => {
 
   it.effect("replaces a silent remote socket without the wait after a long resume", () =>
     Effect.gen(function* () {
-      const harness = yield* makeSilentSocketHarness();
+      const harness = yield* makeSilentSocketHarness({ replacement: "fails" });
       const supervisor = yield* EnvironmentSupervisor.make(RELAY_ENTRY, {
         initiallyDesired: true,
       }).pipe(Effect.provide(harness.dependencies));
@@ -1531,7 +1711,7 @@ describe("EnvironmentSupervisor", () => {
     Effect.gen(function* () {
       const frames = yield* Ref.make(0);
       const harness = yield* makeHarness({
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        prepare: failingReplacement,
         initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
         probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
         inboundFrames: Ref.get(frames),
@@ -1583,7 +1763,9 @@ describe("EnvironmentSupervisor", () => {
   it.effect("checks the host again when one check goes unanswered", () =>
     Effect.gen(function* () {
       const harness = yield* makeSilentSocketHarness({
-        checkHost: (check) => (check === 1 ? "silent" : "answered"),
+        replacement: "fails",
+        // The replacement makes checks 1, 2 and 4, and the socket check 3 and 5.
+        checkHost: (check) => (check <= 4 ? "silent" : "answered"),
       });
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
         initiallyDesired: true,
@@ -1599,7 +1781,7 @@ describe("EnvironmentSupervisor", () => {
         supervisor.state,
         (state) => state.phase === "connected" && state.generation === 2,
       );
-      expect(yield* Ref.get(harness.hostChecks)).toHaveLength(2);
+      expect(yield* Ref.get(harness.hostChecks)).toHaveLength(5);
     }).pipe(Effect.provide(TestClock.layer())),
   );
 
@@ -1651,7 +1833,7 @@ describe("EnvironmentSupervisor", () => {
       Effect.gen(function* () {
         const frames = yield* Ref.make(0);
         const harness = yield* makeHarness({
-          prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+          prepare: failingReplacement,
           initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
           probe: (attempt) => (attempt === 1 ? Effect.sleep("2 seconds") : Effect.void),
           inboundFrames: Ref.get(frames),
@@ -1674,7 +1856,7 @@ describe("EnvironmentSupervisor", () => {
     Effect.gen(function* () {
       const frames = yield* Ref.make(0);
       const harness = yield* makeHarness({
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        prepare: failingReplacement,
         initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
         probe: (attempt) => (attempt === 1 ? Effect.sleep("2500 millis") : Effect.void),
         inboundFrames: Ref.get(frames),
@@ -1698,7 +1880,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("waits out a LAN resume probe when the host does not answer a fresh request", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
-        prepare: (_attempt, target) => Effect.succeed(preparedFor(target)),
+        prepare: failingReplacement,
         initialConfig: () => Effect.succeed(PROBE_CAPABLE_CONFIG),
         probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
         checkHost: () => Effect.succeed("silent"),
@@ -1726,6 +1908,7 @@ describe("EnvironmentSupervisor", () => {
       Effect.gen(function* () {
         // A slow path delays the fresh request as much as the probe.
         const harness = yield* makeSilentSocketHarness({
+          replacement: "fails",
           probe: (attempt) => (attempt === 1 ? Effect.sleep("4 seconds") : Effect.void),
           checkHost: () => "silent",
         });
@@ -1745,6 +1928,7 @@ describe("EnvironmentSupervisor", () => {
   it.effect("replaces an unanswered long resume probe even while the network reports offline", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
+        prepare: failingReplacement,
         probe: (attempt) => (attempt === 1 ? Effect.never : Effect.void),
       });
       const supervisor = yield* EnvironmentSupervisor.make(LAN_ENTRY, {
