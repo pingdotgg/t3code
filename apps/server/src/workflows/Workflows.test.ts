@@ -1418,6 +1418,38 @@ it.effect("a signal sent before its wait opens is delivered when it does", () =>
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect.each([
+  ["Infinity", "2 checks, merge: true"],
+  ["-Infinity", "2 checks, merge: false"],
+] as const)(
+  "a signal kept with a ttl of %s is buffered, and kept only while it lives",
+  ([ttl, result]) =>
+    Effect.gen(function* () {
+      const { boot } = yield* harness();
+      yield* boot(
+        Effect.gen(function* () {
+          const workflows = yield* Workflows.Workflows;
+          const address = { workflow: "review", channel: "c1" };
+          assert.equal(
+            yield* workflows.signal(address, { merge: true }, { id: "s1", ttl }),
+            "buffered",
+          );
+          const { runId } = yield* workflows.start(
+            "review",
+            { change: "c1" },
+            { idempotencyKey: "c1" },
+          );
+          if (ttl === "-Infinity") {
+            yield* workflows.waitFor(runId, status("waiting"));
+            yield* workflows.signal(address, { merge: false }, { id: "s2" });
+          }
+          const done = yield* workflows.waitFor(runId, status("completed"));
+          assert.equal(done.result, result);
+        }),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect.each(["stays live", "expires", "is delivered concurrently"] as const)(
   "a signal buffered as its wait opens %s",
   (how) =>
