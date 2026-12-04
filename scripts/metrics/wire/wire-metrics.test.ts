@@ -146,6 +146,23 @@ describe("wire metrics report helpers", () => {
     expect(normalizeWireSnapshot({ schemaVersion: 1 })).toBeNull();
     expect(normalizeWireSnapshot({ schemaVersion: 1, metrics: [] })).toBeNull();
     expect(normalizeWireSnapshot("not-json")).toBeNull();
+
+    const staleComposite = makeServerBenchmark({ remoteWire: 5_000 });
+    const tamperedServer: WireTransferBenchmark = {
+      ...staleComposite,
+      modes: {
+        ...staleComposite.modes,
+        remote: {
+          ...staleComposite.modes.remote,
+          composite: {
+            ...staleComposite.modes.remote.composite,
+            totalWireBytes: 24_000,
+          },
+        },
+      },
+    };
+    expect(normalizeWireSnapshot(tamperedServer)).toBeNull();
+    expect(normalizeWireSnapshot({ schemaVersion: 1, server: tamperedServer, client })).toBeNull();
   });
 
   it("formats a readable summary for combined snapshots and surfaces per-scenario ceiling failures", () => {
@@ -166,10 +183,11 @@ describe("wire metrics report helpers", () => {
       server: makeServerBenchmark({ remoteWire: 5_000 }),
       client: makeClientBenchmark(),
     });
-    expect(scenarioViolationSummary).toContain("| Remote |");
-    expect(scenarioViolationSummary).toContain("| FAIL |");
-    expect(scenarioViolationSummary).toContain("#### Failing scenarios");
-    expect(scenarioViolationSummary).toContain("turn-streaming-chunks");
+    const [compositeSection, failingSection] =
+      scenarioViolationSummary.split("#### Failing scenarios");
+    expect(compositeSection).toMatch(/^\| Remote \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| FAIL \|$/m);
+    expect(compositeSection).toMatch(/^\| Uncompressed \|[^|]+\|[^|]+\|[^|]+\|[^|]+\| PASS \|$/m);
+    expect(failingSection).toContain("| Remote | turn-streaming-chunks |");
   });
 
   it("ignores tiny remote compression jitter while flagging real regressions and improvements", () => {
@@ -199,15 +217,56 @@ describe("wire metrics report helpers", () => {
     expect(improvedComparison.markdown).toContain("-50.0%");
     expect(improvedComparison.markdown).toContain("-2 (-66.7%)");
 
-    const regressed: WireSnapshot = {
+    // Isolate server-only and client-only regressions so neither suite masks the other.
+    const serverRegressed: WireSnapshot = {
       schemaVersion: 1,
       server: makeServerBenchmark({ remoteWire: 5_000 }),
+      client: makeClientBenchmark(),
+    };
+    const serverRegressedComparison = compareWireSnapshots(base, serverRegressed);
+    expect(serverRegressedComparison.hasCeilingViolation).toBe(true);
+    expect(serverRegressedComparison.hasRegression).toBe(true);
+    expect(serverRegressedComparison.markdown).toContain("turn-streaming-chunks");
+    expect(serverRegressedComparison.markdown).toContain("FAIL");
+
+    const clientRegressed: WireSnapshot = {
+      schemaVersion: 1,
+      server: makeServerBenchmark(),
       client: makeClientBenchmark({ lifecycle: 4 }),
     };
-    const regressedComparison = compareWireSnapshots(base, regressed);
-    expect(regressedComparison.hasCeilingViolation).toBe(true);
-    expect(regressedComparison.hasRegression).toBe(true);
-    expect(regressedComparison.markdown).toContain("FAIL");
+    const clientRegressedComparison = compareWireSnapshots(base, clientRegressed);
+    expect(clientRegressedComparison.hasCeilingViolation).toBe(true);
+    expect(clientRegressedComparison.hasRegression).toBe(true);
+    expect(clientRegressedComparison.markdown).toContain("Lifecycle streams opened on connect");
+
+    // Bucket weight change must also flag a regression even when raw scenario metrics are unchanged.
+    const reweightedServer = makeServerBenchmark();
+    const reweighted: WireSnapshot = {
+      schemaVersion: 1,
+      server: {
+        ...reweightedServer,
+        modes: {
+          ...reweightedServer.modes,
+          remote: {
+            ...reweightedServer.modes.remote,
+            buckets: reweightedServer.modes.remote.buckets.map((bucket) => ({
+              ...bucket,
+              weight: bucket.weight + 1,
+              weighted: {
+                rxWireBytes: bucket.raw.rxWireBytes * (bucket.weight + 1),
+                txWireBytes: bucket.raw.txWireBytes * (bucket.weight + 1),
+                totalWireBytes: bucket.raw.totalWireBytes * (bucket.weight + 1),
+                rxDecodedBytes: bucket.raw.rxDecodedBytes * (bucket.weight + 1),
+                txDecodedBytes: bucket.raw.txDecodedBytes * (bucket.weight + 1),
+                totalDecodedBytes: bucket.raw.totalDecodedBytes * (bucket.weight + 1),
+              },
+            })),
+          },
+        },
+      },
+      client: makeClientBenchmark(),
+    };
+    expect(compareWireSnapshots(base, reweighted).hasRegression).toBe(true);
 
     const missingClient: WireSnapshot = {
       schemaVersion: 1,

@@ -92,10 +92,78 @@ const decodeServer = Schema.decodeUnknownOption(WireTransferBenchmarkSchema);
 const decodeClient = Schema.decodeUnknownOption(ClientWireBenchmarkSchema);
 const decodeCombined = Schema.decodeUnknownOption(WireSnapshotSchema);
 
+const WIRE_TOTAL_KEYS = [
+  "rxWireBytes",
+  "txWireBytes",
+  "totalWireBytes",
+  "rxDecodedBytes",
+  "txDecodedBytes",
+  "totalDecodedBytes",
+] as const;
+
+function hasConsistentServerAggregates(server: WireTransferBenchmark): boolean {
+  const modeScenarioIds: Record<(typeof MODES)[number], Set<string>> = {
+    remote: new Set<string>(),
+    uncompressed: new Set<string>(),
+  };
+  for (const mode of MODES) {
+    const modeSummary = server.modes[mode];
+    if (modeSummary.mode !== mode) return false;
+    const seenBuckets = new Set<string>();
+    const expectedComposite: Record<(typeof WIRE_TOTAL_KEYS)[number], number> = {
+      rxWireBytes: 0,
+      txWireBytes: 0,
+      totalWireBytes: 0,
+      rxDecodedBytes: 0,
+      txDecodedBytes: 0,
+      totalDecodedBytes: 0,
+    };
+    for (const bucket of modeSummary.buckets) {
+      if (seenBuckets.has(bucket.id) || bucket.weight <= 0) return false;
+      seenBuckets.add(bucket.id);
+      const expectedRaw: Record<(typeof WIRE_TOTAL_KEYS)[number], number> = {
+        rxWireBytes: 0,
+        txWireBytes: 0,
+        totalWireBytes: 0,
+        rxDecodedBytes: 0,
+        txDecodedBytes: 0,
+        totalDecodedBytes: 0,
+      };
+      for (const scenario of bucket.scenarios) {
+        if (scenario.bucket !== bucket.id || modeScenarioIds[mode].has(scenario.id)) return false;
+        if (scenario.totalWireBytes !== scenario.rxWireBytes + scenario.txWireBytes) return false;
+        if (scenario.totalDecodedBytes !== scenario.rxDecodedBytes + scenario.txDecodedBytes) {
+          return false;
+        }
+        modeScenarioIds[mode].add(scenario.id);
+        for (const key of WIRE_TOTAL_KEYS) {
+          expectedRaw[key] += scenario[key];
+        }
+      }
+      for (const key of WIRE_TOTAL_KEYS) {
+        if (bucket.raw[key] !== expectedRaw[key]) return false;
+        const expectedWeighted = expectedRaw[key] * bucket.weight;
+        if (bucket.weighted[key] !== expectedWeighted) return false;
+        expectedComposite[key] += expectedWeighted;
+      }
+    }
+    for (const key of WIRE_TOTAL_KEYS) {
+      if (modeSummary.composite[key] !== expectedComposite[key]) return false;
+    }
+  }
+  if (modeScenarioIds.remote.size !== modeScenarioIds.uncompressed.size) return false;
+  for (const id of modeScenarioIds.remote) {
+    if (!modeScenarioIds.uncompressed.has(id)) return false;
+  }
+  return true;
+}
+
 export function normalizeWireSnapshot(raw: unknown): WireSnapshot | null {
   const asServer = decodeServer(raw);
   if (asServer._tag === "Some") {
-    return { schemaVersion: 1, server: asServer.value };
+    return hasConsistentServerAggregates(asServer.value)
+      ? { schemaVersion: 1, server: asServer.value }
+      : null;
   }
   const asClient = decodeClient(raw);
   if (asClient._tag === "Some") {
@@ -106,6 +174,12 @@ export function normalizeWireSnapshot(raw: unknown): WireSnapshot | null {
     asCombined._tag === "Some" &&
     (asCombined.value.server !== undefined || asCombined.value.client !== undefined)
   ) {
+    if (
+      asCombined.value.server !== undefined &&
+      !hasConsistentServerAggregates(asCombined.value.server)
+    ) {
+      return null;
+    }
     return asCombined.value;
   }
   return null;
@@ -294,6 +368,18 @@ export function compareWireSnapshots(
       for (const bucket of after.server.modes[mode].buckets) {
         afterBucketIds.add(bucket.id);
         const prev = beforeBuckets.get(bucket.id);
+        if (
+          prev !== undefined &&
+          (bucket.weight !== prev.weight ||
+            (mode === "uncompressed" &&
+              bucket.weighted.totalWireBytes > prev.weighted.totalWireBytes) ||
+            (mode === "remote" &&
+              bucket.weighted.totalWireBytes > prev.weighted.totalWireBytes &&
+              !isRemoteNoise(prev.weighted.totalWireBytes, bucket.weighted.totalWireBytes)) ||
+            bucket.weighted.totalDecodedBytes > prev.weighted.totalDecodedBytes)
+        ) {
+          hasRegression = true;
+        }
         lines.push(
           `| ${modeLabel(mode)} | ${bucket.label} (${bucket.weight}x) | ${prev ? formatBytes(prev.weighted.totalWireBytes) : "—"} | ${formatBytes(bucket.weighted.totalWireBytes)} | ${formatDelta(bucket.weighted.totalWireBytes, prev?.weighted.totalWireBytes, "bytes")} | ${formatBytes(bucket.weighted.rxWireBytes)} / ${formatBytes(bucket.weighted.txWireBytes)} |`,
         );

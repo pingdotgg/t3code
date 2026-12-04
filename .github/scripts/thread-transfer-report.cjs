@@ -584,13 +584,14 @@ function isWireScenarioChangeNotable(mode, current, before) {
 }
 
 function renderWireBenchmark(current, baseline, ceilingChanges) {
-  if (!current) return { lines: [], failed: false };
+  if (!current) return { lines: [], failed: false, ceilingFailed: false, missingCoverage: false };
   const compositeRows = [];
   const rxTxLines = [];
   const bucketRows = [];
   const allScenarios = [];
   const notableScenarios = [];
-  let failed = false;
+  let ceilingFailed = false;
+  let missingCoverage = false;
   let withoutBaseline = 0;
 
   for (const mode of WIRE_MODES) {
@@ -601,7 +602,7 @@ function renderWireBenchmark(current, baseline, ceilingChanges) {
     const baseComp = modeBaseline?.composite;
     const wirePass = comp.totalWireBytes <= comp.ceiling.totalWireBytes;
     const decodedPass = comp.totalDecodedBytes <= comp.ceiling.totalDecodedBytes;
-    failed ||= !wirePass || !decodedPass;
+    ceilingFailed ||= !wirePass || !decodedPass;
 
     compositeRows.push(
       `| ${modeName} | Composite wire (RX + TX) | ${baseComp === undefined ? "—" : formatBytes(baseComp.totalWireBytes)} | ${formatBytes(comp.totalWireBytes)} | ${formatImpact(comp.totalWireBytes, baseComp?.totalWireBytes, "bytes")} | ${formatBytes(comp.ceiling.totalWireBytes)} | ${wirePass ? "✅" : "❌"} |`,
@@ -642,10 +643,17 @@ function renderWireBenchmark(current, baseline, ceilingChanges) {
         const sWirePass = scenario.totalWireBytes <= scenario.ceiling.totalWireBytes;
         const sDecodedPass = scenario.totalDecodedBytes <= scenario.ceiling.totalDecodedBytes;
         const pass = sWirePass && sDecodedPass;
-        failed ||= !pass;
+        ceilingFailed ||= !pass;
         if (before === undefined) withoutBaseline += 1;
 
-        const line = `| ${modeName} | \`${scenario.label}\` | ${before === undefined ? "—" : formatBytes(before.totalWireBytes)} | ${formatBytes(scenario.totalWireBytes)} (${formatBytes(scenario.rxWireBytes)}/${formatBytes(scenario.txWireBytes)}) | ${formatImpact(scenario.totalWireBytes, before?.totalWireBytes, "bytes")} | ${formatBytes(scenario.totalDecodedBytes)} | ${formatBytes(scenario.ceiling.totalWireBytes)} | ${pass ? "✅" : "❌"} |`;
+        const statusCell = pass
+          ? "✅"
+          : !sWirePass && !sDecodedPass
+            ? `❌ wire & decoded (>${formatBytes(scenario.ceiling.totalDecodedBytes)})`
+            : !sWirePass
+              ? "❌ wire"
+              : `❌ decoded (>${formatBytes(scenario.ceiling.totalDecodedBytes)})`;
+        const line = `| ${modeName} | \`${scenario.label}\` | ${before === undefined ? "—" : formatBytes(before.totalWireBytes)} | ${formatBytes(scenario.totalWireBytes)} (${formatBytes(scenario.rxWireBytes)}/${formatBytes(scenario.txWireBytes)}) | ${formatImpact(scenario.totalWireBytes, before?.totalWireBytes, "bytes")} | ${formatBytes(scenario.totalDecodedBytes)} | ${formatBytes(scenario.ceiling.totalWireBytes)} | ${statusCell} |`;
         allScenarios.push(line);
         if (!pass || isWireScenarioChangeNotable(mode, scenario, before)) {
           notableScenarios.push(line);
@@ -664,8 +672,8 @@ function renderWireBenchmark(current, baseline, ceilingChanges) {
     }
     for (const before of baselineScenarios.values()) {
       if (!currentScenarioIds.has(before.id)) {
-        failed = true;
-        const line = `| ${modeName} | \`${before.label}\` | ${formatBytes(before.totalWireBytes)} | MISSING | — | — | ${formatBytes(before.ceiling.totalWireBytes)} | ❌ |`;
+        missingCoverage = true;
+        const line = `| ${modeName} | \`${before.label}\` | ${formatBytes(before.totalWireBytes)} | MISSING | — | — | ${formatBytes(before.ceiling.totalWireBytes)} | ❌ missing |`;
         allScenarios.push(line);
         notableScenarios.push(line);
       }
@@ -687,7 +695,9 @@ function renderWireBenchmark(current, baseline, ceilingChanges) {
       ].join(" ");
 
   return {
-    failed,
+    failed: ceilingFailed || missingCoverage,
+    ceilingFailed,
+    missingCoverage,
     lines: [
       "### Wire transfer benchmark (RX + TX)",
       "",
@@ -717,10 +727,11 @@ function renderWireBenchmark(current, baseline, ceilingChanges) {
 }
 
 function renderClientWireBenchmark(current, baseline, ceilingChanges) {
-  if (!current) return { lines: [], failed: false };
+  if (!current) return { lines: [], failed: false, ceilingFailed: false, missingCoverage: false };
   const baselineById = new Map((baseline?.metrics ?? []).map((metric) => [metric.id, metric]));
   const rows = [];
-  let failed = false;
+  let ceilingFailed = false;
+  let missingCoverage = false;
 
   const currentMetricIds = new Set();
   for (const metric of current.metrics) {
@@ -728,7 +739,7 @@ function renderClientWireBenchmark(current, baseline, ceilingChanges) {
     const before = baselineById.get(metric.id);
     const beforeObserved = before?.unit === metric.unit ? before.observed : undefined;
     const pass = metric.observed <= metric.ceiling;
-    failed ||= !pass;
+    ceilingFailed ||= !pass;
     rows.push(
       `| \`${metric.label}\` | ${beforeObserved === undefined ? "—" : formatValue(beforeObserved, metric.unit)} | ${formatValue(metric.observed, metric.unit)} | ${formatImpact(metric.observed, beforeObserved, metric.unit)} | ${formatValue(metric.ceiling, metric.unit)} | ${pass ? "✅" : "❌"} |`,
     );
@@ -740,15 +751,17 @@ function renderClientWireBenchmark(current, baseline, ceilingChanges) {
   }
   for (const before of baseline?.metrics ?? []) {
     if (!currentMetricIds.has(before.id)) {
-      failed = true;
+      missingCoverage = true;
       rows.push(
-        `| \`${before.label}\` | ${formatValue(before.observed, before.unit)} | MISSING | — | ${formatValue(before.ceiling, before.unit)} | ❌ |`,
+        `| \`${before.label}\` | ${formatValue(before.observed, before.unit)} | MISSING | — | ${formatValue(before.ceiling, before.unit)} | ❌ missing |`,
       );
     }
   }
 
   return {
-    failed,
+    failed: ceilingFailed || missingCoverage,
+    ceilingFailed,
+    missingCoverage,
     lines: [
       "### Client wire efficiency",
       "",
@@ -836,12 +849,16 @@ function renderComment(input) {
     ceilingChanges,
   );
   threadFailed ||= scenarios.failed;
-  const failedSuites = [
+  const ceilingFailedSuites = [
     ...(threadFailed ? ["thread transfer"] : []),
-    ...(wire.failed ? ["wire transfer"] : []),
-    ...(clientWire.failed ? ["client wire efficiency"] : []),
+    ...(wire.ceilingFailed ? ["wire transfer"] : []),
+    ...(clientWire.ceilingFailed ? ["client wire efficiency"] : []),
   ];
-  const failed = failedSuites.length > 0;
+  const missingCoverageSuites = [
+    ...(wire.missingCoverage ? ["wire transfer"] : []),
+    ...(clientWire.missingCoverage ? ["client wire efficiency"] : []),
+  ];
+  const failed = ceilingFailedSuites.length > 0 || missingCoverageSuites.length > 0;
 
   const coverage = {
     thread: Boolean(current),
@@ -904,8 +921,16 @@ function renderComment(input) {
       ? items.join(" and ")
       : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
   const heading = current ? "## Thread transfer impact" : "## Wire transfer impact";
+  const failureParts = [
+    ...(ceilingFailedSuites.length > 0
+      ? [`one or more ${formatSuiteList(ceilingFailedSuites)} ceilings were exceeded`]
+      : []),
+    ...(missingCoverageSuites.length > 0
+      ? [`baseline ${formatSuiteList(missingCoverageSuites)} measurements are missing`]
+      : []),
+  ];
   const statusLine = failed
-    ? `❌ One or more ${formatSuiteList(failedSuites)} ceilings were exceeded.`
+    ? `❌ ${failureParts[0][0].toUpperCase()}${failureParts[0].slice(1)}${failureParts.length > 1 ? `, and ${failureParts[1]}` : ""}.`
     : partialCiFailure
       ? "⚠️ Measured suites are within their ceilings, but CI failed before every benchmark completed."
       : current
