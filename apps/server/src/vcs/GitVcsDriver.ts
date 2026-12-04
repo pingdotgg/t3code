@@ -1296,6 +1296,45 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
   });
   const captureIndexes = CheckpointCaptureIndex.make(execute, fileSystem, path);
 
+  // Scratch split-index writes can expire sharedindex files still used by the real index.
+  const indexConfig = [
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "sparse.expectFilesOutsideOfPatterns=false",
+    "-c",
+    "core.splitIndex=false",
+    "-c",
+    "splitIndex.sharedIndexExpire=never",
+    // ignorestat marks entries update-index or add writes assume-unchanged, so a kept index
+    // would hide later edits of them from add -A.
+    "-c",
+    "core.ignorestat=false",
+  ];
+
+  // One read for sparse checkout and the config deciding the blobs of unchanged files.
+  const readCaptureConfig = (cwd: string) =>
+    execute({
+      operation: VcsProcess.CHECKPOINT_CAPTURE_OPERATION,
+      cwd,
+      args: [
+        "config",
+        "--null",
+        "--get-regexp",
+        "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$",
+      ],
+      allowNonZeroExit: true,
+    });
+
+  // The working-tree root is never ignored. Probe a subdirectory without the trailing slash
+  // Git adds to ".", which a blank or whitespace-only ignore line matches as an empty pattern.
+  const isWorkspaceIgnored = Effect.fnUntraced(function* (cwd: string, prefix: string) {
+    return (
+      prefix !== "" &&
+      (yield* filterIgnoredPaths(cwd, [`../${prefix.slice(0, -1).split("/").at(-1)}`])).length === 0
+    );
+  });
+
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & { readonly rebuildIndex?: true };
   // Annotated: the body captures submodules through `checkpoints`, which closes the inference loop.
   const capture: {
@@ -1314,21 +1353,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ? undefined
           : yield* filterIgnoredPaths(input.cwd, input.excludePaths),
       );
-      // Scratch split-index writes can expire sharedindex files still used by the real index.
-      const indexConfig = [
-        "-c",
-        "core.fsmonitor=false",
-        "-c",
-        "sparse.expectFilesOutsideOfPatterns=false",
-        "-c",
-        "core.splitIndex=false",
-        "-c",
-        "splitIndex.sharedIndexExpire=never",
-        // ignorestat marks entries update-index or add writes assume-unchanged, so a kept index
-        // would hide later edits of them from add -A.
-        "-c",
-        "core.ignorestat=false",
-      ];
       const { gitCommonDir, indexPath, topLevel, prefix, headExists, head } =
         yield* resolveCaptureRepository(input.cwd);
       // Read before the snapshot and pinned to the same HEAD: a switch that lands while files are
@@ -1462,18 +1486,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       );
 
       const range = yield* Effect.gen(function* () {
-        // One read for sparse checkout and the config deciding the blobs of unchanged files.
-        const config = yield* execute({
-          operation,
-          cwd: input.cwd,
-          args: [
-            "config",
-            "--null",
-            "--get-regexp",
-            "^(core\\.(sparsecheckout|autocrlf|eol|filemode|symlinks|ignorecase|precomposeunicode|checkstat|trustctime|ignorestat|attributesfile|checkroundtripencoding)|filter\\..*)$",
-          ],
-          allowNonZeroExit: true,
-        });
+        const config = yield* readCaptureConfig(input.cwd);
         const sparseValue = CheckpointCaptureIndex.lastConfigValue(
           config.stdout,
           "core.sparsecheckout",
@@ -1489,12 +1502,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           });
           sparseCheckout = /--(?:\[no-\])?sparse\b/.test(`${help.stdout}${help.stderr}`);
         }
-        // The working-tree root is never ignored. Probe a subdirectory without the trailing slash
-        // Git adds to ".", which a blank or whitespace-only ignore line matches as an empty pattern.
-        const workspaceIgnored =
-          prefix !== "" &&
-          (yield* filterIgnoredPaths(input.cwd, [`../${prefix.slice(0, -1).split("/").at(-1)}`]))
-            .length === 0;
+        const workspaceIgnored = yield* isWorkspaceIgnored(input.cwd, prefix);
         const captureIndex =
           head === undefined || topLevel === undefined || sparseCheckout || workspaceIgnored
             ? undefined
@@ -2294,6 +2302,81 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
           ),
         ),
       );
+    }),
+
+    copyCheckpointRefIfUnchanged: Effect.fn(
+      "GitVcsDriver.checkpoints.copyCheckpointRefIfUnchanged",
+    )(function* (input) {
+      const operation = VcsProcess.CHECKPOINT_CAPTURE_OPERATION;
+      const from = input.fromCheckpointRef;
+      // A checkpoint's first parent is the HEAD it was captured on; one without has no kept index.
+      const resolved = yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [
+          "rev-parse",
+          "--path-format=absolute",
+          "--git-common-dir",
+          "--show-toplevel",
+          "--show-prefix",
+          `${from}^{commit}`,
+          `${from}^{tree}`,
+          `${from}^1`,
+        ],
+        allowNonZeroExit: true,
+      });
+      // Git before 2.31 echoes --path-format, and a path containing a newline spans lines.
+      const lines = resolved.stdout.split("\n");
+      if (resolved.exitCode !== 0 || lines.length !== 7) return false;
+      const [gitCommonDir = "", topLevel = "", prefix = "", commit = "", tree = "", head = ""] =
+        lines;
+      // A capture keeps no index for an ignored folder; one left from before must not be read.
+      if (yield* isWorkspaceIgnored(input.cwd, prefix)) return false;
+      const unchanged = yield* captureIndexes.unchanged({
+        location: captureIndexes.locate({
+          gitCommonDir,
+          checkpointRef: input.toCheckpointRef,
+          cwd: input.cwd,
+        }),
+        fingerprint: Effect.gen(function* () {
+          const config = yield* readCaptureConfig(input.cwd);
+          return yield* captureIndexes.fingerprint({
+            cwd: input.cwd,
+            config: `${config.exitCode}\0${config.stdout}`,
+            gitCommonDir,
+            topLevel,
+            prefix,
+            hostEnv: yield* HostProcess.Environment,
+          });
+        }),
+        topLevel,
+        prefix,
+        excludePaths: input.excludePaths ?? [],
+        head,
+        tree,
+        indexConfig,
+      });
+      if (!unchanged) return false;
+      // Submodules keep the checkpoint under the same ref, so each has to be unchanged as well.
+      const hasSubmodules = yield* fileSystem
+        .exists(path.join(topLevel, ".gitmodules"))
+        .pipe(Effect.orElseSucceed(() => true));
+      if (hasSubmodules) {
+        for (const cwd of yield* listSubmodules(input.cwd)) {
+          const copied = yield* checkpoints.copyCheckpointRefIfUnchanged({
+            cwd,
+            fromCheckpointRef: from,
+            toCheckpointRef: input.toCheckpointRef,
+          });
+          if (!copied) return false;
+        }
+      }
+      yield* execute({
+        operation,
+        cwd: input.cwd,
+        args: [...durableWrite, "update-ref", input.toCheckpointRef, commit],
+      });
+      return true;
     }),
 
     restoreCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreCheckpoint")(function* (input) {
