@@ -667,7 +667,7 @@ describe("DesktopUpdates", () => {
   });
 
   it.effect("installs the retained download when a stale feed offers an older release", () => {
-    let published = "1.2.5";
+    let published: string | null = "1.2.5";
     let installedVersion: string | null | undefined;
     const harness = makeHarness({
       checkForUpdates: Effect.sync(() => harness.emit("update-available", { version: published })),
@@ -698,11 +698,12 @@ describe("DesktopUpdates", () => {
     { name: "same version", republished: "1.2.5", checkFails: false, recovers: true },
     { name: "older offer", republished: "1.2.4", checkFails: false, recovers: false },
     { name: "failed check", republished: "1.2.4", checkFails: true, recovers: false },
+    { name: "no offer", republished: null, checkFails: false, recovers: false },
   ])("recovers a deleted update download only at its version ($name)", (row) => {
     const preparedFile = "/cache/pending/T3-Code-1.2.5-arm64.zip";
-    let published = "1.2.5";
-    let downloadedVersion: string | undefined;
-    let installedVersion: string | undefined;
+    let published: string | null = "1.2.5";
+    let downloadedVersion: string | null = null;
+    let installedVersion: string | null = null;
     const harness = makeHarness({
       checkForUpdates: Effect.suspend(() =>
         row.checkFails && published !== "1.2.5"
@@ -712,7 +713,11 @@ describe("DesktopUpdates", () => {
                 cause: null,
               }),
             )
-          : Effect.sync(() => harness.emit("update-available", { version: published })),
+          : Effect.sync(() =>
+              published === null
+                ? harness.emit("update-not-available")
+                : harness.emit("update-available", { version: published }),
+            ),
       ),
       // A failed check leaves electron-updater downloading whatever the feed now serves.
       downloadUpdate: Effect.sync(() => {

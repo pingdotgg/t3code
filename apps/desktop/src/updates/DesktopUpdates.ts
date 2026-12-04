@@ -731,15 +731,16 @@ export const make = Effect.gen(function* () {
         }
       }
       state = yield* Ref.get(updateStateRef);
-      if (state.status !== "available") {
-        return { accepted: true, completed: false };
-      }
       if (
         minimumVersion !== undefined &&
-        (state.availableVersion === null ||
+        (state.status !== "available" ||
+          state.availableVersion === null ||
           compareSemverVersions(state.availableVersion, minimumVersion) < 0)
       ) {
         yield* failDownload(`The update feed no longer offers ${minimumVersion}.`);
+        return { accepted: true, completed: false };
+      }
+      if (state.status !== "available") {
         return { accepted: true, completed: false };
       }
       yield* setState(reduceDesktopUpdateStateOnDownloadStart(state));
