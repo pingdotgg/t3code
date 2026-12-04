@@ -343,6 +343,10 @@ export const CommandPaletteModel = Schema.Struct({
   workspaceFolderPending: Schema.Boolean,
   /** The folder an add is in flight for, as `environmentId\0path`; a held Enter adds it once. */
   addingProject: Schema.NullOr(Schema.String),
+  /** Every folder add in flight; submitting one again reuses its add, as apps/web. */
+  pendingProjectAdds: Schema.Array(Schema.String),
+  /** The add submitted last: only it opens its project, so overlapping adds open the latest. */
+  latestProjectAdd: Schema.NullOr(Schema.String),
   /** The open thread's machine moves thread workspaces for this session. */
   workspaceMoves: Schema.NullOr(
     Schema.Struct({ environmentId: EnvironmentId, canMove: Schema.Boolean }),
@@ -374,7 +378,8 @@ export const CommandPaletteMessage = UiSchema.TaggedEnum({
   RequestedCloseDialog: {},
   Ticked: { now: Schema.String },
   FailedPaletteOperation: { message: Schema.String },
-  AddedProject: { project: ScopedProjectRef },
+  AddedProject: { project: ScopedProjectRef, key: Schema.String },
+  FailedAddProject: { key: Schema.String, message: Schema.String },
   OpenedInMode: { mode: Schema.Literals(["files", "contents"]) },
   OpenedWithQuery: { query: Schema.String },
   OpenedNewThreadPicker: {},
@@ -558,22 +563,22 @@ export class RunPaletteOperations extends Command.Service<RunPaletteOperations>(
 export class AddPaletteProject extends Command.Service<AddPaletteProject>()(
   "commandPalette/AddPaletteProject",
   {
-    args: { operation: SidebarOperation },
+    args: { operation: SidebarOperation, key: Schema.String },
     success: CommandPaletteMessage,
   },
 ) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const add = yield* makeProjectAdder;
-      return ({ operation }) =>
+      return ({ operation, key }) =>
         (operation._tag === "AddProject"
           ? add(operation)
           : Effect.die(new Error("AddPaletteProject takes an AddProject operation"))
         ).pipe(
           Effect.match({
-            onSuccess: (project) => CommandPaletteMessage.AddedProject({ project }),
+            onSuccess: (project) => CommandPaletteMessage.AddedProject({ project, key }),
             onFailure: (error) =>
-              CommandPaletteMessage.FailedPaletteOperation({ message: operationErrorText(error) }),
+              CommandPaletteMessage.FailedAddProject({ key, message: operationErrorText(error) }),
           }),
         );
     }),
@@ -2434,11 +2439,34 @@ const submitPath = (raw: string, environmentId: EnvironmentId | null) =>
             .emit(CommandPaletteEvents.RequestedClose());
     }
     const adding = `${target}\0${path}`;
-    if ($.model.addingProject === adding) return $.model;
+    if ($.model.pendingProjectAdds.includes(adding)) {
+      return $.evolve({ addingProject: adding, latestProjectAdd: adding });
+    }
     const operation = addProjectOperation("add-project-path", path, on, null);
     return operation === null
       ? $.model
-      : $.evolve({ error: null, addingProject: adding }).run(AddPaletteProject.make({ operation }));
+      : $.evolve({
+          error: null,
+          addingProject: adding,
+          latestProjectAdd: adding,
+          pendingProjectAdds: (pending) => [...pending, adding],
+        }).run(AddPaletteProject.make({ operation, key: adding }));
+  });
+
+// A closed palette shows nothing, so a failure that lands after it closed is a toast.
+const failedOperation = (message: string) =>
+  CommandPaletteDef.update(($) => {
+    if ($.props.open) return $.evolve({ error: message, addingProject: null });
+    const m = messagesFor($.reads.i18n.locale);
+    return $.evolve({ addingProject: null }).send(
+      Toast.Owner,
+      Toast.add({
+        id: "palette-command",
+        variant: "error",
+        title: m(msg("Unable to run command")),
+        description: m(message),
+      }),
+    );
   });
 
 const errorToast = (id: string, title: string, description: string) =>
@@ -2460,6 +2488,8 @@ const back = CommandPaletteDef.update(($) =>
 export const CommandPaletteNoDeps = CommandPaletteDef.make({
   init: () => ({
     ...reset,
+    pendingProjectAdds: [],
+    latestProjectAdd: null,
     features: null,
     previewInFront: false,
     linkPullRequestThread: null,
@@ -2591,20 +2621,12 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
       $.model.workspaceFolderPending
         ? $.model
         : $.evolve(reset).emit(CommandPaletteEvents.RequestedClose()),
-    // A closed palette shows nothing, so a failure that lands after it closed is a toast.
-    FailedPaletteOperation: ($, { message }) => {
-      if ($.props.open) return $.evolve({ error: message, addingProject: null });
-      const m = messagesFor($.reads.i18n.locale);
-      return $.evolve({ addingProject: null }).send(
-        Toast.Owner,
-        Toast.add({
-          id: "palette-command",
-          variant: "error",
-          title: m(msg("Unable to run command")),
-          description: m(message),
-        }),
-      );
-    },
+    FailedPaletteOperation: ($, { message }) => $.combine(failedOperation(message)),
+    FailedAddProject: ($, { key, message }) =>
+      $.combine(failedOperation(message)).evolve({
+        pendingProjectAdds: (pending) => pending.filter((candidate) => candidate !== key),
+        latestProjectAdd: (latest) => (latest === key ? null : latest),
+      }),
     RestartedAgentSession: ($) => {
       const m = messagesFor($.reads.i18n.locale);
       return $.send(
@@ -2619,10 +2641,17 @@ export const CommandPaletteNoDeps = CommandPaletteDef.make({
     },
     PressedShortcut: ($, { command }) => $.combine(pressedShortcut(command)),
     ClosedGuestShare: ($) => $.evolve({ guestShareThread: null }),
-    AddedProject: ($, { project }) =>
-      $.evolve({ addingProject: null })
-        .emit(CommandPaletteEvents.RequestedCreateThread({ project }))
-        .emit(CommandPaletteEvents.RequestedClose()),
+    AddedProject: ($, { project, key }) => {
+      const step = $.evolve({
+        pendingProjectAdds: (pending) => pending.filter((candidate) => candidate !== key),
+      });
+      return $.model.latestProjectAdd !== key
+        ? step
+        : step
+            .evolve({ addingProject: null, latestProjectAdd: null })
+            .emit(CommandPaletteEvents.RequestedCreateThread({ project }))
+            .emit(CommandPaletteEvents.RequestedClose());
+    },
     ReceivedEnvironments: ($, { environments }) => $.evolve({ environments }),
     ReceivedPortForwards: ($, { forwards }) => $.evolve({ portForwards: forwards }),
     ReceivedBrowseAccess: ($, { environmentId, readable }) =>

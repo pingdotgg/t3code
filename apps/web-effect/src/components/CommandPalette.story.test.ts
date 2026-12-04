@@ -181,15 +181,32 @@ describe("CommandPalette", () => {
           .expectExact(
             AddPaletteProject.make({
               operation: SidebarOperation.AddProject({ workspaceRoot: "/work", title: "work" }),
+              key: `${memoryEnvironmentId}\0/work`,
             }),
           );
         // A held Enter submits the folder again before the add replies; it adds once.
         s.keepPending(AddPaletteProject)
           .send(CommandPaletteMessage.PressedEnter({ primaryModifier: true }))
           .expectExact(AddPaletteProject);
+        // Another folder submitted while the first add is in flight is the one that opens.
+        s.send(CommandPaletteMessage.UpdatedQuery({ value: "/srv/" }))
+          .loaded("browse", { parentPath: "/srv", entries: [] })
+          .send(CommandPaletteMessage.PressedEnter({ primaryModifier: true }))
+          .expectExact(AddPaletteProject, AddPaletteProject);
         const project = { environmentId: memoryEnvironmentId, projectId: ProjectId.make("work") };
-        s.resolve(AddPaletteProject, CommandPaletteMessage.AddedProject({ project })).emitted(
-          CommandPaletteEvents.RequestedCreateThread({ project }),
+        const latest = { environmentId: memoryEnvironmentId, projectId: ProjectId.make("srv") };
+        s.resolve(
+          AddPaletteProject,
+          CommandPaletteMessage.AddedProject({ project, key: `${memoryEnvironmentId}\0/work` }),
+        );
+        s.resolve(
+          AddPaletteProject,
+          CommandPaletteMessage.AddedProject({
+            project: latest,
+            key: `${memoryEnvironmentId}\0/srv`,
+          }),
+        ).emitted(
+          CommandPaletteEvents.RequestedCreateThread({ project: latest }),
           CommandPaletteEvents.RequestedClose(),
         );
       }),
