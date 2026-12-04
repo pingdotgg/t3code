@@ -14575,9 +14575,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         // turn-fold metadata only for runSel, preserving whole-run parity (retains substantive
         // answer and sign-off even though retainEntryId is the prompt, defers intermediate reply).
         const foldJumpTrace = traceSqlStatements();
+        const foldJumpCompiled: Array<readonly [string, ReadonlyArray<unknown>]> = [];
         const foldJump = yield* store
           .getThreadHistoryPage(indexThread, tailCursor, String(promptSel), false, "deferred-turns")
-          .pipe(Effect.withTracer(foldJumpTrace.tracer));
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              foldJumpCompiled.push(statement.compile());
+              return Effect.succeed(statement);
+            }),
+            Effect.withTracer(foldJumpTrace.tracer),
+          );
         const foldJumpIds = new Set(foldJump.items.map((row) => String(row.sourceItemId)));
         assert.isTrue(foldJumpIds.has(String(selSubstantive.itemId)));
         assert.isTrue(foldJumpIds.has(String(selSignoff.itemId)));
@@ -14596,10 +14603,28 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               !stmt.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
           ),
         );
-        const turnMetaQueries = foldJumpTrace.statements.filter((stmt) =>
-          stmt.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
+        assert.equal(
+          foldJumpTrace.statements.filter((stmt) =>
+            stmt.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
+          ).length,
+          1,
+        );
+        const turnMetaQueries = foldJumpCompiled.filter(([query]) =>
+          query.includes("orchestration_v2_projection_turn_items_thread_run_idx"),
         );
         assert.equal(turnMetaQueries.length, 1);
+        const [turnMetaSql, turnMetaParams] = turnMetaQueries[0]!;
+        const wantedRunsClause = "FROM json_each(?) AS wanted";
+        const wantedRunsIndex = turnMetaSql.indexOf(wantedRunsClause);
+        assert.isAtLeast(wantedRunsIndex, 0);
+        const wantedRunsParamIndex = turnMetaSql.slice(0, wantedRunsIndex).split("?").length - 1;
+        const wantedRunsParam = turnMetaParams[wantedRunsParamIndex];
+        if (typeof wantedRunsParam !== "string") {
+          assert.fail(`Expected JSON string for wanted runs param, got ${typeof wantedRunsParam}`);
+        }
+        assert.deepEqual(JSON.parse(wantedRunsParam), [
+          { threadId: String(indexThread), id: String(runSel) },
+        ]);
 
         // Expanding selAnchor agrees with the jumped page: restores selIntermediate without duplicating retained replies.
         const selExpanded = yield* store.getThreadHistoryPage(
