@@ -2675,6 +2675,33 @@ it.effect("a step or sleep with an option it cannot read says which and what it 
   }),
 );
 
+it.effect("an infinite workflow sleep reports a finite duration requirement", () =>
+  Effect.gen(function* () {
+    const { boot } = yield* harness();
+    const definition = workflow(
+      "sleep-infinity",
+      { version: 1, payload: Schema.Struct({}), returns: Schema.String },
+      () => sleep("forever", "Infinity").pipe(Effect.as("woke")),
+    );
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const { runId } = yield* workflows.start("sleep-infinity", {}, { idempotencyKey: "one" });
+        yield* workflows.waitFor(runId, (run) => run.status !== "running");
+        const [run] = yield* workflows.list();
+        const { steps } = yield* workflows.get(runId);
+        assert.include(run, {
+          status: "paused",
+          detail:
+            'sleep("forever") needs a finite duration. Use wait(...) to wait without a timeout.',
+        });
+        assert.isEmpty(steps);
+      }),
+      [definition],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it("hooks of different workflows never share an id", () => {
   assert.notEqual(Workflows.hookId("a.b", "c"), Workflows.hookId("a", "b.c"));
   assert.equal(Workflows.hookId("inbound", "push"), "wf-inbound.push");
