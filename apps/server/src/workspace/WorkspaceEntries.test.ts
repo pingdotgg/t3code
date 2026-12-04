@@ -462,6 +462,38 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const listed = yield* workspaceEntries.listIgnoredFiles({ cwd, query: "file-205" });
         expect(listed.files).toContainEqual({ path: "file-205.secret", byteLength: 1 });
+
+        const all = yield* workspaceEntries.listIgnoredFiles({ cwd });
+        expect(all.files).toHaveLength(200);
+        expect(all.files[0]).toEqual({ path: "file-001.secret", byteLength: 1 });
+        expect(all.files.at(-1)).toEqual({ path: "file-200.secret", byteLength: 1 });
+        expect(all.truncated).toBe(true);
+      }),
+    );
+
+    it.effect("finds an ignored file listed after more than 4 MiB of ignored paths", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTempDir({ git: true });
+        const deepFolder = Array.from(
+          { length: 10 },
+          (_, index) => `cache-${index}-${"x".repeat(200)}`,
+        ).join("/");
+        yield* writeTextFile(cwd, ".gitignore", "*.secret\n");
+        // A tracked file keeps Git from collapsing the folder into one entry.
+        yield* writeTextFile(cwd, `${deepFolder}/keep.txt`, "tracked");
+        yield* git(cwd, ["add", "-A"]);
+        yield* Effect.forEach(
+          Array.from({ length: 2100 }, (_, index) => `${deepFolder}/${index}.secret`),
+          (relativePath) => writeTextFile(cwd, relativePath),
+          { concurrency: 32, discard: true },
+        );
+        yield* writeTextFile(cwd, "z-local.secret", "LOCAL=1");
+
+        const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
+        expect(yield* workspaceEntries.listIgnoredFiles({ cwd, query: "z-local.secret" })).toEqual({
+          files: [{ path: "z-local.secret", byteLength: 7 }],
+          truncated: false,
+        });
       }),
     );
   });
