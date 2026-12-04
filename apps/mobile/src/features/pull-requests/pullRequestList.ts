@@ -16,6 +16,7 @@ import {
 } from "@t3tools/contracts";
 import { msg, plural, part } from "gt-react-native";
 import type { PullRequestListControls } from "../../persistence/mobile-preferences";
+import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComposerTrigger";
 import { compareTimestamps } from "../../lib/time";
 import { m, type MessageResolver } from "../../i18n/messages";
 
@@ -374,8 +375,10 @@ export function pullRequestFilterChoices(input: {
   readonly hosted: readonly string[];
   readonly query: string;
 }): readonly string[] {
-  const needle = input.query.trim().toLowerCase();
-  const loaded = input.suggestions.filter((value) => value.toLowerCase().includes(needle));
+  const needle = foldPullRequestCompletionSearch(input.query.trim());
+  const loaded = input.suggestions.filter((value) =>
+    foldPullRequestCompletionSearch(value).includes(needle),
+  );
   return distinctIgnoringCase([
     ...input.selected,
     // Loaded matches alone could fill the list, so the host's answers get room after the first half.

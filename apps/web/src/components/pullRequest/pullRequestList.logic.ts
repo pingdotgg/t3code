@@ -140,12 +140,11 @@ export function pullRequestAuthorChoices(
   hosted: ReadonlyArray<PullRequestActor>,
   query: string,
 ): ReadonlyArray<PullRequestAuthorFacet> {
-  const needle = normalize(query);
+  const needle = foldPullRequestCompletionSearch(query.trim());
   const loaded = facets.filter(
     (facet) =>
-      needle === null ||
-      facet.actor.login.toLowerCase().includes(needle) ||
-      facet.actor.name?.toLowerCase().includes(needle),
+      foldPullRequestCompletionSearch(facet.actor.login).includes(needle) ||
+      foldPullRequestCompletionSearch(facet.actor.name ?? "").includes(needle),
   );
   const known = new Map(facets.map((facet) => [normalize(facet.actor.login), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.actor.login)));
@@ -261,9 +260,9 @@ export function pullRequestLabelChoices(
   hosted: ReadonlyArray<PullRequestLabel>,
   query: string,
 ): ReadonlyArray<PullRequestLabelFacet> {
-  const needle = normalize(query);
-  const loaded = facets.filter(
-    (facet) => needle === null || facet.name.toLowerCase().includes(needle),
+  const needle = foldPullRequestCompletionSearch(query.trim());
+  const loaded = facets.filter((facet) =>
+    foldPullRequestCompletionSearch(facet.name).includes(needle),
   );
   const known = new Map(facets.map((facet) => [normalize(facet.name), facet]));
   const seen = new Set(loaded.map((facet) => normalize(facet.name)));
