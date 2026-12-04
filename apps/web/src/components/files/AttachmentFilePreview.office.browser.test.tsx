@@ -279,6 +279,59 @@ it("reports the final slide at maximum scroll after page visibility changes", as
   await vi.waitFor(() => expect(changed).toHaveBeenLastCalledWith(0));
 });
 
+it("does not overwrite the selected slide when a programmatic jump clamps at maximum scroll", async () => {
+  const { OfficePages } = await import("./office/OfficePages");
+  const scroll = createRef<(index: number, y?: number) => void>();
+  const changed = vi.fn();
+  const container = document.createElement("div");
+  container.style.cssText = "display:flex;flex-direction:column;width:400px;height:500px";
+  await using screen = await render(
+    <OfficePages
+      pages={Array.from({ length: 6 }, () => ({ width: 400, height: 240 }))}
+      kind="slide"
+      paint={async () => undefined}
+      scrollRef={scroll}
+      onPageChange={changed}
+      onError={(error) => {
+        throw error;
+      }}
+    />,
+    { container },
+  );
+  const scroller = screen.container.querySelector<HTMLElement>("[data-office-pages]")!;
+  await vi.waitFor(() => expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight));
+
+  const scrollToAndWait = async (index: number) => {
+    const scrolled = new Promise<void>((resolve) =>
+      scroller.addEventListener("scroll", () => resolve(), { once: true }),
+    );
+    await act(() => scroll.current?.(index));
+    await act(async () => {
+      await scrolled;
+    });
+  };
+
+  await scrollToAndWait(3);
+  expect(scroller.scrollTop + scroller.clientHeight).toBeLessThan(scroller.scrollHeight - 1);
+  await scrollToAndWait(4);
+  expect(scroller.scrollTop + scroller.clientHeight).toBeGreaterThanOrEqual(
+    scroller.scrollHeight - 1,
+  );
+  expect(changed).not.toHaveBeenCalled();
+
+  // Clamped jumps that do not move scrollTop emit no scroll event and must not swallow later user scrolls.
+  await act(() => scroll.current?.(5));
+  await act(() => scroll.current?.(4));
+  await act(() => {
+    scroller.scrollTop = 10;
+  });
+  await vi.waitFor(() => expect(changed).toHaveBeenLastCalledWith(0));
+  await act(() => {
+    scroller.scrollTop = scroller.scrollHeight;
+  });
+  await vi.waitFor(() => expect(changed).toHaveBeenLastCalledWith(5));
+});
+
 it("scrolls to a page requested before layout adds it once its row mounts", async () => {
   const { OfficePages } = await import("./office/OfficePages");
   const scroll = createRef<(index: number, y?: number) => void>();
