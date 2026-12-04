@@ -1,5 +1,9 @@
 import {
+  COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS,
+  COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS,
   COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
+  COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS,
+  COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS,
   type PickedElementPayload,
   type PreviewAnnotationContextRecord,
   type PreviewAnnotationPayload,
@@ -33,6 +37,17 @@ const truncateString = (value: string, limit: number) => {
   return `${value.slice(0, splitsSurrogatePair(value, cut) ? cut - 1 : cut)}…`;
 };
 
+const clampPageTitle = (pageTitle: string | null) =>
+  pageTitle === null ? null : truncateString(pageTitle, COMPOSER_CONTEXT_PAGE_TITLE_MAX_CHARS);
+
+const clampOptionalShortString = (value: string | null | undefined) => {
+  const trimmed = value?.trim();
+  return trimmed ? truncateString(trimmed, COMPOSER_CONTEXT_SHORT_STRING_MAX_CHARS) : null;
+};
+
+const normalizeNonNegativeInt = (value: number | null | undefined) =>
+  typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+
 const normalizeText = (value: string) => value.replace(/\r\n/g, "\n").replace(/^\n+|\n+$/g, "");
 
 const normalizeElement = (raw: PickedElementPayload) => {
@@ -41,18 +56,18 @@ const normalizeElement = (raw: PickedElementPayload) => {
   if (pageUrl.length === 0 || tagName.length === 0) return null;
   const frame = raw.source ?? raw.stack[0] ?? null;
   return {
-    pageUrl,
-    pageTitle: raw.pageTitle?.trim() ?? null,
-    tagName,
-    selector: raw.selector?.trim() || null,
+    pageUrl: truncateString(pageUrl, COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS),
+    pageTitle: clampPageTitle(raw.pageTitle?.trim() ?? null),
+    tagName: truncateString(tagName, COMPOSER_CONTEXT_TAG_NAME_MAX_CHARS),
+    selector: clampOptionalShortString(raw.selector),
     htmlPreview: truncateString(normalizeText(raw.htmlPreview), ELEMENT_TEXT_LIMIT),
-    componentName: raw.componentName?.trim() || null,
+    componentName: clampOptionalShortString(raw.componentName),
     source: frame
       ? {
-          functionName: frame.functionName?.trim() || null,
-          fileName: frame.fileName?.trim() || null,
-          lineNumber: frame.lineNumber ?? null,
-          columnNumber: frame.columnNumber ?? null,
+          functionName: clampOptionalShortString(frame.functionName),
+          fileName: clampOptionalShortString(frame.fileName),
+          lineNumber: normalizeNonNegativeInt(frame.lineNumber),
+          columnNumber: normalizeNonNegativeInt(frame.columnNumber),
         }
       : null,
     styles: truncateString(normalizeText(raw.styles), ELEMENT_TEXT_LIMIT),
@@ -97,8 +112,8 @@ export const previewAnnotationContextRecord = (
     kind: "preview-annotation",
     label: sanitizeComposerContextLabel(annotationLabel(annotation), "preview-annotation"),
     annotationId: annotation.id,
-    pageUrl: annotation.pageUrl,
-    pageTitle: annotation.pageTitle,
+    pageUrl: truncateString(annotation.pageUrl, COMPOSER_CONTEXT_PAGE_URL_MAX_CHARS),
+    pageTitle: clampPageTitle(annotation.pageTitle),
     comment: clampContextText(
       annotation.comment.trim(),
       COMPOSER_CONTEXT_PREVIEW_COMMENT_MAX_CHARS,
@@ -113,7 +128,10 @@ export const previewAnnotationContextRecord = (
           elementIds: targets.map((target) => target.id),
         }
       : {}),
-    styleChangeDetails: annotation.styleChanges.map((change) => ({ ...change })),
+    styleChangeDetails: annotation.styleChanges.map((change) => ({
+      ...change,
+      selector: clampOptionalShortString(change.selector),
+    })),
     ...(annotation.regions.length > 0 ? { regionCount: annotation.regions.length } : {}),
     ...(annotation.strokes.length > 0 ? { strokeCount: annotation.strokes.length } : {}),
   };
