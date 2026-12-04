@@ -719,13 +719,8 @@ export const layerWithOptions = (
           tools: McpProviderSessionTools,
         ) {
           if (Option.isNone(mcpGateway)) return tools;
-          const driver = yield* registry.get(providerInstanceId).pipe(
-            Effect.map((adapter) => adapter.driver),
-            Effect.option,
-          );
           return yield* mcpGateway.value.route({
-            enabled: Option.isSome(driver) && (yield* mcpGatewayEnabled),
-            driver: Option.getOrElse(driver, () => ProviderDriverKind.make("unknown")),
+            enabled: yield* mcpGatewayEnabled,
             providerInstanceId,
             threadId,
             credentialId: credential.providerSessionId,
