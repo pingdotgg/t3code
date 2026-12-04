@@ -97,23 +97,28 @@ const RESUME_LOOK_EVERY = Duration.millis(25);
 const RESUME_LOOKS = 80;
 const WATCH_SETTLE = Duration.millis(100);
 // A list shows a run's result as one line, so a larger one is sent as that line alone.
-const LISTED_RESULT_KEPT = 2_000;
+const LISTED_RESULT_BYTES = 2_000;
 const LISTED_LINE_KEPT = 300;
-const listedLine = (text: string) => {
+const listedLine = (text: string, kept = LISTED_LINE_KEPT) => {
   const line = text.trim().split("\n", 1)[0]!.trim();
-  if (line.length <= LISTED_LINE_KEPT) return line;
-  const end = splitsSurrogatePair(line, LISTED_LINE_KEPT) ? LISTED_LINE_KEPT - 1 : LISTED_LINE_KEPT;
+  if (line.length <= kept) return line;
+  const end = splitsSurrogatePair(line, kept) ? kept - 1 : kept;
   return `${line.slice(0, end)}…`;
 };
 const listedResult = (result: Schema.Json, json: string | null): Schema.Json => {
-  if (json === null || json.length <= LISTED_RESULT_KEPT) return result;
+  if (json === null || Buffer.byteLength(json) <= LISTED_RESULT_BYTES) return result;
   if (typeof result === "string") return listedLine(result);
   if (Array.isArray(result)) return listedLine(JSON.stringify(result));
   if (result === null || typeof result !== "object") return result;
   const first = Object.entries(result)[0];
   if (first === undefined) return result;
   const [label, value] = first;
-  return { [label]: listedLine(typeof value === "string" ? value : JSON.stringify(value)) };
+  const text = typeof value === "string" ? value : JSON.stringify(value);
+  // A list reads it as `label: value`; a label too long for that line is sent as the line alone.
+  const room = LISTED_LINE_KEPT - label.length - 2;
+  return label.includes("\n") || room <= 0
+    ? listedLine(`${label}: ${text}`)
+    : { [label]: listedLine(text, room) };
 };
 // What a watcher was last sent, as text to compare against, by run and by question.
 interface Sent {
@@ -1008,9 +1013,18 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       const dirtyRuns = new Set<string>();
       let progressByRun = new Map<string, WorkflowRunProgress | undefined>();
       const snapshot = Effect.gen(function* () {
+        // The runs this watcher was last sent.
+        const sent = [...progressByRun.keys()];
         for (const runId of dirtyRuns) progressByRun.delete(runId);
         dirtyRuns.clear();
-        const rows = yield* store.runs(undefined);
+        const newest = yield* store.runs(undefined);
+        const listed = new Set(newest.map((row) => row.run_id));
+        // A run sent stays while it waits on a person, though newer ones push it past the limit:
+        // leaving the list would tell its open questions as closed.
+        const rows = [
+          ...newest,
+          ...(yield* store.waitingAmong(sent.filter((runId) => !listed.has(runId)))),
+        ];
         const missing = rows
           .filter((row) => !progressByRun.has(row.run_id))
           .map((row) => row.run_id);
@@ -1465,6 +1479,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       return {
         run: toRun(row),
         references: yield* store.references(runId),
+        questions: yield* questionsOf(yield* store.requestsOf([runId])),
         steps: steps.map((step) => ({
           name: step.name,
           kind: step.kind,

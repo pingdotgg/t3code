@@ -2490,6 +2490,78 @@ it.effect("a list sends a large run result as its first line; the run has all of
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a watcher keeps a waiting run newer ones push out of the list, until it is done", () =>
+  Effect.gen(function* () {
+    const exposed = exposedStore();
+    const { boot } = yield* harness(exposed.layer);
+    yield* boot(
+      Effect.gen(function* () {
+        const workflows = yield* Workflows.Workflows;
+        const store = yield* exposed.store;
+        const pause = Effect.fnUntraced(function* (runId: string) {
+          yield* TestClock.adjust("1 second");
+          yield* store.runStarted({
+            runId,
+            workflow: "inbound",
+            version: 1,
+            engineTag: "inbound@1",
+            idempotencyKey: runId,
+            input: {},
+          });
+          yield* store.runPaused(runId, "gave up", true);
+        });
+        yield* pause("old");
+        yield* store.waitOpened({
+          runId: "old",
+          name: "approve",
+          workflow: "inbound",
+          key: undefined,
+          token: "t",
+          schemaJson: "{}",
+          requestJson: '{"title":"Ship it?"}',
+          watchJson: null,
+          deadline: null,
+        });
+        for (let index = 1; index < WorkflowStore.WAITING_LISTED; index++) {
+          yield* pause(`paused-${index}`);
+        }
+        const pull = yield* Stream.toPull(workflows.watch);
+        const first = yield* pull;
+        assert.isTrue(
+          first.some((update) => update.questions.some((question) => question.runId === "old")),
+        );
+        yield* pause("new");
+        const removed: Array<string> = [];
+        const closed: Array<string> = [];
+        while (true) {
+          const updates = yield* pull;
+          for (const update of updates) {
+            if (!("_tag" in update)) continue;
+            removed.push(...update.removed);
+            closed.push(...update.closed.map((question) => question.runId));
+          }
+          if (updates.some((update) => update.runs.some((run) => run.runId === "new"))) break;
+        }
+        assert.deepStrictEqual([removed, closed], [[], []]);
+        // A new watcher is sent only the newest, and told what is left out.
+        const fresh = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+        assert.isFalse(fresh.runs.some((run) => run.runId === "old"));
+        assert.deepStrictEqual(fresh.unlisted, { runs: 1, questions: 1 });
+        // Read on its own, the run left out still has its question.
+        assert.deepStrictEqual(
+          (yield* workflows.get("old")).questions.map((question) => question.name),
+          ["approve"],
+        );
+        // Once a newer one is done, the one left out is listed again.
+        yield* store.runEnded("new", "cancelled", null, null);
+        const after = Option.getOrThrow(yield* Stream.runHead(workflows.watch));
+        assert.isTrue(after.questions.some((question) => question.runId === "old"));
+        assert.isUndefined(after.unlisted);
+      }).pipe(Effect.scoped),
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect(
   "a schedule starts one run when it is due, and one for all the times a restart missed",
   () =>
@@ -3430,13 +3502,14 @@ it.effect("questions carry their kind and runs their tags, and both can be filte
             { kind: "intended", label: "Bug or intended?" },
           ],
         );
+        // Asked at one moment, so in run order.
         assert.deepStrictEqual(
           snapshot.questions.map((question) => [question.runId, question.kind]),
           [
             [feature.runId, "feature"],
             [intended.runId, "intended"],
             [plain.runId, undefined],
-          ],
+          ].toSorted(([left], [right]) => (left! < right! ? -1 : 1)),
         );
         assert.deepStrictEqual(
           [feature, intended, plain].map(

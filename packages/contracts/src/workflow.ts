@@ -261,8 +261,12 @@ export function applyWorkflowRunsUpdate(
     update.questions,
     update.closed.map(workflowQuestionKey),
     workflowQuestionKey,
-  ).sort((left, right) =>
-    left.askedAt === right.askedAt ? 0 : left.askedAt < right.askedAt ? -1 : 1,
+  ).sort(
+    (left, right) =>
+      // As the server orders them, so a question added later sits where a whole list puts it.
+      byText(left.askedAt, right.askedAt) ||
+      byText(left.runId, right.runId) ||
+      byText(left.name, right.name),
   );
   return {
     ...base,
@@ -271,6 +275,8 @@ export function applyWorkflowRunsUpdate(
     ...(update.unlisted === undefined ? {} : { unlisted: update.unlisted }),
   };
 }
+
+const byText = (left: string, right: string) => (left === right ? 0 : left < right ? -1 : 1);
 
 /** What names an open question: one run asks one question of a name at a time. */
 export const workflowQuestionKey = (question: { readonly runId: string; readonly name: string }) =>
@@ -352,6 +358,8 @@ export const WorkflowRunDetail = Schema.Struct({
   run: WorkflowRun,
   steps: Schema.Array(WorkflowStep),
   references: Schema.Array(WorkflowRunReference),
+  /** The questions it has open, for a run the list leaves out. Absent from an older server. */
+  questions: Schema.optional(Schema.Array(WorkflowQuestion)),
 });
 export type WorkflowRunDetail = typeof WorkflowRunDetail.Type;
 

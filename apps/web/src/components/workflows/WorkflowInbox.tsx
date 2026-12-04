@@ -12,6 +12,7 @@ import {
   workflowRunLists,
   type WorkflowQuestionChoice,
   type WorkflowRunNode,
+  withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -273,7 +274,25 @@ export function WorkflowInbox({
   const picks = useRef(0);
   const detailSection = useRef<HTMLElement | null>(null);
 
-  const snapshot = live.data ?? undefined;
+  // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
+  // a run another invoked, or one this scope does not list. Picking a row leaves it.
+  const [named, setNamed] = useState(selectedRunId);
+  const [seenRunId, setSeenRunId] = useState(selectedRunId);
+  if (selectedRunId !== seenRunId) {
+    setSeenRunId(selectedRunId);
+    setNamed(selectedRunId);
+    if (selectedRunId !== null) setReading(true);
+  }
+  // A run the list leaves out is read on its own: the list holds only the newest runs.
+  const lookUp =
+    named !== null && live.data !== null && !live.data.runs.some((run) => run.runId === named);
+  const unlisted = useEnvironmentQuery(
+    lookUp ? serverEnvironment.workflowRun({ environmentId, input: { runId: named } }) : null,
+  );
+  const snapshot =
+    live.data === null || (lookUp && unlisted.data === null && unlisted.error === null)
+      ? undefined
+      : withWorkflowRun(live.data, unlisted.data);
   const allRuns = scope === "all";
   const open = snapshot === undefined ? [] : workflowInboxRows(snapshot);
   const openKeys = new Set(open.map((row) => row.key));
@@ -336,15 +355,6 @@ export function WorkflowInbox({
   const waiting = open.filter((row) => !answered.has(row.key)).length;
   const shownWaiting = allRuns ? 0 : queue.filter((row) => askOpen(row.ask)).length;
   const hiddenWaiting = waiting - shownWaiting;
-  // A run the address comes to name, as from a link, shows as itself, whatever the list holds:
-  // a run another invoked, or one this scope does not list. Picking a row leaves it.
-  const [named, setNamed] = useState(selectedRunId);
-  const [seenRunId, setSeenRunId] = useState(selectedRunId);
-  if (selectedRunId !== seenRunId) {
-    setSeenRunId(selectedRunId);
-    setNamed(selectedRunId);
-    if (selectedRunId !== null) setReading(true);
-  }
   const namedNode = named === null ? undefined : nodeById.get(named);
   // Only once the runs have loaded can a link be said to name none of them.
   const namedMissing = named !== null && snapshot !== undefined && namedNode === undefined;

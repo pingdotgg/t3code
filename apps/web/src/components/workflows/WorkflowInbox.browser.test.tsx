@@ -85,19 +85,25 @@ vi.mock(import("../../state/query"), async (original) => ({
   useEnvironmentQuery: ((request: unknown) =>
     request === null
       ? { data: null, error: null, isPending: false, refresh: vi.fn() }
-      : {
-          data:
-            request === state.live
-              ? state.snapshot
-              : {
-                  run: null,
-                  steps: [],
-                  references: state.references[(request as { runId?: string }).runId ?? ""] ?? [],
-                },
-          error: null,
-          isPending: false,
-          refresh: vi.fn(),
-        }) as never,
+      : request !== state.live &&
+          !state.snapshot.runs.some(
+            (run) => (run as { runId?: string }).runId === (request as { runId?: string }).runId,
+          )
+        ? // The server has no run the list leaves out, as a link to a missing one finds.
+          { data: null, error: "No such run", isPending: false, refresh: vi.fn() }
+        : {
+            data:
+              request === state.live
+                ? state.snapshot
+                : {
+                    run: null,
+                    steps: [],
+                    references: state.references[(request as { runId?: string }).runId ?? ""] ?? [],
+                  },
+            error: null,
+            isPending: false,
+            refresh: vi.fn(),
+          }) as never,
 }));
 vi.mock(import("../../state/use-atom-command"), async (original) => ({
   ...(await original()),
