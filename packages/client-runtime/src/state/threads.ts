@@ -1053,65 +1053,68 @@ export const makeEnvironmentThreadState = Effect.fn("EnvironmentThreadState.make
           continue;
         }
         const pages = held.splice(0);
-        const waiting = yield* Ref.get(awaitingCompletion);
         const result = yield* applyLock.withPermits(1)(
-          SubscriptionRef.modify(
-            state,
-            (
-              latest,
-            ): readonly [
-              ThreadHistoryController.ThreadHistoryLoadEarlierResult,
-              EnvironmentThreadState,
-            ] => {
-              if (!isCurrent(latest)) return [staleResult(latest), latest];
-              if (Option.isNone(latest.data) || latest.status === "deleted")
-                return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
-              let projection = latest.data.value;
-              let history = latest.history;
-              let pageCursor = requestCursor;
-              for (const entry of pages) {
-                const placed = fromGap || entry.detached === true;
-                history =
-                  workAnchorId !== undefined
-                    ? { ...history, expanded: true }
-                    : placed
-                      ? {
-                          ...applyHistoryRangeMeta(
-                            history,
-                            projection.visibleTurnItems,
-                            entry,
-                            pageCursor,
-                          ),
-                          loading: keepPaging,
-                        }
-                      : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
-                projection = mergeOlderSubagentsIntoProjection(
-                  mergeOlderHistoryIntoProjection(
-                    projection,
-                    entry.items,
-                    workAnchorId === undefined
-                      ? undefined
-                      : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
-                    placed,
-                  ),
-                  entry.subagents,
-                );
-                pageCursor = entry.nextCursor ?? pageCursor;
-              }
-              return [
-                { _tag: "loaded" },
-                {
-                  ...latest,
-                  data: Option.some(projection),
-                  status: workAnchorId === undefined && waiting ? "synchronizing" : latest.status,
-                  history,
-                },
-              ];
-            },
-          ),
+          Effect.gen(function* () {
+            const waiting = yield* Ref.get(awaitingCompletion);
+            const applied = yield* SubscriptionRef.modify(
+              state,
+              (
+                latest,
+              ): readonly [
+                ThreadHistoryController.ThreadHistoryLoadEarlierResult,
+                EnvironmentThreadState,
+              ] => {
+                if (!isCurrent(latest)) return [staleResult(latest), latest];
+                if (Option.isNone(latest.data) || latest.status === "deleted")
+                  return [{ _tag: "noop" }, { ...latest, history: EMPTY_THREAD_HISTORY_META }];
+                let projection = latest.data.value;
+                let history = latest.history;
+                let pageCursor = requestCursor;
+                for (const entry of pages) {
+                  const placed = fromGap || entry.detached === true;
+                  history =
+                    workAnchorId !== undefined
+                      ? { ...history, expanded: true }
+                      : placed
+                        ? {
+                            ...applyHistoryRangeMeta(
+                              history,
+                              projection.visibleTurnItems,
+                              entry,
+                              pageCursor,
+                            ),
+                            loading: keepPaging,
+                          }
+                        : { ...applyHistoryPageMeta(history, entry), loading: keepPaging };
+                  projection = mergeOlderSubagentsIntoProjection(
+                    mergeOlderHistoryIntoProjection(
+                      projection,
+                      entry.items,
+                      workAnchorId === undefined
+                        ? undefined
+                        : { anchorId: workAnchorId, nextCursor: entry.nextCursor },
+                      placed,
+                    ),
+                    entry.subagents,
+                  );
+                  pageCursor = entry.nextCursor ?? pageCursor;
+                }
+                return [
+                  { _tag: "loaded" },
+                  {
+                    ...latest,
+                    data: Option.some(projection),
+                    status: workAnchorId === undefined && waiting ? "synchronizing" : latest.status,
+                    history,
+                  },
+                ];
+              },
+            );
+            if (applied._tag === "loaded") yield* remember;
+            return applied;
+          }),
         );
         if (result._tag !== "loaded") return result;
-        yield* applyLock.withPermits(1)(remember);
         if (!keepPaging || page.nextCursor === null) return { _tag: "loaded" } as const;
         if (nextBudget !== null) continuationBudget = nextBudget;
         requestCursor = fetchCursor = page.nextCursor;

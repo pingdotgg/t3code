@@ -2734,7 +2734,10 @@ it.effect("subscribeOrchestrationV2Thread emits text-deltas only when opted in",
     const legacyItems = yield* collect(false);
     const deltaItems = yield* collect(true);
 
-    assert.isTrue(legacyItems.every((item) => item.kind === "event"));
+    assert.deepEqual(
+      legacyItems.map((item) => [item.kind, "sequence" in item ? item.sequence : null]),
+      liveEvents.map((event) => ["event" as const, event.sequence]),
+    );
     assert.deepEqual(
       deltaItems.map((item) => [item.kind, "sequence" in item ? item.sequence : null]),
       [
