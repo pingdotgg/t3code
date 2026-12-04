@@ -3463,7 +3463,16 @@ it.effect("GitVcsDriver names a core.worktree that moves the work tree out of th
     const linked = path.join(root, "linked");
     yield* fileSystem.makeDirectory(cwd);
     yield* runGit(cwd, ["init"]);
-    yield* runGit(cwd, ["commit", "--allow-empty", "-m", "initial"]);
+    yield* runGit(cwd, [
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=test@test.com",
+      "commit",
+      "--allow-empty",
+      "-m",
+      "initial",
+    ]);
     yield* runGit(cwd, ["worktree", "add", "-b", "feature", linked]);
     yield* runGit(cwd, ["config", "--local", "core.worktree", linked]);
     const driver = yield* GitVcsDriver.makeVcsDriverShape();
