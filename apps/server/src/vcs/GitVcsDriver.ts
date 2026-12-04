@@ -17,6 +17,7 @@ import {
   GitCommandError,
   VcsCheckpointStorageError,
   VcsProcessExitError,
+  VcsRepositoryDetectionError,
   VcsUnsupportedOperationError,
   type VcsSwitchRefInput,
   type VcsSwitchRefResult,
@@ -856,7 +857,30 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     );
     if (stdout === null) return null;
     const lines = stdout.replace(/\n$/, "").split("\n");
-    if (lines[0]?.trim() !== "true") return null;
+    if (lines[0]?.trim() !== "true") {
+      const gitDir = yield* gitCommand(vcsProcess, "GitVcsDriver.detectRepository", cwd, [
+        "rev-parse",
+        "--absolute-git-dir",
+      ]);
+      const metadata = gitDir.stdout.replace(/\n$/, "");
+      const metadataReal = yield* fileSystem
+        .realPath(metadata)
+        .pipe(Effect.orElseSucceed(() => metadata));
+      const cwdReal = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => cwd));
+      const relative = path.relative(metadataReal, cwdReal);
+      if (
+        relative === "" ||
+        (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+      ) {
+        return null;
+      }
+      return yield* new VcsRepositoryDetectionError({
+        operation: "GitVcsDriver.detectRepository",
+        cwd,
+        detail:
+          "Git reports that this directory is outside its work tree. Check core.worktree and the GIT_WORK_TREE environment variable.",
+      });
+    }
     // A newline inside a path breaks the line framing; ask for each path on its own.
     if (lines.length !== 3) {
       const root = yield* gitCommand(vcsProcess, "GitVcsDriver.detectRepository", cwd, [

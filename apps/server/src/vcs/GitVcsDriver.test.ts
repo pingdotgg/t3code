@@ -3471,6 +3471,27 @@ it.effect("GitVcsDriver reports no repository for a deleted cwd or a bare reposi
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("GitVcsDriver reports when Git redirects the work tree away from the project", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const root = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-redirected-work-tree-" });
+    const cwd = path.join(root, "project");
+    const other = path.join(root, "other");
+    yield* fileSystem.makeDirectory(cwd);
+    yield* fileSystem.makeDirectory(other);
+    yield* runGit(cwd, ["init"]);
+    yield* runGit(cwd, ["config", "--local", "core.worktree", other]);
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+
+    assert.isNull(yield* driver.detectRepository(path.join(cwd, ".git")));
+    const error = yield* driver.detectRepository(cwd).pipe(Effect.flip);
+    assert.strictEqual(error._tag, "VcsRepositoryDetectionError");
+    assert.include(error.message, "core.worktree");
+    assert.include(error.message, "work tree");
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 // Git outputs CI's Git version cannot produce with a real repository.
 const makeStubbedDriver = Effect.fn("test.makeStubbedDriver")(function* (output: {
   readonly code: number;
