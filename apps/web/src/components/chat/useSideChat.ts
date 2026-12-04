@@ -17,7 +17,6 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import {
   makeUnconfirmedSideChatForks,
-  SIDE_CHAT_LOST_REPLY_RESENDS,
   sideChatHasStarted,
 } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { useRef } from "react";
@@ -150,10 +149,10 @@ export function useSideChat(input: {
           runtimeMode,
           interactionMode: "default",
           createdAt: new Date().toISOString(),
-          lostReplyResends: SIDE_CHAT_LOST_REPLY_RESENDS,
         },
       });
-      if (turn._tag === "Failure") {
+      // A lost reply may hide a message the server accepted; show the side chat, not a draft.
+      if (turn._tag === "Failure" && !isAtomCommandOutcomeUnknown(turn)) {
         reportFailure(turn, m(msg("Could not send the side chat message.")));
         discard();
         return false;

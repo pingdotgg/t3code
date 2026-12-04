@@ -1,4 +1,3 @@
-import { SIDE_CHAT_LOST_REPLY_RESENDS } from "@t3tools/client-runtime/unconfirmed-side-chat-fork";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -8,8 +7,10 @@ const device = vi.hoisted(() => ({
   shells: new Map<string, { latestRun: null; latestUserMessageAt: string | null }>(),
   forkCommands: new Map<string, string>(),
   turnTargets: [] as string[],
-  turnResends: [] as unknown[],
   loseForkReply: true,
+  loseTurnReply: false,
+  deleted: [] as string[],
+  opened: [] as string[],
   ids: 0,
 }));
 
@@ -26,7 +27,9 @@ vi.mock("gt-react-native", () => ({
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => `id-${++device.ids}` }));
 vi.mock("../../i18n/messages", () => ({ m: (text: string) => text }));
 vi.mock("../../components/ui/Dialog", () => ({ alert: vi.fn() }));
-vi.mock("./useOpenLinkedThread", () => ({ useOpenLinkedThread: () => vi.fn() }));
+vi.mock("./useOpenLinkedThread", () => ({
+  useOpenLinkedThread: () => (ref: { threadId: string }) => void device.opened.push(ref.threadId),
+}));
 vi.mock("./threadForkNavigation", () => ({
   waitForThreadShell: async (ref: { threadId: string }) => device.shells.has(ref.threadId),
 }));
@@ -46,14 +49,7 @@ vi.mock("../../state/threads", () => ({
 vi.mock("../../state/use-atom-command", () => ({
   useAtomCommand:
     (command: string) =>
-    async (call: {
-      input: {
-        commandId: string;
-        targetThreadId: string;
-        threadId: string;
-        lostReplyResends?: number;
-      };
-    }) => {
+    async (call: { input: { commandId: string; targetThreadId: string; threadId: string } }) => {
       if (command === "fork") {
         const { commandId, targetThreadId } = call.input;
         if (!device.forkCommands.has(commandId)) {
@@ -62,9 +58,10 @@ vi.mock("../../state/use-atom-command", () => ({
         }
         if (device.loseForkReply) return { _tag: "Failure", cause: Cause.interrupt() };
       }
+      if (command === "delete") device.deleted.push(call.input.threadId);
       if (command === "startTurn") {
         device.turnTargets.push(call.input.threadId);
-        device.turnResends.push(call.input.lostReplyResends);
+        if (device.loseTurnReply) return { _tag: "Failure", cause: Cause.interrupt() };
       }
       return { _tag: "Success", value: undefined };
     },
@@ -92,6 +89,27 @@ describe("useStartSideChat", () => {
 
     expect(device.forkCommands.size).toBe(1);
     expect(device.turnTargets).toEqual([...device.forkCommands.values()]);
-    expect(device.turnResends).toEqual([SIDE_CHAT_LOST_REPLY_RESENDS]);
+  });
+
+  it("opens the side chat whose first message lost its reply instead of restoring the draft", async () => {
+    const source = {
+      environmentId: EnvironmentId.make("environment"),
+      threadId: ThreadId.make("lost-turn-parent"),
+    };
+    const message = { text: "What should we check?", attachments: [], titleSeed: "Check" };
+    const settings = {
+      runtimeMode: "full-access",
+      modelSelection: { instanceId: "replay", model: "replay" },
+    } as unknown as Parameters<ReturnType<typeof useStartSideChat>>[2];
+    device.loseForkReply = false;
+    device.loseTurnReply = true;
+    device.turnTargets = [];
+    device.opened = [];
+
+    const { useStartSideChat } = await import("./useStartSideChat");
+    expect(await useStartSideChat()(source, message, settings)).toBe(true);
+
+    expect(device.opened).toEqual(device.turnTargets);
+    expect(device.deleted).toEqual([]);
   });
 });

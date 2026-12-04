@@ -68,10 +68,3 @@ export function makeUnconfirmedSideChatForks(storage: () => UnconfirmedSideChatF
 
   return { write, readReusable };
 }
-
-/**
- * A side chat's first message rides out this many lost replies, each on a new socket and
- * however long the reconnect takes. Its command id stays the same, so the server confirms the
- * exact message from its receipt instead of applying it twice.
- */
-export const SIDE_CHAT_LOST_REPLY_RESENDS = 10;
