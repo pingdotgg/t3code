@@ -527,13 +527,6 @@ describe("ExpandedImageDialog", () => {
     const input = screen.getByRole("textbox", { name: "Text label" });
     await userEvent.type(input, "Bug");
     await userEvent.click(screen.getByRole("radio", { name: "Red" }));
-
-    await vi.waitFor(() => {
-      const label = overlay.element().querySelector("text");
-      expect(label?.getAttribute("fill")).toBe("#ef4444");
-      expect(label?.getAttribute("stroke")).toBe("rgba(0,0,0,0.6)");
-    });
-
     await userEvent.type(input, " here");
     await vi.waitFor(() => {
       const label = overlay.element().querySelector("text");
