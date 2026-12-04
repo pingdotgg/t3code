@@ -146,6 +146,35 @@ it.effect("asks to list again when the rest of a large page expired or names ano
     yield* TestClock.adjust("11 minutes");
     const expired = yield* pages.list({ cwd, cursor }, agent.fetch).pipe(Effect.flip);
     assert.strictEqual(expired.message, "The ACP session list expired. List sessions again.");
-    assert.deepStrictEqual(agent.requested, [undefined]);
+    yield* pages.list({ cwd }, agent.fetch);
+    const pruned = yield* pages.list({ cwd, cursor }, agent.fetch).pipe(Effect.flip);
+    assert.strictEqual(pruned.message, "The ACP session list expired. List sessions again.");
+    assert.deepStrictEqual(agent.requested, [undefined, undefined]);
   }).pipe(Effect.provide(NodeCrypto.layer)),
+);
+
+it.effect.each([15, 16])(
+  "serves the rest of a large page after $0 newer lists only while it is kept",
+  (newerLists) =>
+    Effect.gen(function* () {
+      const pages = yield* makeAcpRegistrySessionPages;
+      const agent = makeAgent({ "": agentPage(range(1, 257), null) });
+      const first = yield* pages.list({ cwd }, agent.fetch);
+      yield* Effect.repeat(pages.list({ cwd }, agent.fetch), { times: newerLists - 1 });
+      const rest = yield* pages
+        .list({ cwd, cursor: first.nextCursor ?? "" }, agent.fetch)
+        .pipe(Effect.result);
+      if (newerLists < 16) {
+        assert.deepStrictEqual(
+          rest._tag === "Success" && rest.success.sessions.map(({ sessionId }) => sessionId),
+          ["native-257"],
+        );
+      } else {
+        assert.strictEqual(
+          rest._tag === "Failure" && rest.failure.message,
+          "The ACP session list expired. List sessions again.",
+        );
+      }
+      assert.deepStrictEqual(agent.requested, Array(newerLists + 1).fill(undefined));
+    }).pipe(Effect.provide(NodeCrypto.layer)),
 );
