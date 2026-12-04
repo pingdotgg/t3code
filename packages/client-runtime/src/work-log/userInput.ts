@@ -46,6 +46,14 @@ export function getQuestionTextPreview(answer: UserInputAttachmentAnswerPayload)
     .join(" · ");
 }
 
+export function getQuestionAnswerNote(
+  answer: UserInputAttachmentAnswerPayload,
+  id: string,
+): string {
+  const notes = answer.notesByQuestionId;
+  return notes && Object.hasOwn(notes, id) ? getQuestionAnswerText(notes[id]) : "";
+}
+
 export function getQuestionAnswerPreview(
   answer: UserInputAttachmentAnswerPayload,
   questions?: ReadonlyArray<AnsweredQuestion>,

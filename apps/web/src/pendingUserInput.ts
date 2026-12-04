@@ -50,10 +50,10 @@ export function answerContextRecords(
   ];
 }
 
-export function projectPendingUserInputAnswer(
-  answer: unknown,
+export function projectPendingUserInputAnswer<T>(
+  answer: T,
   records: ReadonlyArray<AnswerContextRecord>,
-) {
+): T | string {
   if (typeof answer !== "string" || records.length === 0) return answer;
   const recordsById = new Map(records.map((record) => [record.contextId, record]));
   return replaceComposerContextReferences(answer, (reference) => {

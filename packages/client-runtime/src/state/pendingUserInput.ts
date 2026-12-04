@@ -5,6 +5,7 @@ export interface PendingUserInputQuestion {
   readonly multiSelect?: boolean | undefined;
   readonly minSelections?: number | undefined;
   readonly allowCustomAnswer?: boolean | undefined;
+  readonly supportsNote?: boolean | undefined;
   readonly initialAnswer?: string | undefined;
   readonly required?: boolean | undefined;
 }
@@ -69,20 +70,25 @@ export function resolvePendingUserInputAnswer(
     question.multiSelect === true &&
     question.required === true &&
     question.minSelections !== undefined;
+  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   const customAnswer =
     question.allowCustomAnswer === false
       ? null
       : question.initialAnswer !== undefined
         ? (draft?.customAnswer ?? null)
         : normalizeDraftAnswer(draft?.customAnswer);
-  if (customAnswer !== null && customAnswer.length > 0 && !selectionsRequired) {
+  if (
+    customAnswer !== null &&
+    customAnswer.length > 0 &&
+    !selectionsRequired &&
+    (!question.supportsNote || selectedOptionValues.length === 0)
+  ) {
     return customAnswer;
   }
   if (question.required === false && question.options.length === 0) {
     return "";
   }
 
-  const selectedOptionValues = normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   const fallback =
     customAnswer ??
     (question.allowCustomAnswer !== false && (draft?.attachmentCount ?? 0) > 0 ? "" : null);
@@ -108,7 +114,8 @@ export function setPendingUserInputCustomAnswer(
   }
 
   const selectedOptionValues =
-    question.initialAnswer !== undefined || customAnswer.trim().length > 0
+    !question.supportsNote &&
+    (question.initialAnswer !== undefined || customAnswer.trim().length > 0)
       ? undefined
       : normalizeSelectedOptionValues(question, draft?.selectedOptionValues);
   return {
@@ -122,7 +129,11 @@ export function isPendingUserInputOptionSelected(
   draft: PendingUserInputDraftAnswer | undefined,
   optionValue: string,
 ): boolean {
-  if (question.allowCustomAnswer !== false && normalizeDraftAnswer(draft?.customAnswer)) {
+  if (
+    !question.supportsNote &&
+    question.allowCustomAnswer !== false &&
+    normalizeDraftAnswer(draft?.customAnswer)
+  ) {
     return false;
   }
 
@@ -146,6 +157,7 @@ export function togglePendingUserInputOptionSelection(
     return draft ?? {};
   }
 
+  const customAnswer = question.supportsNote ? (draft?.customAnswer ?? "") : "";
   if (question.multiSelect) {
     const selectedOptionValues = normalizeSelectedOptionValues(
       question,
@@ -156,7 +168,7 @@ export function togglePendingUserInputOptionSelection(
       : [...selectedOptionValues, resolvedOptionValue];
 
     return {
-      customAnswer: "",
+      customAnswer,
       ...(nextSelectedOptionValues.length > 0
         ? { selectedOptionValues: nextSelectedOptionValues }
         : {}),
@@ -164,8 +176,10 @@ export function togglePendingUserInputOptionSelection(
   }
 
   return {
-    customAnswer: "",
-    selectedOptionValues: [resolvedOptionValue],
+    customAnswer,
+    ...(question.supportsNote && isPendingUserInputOptionSelected(question, draft, optionValue)
+      ? {}
+      : { selectedOptionValues: [resolvedOptionValue] }),
   };
 }
 
@@ -190,4 +204,20 @@ export function buildPendingUserInputAnswers(
   }
 
   return Object.fromEntries(entries);
+}
+
+export function buildPendingUserInputNotes(
+  questions: ReadonlyArray<PendingUserInputQuestion>,
+  drafts: Record<string, PendingUserInputDraftAnswer>,
+): Record<string, string> {
+  const notes: Array<[string, string]> = [];
+  for (const question of questions) {
+    if (!question.supportsNote || question.allowCustomAnswer === false) continue;
+    const draft = drafts[question.id];
+    const note = normalizeDraftAnswer(draft?.customAnswer);
+    if (note && normalizeSelectedOptionValues(question, draft?.selectedOptionValues).length > 0) {
+      notes.push([question.id, note]);
+    }
+  }
+  return Object.fromEntries(notes);
 }
