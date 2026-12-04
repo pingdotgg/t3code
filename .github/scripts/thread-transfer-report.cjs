@@ -4,8 +4,35 @@ const path = require("node:path");
 const ARTIFACT_NAME = "thread-transfer-results";
 const RESULT_FILE = "thread-transfer-result.json";
 const SCENARIOS_FILE = "thread-transfer-scenarios.json";
+const WIRE_ARTIFACT_NAME = "wire-transfer-benchmark-results";
+const WIRE_RESULT_FILE = "wire-transfer-benchmark.json";
+const CLIENT_WIRE_ARTIFACT_NAME = "client-wire-benchmark-results";
+const CLIENT_WIRE_RESULT_FILE = "client-wire-benchmark.json";
 const COMMENT_MARKER = "<!-- t3-thread-transfer-report -->";
 const PROVIDERS = ["codex", "claudeAgent"];
+const WIRE_MODES = ["remote", "desktop-local"];
+const WIRE_TRANSPORTS = ["http-get", "http-post", "http-sse", "ws"];
+const WIRE_BYTE_TOTAL_KEYS = [
+  "rxWireBytes",
+  "txWireBytes",
+  "totalWireBytes",
+  "rxDecodedBytes",
+  "txDecodedBytes",
+  "totalDecodedBytes",
+];
+const WIRE_CEILING_KEYS = ["totalWireBytes", "totalDecodedBytes"];
+const WIRE_SCENARIO_KEYS = [
+  "bucket",
+  "id",
+  "label",
+  "transport",
+  ...WIRE_BYTE_TOTAL_KEYS,
+  "rxMessages",
+  "txMessages",
+  "ceiling",
+];
+const WIRE_BUCKET_KEYS = ["id", "label", "weight", "raw", "weighted", "scenarios"];
+const CLIENT_WIRE_METRIC_KEYS = ["id", "label", "unit", "observed", "ceiling"];
 const OBSERVED_KEYS = [
   "totalWireBytes",
   "threadSnapshotWireBytes",
@@ -34,7 +61,11 @@ const SCENARIO_ROW_KEYS = ["phase", "metric", "unit", "observed", "ceiling"];
 // These labels come from the PR and reach a comment the bot posts: no markup, links or mentions.
 // GitHub still links plain text such as `GH-26`, so they are rendered as code spans.
 const SCENARIO_LABEL = /^[A-Za-z0-9][A-Za-z0-9 ,-]{0,79}$/;
+const IDENTIFIER_LABEL = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const MAX_SCENARIO_ROWS = 100;
+const MAX_WIRE_BUCKETS = 20;
+const MAX_WIRE_SCENARIOS_PER_BUCKET = 50;
+const MAX_CLIENT_WIRE_METRICS = 50;
 
 function resultShaMarker(sha) {
   return `<!-- t3-thread-transfer-result-sha:${sha} -->`;
@@ -127,17 +158,152 @@ function validateScenarios(value) {
   return value;
 }
 
+function assertByteTotals(value, label) {
+  assertExactKeys(value, WIRE_BYTE_TOTAL_KEYS, label);
+  for (const key of WIRE_BYTE_TOTAL_KEYS) {
+    assertMetric(value[key], `${label}.${key}`);
+  }
+}
+
+function assertWireCeiling(value, label) {
+  assertExactKeys(value, WIRE_CEILING_KEYS, label);
+  for (const key of WIRE_CEILING_KEYS) {
+    assertMetric(value[key], `${label}.${key}`);
+  }
+}
+
+function validateWireBenchmark(value) {
+  assertExactKeys(value, ["schemaVersion", "modes"], "wireBenchmark");
+  if (value.schemaVersion !== 1) {
+    throw new Error("wireBenchmark.schemaVersion must be 1");
+  }
+  assertExactKeys(value.modes, WIRE_MODES, "wireBenchmark.modes");
+  for (const mode of WIRE_MODES) {
+    const modeLabel = `wireBenchmark.modes.${mode}`;
+    const summary = value.modes[mode];
+    assertExactKeys(summary, ["mode", "buckets", "composite"], modeLabel);
+    if (summary.mode !== mode) {
+      throw new Error(`${modeLabel}.mode must equal ${mode}`);
+    }
+    assertExactKeys(
+      summary.composite,
+      [...WIRE_BYTE_TOTAL_KEYS, "ceiling"],
+      `${modeLabel}.composite`,
+    );
+    for (const key of WIRE_BYTE_TOTAL_KEYS) {
+      assertMetric(summary.composite[key], `${modeLabel}.composite.${key}`);
+    }
+    assertWireCeiling(summary.composite.ceiling, `${modeLabel}.composite.ceiling`);
+
+    if (!Array.isArray(summary.buckets) || summary.buckets.length > MAX_WIRE_BUCKETS) {
+      throw new Error(`${modeLabel}.buckets must list at most ${MAX_WIRE_BUCKETS} buckets`);
+    }
+    const seenBuckets = new Set();
+    const seenScenarios = new Set();
+    for (const [bucketIndex, bucket] of summary.buckets.entries()) {
+      const bucketLabel = `${modeLabel}.buckets[${bucketIndex}]`;
+      assertExactKeys(bucket, WIRE_BUCKET_KEYS, bucketLabel);
+      if (typeof bucket.id !== "string" || !IDENTIFIER_LABEL.test(bucket.id)) {
+        throw new Error(`${bucketLabel}.id must be a short lowercase identifier`);
+      }
+      if (seenBuckets.has(bucket.id)) {
+        throw new Error(`${bucketLabel}.id repeats an earlier bucket`);
+      }
+      seenBuckets.add(bucket.id);
+      if (typeof bucket.label !== "string" || !SCENARIO_LABEL.test(bucket.label)) {
+        throw new Error(`${bucketLabel}.label must be a short plain label`);
+      }
+      if (!Number.isSafeInteger(bucket.weight) || bucket.weight <= 0 || bucket.weight > 1_000) {
+        throw new Error(`${bucketLabel}.weight must be a positive safe integer up to 1,000`);
+      }
+      assertByteTotals(bucket.raw, `${bucketLabel}.raw`);
+      assertByteTotals(bucket.weighted, `${bucketLabel}.weighted`);
+
+      if (
+        !Array.isArray(bucket.scenarios) ||
+        bucket.scenarios.length > MAX_WIRE_SCENARIOS_PER_BUCKET
+      ) {
+        throw new Error(
+          `${bucketLabel}.scenarios must list at most ${MAX_WIRE_SCENARIOS_PER_BUCKET} scenarios`,
+        );
+      }
+      for (const [scenarioIndex, scenario] of bucket.scenarios.entries()) {
+        const sLabel = `${bucketLabel}.scenarios[${scenarioIndex}]`;
+        assertExactKeys(scenario, WIRE_SCENARIO_KEYS, sLabel);
+        if (scenario.bucket !== bucket.id) {
+          throw new Error(`${sLabel}.bucket must match parent bucket id`);
+        }
+        if (typeof scenario.id !== "string" || !IDENTIFIER_LABEL.test(scenario.id)) {
+          throw new Error(`${sLabel}.id must be a short lowercase identifier`);
+        }
+        if (seenScenarios.has(scenario.id)) {
+          throw new Error(`${sLabel}.id repeats an earlier scenario`);
+        }
+        seenScenarios.add(scenario.id);
+        if (typeof scenario.label !== "string" || !SCENARIO_LABEL.test(scenario.label)) {
+          throw new Error(`${sLabel}.label must be a short plain label`);
+        }
+        if (!WIRE_TRANSPORTS.includes(scenario.transport)) {
+          throw new Error(`${sLabel}.transport is not supported`);
+        }
+        for (const key of WIRE_BYTE_TOTAL_KEYS) {
+          assertMetric(scenario[key], `${sLabel}.${key}`);
+        }
+        assertMetric(scenario.rxMessages, `${sLabel}.rxMessages`);
+        assertMetric(scenario.txMessages, `${sLabel}.txMessages`);
+        assertWireCeiling(scenario.ceiling, `${sLabel}.ceiling`);
+      }
+    }
+  }
+  return value;
+}
+
+function validateClientWireBenchmark(value) {
+  assertExactKeys(value, ["schemaVersion", "metrics"], "clientWireBenchmark");
+  if (value.schemaVersion !== 1) {
+    throw new Error("clientWireBenchmark.schemaVersion must be 1");
+  }
+  if (!Array.isArray(value.metrics) || value.metrics.length > MAX_CLIENT_WIRE_METRICS) {
+    throw new Error(
+      `clientWireBenchmark.metrics must list at most ${MAX_CLIENT_WIRE_METRICS} metrics`,
+    );
+  }
+  const seen = new Set();
+  for (const [index, metric] of value.metrics.entries()) {
+    const label = `clientWireBenchmark.metrics[${index}]`;
+    assertExactKeys(metric, CLIENT_WIRE_METRIC_KEYS, label);
+    if (typeof metric.id !== "string" || !IDENTIFIER_LABEL.test(metric.id)) {
+      throw new Error(`${label}.id must be a short lowercase identifier`);
+    }
+    if (seen.has(metric.id)) {
+      throw new Error(`${label}.id repeats an earlier metric`);
+    }
+    seen.add(metric.id);
+    if (typeof metric.label !== "string" || !SCENARIO_LABEL.test(metric.label)) {
+      throw new Error(`${label}.label must be a short plain label`);
+    }
+    if (metric.unit !== "bytes" && metric.unit !== "count") {
+      throw new Error(`${label}.unit must be bytes or count`);
+    }
+    assertMetric(metric.observed, `${label}.observed`);
+    assertMetric(metric.ceiling, `${label}.ceiling`);
+  }
+  return value;
+}
+
 function scenarioKey(row) {
   return `${row.phase}|${row.metric}`;
 }
 
-function readArtifactFile(directory, name, validate) {
+function readArtifactFile(directory, name, validate, maxBytes = 64 * 1_024) {
   if (!directory) return undefined;
   const file = path.join(directory, name);
   if (!fs.existsSync(file)) return undefined;
   const stat = fs.lstatSync(file);
-  if (!stat.isFile() || stat.size > 64 * 1_024) {
-    throw new Error(`${name} must be a regular file smaller than 64 KiB`);
+  if (!stat.isFile() || stat.size > maxBytes) {
+    throw new Error(
+      `${name} must be a regular file smaller than ${Math.round(maxBytes / 1024)} KiB`,
+    );
   }
   return validate(JSON.parse(fs.readFileSync(file, "utf8")));
 }
@@ -149,6 +315,14 @@ function readResult(directory) {
 // Older runs upload only the result file, so a run without scenarios is still a valid run.
 function readScenarios(directory) {
   return readArtifactFile(directory, SCENARIOS_FILE, validateScenarios);
+}
+
+function readWireBenchmark(directory) {
+  return readArtifactFile(directory, WIRE_RESULT_FILE, validateWireBenchmark, 128 * 1_024);
+}
+
+function readClientWireBenchmark(directory) {
+  return readArtifactFile(directory, CLIENT_WIRE_RESULT_FILE, validateClientWireBenchmark);
 }
 
 function formatBytes(bytes) {
@@ -262,55 +436,248 @@ function renderScenarios(current, baseline, ceilingChanges) {
   };
 }
 
+function wireModeLabel(mode) {
+  return mode === "remote" ? "Remote" : "Desktop local";
+}
+
+function isWireScenarioChangeNotable(mode, current, before) {
+  if (!before) return false;
+  if (current.totalDecodedBytes !== before.totalDecodedBytes) return true;
+  const wireDelta = Math.abs(current.totalWireBytes - before.totalWireBytes);
+  if (mode === "desktop-local") return wireDelta > 0;
+  // Remote permessage-deflate / gzip fluctuates slightly across runs; surface real shifts only.
+  return wireDelta > Math.max(64, Math.round(before.totalWireBytes * 0.01));
+}
+
+function renderWireBenchmark(current, baseline, ceilingChanges) {
+  if (!current) return { lines: [], failed: false };
+  const compositeRows = [];
+  const rxTxLines = [];
+  const bucketRows = [];
+  const allScenarios = [];
+  const notableScenarios = [];
+  let failed = false;
+  let withoutBaseline = 0;
+
+  for (const mode of WIRE_MODES) {
+    const modeCurrent = current.modes[mode];
+    const modeBaseline = baseline?.modes[mode];
+    const modeName = wireModeLabel(mode);
+    const comp = modeCurrent.composite;
+    const baseComp = modeBaseline?.composite;
+    const wirePass = comp.totalWireBytes <= comp.ceiling.totalWireBytes;
+    const decodedPass = comp.totalDecodedBytes <= comp.ceiling.totalDecodedBytes;
+    failed ||= !wirePass || !decodedPass;
+
+    compositeRows.push(
+      `| ${modeName} | Composite wire (RX + TX) | ${baseComp === undefined ? "—" : formatBytes(baseComp.totalWireBytes)} | ${formatBytes(comp.totalWireBytes)} | ${formatImpact(comp.totalWireBytes, baseComp?.totalWireBytes, "bytes")} | ${formatBytes(comp.ceiling.totalWireBytes)} | ${wirePass ? "✅" : "❌"} |`,
+    );
+    compositeRows.push(
+      `| ${modeName} | Composite decoded | ${baseComp === undefined ? "—" : formatBytes(baseComp.totalDecodedBytes)} | ${formatBytes(comp.totalDecodedBytes)} | ${formatImpact(comp.totalDecodedBytes, baseComp?.totalDecodedBytes, "bytes")} | ${formatBytes(comp.ceiling.totalDecodedBytes)} | ${decodedPass ? "✅" : "❌"} |`,
+    );
+    rxTxLines.push(
+      `${modeName} RX / TX: ${formatBytes(comp.rxWireBytes)} / ${formatBytes(comp.txWireBytes)}`,
+    );
+
+    if (baseComp && baseComp.ceiling.totalWireBytes !== comp.ceiling.totalWireBytes) {
+      ceilingChanges.push(
+        `- ${modeName} composite wire: ${formatBytes(baseComp.ceiling.totalWireBytes)} → ${formatBytes(comp.ceiling.totalWireBytes)}`,
+      );
+    }
+    if (baseComp && baseComp.ceiling.totalDecodedBytes !== comp.ceiling.totalDecodedBytes) {
+      ceilingChanges.push(
+        `- ${modeName} composite decoded: ${formatBytes(baseComp.ceiling.totalDecodedBytes)} → ${formatBytes(comp.ceiling.totalDecodedBytes)}`,
+      );
+    }
+
+    const baselineBuckets = new Map((modeBaseline?.buckets ?? []).map((b) => [b.id, b]));
+    const baselineScenarios = new Map(
+      (modeBaseline?.buckets ?? []).flatMap((b) => b.scenarios.map((s) => [s.id, s])),
+    );
+
+    for (const bucket of modeCurrent.buckets) {
+      const beforeBucket = baselineBuckets.get(bucket.id);
+      bucketRows.push(
+        `| ${modeName} | \`${bucket.label}\` (${bucket.weight}x) | ${beforeBucket === undefined ? "—" : formatBytes(beforeBucket.weighted.totalWireBytes)} | ${formatBytes(bucket.weighted.totalWireBytes)} | ${formatImpact(bucket.weighted.totalWireBytes, beforeBucket?.weighted.totalWireBytes, "bytes")} | ${formatBytes(bucket.weighted.rxWireBytes)} / ${formatBytes(bucket.weighted.txWireBytes)} |`,
+      );
+
+      for (const scenario of bucket.scenarios) {
+        const before = baselineScenarios.get(scenario.id);
+        const sWirePass = scenario.totalWireBytes <= scenario.ceiling.totalWireBytes;
+        const sDecodedPass = scenario.totalDecodedBytes <= scenario.ceiling.totalDecodedBytes;
+        const pass = sWirePass && sDecodedPass;
+        failed ||= !pass;
+        if (before === undefined) withoutBaseline += 1;
+
+        const line = `| ${modeName} | \`${scenario.label}\` | ${before === undefined ? "—" : formatBytes(before.totalWireBytes)} | ${formatBytes(scenario.totalWireBytes)} (${formatBytes(scenario.rxWireBytes)}/${formatBytes(scenario.txWireBytes)}) | ${formatImpact(scenario.totalWireBytes, before?.totalWireBytes, "bytes")} | ${formatBytes(scenario.totalDecodedBytes)} | ${formatBytes(scenario.ceiling.totalWireBytes)} | ${pass ? "✅" : "❌"} |`;
+        allScenarios.push(line);
+        if (!pass || isWireScenarioChangeNotable(mode, scenario, before)) {
+          notableScenarios.push(line);
+        }
+        if (before && before.ceiling.totalWireBytes !== scenario.ceiling.totalWireBytes) {
+          ceilingChanges.push(
+            `- ${modeName} \`${scenario.id}\` wire: ${formatBytes(before.ceiling.totalWireBytes)} → ${formatBytes(scenario.ceiling.totalWireBytes)}`,
+          );
+        }
+        if (before && before.ceiling.totalDecodedBytes !== scenario.ceiling.totalDecodedBytes) {
+          ceilingChanges.push(
+            `- ${modeName} \`${scenario.id}\` decoded: ${formatBytes(before.ceiling.totalDecodedBytes)} → ${formatBytes(scenario.ceiling.totalDecodedBytes)}`,
+          );
+        }
+      }
+    }
+  }
+
+  const scenarioHeader = [
+    "| Mode | Scenario | Main wire | This PR (RX/TX) | Wire impact | Decoded | Wire ceiling | |",
+    "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
+  ];
+  const compared = allScenarios.length - withoutBaseline;
+  const scenarioSummary = !baseline
+    ? `No \`main\` baseline exists yet for these ${allScenarios.length} wire scenarios.`
+    : [
+        notableScenarios.length > 0
+          ? `${notableScenarios.length} of ${allScenarios.length} wire scenarios changed or failed.`
+          : `${compared === allScenarios.length ? "All " : ""}${compared} wire scenarios match \`main\`.`,
+        ...(withoutBaseline > 0 ? [`${withoutBaseline} have no \`main\` baseline.`] : []),
+      ].join(" ");
+
+  return {
+    failed,
+    lines: [
+      "### Wire transfer benchmark (RX + TX)",
+      "",
+      "| Mode | Metric | Main baseline | This PR | Impact | PR ceiling | |",
+      "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+      ...compositeRows,
+      "",
+      `${rxTxLines.join(" · ")}`,
+      "",
+      scenarioSummary,
+      ...(notableScenarios.length > 0 ? ["", ...scenarioHeader, ...notableScenarios] : []),
+      "",
+      "<details>",
+      `<summary>Weighted session buckets and all ${allScenarios.length} wire scenarios</summary>`,
+      "",
+      "| Mode | Bucket | Main weighted wire | This PR weighted | Impact | RX / TX |",
+      "| --- | --- | ---: | ---: | ---: | ---: |",
+      ...bucketRows,
+      "",
+      ...scenarioHeader,
+      ...allScenarios,
+      "",
+      "</details>",
+      "",
+    ],
+  };
+}
+
+function renderClientWireBenchmark(current, baseline, ceilingChanges) {
+  if (!current) return { lines: [], failed: false };
+  const baselineById = new Map((baseline?.metrics ?? []).map((metric) => [metric.id, metric]));
+  const rows = [];
+  let failed = false;
+
+  for (const metric of current.metrics) {
+    const before = baselineById.get(metric.id);
+    const beforeObserved = before?.unit === metric.unit ? before.observed : undefined;
+    const pass = metric.observed <= metric.ceiling;
+    failed ||= !pass;
+    rows.push(
+      `| \`${metric.label}\` | ${beforeObserved === undefined ? "—" : formatValue(beforeObserved, metric.unit)} | ${formatValue(metric.observed, metric.unit)} | ${formatImpact(metric.observed, beforeObserved, metric.unit)} | ${formatValue(metric.ceiling, metric.unit)} | ${pass ? "✅" : "❌"} |`,
+    );
+    if (beforeObserved !== undefined && before.ceiling !== metric.ceiling) {
+      ceilingChanges.push(
+        `- Client \`${metric.id}\`: ${formatValue(before.ceiling, metric.unit)} → ${formatValue(metric.ceiling, metric.unit)}`,
+      );
+    }
+  }
+
+  return {
+    failed,
+    lines: [
+      "### Client wire efficiency",
+      "",
+      ...(!baseline
+        ? ["No `main` baseline exists yet for client wire efficiency metrics.", ""]
+        : []),
+      "| Metric | Main baseline | This PR | Impact | PR ceiling | |",
+      "| --- | ---: | ---: | ---: | ---: | --- |",
+      ...rows,
+      "",
+    ],
+  };
+}
+
 function renderComment(input) {
   const current = input.current;
   const baseline = input.baseline;
-  const comparable = baseline !== undefined && sameScenario(current.scenario, baseline.scenario);
+  const comparable =
+    current !== undefined &&
+    baseline !== undefined &&
+    sameScenario(current.scenario, baseline.scenario);
   const rows = [];
   const ceilingChanges = [];
   let failed = false;
 
-  for (const provider of PROVIDERS) {
-    for (const metric of METRICS) {
-      const observed = current.providers[provider].observed[metric.key];
-      const ceiling = current.providers[provider].ceiling[metric.key];
-      const baselineObserved = comparable
-        ? baseline.providers[provider].observed[metric.key]
-        : undefined;
-      const pass = observed <= ceiling;
-      failed ||= !pass;
-      rows.push(
-        `| ${providerLabel(provider)} | ${metric.label} | ${baselineObserved === undefined ? "—" : formatValue(baselineObserved, metric.kind)} | ${formatValue(observed, metric.kind)} | ${formatImpact(observed, baselineObserved, metric.kind)} | ${formatValue(ceiling, metric.kind)} | ${pass ? "✅" : "❌"} |`,
-      );
-
-      if (comparable && baseline.providers[provider].ceiling[metric.key] !== ceiling) {
-        ceilingChanges.push(
-          `- ${providerLabel(provider)} ${metric.label}: ${formatValue(baseline.providers[provider].ceiling[metric.key], metric.kind)} → ${formatValue(ceiling, metric.kind)}`,
+  if (current) {
+    for (const provider of PROVIDERS) {
+      for (const metric of METRICS) {
+        const observed = current.providers[provider].observed[metric.key];
+        const ceiling = current.providers[provider].ceiling[metric.key];
+        const baselineObserved = comparable
+          ? baseline.providers[provider].observed[metric.key]
+          : undefined;
+        const pass = observed <= ceiling;
+        failed ||= !pass;
+        rows.push(
+          `| ${providerLabel(provider)} | ${metric.label} | ${baselineObserved === undefined ? "—" : formatValue(baselineObserved, metric.kind)} | ${formatValue(observed, metric.kind)} | ${formatImpact(observed, baselineObserved, metric.kind)} | ${formatValue(ceiling, metric.kind)} | ${pass ? "✅" : "❌"} |`,
         );
+
+        if (comparable && baseline.providers[provider].ceiling[metric.key] !== ceiling) {
+          ceilingChanges.push(
+            `- ${providerLabel(provider)} ${metric.label}: ${formatValue(baseline.providers[provider].ceiling[metric.key], metric.kind)} → ${formatValue(ceiling, metric.kind)}`,
+          );
+        }
       }
     }
   }
+
   const scenarios = renderScenarios(
     input.currentScenarios,
     input.baselineScenarios,
     ceilingChanges,
   );
-  failed ||= scenarios.failed;
+  const wire = renderWireBenchmark(input.currentWire, input.baselineWire, ceilingChanges);
+  const clientWire = renderClientWireBenchmark(
+    input.currentClientWire,
+    input.baselineClientWire,
+    ceilingChanges,
+  );
+  failed ||= scenarios.failed || wire.failed || clientWire.failed;
 
-  const baselineLink = input.baselineRun
-    ? `[\`${input.baselineRun.sha.slice(0, 7)}\`](${input.baselineRun.url})`
+  const effectiveBaselineRun =
+    input.baselineRun ?? input.baselineWireRun ?? input.baselineClientWireRun;
+  const baselineLink = effectiveBaselineRun
+    ? `[\`${effectiveBaselineRun.sha.slice(0, 7)}\`](${effectiveBaselineRun.url})`
     : "unavailable";
   const currentLink = `[\`${input.currentRun.sha.slice(0, 7)}\`](${input.currentRun.url})`;
   const notices = [];
-  if (!baseline) {
-    notices.push(
-      "> ℹ️ No successful `main` baseline artifact is available yet. This run establishes the initial measurement.",
-    );
-  } else if (!comparable) {
-    notices.push(
-      "> ⚠️ The thread fixture changed, so impact percentages are not directly comparable to the `main` baseline.",
-    );
-  } else if (!input.baselineRun.matchesBase) {
+  if (current) {
+    if (!baseline) {
+      notices.push(
+        "> ℹ️ No successful `main` baseline artifact is available yet. This run establishes the initial measurement.",
+      );
+    } else if (!comparable) {
+      notices.push(
+        "> ⚠️ The thread fixture changed, so impact percentages are not directly comparable to the `main` baseline.",
+      );
+    } else if (!input.baselineRun.matchesBase) {
+      notices.push(
+        "> ℹ️ The exact PR base did not have a successful artifact. Baseline uses the latest successful `main` measurement shown below.",
+      );
+    }
+  } else if (effectiveBaselineRun && !effectiveBaselineRun.matchesBase) {
     notices.push(
       "> ℹ️ The exact PR base did not have a successful artifact. Baseline uses the latest successful `main` measurement shown below.",
     );
@@ -331,24 +698,34 @@ function renderComment(input) {
       : "✅ Thread transfer remains within every enforced ceiling.",
     ...(notices.length > 0 ? ["", ...notices] : []),
     "",
-    "| Provider | Metric | Main baseline | This PR | Impact | PR ceiling | |",
-    "| --- | --- | ---: | ---: | ---: | ---: | --- |",
-    ...rows,
-    "",
+    ...(current
+      ? [
+          "| Provider | Metric | Main baseline | This PR | Impact | PR ceiling | |",
+          "| --- | --- | ---: | ---: | ---: | ---: | --- |",
+          ...rows,
+          "",
+        ]
+      : []),
     ...scenarios.lines,
+    ...wire.lines,
+    ...clientWire.lines,
     `Baseline: ${baselineLink} · PR result: ${currentLink} · Source CI: ${input.currentRun.conclusion}`,
-    "",
-    "<details>",
-    "<summary>Scenario and decoded snapshot size</summary>",
-    "",
-    `${current.scenario.historyTurns} historical turns, ${current.scenario.historyCommandToolsPerTurn} command tools per turn, ${formatBytes(current.scenario.historyMcpResultBytes)} retained MCP result per historical turn, and a ${formatBytes(current.scenario.measuredMcpResultBytes)} retained result in the measured turn.`,
-    "",
-    ...PROVIDERS.map(
-      (provider) =>
-        `- ${providerLabel(provider)} decoded thread snapshot: ${formatBytes(current.providers[provider].observed.threadSnapshotDecodedBytes)}`,
-    ),
-    "",
-    "</details>",
+    ...(current
+      ? [
+          "",
+          "<details>",
+          "<summary>Scenario and decoded snapshot size</summary>",
+          "",
+          `${current.scenario.historyTurns} historical turns, ${current.scenario.historyCommandToolsPerTurn} command tools per turn, ${formatBytes(current.scenario.historyMcpResultBytes)} retained MCP result per historical turn, and a ${formatBytes(current.scenario.measuredMcpResultBytes)} retained result in the measured turn.`,
+          "",
+          ...PROVIDERS.map(
+            (provider) =>
+              `- ${providerLabel(provider)} decoded thread snapshot: ${formatBytes(current.providers[provider].observed.threadSnapshotDecodedBytes)}`,
+          ),
+          "",
+          "</details>",
+        ]
+      : []),
     "",
     "_Updated in place by a trusted workflow. PR artifacts are strictly validated and never executed._",
   ].join("\n");
@@ -363,8 +740,12 @@ async function artifactsForRun(github, owner, repo, runId) {
   });
 }
 
+function findArtifact(artifacts, name) {
+  return artifacts.find((artifact) => artifact.name === name && !artifact.expired);
+}
+
 function findResultArtifact(artifacts) {
-  return artifacts.find((artifact) => artifact.name === ARTIFACT_NAME && !artifact.expired);
+  return findArtifact(artifacts, ARTIFACT_NAME);
 }
 
 async function resolve({ github, context, core }) {
@@ -427,9 +808,16 @@ async function resolve({ github, context, core }) {
 
   const sourceArtifacts = await artifactsForRun(github, owner, repo, source.id);
   const sourceArtifact = findResultArtifact(sourceArtifacts);
-  // Successful server tests require this artifact; its absence means CI skipped them.
-  if (!sourceArtifact && source.conclusion === "success") {
-    core.info("CI skipped the server tests for this change; nothing to report.");
+  const sourceWireArtifact = findArtifact(sourceArtifacts, WIRE_ARTIFACT_NAME);
+  const sourceClientWireArtifact = findArtifact(sourceArtifacts, CLIENT_WIRE_ARTIFACT_NAME);
+  // Successful server/client runs require their artifacts; absence means CI skipped them.
+  if (
+    !sourceArtifact &&
+    !sourceWireArtifact &&
+    !sourceClientWireArtifact &&
+    source.conclusion === "success"
+  ) {
+    core.info("CI skipped transfer benchmarks for this change; nothing to report.");
     core.setOutput("publish", "false");
     return;
   }
@@ -458,17 +846,35 @@ async function resolve({ github, context, core }) {
   ].slice(0, 20);
 
   let baselineRun;
+  let baselineWireRun;
+  let baselineClientWireRun;
+  const needThreadBaseline = Boolean(sourceArtifact);
+  const needWireBaseline = Boolean(sourceWireArtifact);
+  const needClientWireBaseline = Boolean(sourceClientWireArtifact);
+
   for (const run of orderedRuns) {
     const artifacts = await artifactsForRun(github, owner, repo, run.id);
-    if (findResultArtifact(artifacts)) {
+    if (!baselineRun && findResultArtifact(artifacts)) {
       baselineRun = run;
-      break;
     }
+    if (!baselineWireRun && findArtifact(artifacts, WIRE_ARTIFACT_NAME)) {
+      baselineWireRun = run;
+    }
+    if (!baselineClientWireRun && findArtifact(artifacts, CLIENT_WIRE_ARTIFACT_NAME)) {
+      baselineClientWireRun = run;
+    }
+    const done =
+      (!needThreadBaseline || baselineRun) &&
+      (!needWireBaseline || baselineWireRun) &&
+      (!needClientWireBaseline || baselineClientWireRun);
+    if (done) break;
   }
 
   core.setOutput("publish", "true");
   core.setOutput("pull_number", String(pullNumber));
   core.setOutput("pr_artifact", sourceArtifact ? "true" : "false");
+  core.setOutput("pr_wire_artifact", sourceWireArtifact ? "true" : "false");
+  core.setOutput("pr_client_wire_artifact", sourceClientWireArtifact ? "true" : "false");
   core.setOutput("pr_run_id", String(source.id));
   core.setOutput("pr_sha", source.head_sha);
   core.setOutput("pr_conclusion", source.conclusion ?? "unknown");
@@ -478,6 +884,23 @@ async function resolve({ github, context, core }) {
   core.setOutput(
     "baseline_matches_base",
     baselineRun?.head_sha === pull.base.sha ? "true" : "false",
+  );
+  core.setOutput("baseline_wire_artifact", baselineWireRun ? "true" : "false");
+  core.setOutput("baseline_wire_run_id", baselineWireRun ? String(baselineWireRun.id) : "");
+  core.setOutput("baseline_wire_sha", baselineWireRun?.head_sha ?? "");
+  core.setOutput(
+    "baseline_wire_matches_base",
+    baselineWireRun?.head_sha === pull.base.sha ? "true" : "false",
+  );
+  core.setOutput("baseline_client_wire_artifact", baselineClientWireRun ? "true" : "false");
+  core.setOutput(
+    "baseline_client_wire_run_id",
+    baselineClientWireRun ? String(baselineClientWireRun.id) : "",
+  );
+  core.setOutput("baseline_client_wire_sha", baselineClientWireRun?.head_sha ?? "");
+  core.setOutput(
+    "baseline_client_wire_matches_base",
+    baselineClientWireRun?.head_sha === pull.base.sha ? "true" : "false",
   );
 }
 
@@ -530,6 +953,15 @@ async function upsertCommentForCurrentHead(
   return true;
 }
 
+function buildBaselineRun(context, runId, sha, matchesBase) {
+  if (!runId || !sha) return undefined;
+  return {
+    sha,
+    matchesBase: matchesBase === "true",
+    url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${runId}`,
+  };
+}
+
 async function publish({ github, context, core }) {
   const pullNumber = Number(process.env.PR_NUMBER);
   if (!Number.isSafeInteger(pullNumber) || pullNumber <= 0) {
@@ -537,12 +969,14 @@ async function publish({ github, context, core }) {
   }
 
   const current = readResult(process.env.PR_RESULT_DIR);
+  const currentWire = readWireBenchmark(process.env.PR_WIRE_DIR);
+  const currentClientWire = readClientWireBenchmark(process.env.PR_CLIENT_WIRE_DIR);
   const currentRun = {
     sha: process.env.PR_SHA,
     conclusion: process.env.PR_CONCLUSION,
     url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${process.env.PR_RUN_ID}`,
   };
-  if (!current) {
+  if (!current && !currentWire && !currentClientWire) {
     await upsertCommentForCurrentHead(
       github,
       context,
@@ -563,20 +997,46 @@ async function publish({ github, context, core }) {
   }
 
   const baseline = readResult(process.env.BASELINE_RESULT_DIR);
+  const baselineWire = readWireBenchmark(process.env.BASELINE_WIRE_DIR);
+  const baselineClientWire = readClientWireBenchmark(process.env.BASELINE_CLIENT_WIRE_DIR);
   const baselineRun = baseline
-    ? {
-        sha: process.env.BASELINE_SHA,
-        matchesBase: process.env.BASELINE_MATCHES_BASE === "true",
-        url: `https://github.com/${context.repo.owner}/${context.repo.repo}/actions/runs/${process.env.BASELINE_RUN_ID}`,
-      }
+    ? buildBaselineRun(
+        context,
+        process.env.BASELINE_RUN_ID,
+        process.env.BASELINE_SHA,
+        process.env.BASELINE_MATCHES_BASE,
+      )
     : undefined;
+  const baselineWireRun = baselineWire
+    ? buildBaselineRun(
+        context,
+        process.env.BASELINE_WIRE_RUN_ID,
+        process.env.BASELINE_WIRE_SHA,
+        process.env.BASELINE_WIRE_MATCHES_BASE,
+      )
+    : undefined;
+  const baselineClientWireRun = baselineClientWire
+    ? buildBaselineRun(
+        context,
+        process.env.BASELINE_CLIENT_WIRE_RUN_ID,
+        process.env.BASELINE_CLIENT_WIRE_SHA,
+        process.env.BASELINE_CLIENT_WIRE_MATCHES_BASE,
+      )
+    : undefined;
+
   const body = renderComment({
     current,
     baseline,
     currentScenarios: readScenarios(process.env.PR_RESULT_DIR),
     baselineScenarios: readScenarios(process.env.BASELINE_RESULT_DIR),
+    currentWire,
+    baselineWire,
+    currentClientWire,
+    baselineClientWire,
     currentRun,
     baselineRun,
+    baselineWireRun,
+    baselineClientWireRun,
   });
   const published = await upsertCommentForCurrentHead(
     github,
@@ -593,10 +1053,14 @@ async function publish({ github, context, core }) {
 
 module.exports = {
   publish,
+  readClientWireBenchmark,
   readResult,
+  readWireBenchmark,
   renderComment,
   resolve,
   upsertCommentForCurrentHead,
+  validateClientWireBenchmark,
   validateResult,
   validateScenarios,
+  validateWireBenchmark,
 };
