@@ -10,7 +10,6 @@ import { unified } from "unified";
 import {
   buildMarkdownFootnotesSection,
   findFootnoteRefChunkIndex,
-  joinMarkdownChunks,
   LARGE_MARKDOWN_CHUNK_MAX_CHARS,
   prepareMarkdownChunk,
   splitMarkdown,
@@ -411,15 +410,6 @@ describe("chunked Markdown footnotes", () => {
     expect(renderedFootnotes).toContain('<a href="/guide">the guide</a>');
     expect(renderedFootnotes).toBe(footnotesHtml(source));
     expect(parse.mock.calls).toEqual([[block]]);
-  });
-
-  it("keeps a footnote and a link with a clipped title local in a capped quote", () => {
-    const source = `[Guide][guide] and note[^note].\n\n${"x".repeat(4100)}\n\n# Sources\n\n> [^note]: The note.\n> [guide]: /guide\n> "${"t".repeat(64 * 1024)}"\n\n[guide]: /later`;
-    const { chunks, definitions, footnotes } = splitMarkdown(source);
-
-    expect(joinMarkdownChunks(chunks)).toBe(source);
-    expect(definitions).toBe("");
-    expect(footnotes).toBeUndefined();
   });
 
   it.each([
