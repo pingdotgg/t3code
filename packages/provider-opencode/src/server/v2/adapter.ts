@@ -3447,6 +3447,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     });
 
     const handleEvent = Effect.fnUntraced(function* (event: OpenCode2Client.OpenCode2StreamEvent) {
+      if (event.type === "config.updated") {
+        compactionBuffers = new Map();
+        return;
+      }
       if (event.type === "shell.created") {
         const sessionId = stringField(event.data.info.metadata, "sessionID");
         if (sessionId !== undefined && ownerOf(sessionId) !== undefined) {
@@ -4162,7 +4166,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
     }
 
     const readCompaction = Effect.fnUntraced(function* (directory: string) {
-      // A read started before reconnect must only update the previous connection's cache.
+      // An in-flight read must not repopulate a cache invalidated by a config update or reconnect.
       const buffers = compactionBuffers;
       const entries = yield* client.config
         .get({ location: { directory } })
