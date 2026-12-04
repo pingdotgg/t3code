@@ -114,6 +114,46 @@ describe("new thread model fallback", () => {
       }).selection,
     ).toEqual(selection);
   });
+  const monthlySpend = {
+    id: "monthly_spend",
+    kind: "monthly",
+    label: "Monthly spend",
+    usedPercent: 100,
+  } as const;
+  const spentSession = { ...window, usedPercent: 100 };
+  it.each([
+    [
+      "with room in its plan windows",
+      [
+        { ...window, usedPercent: 18 },
+        { id: "seven_day", kind: "weekly", label: "Weekly", usedPercent: 4 },
+        monthlySpend,
+      ],
+      undefined,
+      null,
+    ],
+    [
+      "with an exhausted session",
+      [monthlySpend, spentSession],
+      spentSession,
+      spentSession.resetsAt,
+    ],
+    ["with only a monthly spend cap", [monthlySpend], monthlySpend, null],
+  ] as const)("resolves a Claude default %s", (_name, windows, expectedWindow, resetsAt) => {
+    const claude = { ...available, usageLimits: { checkedAt: available.checkedAt, windows } };
+    const result = resolveNewThreadModelSelection({
+      defaultSelection: fallback,
+      fallbackSelection: selection,
+      providers: [claude, provider({})],
+      now,
+    });
+    expect(result).toEqual(
+      expectedWindow
+        ? { selection, fallback: { provider: claude, resetsAt } }
+        : { selection: fallback, fallback: null },
+    );
+    expect(exhaustedUsageWindow(claude, now)).toEqual(expectedWindow);
+  });
   it.each([undefined, "invalid"])("treats an unknown reset as exhausted: %s", (resetsAt) => {
     expect(
       exhaustedUsageWindow(
