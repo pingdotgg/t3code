@@ -31,11 +31,15 @@ export default function WordDocument(props: {
   const { onError, bytes, onDetails } = props;
   const [opened, setOpened] = useState<Opened>();
   const scroll = useRef<((index: number, y?: number) => void) | null>(null);
-  // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes.
-  const following = useRef<{ request: number; laidOut: boolean; pending?: string | undefined }>({
-    request: 0,
-    laidOut: false,
-  });
+  const view = useRef<HTMLDivElement>(null);
+  // The latest followed bookmark; one followed before layout reaches its page is retried once layout finishes,
+  // unless the reader has scrolled away from where they followed it (`top`).
+  const following = useRef<{
+    request: number;
+    laidOut: boolean;
+    pending?: string | undefined;
+    top?: number | undefined;
+  }>({ request: 0, laidOut: false });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Own the document worker and cancel its layout and painting requests when the document changes or unmounts.
   useEffect(() => {
     const controller = new AbortController();
@@ -129,7 +133,8 @@ export default function WordDocument(props: {
           bookmarks.pending = undefined;
           if (pending === undefined) break;
           const target = await engine.call("bookmark", { name: pending });
-          if (target && request === bookmarks.request) scroll.current?.(target.index, target.y);
+          if (target && request === bookmarks.request && bookmarks.top === scrollTop(view.current))
+            scroll.current?.(target.index, target.y);
           break;
         }
       })
@@ -148,6 +153,7 @@ export default function WordDocument(props: {
     const bookmarks = following.current;
     const request = ++bookmarks.request;
     bookmarks.pending = undefined;
+    bookmarks.top = scrollTop(view.current);
     const find = () => opened.engine.call("bookmark", { name: link.bookmark });
     const laidOut = bookmarks.laidOut;
     void find()
@@ -159,12 +165,14 @@ export default function WordDocument(props: {
         }
         // Layout finished while this lookup waited, so the destination may be laid out now.
         const target = found ?? (laidOut ? undefined : await find());
-        if (target && request === bookmarks.request) scroll.current?.(target.index, target.y);
+        if (target && request === bookmarks.request && bookmarks.top === scrollTop(view.current))
+          scroll.current?.(target.index, target.y);
       })
       .catch(onError);
   };
   return (
     <div
+      ref={view}
       tabIndex={-1}
       className="flex min-h-0 flex-1 flex-col outline-none"
       onKeyDown={selectRenderedContentOnSelectAll}
@@ -187,6 +195,9 @@ export default function WordDocument(props: {
     </div>
   );
 }
+
+const scrollTop = (view: HTMLElement | null) =>
+  view?.querySelector("[data-office-pages]")?.scrollTop;
 
 function WordTextLayer(props: {
   engine: Opened["engine"];
