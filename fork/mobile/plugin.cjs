@@ -49,7 +49,20 @@ function withOneShareScheme(config) {
   ]);
 }
 
+/** Upstream's widgets and Live Activity draw T3's mark, which its withWidgetLogoAsset.cjs copies in; the I-beam takes its place. */
+const WIDGET_MARK = ["ExpoWidgetsTarget", "Assets.xcassets", "T3Mark.imageset", "T3Mark.svg"];
+function withWidgetMark(config) {
+  return withDangerousMod(config, [
+    "ios",
+    (cfg) => {
+      const mark = path.join(cfg.modRequest.platformProjectRoot, ...WIDGET_MARK);
+      if (fs.existsSync(mark)) fs.copyFileSync(path.join(__dirname, "icon", "widget.svg"), mark);
+      return cfg;
+    },
+  ]);
+}
+
 module.exports = (config) => {
   const own = withProductionPush(withoutDeveloperKeys(config));
-  return own.extra?.noGroup ? own : withOneShareScheme(own);
+  return own.extra?.noGroup ? own : withWidgetMark(withOneShareScheme(own));
 };

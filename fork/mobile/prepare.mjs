@@ -1,6 +1,7 @@
 // Makes upstream's phone config end in the fork's (fork/mobile/config.ts), its Metro config take the fork's wording and
-// stand-ins (fork/mobile/metro.cjs), and its Android build link no Expo observation, in a copy that is built; a git checkout
-// is refused. Each line it looks for must be there once, or it stops. usage: node fork/mobile/prepare.mjs
+// stand-ins (fork/mobile/metro.cjs), its Android build link no Expo observation, and its translations leave T3 out, in a
+// copy that is built; a git checkout is refused. Each line it looks for must be there once, or it stops.
+// usage: node fork/mobile/prepare.mjs
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
@@ -26,6 +27,20 @@ export const EDITS = [
   },
 ];
 
+/** The phone's translations, which Metro bundles as JSON, past the wording's Babel step (fork/mobile/transformer.cjs). */
+export const TRANSLATIONS = "apps/mobile/src/i18n/translations";
+
+/**
+ * A translation without its texts that name T3. Each translates an English text the wording changed, so its hash is no
+ * longer asked for and it is never shown; where one were, the fork's English would be.
+ */
+export function withoutT3(text) {
+  const kept = Object.entries(JSON.parse(text)).filter(
+    ([, value]) => !/\bT3/.test(JSON.stringify(value)),
+  );
+  return `${JSON.stringify(Object.fromEntries(kept), null, 2)}\n`;
+}
+
 export function prepared(text, { file, from, to }) {
   const parts = text.split(from);
   if (parts.length !== 2)
@@ -46,6 +61,17 @@ export function preparedFiles(read) {
   return files;
 }
 
+/** The file whose edit marks a copy as prepared: the build prepares a copy whose app.config.ts isn't the fork's yet. */
+export const PREPARED_MARK = "apps/mobile/app.config.ts";
+
+/** `writes` as they are written: the mark last, so a copy that carries it has every other write done. */
+export function inWriteOrder(writes) {
+  return [
+    ...writes.filter(([file]) => file !== PREPARED_MARK),
+    ...writes.filter(([file]) => file === PREPARED_MARK),
+  ];
+}
+
 if (import.meta.main) {
   if (NodeFS.existsSync(NodePath.join(ROOT, ".git"))) {
     console.error(
@@ -53,9 +79,17 @@ if (import.meta.main) {
     );
     process.exit(1);
   }
-  const files = preparedFiles((file) => NodeFS.readFileSync(NodePath.join(ROOT, file), "utf8"));
-  for (const [file, text] of files) {
+  const read = (file) => NodeFS.readFileSync(NodePath.join(ROOT, file), "utf8");
+  const files = preparedFiles(read);
+  // The translations are made before anything is written too.
+  const translations = NodeFS.readdirSync(NodePath.join(ROOT, TRANSLATIONS))
+    .filter((name) => name.endsWith(".json"))
+    .map((name) => [
+      NodePath.join(TRANSLATIONS, name),
+      withoutT3(read(NodePath.join(TRANSLATIONS, name))),
+    ]);
+  for (const [file, text] of inWriteOrder([...files, ...translations]))
     NodeFS.writeFileSync(NodePath.join(ROOT, file), text);
-    console.log(`${file}: the fork's`);
-  }
+  for (const file of files.keys()) console.log(`${file}: the fork's`);
+  console.log(`${TRANSLATIONS}: no T3`);
 }

@@ -9,7 +9,7 @@ import * as NodeTest from "node:test";
 
 import { ANDROID_PACKAGE, IOS_BUNDLE_ID, IOS_SCHEME, MOBILE_VERSION, SCHEME } from "../ids.ts";
 import { buildNumber, versionCode, withFork } from "./config.ts";
-import { EDITS, prepared, preparedFiles } from "./prepare.mjs";
+import { EDITS, PREPARED_MARK, inWriteOrder, prepared, preparedFiles } from "./prepare.mjs";
 
 const ROOT = NodePath.resolve(import.meta.dirname, "../..");
 const require = NodeModule.createRequire(import.meta.url);
@@ -176,6 +176,18 @@ NodeTest.test(
     );
   },
 );
+
+NodeTest.test("the file that marks a copy prepared is written last, after every other edit", () => {
+  NodeAssert.equal(EDITS[0]!.file, PREPARED_MARK);
+  const writes = [
+    ...preparedFiles((file) => NodeFS.readFileSync(NodePath.join(ROOT, file), "utf8")),
+  ];
+  const order = inWriteOrder([...writes, ["apps/mobile/src/i18n/translations/de.json", "{}"]]).map(
+    ([file]) => file,
+  );
+  NodeAssert.equal(order.at(-1), PREPARED_MARK);
+  NodeAssert.equal(order.length, writes.length + 1);
+});
 
 NodeTest.test("the phone says the fork's name and port, and no T3 host", () => {
   for (const [from, to] of [

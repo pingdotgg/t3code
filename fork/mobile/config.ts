@@ -1,6 +1,7 @@
 /**
  * The phone app's config on upstream's, in a copy that is built (fork/mobile/prepare.mjs): the existing Invincible app's
- * ids, scheme, icon and version, and nothing of T3's (no Clerk, relay, Expo updates or project, domains, app links, traces).
+ * ids, scheme, icons, splash and version, and nothing of T3's (no Clerk, relay, Expo updates or project, domains, app
+ * links, traces).
  */
 import {
   ANDROID_PACKAGE,
@@ -54,11 +55,25 @@ type Plugin = string | [] | [string] | [string, any];
 interface Config {
   readonly name?: string;
   readonly scheme?: string | ReadonlyArray<string>;
+  readonly icon?: string;
   readonly ios?: { readonly bundleIdentifier?: string; readonly infoPlist?: Record<string, any> };
-  readonly android?: { readonly package?: string; readonly versionCode?: number };
+  readonly android?: {
+    readonly package?: string;
+    readonly versionCode?: number;
+    readonly icon?: string;
+    readonly adaptiveIcon?: Record<string, string>;
+  };
+  readonly web?: { readonly favicon?: string };
   readonly plugins?: Plugin[];
   readonly extra?: Record<string, any>;
 }
+
+/** Every image the app is given is drawn by fork/mobile/icons.mjs, here (as Expo resolves it, from apps/mobile). */
+export const ICON_DIR = "../../fork/mobile/icon/";
+const icon = (name: string) => `${ICON_DIR}${name}`;
+/** The adaptive icon's ground: white, as the iPhone's light tile is. */
+const ICON_GROUND = "#FFFFFF";
+const ADAPTIVE_FOREGROUND = icon("android-foreground.png");
 
 const nameOf = (one: Plugin): string => String(Array.isArray(one) ? one[0] : one);
 const optionsOf = (one: Plugin): any => (Array.isArray(one) ? one[1] : undefined);
@@ -80,15 +95,36 @@ function plugin(one: Plugin): Plugin {
   switch (name) {
     case "expo-sharing":
       return NO_GROUP ? [name, { ...options, ios: { enabled: false } }] : one;
-    // A launch is the list's own ground and nothing on it, as the app's was.
+    // A launch is the list's own ground, as each existing app's was: nothing on it on the iPhone, the I-beam on Android.
     case "expo-splash-screen":
       return [
         name,
         {
           ...options,
-          image: "../../fork/mobile/splash.png",
+          image: icon("blank.png"),
           backgroundColor: "#fcfcfc",
-          dark: { image: "../../fork/mobile/splash.png", backgroundColor: "#0a0a0a" },
+          dark: { image: icon("blank.png"), backgroundColor: "#0a0a0a" },
+          android: {
+            image: icon("android-splash-light.png"),
+            imageWidth: 288,
+            dark: { image: icon("android-splash-dark.png") },
+          },
+        },
+      ];
+    // A notification's small icon is the I-beam's silhouette, in the system's colour, as the existing app's was.
+    case "expo-notifications": {
+      const { color: _color, ...rest } = options ?? {};
+      return [name, { ...rest, icon: icon("notification.png") }];
+    }
+    // The launcher shortcuts' icon is the launcher's.
+    case "expo-quick-actions":
+      return [
+        name,
+        {
+          ...options,
+          androidIcons: {
+            shortcut_icon: { foregroundImage: ADAPTIVE_FOREGROUND, backgroundColor: ICON_GROUND },
+          },
         },
       ];
     // Upstream's extra pods are for its sign-in's.
@@ -115,24 +151,28 @@ export function withFork<C extends Config>(upstream: C): C {
     scheme:
       variant === "production" || variant === undefined ? [IOS_SCHEME, SCHEME] : config.scheme,
     version: MOBILE_VERSION,
+    icon: icon("light.png"),
     // No updates but the App Store's.
     updates: { enabled: false },
     ios: {
       ...ios,
       bundleIdentifier: `${IOS_BUNDLE_ID}${suffix}`,
       buildNumber: buildNumber(),
-      icon: {
-        light: "../../fork/mobile/icon/light.png",
-        dark: "../../fork/mobile/icon/dark.png",
-        tinted: "../../fork/mobile/icon/tinted.png",
-      },
+      icon: { light: icon("light.png"), dark: icon("dark.png"), tinted: icon("tinted.png") },
     },
     android: {
       ...config.android,
       package: `${ANDROID_PACKAGE}${suffix}`,
       versionCode: versionCode(),
       intentFilters: [],
+      icon: icon("light.png"),
+      adaptiveIcon: {
+        foregroundImage: ADAPTIVE_FOREGROUND,
+        monochromeImage: icon("android-monochrome.png"),
+        backgroundColor: ICON_GROUND,
+      },
     },
+    web: { ...config.web, favicon: icon("light.png") },
     plugins: [
       "../../fork/mobile/plugin.cjs",
       ...(config.plugins ?? []).filter((one) => !DROPPED.has(nameOf(one))).map(plugin),

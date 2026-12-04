@@ -4,6 +4,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import { BRAND_IMAGES } from "./check-bundle.mjs";
 import { clerkKeys } from "./clerkKey.mjs";
 import { IOS_BUNDLE_ID, IOS_SCHEME, LAST_SWIFT_BUILD, MOBILE_VERSION, SCHEME } from "../ids.ts";
 
@@ -90,6 +91,8 @@ const RULES = [
   ["id", /com\.t3tools\.[A-Za-z0-9.]+/g],
   ["name", /\bT3(?: |%20)(?:Code|Connect|Chat)\b/g],
   ["key", { [Symbol.matchAll]: clerkKeys }],
+  // T3's icons and splashes, named in the config Expo puts in the app (EXConstants.bundle/app.config).
+  ["brand image", BRAND_IMAGES],
 ];
 // The licences name whose work is in the app, and where it is from. (Hermes keeps strings one after another, unseparated.)
 const ALLOWED = [
@@ -103,6 +106,10 @@ const seen = new Map();
   if (NodeFS.lstatSync(target).isSymbolicLink()) return;
   if (NodeFS.statSync(target).isDirectory())
     return NodeFS.readdirSync(target).forEach((name) => walk(NodePath.join(target, name)));
+  // A brand image Metro copied in keeps its name (assets/).
+  const file = NodePath.relative(app, target);
+  for (const match of file.matchAll(BRAND_IMAGES))
+    seen.set(`brand image ${match[0]} in ${file}`, file);
   if (/\.(?:png|jpe?g|car|ttf|otf|woff2?|mp4|caf)$/.test(target)) return;
   const bytes = NodeFS.readFileSync(target);
   // Hermes keeps a string that isn't all ASCII as UTF-16.
