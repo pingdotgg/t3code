@@ -743,6 +743,26 @@
       }
     ]
   ],
+  "a8d48f40628058c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " angehaltene Warteschlange fortgesetzt"],
+        "other": [["count"], " angehaltene Warteschlangen fortgesetzt"]
+      }
+    ]
+  ],
+  "c18fe54252b95998": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Versucht, ", ["count"], " angehaltene Warteschlange fortzusetzen"],
+        "other": ["Versucht, ", ["count"], " angehaltene Warteschlangen fortzusetzen"]
+      }
+    ]
+  ],
   "042a5d9dbed3bfac": [
     [
       "count",
@@ -4961,6 +4981,20 @@
       }
     ]
   ],
+  "841cc76f70d71c44": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Angehaltene Warteschlange fortgesetzt",
+        "declined": "Fortsetzen der angehaltenen Warteschlange abgelehnt",
+        "failed": "Angehaltene Warteschlange konnte nicht fortgesetzt werden",
+        "inProgress": "Angehaltene Warteschlange wird fortgesetzt",
+        "other": "Angehaltene Warteschlange wird fortgesetzt",
+        "stopped": "Fortsetzen der angehaltenen Warteschlange gestoppt"
+      }
+    ]
+  ],
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -5648,6 +5682,7 @@
   "5e3c7c602e902d63": "Eingereihte Nachricht lesen",
   "ecc34acb8b61856f": "Eingereihte Nachricht bearbeiten",
   "744a9a7c84032115": "Eingereihte Ausführung abbrechen",
+  "4d06bf79fd0b15e5": "Angehaltene Warteschlange fortsetzen",
   "27bfc2c26d0daab6": "Eingereihte Ausführung neu anordnen",
   "041b79d69a47936f": "Mit einer eingereihten Nachricht umlenken",
   "042daad18931b56a": "Offene Fragen auflisten",

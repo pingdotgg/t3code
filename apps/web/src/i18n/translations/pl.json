@@ -809,6 +809,30 @@
       }
     ]
   ],
+  "a8d48f40628058c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Wznowiono ", ["count"], " wstrzymaną kolejkę"],
+        "few": ["Wznowiono ", ["count"], " wstrzymane kolejki"],
+        "many": ["Wznowiono ", ["count"], " wstrzymanych kolejek"],
+        "other": ["Wznowiono ", ["count"], " wstrzymanej kolejki"]
+      }
+    ]
+  ],
+  "c18fe54252b95998": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Próbowano wznowić ", ["count"], " wstrzymaną kolejkę"],
+        "few": ["Próbowano wznowić ", ["count"], " wstrzymane kolejki"],
+        "many": ["Próbowano wznowić ", ["count"], " wstrzymanych kolejek"],
+        "other": ["Próbowano wznowić ", ["count"], " wstrzymanej kolejki"]
+      }
+    ]
+  ],
   "042a5d9dbed3bfac": [
     [
       "count",
@@ -5595,6 +5619,20 @@
       }
     ]
   ],
+  "841cc76f70d71c44": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Wznowiono wstrzymaną kolejkę",
+        "declined": "Odrzucono wznowienie wstrzymanej kolejki",
+        "failed": "Nie udało się wznowić wstrzymanej kolejki",
+        "inProgress": "Wznawianie wstrzymanej kolejki",
+        "other": "Wznawianie wstrzymanej kolejki",
+        "stopped": "Zatrzymano wznawianie wstrzymanej kolejki"
+      }
+    ]
+  ],
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -6282,6 +6320,7 @@
   "5e3c7c602e902d63": "Przeczytaj wiadomość w kolejce",
   "ecc34acb8b61856f": "Zedytuj wiadomość w kolejce",
   "744a9a7c84032115": "Anuluj uruchomienie w kolejce",
+  "4d06bf79fd0b15e5": "Wznów wstrzymaną kolejkę",
   "27bfc2c26d0daab6": "Zmień kolejność uruchomienia w kolejce",
   "041b79d69a47936f": "Steruj wiadomością w kolejce",
   "042daad18931b56a": "Wyświetl listę oczekujących pytań",

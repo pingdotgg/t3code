@@ -738,6 +738,26 @@
       }
     ]
   ],
+  "a8d48f40628058c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Reanudó ", ["count"], " cola en pausa"],
+        "other": ["Reanudó ", ["count"], " colas en pausa"]
+      }
+    ]
+  ],
+  "c18fe54252b95998": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Intentó reanudar ", ["count"], " cola en pausa"],
+        "other": ["Intentó reanudar ", ["count"], " colas en pausa"]
+      }
+    ]
+  ],
   "042a5d9dbed3bfac": [
     [
       "count",
@@ -4900,6 +4920,20 @@
       }
     ]
   ],
+  "841cc76f70d71c44": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Reanudó una cola en pausa",
+        "declined": "Rechazó reanudar una cola en pausa",
+        "failed": "No se pudo reanudar una cola en pausa",
+        "inProgress": "Reanudando una cola en pausa",
+        "other": "Reanudando una cola en pausa",
+        "stopped": "Dejó de reanudar una cola en pausa"
+      }
+    ]
+  ],
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -5587,6 +5621,7 @@
   "5e3c7c602e902d63": "Leer un mensaje en cola",
   "ecc34acb8b61856f": "Editar un mensaje en cola",
   "744a9a7c84032115": "Cancelar una ejecución en cola",
+  "4d06bf79fd0b15e5": "Reanudar una cola en pausa",
   "27bfc2c26d0daab6": "Reordenar una ejecución en cola",
   "041b79d69a47936f": "Redirigir con un mensaje en cola",
   "042daad18931b56a": "Listar preguntas pendientes",

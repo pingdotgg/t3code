@@ -733,6 +733,26 @@
       }
     ]
   ],
+  "a8d48f40628058c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Återupptog ", ["count"], " pausad kö"],
+        "other": ["Återupptog ", ["count"], " pausade köer"]
+      }
+    ]
+  ],
+  "c18fe54252b95998": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Försökte återuppta ", ["count"], " pausad kö"],
+        "other": ["Försökte återuppta ", ["count"], " pausade köer"]
+      }
+    ]
+  ],
   "042a5d9dbed3bfac": [
     [
       "count",
@@ -4871,6 +4891,20 @@
       }
     ]
   ],
+  "841cc76f70d71c44": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Återupptog en pausad kö",
+        "declined": "Avböjde att återuppta en pausad kö",
+        "failed": "Kunde inte återuppta en pausad kö",
+        "inProgress": "Återupptar en pausad kö",
+        "other": "Återupptar en pausad kö",
+        "stopped": "Slutade återuppta en pausad kö"
+      }
+    ]
+  ],
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -5558,6 +5592,7 @@
   "5e3c7c602e902d63": "Läs ett köat meddelande",
   "ecc34acb8b61856f": "Redigera ett köat meddelande",
   "744a9a7c84032115": "Avbryt en köad körning",
+  "4d06bf79fd0b15e5": "Återuppta en pausad kö",
   "27bfc2c26d0daab6": "Ändra ordning på en köad körning",
   "041b79d69a47936f": "Styr om med ett köat meddelande",
   "042daad18931b56a": "Lista väntande frågor",

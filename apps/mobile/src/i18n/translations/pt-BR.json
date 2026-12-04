@@ -738,6 +738,26 @@
       }
     ]
   ],
+  "a8d48f40628058c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Retomou ", ["count"], " fila pausada"],
+        "other": ["Retomou ", ["count"], " filas pausadas"]
+      }
+    ]
+  ],
+  "c18fe54252b95998": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentou retomar ", ["count"], " fila pausada"],
+        "other": ["Tentou retomar ", ["count"], " filas pausadas"]
+      }
+    ]
+  ],
   "042a5d9dbed3bfac": [
     [
       "count",
@@ -4906,6 +4926,20 @@
       }
     ]
   ],
+  "841cc76f70d71c44": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Retomou uma fila pausada",
+        "declined": "Recusou retomar uma fila pausada",
+        "failed": "Falha ao retomar uma fila pausada",
+        "inProgress": "Retomando uma fila pausada",
+        "other": "Retomando uma fila pausada",
+        "stopped": "Parou de retomar uma fila pausada"
+      }
+    ]
+  ],
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -5593,6 +5627,7 @@
   "5e3c7c602e902d63": "Ler uma mensagem na fila",
   "ecc34acb8b61856f": "Editar uma mensagem na fila",
   "744a9a7c84032115": "Cancelar uma execução na fila",
+  "4d06bf79fd0b15e5": "Retomar uma fila pausada",
   "27bfc2c26d0daab6": "Reordenar uma execução na fila",
   "041b79d69a47936f": "Direcionar com uma mensagem na fila",
   "042daad18931b56a": "Listar perguntas pendentes",

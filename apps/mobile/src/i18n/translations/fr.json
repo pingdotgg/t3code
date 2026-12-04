@@ -743,6 +743,26 @@
       }
     ]
   ],
+  "a8d48f40628058c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " file d’attente suspendue reprise"],
+        "other": [["count"], " files d’attente suspendues reprises"]
+      }
+    ]
+  ],
+  "c18fe54252b95998": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tentative de reprise de ", ["count"], " file d’attente suspendue"],
+        "other": ["Tentative de reprise de ", ["count"], " files d’attente suspendues"]
+      }
+    ]
+  ],
   "042a5d9dbed3bfac": [
     [
       "count",
@@ -4929,6 +4949,20 @@
       }
     ]
   ],
+  "841cc76f70d71c44": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "File d’attente suspendue reprise",
+        "declined": "Reprise d’une file d’attente suspendue refusée",
+        "failed": "Échec de la reprise d’une file d’attente suspendue",
+        "inProgress": "Reprise d’une file d’attente suspendue",
+        "other": "Reprise d’une file d’attente suspendue",
+        "stopped": "Reprise d’une file d’attente suspendue arrêtée"
+      }
+    ]
+  ],
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -5616,6 +5650,7 @@
   "5e3c7c602e902d63": "Lire un message en file d’attente",
   "ecc34acb8b61856f": "Modifier un message en file d’attente",
   "744a9a7c84032115": "Annuler une exécution en file d’attente",
+  "4d06bf79fd0b15e5": "Reprendre une file d’attente suspendue",
   "27bfc2c26d0daab6": "Réordonner une exécution en file d’attente",
   "041b79d69a47936f": "Réorienter avec un message en file d’attente",
   "042daad18931b56a": "Lister les questions en attente",

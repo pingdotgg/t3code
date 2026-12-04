@@ -708,6 +708,26 @@
       }
     ]
   ],
+  "a8d48f40628058c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Resumed ", ["count"], " held queue"],
+        "other": ["Resumed ", ["count"], " held queues"]
+      }
+    ]
+  ],
+  "c18fe54252b95998": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to resume ", ["count"], " held queue"],
+        "other": ["Tried to resume ", ["count"], " held queues"]
+      }
+    ]
+  ],
   "042a5d9dbed3bfac": [
     [
       "count",
@@ -4801,6 +4821,20 @@
       }
     ]
   ],
+  "841cc76f70d71c44": [
+    [
+      "status",
+      "select",
+      {
+        "completed": "Resumed a held queue",
+        "declined": "Declined to resume a held queue",
+        "failed": "Failed to resume a held queue",
+        "inProgress": "Resuming a held queue",
+        "other": "Resuming a held queue",
+        "stopped": "Stopped resuming a held queue"
+      }
+    ]
+  ],
   "fb3d7fe2ca54e8d6": [
     [
       "status",
@@ -5488,6 +5522,7 @@
   "5e3c7c602e902d63": "Read a queued message",
   "ecc34acb8b61856f": "Edit a queued message",
   "744a9a7c84032115": "Cancel a queued run",
+  "4d06bf79fd0b15e5": "Resume a held queue",
   "27bfc2c26d0daab6": "Reorder a queued run",
   "041b79d69a47936f": "Steer with a queued message",
   "042daad18931b56a": "List pending questions",

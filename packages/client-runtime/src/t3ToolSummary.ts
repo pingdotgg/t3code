@@ -479,6 +479,29 @@ export function summarizeT3ToolCalls(
           );
       break;
     }
+    case "queue-resume": {
+      const count = countEntities(threadIds);
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Resumed ${{ count }} held queue`,
+                other: part`Resumed ${{ count }} held queues`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to resume ${{ count }} held queue`,
+                other: part`Tried to resume ${{ count }} held queues`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "queue-reorder": {
       const count = countEntities(entityIds("queuedRunId"));
       label = done
