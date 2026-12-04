@@ -22641,5 +22641,7 @@
   "42d204719b0a35e7": "Diese Prüfung ist fehlgeschlagen. Die Zeile kann veraltet sein.",
   "a6251eed49b752ea": "In diesem Thread wartet eine eingereihte Nachricht, die nicht gestartet ist.",
   "720f6f27d4eb3ad9": "Öffne den Thread und sende oder entferne die eingereihte Nachricht.",
-  "a7d0e2506567aead": "Der verknüpfte Pull Request hat Konflikte oder braucht einen Rebase."
+  "a7d0e2506567aead": "Der verknüpfte Pull Request hat Konflikte oder braucht einen Rebase.",
+  "cbf4df74b7458146": "Die Verschiebung auf einen anderen Rechner läuft.",
+  "24d193246e156196": "Warte, bis die Verschiebung abgeschlossen ist."
 }

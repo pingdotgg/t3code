@@ -6,7 +6,7 @@ import {
 import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
 import { smartCleanupReasonCopy } from "@t3tools/client-runtime/state/smart-cleanup-copy";
 import type { SmartCleanupExcerpt, SmartCleanupPullRequest } from "@t3tools/contracts";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import * as DateTime from "effect/DateTime";
 import { msg, plural, part, T, useGT, useMessages } from "gt-react";
 import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
@@ -249,7 +249,10 @@ export function SmartCleanupPage() {
                 {SMART_CLEANUP_BUCKETS.map((bucket) => {
                   const entries = shown.filter((entry) => entry.bucket === bucket);
                   if (entries.length === 0) return null;
-                  const open = !closed.has(bucket);
+                  // A section stays open for a row whose evidence is open, so a check that
+                  // moves the row here does not hide what the user asked to see.
+                  const open =
+                    !closed.has(bucket) || entries.some((entry) => expanded.has(entry.key));
                   return (
                     <section key={bucket} aria-label={m(BUCKET_LABELS[bucket])}>
                       <button
@@ -258,8 +261,15 @@ export function SmartCleanupPage() {
                         className="flex w-full cursor-pointer items-center gap-1.5 py-1.5 text-start text-sm font-medium"
                         onClick={() => {
                           const next = new Set(closed);
-                          if (!next.delete(bucket)) next.add(bucket);
+                          if (open) next.add(bucket);
+                          else next.delete(bucket);
                           setClosed(next);
+                          if (open) {
+                            const keys = new Set(entries.map((entry) => entry.key));
+                            setExpanded(
+                              (current) => new Set([...current].filter((key) => !keys.has(key))),
+                            );
+                          }
                         }}
                       >
                         {open ? (
@@ -339,7 +349,6 @@ function SmartCleanupRowView({
 }) {
   const gt = useGT();
   const m = useMessages();
-  const navigate = useNavigate();
   const inspect = useAtomCommand(smartCleanup.inspect, { label: "Smart cleanup check" });
   const { copyToClipboard, isCopied } = useCopyToClipboard();
   // A count, so closing and reopening a row mid-check does not end the busy state early.
@@ -406,7 +415,12 @@ function SmartCleanupRowView({
             <Button
               size="compact"
               variant="ghost"
-              onClick={() => copyToClipboard(copy.next ?? "", undefined)}
+              onClick={() =>
+                copyToClipboard(
+                  [copy.next, subject?.url].filter((part) => part != null).join(" "),
+                  undefined,
+                )
+              }
             >
               {isCopied ? <T>Copied</T> : <T>Copy next step</T>}
             </Button>
@@ -414,12 +428,7 @@ function SmartCleanupRowView({
           <Button
             size="compact"
             variant="outline"
-            onClick={() =>
-              void navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(entry),
-              })
-            }
+            render={<Link to="/$environmentId/$threadId" params={buildThreadRouteParams(entry)} />}
           >
             <T>Open thread</T>
           </Button>

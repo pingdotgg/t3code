@@ -12,6 +12,7 @@ import {
   RuntimeRequestId,
   type SmartCleanupReason,
   ThreadId,
+  TurnItemId,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -232,6 +233,36 @@ const queueHeldRun = Effect.fn(function* (threadId: ThreadId) {
   });
 });
 
+/** A card that asks the user to move the thread, left unanswered after its run ended. */
+const askToMove = Effect.fn(function* (threadId: ThreadId) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const id = TurnItemId.make(`item:${threadId}:move`);
+  yield* store.apply({
+    id: EventId.make(`event:${id}`),
+    type: "turn-item.updated",
+    threadId,
+    occurredAt: hoursAgo(4),
+    payload: {
+      id,
+      threadId,
+      runId: RunId.make(`run:${threadId}`),
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 1,
+      status: "waiting",
+      title: "Move this thread",
+      startedAt: hoursAgo(4),
+      completedAt: null,
+      updatedAt: hoursAgo(4),
+      type: "handoff_request",
+      handoffStatus: "pending",
+    },
+  });
+});
+
 /** Fresh reads the fake host answers, by `owner/repo#number`; anything else fails. */
 const hostAnswers = new Map<string, PullRequestSummary["state"]>();
 
@@ -266,6 +297,12 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
     Effect.gen(function* () {
       const base = yield* idleShell;
       const merged = { pullRequests: [link("merged")] };
+      const move = {
+        handoffId: "handoff",
+        environmentId: EnvironmentId.make("laptop"),
+        label: "Laptop",
+      };
+      const resetAt = DateTime.formatIso(DateTime.add(now, { hours: 1 }));
       const failedRead = new Map<string, PullRequestSummary | null>([
         [threadPullRequestKeyOf(link("merged")), null],
       ]);
@@ -345,6 +382,26 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         ],
         ["a failed run needs a repair", { ...merged, status: "failed" }, "failed"],
         [
+          "a failure the user snoozed afterwards waits",
+          { status: "failed", snoozedAt: now, snoozedUntil: DateTime.add(now, { days: 1 }) },
+          "snoozed",
+        ],
+        [
+          "a failure after the snooze wakes the thread",
+          {
+            status: "failed",
+            snoozedAt: hoursAgo(6),
+            snoozedUntil: DateTime.add(now, { days: 1 }),
+          },
+          "failed",
+        ],
+        [
+          "a move, feedback or link card that waits for an answer blocks the same merge",
+          merged,
+          "approval",
+          { openWork: { waitingCard: true } },
+        ],
+        [
           "a queued run blocks the same merge",
           merged,
           "running",
@@ -353,6 +410,12 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         [
           "a held message waits for the user, not for a run",
           merged,
+          "queue_held",
+          { openWork: { heldRun: true } },
+        ],
+        [
+          "a held message edited a moment ago still starts no run",
+          { ...merged, latestUserMessageAt: now },
           "queue_held",
           { openWork: { heldRun: true } },
         ],
@@ -388,17 +451,42 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           "running",
         ],
         [
-          "an accepted move that has not started is not Ready here either",
+          "an accepted move that waits for the turn to end is not Ready",
+          { ...merged, handoff: { ...move, state: "pending" } },
+          "moving",
+        ],
+        [
+          "a question outranks the move it holds up",
           {
             ...merged,
-            handoff: {
-              state: "pending",
-              handoffId: "handoff",
-              environmentId: EnvironmentId.make("laptop"),
-              label: "Laptop",
+            handoff: { ...move, state: "pending" },
+            pendingRuntimeRequest: {
+              id: RuntimeRequestId.make("question"),
+              kind: "user_input",
+              createdAt: now,
             },
           },
+          "question",
+        ],
+        [
+          "a thread that continues on another machine is read there",
+          { ...merged, handoff: { ...move, state: "departed", threadId: ThreadId.make("there") } },
           "moved",
+        ],
+        [
+          "a usage limit recovery holds its own failed run",
+          {
+            status: "failed",
+            lastErrorClass: "usage_limit",
+            usageLimitResetAt: resetAt,
+            limitRecovery: { runId: base.latestRunId!, resetAt, autoResume: true },
+          },
+          "usage_limit_reset",
+        ],
+        [
+          "a recovery left by an earlier run does not hide the merge",
+          { ...merged, limitRecovery: { runId: RunId.make("earlier"), resetAt, autoResume: true } },
+          "pull_request_merged",
         ],
         [
           "so does a run the shell hides, such as an idle compaction",
@@ -435,16 +523,8 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
         ],
         [
           "a thread that is moving to another machine is not Ready here",
-          {
-            ...merged,
-            handoff: {
-              state: "departing",
-              handoffId: "handoff",
-              environmentId: EnvironmentId.make("laptop"),
-              label: "Laptop",
-            },
-          },
-          "moved",
+          { ...merged, handoff: { ...move, state: "departing" } },
+          "moving",
         ],
         [
           "a usage limit with an unreadable reset time still gets a row",
@@ -548,10 +628,16 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
           { fresh: reopened },
         ],
         [
-          "a failed fresh read does not reuse the synced merge",
-          merged,
+          "a failed fresh read does not reuse the synced snapshot",
+          { pullRequests: [link("open")] },
           "pull_request_unverified",
           { fresh: failedRead },
+        ],
+        [
+          "a recorded merge is final, so an older host answer does not replace it",
+          merged,
+          "pull_request_merged",
+          { fresh: reopened },
         ],
       ];
       for (const [name, overrides, expected, extra] of cases) {
@@ -563,6 +649,7 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
             heldRun: false,
             liveRun: false,
             failedRun: false,
+            waitingCard: false,
             // The base thread's own request, five hours ago.
             request: { messageId: MessageId.make("request"), at: hoursAgo(5) },
             ...extra?.openWork,
@@ -600,6 +687,9 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       const asked = yield* createThread("asked", { pullRequests: [link("merged")] });
       yield* completeRun(asked);
       yield* agentRequest(asked, "Also fix the retry path", hoursAgo(1));
+      const carded = yield* createThread("carded", { pullRequests: [link("merged")] });
+      yield* completeRun(carded);
+      yield* askToMove(carded);
       const child = yield* createThread("child", {
         lineage: { parentThreadId: parent, relationshipToParent: "subagent", rootThreadId: parent },
       });
@@ -630,6 +720,9 @@ it.layer(makeLayer(true))("SmartCleanup", (it) => {
       // The shell reports this thread as idle; only the run table knows a message waits in it.
       assert.equal(report.rows.find((row) => row.threadId === held)?.reason, "queue_held");
       assert.equal((yield* cleanup.inspect({ threadId: held })).row?.reason, "queue_held");
+      // The run ended and its change merged, but a card still waits for the user's answer.
+      assert.equal(report.rows.find((row) => row.threadId === carded)?.reason, "approval");
+      assert.equal((yield* cleanup.inspect({ threadId: carded })).row?.reason, "approval");
       // An agent's request after the merge is a request, so the merge no longer proves done, and
       // the report and inspect agree and quote it.
       assert.equal(

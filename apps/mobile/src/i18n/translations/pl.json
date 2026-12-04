@@ -13993,5 +13993,7 @@
   "19b58960375d4ed7": "Ostatnie żądanie",
   "a6251eed49b752ea": "W tym wątku czeka wiadomość w kolejce, która się nie rozpoczęła.",
   "720f6f27d4eb3ad9": "Otwórz wątek i wyślij lub usuń wiadomość w kolejce.",
-  "a7d0e2506567aead": "Powiązany pull request ma konflikty lub wymaga rebase."
+  "a7d0e2506567aead": "Powiązany pull request ma konflikty lub wymaga rebase.",
+  "cbf4df74b7458146": "Trwa przenoszenie na inny komputer.",
+  "24d193246e156196": "Poczekaj na zakończenie przenoszenia."
 }

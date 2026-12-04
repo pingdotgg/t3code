@@ -240,6 +240,8 @@ export interface ProjectionOpenWorkFacts {
   readonly liveRun: boolean;
   /** The run that ended last failed. */
   readonly failedRun: boolean;
+  /** A move, feedback or link card waits for the user's answer. No run holds these. */
+  readonly waitingCard: boolean;
   readonly request: { readonly messageId: MessageId; readonly at: DateTime.Utc } | null;
 }
 
@@ -9509,6 +9511,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         readonly held_run: number;
         readonly live_run: number;
         readonly failed_run: number;
+        readonly waiting_card: number;
         readonly request_message_id: string | null;
         readonly request_at: string | null;
       }>`
@@ -9543,6 +9546,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 candidate.ordinal DESC, candidate.run_id DESC
               LIMIT 1
             ), 0) AS failed_run,
+            EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items card
+              WHERE card.thread_id = t.value AND card.status = 'waiting'
+                AND card.type IN ('handoff_request', 'feedback_request', 'link_request')
+            ) AS waiting_card,
             request.message_id AS request_message_id,
             request.updated_at AS request_at
           FROM json_each(${encodeIdList(threadIds)}) t
@@ -9552,7 +9560,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             ORDER BY message.updated_at DESC, message.message_id DESC
             LIMIT 1
           )
-        ) WHERE queued_run OR held_run OR live_run OR failed_run
+        ) WHERE queued_run OR held_run OR live_run OR failed_run OR waiting_card
           OR request_message_id IS NOT NULL
       `.pipe(
         Effect.map(
@@ -9565,6 +9573,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   heldRun: row.held_run === 1,
                   liveRun: row.live_run === 1,
                   failedRun: row.failed_run === 1,
+                  waitingCard: row.waiting_card === 1,
                   request:
                     row.request_message_id === null || row.request_at === null
                       ? null

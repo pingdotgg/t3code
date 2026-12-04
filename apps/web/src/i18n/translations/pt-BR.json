@@ -22590,5 +22590,7 @@
   "42d204719b0a35e7": "Esta verificação falhou. A linha pode estar desatualizada.",
   "a6251eed49b752ea": "Uma mensagem na fila aguarda nesta thread e não foi iniciada.",
   "720f6f27d4eb3ad9": "Abra a thread e envie ou remova a mensagem na fila.",
-  "a7d0e2506567aead": "O pull request vinculado tem conflitos ou precisa de um rebase."
+  "a7d0e2506567aead": "O pull request vinculado tem conflitos ou precisa de um rebase.",
+  "cbf4df74b7458146": "A mudança para outra máquina está em andamento.",
+  "24d193246e156196": "Aguarde o fim da mudança."
 }

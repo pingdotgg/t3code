@@ -124,13 +124,10 @@ describe("buildSmartCleanupView", () => {
           // Archiving or deleting a listed thread takes it out of the live list.
           row("archived-since", "pull_request_merged"),
           row("idle-child", "follows_parent", "steady"),
-          // A server on another version digests other facts, so a difference proves no change.
-          { ...row("other-version", "pull_request_merged"), revision: "0:abc" },
         ],
         [
           // A pull request sync changes a link without moving the thread's updatedAt.
           ["linked-since", watched],
-          ["other-version", watched],
           ["steady", thread()],
           ["new", thread()],
           ["settled-since", thread({ settledOverride: "settled", settledAt: assessedAt })],
@@ -138,7 +135,7 @@ describe("buildSmartCleanupView", () => {
       ),
     ]);
 
-    expect(view.counts).toMatchObject({ ready: 2, changed: 2, waiting: 1 });
+    expect(view.counts).toMatchObject({ ready: 1, changed: 2, waiting: 1 });
     expect(view.entries.find((entry) => entry.threadId === "linked-since")?.bucket).toBe("changed");
     expect(view.entries.find((entry) => entry.threadId === "archived-since")?.bucket).toBe(
       "changed",

@@ -12816,5 +12816,7 @@
   "19b58960375d4ed7": "Senaste förfrågan",
   "a6251eed49b752ea": "Ett köat meddelande väntar i den här tråden och har inte startat.",
   "720f6f27d4eb3ad9": "Öppna tråden och skicka eller ta bort det köade meddelandet.",
-  "a7d0e2506567aead": "Den länkade pull requesten har konflikter eller behöver en rebase."
+  "a7d0e2506567aead": "Den länkade pull requesten har konflikter eller behöver en rebase.",
+  "cbf4df74b7458146": "En flytt till en annan dator pågår.",
+  "24d193246e156196": "Vänta tills flytten är klar."
 }

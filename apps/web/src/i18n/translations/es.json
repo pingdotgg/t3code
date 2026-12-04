@@ -22574,5 +22574,7 @@
   "42d204719b0a35e7": "Esta comprobación falló. La fila puede estar desactualizada.",
   "a6251eed49b752ea": "Un mensaje en cola espera en este hilo y no se inició.",
   "720f6f27d4eb3ad9": "Abre el hilo y envía o quita el mensaje en cola.",
-  "a7d0e2506567aead": "La pull request vinculada tiene conflictos o necesita un rebase."
+  "a7d0e2506567aead": "La pull request vinculada tiene conflictos o necesita un rebase.",
+  "cbf4df74b7458146": "El traslado a otra máquina está en curso.",
+  "24d193246e156196": "Espera a que termine el traslado."
 }

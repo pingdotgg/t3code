@@ -43,7 +43,10 @@ type PullRequestFacts = Pick<
 export interface AssessThreadInput {
   readonly thread: OrchestrationV2ThreadShell;
   readonly nowMs: number;
-  /** Runs the shell hides (a held message, an idle compaction) and the last request for work. */
+  /**
+   * What the shell hides (a held message, an idle compaction, a card that waits) and the last
+   * request for work.
+   */
   readonly openWork: ProjectionOpenWorkFacts | undefined;
   /**
    * Reads made for this assessment, by `threadPullRequestKeyOf`. Null is a read that failed, which
@@ -99,7 +102,11 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
   const protections = protectionsOf(thread);
 
   const links = visibleThreadPullRequests(thread.pullRequests ?? []).flatMap((link) => {
-    const fresh = input.freshPullRequests?.get(threadPullRequestKeyOf(link));
+    // A recorded merge is final: a host answer from before it does not replace it.
+    const fresh =
+      link.snapshot?.state === "merged"
+        ? undefined
+        : input.freshPullRequests?.get(threadPullRequestKeyOf(link));
     const facts: PullRequestFacts | null = fresh === undefined ? link.snapshot : fresh;
     // A link added after its pull request merged records finished work, as in auto-settlement.
     // Only a merge is final: one added after a close can reopen, so it keeps counting.
@@ -131,8 +138,7 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     /** The pull request the reason is about, when a thread links more than one. */
     readonly link?: (typeof links)[number] | undefined;
   } => {
-    // An accepted move is pending until its worker picks it up; only a failed one stays here.
-    if (thread.handoff != null && thread.handoff.state !== "failed") return { reason: "moved" };
+    if (thread.handoff?.state === "departed") return { reason: "moved" };
     const request = thread.pendingRuntimeRequest;
     // A snooze that outlasts a question means the user chose to answer it later. A run blocked
     // on that question only waits; one that asked without blocking is still at work.
@@ -144,6 +150,10 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
         at: request.createdAt,
       };
     }
+    // A move, feedback or link card outlives its run, and no pending request records it.
+    if (input.openWork?.waitingCard === true && !isSnoozed(thread, nowMs)) {
+      return { reason: "approval" };
+    }
     if ((thread.pendingGuestMessageCount ?? 0) > 0) return { reason: "guest_message" };
     if (
       input.openWork?.queuedRun === true ||
@@ -151,9 +161,15 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
         (input.openWork?.liveRun === true ||
           thread.activityRunStatus != null ||
           LIVE_STATUSES.has(thread.status) ||
-          threadHasQueuedTurnStart(thread, nowMs)))
+          // A new message is given time to start its run. A held one starts no run.
+          (input.openWork?.heldRun !== true && threadHasQueuedTurnStart(thread, nowMs))))
     ) {
       return { reason: "running", at: thread.activityRunStartedAt ?? thread.latestRunStartedAt };
+    }
+    // An accepted move waits for the turn to end, so the blockers above come first. A failed
+    // move leaves the thread here.
+    if (thread.handoff?.state === "pending" || thread.handoff?.state === "departing") {
+      return { reason: "moving" };
     }
     if (thread.hasActionableProposedPlan) return { reason: "proposed_plan" };
     const tasks = thread.pendingBackgroundTasks ?? [];
@@ -162,9 +178,17 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     if (backgroundWorkHoldsCompletion(tasks) || monitorHoldsWakeCompletion(thread)) {
       return { reason: "background_work" };
     }
-    if (thread.limitRecovery?.autoResume === true) {
-      return { reason: "usage_limit_reset", at: parseUtc(thread.limitRecovery.resetAt) };
+    // A recovery record holds only for the failed run it was made for.
+    const recovery = thread.limitRecovery;
+    if (
+      recovery?.autoResume === true &&
+      recovery.runId === thread.latestRunId &&
+      recovery.resetAt === thread.usageLimitResetAt
+    ) {
+      return { reason: "usage_limit_reset", at: parseUtc(recovery.resetAt) };
     }
+    // Before a failure: `isSnoozed` is false when the failure came after the snooze.
+    if (isSnoozed(thread, nowMs)) return { reason: "snoozed", at: thread.snoozedUntil };
     // The shell shows a cancelled follow-up, not the failed run before it.
     if (thread.status === "failed" || input.openWork?.failedRun === true) {
       return thread.status === "failed" && thread.lastErrorClass === "usage_limit"
@@ -173,7 +197,6 @@ export function assessThread(input: AssessThreadInput): SmartCleanupRow {
     }
     // A held message starts only when the user sends it.
     if (input.openWork?.heldRun === true) return { reason: "queue_held" };
-    if (isSnoozed(thread, nowMs)) return { reason: "snoozed", at: thread.snoozedUntil };
     // A subagent (local, or delegated from a linked machine), side chat or workflow step settles
     // with the work it belongs to, never on its own, so it is never Ready.
     if (!isListedThreadLineage(thread.lineage) || isDelegatedAppThread(thread)) {

@@ -22685,5 +22685,7 @@
   "42d204719b0a35e7": "Cette vérification a échoué. La ligne peut être obsolète.",
   "a6251eed49b752ea": "Un message en file d’attente attend dans ce fil et n’a pas démarré.",
   "720f6f27d4eb3ad9": "Ouvrez le fil, puis envoyez ou supprimez le message en file d’attente.",
-  "a7d0e2506567aead": "La pull request associée a des conflits ou nécessite un rebase."
+  "a7d0e2506567aead": "La pull request associée a des conflits ou nécessite un rebase.",
+  "cbf4df74b7458146": "Le déplacement vers une autre machine est en cours.",
+  "24d193246e156196": "Attendez la fin du déplacement."
 }

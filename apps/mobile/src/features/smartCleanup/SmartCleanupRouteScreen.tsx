@@ -177,7 +177,9 @@ export function SmartCleanupRouteScreen() {
             {SMART_CLEANUP_BUCKETS.map((bucket) => {
               const entries = view.entries.filter((entry) => entry.bucket === bucket);
               if (entries.length === 0) return null;
-              const open = !closed.has(bucket);
+              // A section stays open for a row whose evidence is open, so a check that moves
+              // the row here does not hide what the user asked to see.
+              const open = !closed.has(bucket) || entries.some((entry) => expanded.has(entry.key));
               return (
                 <View key={bucket} className="gap-1">
                   <Pressable
@@ -186,8 +188,15 @@ export function SmartCleanupRouteScreen() {
                     className="flex-row items-center gap-2 py-1.5 active:opacity-70"
                     onPress={() => {
                       const next = new Set(closed);
-                      if (!next.delete(bucket)) next.add(bucket);
+                      if (open) next.add(bucket);
+                      else next.delete(bucket);
                       setClosed(next);
+                      if (open) {
+                        const keys = new Set(entries.map((entry) => entry.key));
+                        setExpanded(
+                          (current) => new Set([...current].filter((key) => !keys.has(key))),
+                        );
+                      }
                     }}
                   >
                     <SymbolView
@@ -335,7 +344,11 @@ function SmartCleanupRowView({
             tone="text"
             size="compact"
             label={gt`Copy next step`}
-            onPress={() => void Clipboard.setStringAsync(nextStep).catch(() => undefined)}
+            onPress={() =>
+              void Clipboard.setStringAsync(
+                subject === undefined ? nextStep : `${nextStep} ${subject.url}`,
+              ).catch(() => undefined)
+            }
           />
         )}
         <Button

@@ -22427,5 +22427,7 @@
   "42d204719b0a35e7": "Den här kontrollen misslyckades. Raden kan vara inaktuell.",
   "a6251eed49b752ea": "Ett köat meddelande väntar i den här tråden och har inte startat.",
   "720f6f27d4eb3ad9": "Öppna tråden och skicka eller ta bort det köade meddelandet.",
-  "a7d0e2506567aead": "Den länkade pull requesten har konflikter eller behöver en rebase."
+  "a7d0e2506567aead": "Den länkade pull requesten har konflikter eller behöver en rebase.",
+  "cbf4df74b7458146": "En flytt till en annan dator pågår.",
+  "24d193246e156196": "Vänta tills flytten är klar."
 }

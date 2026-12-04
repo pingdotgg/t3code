@@ -42,6 +42,7 @@ export const SMART_CLEANUP_REASON_OUTCOMES = {
   snoozed: "waiting",
   follows_parent: "waiting",
   pull_request_open: "waiting",
+  moving: "waiting",
   moved: "waiting",
   pull_request_unverified: "gap",
   no_recorded_outcome: "gap",
@@ -133,18 +134,11 @@ const epochMs = (value: DateTime.Utc | null | undefined) =>
   value == null ? null : DateTime.toEpochMillis(value);
 
 /**
- * A digest of the thread facts an assessment reads. The server stores it on each row and clients
- * compute it for the live thread, so a row is known stale when the two differ. `updatedAt` cannot
- * serve: a pull request sync changes a link and leaves it alone.
+ * A digest of the thread facts an assessment reads: a row is stale when the server's and the
+ * client's differ. `updatedAt` cannot serve, because a pull request sync leaves it alone. Two
+ * versions that digest different facts never agree, so every row reads as changed (never a stale
+ * Ready) until both update.
  */
-// Raise this with any change to the facts below. A client and server on different versions then
-// stop comparing (`smartCleanupRevisionIsComparable`) instead of calling every row changed.
-const REVISION_VERSION = "1:";
-
-/** False for a digest made by another version of the facts, which says nothing when it differs. */
-export const smartCleanupRevisionIsComparable = (revision: string) =>
-  revision.startsWith(REVISION_VERSION);
-
 export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string {
   const facts = JSON.stringify([
     thread.projectId,
@@ -205,7 +199,7 @@ export function smartCleanupRevision(thread: OrchestrationV2ThreadShell): string
   }
   high = Math.imul(high ^ (high >>> 16), 2246822507) ^ Math.imul(low ^ (low >>> 13), 3266489909);
   low = Math.imul(low ^ (low >>> 16), 2246822507) ^ Math.imul(high ^ (high >>> 13), 3266489909);
-  return REVISION_VERSION + (4294967296 * (2097151 & low) + (high >>> 0)).toString(36);
+  return (4294967296 * (2097151 & low) + (high >>> 0)).toString(36);
 }
 
 /** Smart cleanup is off in this environment's Labs settings. */

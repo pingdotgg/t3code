@@ -22282,5 +22282,7 @@
   "42d204719b0a35e7": "This check failed. The row can be out of date.",
   "a6251eed49b752ea": "A queued message waits in this thread and did not start.",
   "720f6f27d4eb3ad9": "Open the thread and send or remove the queued message.",
-  "a7d0e2506567aead": "The linked pull request has conflicts or needs a rebase."
+  "a7d0e2506567aead": "The linked pull request has conflicts or needs a rebase.",
+  "cbf4df74b7458146": "A move to another machine is in progress.",
+  "24d193246e156196": "Wait for the move to end."
 }

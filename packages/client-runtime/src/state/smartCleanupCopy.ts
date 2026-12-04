@@ -91,6 +91,10 @@ const REASON_COPY: Record<SmartCleanupReason, { readonly why: string; readonly n
     why: msg("The linked pull request is open."),
     next: msg("Wait for review and checks, then merge it."),
   },
+  moving: {
+    why: msg("A move to another machine is in progress."),
+    next: msg("Wait for the move to end."),
+  },
   moved: {
     why: msg("This thread moved to another machine."),
     next: msg("Continue the work on that machine."),
