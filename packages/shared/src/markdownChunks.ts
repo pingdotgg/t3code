@@ -351,12 +351,13 @@ function isSpanningBlockOpen(line: string): boolean {
   return SPANNING_BLOCKS.some(([open]) => open.test(line));
 }
 
-/** Bullet markers whose content starts at `column`, nesting items past five columns. */
-function listItemPrefix(column: number): string {
+/** An empty list item whose content column is `column`, nesting bullets past eleven columns. */
+function emptyListItemOpener(column: number): string {
   let prefix = "";
   let remaining = column;
-  for (; remaining > 5; remaining -= 2) prefix += "- ";
-  return `${prefix}-${" ".repeat(remaining - 1)}`;
+  for (; remaining > 11; remaining -= 2) prefix += "- ";
+  // An empty item's content starts one column after its marker: `-` or `1.` through `100000000.`.
+  return remaining <= 2 ? `${prefix}-` : `${prefix}1${"0".repeat(remaining - 3)}.`;
 }
 
 function interruptsFootnoteDefinition(line: string): boolean {
@@ -1313,11 +1314,13 @@ function splitMarkdownBlocks(
             fnMatch = FOOTNOTE_DEFINITION_START.exec(line.slice(containedStart));
             containedFootnoteEnd = containedEnd;
             // Rebuild the item around the definition so its later lines keep their meaning.
+            // The definition goes on the line after an empty item so its extra indent survives.
             if (listedFootnote) {
-              const prefix = listItemPrefix(indent);
-              footnoteLine = prefix + line.slice(whitespace.length);
-              // A tab widens into the prefix; shift the span so later offsets still map to the file.
-              footnoteOffset -= prefix.length - whitespace.length;
+              const itemColumn = nestedListIndents.findLast((column) => column <= indent);
+              const opener = `${emptyListItemOpener(Math.max(itemColumn ?? listContentIndent, indent - 3))}\n`;
+              footnoteLine = opener + " ".repeat(indent) + line.slice(whitespace.length);
+              // Shift the span so offsets past the rebuilt indent still map to the file.
+              footnoteOffset -= opener.length + indent - whitespace.length;
             }
           }
           skippedContainedFootnote = containedFootnotesSkipped;
