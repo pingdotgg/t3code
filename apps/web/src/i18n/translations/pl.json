@@ -63,7 +63,11 @@
   "173fdc5b4643db9d": "Nie zainstalowano na tym komputerze.",
   "844111bf06abda7b": "Potrzebuje dostępu do Pęku kluczy, aby odczytać swoje pliki cookie.",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Pęku kluczy. Zaloguj się raz w tej przeglądarce, a następnie spróbuj ponownie.",
-  "5ca851d41763ed6e": "Nadaj T3 Code pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie.",
+  "ab03b40b8e176792": [
+    "Nadaj ",
+    ["app"],
+    " pełny dostęp do dysku w Ustawienia systemowe → Prywatność i ochrona, a następnie spróbuj ponownie."
+  ],
   "0014fd338f658c7e": "Najpierw zamknij przeglądarkę, aby można było odczytać jej bazę plików cookie.",
   "a9c9b92f663fa340": "Import z tej przeglądarki nie jest możliwy na tej platformie.",
   "d8429a8868b599d8": "Nie udało się uzyskać dostępu do systemowego pęku kluczy. Upewnij się, że pęk kluczy pulpitu działa i jest odblokowany, a następnie spróbuj ponownie.",
@@ -3378,15 +3382,15 @@
   "061db4286660c980": "To urządzenie jest offline",
   "7ada273df5553bca": "To urządzenie nadal ładuje logowanie T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka na zatwierdzenie tego urządzenia"],
-  "48914c27b7c236c1": [["host"], " ma starszą wersję T3 Code"],
+  "0bf6a7e424127a66": [["host"], " ma starszą wersję ", ["app"]],
   "1264a8595d7f54c0": "Zegar tego urządzenia jest źle ustawiony",
   "7f1fbbeca06af652": [["host"], " nie jest powiązany z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwróciło błąd",
   "9cb566bb725d2984": ["Tunel hosta ", ["host"], " jest jeszcze konfigurowany"],
   "57dea97fc7fb406f": ["T3 Connect nie jest włączone na ", ["host"]],
   "ec84381209552a7a": ["Tunel hosta ", ["host"], " jest offline"],
-  "ff7dd3aab2eb7853": ["Tunel działa, ale T3 Code na ", ["host"], " nie odpowiedział"],
-  "d5e292bd317ce0f5": ["T3 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
+  "3f8dfc109b792561": ["Tunel działa, ale ", ["app"], " na ", ["host"], " nie odpowiedział"],
+  "5971ad36a4d35b4f": [["app"], " na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
   "1eaee247ae41504e": ["Adres tunelu hosta ", ["host"], " nie mógł zostać rozpoznany"],
   "e10f24b8aaffb6cc": ["Bezpieczne połączenie z tunelem hosta ", ["host"], " nie powiodło się"],
   "89afd6fd3f7e1da0": ["Tunel hosta ", ["host"], " odmówił połączenia"],
@@ -3396,8 +3400,8 @@
   "c987a6d0235cc6c4": "To urządzenie nie może połączyć się z T3 Connect",
   "8f820ec6dbabefd2": ["To urządzenie nie może połączyć się z tunelem hosta ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect nie mogło połączyć się z tunelem hosta ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
-  "0bdc021cb93821d7": ["T3 Code na ", ["host"], " nie odpowiedział"],
+  "4a3c2ec644845c17": [["app"], " na ", ["host"], " nie zaakceptował tego urządzenia"],
+  "58262c8394ba918f": [["app"], " na ", ["host"], " nie odpowiedział"],
   "18c6a6c442e04db8": [
     "Na ",
     ["host"],
@@ -3405,9 +3409,17 @@
     ["command"],
     " connect status`."
   ],
-  "b3fb340aca1c3cf1": "Połącz to urządzenie z internetem. T3 Code połączy się ponownie samodzielnie.",
-  "6c121f1343c70355": "Odczekaj chwilę. T3 Code spróbuje ponownie samodzielnie.",
-  "50aa3d832d08ed63": "Jeśli nadal czeka, odśwież lub uruchom ponownie T3 Code na tym urządzeniu.",
+  "ab527b93259febca": [
+    "Połącz to urządzenie z internetem. ",
+    ["app"],
+    " połączy się ponownie samodzielnie."
+  ],
+  "a20066d94988a9be": ["Odczekaj chwilę. ", ["app"], " spróbuje ponownie samodzielnie."],
+  "6eb8383a003ce7a3": [
+    "Jeśli nadal czeka, odśwież lub uruchom ponownie ",
+    ["app"],
+    " na tym urządzeniu."
+  ],
   "d8acbd125d2486c5": [
     "Na urządzeniu już połączonym z ",
     ["host"],
@@ -3420,14 +3432,16 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i zatwierdź to urządzenie."
   ],
-  "f3e316ff9ac84c8f": [
-    "Albo uruchom `t3 auth connect-device approve ",
+  "946ddfda6c5aeca5": [
+    "Albo uruchom `",
+    ["command"],
+    " auth connect-device approve ",
     ["code"],
     "` na ",
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Zaktualizuj T3 Code na ", ["host"], "."],
+  "3c06a54cc89ad2b6": ["Zaktualizuj ", ["app"], " na ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
@@ -3439,18 +3453,18 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect."
   ],
-  "5aa542d96a0586e4": "Odczekaj minutę. T3 Code spróbuje ponownie samodzielnie.",
-  "da20a85d67fc4a71": "Odczekaj kilka minut. T3 Code spróbuje ponownie samodzielnie.",
+  "a1ff207920ca349b": ["Odczekaj minutę. ", ["app"], " spróbuje ponownie samodzielnie."],
+  "785a966354b950a6": ["Odczekaj kilka minut. ", ["app"], " spróbuje ponownie samodzielnie."],
   "e3f82d69d5f4af68": "Jeśli nadal się nie udaje, skopiuj diagnostykę i zgłoś to.",
-  "22c061bbf746d551": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim T3 Code."],
+  "e85043b28f9b4b18": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim ", ["app"], "."],
   "39eb7a38b5f05efa": [
     "VPN lub węzeł wyjściowy Tailscale na ",
     ["host"],
     " może blokować tunel (port 7844). Wyłącz go lub zezwól na tunel."
   ],
-  "3819e28f9f4791d8": ["Otwórz lub uruchom ponownie T3 Code na ", ["host"], "."],
+  "f3cd6cee635e6b82": ["Otwórz lub uruchom ponownie ", ["app"], " na ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Upewnij się, że ", ["host"], " nie śpi i jest online."],
-  "66be29976146fa46": "Uruchom ponownie T3 Code na tym urządzeniu.",
+  "8bf1bf0badcf601f": ["Uruchom ponownie ", ["app"], " na tym urządzeniu."],
   "a06bdd94d9a766d7": [
     "Jeśli nadal się nie udaje, usuń ",
     ["host"],
@@ -3468,11 +3482,11 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Upewnij się, że na ", ["host"], " działa T3 Code."],
+  "4a4b3f7c4e2ca3a1": ["Upewnij się, że na ", ["host"], " działa ", ["app"], "."],
   "908211dc25baaa25": "Spróbuj ponownie. Jeśli nadal się nie udaje, skopiuj diagnostykę.",
   "d794ec1b0592d85a": "To urządzenie",
   "febd60fc49e52e52": ["Tunel ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code na ", ["host"]],
+  "e8c6257557302a87": [["app"], " na ", ["host"]],
   "19525502f7f9d83d": "Przyczyna",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Próby",
@@ -8352,7 +8366,11 @@
   "d71dae2d1974f886": ["Naciśnij ", ["shortcut"], " ponownie, aby wyjść"],
   "95edd468c7119d8f": "Nie udało się ponownie otworzyć widoku",
   "158a785cabe10dda": "Panel obszaru roboczego",
-  "bd64f274f3a7c225": "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej T3 Code.",
+  "3e14513227a303ea": [
+    "Przeglądarka podglądu jest dostępna tylko w aplikacji desktopowej ",
+    ["app"],
+    "."
+  ],
   "0391227db64b87f9": "Terminale są dostępne tylko z wątku projektu.",
   "102c7f0fb471514a": "Pliki są dostępne tylko wtedy, gdy projekt jest otwarty.",
   "f50dec606ae09c8d": "Diff jest dostępny tylko dla wątków serwera w repozytoriach Git.",
@@ -8471,8 +8489,10 @@
   "a44c52a5872e5f6a": "Nie udało się skopiować polecenia aktualizacji do schowka.",
   "d301890d58e8e79d": "Clipboard API jest niedostępne podczas kopiowania polecenia ponownego uruchomienia.",
   "2bf4d5fc40e2f0fa": "Nie udało się skopiować polecenia ponownego uruchomienia do schowka.",
-  "5212684812814585": [
-    "Zaktualizować aplikacje desktopowe T3 Code na ",
+  "e947e112994aeb00": [
+    "Zaktualizować aplikacje desktopowe ",
+    ["app"],
+    " na ",
     ["servers"],
     "? Zostaną zamknięte i ponownie uruchomione na tych komputerach."
   ],
@@ -8494,8 +8514,10 @@
     "` używając tego samego podpolecenia i opcji. To nie aktualizuje zainstalowanego polecenia t3."
   ],
   "bb3c0629dd10fa7b": "Nie udało się skopiować polecenia aktualizacji",
-  "1b9a7ec8537ef018": [
-    "Zaktualizować aplikację desktopową T3 Code, która uruchamia ",
+  "bb582db84b96f503": [
+    "Zaktualizować aplikację desktopową ",
+    ["app"],
+    ", która uruchamia ",
     ["serverLabel"],
     "? Zostanie zamknięta i ponownie uruchomiona na tym komputerze."
   ],
@@ -9941,7 +9963,11 @@
     " aby zmienić jego ustawienia."
   ],
   "886648d451e3a22e": "Podgląd tylko na desktopie",
-  "5941315e5a7107f4": "Otwórz T3 Code w aplikacji desktopowej, aby korzystać z podglądu w aplikacji.",
+  "c7aa79a33379646e": [
+    "Otwórz ",
+    ["app"],
+    " w aplikacji desktopowej, aby korzystać z podglądu w aplikacji."
+  ],
   "ea57f4b5a0a6b25f": [
     [
       "mode",
@@ -14108,6 +14134,7 @@
   ],
   "7f07dbeb56cf7789": ["Nie udało się ponownie sprawdzić projektów. ", ["error"]],
   "37594e7aadec2c39": "Telefon",
+  "7ad3fe876af57efe": ["Korzystaj z ", ["app"], " na telefonie"],
   "a561dea696a57dbd": "Aplikacja T3 Code na iPhone'a i Androida",
   "d555ef79e7e50037": "Sprawdź T3 Connect",
   "13cf23e550bff7c3": "T3 Connect jest włączone, ale aplikacja nie może uzyskać dostępu do tego komputera.",
@@ -14272,7 +14299,6 @@
     },
     " "
   ],
-  "0070a15f6b693068": "Korzystaj z T3 Code na telefonie",
   "37c66042ce1906da": "Zeskanuj telefonem, aby pobrać aplikację.",
   "1b4364ef89b07f35": "Nie udało się sprawdzić T3 Connect.",
   "7b10d40dd15938e5": "Twój telefon ma dostęp do tego komputera. Zaloguj się do aplikacji tym samym kontem.",
@@ -14383,7 +14409,7 @@
   ],
   "ea8745cfdf25286d": "Wyczyść pliki cookie",
   "2f7b5572591cd41e": "Wyczyść pamięć podręczną",
-  "08f60905277199d4": "Podgląd jest dostępny tylko w aplikacji komputerowej T3 Code.",
+  "69851af6d5b5eb3f": ["Podgląd jest dostępny tylko w aplikacji komputerowej ", ["app"], "."],
   "4c3c081c81a78125": "Sparuj tego klienta ponownie z dostępem do podglądu, aby sterować podglądami przeglądarki.",
   "62b5ae473fdf126c": ["Usuń ", ["url"], " z historii"],
   "88520f583bd9918c": "Ukryj szczegóły",
@@ -14452,7 +14478,7 @@
   "b0a1af4e89b4e8f3": "Nie udało się przechwycić wybranego elementu",
   "41ac21fdaa637d6d": "Adnotacja została zachowana bez zrzutu ekranu.",
   "9549a160004549ab": "Strona się nie wczytała. Wybieranie jest niedostępne do czasu wyrenderowania strony",
-  "770d6036de8dbcb7": "Ta karta jest otwarta w aplikacji komputerowej T3 Code.",
+  "0a30647d3949d4a3": ["Ta karta jest otwarta w aplikacji komputerowej ", ["app"], "."],
   "f106196e1bc1a00a": "Nie udało się odpiąć podglądu",
   "0e3e43dd1a4b9723": "Pływający podgląd przeglądarki",
   "8e68e7854bab1b9f": "Zamknij odpięty podgląd",

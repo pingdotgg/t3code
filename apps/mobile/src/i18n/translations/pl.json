@@ -63,7 +63,11 @@
   "173fdc5b4643db9d": "Nie zainstalowano na tej maszynie.",
   "844111bf06abda7b": "Potrzebuje dostępu do Keychain, aby odczytać swoje pliki cookie.",
   "5200d1e06ba2b6af": "Brak klucza szyfrowania w Twoim Keychain. Zaloguj się raz w tej przeglądarce, a potem spróbuj ponownie.",
-  "5ca851d41763ed6e": "Nadaj T3 Code pełny dostęp do dysku w Ustawieniach systemowych → Poufność i bezpieczeństwo, a potem spróbuj ponownie.",
+  "ab03b40b8e176792": [
+    "Nadaj ",
+    ["app"],
+    " pełny dostęp do dysku w Ustawieniach systemowych → Poufność i bezpieczeństwo, a potem spróbuj ponownie."
+  ],
   "0014fd338f658c7e": "Najpierw zamknij przeglądarkę, aby można było odczytać jej bazę plików cookie.",
   "a9c9b92f663fa340": "Import z tej przeglądarki nie jest możliwy na tej platformie.",
   "d8429a8868b599d8": "Nie udało się uzyskać dostępu do systemowego magazynu kluczy. Upewnij się, że magazyn kluczy pulpitu działa i jest odblokowany, a potem spróbuj ponownie.",
@@ -3327,15 +3331,15 @@
   "061db4286660c980": "To urządzenie jest offline",
   "7ada273df5553bca": "To urządzenie nadal wczytuje swoje logowanie T3 Connect",
   "bc1e9f13486ec3a5": [["host"], " czeka, aż ktoś zatwierdzi to urządzenie"],
-  "48914c27b7c236c1": [["host"], " uruchamia starszy T3 Code"],
+  "0bf6a7e424127a66": [["host"], " uruchamia starszy ", ["app"]],
   "1264a8595d7f54c0": "Zegar tego urządzenia się rozjechał",
   "7f1fbbeca06af652": [["host"], " nie jest połączony z Twoim kontem T3 Connect"],
   "a74cb03733de05dd": "T3 Connect zwrócił błąd",
   "9cb566bb725d2984": ["Tunel ", ["host"], " jest nadal konfigurowany"],
   "57dea97fc7fb406f": ["T3 Connect nie jest włączony dla ", ["host"]],
   "ec84381209552a7a": ["Tunel ", ["host"], " jest offline"],
-  "ff7dd3aab2eb7853": ["Tunel działa, ale T3 Code na ", ["host"], " nie odpowiedział"],
-  "d5e292bd317ce0f5": ["T3 Code na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
+  "3f8dfc109b792561": ["Tunel działa, ale ", ["app"], " na ", ["host"], " nie odpowiedział"],
+  "5971ad36a4d35b4f": [["app"], " na ", ["host"], " wysłał nieoczekiwaną odpowiedź"],
   "1eaee247ae41504e": ["Adres tunelu ", ["host"], " nie został rozstrzygnięty"],
   "e10f24b8aaffb6cc": ["Bezpieczne połączenie z tunelem ", ["host"], " nie powiodło się"],
   "89afd6fd3f7e1da0": ["Tunel ", ["host"], " odrzucił połączenie"],
@@ -3345,8 +3349,8 @@
   "c987a6d0235cc6c4": "To urządzenie nie może się połączyć z T3 Connect",
   "8f820ec6dbabefd2": ["To urządzenie nie może się połączyć z tunelem ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect nie mógł połączyć się z tunelem ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code na ", ["host"], " nie zaakceptował tego urządzenia"],
-  "0bdc021cb93821d7": ["T3 Code na ", ["host"], " nie odpowiedział"],
+  "4a3c2ec644845c17": [["app"], " na ", ["host"], " nie zaakceptował tego urządzenia"],
+  "58262c8394ba918f": [["app"], " na ", ["host"], " nie odpowiedział"],
   "18c6a6c442e04db8": [
     "Na ",
     ["host"],
@@ -3354,9 +3358,17 @@
     ["command"],
     " connect status`."
   ],
-  "b3fb340aca1c3cf1": "Połącz to urządzenie z internetem. T3 Code połączy się ponownie sam.",
-  "6c121f1343c70355": "Odczekaj chwilę. T3 Code ponowi próbę sam.",
-  "50aa3d832d08ed63": "Jeśli będzie dalej czekać, odśwież lub zrestartuj T3 Code na tym urządzeniu.",
+  "ab527b93259febca": [
+    "Połącz to urządzenie z internetem. ",
+    ["app"],
+    " połączy się ponownie sam."
+  ],
+  "a20066d94988a9be": ["Odczekaj chwilę. ", ["app"], " ponowi próbę sam."],
+  "6eb8383a003ce7a3": [
+    "Jeśli będzie dalej czekać, odśwież lub zrestartuj ",
+    ["app"],
+    " na tym urządzeniu."
+  ],
   "d8acbd125d2486c5": [
     "Na urządzeniu już połączonym z ",
     ["host"],
@@ -3369,14 +3381,16 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i zatwierdź to urządzenie."
   ],
-  "f3e316ff9ac84c8f": [
-    "Albo uruchom `t3 auth connect-device approve ",
+  "946ddfda6c5aeca5": [
+    "Albo uruchom `",
+    ["command"],
+    " auth connect-device approve ",
     ["code"],
     "` na ",
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Zaktualizuj T3 Code na ", ["host"], "."],
+  "3c06a54cc89ad2b6": ["Zaktualizuj ", ["app"], " na ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Włącz automatyczną datę i godzinę na tym urządzeniu oraz na ",
     ["host"],
@@ -3388,18 +3402,18 @@
     ["host"],
     " otwórz Ustawienia > Udostępnianie i dostęp i włącz T3 Connect."
   ],
-  "5aa542d96a0586e4": "Odczekaj minutę. T3 Code ponowi próbę sam.",
-  "da20a85d67fc4a71": "Odczekaj kilka minut. T3 Code ponowi próbę sam.",
+  "a1ff207920ca349b": ["Odczekaj minutę. ", ["app"], " ponowi próbę sam."],
+  "785a966354b950a6": ["Odczekaj kilka minut. ", ["app"], " ponowi próbę sam."],
   "e3f82d69d5f4af68": "Jeśli problem się powtarza, skopiuj diagnostykę i zgłoś to.",
-  "22c061bbf746d551": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim T3 Code."],
+  "e85043b28f9b4b18": ["Upewnij się, że ", ["host"], " nie śpi i że działa na nim ", ["app"], "."],
   "39eb7a38b5f05efa": [
     "VPN lub węzeł wyjściowy Tailscale na ",
     ["host"],
     " może blokować tunel (port 7844). Wyłącz go albo zezwól na tunel."
   ],
-  "3819e28f9f4791d8": ["Otwórz lub zrestartuj T3 Code na ", ["host"], "."],
+  "f3cd6cee635e6b82": ["Otwórz lub zrestartuj ", ["app"], " na ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Upewnij się, że ", ["host"], " nie śpi i jest online."],
-  "66be29976146fa46": "Zrestartuj T3 Code na tym urządzeniu.",
+  "8bf1bf0badcf601f": ["Zrestartuj ", ["app"], " na tym urządzeniu."],
   "a06bdd94d9a766d7": [
     "Jeśli problem się powtarza, usuń ",
     ["host"],
@@ -3417,11 +3431,11 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Upewnij się, że T3 Code działa na ", ["host"], "."],
+  "4a4b3f7c4e2ca3a1": ["Upewnij się, że ", ["app"], " działa na ", ["host"], "."],
   "908211dc25baaa25": "Spróbuj ponownie. Jeśli problem się powtarza, skopiuj diagnostykę.",
   "d794ec1b0592d85a": "To urządzenie",
   "febd60fc49e52e52": ["Tunel ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code na ", ["host"]],
+  "e8c6257557302a87": [["app"], " na ", ["host"]],
   "19525502f7f9d83d": "Przyczyna",
   "142615b813f083e3": "Status HTTP",
   "5097e97ca9105f0b": "Próby",
@@ -8416,7 +8430,6 @@
       }
     ]
   ],
-  "4dff75c6cde64b6e": "T3 Code, Wątki",
   "8b479a8cc85ec5d8": "Szukaj wątków",
   "265b5694c307f960": "Przeszukiwanie wiadomości wątków…",
   "0a92a01bc45dbf9e": ["Szukanie „", ["query"], "” w wiadomościach."],
@@ -12243,7 +12256,7 @@
   "77e20a3b2f628d59": "Picture shows after you answer the card.",
   "de5331276861cb54": "Kopiuj wiadomość",
   "c2cd1abeed1da46d": "Kompaktowanie kontekstu",
-  "202218c66cf95127": "Wysłane przez T3 Code",
+  "f9fe38beed6ed285": ["Wysłane przez ", ["app"]],
   "c37f986818531665": "Edytuj oczekującą wiadomość",
   "afe99176d9110617": "Forkuj z tej odpowiedzi",
   "6742616f8bdf1698": ["Fork: ", ["title"]],
@@ -12440,7 +12453,6 @@
   "b3aaece85b792759": "Obraz Markdown",
   "9fe86c1eda93d28b": ["Obraz niedostępny. ", ["detail"]],
   "280c97ea2a4db41e": "Ładowanie obrazu…",
-  "ed052a9db03205a9": [["appName"], ", Wątki"],
   "5576fbfe6ee82d77": "Ładowanie wątków…",
   "234faf7d865dd9e7": "Nie udało się przeszukać wiadomości wątku",
   "de4527462589ccca": ["Brak wątków w ", ["project"]],

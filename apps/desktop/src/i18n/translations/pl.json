@@ -142,8 +142,12 @@
   "bec9cd92b8557fb9": "Skonfiguruj dostępność",
   "b4083a48aa3b4572": "Skonfiguruj pełny dostęp do dysku",
   "399c67c8d01fcfa7": "Zamknij pomocnika uprawnień",
-  "66f4021184b218f3": "↑ Przeciągnij T3 Code na powyższą listę",
-  "0ba0dfc92fae4ea6": "Przeciągnij T3 Code do Ustawień systemowych albo kliknij, aby pokazać go w Finderze",
+  "d0884c1de80b2fd9": ["↑ Przeciągnij ", ["app"], " na powyższą listę"],
+  "ec8e197e2ab58e91": [
+    "Przeciągnij ",
+    ["app"],
+    " do Ustawień systemowych albo kliknij, aby pokazać go w Finderze"
+  ],
   "8930286b4c6e67d8": "Tego certyfikatu nie wydał żaden zaufany urząd.",
   "fafa28a9a0c86ad8": "Ten certyfikat nie jest przeznaczony dla tego adresu.",
   "534feb3050ddeb82": "Ten certyfikat wygasł albo jeszcze nie obowiązuje.",

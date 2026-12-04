@@ -3,7 +3,7 @@ import {
   type T3ConnectTroubleshootingSection,
 } from "@t3tools/contracts";
 import type { RelayEnvironmentStatusResponse } from "@t3tools/contracts/relay";
-import { T3_LEARN_COMMAND } from "@t3tools/shared/t3LearnIdentity";
+import { T3_LEARN_COMMAND, T3_LEARN_PRODUCT_NAME } from "@t3tools/shared/t3LearnIdentity";
 import * as DateTime from "effect/DateTime";
 
 import type {
@@ -112,7 +112,7 @@ function headline(
     case "approval_pending":
       return resolve(msg`${{ host }} is waiting for someone to approve this device`);
     case "outdated":
-      return resolve(msg`${{ host }} runs an older T3 Code`);
+      return resolve(msg`${{ host }} runs an older ${{ app: T3_LEARN_PRODUCT_NAME }}`);
     case "clock_skew":
       return resolve(msg("This device's clock is off"));
     case "not_linked":
@@ -127,9 +127,13 @@ function headline(
     case "tunnel_down":
       return resolve(msg`${{ host }}'s tunnel is offline`);
     case "origin_unreachable":
-      return resolve(msg`Tunnel works, but T3 Code on ${{ host }} did not answer`);
+      return resolve(
+        msg`Tunnel works, but ${{ app: T3_LEARN_PRODUCT_NAME }} on ${{ host }} did not answer`,
+      );
     case "invalid_response":
-      return resolve(msg`T3 Code on ${{ host }} sent an unexpected answer`);
+      return resolve(
+        msg`${{ app: T3_LEARN_PRODUCT_NAME }} on ${{ host }} sent an unexpected answer`,
+      );
     case "dns":
       return resolve(msg`${{ host }}'s tunnel address did not resolve`);
     case "tls":
@@ -158,8 +162,8 @@ function headline(
         : resolve(msg`T3 Connect could not reach ${{ host }}'s tunnel`);
     case "server":
       return failure?.reason === "authentication" || failure?.reason === "permission"
-        ? resolve(msg`T3 Code on ${{ host }} did not accept this device`)
-        : resolve(msg`T3 Code on ${{ host }} did not answer`);
+        ? resolve(msg`${{ app: T3_LEARN_PRODUCT_NAME }} on ${{ host }} did not accept this device`)
+        : resolve(msg`${{ app: T3_LEARN_PRODUCT_NAME }} on ${{ host }} did not answer`);
   }
 }
 
@@ -174,11 +178,17 @@ function steps(
   );
   switch (located.cause) {
     case "offline":
-      return [resolve(msg("Connect this device to the internet. T3 Code reconnects on its own."))];
+      return [
+        resolve(
+          msg`Connect this device to the internet. ${{ app: T3_LEARN_PRODUCT_NAME }} reconnects on its own.`,
+        ),
+      ];
     case "session_pending":
       return [
-        resolve(msg("Wait a moment. T3 Code retries on its own.")),
-        resolve(msg("If it keeps waiting, reload or restart T3 Code on this device.")),
+        resolve(msg`Wait a moment. ${{ app: T3_LEARN_PRODUCT_NAME }} retries on its own.`),
+        resolve(
+          msg`If it keeps waiting, reload or restart ${{ app: T3_LEARN_PRODUCT_NAME }} on this device.`,
+        ),
       ];
     case "approval_pending": {
       const code =
@@ -192,12 +202,12 @@ function steps(
               msg`On a device already connected to ${{ host }}, open Settings > Sharing & access and approve this device.`,
             ),
         resolve(
-          msg`Or run \`t3 auth connect-device approve ${{ code: code ?? "<code>" }}\` on ${{ host }}.`,
+          msg`Or run \`${{ command: T3_LEARN_COMMAND }} auth connect-device approve ${{ code: code ?? "<code>" }}\` on ${{ host }}.`,
         ),
       ];
     }
     case "outdated":
-      return [resolve(msg`Update T3 Code on ${{ host }}.`)];
+      return [resolve(msg`Update ${{ app: T3_LEARN_PRODUCT_NAME }} on ${{ host }}.`)];
     case "clock_skew":
       return [
         resolve(
@@ -212,10 +222,13 @@ function steps(
         resolve(msg`On ${{ host }}, open Settings > Sharing & access and turn T3 Connect on.`),
       ];
     case "tunnel_pending":
-      return [resolve(msg("Wait a minute. T3 Code retries on its own.")), checkHost];
+      return [
+        resolve(msg`Wait a minute. ${{ app: T3_LEARN_PRODUCT_NAME }} retries on its own.`),
+        checkHost,
+      ];
     case "relay_error":
       return [
-        resolve(msg("Wait a few minutes. T3 Code retries on its own.")),
+        resolve(msg`Wait a few minutes. ${{ app: T3_LEARN_PRODUCT_NAME }} retries on its own.`),
         resolve(msg("If it keeps failing, copy the diagnostics and report it.")),
       ];
     case "tunnel_not_enabled":
@@ -225,7 +238,9 @@ function steps(
     case "released":
     case "tunnel_down":
       return [
-        resolve(msg`Make sure ${{ host }} is awake and T3 Code is running on it.`),
+        resolve(
+          msg`Make sure ${{ host }} is awake and ${{ app: T3_LEARN_PRODUCT_NAME }} is running on it.`,
+        ),
         checkHost,
         resolve(
           msg`A VPN or Tailscale exit node on ${{ host }} can block the tunnel (port 7844). Turn it off or allow the tunnel.`,
@@ -233,7 +248,10 @@ function steps(
       ];
     case "origin_unreachable":
     case "invalid_response":
-      return [resolve(msg`Open or restart T3 Code on ${{ host }}.`), checkHost];
+      return [
+        resolve(msg`Open or restart ${{ app: T3_LEARN_PRODUCT_NAME }} on ${{ host }}.`),
+        checkHost,
+      ];
     // The relay saw these on its way to the host, so the fix is on the host.
     case "dns":
     case "tls":
@@ -247,7 +265,7 @@ function steps(
   switch (located.hop) {
     case "device":
       return [
-        resolve(msg("Restart T3 Code on this device.")),
+        resolve(msg`Restart ${{ app: T3_LEARN_PRODUCT_NAME }} on this device.`),
         resolve(msg`If it keeps failing, remove ${{ host }} from this device and add it again.`),
       ];
     case "relay":
@@ -274,7 +292,7 @@ function steps(
             ),
           ]
         : [
-            resolve(msg`Make sure T3 Code is running on ${{ host }}.`),
+            resolve(msg`Make sure ${{ app: T3_LEARN_PRODUCT_NAME }} is running on ${{ host }}.`),
             resolve(msg("Retry. If it keeps failing, copy the diagnostics.")),
           ];
   }
@@ -350,7 +368,7 @@ function hopLabel(hop: ConnectionHop, host: string, resolve: M): string {
     case "tunnel":
       return resolve(msg`${{ host }} tunnel`);
     case "server":
-      return resolve(msg`T3 Code on ${{ host }}`);
+      return resolve(msg`${{ app: T3_LEARN_PRODUCT_NAME }} on ${{ host }}`);
   }
 }
 
@@ -431,7 +449,7 @@ const HOP_MARK = { ok: "ok", failed: "FAILED", unchecked: "not checked" } as con
 /** One plain-text block for bug reports. */
 export function connectionDiagnosisText(hostLabel: string, diagnosis: ConnectionDiagnosis): string {
   return [
-    `T3 Code connection to ${hostLabel}: ${diagnosis.headline}`,
+    `${T3_LEARN_PRODUCT_NAME} connection to ${hostLabel}: ${diagnosis.headline}`,
     "",
     ...diagnosis.hops.map((hop) => `${hop.label}: ${HOP_MARK[hop.result]}`),
     "",

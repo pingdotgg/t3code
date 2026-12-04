@@ -59,7 +59,11 @@
   "173fdc5b4643db9d": "Inte installerad på den här datorn.",
   "844111bf06abda7b": "Behöver åtkomst till nyckelringen för att läsa sina cookies.",
   "5200d1e06ba2b6af": "Ingen krypteringsnyckel i nyckelringen. Logga in i webbläsaren en gång och försök sedan igen.",
-  "5ca851d41763ed6e": "Ge T3 Code Full skivåtkomst i Systeminställningar → Integritet och säkerhet och försök sedan igen.",
+  "ab03b40b8e176792": [
+    "Ge ",
+    ["app"],
+    " Full skivåtkomst i Systeminställningar → Integritet och säkerhet och försök sedan igen."
+  ],
   "0014fd338f658c7e": "Avsluta webbläsaren först så att dess cookie-databas kan läsas.",
   "a9c9b92f663fa340": "Import från den här webbläsaren går inte på den här plattformen.",
   "d8429a8868b599d8": "Systemets nyckelring kunde inte nås. Kontrollera att skrivbordets nyckelring körs och är upplåst och försök sedan igen.",
@@ -2745,15 +2749,15 @@
   "061db4286660c980": "Den här enheten är offline",
   "7ada273df5553bca": "Den här enheten läser fortfarande in sin T3 Connect-inloggning",
   "bc1e9f13486ec3a5": [["host"], " väntar på att någon ska godkänna den här enheten"],
-  "48914c27b7c236c1": [["host"], " kör en äldre T3 Code"],
+  "0bf6a7e424127a66": [["host"], " kör en äldre ", ["app"]],
   "1264a8595d7f54c0": "Den här enhetens klocka går fel",
   "7f1fbbeca06af652": [["host"], " är inte länkad till ditt T3 Connect-konto"],
   "a74cb03733de05dd": "T3 Connect returnerade ett fel",
   "9cb566bb725d2984": ["Tunneln för ", ["host"], " håller fortfarande på att konfigureras"],
   "57dea97fc7fb406f": ["T3 Connect är inte aktiverat för ", ["host"]],
   "ec84381209552a7a": ["Tunneln för ", ["host"], " är offline"],
-  "ff7dd3aab2eb7853": ["Tunneln fungerar, men T3 Code på ", ["host"], " svarade inte"],
-  "d5e292bd317ce0f5": ["T3 Code på ", ["host"], " skickade ett oväntat svar"],
+  "3f8dfc109b792561": ["Tunneln fungerar, men ", ["app"], " på ", ["host"], " svarade inte"],
+  "5971ad36a4d35b4f": [["app"], " på ", ["host"], " skickade ett oväntat svar"],
   "1eaee247ae41504e": ["Tunneladressen för ", ["host"], " kunde inte slås upp"],
   "e10f24b8aaffb6cc": ["Den säkra anslutningen till tunneln för ", ["host"], " misslyckades"],
   "89afd6fd3f7e1da0": ["Tunneln för ", ["host"], " nekade anslutningen"],
@@ -2763,8 +2767,8 @@
   "c987a6d0235cc6c4": "Den här enheten når inte T3 Connect",
   "8f820ec6dbabefd2": ["Den här enheten når inte tunneln för ", ["host"]],
   "5ec39810fe974f5c": ["T3 Connect kunde inte nå tunneln för ", ["host"]],
-  "51ae508ed80acee6": ["T3 Code på ", ["host"], " godtog inte den här enheten"],
-  "0bdc021cb93821d7": ["T3 Code på ", ["host"], " svarade inte"],
+  "4a3c2ec644845c17": [["app"], " på ", ["host"], " godtog inte den här enheten"],
+  "58262c8394ba918f": [["app"], " på ", ["host"], " svarade inte"],
   "18c6a6c442e04db8": [
     "Öppna Inställningar > Delning och åtkomst på ",
     ["host"],
@@ -2772,9 +2776,17 @@
     ["command"],
     " connect status`."
   ],
-  "b3fb340aca1c3cf1": "Anslut den här enheten till internet. T3 Code återansluter av sig själv.",
-  "6c121f1343c70355": "Vänta en stund. T3 Code försöker igen av sig själv.",
-  "50aa3d832d08ed63": "Om den fortsätter att vänta, läs in igen eller starta om T3 Code på den här enheten.",
+  "ab527b93259febca": [
+    "Anslut den här enheten till internet. ",
+    ["app"],
+    " återansluter av sig själv."
+  ],
+  "a20066d94988a9be": ["Vänta en stund. ", ["app"], " försöker igen av sig själv."],
+  "6eb8383a003ce7a3": [
+    "Om den fortsätter att vänta, läs in igen eller starta om ",
+    ["app"],
+    " på den här enheten."
+  ],
   "d8acbd125d2486c5": [
     "Öppna Inställningar > Delning och åtkomst på en enhet som redan är ansluten till ",
     ["host"],
@@ -2787,14 +2799,16 @@
     ["host"],
     " och godkänn den här enheten."
   ],
-  "f3e316ff9ac84c8f": [
-    "Eller kör `t3 auth connect-device approve ",
+  "946ddfda6c5aeca5": [
+    "Eller kör `",
+    ["command"],
+    " auth connect-device approve ",
     ["code"],
     "` på ",
     ["host"],
     "."
   ],
-  "2cdb53a074eaf3e2": ["Uppdatera T3 Code på ", ["host"], "."],
+  "3c06a54cc89ad2b6": ["Uppdatera ", ["app"], " på ", ["host"], "."],
   "1bac9f2b328d0f1a": [
     "Aktivera automatiskt datum och tid på den här enheten och på ",
     ["host"],
@@ -2806,18 +2820,18 @@
     ["host"],
     " och aktivera T3 Connect."
   ],
-  "5aa542d96a0586e4": "Vänta en minut. T3 Code försöker igen av sig själv.",
-  "da20a85d67fc4a71": "Vänta några minuter. T3 Code försöker igen av sig själv.",
+  "a1ff207920ca349b": ["Vänta en minut. ", ["app"], " försöker igen av sig själv."],
+  "785a966354b950a6": ["Vänta några minuter. ", ["app"], " försöker igen av sig själv."],
   "e3f82d69d5f4af68": "Om det fortsätter att misslyckas, kopiera diagnostiken och rapportera det.",
-  "22c061bbf746d551": ["Se till att ", ["host"], " är vaken och att T3 Code körs på den."],
+  "e85043b28f9b4b18": ["Se till att ", ["host"], " är vaken och att ", ["app"], " körs på den."],
   "39eb7a38b5f05efa": [
     "Ett VPN eller en Tailscale-exitnod på ",
     ["host"],
     " kan blockera tunneln (port 7844). Stäng av det eller tillåt tunneln."
   ],
-  "3819e28f9f4791d8": ["Öppna eller starta om T3 Code på ", ["host"], "."],
+  "f3cd6cee635e6b82": ["Öppna eller starta om ", ["app"], " på ", ["host"], "."],
   "9bf7e48e6694d2cf": ["Se till att ", ["host"], " är vaken och online."],
-  "66be29976146fa46": "Starta om T3 Code på den här enheten.",
+  "8bf1bf0badcf601f": ["Starta om ", ["app"], " på den här enheten."],
   "a06bdd94d9a766d7": [
     "Om det fortsätter att misslyckas, ta bort ",
     ["host"],
@@ -2835,11 +2849,11 @@
     ["host"],
     "."
   ],
-  "af6e26f55b8534f4": ["Se till att T3 Code körs på ", ["host"], "."],
+  "4a4b3f7c4e2ca3a1": ["Se till att ", ["app"], " körs på ", ["host"], "."],
   "908211dc25baaa25": "Försök igen. Om det fortsätter att misslyckas, kopiera diagnostiken.",
   "d794ec1b0592d85a": "Den här enheten",
   "febd60fc49e52e52": ["Tunnel för ", ["host"]],
-  "77cf0dd437e97fc8": ["T3 Code på ", ["host"]],
+  "e8c6257557302a87": [["app"], " på ", ["host"]],
   "19525502f7f9d83d": "Orsak",
   "142615b813f083e3": "HTTP-status",
   "5097e97ca9105f0b": "Försök",
@@ -7500,7 +7514,6 @@
       }
     ]
   ],
-  "4dff75c6cde64b6e": "T3 Code, trådar",
   "8b479a8cc85ec5d8": "Sök trådar",
   "265b5694c307f960": "Söker i trådmeddelanden…",
   "0a92a01bc45dbf9e": ["Söker efter ”", ["query"], "” i meddelanden."],
@@ -11145,7 +11158,7 @@
   "77e20a3b2f628d59": "Picture shows after you answer the card.",
   "de5331276861cb54": "Kopiera meddelande",
   "c2cd1abeed1da46d": "Kontextkomprimering",
-  "202218c66cf95127": "Skickat av T3 Code",
+  "f9fe38beed6ed285": ["Skickat av ", ["app"]],
   "c37f986818531665": "Redigera väntande meddelande",
   "afe99176d9110617": "Forka från det här svaret",
   "6742616f8bdf1698": ["Fork av ", ["title"]],
@@ -11340,7 +11353,6 @@
   "b3aaece85b792759": "Markdown-bild",
   "9fe86c1eda93d28b": ["Bilden är inte tillgänglig. ", ["detail"]],
   "280c97ea2a4db41e": "Läser in bild…",
-  "ed052a9db03205a9": [["appName"], ", trådar"],
   "5576fbfe6ee82d77": "Läser in trådar…",
   "234faf7d865dd9e7": "Kunde inte söka i trådmeddelanden",
   "de4527462589ccca": ["Inga trådar i ", ["project"]],

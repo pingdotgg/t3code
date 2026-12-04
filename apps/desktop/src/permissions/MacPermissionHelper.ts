@@ -1,5 +1,6 @@
 // @effect-diagnostics globalTimers:off -- Poll TCC only while the native permission helper is open.
 import * as Electron from "electron";
+import { T3_LEARN_PRODUCT_NAME } from "@t3tools/shared/t3LearnIdentity";
 import { msg } from "gt-i18n";
 
 import { m } from "../i18n/messages.ts";
@@ -62,8 +63,8 @@ button:focus-visible { outline: 2px solid #007aff; outline-offset: -2px; }
 img { width: 32px; height: 32px; pointer-events: none; }
 </style></head><body><main id="panel">
 <button id="close" aria-label="${escapeHtml(m(msg("Close permission helper")))}">×</button>
-<header>${escapeHtml(m(msg("↑ Drag T3 Code into the list above")))}</header>
-<button id="app" draggable="true" aria-label="${escapeHtml(m(msg("Drag T3 Code to System Settings, or click to reveal in Finder")))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">T3 Code</button>
+<header>${escapeHtml(m(msg`↑ Drag ${{ app: T3_LEARN_PRODUCT_NAME }} into the list above`))}</header>
+<button id="app" draggable="true" aria-label="${escapeHtml(m(msg`Drag ${{ app: T3_LEARN_PRODUCT_NAME }} to System Settings, or click to reveal in Finder`))}"><img src="${escapeHtml(icon)}" alt="" draggable="false">${escapeHtml(T3_LEARN_PRODUCT_NAME)}</button>
 </main></body></html>`;
 }
 
