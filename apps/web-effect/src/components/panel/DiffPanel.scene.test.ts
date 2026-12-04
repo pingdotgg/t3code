@@ -105,3 +105,25 @@ it.effect("a commit's SHA links to the project's code host", () =>
       );
   }),
 );
+
+it.effect("a diff still checking its untracked files shows only the loading skeleton", () =>
+  Effect.gen(function* () {
+    const s = yield* scene(props("thread-untracked-loading"));
+    s.loaded("gitDiff", {
+      files: [],
+      truncated: false,
+      patchesDeferred: false,
+      fileStats: true,
+      baseRef: "main",
+      headRef: "feature",
+      mergeBase: "abc123",
+      completionToken: "token-1",
+      revision: "1",
+      untrackedFailed: false,
+    })
+      .expect(Locator.text("Loading changes..."))
+      .toExist()
+      .expect(Locator.text("Showing tracked changes. Checking untracked files..."))
+      .toBeAbsent();
+  }),
+);

@@ -81,8 +81,11 @@ const POPUP_MAX_HEIGHTS = {
 const POPUP_MIN_WIDTHS = { "60": "min-w-60", "264px": "min-w-[264px]" } as const;
 
 export interface PopupOptions {
-  /** `content` sizes it to its widest item; `context` is apps/web's 8rem context-menu minimum. */
-  readonly width?: "default" | "content" | "context" | undefined;
+  /**
+   * `content` sizes it to its widest item; `context` is apps/web's 8rem context-menu minimum;
+   * `96` is fixed, so rows arriving later don't move a popup anchored at its end.
+   */
+  readonly width?: "default" | "content" | "context" | "96" | undefined;
   /** Caps narrower than the viewport-wide default; `available` also stays within the anchor's side. */
   readonly maxWidth?: keyof typeof POPUP_MAX_WIDTHS | undefined;
   readonly maxHeight?: keyof typeof POPUP_MAX_HEIGHTS | undefined;
@@ -111,7 +114,9 @@ export const Popup = <M>(
               ? "w-max min-w-0"
               : options.width === "context"
                 ? "min-w-32 max-w-sm"
-                : "min-w-[min(10rem,calc(100vw-2rem))]",
+                : options.width === "96"
+                  ? "w-96"
+                  : "min-w-[min(10rem,calc(100vw-2rem))]",
             options.maxWidth === undefined ? null : POPUP_MAX_WIDTHS[options.maxWidth],
             options.maxHeight === undefined ? null : POPUP_MAX_HEIGHTS[options.maxHeight],
             options.minWidth === undefined ? null : POPUP_MIN_WIDTHS[options.minWidth],

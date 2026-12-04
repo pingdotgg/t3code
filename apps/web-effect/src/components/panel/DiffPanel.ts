@@ -2025,7 +2025,7 @@ export const DiffPanelNoDeps = Html.component({
                           value: "submenu:commits",
                           onOpen: DiffPanelMessage.OpenedCommitMenu(),
                         }).children(m(msg("Commits")), Menu.SubmenuChevron(h)),
-                        Menu.Popup(h, submenu, { maxHeight: "80", maxWidth: "96" }).children(
+                        Menu.Popup(h, submenu, { maxHeight: "80", width: "96" }).children(
                           submenu.radioGroup(h.div).children(
                             commits.map((commit) => {
                               const url = commitUrl(commit.sha);
@@ -2939,7 +2939,8 @@ export const DiffPanelNoDeps = Html.component({
     const content = h.div
       .class("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background")
       .children(
-        diff?.incomplete === true
+        // Not over the loading skeleton, which already says the changes are on their way.
+        diff?.incomplete === true && (error !== null || all.length > 0 || !loading)
           ? notice(
               diff.untrackedFailed
                 ? m(
