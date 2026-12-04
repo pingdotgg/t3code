@@ -259,10 +259,9 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     }).pipe(
       // A failed or stopped post-checkout hook can leave the worktree before the claim callback.
       Effect.onError(() =>
-        recordPendingSubmodules(input.worktreePath).pipe(
-          Effect.ignore({ log: true }),
-          Effect.uninterruptible,
-        ),
+        mark !== null
+          ? Effect.void
+          : recordPendingSubmodules(input.worktreePath).pipe(Effect.ignore({ log: true })),
       ),
     );
     if (mark !== null) yield* fileSystem.remove(mark, { force: true });
