@@ -1978,7 +1978,7 @@ const HostRow = (h: H, row: SourceRow, model: DeviceSourcesModel, m: M) => {
                     ? status.detail
                     : status.label,
                 ),
-              status.tone === "warning" && status.detail
+              status.detail && (several || status.tone === "warning")
                 ? Popover.Root(h, {
                     key: detailsKey,
                     props: {
