@@ -235,6 +235,7 @@ import {
   linkedPromptReadyToastId,
   promptSuggestionKey,
   type PendingAttachment,
+  type QuestionAttachment,
   type VoiceSetupModel,
 } from "./composer/composerState.ts";
 import { LiveTranscript, VoicePill, VoiceSetupDialog } from "./composer/ComposerVoice.ts";
@@ -2019,6 +2020,8 @@ function ComposerFooter(
   questionReady: boolean,
   /** The open question takes a typed (or dictated) answer. */
   questionTyping: boolean,
+  /** The open question takes files with its answer (apps/web's supportsQuestionAttachments). */
+  questionFiles: boolean,
   /** The prompt asks for Ultrathink, which the effort label then names. */
   promptUltrathink: boolean,
   /** apps/web's showInlineRestingControls: the resting phone composer keeps only its controls. */
@@ -2248,8 +2251,8 @@ function ComposerFooter(
         .attr("data-chat-composer-footer", "true")
         .class("flex min-w-0 flex-nowrap items-center px-2 pb-2")
         .children(
-          // apps/web hides Attach when the server takes no uploads.
-          !asking &&
+          // apps/web hides Attach when the server takes no uploads, or the question takes no files.
+          (!asking || questionFiles) &&
             fileAttachmentStagingLimit(
               model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
             ) !== null &&
@@ -2779,6 +2782,93 @@ function AttachmentRow(
               ),
           ),
         ),
+  });
+}
+
+/**
+ * apps/web's attachment tiles while a question is open: the files given to its answer, apart from
+ * the thread's draft, each with its upload's state and, failed, Retry with the reason.
+ */
+function QuestionAttachmentRow(
+  h: Html.H<ComposerMessage>,
+  model: Pick<ComposerView, "questionAttachments">,
+  progress: QuestionProgress,
+  answering: boolean,
+  m: Messages,
+) {
+  const entries = model.questionAttachments.filter(
+    (entry) =>
+      entry.requestId === progress.pending.requestId && entry.questionId === progress.question.id,
+  );
+  if (entries.length === 0) return null;
+  const tile = (entry: QuestionAttachment) => {
+    const name = entry.file.name;
+    const remove = h.button
+      .attr("type", "button")
+      .attr("aria-label", m(msg`Remove ${{ name }}`))
+      .attr("disabled", answering ? "" : undefined)
+      .class(TILE_BUTTON)
+      .on("click", ComposerMessage.RemovedQuestionAttachment({ id: entry.id }))
+      .children(LucideIcon(h, X, { size: 12 }));
+    const status =
+      entry.status === "uploading"
+        ? Spinner(h, { size: 10, resolve: m }).key("uploading")
+        : entry.status === "failed"
+          ? WithTooltip(h, {
+              id: `retry-${entry.id}`,
+              label: entry.error ?? m(msg("Upload failed")),
+              element: h.button
+                .attr("type", "button")
+                .attr("aria-label", m(msg`Retry upload for ${{ name }}`))
+                .class(`${TILE_BUTTON} text-destructive-foreground`)
+                .on("click", ComposerMessage.PressedRetryQuestionAttachment({ id: entry.id }))
+                .children(LucideIcon(h, RefreshCw, { size: 12 })),
+            })
+          : null;
+    if (entry.type === "image") {
+      return h.div
+        .key(entry.id)
+        .class("relative size-16 overflow-hidden rounded-lg border border-border bg-background")
+        .children(
+          entry.previewUrl === null
+            ? h.span
+                .class("flex size-full items-center justify-center text-muted-foreground")
+                .children(LucideIcon(h, ImageIcon, { size: 16 }))
+            : h.img.attr("src", entry.previewUrl).attr("alt", name).class("size-full object-cover"),
+          h.span
+            .class("absolute right-1 top-1 flex items-center gap-1 rounded bg-background/85")
+            .children(status, remove),
+        );
+    }
+    const style = fileTypeIconStyle(name, 14);
+    return h.span
+      .key(entry.id)
+      .class(
+        "inline-flex h-8 max-w-60 items-center gap-1.5 rounded-lg border border-border bg-background ps-2 pe-1 text-xs text-foreground",
+      )
+      .children(
+        style !== null
+          ? h.span.attr("aria-hidden", "true").attr("style", style).class("inline-block shrink-0")
+          : LucideIcon(h, FileIcon, { size: 14 }).attr(
+              "class",
+              "pointer-events-none size-3.5 shrink-0 text-[#24a0dd]",
+            ),
+        h.span.class("min-w-0 truncate").children(name),
+        h.span
+          .class("shrink-0 text-muted-foreground tabular-nums")
+          .children(formatAttachmentSize(entry.file.size, m)),
+        status,
+        remove,
+      );
+  };
+  return Tooltip.Provider(h, {
+    key: "question-attachment-tips",
+    props: {},
+    view: () =>
+      h.div
+        .attr("aria-label", m(msg("Attachments")))
+        .class("mb-3 flex flex-wrap gap-2")
+        .children(entries.map(tile)),
   });
 }
 
@@ -3696,6 +3786,40 @@ interface IntakeOptions {
   readonly dataUrls?: ReadonlyArray<string | null>;
 }
 
+/** apps/web's per-file intake checks: image types and the server's file limit. */
+const admitFile = (
+  source: File,
+  fileLimit: number | null,
+  m: Messages,
+): { readonly file: File; readonly type: "image" | "file" } | { readonly error: string } => {
+  const kind = classifyComposerAttachmentFile(source);
+  if (kind === "unsupported-image") {
+    return {
+      error: m(
+        msg`'${{ name: source.name }}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`,
+      ),
+    };
+  }
+  if (kind === "image") return { file: source, type: "image" };
+  if (fileLimit === null) {
+    return { error: m(msg("This server does not support file attachments.")) };
+  }
+  if (source.size <= 0) {
+    return { error: m(msg`'${{ name: source.name }}' is empty or could not be read.`) };
+  }
+  if (source.size > fileLimit) {
+    return { error: fileAttachmentTooLargeMessage(source.name, fileLimit, m) };
+  }
+  const mimeType = composerFileAttachmentMimeType(source);
+  return {
+    file:
+      mimeType === source.type
+        ? source
+        : new File([source], source.name, { type: mimeType, lastModified: source.lastModified }),
+    type: "file",
+  };
+};
+
 /**
  * apps/web's attachment intake: each file is checked before anything reads it (the per-message
  * limit, image types, the server's file limit), then gets its tile at once and uploads.
@@ -3741,37 +3865,14 @@ const intake = (
       );
       continue;
     }
-    if (kind === "unsupported-image") {
-      error = m(
-        msg`'${{ name: source.name }}' is not a supported image type. Attach GIF, HEIC, HEIF, JPEG, PNG, or WebP images.`,
-      );
+    const admitted = admitFile(source, fileLimit, m);
+    if ("error" in admitted) {
+      error = admitted.error;
       continue;
     }
-    let file = source;
-    if (kind === "file") {
-      if (fileLimit === null) {
-        error = m(msg("This server does not support file attachments."));
-        continue;
-      }
-      if (source.size <= 0) {
-        error = m(msg`'${{ name: source.name }}' is empty or could not be read.`);
-        continue;
-      }
-      if (source.size > fileLimit) {
-        error = fileAttachmentTooLargeMessage(source.name, fileLimit, m);
-        continue;
-      }
-      const mimeType = composerFileAttachmentMimeType(source);
-      if (mimeType !== source.type) {
-        file = new File([source], source.name, {
-          type: mimeType,
-          lastModified: source.lastModified,
-        });
-      }
-    }
+    const { file, type } = admitted;
     pendingSeq += 1;
     const id = `pending-${pendingTag}-${pendingSeq}`;
-    const type = kind === "image" ? "image" : "file";
     const ownChip =
       options.annotation === undefined && replaces.length === 0 && (kind !== "image" || imageChips);
     accepted.push({
@@ -3860,9 +3961,120 @@ const uploadFiles = (
   options: IntakeOptions = {},
 ) => {
   if (files.length === 0) return $.model;
+  const target = intakeTarget($);
+  if (target === "refused") return $.model;
+  if (target === "question refused") return questionRefusedFiles($, m);
+  if (target !== "draft") return attachToQuestion($, m, target, files);
   const { fields, uploads } = intake($, m, files, options);
   return $.evolve(fields).run(...uploads);
 };
+
+/**
+ * apps/web's questionAttachmentTarget: an open question takes files of its own when the server's
+ * config is known and the question takes a typed answer.
+ */
+const questionTakesFiles = (catalog: ComposerView["catalog"], progress: QuestionProgress) =>
+  catalog !== null && progress.question.allowCustomAnswer !== false;
+
+/** apps/web's stageComposerAttachments guards: where picked, pasted or dropped files go. */
+const intakeTarget = (
+  $: ComposerStep,
+): "draft" | "refused" | "question refused" | QuestionProgress => {
+  if ($.props.rewinding === true) return "refused";
+  const progress = openQuestion($.model, $.props);
+  if (progress === null) return "draft";
+  return questionTakesFiles(viewOf($).catalog, progress) && $.props.answeringQuestion !== true
+    ? progress
+    : "question refused";
+};
+
+const questionRefusedFiles = ($: ComposerStep, m: Messages) =>
+  $.evolve({ dragActive: false }).send(
+    Toast.Owner,
+    Toast.add({
+      id: "composer-question-attachments",
+      variant: "error",
+      title: m(msg("This question cannot accept attachments.")),
+    }),
+  );
+
+/** The open request's files, which share one message's attachment limit as apps/web's. */
+const requestAttachments = (
+  model: Pick<ComposerModel, "questionAttachments">,
+  progress: QuestionProgress,
+) => model.questionAttachments.filter((entry) => entry.requestId === progress.pending.requestId);
+
+/** apps/web's intake into a question's attachment draft: checked the same, uploaded at once. */
+const attachToQuestion = (
+  $: ComposerStep,
+  m: Messages,
+  progress: QuestionProgress,
+  files: ReadonlyArray<File>,
+) => {
+  const catalog = viewOf($).catalog;
+  const fileLimit = fileAttachmentStagingLimit(
+    catalog === null ? undefined : catalog.fileAttachmentMaxBytes,
+  );
+  let reserved = requestAttachments($.model, progress).length;
+  let error: string | null = null;
+  const accepted: Array<QuestionAttachment> = [];
+  for (const source of files) {
+    if (reserved >= PROVIDER_SEND_TURN_MAX_ATTACHMENTS) {
+      error = m(
+        msg`You can attach up to ${{ max: PROVIDER_SEND_TURN_MAX_ATTACHMENTS }} files per message.`,
+      );
+      continue;
+    }
+    const admitted = admitFile(source, fileLimit, m);
+    if ("error" in admitted) {
+      error = admitted.error;
+      continue;
+    }
+    pendingSeq += 1;
+    accepted.push({
+      id: `question-${pendingTag}-${pendingSeq}`,
+      requestId: progress.pending.requestId,
+      questionId: progress.question.id,
+      file: admitted.file,
+      type: admitted.type,
+      status: "uploading",
+      error: null,
+      uploaded: null,
+      previewUrl: null,
+    });
+    reserved += 1;
+  }
+  return $.evolve({
+    questionAttachments: (list) => [...list, ...accepted],
+    uploadError: error,
+    dragActive: false,
+  }).run(...accepted.map((entry) => UploadFile.make({ file: entry.file, pendingId: entry.id })));
+};
+
+const questionAttachment = ($: ComposerStep, id: string | undefined) =>
+  id === undefined ? undefined : $.model.questionAttachments.find((entry) => entry.id === id);
+
+const updateQuestionAttachment = (
+  $: ComposerStep,
+  id: string,
+  update: (entry: QuestionAttachment) => QuestionAttachment | null,
+) =>
+  $.evolve({
+    questionAttachments: (list) =>
+      list.flatMap((entry) => {
+        if (entry.id !== id) return [entry];
+        const next = update(entry);
+        return next === null ? [] : [next];
+      }),
+  });
+
+/** Blob previews of question files that leave; a data URL thumbnail needs nothing. */
+const revokeQuestionPreviews = (entries: ReadonlyArray<QuestionAttachment>) =>
+  entries.flatMap((entry) =>
+    entry.previewUrl?.startsWith("blob:") === true
+      ? [RevokePreview.make({ url: entry.previewUrl })]
+      : [],
+  );
 
 /** apps/web's AssistantCitationChip save: the quote carries the comment and the caret returns after it. */
 const saveCitationComment = ($: ComposerStep) => {
@@ -3970,6 +4182,14 @@ const attachLongPaste = (
     ...$.model.pending.map((entry) => entry.file.name),
   ]);
   const file = new File([text], name, { type: "text/plain;charset=utf-8" });
+  const target = intakeTarget($);
+  if (target === "refused") return $.model;
+  if (target === "question refused") return questionRefusedFiles($, m);
+  if (target !== "draft") {
+    return attachToQuestion($, m, target, [file]).evolve({
+      pastedNames: [...$.model.pastedNames, name],
+    });
+  }
   const cleared = replaceRange($.model.draft, selection.start, selection.end, "");
   const { fields, uploads } = intake($, m, [file], {
     pastedText: true,
@@ -4287,14 +4507,26 @@ const advanceQuestion = ($: ComposerStep, progress: QuestionProgress) => {
       ? $.evolve({ questionDraft: moveToQuestion(progress, progress.draft.index + 1) })
       : $.model;
   }
-  return progress.answers === null
-    ? $.model
-    : $.evolve({ questionDraft: progress.draft }).emit(
-        ComposerEvents.AnsweredQuestion({
-          requestId: progress.pending.requestId,
-          answers: progress.answers,
-        }),
-      );
+  if (progress.answers === null) return $.model;
+  const files = requestAttachments($.model, progress);
+  const attachments: Record<string, Array<UploadedAttachment>> = {};
+  for (const entry of files) {
+    if (entry.uploaded === null) {
+      return $.evolve({
+        uploadError: messagesFor($.reads.i18n.locale)(
+          msg("Wait for attachments to finish uploading, or remove failed uploads."),
+        ),
+      });
+    }
+    (attachments[entry.questionId] ??= []).push(entry.uploaded);
+  }
+  return $.evolve({ questionDraft: progress.draft }).emit(
+    ComposerEvents.AnsweredQuestion({
+      requestId: progress.pending.requestId,
+      answers: progress.answers,
+      attachments,
+    }),
+  );
 };
 
 /**
@@ -5144,6 +5376,7 @@ export const ComposerNoDeps = ComposerDef.make({
       shownQuestion: null,
       heldQuestion: null,
       setAsideAnswers: [],
+      questionAttachments: [],
     }).run(
       LoadComposerState.make({ draftKey: key }),
       CheckFolderPicking.make({ environmentId: $.props.environmentId }),
@@ -5541,6 +5774,22 @@ export const ComposerNoDeps = ComposerDef.make({
       attachLongPaste($, messagesFor($.reads.i18n.locale), text, selection),
     PastedTooLarge: ($, { reason }) => pasteTooLarge($, messagesFor($.reads.i18n.locale), reason),
     SucceededUploadFile: ($, payload) => {
+      // An answer's file lands in its question's list, not the thread's draft.
+      const asked = questionAttachment($, payload.pendingId);
+      if (asked !== undefined) {
+        const fullUrl = payload.fullUrl;
+        return updateQuestionAttachment($, asked.id, (entry) => ({
+          ...entry,
+          status: "ready",
+          error: null,
+          uploaded: payload.attachment,
+          previewUrl: payload.previewUrl,
+        })).run(
+          ...(fullUrl === undefined || fullUrl === payload.previewUrl
+            ? []
+            : [RevokePreview.make({ url: fullUrl })]),
+        );
+      }
       const entry =
         payload.pendingId === undefined
           ? undefined
@@ -5589,38 +5838,43 @@ export const ComposerNoDeps = ComposerDef.make({
       );
     },
     FailedUploadFile: ($, { message, snapShotId, pendingId, refused }) =>
-      pendingId !== undefined && !$.model.pending.some((entry) => entry.id === pendingId)
-        ? $.model
-        : $.combine(
-            // A failed upload keeps its tile with Retry; a refused file leaves, as apps/web's intake.
-            ($) =>
-              flushPending(
-                $,
-                messagesFor($.reads.i18n.locale),
-                $.model.pending.flatMap((entry) =>
-                  entry.id !== pendingId
-                    ? [entry]
-                    : refused === true
-                      ? []
-                      : [{ ...entry, status: "failed" as const, error: message }],
+      questionAttachment($, pendingId) !== undefined && pendingId !== undefined
+        ? // A refused answer file leaves; a failed one keeps its tile with Retry.
+          updateQuestionAttachment($, pendingId, (entry) =>
+            refused === true ? null : { ...entry, status: "failed", error: message },
+          ).evolve(refused === true ? { uploadError: message } : {})
+        : pendingId !== undefined && !$.model.pending.some((entry) => entry.id === pendingId)
+          ? $.model
+          : $.combine(
+              // A failed upload keeps its tile with Retry; a refused file leaves, as apps/web's intake.
+              ($) =>
+                flushPending(
+                  $,
+                  messagesFor($.reads.i18n.locale),
+                  $.model.pending.flatMap((entry) =>
+                    entry.id !== pendingId
+                      ? [entry]
+                      : refused === true
+                        ? []
+                        : [{ ...entry, status: "failed" as const, error: message }],
+                  ),
+                  Math.max(0, $.model.uploading - 1),
+                  refused === true && pendingId !== undefined
+                    ? $.model.pending.flatMap((entry) =>
+                        entry.id === pendingId ? [pendingChipId(entry)] : [],
+                      )
+                    : [],
                 ),
-                Math.max(0, $.model.uploading - 1),
-                refused === true && pendingId !== undefined
-                  ? $.model.pending.flatMap((entry) =>
-                      entry.id === pendingId ? [pendingChipId(entry)] : [],
-                    )
-                  : [],
-              ),
-            ($) =>
-              pendingId === undefined || refused === true
-                ? $.evolve({ uploadError: message })
-                : $.model,
-            ($) => endSnapShotLanding($, snapShotId),
-            // apps/web cancels a held send when one of its files is refused.
-            ($) => (refused === true ? $.evolve({ sendAfterUpload: false }) : $.model),
-            ($) => (sendArmed($) ? submit($, false) : $.model),
-            ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
-          ),
+              ($) =>
+                pendingId === undefined || refused === true
+                  ? $.evolve({ uploadError: message })
+                  : $.model,
+              ($) => endSnapShotLanding($, snapShotId),
+              // apps/web cancels a held send when one of its files is refused.
+              ($) => (refused === true ? $.evolve({ sendAfterUpload: false }) : $.model),
+              ($) => (sendArmed($) ? submit($, false) : $.model),
+              ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
+            ),
     ReadDraftImage: ($, { id, dataUrl }) => {
       if (!$.model.pending.some((entry) => entry.id === id)) return $.model;
       const pending = $.model.pending.map((entry) =>
@@ -5692,6 +5946,23 @@ export const ComposerNoDeps = ComposerDef.make({
         ($) => (sendArmed($) ? submit($, false) : $.model),
         ($) => (sendArmed($) ? $.evolve({ sendAfterUpload: false }) : $.model),
       );
+    },
+    // apps/web leaves an answer's files alone while the answer is sent.
+    RemovedQuestionAttachment: ($, { id }) => {
+      const entry = questionAttachment($, id);
+      return entry === undefined || $.props.answeringQuestion === true
+        ? $.model
+        : updateQuestionAttachment($, id, () => null).run(...revokeQuestionPreviews([entry]));
+    },
+    PressedRetryQuestionAttachment: ($, { id }) => {
+      const entry = questionAttachment($, id);
+      return entry === undefined || entry.status !== "failed" || $.props.answeringQuestion === true
+        ? $.model
+        : updateQuestionAttachment($, id, (current) => ({
+            ...current,
+            status: "uploading",
+            error: null,
+          })).run(UploadFile.make({ file: entry.file, pendingId: entry.id }));
     },
     PressedAttachmentImage: ($, { id }) => openImage($, id),
     StartedSnapShot: ($, { id }) =>
@@ -6025,10 +6296,19 @@ export const ComposerNoDeps = ComposerDef.make({
     ChangedMobileViewport: ($, { mobile }) =>
       $.model.mobileViewport === mobile ? $.model : $.evolve({ mobileViewport: mobile }),
     PressedRestingPrompt: ($) => $.evolve({ composerFocused: true }).run(focusPrompt()),
-    ArrivedQuestion: ($, { requestId }) =>
-      $.model.typingEdits > 0
-        ? $.evolve({ heldQuestion: requestId })
-        : $.evolve({ shownQuestion: requestId, heldQuestion: null }),
+    ArrivedQuestion: ($, { requestId }) => {
+      // apps/web's onThreadRequestsResolved: answered questions' files go with them.
+      const resolved = $.model.questionAttachments.filter((entry) => entry.requestId !== requestId);
+      const step =
+        resolved.length === 0
+          ? $
+          : $.evolve({
+              questionAttachments: (list) => list.filter((entry) => entry.requestId === requestId),
+            }).run(...revokeQuestionPreviews(resolved));
+      return $.model.typingEdits > 0
+        ? step.evolve({ heldQuestion: requestId })
+        : step.evolve({ shownQuestion: requestId, heldQuestion: null });
+    },
     ElapsedTypingIdle: ($) => $.evolve(typingStopped($.model)),
     CancelledHeldSend: ($) => $.evolve({ sendAfterUpload: false }),
     PressedUseDefaultModel: ($) => {
@@ -7292,7 +7572,15 @@ export const ComposerNoDeps = ComposerDef.make({
                         .class("mb-2")
                         .children(m(model.uploadError ?? model.runtimeError ?? "")),
                     question === null && ReplacedAttachmentRow(h, model, m),
-                    AttachmentRow(h, model, props, m),
+                    question === null
+                      ? AttachmentRow(h, model, props, m)
+                      : QuestionAttachmentRow(
+                          h,
+                          model,
+                          question,
+                          props.answeringQuestion === true,
+                          m,
+                        ),
                     h.div.class("relative grid text-sm leading-relaxed").children(
                       h.div
                         .key(model.settings.richText ? "prompt-rich" : "prompt-plain")
@@ -7415,6 +7703,7 @@ export const ComposerNoDeps = ComposerDef.make({
                     question.pending.canRespond &&
                     (question.isLast ? question.answers !== null : question.canAdvance),
                   question !== null && answerTyping(question, props),
+                  question !== null && questionTakesFiles(model.catalog, question),
                   isClaudeUltrathinkPrompt(model.draft),
                   resting && !dictating(model),
                   ...footerInputs(model),

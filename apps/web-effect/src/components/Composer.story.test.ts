@@ -495,8 +495,85 @@ describe("Composer question", () => {
       ComposerEvents.AnsweredQuestion({
         requestId,
         answers: { db: "SQLite", tests: ["unit", "e2e"] },
+        attachments: {},
       }),
     );
+  });
+
+  it("a question's files upload apart from the draft and go with its answer", () => {
+    const s = startAsked().loaded("catalog", MEMORY_COMPOSER_CATALOG);
+    s.send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "schema.sql")] }));
+    assert.lengthOf(s.current.model.pending, 0);
+    const [staged] = s.current.model.questionAttachments;
+    assert.isDefined(staged);
+    assert.deepInclude(staged, { questionId: "db", status: "uploading" });
+    const upload = s.current.pending.find(
+      (pending) => pending.command.name === "t3/ComposerUploadFile",
+    );
+    assert.deepInclude(upload?.command.args, { pendingId: staged.id });
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.PickedQuestionOption({ value: "SQLite" }));
+    for (const pending of s.current.pending) s.keepPending(pending.command);
+    s.send(ComposerMessage.ElapsedOptionPause({ requestId, questionId: "db" }))
+      .send(ComposerMessage.PickedQuestionOption({ value: "unit" }))
+      .send(ComposerMessage.PressedSend({ alternate: false }));
+    // apps/web holds the answer until its files have uploaded.
+    assert.strictEqual(
+      s.current.model.uploadError,
+      "Wait for attachments to finish uploading, or remove failed uploads.",
+    );
+    const attachment = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("att-schema"),
+      name: "schema.sql",
+      mimeType: "application/sql",
+      sizeBytes: 2,
+    };
+    s.send(
+      ComposerMessage.SucceededUploadFile({ attachment, previewUrl: null, pendingId: staged.id }),
+    );
+    assert.lengthOf(s.current.model.attachments, 0);
+    s.send(ComposerMessage.PressedSend({ alternate: false })).emitted(
+      ComposerEvents.AnsweredQuestion({
+        requestId,
+        answers: { db: "SQLite", tests: ["unit"] },
+        attachments: { db: [attachment] },
+      }),
+    );
+  });
+
+  it("refuses files while the question cannot take them, as apps/web", () => {
+    const refused = Toast.add({
+      id: "composer-question-attachments",
+      variant: "error",
+      title: "This question cannot accept attachments.",
+    });
+    // The server's config, which says whether answers take files, has not arrived.
+    const unknown = startAsked();
+    unknown
+      .send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "notes.txt")] }))
+      .sent(Toast.Owner, refused);
+    assert.lengthOf(unknown.current.model.questionAttachments, 0);
+    assert.lengthOf(unknown.current.model.pending, 0);
+
+    const choiceOnly = Story.start(ComposerNoDeps, {
+      ...props,
+      pendingQuestion: {
+        ...pendingQuestion,
+        questions: pendingQuestion.questions.map((question) => ({
+          ...question,
+          allowCustomAnswer: false,
+        })),
+      },
+    }).shared(DraftReviewComments, []);
+    for (const pending of choiceOnly.current.pending) choiceOnly.keepPending(pending.command);
+    choiceOnly.keepPending("settings").keepPending("notices");
+    choiceOnly
+      .loaded("catalog", MEMORY_COMPOSER_CATALOG)
+      .send(ComposerMessage.ArrivedQuestion({ requestId }))
+      .send(ComposerMessage.ChoseFiles({ files: [new File(["hi"], "notes.txt")] }))
+      .sent(Toast.Owner, refused);
+    assert.lengthOf(choiceOnly.current.model.questionAttachments, 0);
   });
 
   it("takes a typed answer from the prompt, leaving the thread's draft alone", () => {

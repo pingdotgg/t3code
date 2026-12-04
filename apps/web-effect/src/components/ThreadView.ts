@@ -77,6 +77,7 @@ import { messageContext } from "../services/ComposerApi.ts";
 
 import {
   QuestionAnswers,
+  QuestionAttachments,
   isThreadActiveStatus,
   modelNamesOf,
   ProjectItem,
@@ -588,6 +589,7 @@ export class RespondUserInput extends Command.Service<RespondUserInput>()("t3/Re
     threadId: ThreadId,
     requestId: RuntimeRequestId,
     answers: QuestionAnswers,
+    attachmentsByQuestionId: QuestionAttachments,
   },
   success: Schema.Union([ThreadViewMessage, Component.Noop]),
 }) {
@@ -2214,9 +2216,14 @@ const ThreadViewBase = Html.component({
         $.evolve({ actionError: null }).run(
           RespondApproval.make({ threadId: $.props.threadId, requestId, decision }),
         ),
-      SubmittedQuestionAnswers: ($, { requestId, answers }) =>
+      SubmittedQuestionAnswers: ($, { requestId, answers, attachments }) =>
         $.evolve({ actionError: null }).run(
-          RespondUserInput.make({ threadId: $.props.threadId, requestId, answers }),
+          RespondUserInput.make({
+            threadId: $.props.threadId,
+            requestId,
+            answers,
+            attachmentsByQuestionId: attachments,
+          }),
         ),
       DismissedQuestion: ($, { requestId }) =>
         $.evolve({ actionError: null }).run(
@@ -3237,6 +3244,7 @@ const ThreadViewBase = Html.component({
                             pendingQuestion: meta?.pendingQuestions[0] ?? null,
                             answeringQuestion:
                               h.isRunning(RespondUserInput) || h.isRunning(DismissUserInput),
+                            rewinding: h.isRunning(RewindThread),
                             // apps/web passes canResume only while the workspace is there.
                             canResume:
                               meta?.canResume === true &&
@@ -3344,6 +3352,7 @@ const ThreadViewBase = Html.component({
                                 return ThreadViewMessage.SubmittedQuestionAnswers({
                                   requestId: event.requestId,
                                   answers: event.answers,
+                                  attachments: event.attachments,
                                 });
                               case "DismissedQuestion":
                                 return ThreadViewMessage.DismissedQuestion({

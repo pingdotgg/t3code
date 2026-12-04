@@ -25,6 +25,7 @@ import {
   ProjectFileEntry,
   ProviderModelOption,
   QuestionAnswers,
+  QuestionAttachments,
   UploadedAttachment,
 } from "../../model.ts";
 import { QuestionDraft, SetAsideAnswer } from "../../domain/composer/pendingQuestion.ts";
@@ -220,6 +221,8 @@ export const ComposerProps = Schema.Struct({
   pendingQuestion: Schema.optional(Schema.NullOr(PendingQuestion)),
   /** The answer, or a dismissal, is on its way. */
   answeringQuestion: Schema.optional(Schema.Boolean),
+  /** apps/web's isRevertingCheckpoint: a rewind is running, so no files are taken. */
+  rewinding: Schema.optional(Schema.Boolean),
   /**
    * apps/web's extensionStatusBannerItem: the texts of the selected provider's live session
    * extension statuses (client-runtime deriveProviderExtensionStatuses), shown as one banner.
@@ -377,6 +380,23 @@ export const PendingAttachment = Schema.Struct({
   notSaved: Schema.Boolean,
 });
 export type PendingAttachment = typeof PendingAttachment.Type;
+
+/**
+ * apps/web's question attachment draft: a file given to one of a question's answers, kept apart
+ * from the thread's draft and sent with the answer.
+ */
+export const QuestionAttachment = Schema.Struct({
+  id: Schema.String,
+  requestId: RuntimeRequestId,
+  questionId: Schema.String,
+  file: Schema.instanceOf(File),
+  type: Schema.Literals(["image", "file"]),
+  status: Schema.Literals(["uploading", "failed", "ready"]),
+  error: Schema.NullOr(Schema.String),
+  uploaded: Schema.NullOr(UploadedAttachment),
+  previewUrl: Schema.NullOr(Schema.String),
+});
+export type QuestionAttachment = typeof QuestionAttachment.Type;
 
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
@@ -560,6 +580,8 @@ export const ComposerModel = Schema.Struct({
   heldQuestion: Schema.NullOr(RuntimeRequestId),
   /** Typed answers an option set aside into the draft, which undo can take back out. */
   setAsideAnswers: Schema.Array(SetAsideAnswer),
+  /** Files given to the open question's answers, by question. */
+  questionAttachments: Schema.Array(QuestionAttachment),
   /** The model fallback windows dismissed in this composer (apps/web's dismissedFallbackWindow). */
   dismissedFallback: Schema.NullOr(Schema.String),
   /** apps/web's draft replyTo: the response the next message replies to. */
@@ -732,6 +754,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   ReadDraftImage: { id: Schema.String, dataUrl: Schema.String },
   SavedDraft: { unsaved: Schema.Array(Schema.String) },
   RemovedPendingAttachment: { id: Schema.String },
+  RemovedQuestionAttachment: { id: Schema.String },
+  PressedRetryQuestionAttachment: { id: Schema.String },
   /** An image tile pressed: the lightbox opens on it, with the draft's other images. */
   PressedAttachmentImage: { id: Schema.String },
   /** A file tile or chip pressed: its preview opens, or a video plays in the lightbox. */
@@ -1036,7 +1060,12 @@ export const ComposerEvents = UiSchema.TaggedEnum({
   RequestedOpenFile: { path: Schema.String },
   /** The composer acted on `request`. */
   HandledRequest: { seq: Schema.Number },
-  AnsweredQuestion: { requestId: RuntimeRequestId, answers: QuestionAnswers },
+  AnsweredQuestion: {
+    requestId: RuntimeRequestId,
+    answers: QuestionAnswers,
+    /** Empty when no answer has files. */
+    attachments: QuestionAttachments,
+  },
   DismissedQuestion: { requestId: RuntimeRequestId },
 });
 export type ComposerEvents = typeof ComposerEvents.Type;

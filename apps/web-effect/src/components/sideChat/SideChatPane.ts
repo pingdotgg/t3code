@@ -28,6 +28,7 @@ import {
 import { messagesFor } from "../../i18n/messages.ts";
 import {
   QuestionAnswers,
+  QuestionAttachments,
   extractModelOptions,
   isThreadActiveStatus,
   modelNamesOf,
@@ -143,6 +144,7 @@ export const SideChatPaneMessage = UiSchema.TaggedEnum({
   SubmittedQuestionAnswers: {
     requestId: RuntimeRequestId,
     answers: QuestionAnswers,
+    attachments: QuestionAttachments,
   },
   DismissedQuestion: { requestId: RuntimeRequestId },
   SelectedModel: { provider: ProviderInstanceId, model: Schema.String },
@@ -221,7 +223,10 @@ class Respond extends Command.Service<Respond>()("t3/sideChat/Respond", {
     requestId: RuntimeRequestId,
     response: Schema.Union([
       Schema.TaggedStruct("approval", { decision: ProviderApprovalDecision }),
-      Schema.TaggedStruct("answers", { answers: QuestionAnswers }),
+      Schema.TaggedStruct("answers", {
+        answers: QuestionAnswers,
+        attachments: QuestionAttachments,
+      }),
       Schema.TaggedStruct("dismiss", {}),
     ]),
   },
@@ -235,7 +240,12 @@ class Respond extends Command.Service<Respond>()("t3/sideChat/Respond", {
           response._tag === "approval"
             ? server.respondApproval({ threadId, requestId, decision: response.decision })
             : response._tag === "answers"
-              ? server.respondUserInput({ threadId, requestId, answers: response.answers })
+              ? server.respondUserInput({
+                  threadId,
+                  requestId,
+                  answers: response.answers,
+                  attachmentsByQuestionId: response.attachments,
+                })
               : server.dismissUserInput({ threadId, requestId }),
         );
     }),
@@ -486,12 +496,12 @@ const SideChatPaneBase = Html.component({
           response: { _tag: "approval", decision },
         }),
       ),
-    SubmittedQuestionAnswers: ($, { requestId, answers }) =>
+    SubmittedQuestionAnswers: ($, { requestId, answers, attachments }) =>
       $.evolve({ actionError: null }).run(
         Respond.make({
           threadId: $.props.threadId,
           requestId,
-          response: { _tag: "answers", answers },
+          response: { _tag: "answers", answers, attachments },
         }),
       ),
     DismissedQuestion: ($, { requestId }) =>
@@ -973,6 +983,7 @@ const SideChatPaneBase = Html.component({
                     return SideChatPaneMessage.SubmittedQuestionAnswers({
                       requestId: event.requestId,
                       answers: event.answers,
+                      attachments: event.attachments,
                     });
                   case "DismissedQuestion":
                     return SideChatPaneMessage.DismissedQuestion({ requestId: event.requestId });

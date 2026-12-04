@@ -275,6 +275,10 @@ export const QuestionAnswers = Schema.Record(
 );
 export type QuestionAnswers = typeof QuestionAnswers.Type;
 
+/** Files given with the answers, by question id. */
+export const QuestionAttachments = Schema.Record(Schema.String, Schema.Array(UploadedAttachment));
+export type QuestionAttachments = typeof QuestionAttachments.Type;
+
 export const TimelineItem = UiSchema.TaggedEnum({
   UserMessage: {
     id: TurnItemId,

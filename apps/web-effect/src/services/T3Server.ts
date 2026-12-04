@@ -16,6 +16,7 @@ import {
   type ProviderApprovalDecision,
   type RuntimeMode,
   type ScopedThreadRef,
+  type UserInputAttachments,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
@@ -31,6 +32,7 @@ import { mFallback, msg } from "gt-i18n";
 import { nextCommandId, nextMessageId, nextThreadId } from "../lib/clientIds.ts";
 import {
   type QuestionAnswers,
+  type QuestionAttachments,
   extractModelOptions,
   extractServerSummary,
   makeShellProjector,
@@ -162,6 +164,28 @@ const isT3ServerRequestError = Schema.is(T3ServerRequestError);
 export const t3ServerErrorText = (error: { readonly _tag: string; readonly message: string }) =>
   isT3ServerRequestError(error) ? `${error.message}: ${String(error.cause)}` : error.message;
 
+/** An uploaded attachment as the wire's, keeping a source only of its own kind. */
+const chatAttachmentOf = (attachment: UploadedAttachment): UserInputAttachments[string][number] => {
+  const fields = {
+    id: attachment.id,
+    name: attachment.name,
+    mimeType: attachment.mimeType,
+    sizeBytes: attachment.sizeBytes,
+  };
+  const source = attachment.source;
+  return attachment.type === "image"
+    ? {
+        type: "image",
+        ...fields,
+        ...(source !== undefined && "kind" in source ? { source } : {}),
+      }
+    : {
+        type: "file",
+        ...fields,
+        ...(source !== undefined && "_tag" in source ? { source } : {}),
+      };
+};
+
 export class T3Server extends Context.Service<
   T3Server,
   {
@@ -244,6 +268,8 @@ export class T3Server extends Context.Service<
       readonly threadId: ThreadId;
       readonly requestId: RuntimeRequestId;
       readonly answers: QuestionAnswers;
+      /** Files given with each answer, by question id. */
+      readonly attachmentsByQuestionId?: QuestionAttachments | undefined;
     }) => Effect.Effect<void, T3ServerError>;
     readonly dismissUserInput: (input: {
       readonly threadId: ThreadId;
@@ -698,7 +724,30 @@ const make = Effect.gen(function* () {
     readonly threadId: ThreadId;
     readonly requestId: RuntimeRequestId;
     readonly answers: QuestionAnswers;
-  }) => command("questionResponse", input.threadId)(Operations.respondToThreadUserInput(input));
+    readonly attachmentsByQuestionId?: QuestionAttachments | undefined;
+  }) => {
+    const attachments = Object.entries(input.attachmentsByQuestionId ?? {}).filter(
+      ([, list]) => list.length > 0,
+    );
+    return command(
+      "questionResponse",
+      input.threadId,
+    )(
+      Operations.respondToThreadUserInput({
+        threadId: input.threadId,
+        requestId: input.requestId,
+        answers: input.answers,
+        // apps/web sends the field only when some answer has files.
+        ...(attachments.length === 0
+          ? {}
+          : {
+              attachmentsByQuestionId: Object.fromEntries(
+                attachments.map(([questionId, list]) => [questionId, list.map(chatAttachmentOf)]),
+              ),
+            }),
+      }),
+    );
+  };
   const dismissUserInput = (input: {
     readonly threadId: ThreadId;
     readonly requestId: RuntimeRequestId;
