@@ -1569,6 +1569,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
     { trigger: "startup", bystanderState: "settled" },
     { trigger: "link", bystanderState: "settled" },
     { trigger: "startup", bystanderState: "lookup-failed" },
+    { trigger: "unlinked-during-startup", bystanderState: "settled" },
   ] as const)(
     "a shared-checkout thread drops a branch PR another thread linked (on $trigger, $bystanderState)",
     ({ trigger, bystanderState }) =>
@@ -1593,7 +1594,7 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         let owner: OrchestrationV2ThreadShell = {
           ...threadShell("owner-thread"),
           branch: "staging",
-          pullRequests: trigger === "startup" ? [link] : [],
+          pullRequests: trigger === "link" ? [] : [link],
         };
         // Discovery never reads settled threads or corrects one whose lookup fails.
         let bystander: OrchestrationV2ThreadShell = {
@@ -1685,9 +1686,13 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           }),
           Layer.mock(GitManager.GitManager)({
             branchPullRequest: () =>
-              bystanderState === "lookup-failed"
-                ? Effect.die(new Error("git is unavailable"))
-                : Effect.succeed(null),
+              Effect.suspend(() => {
+                // The owner unlinks the PR after startup read the threads.
+                if (trigger === "unlinked-during-startup") owner = { ...owner, pullRequests: [] };
+                return bystanderState === "lookup-failed"
+                  ? Effect.die(new Error("git is unavailable"))
+                  : Effect.succeed(null);
+              }),
           }),
           Layer.mock(PullRequestService.PullRequestService)({
             notifyLinkedThreadsChanged: Effect.void,
@@ -1729,7 +1734,11 @@ describe("ThreadPullRequestServiceV2 reads", () => {
               ? [{ threadId: command.threadId, branchPullRequest: command.branchPullRequest }]
               : [],
           ),
-        ).toEqual([{ threadId: bystander.id, branchPullRequest: null }]);
+        ).toEqual(
+          trigger === "unlinked-during-startup"
+            ? []
+            : [{ threadId: bystander.id, branchPullRequest: null }],
+        );
         // Startup reads every thread once; a release rereads only the thread it clears.
         expect(fullReads).toBe(1);
       }),

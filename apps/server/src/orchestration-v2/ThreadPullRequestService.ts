@@ -256,14 +256,23 @@ export const make = Effect.gen(function* () {
           if (claimants.length === 0 || claimants.some((linker) => linker.id === thread.id)) {
             return;
           }
-          // The snapshot may predate discovery, which can have cleared or replaced this PR since.
-          const reread = yield* orchestrator.getPullRequestSnapshot({ threadId: thread.id });
-          const current = reread.threads[0];
+          // The snapshot may predate discovery, which can have cleared this PR, or the claimant
+          // may have unlinked it since. Nothing restores a settled thread's PR once it is cleared.
+          const reread = yield* orchestrator.getPullRequestSnapshot({
+            pullRequestNumber: key.number,
+          });
+          const linksKey = (candidate: (typeof reread.threads)[number]) =>
+            visibleThreadPullRequests(candidate.pullRequests ?? []).some((link) =>
+              threadPullRequestKeysEqual(link, key),
+            );
+          const current = reread.threads.find((candidate) => candidate.id === thread.id);
           if (
             current === undefined ||
             current.archivedAt !== null ||
             current.worktreePath !== null ||
-            !samePullRequest(current.branchPullRequest, saved)
+            !samePullRequest(current.branchPullRequest, saved) ||
+            linksKey(current) ||
+            !reread.threads.some((other) => other.id !== current.id && linksKey(other))
           ) {
             return;
           }
