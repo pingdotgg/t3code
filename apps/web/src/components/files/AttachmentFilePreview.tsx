@@ -14,6 +14,7 @@ import {
 import {
   ChevronRightIcon,
   DownloadIcon,
+  FolderOpenIcon,
   Trash2Icon,
   WrapTextIcon,
   XIcon,
@@ -25,21 +26,24 @@ import {
 } from "lucide-react";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { m, type MessageResolver } from "~/i18n/messages";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 
 import { useAssetUrlRefresh } from "~/assets/assetUrls";
 import ChatMarkdown from "~/components/ChatMarkdown";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
+import { Button } from "~/components/ui/button";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { toastManager } from "~/components/ui/toast";
 import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useClientSettings } from "~/hooks/useSettings";
+import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
 
 import { BinaryFilePreview } from "./BinaryFilePreview";
 import { PreviewImage } from "./PreviewImage";
-import { AudioPreview } from "./AudioPreview";
+import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
 import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import {
@@ -115,7 +119,13 @@ export function AttachmentFilePreview(props: {
   origin?: string;
   onRemove?: () => void;
   onClose?: () => void;
+  /**
+   * Set when a host header already names the file: the preview drops its own breadcrumb row and
+   * renders its actions into this element. `null` while the host's slot is mounting.
+   */
+  actionsTarget?: HTMLElement | null | undefined;
 }) {
+  const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
   const officeKind = officePreviewKind(props);
   const delimiter = filePreviewDelimiter(props);
@@ -132,8 +142,27 @@ export function AttachmentFilePreview(props: {
   const attachmentId =
     props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
   const gt = useGT();
-  const sizeFormat = new Intl.NumberFormat(useFormattingLocale());
+  const locale = useFormattingLocale();
+  const sizeFormat = new Intl.NumberFormat(locale);
   const messages = useMessages();
+  const fileContextMenu = useFileContextMenu(props.asset?.environmentId ?? null);
+  // Files read from the host can be shown in its file manager when that host is this machine.
+  const hostPath = props.asset && "resource" in props.asset ? props.asset.resource.path : undefined;
+  const revealLabel = hostPath ? fileContextMenu.capabilities.revealLabel : undefined;
+  const reveal = () => {
+    if (!hostPath || !props.asset) return;
+    // The resolver needs a root to accept an absolute path, so split off the parent folder.
+    // A backslash separates folders only in Windows paths; on POSIX it is part of a name.
+    const windows = /^(?:[a-zA-Z]:[\\/]|\\\\)/.test(hostPath);
+    const separator = windows
+      ? Math.max(hostPath.lastIndexOf("/"), hostPath.lastIndexOf("\\"))
+      : hostPath.lastIndexOf("/");
+    void fileContextMenu.activate("reveal-in-folder", {
+      environmentId: props.asset.environmentId,
+      filePath: hostPath.slice(separator + 1),
+      workspaceRoot: hostPath.slice(0, separator) || hostPath.slice(0, separator + 1),
+    });
+  };
   const { copyToClipboard, isCopied } = useCopyToClipboard({
     target: namedClipboardTarget(props.name),
   });
@@ -261,9 +290,9 @@ export function AttachmentFilePreview(props: {
       let file = props.file;
       if (!file) {
         const target = await prepareDownload();
-        if (!target) throw new Error(gt("Reconnect to the environment and try again."));
+        if (!target) throw new Error(gt`Reconnect to the environment and try again.`);
         const response = await fetch(target);
-        if (!response.ok) throw new Error(gt("The file could not be loaded. Try again."));
+        if (!response.ok) throw new Error(gt`The file could not be loaded. Try again.`);
         file = await response.blob();
       }
       // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
@@ -279,8 +308,8 @@ export function AttachmentFilePreview(props: {
         const cause = Cause.squash(result.cause);
         toastManager.add({
           type: "error",
-          title: gt("Could not save file"),
-          description: thrownErrorMessage(cause, m) ?? gt("Please try again."),
+          title: gt`Could not save file`,
+          description: thrownErrorMessage(cause, m) ?? gt`Please try again.`,
         });
       }
       setSaving(false);
@@ -378,12 +407,8 @@ export function AttachmentFilePreview(props: {
               : undefined
       }
     />
-  ) : kind === "audio" ? (
-    <AudioPreview
-      src={url}
-      name={props.name}
-      onError={() => setError(gt("Unable to load audio."))}
-    />
+  ) : kind === "audio" && browserCanPlayAudio(props) ? (
+    <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
   ) : kind === "video" ? (
     <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
       <video
@@ -392,7 +417,7 @@ export function AttachmentFilePreview(props: {
         src={url}
         aria-label={props.name}
         className="max-h-full max-w-full"
-        onError={() => setError(gt("Unable to load video."))}
+        onError={() => setError(gt`Unable to load video.`)}
       />
     </div>
   ) : kind === "image" ? (
@@ -401,7 +426,7 @@ export function AttachmentFilePreview(props: {
       src={url}
       name={props.name}
       mimeType={props.mimeType}
-      onError={() => setError(gt("Unable to load image."))}
+      onError={() => setError(gt`Unable to load image.`)}
     />
   ) : (
     <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
@@ -417,118 +442,135 @@ export function AttachmentFilePreview(props: {
           <T>Save it to open in an app that supports this format.</T>
         )}
       </p>
+      {revealLabel ? (
+        <Button variant="outline" size="sm" className="mt-3" onClick={reveal}>
+          <FolderOpenIcon />
+          {revealLabel}
+        </Button>
+      ) : null}
     </div>
+  );
+
+  const breadcrumb = (
+    <div className="flex min-w-0 flex-1 items-center text-xs">
+      <span className="shrink-0 px-0.5 text-muted-foreground">
+        {props.origin ?? gt`Attachment`}
+      </span>
+      <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
+      <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
+        {props.name}
+      </span>
+      {props.sizeBytes > 0 ? (
+        <span className="ml-2 shrink-0 text-muted-foreground">
+          {formatAttachmentSize(props.sizeBytes, messages, locale)}
+        </span>
+      ) : null}
+    </div>
+  );
+  const actions = (
+    <>
+      {renderedMode ? (
+        <FileSurfaceAction
+          label={renderedToggleLabel(renderedMode, rendered, messages)}
+          pressed={rendered}
+          onPress={() => setRendered((value) => !value)}
+        >
+          {rendered ? (
+            <Code2Icon className="size-3.5" />
+          ) : renderedMode === "table" ? (
+            <Table2Icon className="size-3.5" />
+          ) : (
+            <EyeIcon className="size-3.5" />
+          )}
+        </FileSurfaceAction>
+      ) : null}
+      {showsRawText ? (
+        <FileSurfaceAction
+          label={wordWrap ? gt`Disable word wrap` : gt`Enable word wrap`}
+          pressed={wordWrap}
+          onPress={() => setWordWrapOverride(!wordWrap)}
+        >
+          <WrapTextIcon className="size-3.5" />
+        </FileSurfaceAction>
+      ) : null}
+      {failure === null && (content || streamsText) ? (
+        <FileSurfaceAction
+          label={isCopied ? gt`Copied` : content?.truncated ? gt`Copy preview` : gt`Copy contents`}
+          onPress={() => {
+            if (content) {
+              void copyToClipboard(content.text, undefined);
+              return;
+            }
+            const copy = copyContents.current;
+            if (!copy) {
+              toastManager.add({
+                type: "error",
+                title: gt`Could not copy file`,
+                description: gt`Wait for the file to finish loading before copying.`,
+              });
+              return;
+            }
+            void copy()
+              .then((text) => copyToClipboard(text, undefined))
+              .catch((cause: unknown) =>
+                toastManager.add({
+                  type: "error",
+                  title: gt`Could not copy file`,
+                  description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
+                }),
+              );
+          }}
+        >
+          {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+        </FileSurfaceAction>
+      ) : null}
+      {revealLabel && !embedded ? (
+        <FileSurfaceAction label={revealLabel} onPress={reveal}>
+          <FolderOpenIcon className="size-3.5" />
+        </FileSurfaceAction>
+      ) : null}
+      {url ? (
+        <FileSurfaceAction
+          label={saving ? gt`Preparing file…` : gt`Save file`}
+          disabled={saving}
+          onPress={save}
+        >
+          <DownloadIcon className="size-3.5" />
+        </FileSurfaceAction>
+      ) : null}
+      {props.onRemove ? (
+        <FileSurfaceAction label={gt`Remove from draft`} onPress={props.onRemove}>
+          <Trash2Icon className="size-3.5" />
+        </FileSurfaceAction>
+      ) : null}
+      {props.onClose ? (
+        <FileSurfaceAction
+          label={gt({ context: "button, closes the file preview" })`Close`}
+          onPress={props.onClose}
+        >
+          <XIcon className="size-3.5" />
+        </FileSurfaceAction>
+      ) : null}
+    </>
   );
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-background">
-      <div className={cn(FILE_SURFACE_SUBHEADER_CLASS)} data-surface-subheader>
-        <div className="flex min-w-0 flex-1 items-center text-xs">
-          <span className="shrink-0 px-0.5 text-muted-foreground">
-            {props.origin ?? gt("Attachment")}
-          </span>
-          <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
-          <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
-            {props.name}
-          </span>
-          {props.sizeBytes > 0 ? (
-            <span className="ml-2 shrink-0 text-muted-foreground">
-              {formatAttachmentSize(props.sizeBytes, messages)}
-            </span>
-          ) : null}
+      {embedded ? (
+        props.actionsTarget ? (
+          createPortal(actions, props.actionsTarget)
+        ) : null
+      ) : (
+        <div className={cn(FILE_SURFACE_SUBHEADER_CLASS)} data-surface-subheader>
+          {breadcrumb}
+          {actions}
         </div>
-        {renderedMode ? (
-          <FileSurfaceAction
-            label={renderedToggleLabel(renderedMode, rendered, messages)}
-            pressed={rendered}
-            onPress={() => setRendered((value) => !value)}
-          >
-            {rendered ? (
-              <Code2Icon className="size-3.5" />
-            ) : renderedMode === "table" ? (
-              <Table2Icon className="size-3.5" />
-            ) : (
-              <EyeIcon className="size-3.5" />
-            )}
-          </FileSurfaceAction>
-        ) : null}
-        {showsRawText ? (
-          <FileSurfaceAction
-            label={wordWrap ? gt("Disable word wrap") : gt("Enable word wrap")}
-            pressed={wordWrap}
-            onPress={() => setWordWrapOverride(!wordWrap)}
-          >
-            <WrapTextIcon className="size-3.5" />
-          </FileSurfaceAction>
-        ) : null}
-        {failure === null && (content || streamsText) ? (
-          <FileSurfaceAction
-            label={
-              isCopied
-                ? gt("Copied")
-                : content?.truncated
-                  ? gt("Copy preview")
-                  : gt("Copy contents")
-            }
-            onPress={() => {
-              if (content) {
-                void copyToClipboard(content.text, undefined);
-                return;
-              }
-              const copy = copyContents.current;
-              if (!copy) {
-                toastManager.add({
-                  type: "error",
-                  title: gt("Could not copy file"),
-                  description: gt("Wait for the file to finish loading before copying."),
-                });
-                return;
-              }
-              void copy()
-                .then((text) => copyToClipboard(text, undefined))
-                .catch((cause: unknown) =>
-                  toastManager.add({
-                    type: "error",
-                    title: gt("Could not copy file"),
-                    description: thrownErrorMessage(cause, m) ?? gt("Try again."),
-                  }),
-                );
-            }}
-          >
-            {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
-          </FileSurfaceAction>
-        ) : null}
-        {url ? (
-          <FileSurfaceAction
-            label={saving ? gt("Preparing file…") : gt("Save file")}
-            disabled={saving}
-            onPress={save}
-          >
-            <DownloadIcon className="size-3.5" />
-          </FileSurfaceAction>
-        ) : null}
-        {props.onRemove ? (
-          <FileSurfaceAction label={gt("Remove from draft")} onPress={props.onRemove}>
-            <Trash2Icon className="size-3.5" />
-          </FileSurfaceAction>
-        ) : null}
-        {props.onClose ? (
-          <FileSurfaceAction
-            label={gt("Close", { $context: "button, closes the file preview" })}
-            onPress={props.onClose}
-          >
-            <XIcon className="size-3.5" />
-          </FileSurfaceAction>
-        ) : null}
-      </div>
+      )}
       {content?.truncated ? (
         <FileSurfaceNotice>
           {props.sizeBytes > 0
-            ? gt(
-                "Preview limited to the first 1 MB of a {size} byte file. Save the file to read it in full.",
-                { size: sizeFormat.format(props.sizeBytes) },
-              )
-            : gt("Preview limited to the first 1 MB. Save the file to read it in full.")}
+            ? gt`Preview limited to the first 1 MB of a ${{ size: sizeFormat.format(props.sizeBytes) }} byte file. Save the file to read it in full.`
+            : gt`Preview limited to the first 1 MB. Save the file to read it in full.`}
         </FileSurfaceNotice>
       ) : null}
       {body}

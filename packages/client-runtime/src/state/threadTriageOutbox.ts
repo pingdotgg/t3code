@@ -21,7 +21,7 @@ import {
   ThreadTriageOutboxStore,
 } from "../platform/threadTriageOutboxStore.ts";
 import { EnvironmentRpcUnavailableError, isRpcClientError } from "../rpc/client.ts";
-import type { EnvironmentShellStatus } from "./shell.ts";
+import type { EnvironmentShellStatus, ShellCommandReceipt } from "./shell.ts";
 import { type AtomCommand, provideAtomRuntime } from "./runtime.ts";
 
 type Target<I> = { readonly environmentId: EnvironmentId; readonly input: I };
@@ -41,7 +41,7 @@ const isTransient = (cause: Cause.Cause<unknown>) =>
  * What the user acted on: the thread's work and every triage decision with its time. A rename,
  * tag change or visit is left out, so it does not drop the queued change.
  */
-function seenState(thread: OrchestrationV2ThreadShell) {
+function seenState(thread: OrchestrationV2ThreadShell, withOrder = true) {
   return JSON.stringify([
     thread.latestRunId,
     thread.status,
@@ -55,6 +55,7 @@ function seenState(thread: OrchestrationV2ThreadShell) {
       thread.snoozedAt,
       thread.pinnedAt,
     ].map((time) => (time == null ? null : DateTime.toEpochMillis(time))),
+    ...(withOrder ? [[thread.pinOrderKey ?? null, thread.activeOrderKey ?? null]] : []),
   ]);
 }
 
@@ -152,7 +153,8 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
       const thread = find(family?.value ?? shell());
       if (
         thread !== undefined &&
-        seenState(thread) === entry.seen &&
+        // A change stored before order keys were compared has none, so it matches without them.
+        (seenState(thread) === entry.seen || seenState(thread, false) === entry.seen) &&
         input.apply(thread, entry.action, DateTime.nowUnsafe()) !== thread
       ) {
         const sent = yield* Effect.exit(input.send(registry, entry));
@@ -232,7 +234,7 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
 
   /** Queues the action on the device when its environment is not connected. */
   function queueWhenOffline<I extends { readonly threadId: ThreadId }, CE>(
-    command: AtomCommand<Target<I>, { readonly sequence: number }, CE>,
+    command: AtomCommand<Target<I>, ShellCommandReceipt, CE>,
     toAction: (input: I) => PendingThreadTriage["action"],
   ): typeof command {
     return {
@@ -264,7 +266,10 @@ export function createThreadTriageOutbox<R, E, SendError, RE>(input: {
                 Effect.exit,
                 Effect.flatMap((queued) =>
                   Exit.isSuccess(queued) && queued.value
-                    ? Effect.succeed({ sequence: snapshot.snapshotSequence })
+                    ? Effect.succeed({
+                        value: { sequence: snapshot.snapshotSequence },
+                        dispatched: undefined,
+                      })
                     : Effect.fail(unavailable),
                 ),
               );
