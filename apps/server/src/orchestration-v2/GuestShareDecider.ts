@@ -32,6 +32,7 @@ export const GUEST_FAILURE = {
   used: "This guest link was already used.",
   busy: "Wait for the owner to answer your earlier messages.",
   filesBusy: "Wait for the owner to answer your earlier messages before you attach more files.",
+  budget: "This link's token budget is used up.",
 } as const;
 
 const isExpired = (share: ThreadGuestShare, now: DateTime.Utc) =>
@@ -114,6 +115,9 @@ export function decideGuestShareCommand(input: {
   switch (command.type) {
     case "thread.guest-share.open": {
       if (thread.archivedAt !== null) return Result.fail("Archived threads cannot be shared.");
+      if (command.autoSend === true && command.tokenBudget === undefined) {
+        return Result.fail("Auto-send needs a token budget.");
+      }
       if (share?.messages.some((message) => message.status === "pending")) {
         return Result.fail("Answer or dismiss waiting guest messages before replacing this link.");
       }
@@ -164,6 +168,14 @@ export function decideGuestShareCommand(input: {
         isExpired(share, now)
       ) {
         return Result.fail(GUEST_FAILURE.inactive);
+      }
+      // The service reads usage just before this command; checking it here, against the share as
+      // committed, keeps a budget that changed or was reached meanwhile from being skipped.
+      if (
+        share.tokenBudget !== undefined &&
+        (command.tokensUsed === undefined || command.tokensUsed >= share.tokenBudget)
+      ) {
+        return Result.fail(GUEST_FAILURE.budget);
       }
       // Each guest waits on their own messages, so one guest cannot crowd out the others.
       if (

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   GuestRedeemRequest,
+  parseGuestShareTokenBudget,
   GuestShareCreateInput,
   joinedGuestCount,
   ThreadGuestShare,
@@ -55,5 +56,20 @@ describe("ThreadGuestShare", () => {
     );
     expect(isCreate({ threadId: "thread", maxGuests: 11 })).toBe(false);
     expect(isCreate({ threadId: "thread", tokenBudget: 0 })).toBe(false);
+    expect(isCreate({ threadId: "thread", tokenBudget: 1.5 })).toBe(false);
+    expect(isCreate({ threadId: "thread", tokenBudget: Number.MAX_SAFE_INTEGER + 1 })).toBe(false);
+    // Auto-send lets guests run the agent, so it needs a budget.
+    expect(isCreate({ threadId: "thread", autoSend: true })).toBe(false);
+    expect(isCreate({ threadId: "thread", autoSend: false })).toBe(true);
+  });
+});
+
+describe("parseGuestShareTokenBudget", () => {
+  it("reads an empty field as no budget and refuses anything but a positive safe integer", () => {
+    expect(parseGuestShareTokenBudget("")).toEqual({ ok: true, value: undefined });
+    expect(parseGuestShareTokenBudget(" 5000 ")).toEqual({ ok: true, value: 5000 });
+    for (const text of ["0", "-5", "1.5", "1e3", "abc", "9007199254740992"]) {
+      expect(parseGuestShareTokenBudget(text)).toEqual({ ok: false });
+    }
   });
 });

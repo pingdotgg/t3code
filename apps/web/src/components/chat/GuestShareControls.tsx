@@ -11,6 +11,7 @@ import {
   GUEST_SHARE_TTL_OPTIONS_MS,
   type GuestMessageId,
   joinedGuestCount,
+  parseGuestShareTokenBudget,
   type ScopedThreadRef,
   type ThreadGuestShare,
 } from "@t3tools/contracts";
@@ -110,7 +111,11 @@ function GuestShareDialog({
   const [ttlMs, setTtlMs] = useState<number>(GUEST_SHARE_TTL_MS);
   const [maxGuests, setMaxGuests] = useState(1);
   const [autoSend, setAutoSend] = useState(false);
-  const [tokenBudget, setTokenBudget] = useState<number | null>(null);
+  const [tokenBudgetText, setTokenBudgetText] = useState("");
+  const tokenBudget = parseGuestShareTokenBudget(tokenBudgetText);
+  const budget = tokenBudget.ok ? tokenBudget.value : undefined;
+  // Auto-send lets guests run the agent, so it only counts with a budget.
+  const sendsAutomatically = autoSend && budget !== undefined;
   const ttlItems = GUEST_SHARE_TTL_OPTIONS_MS.map((value) => ({
     value: String(value),
     label: guestShareTtlLabel(value, gt),
@@ -124,8 +129,8 @@ function GuestShareDialog({
         threadId: threadRef.threadId,
         ttlMs,
         maxGuests,
-        autoSend,
-        ...(tokenBudget === null ? {} : { tokenBudget }),
+        autoSend: sendsAutomatically,
+        ...(budget === undefined ? {} : { tokenBudget: budget }),
       },
     });
     if (result._tag === "Success") {
@@ -234,21 +239,22 @@ function GuestShareDialog({
                     <T>Optional. Guests can&apos;t send once the thread uses this many tokens.</T>
                   </span>
                 </span>
-                <NumberField
-                  value={tokenBudget}
-                  min={1}
-                  step={1000}
+                <Input
                   size="sm"
                   className="w-32"
-                  onValueChange={(value) =>
-                    setTokenBudget(value === null ? null : Math.max(1, Math.round(value)))
-                  }
-                >
-                  <NumberFieldGroup>
-                    <NumberFieldInput aria-label={gt`Token budget`} placeholder={gt`None`} />
-                  </NumberFieldGroup>
-                </NumberField>
+                  inputMode="numeric"
+                  aria-label={gt`Token budget`}
+                  aria-invalid={!tokenBudget.ok}
+                  placeholder={gt`None`}
+                  value={tokenBudgetText}
+                  onChange={(event) => setTokenBudgetText(event.currentTarget.value)}
+                />
               </div>
+              {tokenBudget.ok ? null : (
+                <p role="alert" className="-mt-2 text-destructive text-xs">
+                  {gt`Enter a whole number of tokens above zero, or leave it empty.`}
+                </p>
+              )}
               <label className="flex min-w-0 items-center justify-between gap-3">
                 <span className="flex min-w-0 flex-col">
                   <span className="text-sm">
@@ -257,15 +263,22 @@ function GuestShareDialog({
                   <span
                     className={cn(
                       "text-xs",
-                      autoSend ? "text-warning-foreground" : "text-muted-foreground",
+                      sendsAutomatically ? "text-warning-foreground" : "text-muted-foreground",
                     )}
                   >
-                    {autoSend
-                      ? gt`Guest messages run without your review, in this thread's permission mode.`
-                      : gt`Each message waits for you to send or dismiss it.`}
+                    {budget === undefined
+                      ? gt`Set a token budget to send guest messages automatically.`
+                      : sendsAutomatically
+                        ? gt`Guest messages run without your review, in this thread's permission mode.`
+                        : gt`Each message waits for you to send or dismiss it.`}
                   </span>
                 </span>
-                <Switch size="sm" checked={autoSend} onCheckedChange={setAutoSend} />
+                <Switch
+                  size="sm"
+                  checked={sendsAutomatically}
+                  disabled={budget === undefined}
+                  onCheckedChange={setAutoSend}
+                />
               </label>
               {activeShare !== null ? (
                 <p className="text-muted-foreground text-sm">
@@ -298,7 +311,7 @@ function GuestShareDialog({
               <Button
                 size="sm"
                 onClick={() => void create()}
-                disabled={!canCreate || state.status === "creating"}
+                disabled={!canCreate || !tokenBudget.ok || state.status === "creating"}
               >
                 {state.status === "creating" ? gt`Creating...` : gt`Create link`}
               </Button>

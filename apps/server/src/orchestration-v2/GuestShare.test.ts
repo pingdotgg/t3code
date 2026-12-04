@@ -360,7 +360,11 @@ it.effect("brings a settled thread back when its guest sends a request", () =>
 const openShareWith = (
   orchestrator: Orchestrator.OrchestratorV2["Service"],
   id: GuestShareId,
-  options: { readonly maxGuests?: number; readonly autoSend?: boolean },
+  options: {
+    readonly maxGuests?: number;
+    readonly autoSend?: boolean;
+    readonly tokenBudget?: number;
+  },
 ) =>
   Effect.gen(function* () {
     yield* orchestrator.dispatch({
@@ -457,6 +461,7 @@ it.effect("tells the agent an auto-sent guest message was not reviewed by the ow
           shareId: share,
           guestMessageId: message,
           guestId: GuestId.make("sam"),
+          tokensUsed: 0,
           text: "Hi",
         });
         yield* orchestrator.dispatch({
@@ -477,7 +482,7 @@ it.effect("tells the agent an auto-sent guest message was not reviewed by the ow
       });
 
     const auto = GuestShareId.make("share:auto");
-    yield* openShareWith(orchestrator, auto, { autoSend: true });
+    yield* openShareWith(orchestrator, auto, { autoSend: true, tokenBudget: 1_000 });
     assert.equal(
       yield* sendAs(auto, "auto-send", "server"),
       "Message from guest Sam, sent automatically without the owner's review:\n\nHi",
@@ -489,5 +494,43 @@ it.effect("tells the agent an auto-sent guest message was not reviewed by the ow
       yield* sendAs(manual, "manual-send", "server"),
       "Message from guest Sam, sent by the owner:\n\nHi",
     );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses auto-send without a token budget, and messages once the budget is reached", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* setup;
+    const unlimited = openShareWith(orchestrator, GuestShareId.make("share:unlimited"), {
+      autoSend: true,
+    });
+    assert.isTrue(Exit.isFailure(yield* Effect.exit(unlimited)));
+
+    const budgeted = GuestShareId.make("share:budgeted");
+    yield* openShareWith(orchestrator, budgeted, { tokenBudget: 100 });
+    yield* orchestrator.dispatch({
+      type: "thread.guest-share.redeem",
+      commandId: CommandId.make("redeem-budgeted"),
+      threadId,
+      shareId: budgeted,
+      guestName: "Sam",
+      guestId: GuestId.make("sam"),
+    });
+    const submit = (id: string, tokensUsed: number | undefined) =>
+      Effect.exit(
+        orchestrator.dispatch({
+          type: "thread.guest-message.submit",
+          commandId: CommandId.make(id),
+          threadId,
+          shareId: budgeted,
+          guestMessageId: GuestMessageId.make(`guest-message:${id}`),
+          guestId: GuestId.make("sam"),
+          ...(tokensUsed === undefined ? {} : { tokensUsed }),
+          text: "Hi",
+        }),
+      );
+    // Usage read before the budget was reached passes; usage at the budget, or none, does not.
+    assert.isTrue(Exit.isSuccess(yield* submit("under", 99)));
+    assert.isTrue(Exit.isFailure(yield* submit("reached", 100)));
+    assert.isTrue(Exit.isFailure(yield* submit("unread", undefined)));
   }).pipe(Effect.provide(layerTest)),
 );

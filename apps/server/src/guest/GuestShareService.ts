@@ -35,6 +35,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
+import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -95,7 +96,6 @@ const GUEST_ACCESS_MESSAGES = {
   too_large: "Attached files can total up to 10 MB per message.",
   unsupported_file: "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
   files_busy: GUEST_FAILURE.filesBusy,
-  budget: "This link's token budget is used up.",
 } as const;
 
 /** What a guest is told. The message comes from `reason`, never from a cause. */
@@ -133,7 +133,9 @@ const guestFailureReason = (cause: unknown): GuestShareAccessError["reason"] =>
         ? "busy"
         : cause === GUEST_FAILURE.filesBusy
           ? "files_busy"
-          : "rejected";
+          : cause === GUEST_FAILURE.budget
+            ? "budget"
+            : "rejected";
 
 const SessionClaims = Schema.Struct({
   kind: Schema.Literal("session"),
@@ -248,6 +250,8 @@ const make = Effect.gen(function* () {
   const analytics = yield* AnalyticsService.AnalyticsService;
   const documents = yield* DocumentText.DocumentText;
   const signer = yield* PayloadSigner.make(SIGNING_SECRET_NAME);
+  // Guest submits are rare; one lock keeps a budget read and the commit that relies on it together.
+  const submitLock = yield* Semaphore.make(1);
   const intakeContext =
     yield* Effect.context<
       Effect.Services<ReturnType<typeof ThreadMessageIntake.dispatchCommand>>
@@ -387,6 +391,9 @@ const make = Effect.gen(function* () {
     if (!(yield* sharingEnabled)) {
       return yield* new GuestShareCreateError({ reason: "disabled" });
     }
+    if (input.autoSend === true && input.tokenBudget === undefined) {
+      return yield* new GuestShareCreateError({ reason: "auto_send_needs_budget" });
+    }
     const host = yield* connectHostname;
     if (host === null) {
       return yield* new GuestShareCreateError({ reason: "connect_unavailable" });
@@ -525,53 +532,70 @@ const make = Effect.gen(function* () {
     if (request.text === "" && uploads.length === 0) {
       return yield* new GuestShareAccessError({ reason: "empty" });
     }
+    const usage =
+      share.tokenBudget === undefined ? undefined : tokensUsedSince(thread.id, share.createdAt);
+    // Refused before the files are stored; the check that counts is at commit, below.
     if (
+      usage !== undefined &&
       share.tokenBudget !== undefined &&
-      (yield* tokensUsedSince(thread.id, share.createdAt)) >= share.tokenBudget
+      (yield* usage) >= share.tokenBudget
     ) {
       return yield* new GuestShareAccessError({ reason: "budget" });
     }
     const attachments = yield* storeUploads(thread.id, uploads);
     const guestMessageId = GuestMessageId.make(yield* random.uuidV4());
-    yield* dispatchGuestCommand({
-      type: "thread.guest-message.submit",
-      commandId: yield* commandId("submit"),
-      threadId: thread.id,
-      shareId: share.id,
-      guestMessageId,
-      ...(guestId === undefined ? {} : { guestId }),
-      text: request.text,
-      ...(attachments.length === 0 ? {} : { attachments }),
-    }).pipe(Effect.onError(() => removeStored(attachments)));
+    // Usage is read again inside the lock and carried on the command, so the decider refuses a
+    // message once the budget is reached, and two submits cannot both pass on a stale read.
+    yield* submitLock.withPermits(1)(
+      Effect.gen(function* () {
+        const tokensUsed = usage === undefined ? undefined : yield* usage;
+        yield* dispatchGuestCommand({
+          type: "thread.guest-message.submit",
+          commandId: yield* commandId("submit"),
+          threadId: thread.id,
+          shareId: share.id,
+          guestMessageId,
+          ...(guestId === undefined ? {} : { guestId }),
+          ...(tokensUsed === undefined ? {} : { tokensUsed }),
+          text: request.text,
+          ...(attachments.length === 0 ? {} : { attachments }),
+        });
+        if (share.autoSend === true) yield* autoSend(thread.id, guestMessageId);
+      }).pipe(Effect.onError(() => removeStored(attachments))),
+    );
     yield* analytics.record("feature.used", {
       feature: "guest_message.submit",
       variant: attachments.length === 0 ? "text_only" : "with_files",
     });
-    if (share.autoSend === true) {
-      // Sent as the owner's Send would, so the guest's files go along. If it is refused, the
-      // message stays waiting for the owner.
-      const sendCommandId = yield* commandId("send");
-      yield* ThreadMessageIntake.dispatchCommand(
-        {
-          type: "message.dispatch",
-          commandId: sendCommandId,
-          threadId: thread.id,
-          messageId: MessageId.make(sendCommandId),
-          guestMessageId,
-          text: "",
-          attachments: [],
-          dispatchMode: { type: "queue_after_active" },
-          createdBy: "user",
-          creationSource: "server",
-        },
-        { managesProviders: false },
-      ).pipe(
-        Effect.provide(intakeContext),
-        Effect.catch((cause) =>
-          Effect.logWarning("guest message auto-send failed", { threadId: thread.id, cause }),
-        ),
-      );
-    }
+  });
+
+  const autoSend = Effect.fn("GuestShareService.autoSend")(function* (
+    threadId: ThreadId,
+    guestMessageId: GuestMessageId,
+  ) {
+    // Sent as the owner's Send would, so the guest's files go along. If it is refused, the
+    // message stays waiting for the owner.
+    const sendCommandId = yield* commandId("send");
+    yield* ThreadMessageIntake.dispatchCommand(
+      {
+        type: "message.dispatch",
+        commandId: sendCommandId,
+        threadId,
+        messageId: MessageId.make(sendCommandId),
+        guestMessageId,
+        text: "",
+        attachments: [],
+        dispatchMode: { type: "queue_after_active" },
+        createdBy: "user",
+        creationSource: "server",
+      },
+      { managesProviders: false },
+    ).pipe(
+      Effect.provide(intakeContext),
+      Effect.catch((cause) =>
+        Effect.logWarning("guest message auto-send failed", { threadId, cause }),
+      ),
+    );
   });
 
   const endsShareFor = (shareId: GuestShareId) => (event: OrchestrationV2DomainEvent) => {

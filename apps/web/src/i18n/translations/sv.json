@@ -15105,14 +15105,28 @@
     "+ resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3a11ba8042e776cd": [
     ["results"],
     " resultat i ",
     ["files"],
     " ",
-    ["fileCount", "plural", { "one": "fil", "other": "filer" }]
+    [
+      "fileCount",
+      "plural",
+      {
+        "one": "fil",
+        "other": "filer"
+      }
+    ]
   ],
   "3f7cc599f76d9a2b": "Kontrollerar filåtkomst…",
   "1dba319be363366f": "Inga resultat hittades.",
@@ -22265,23 +22279,25 @@
       }
     ]
   ],
-  "4b366daf5c435c17": "Link expires in",
-  "494141002af52df9": "Number of guests",
-  "ff6c86918e54371e": "Token budget",
-  "796b72fd9d29c489": "Guest messages run without your review, in this thread's permission mode.",
-  "4f2054ded227b581": "Each message waits for you to send or dismiss it.",
-  "ea2c7b88e83438b1": [["count"], " guests joined"],
-  "51bc0e376d49308f": "1 hour",
-  "c02262bdf4551355": "24 hours",
-  "c7e43bbfea0fd611": [["days"], " days"],
-  "17278edff8802e66": "Guests see the thread as you do, including command output and the agent's reasoning.",
-  "c2376c37834f68c6": "Expires in",
-  "168f27c3fc977989": "Guests",
-  "75e2a6dd1e031508": "How many browsers can join, each with its own name.",
-  "e0b55da126a6d6f8": "Token budget",
-  "da128678ad975496": "Optional. Guests can't send once the thread uses this many tokens.",
-  "5d23305ab4773bdd": "Send guest messages automatically",
-  "66ce0aa53d43d069": "Ask the owner for a new link.",
-  "8e91f5c635449966": "The owner sees your name, and may review each message before the agent gets it.",
-  "29b525e34e2387c4": "Messages go to the agent right away"
+  "4b366daf5c435c17": "Länken upphör om",
+  "494141002af52df9": "Antal gäster",
+  "ff6c86918e54371e": "Tokenbudget",
+  "796b72fd9d29c489": "Gästmeddelanden körs utan din granskning, i trådens behörighetsläge.",
+  "4f2054ded227b581": "Varje meddelande väntar tills du skickar eller avvisar det.",
+  "ea2c7b88e83438b1": [["count"], " gäster har anslutit"],
+  "51bc0e376d49308f": "1 timme",
+  "c02262bdf4551355": "24 timmar",
+  "c7e43bbfea0fd611": [["days"], " dagar"],
+  "17278edff8802e66": "Gäster ser tråden som du gör, inklusive kommandoutdata och agentens resonemang.",
+  "c2376c37834f68c6": "Upphör om",
+  "168f27c3fc977989": "Gäster",
+  "75e2a6dd1e031508": "Hur många webbläsare som kan ansluta, var och en med eget namn.",
+  "e0b55da126a6d6f8": "Tokenbudget",
+  "da128678ad975496": "Valfritt. Gäster kan inte skicka när tråden har använt så här många tokens.",
+  "5d23305ab4773bdd": "Skicka gästmeddelanden automatiskt",
+  "66ce0aa53d43d069": "Be ägaren om en ny länk.",
+  "8e91f5c635449966": "Ägaren ser ditt namn och kan granska varje meddelande innan agenten får det.",
+  "29b525e34e2387c4": "Meddelanden går direkt till agenten",
+  "dbda895142f388c2": "Ange ett heltal tokens större än noll, eller lämna fältet tomt.",
+  "fbb6183ecd26b56a": "Ange en tokenbudget för att skicka gästmeddelanden automatiskt."
 }

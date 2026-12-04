@@ -11,6 +11,7 @@ import {
   GUEST_SHARE_TTL_MS,
   GUEST_SHARE_TTL_OPTIONS_MS,
   joinedGuestCount,
+  parseGuestShareTokenBudget,
   type ThreadGuestShare,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -95,7 +96,10 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
   const [maxGuests, setMaxGuests] = useState(1);
   const [autoSend, setAutoSend] = useState(false);
   const [tokenBudgetText, setTokenBudgetText] = useState("");
-  const tokenBudget = Number.parseInt(tokenBudgetText, 10);
+  const tokenBudget = parseGuestShareTokenBudget(tokenBudgetText);
+  const budget = tokenBudget.ok ? tokenBudget.value : undefined;
+  // Auto-send lets guests run the agent, so it only counts with a budget.
+  const sendsAutomatically = autoSend && budget !== undefined;
   const [copiedAtMs, setCopiedAtMs] = useState<number | null>(null);
   const copyFeedbackEnded = useDeadlinePassed(
     copiedAtMs === null ? null : copiedAtMs + COPY_FEEDBACK_DURATION_MS,
@@ -118,8 +122,8 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
         threadId,
         ttlMs,
         maxGuests,
-        autoSend,
-        ...(Number.isSafeInteger(tokenBudget) && tokenBudget > 0 ? { tokenBudget } : {}),
+        autoSend: sendsAutomatically,
+        ...(budget === undefined ? {} : { tokenBudget: budget }),
       },
     });
     if (result._tag === "Success") {
@@ -288,21 +292,29 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
               <TextInput
                 accessibilityLabel={gt`Token budget`}
                 value={tokenBudgetText}
-                onChangeText={(text) => setTokenBudgetText(text.replace(/[^0-9]/g, ""))}
+                onChangeText={setTokenBudgetText}
                 keyboardType="number-pad"
                 placeholder={gt`No limit`}
                 placeholderTextColorClassName="accent-foreground-muted"
                 className="min-h-8 font-sans text-base text-foreground"
               />
+              {tokenBudget.ok ? null : (
+                <Text accessibilityRole="alert" className="text-xs text-danger-foreground">
+                  {gt`Enter a whole number of tokens above zero, or leave it empty.`}
+                </Text>
+              )}
             </View>
             <ListToggleRow
               label={gt`Send guest messages automatically`}
               description={
-                autoSend
-                  ? gt`Messages run without your review, in this thread's permission mode.`
-                  : gt`Each message waits for you to send or dismiss it.`
+                budget === undefined
+                  ? gt`Set a token budget to send guest messages automatically.`
+                  : sendsAutomatically
+                    ? gt`Messages run without your review, in this thread's permission mode.`
+                    : gt`Each message waits for you to send or dismiss it.`
               }
-              value={autoSend}
+              disabled={budget === undefined}
+              value={sendsAutomatically}
               onValueChange={setAutoSend}
             />
           </ListSection>
@@ -319,7 +331,7 @@ export function ThreadGuestShareSheet({ route }: StaticScreenProps<GuestShareTar
             tone="primary"
             fullWidth
             loading={creating}
-            disabled={!canCreate || !threadLoaded || hasPendingMessages}
+            disabled={!canCreate || !threadLoaded || hasPendingMessages || !tokenBudget.ok}
             onPress={() => void create()}
           />
         </>

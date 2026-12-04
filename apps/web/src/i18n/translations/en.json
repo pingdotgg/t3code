@@ -22152,5 +22152,7 @@
   "5d23305ab4773bdd": "Send guest messages automatically",
   "66ce0aa53d43d069": "Ask the owner for a new link.",
   "8e91f5c635449966": "The owner sees your name, and may review each message before the agent gets it.",
-  "29b525e34e2387c4": "Messages go to the agent right away"
+  "29b525e34e2387c4": "Messages go to the agent right away",
+  "dbda895142f388c2": "Enter a whole number of tokens above zero, or leave it empty.",
+  "fbb6183ecd26b56a": "Set a token budget to send guest messages automatically."
 }

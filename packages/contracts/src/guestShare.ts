@@ -66,6 +66,20 @@ export type ThreadGuestShareGuest = typeof ThreadGuestShareGuest.Type;
 export const GuestShareMaxGuests = Schema.Int.check(
   Schema.isBetween({ minimum: 1, maximum: GUEST_SHARE_MAX_GUESTS }),
 );
+/** A positive whole number of tokens that a JSON number holds exactly. */
+export const GuestShareTokenBudget = Schema.Int.check(
+  Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }),
+);
+/** Owner input for a token budget: empty means no budget; anything else must be valid. */
+export const parseGuestShareTokenBudget = (
+  text: string,
+): { readonly ok: true; readonly value: number | undefined } | { readonly ok: false } => {
+  const trimmed = text.trim();
+  if (trimmed === "") return { ok: true, value: undefined };
+  if (!/^[0-9]+$/.test(trimmed)) return { ok: false };
+  const value = Number(trimmed);
+  return Number.isSafeInteger(value) && value >= 1 ? { ok: true, value } : { ok: false };
+};
 
 export const ThreadGuestShare = Schema.Struct({
   id: GuestShareId,
@@ -83,7 +97,7 @@ export const ThreadGuestShare = Schema.Struct({
   /** Guest messages go to the agent at once instead of waiting for the owner. */
   autoSend: Schema.optional(Schema.Boolean),
   /** Provider tokens the thread may use from `createdAt` on before guest messages are refused. */
-  tokenBudget: Schema.optional(PositiveInt),
+  tokenBudget: Schema.optional(GuestShareTokenBudget),
 });
 export type ThreadGuestShare = typeof ThreadGuestShare.Type;
 
@@ -99,9 +113,14 @@ export const GuestShareCreateInput = Schema.Struct({
   /** Link lifetime. The server keeps it between 1 hour and 30 days; absent means 24 hours. */
   ttlMs: Schema.optional(PositiveInt),
   maxGuests: Schema.optional(GuestShareMaxGuests),
+  /** Requires `tokenBudget`, so guests cannot run the agent without limit. */
   autoSend: Schema.optional(Schema.Boolean),
-  tokenBudget: Schema.optional(PositiveInt),
-});
+  tokenBudget: Schema.optional(GuestShareTokenBudget),
+}).check(
+  Schema.makeFilter((input) => input.autoSend !== true || input.tokenBudget !== undefined, {
+    description: "auto-send needs a token budget",
+  }),
+);
 export type GuestShareCreateInput = typeof GuestShareCreateInput.Type;
 
 export const GuestShareCreateResult = Schema.Struct({
@@ -116,6 +135,7 @@ const GUEST_SHARE_CREATE_MESSAGES = {
   thread_unavailable: "This thread cannot be shared.",
   read_failed: "Failed to read the shared thread.",
   changed: "The guest link changed while it was being created.",
+  auto_send_needs_budget: "Auto-send needs a token budget.",
 } as const;
 
 export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateError>()(
@@ -127,6 +147,7 @@ export class GuestShareCreateError extends Schema.TaggedError<GuestShareCreateEr
       "thread_unavailable",
       "read_failed",
       "changed",
+      "auto_send_needs_budget",
     ]),
   },
 ) {

@@ -50,7 +50,7 @@ import {
 } from "./baseSchemas.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import { ChatAttachment } from "./chatAttachment.ts";
-import { GuestShareMaxGuests, ThreadGuestShare } from "./guestShare.ts";
+import { GuestShareMaxGuests, GuestShareTokenBudget, ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
@@ -4006,7 +4006,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     expiresAt: IsoDateTime,
     maxGuests: Schema.optional(GuestShareMaxGuests),
     autoSend: Schema.optional(Schema.Boolean),
-    tokenBudget: Schema.optional(PositiveInt),
+    tokenBudget: Schema.optional(GuestShareTokenBudget),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.guest-share.redeem"),
@@ -4024,6 +4024,8 @@ const OrchestrationV2InternalCommand = Schema.Union([
     guestMessageId: GuestMessageId,
     /** The guest who sent it; absent for a session from before links had several guests. */
     guestId: Schema.optional(GuestId),
+    /** Tokens the thread used since the share was created, for a share with a token budget. */
+    tokensUsed: Schema.optional(NonNegativeInt),
     text: Schema.String,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
   }),

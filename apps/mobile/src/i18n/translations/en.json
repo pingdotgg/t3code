@@ -12627,5 +12627,7 @@
   "17278edff8802e66": "Guests see the thread as you do, including command output and the agent's reasoning.",
   "168f27c3fc977989": "Guests",
   "aa4aebffc3ae2b15": "How many people can join, each with their own name.",
-  "e0b55da126a6d6f8": "Token budget"
+  "e0b55da126a6d6f8": "Token budget",
+  "dbda895142f388c2": "Enter a whole number of tokens above zero, or leave it empty.",
+  "fbb6183ecd26b56a": "Set a token budget to send guest messages automatically."
 }

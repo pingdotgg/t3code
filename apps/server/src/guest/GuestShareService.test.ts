@@ -1583,7 +1583,7 @@ it.effect("lets as many browsers join as the owner allows, each under its own na
 it.effect("sends a guest message to the agent at once on a link with auto-send", () =>
   Effect.gen(function* () {
     const { guestShares } = yield* shareThread;
-    const { url } = yield* guestShares.create({ threadId, autoSend: true });
+    const { url } = yield* guestShares.create({ threadId, autoSend: true, tokenBudget: 1_000 });
     const { token, shareId } = yield* guestShares.redeem({
       credential: url.slice(url.indexOf("#") + 1),
       name: "Sam",
@@ -1651,5 +1651,13 @@ it.effect("refuses guest messages once the link's token budget is used up", () =
     const refused = yield* Effect.flip(guestShares.submit(token, { shareId, text: "More" }, []));
     assert.equal(refused.reason, "budget");
     assert.equal(refused.message, "This link's token budget is used up.");
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("refuses an auto-send link without a token budget", () =>
+  Effect.gen(function* () {
+    const { guestShares } = yield* shareThread;
+    const refused = yield* Effect.flip(guestShares.create({ threadId, autoSend: true }));
+    assert.equal(refused.reason, "auto_send_needs_budget");
   }).pipe(Effect.provide(layerTest)),
 );
