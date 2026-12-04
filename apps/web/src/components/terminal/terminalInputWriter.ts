@@ -13,10 +13,12 @@ type SendTerminalChunk = (
 /**
  * Orders one terminal's input into writes that fit `terminal.write`. A split write goes one chunk
  * per round trip and later input waits behind it; other writes go out immediately, like keystrokes.
+ * Ctrl+C or Ctrl+D skips the queue and cancels split writes that are still waiting or sending.
  */
 export function createTerminalInputWriter(onIdle = () => {}) {
   let pending: Promise<void> | null = null;
   const immediate = new Set<Promise<void>>();
+  let interrupts = 0;
 
   let closeInterruptedPaste: (() => Promise<boolean>) | null = null;
   const closePaste = async () => {
@@ -32,6 +34,7 @@ export function createTerminalInputWriter(onIdle = () => {}) {
     send: SendTerminalChunk,
     recover: (bracketed: boolean) => Promise<boolean>,
     interrupted: () => void,
+    generation: number,
   ) => {
     if (closeInterruptedPaste !== null && !(await closePaste())) {
       interrupted();
@@ -42,6 +45,7 @@ export function createTerminalInputWriter(onIdle = () => {}) {
     let opened = false;
     try {
       for (const [index, chunk] of chunks.entries()) {
+        if (split && generation !== interrupts) return;
         const phase = terminalWritePhase(index, chunks.length);
         const result = await send(
           chunk,
@@ -80,8 +84,11 @@ export function createTerminalInputWriter(onIdle = () => {}) {
       if (pending === null && immediate.size === 0 && closeInterruptedPaste === null) onIdle();
     };
     const chunks = chunkTerminalWrite(data);
-    const run = () => sendChunks(data, chunks, send, recover, interrupted);
-    if (pending === null && closeInterruptedPaste === null && chunks.length === 1) {
+    const interrupt = chunks.length === 1 && /[\x03\x04]/.test(data);
+    if (interrupt) interrupts += 1;
+    const generation = interrupts;
+    const run = () => sendChunks(data, chunks, send, recover, interrupted, generation);
+    if ((pending === null || interrupt) && closeInterruptedPaste === null && chunks.length === 1) {
       const current = run();
       immediate.add(current);
       void current.then(

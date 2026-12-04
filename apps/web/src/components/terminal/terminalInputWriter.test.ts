@@ -160,6 +160,51 @@ describe("createTerminalInputWriter", () => {
     expect(interrupted).toHaveBeenCalledTimes(2);
   });
 
+  it.each(["\x03", "\x04"])(
+    "sends %j past a split write and cancels the rest of it",
+    async (control) => {
+      const write = createTerminalInputWriter();
+      const { sent, chunks, sends, send } = heldSend();
+      const large = "p".repeat(140_000);
+
+      const pasted = write(large, send);
+      const interrupt = write(control, send);
+      void write("next", send);
+      expect(chunks()).toEqual([large.slice(0, 65_536), control]);
+      sent[1]!.settle(true);
+      await interrupt;
+      sent[0]!.settle(true);
+      await sends(3);
+      expect(sent[2]).toMatchObject({ chunk: "", framing: { plainWrite: "abort" } });
+      sent[2]!.settle(true);
+      await pasted;
+      await sends(4);
+      expect(chunks().slice(3)).toEqual(["next"]);
+    },
+  );
+
+  it("drops a split write that has not started when Ctrl+C overtakes it", async () => {
+    const write = createTerminalInputWriter();
+    const { sent, chunks, sends, send } = heldSend();
+    const large = "p".repeat(70_000);
+
+    void write("a", send);
+    const pasted = write(large, send);
+    void write("\x03", send);
+    const after = write(large, send);
+    expect(chunks()).toEqual(["a", "\x03"]);
+    sent[0]!.settle(true);
+    sent[1]!.settle(true);
+    await pasted;
+    await sends(3);
+    expect(chunks()).toEqual(["a", "\x03", large.slice(0, 65_536)]);
+    sent[2]!.settle(true);
+    await sends(4);
+    sent[3]!.settle(true);
+    await after;
+    expect(chunks().slice(2).join("")).toBe(large);
+  });
+
   it("drops the rest of a split write after a failed chunk and keeps later input", async () => {
     const write = createTerminalInputWriter();
     const { sent, chunks, sends, send } = heldSend();
