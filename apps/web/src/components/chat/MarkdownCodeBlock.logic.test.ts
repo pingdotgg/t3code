@@ -85,7 +85,7 @@ describe("runnableShellCommand", () => {
 describe("shellScriptCommand", () => {
   const heredocScript = [
     "cat <<'EOF'",
-    `it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab`,
+    `it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab && a | b > c < d ^`,
     "EOF",
     "read -r answer",
     'printf \'read: %s, args: %s\\n\' "$answer" "$#"',
@@ -95,7 +95,7 @@ describe("shellScriptCommand", () => {
   it("keeps the line free of the script's own newlines, quotes, and backslashes", () => {
     const command = shellScriptCommand("bash", heredocScript);
     const payload = command.slice(command.lastIndexOf(" '") + 2, -1);
-    expect(payload).not.toMatch(/[\n\t'"!]|[^\x20-\x7e]|\\(?!0[0-7]{3})/);
+    expect(payload).not.toMatch(/['"!%&<>^|]|[^\x20-\x7e]|\\(?!0[0-7]{3})/);
   });
 
   it.each(["bash", "sh"] as const)(
@@ -113,7 +113,7 @@ describe("shellScriptCommand", () => {
       expect(result.stderr).toBe("");
       expect(result.status).toBe(3);
       expect(result.stdout).toBe(
-        `it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab\nread: typed, args: 0\n`,
+        `it's "quoted" \\ $HOME !! \u00e9\u2713 %s \t tab && a | b > c < d ^\nread: typed, args: 0\n`,
       );
     },
   );

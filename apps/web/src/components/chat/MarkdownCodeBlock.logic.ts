@@ -69,8 +69,9 @@ export function runnableShellCommand(
 }
 
 // Printable ASCII that every common interactive shell (POSIX, fish, nu, PowerShell, csh) keeps
-// literal inside single quotes; `!` is history expansion in csh even there.
-const SCRIPT_LITERAL_CHARACTER_REGEX = /^[ #-&(-[\]-~]$/;
+// literal inside single quotes. Also excluded: `!`, history expansion in csh even there, and
+// cmd's `% & < > ^ |`, since cmd ignores single quotes and would run the script's pieces itself.
+const SCRIPT_LITERAL_CHARACTER_REGEX = /^[ #$(-;=?-[\]_-{}~]$/;
 const utf8 = new TextEncoder();
 
 /**
