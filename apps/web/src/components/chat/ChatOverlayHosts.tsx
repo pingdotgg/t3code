@@ -95,7 +95,10 @@ export function PullRequestThreadDialogHost(props: {
       cwd={props.cwd}
       initialReference={state.initialReference}
       onOpenChange={(open) => {
-        if (!open) closeThreadOverlay(pullRequestThreadDialogAtom);
+        // A checkout can finish after this dialog was replaced; close only this dialog's entry.
+        if (!open && appAtomRegistry.get(pullRequestThreadDialogAtom)?.value.key === state.key) {
+          closeThreadOverlay(pullRequestThreadDialogAtom);
+        }
       }}
       onPrepared={props.onPrepared}
     />
