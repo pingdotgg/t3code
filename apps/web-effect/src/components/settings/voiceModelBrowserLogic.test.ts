@@ -1,7 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 
 import type { CoreSpeechModel } from "../../domain/settings/CoreSettingsDomain.ts";
-import { filterSpeechModels, orderSpeechLanguages } from "./voiceModelBrowserLogic.ts";
+import {
+  filterSpeechModels,
+  orderSpeechLanguages,
+  searchSpeechLanguages,
+} from "./voiceModelBrowserLogic.ts";
 
 // The cases of apps/web's speechModelBrowser.test.ts and SpeechModelComparison.test.ts.
 
@@ -102,5 +106,10 @@ describe("Voice model browser, as apps/web's", () => {
       "fo",
     ]);
     assert.deepStrictEqual(orderSpeechLanguages(["de", "en", "fr"], ["fr"]), ["fr", "en", "de"]);
+  });
+
+  it("finds French with decomposed accents in the language search", () => {
+    assert.deepStrictEqual(searchSpeechLanguages(["de", "en", "fr"], "français", "fr"), ["fr"]);
+    assert.deepStrictEqual(searchSpeechLanguages(["de", "fr"], " ", "fr"), ["de", "fr"]);
   });
 });

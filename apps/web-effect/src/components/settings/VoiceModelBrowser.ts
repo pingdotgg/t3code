@@ -50,6 +50,7 @@ import {
   filterSpeechModels,
   languageLabel,
   orderSpeechLanguages,
+  searchSpeechLanguages,
 } from "./voiceModelBrowserLogic.ts";
 
 // apps/web's SpeechModelBrowser (VoiceSettingsPanel.tsx): search, a language filter, sort and
@@ -339,13 +340,8 @@ export const VoiceModelBrowser = Html.component({
         preferredSpeechLanguages(),
         locale,
       );
-      const needle = model.languageSearch.trim().toLocaleLowerCase();
-      const visibleLanguages = languages.filter(
-        (code) =>
-          !needle ||
-          code.includes(needle) ||
-          languageLabel(code, locale).toLocaleLowerCase().includes(needle),
-      );
+      const needle = model.languageSearch.trim() !== "";
+      const visibleLanguages = searchSpeechLanguages(languages, model.languageSearch, locale);
       const accuracyLanguage = selected[0] ?? "en";
       const tier = status.benchmarkTier ?? undefined;
       const recommendations = recommendSpeechModels(models, selected, tier);

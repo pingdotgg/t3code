@@ -83,6 +83,21 @@ export function orderSpeechLanguages(
   );
 }
 
+/** The languages whose code or name in the UI locale holds the search, in either Unicode form. */
+export function searchSpeechLanguages(
+  languages: ReadonlyArray<string>,
+  search: string,
+  locale = "en",
+): ReadonlyArray<string> {
+  const needle = search.trim().normalize("NFC").toLocaleLowerCase();
+  if (!needle) return languages;
+  return languages.filter(
+    (code) =>
+      code.includes(needle) ||
+      languageLabel(code, locale).normalize("NFC").toLocaleLowerCase().includes(needle),
+  );
+}
+
 const modelSortOrder = (model: CoreSpeechModel) => {
   if (model.active) return 0;
   if (model.state === "installed") return 1;
