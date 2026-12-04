@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
+import { selectionAt } from "@betteroffice/xlsx/headless";
 
-import { copyRange, LAST_CELL } from "./sheetSelection.ts";
+import { copyRange, LAST_CELL, settleMerges, skipHidden, type Span } from "./sheetSelection.ts";
 
 const used = { top: 0, left: 0, bottom: 9, right: 3 };
 
@@ -22,5 +23,42 @@ it("a copy grows over merged cells and stops at the used range", () => {
       right: 999,
     }),
     undefined,
+  );
+});
+
+it("arrowing into a merged cell whose first row or column is hidden selects its visible cell", () => {
+  const a1b1 = { top: 0, bottom: 0, left: 0, right: 1 };
+  const span = (i: number): Span => ({ start: i, end: i });
+  const move = (
+    from: { row: number; col: number },
+    to: { row: number; col: number },
+    hidden: { rows?: Array<Span>; columns?: Array<Span> },
+    merges = [a1b1],
+  ) => {
+    const spans = { rows: hidden.rows ?? [], columns: hidden.columns ?? [] };
+    const previous = selectionAt(from);
+    return skipHidden(
+      previous.focus,
+      settleMerges(previous, selectionAt(to), merges, spans),
+      spans,
+      merges,
+    );
+  };
+  assert.deepStrictEqual(
+    move({ row: 0, col: 2 }, { row: 0, col: 1 }, { columns: [span(0)] }),
+    selectionAt({ row: 0, col: 1 }),
+  );
+  assert.deepStrictEqual(
+    move({ row: 2, col: 0 }, { row: 1, col: 0 }, { rows: [span(0)] }, [
+      { top: 0, bottom: 1, left: 0, right: 0 },
+    ]),
+    selectionAt({ row: 1, col: 0 }),
+  );
+  assert.deepStrictEqual(
+    move({ row: 0, col: 3 }, { row: 0, col: 2 }, { columns: [span(0), span(2)] }, [
+      a1b1,
+      { top: 0, bottom: 0, left: 2, right: 3 },
+    ]),
+    selectionAt({ row: 0, col: 1 }),
   );
 });
