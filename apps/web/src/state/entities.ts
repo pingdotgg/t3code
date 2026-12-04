@@ -489,6 +489,29 @@ export function useThreadRelationshipShells(
   return useAtomValue(relationshipShellsAtomFamily(threadKey(ref)));
 }
 
+const delegatedThreadShellsAtomFamily = Atom.family((key: string) => {
+  const ref = parseThreadKey(key);
+  let previous: ReadonlyArray<EnvironmentThreadShell> = [];
+  return Atom.make((get) => {
+    const next = get(environmentThreadShells.quietThreadShellsAtom).filter(
+      (shell) =>
+        shell.environmentId !== ref.environmentId &&
+        shell.archivedAt === null &&
+        shell.delegatedFrom?.environmentId === ref.environmentId &&
+        shell.delegatedFrom.threadId === ref.threadId,
+    );
+    if (arrayElementsEqual(previous, next)) return previous;
+    previous = next;
+    return next;
+  }).pipe(Atom.withLabel(`web-delegated-thread-shells:${key}`));
+});
+
+export function useDelegatedThreadShells(ref: ScopedThreadRef | null) {
+  return useAtomValue(
+    ref === null ? EMPTY_THREAD_SHELLS_ATOM : delegatedThreadShellsAtomFamily(threadKey(ref)),
+  );
+}
+
 const reopenedRemoteTasksAtomFamily = Atom.family((key: string) => {
   const ref = parseThreadKey(key);
   return Atom.make((get) => {

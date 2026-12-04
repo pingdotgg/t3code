@@ -467,6 +467,8 @@ describe("v2 thread shell lists", () => {
       creationSource: "mcp" as const,
       status: "running" as const,
       activityRunStatus: "running" as const,
+      latestRunId: RunId.make("remote-run"),
+      pinnedAt: v2Now,
       delegatedFrom: { environmentId, threadId: parent.id, title: parent.title },
     };
     const helper = {
@@ -499,6 +501,9 @@ describe("v2 thread shell lists", () => {
         .get(threads.navigationThreadShellsAtom)
         .map((thread) => `${thread.environmentId}/${thread.id}`);
     expect(listed()).toEqual([`${environmentId}/${parent.id}`]);
+    const working = () => registry.get(threads.navigationThreadShellsAtom).filter(isThreadWorking);
+    expect(working().map((thread) => thread.id)).toEqual([parent.id]);
+    expect(working()[0]?.remoteWorking).toBe(true);
 
     // The helper the task started there asks for approval: the parent here hears of it.
     registry.set(snapshotAtom(remoteEnvironmentId), {
@@ -554,6 +559,8 @@ describe("v2 thread shell lists", () => {
     entries.set(environmentId, { ...entries.get(environmentId)!, enabled: false });
     registry.set(catalogValueAtom, { ...catalog, entries });
     expect(listed()).toEqual([`${remoteEnvironmentId}/${task.id}`]);
+    registry.set(snapshotAtom(remoteEnvironmentId), { ...v2ShellSnapshot, threads: [task] });
+    expect(working()[0]).toMatchObject({ id: task.id, pinnedAt: DateTime.formatIso(v2Now) });
     disposeInputs();
     disposeParent();
     disposeNavigation();

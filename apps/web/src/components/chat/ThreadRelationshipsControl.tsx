@@ -71,6 +71,7 @@ import {
   useQuietThreadProjection,
   useQuietThreadShell,
   useThreadRelationshipShells,
+  useDelegatedThreadShells,
   useReopenedRemoteTasks,
   useHiddenThreadKeys,
   useAnyEnvironmentHiding,
@@ -162,8 +163,17 @@ type RemoteSubagent = OrchestrationV2Subagent & {
   readonly remoteChild: OrchestrationV2RemoteTaskChild;
 };
 
+type RemoteLineageAgent = Pick<
+  RemoteSubagent,
+  "title" | "providerInstanceId" | "startedAt" | "completedAt" | "status"
+> & {
+  readonly remoteChild: ScopedThreadRef & { readonly label?: string };
+};
+
 /** A task delegated to a linked environment has no thread here, so it gets its own row kind. */
-type LineageRow = ThreadRelationshipWalkRow | { readonly remote: RemoteSubagent };
+type LineageRow =
+  | ThreadRelationshipWalkRow
+  | { readonly key: string; readonly remote: RemoteLineageAgent };
 
 const lineageRowStatus = (row: LineageRow) =>
   "remote" in row ? row.remote.status : row.edge.status;
@@ -305,6 +315,21 @@ function LineageSubagentTooltip({
   );
 }
 
+function subagentStatusFromRun(
+  status: OrchestrationV2ThreadShell["status"],
+): OrchestrationV2Subagent["status"] {
+  switch (status) {
+    case "preparing":
+    case "starting":
+    case "queued":
+      return "pending";
+    case "rolled_back":
+      return "interrupted";
+    default:
+      return status;
+  }
+}
+
 function currentSubagent<Agent extends RuntimeSubagent>(
   agent: Agent | undefined,
   childThread: OrchestrationV2ThreadShell | null | undefined,
@@ -322,12 +347,7 @@ function currentSubagent<Agent extends RuntimeSubagent>(
   const completedAt = liveStatus ? null : childThread.latestRunCompletedAt;
   return {
     ...agent,
-    status:
-      status === "preparing" || status === "starting" || status === "queued"
-        ? "pending"
-        : status === "rolled_back"
-          ? "interrupted"
-          : status,
+    status: subagentStatusFromRun(status),
     startedAt: startedAt ? DateTime.formatIso(startedAt) : null,
     completedAt: completedAt ? DateTime.formatIso(completedAt) : null,
     progress: null,
@@ -341,7 +361,7 @@ function currentSubagent<Agent extends RuntimeSubagent>(
  * in place when this client is connected to that environment, else read-only through this one.
  */
 function RemoteSubagentRow(props: {
-  readonly agent: RemoteSubagent;
+  readonly agent: RemoteLineageAgent;
   /** The thread that delegated the task; its environment holds the link and its panel shows the read. */
   readonly parentRef: ScopedThreadRef;
   readonly provider: ServerProvider | undefined;
@@ -352,7 +372,9 @@ function RemoteSubagentRow(props: {
   const { remoteChild } = props.agent;
   const childRef = scopeThreadRef(remoteChild.environmentId, remoteChild.threadId);
   const child = useQuietThreadShell(childRef);
-  const connected = useEnvironment(remoteChild.environmentId)?.connection.phase === "connected";
+  const environment = useEnvironment(remoteChild.environmentId);
+  const connected = environment?.connection.phase === "connected";
+  const label = remoteChild.label ?? environment?.label ?? remoteChild.environmentId;
   const titles = useEnvironmentQuery(
     connected && child === null
       ? orchestrationEnvironment.threadTitles({
@@ -373,7 +395,7 @@ function RemoteSubagentRow(props: {
     title: child?.title ?? titles.data?.[childRef.threadId] ?? props.agent.title ?? gt`Subagent`,
     isSubagent: true,
   });
-  const opener = useLinkedThreadOpener(props.parentRef, remoteChild, title);
+  const opener = useLinkedThreadOpener(props.parentRef, { ...remoteChild, label }, title);
   const trigger = useSideThreadTrigger();
   return (
     <li className="group relative flex h-8 items-center rounded-lg">
@@ -407,7 +429,7 @@ function RemoteSubagentRow(props: {
           >
             <span className="truncate">
               <T>
-                on <Var>{remoteChild.label}</Var>
+                on <Var>{label}</Var>
               </T>
             </span>
             <span className="shrink-0 tabular-nums">
@@ -425,8 +447,8 @@ function RemoteSubagentRow(props: {
             title={title}
             hint={
               opener?.mode === "linked"
-                ? gt`Read the thread on ${{ label: remoteChild.label }}`
-                : gt`Open on ${{ label: remoteChild.label }}`
+                ? gt`Read the thread on ${{ label }}`
+                : gt`Open on ${{ label }}`
             }
           />
         </TooltipPopup>
@@ -726,15 +748,47 @@ export function ThreadRelationshipsPanel(props: {
     (family.data?.threads ?? []).map((thread) => [thread.id, thread]),
   );
   const reopened = useReopenedRemoteTasks(ref);
+  const remoteTasks = projected.filter(
+    (agent): agent is RemoteSubagent => agent.remoteChild !== undefined,
+  );
+  const trackedChildren = new Set(remoteTasks.map(({ remoteChild }) => threadKey(remoteChild)));
+  // A linked thread launch records its parent on the child, without creating a task on the parent.
+  const linkedLaunches = useDelegatedThreadShells(props.showLineage ? ref : null).flatMap(
+    ({ environmentId, id, source }) => {
+      const remoteChild = scopeThreadRef(environmentId, id);
+      const key = threadKey(remoteChild);
+      if (trackedChildren.has(key)) return [];
+      const status = subagentStatusFromRun(source.activityRunStatus ?? source.status);
+      return [
+        {
+          key: `launch:${key}`,
+          remote: {
+            remoteChild,
+            title: source.title,
+            providerInstanceId: source.providerInstanceId,
+            status,
+            startedAt: source.activityRunStatus
+              ? (source.activityRunStartedAt ?? null)
+              : (source.latestRunStartedAt ?? null),
+            completedAt: isFinishedAgentStatus(status)
+              ? (source.latestRunCompletedAt ?? null)
+              : null,
+          },
+        },
+      ];
+    },
+  );
   const { remoteActive = [], remotePrevious = [] } = groupBy(
-    (projection?.subagents ?? [])
-      .filter((agent): agent is RemoteSubagent => agent.remoteChild !== undefined)
-      // A reopened task runs again; its recorded times belong to the earlier run.
-      .map((remote) => ({
+    [
+      ...remoteTasks.map((remote) => ({
+        key: `task:${remote.id}`,
+        // A reopened task runs again; its recorded times belong to the earlier run.
         remote: reopened.has(remote.id)
           ? { ...remote, status: "running" as const, startedAt: null }
           : remote,
       })),
+      ...linkedLaunches,
+    ],
     ({ remote }) => (isFinishedAgentStatus(remote.status) ? "remotePrevious" : "remoteActive"),
   );
   const groups: ReadonlyArray<{
@@ -757,6 +811,7 @@ export function ThreadRelationshipsPanel(props: {
       (agent) => agent.childThreadId === null && agent.status === "running",
     ).length ?? 0) +
     active.filter(({ edge }) => edge.status === "running").length +
+    linkedLaunches.filter(({ remote }) => remote.status === "running").length +
     reopened.size;
 
   // A linked environment's agent may have delegated this thread from there.
@@ -1217,7 +1272,7 @@ export function ThreadRelationshipsPanel(props: {
                 visibleRows.map((row) =>
                   "remote" in row ? (
                     <RemoteSubagentRow
-                      key={row.remote.id}
+                      key={row.key}
                       agent={row.remote}
                       parentRef={ref}
                       // Its provider instance belongs to the environment it runs in.
