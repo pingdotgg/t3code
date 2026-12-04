@@ -782,7 +782,7 @@ function QueuedMessage(props: {
             {props.previewText ? (
               <QueuedMessageText
                 text={props.previewText}
-                className="truncate max-sm:line-clamp-2 max-sm:whitespace-normal max-sm:wrap-anywhere"
+                className="min-w-0 whitespace-pre-wrap wrap-anywhere"
               />
             ) : null}
           </>
