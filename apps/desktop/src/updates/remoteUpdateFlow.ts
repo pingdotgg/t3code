@@ -29,7 +29,6 @@ function isInstallableDesktopUpdateState(state: DesktopUpdateState): boolean {
   );
 }
 
-/** The state still offers the version whose install did not apply on this machine. */
 export function offersNotAppliedVersion(state: DesktopUpdateState): boolean {
   return (
     state.notAppliedVersion !== undefined &&
