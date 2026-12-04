@@ -56,6 +56,7 @@ import {
   type FilesystemBrowseResult,
   SourceControlProviderKind,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  type Project,
   resolveEnvironmentMachineKind,
   type ScopedProjectRef,
 } from "@t3tools/contracts";
@@ -305,7 +306,7 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
 const NEW_THREAD_IN_GROUP = "projects";
-const latestDraftProjectOpen = new Map<DraftId, symbol>();
+const latestProjectOpen = new Map<DraftId | null, symbol>();
 
 /** The submenu an open intent starts in; its groups resolve while rendering. */
 function openIntentView(
@@ -619,7 +620,7 @@ function OpenCommandPaletteDialog(props: {
   const captureProjectOpen = () => {
     const draftId = addProjectDraftId;
     const request = Symbol();
-    if (draftId !== null) latestDraftProjectOpen.set(draftId, request);
+    latestProjectOpen.set(draftId, request);
     let draftProjectChanged = false;
     const assignment =
       draftId === null ? null : useComposerDraftStore.getState().getDraftSession(draftId);
@@ -635,13 +636,14 @@ function OpenCommandPaletteDialog(props: {
           });
     return {
       pathname: router.latestLocation.pathname,
-      isCurrent: () =>
-        !draftProjectChanged &&
-        (draftId === null || latestDraftProjectOpen.get(draftId) === request),
+      claim: () => {
+        latestProjectOpen.set(draftId, request);
+      },
+      isCurrent: () => !draftProjectChanged && latestProjectOpen.get(draftId) === request,
       [Symbol.dispose]: () => {
         unsubscribe?.();
-        if (draftId !== null && latestDraftProjectOpen.get(draftId) === request) {
-          latestDraftProjectOpen.delete(draftId);
+        if (latestProjectOpen.get(draftId) === request) {
+          latestProjectOpen.delete(draftId);
         }
       },
     };
@@ -671,11 +673,17 @@ function OpenCommandPaletteDialog(props: {
   };
   const openAddedProject = async (
     projectRef: ScopedProjectRef,
+    created: Project,
     projectOpen: ReturnType<typeof captureProjectOpen>,
   ): Promise<void> => {
-    // A moved draft is keyed from the project record, so wait for it to reach this client.
+    // Project defaults read the synced record, but a lagging shell must not strand the draft.
     const project =
-      addProjectDraftId === null ? null : await waitForProject(projectRef, 3_000).catch(() => null);
+      addProjectDraftId === null
+        ? null
+        : ((await waitForProject(projectRef, 3_000).catch(() => null)) ?? {
+            ...created,
+            environmentId: projectRef.environmentId,
+          });
     await openSyncedProject(projectRef, project, projectOpen);
   };
   const createNewProject = useNewProject();
@@ -2068,24 +2076,76 @@ function OpenCommandPaletteDialog(props: {
     return { ...group, items: group.items.map((item) => jumpItems.get(item.value) ?? item) };
   });
 
-  function captureProjectViewClose(): () => void {
+  function captureProjectViewCurrent(): () => boolean {
     const palette = useCommandPaletteStore.getState();
     const view = viewGeneration.current;
+    return () => useCommandPaletteStore.getState() === palette && viewGeneration.current === view;
+  }
+
+  function captureProjectViewClose(): () => void {
+    const isCurrent = captureProjectViewCurrent();
     return () => {
-      if (useCommandPaletteStore.getState() === palette && viewGeneration.current === view) {
-        setOpen(false);
-      }
+      if (isCurrent()) setOpen(false);
     };
   }
 
+  type AddProjectInput = {
+    readonly environmentId: EnvironmentId;
+    readonly rawCwd: string;
+    readonly platform: string;
+    readonly currentProjectCwd: string | null;
+  };
+  type AddProjectSubmission = {
+    readonly isCurrentView: () => boolean;
+    claimOpen: () => void;
+  };
+  // Submitting a folder whose add is still pending reuses that add; a second create
+  // would fail on the claimed folder and supersede the add that succeeds.
+  const addProjectSubmission = useRef<AddProjectSubmission | null>(null);
+  const pendingAddProjects = useRef(new Map<string, AddProjectSubmission>());
   const handleAddProjectForEnvironment = async (
-    input: {
-      readonly environmentId: EnvironmentId;
-      readonly rawCwd: string;
-      readonly platform: string;
-      readonly currentProjectCwd: string | null;
-    },
+    input: AddProjectInput,
     closeProjectView = captureProjectViewClose(),
+  ) => {
+    const key = `${input.environmentId}\0${resolveProjectPathForDispatch(
+      input.rawCwd,
+      input.currentProjectCwd,
+      input.platform,
+    )}`;
+    const pending = pendingAddProjects.current.get(key);
+    if (pending?.isCurrentView()) {
+      addProjectSubmission.current = pending;
+      pending.claimOpen();
+      return;
+    }
+    const submission: AddProjectSubmission = {
+      isCurrentView: captureProjectViewCurrent(),
+      claimOpen: () => {},
+    };
+    pendingAddProjects.current.set(key, submission);
+    addProjectSubmission.current = submission;
+    const isLatest = () => addProjectSubmission.current === submission;
+    try {
+      await addProjectForEnvironment(
+        input,
+        () => {
+          if (isLatest()) closeProjectView();
+        },
+        (claimOpen) => {
+          submission.claimOpen = claimOpen;
+        },
+      );
+    } finally {
+      if (pendingAddProjects.current.get(key) === submission) {
+        pendingAddProjects.current.delete(key);
+      }
+      if (isLatest()) addProjectSubmission.current = null;
+    }
+  };
+  const addProjectForEnvironment = async (
+    input: AddProjectInput,
+    closeProjectView: () => void,
+    onProjectOpen: (claim: () => void) => void,
   ) => {
     const environment = environments.find(
       (candidate) => candidate.environmentId === input.environmentId,
@@ -2188,6 +2248,7 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
     using projectOpen = captureProjectOpen();
+    onProjectOpen(projectOpen.claim);
     const projectId = newProjectId();
     const createResult = await createProject({
       environmentId: input.environmentId,
@@ -2214,7 +2275,11 @@ function OpenCommandPaletteDialog(props: {
     }
 
     const navigationResult = await settlePromise(() =>
-      openAddedProject(scopeProjectRef(input.environmentId, projectId), projectOpen),
+      openAddedProject(
+        scopeProjectRef(input.environmentId, projectId),
+        createResult.value,
+        projectOpen,
+      ),
     );
     if (navigationResult._tag === "Failure") {
       const error = squashAtomCommandFailure(navigationResult);
@@ -2241,6 +2306,7 @@ function OpenCommandPaletteDialog(props: {
       );
       if (path.length === 0) return;
       const close = closeProjectView ?? captureProjectViewClose();
+      const isCurrent = captureProjectViewCurrent();
       workspaceFolderSubmitting.current = true;
       setWorkspaceFolderPending(true);
       setWorkspaceFolderError(null);
@@ -2254,10 +2320,20 @@ function OpenCommandPaletteDialog(props: {
       workspaceFolderSubmitting.current = false;
       setWorkspaceFolderPending(false);
       if (result._tag === "Failure") {
-        setWorkspaceFolderError(
+        const message =
           thrownErrorMessage(squashAtomCommandFailure(result), m) ??
-            gt`Could not change the workspace.`,
-        );
+          gt`Could not change the workspace.`;
+        if (isCurrent()) {
+          setWorkspaceFolderError(message);
+        } else {
+          toastManager.add(
+            stackedThreadToast({
+              type: "error",
+              title: gt`Could not change the workspace.`,
+              description: message,
+            }),
+          );
+        }
         return;
       }
       toastManager.add({

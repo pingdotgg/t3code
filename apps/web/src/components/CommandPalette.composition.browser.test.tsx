@@ -37,8 +37,14 @@ const scopes = vi.hoisted(() => ({
   browse: vi.fn().mockResolvedValue({ _tag: "Success", value: { entries: [] } }),
   moveWorkspace: vi.fn().mockResolvedValue({ _tag: "Success" }),
   createNewProject: vi.fn<() => Promise<typeof createdProject>>(),
-  openDraft: vi.fn<() => Promise<void>>(),
-  addProject: vi.fn<() => Promise<{ _tag: "Success"; value: { projectId: string } }>>(),
+  openDraft: vi.fn<(projectRef?: ReturnType<typeof scopeProjectRef>) => Promise<void>>(),
+  addProject:
+    vi.fn<
+      (command?: {
+        readonly environmentId: EnvironmentId;
+        readonly input: { readonly projectId: ProjectId; readonly workspaceRoot: string };
+      }) => Promise<{ _tag: "Success"; value: Partial<EnvironmentProject> }>
+    >(),
   waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
@@ -51,7 +57,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.openDraft.mockReset().mockResolvedValue(undefined);
   scopes.addProject.mockReset().mockResolvedValue({
     _tag: "Success",
-    value: { projectId: "project-cloned" },
+    value: { id: ProjectId.make("project-cloned") },
   });
   scopes.isBrowsePending = isBrowsePending;
   scopes.waitForProject.mockReset().mockResolvedValue(undefined);
@@ -382,7 +388,7 @@ async function startLateProjectAdd(source: string, input: string, draftId?: Draf
   scopes.openDraft.mockReturnValue(finished.promise);
   scopes.addProject.mockImplementation(async () => {
     await finished.promise;
-    return { _tag: "Success", value: { projectId: "project-added" } };
+    return { _tag: "Success", value: project("added") };
   });
   await submitProjectAdd(source, input, draftId);
   return async () => {
@@ -465,7 +471,6 @@ it.each([
     draftId,
   );
   store.setPrompt(draftId, "Keep this draft");
-  scopes.waitForProject.mockResolvedValue(project("added"));
   try {
     await using screen = await render(<CommandPalette>{null}</CommandPalette>);
     const finish = await startLateProjectAdd("Local folder", "/workspace/added", draftId);
@@ -503,8 +508,8 @@ it.each([
   );
   store.setPrompt(draftId, "Keep this draft");
   const pending = {
-    older: Promise.withResolvers<{ _tag: "Success"; value: { projectId: string } }>(),
-    newer: Promise.withResolvers<{ _tag: "Success"; value: { projectId: string } }>(),
+    older: Promise.withResolvers<{ _tag: "Success"; value: EnvironmentProject }>(),
+    newer: Promise.withResolvers<{ _tag: "Success"; value: EnvironmentProject }>(),
   };
   scopes.addProject
     .mockReturnValueOnce(pending.older.promise)
@@ -517,9 +522,8 @@ it.each([
       await expect.element(page.getByRole("combobox")).not.toBeInTheDocument();
     }
     for (const [index, name] of row.replyOrder.entries()) {
-      scopes.waitForProject.mockResolvedValue(project(name));
       await act(async () => {
-        pending[name].resolve({ _tag: "Success", value: { projectId: name } });
+        pending[name].resolve({ _tag: "Success", value: project(name) });
         await pending[name].promise;
       });
       expect(store.getDraftSession(draftId)?.projectId).toBe(row.assignments[index]);
@@ -527,6 +531,127 @@ it.each([
   } finally {
     store.clearDraftThread(draftId);
   }
+});
+
+it.each([
+  { second: "a held Enter", path: "/workspace/next", repeat: true, picked: "next", adds: 1 },
+  { second: "a corrected path", path: "/workspace/right", repeat: false, picked: "right", adds: 2 },
+])("picks the newest folder for the draft after $second", async (row) => {
+  setup();
+  const draftId = DraftId.make("draft-adding-on-repeat");
+  const store = useComposerDraftStore.getState();
+  store.setProjectDraftThreadId(
+    scopeProjectRef(environmentId, ProjectId.make("original")),
+    draftId,
+  );
+  store.setPrompt(draftId, "Keep this draft");
+  const first = Promise.withResolvers<{ _tag: "Success"; value: EnvironmentProject }>();
+  const second = Promise.withResolvers<{ _tag: "Success"; value: EnvironmentProject }>();
+  scopes.addProject.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  try {
+    await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+    await submitProjectAdd("Local folder", "/workspace/next", draftId);
+    const input = page.getByRole("combobox");
+    if (row.path !== "/workspace/next") await input.fill(row.path);
+    await act(() =>
+      input.element().dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          repeat: row.repeat,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+    );
+    await act(async () => {
+      first.resolve({ _tag: "Success", value: project("next") });
+      await first.promise;
+    });
+    if (row.adds === 2) {
+      expect(store.getDraftSession(draftId)?.projectId).toBe("original");
+      expect(page.getByTestId("command-palette").element()).toHaveAttribute("data-open");
+      await act(async () => {
+        second.resolve({ _tag: "Success", value: project("right") });
+        await second.promise;
+      });
+    }
+    expect(store.getDraftSession(draftId)?.projectId).toBe(row.picked);
+    expect(scopes.addProject).toHaveBeenCalledTimes(row.adds);
+    await expect.element(input).not.toBeInTheDocument();
+  } finally {
+    store.clearDraftThread(draftId);
+  }
+});
+
+it.each([
+  {
+    submits: ["next", "right"],
+    replies: [
+      ["next", 0],
+      ["right", 1],
+    ],
+    opens: "right",
+  },
+  {
+    submits: ["next", "right"],
+    replies: [
+      ["right", 1],
+      ["next", 1],
+    ],
+    opens: "right",
+  },
+  {
+    submits: ["next", "right", "next"],
+    replies: [
+      ["next", 1],
+      ["right", 1],
+    ],
+    opens: "next",
+  },
+  {
+    submits: ["next", "right", "next"],
+    replies: [
+      ["right", 0],
+      ["next", 1],
+    ],
+    opens: "next",
+  },
+] as const)("opens only the newest folder when replies arrive %j", async (row) => {
+  setup();
+  const pending = new Map<string, PromiseWithResolvers<void>>();
+  scopes.addProject.mockImplementation(async (command) => {
+    if (!command) throw new Error("Missing create command");
+    const reply = Promise.withResolvers<void>();
+    pending.set(command.input.workspaceRoot, reply);
+    await reply.promise;
+    return { _tag: "Success", value: { id: command.input.projectId } };
+  });
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  const [first, ...rest] = row.submits;
+  await submitProjectAdd("Local folder", `/workspace/${first}`);
+  for (const name of rest) {
+    await page.getByRole("combobox").fill(`/workspace/${name}`);
+    await userEvent.keyboard("{Enter}");
+  }
+  for (const [name, opens] of row.replies) {
+    await act(async () => {
+      const reply = pending.get(`/workspace/${name}`);
+      reply?.resolve();
+      await reply?.promise;
+    });
+    expect(scopes.openDraft).toHaveBeenCalledTimes(opens);
+  }
+  const creates = scopes.addProject.mock.calls.map(([command]) => command);
+  expect(creates.map((command) => [command?.environmentId, command?.input.workspaceRoot])).toEqual([
+    [environmentId, "/workspace/next"],
+    [environmentId, "/workspace/right"],
+  ]);
+  const opened = creates.find(
+    (command) => command?.input.workspaceRoot === `/workspace/${row.opens}`,
+  );
+  expect(scopes.openDraft).toHaveBeenLastCalledWith(
+    expect.objectContaining({ environmentId, projectId: opened?.input.projectId }),
+  );
 });
 
 it("keeps a reopened palette open after a late folder pick", async () => {

@@ -41,6 +41,35 @@ it("references projects by their host folder, leaving out other machines, archiv
   expect(matchComposerProjectItems({ projects, environmentId, query: "missing" })).toEqual([]);
 });
 
+it("matches a project's folder name, not the parent folders every project shares", () => {
+  const project: ComposerProjectCandidate = {
+    id: ProjectId.make("app"),
+    environmentId,
+    title: "App",
+    workspaceRoot: "/Users/me/code/web-app/",
+  };
+  const windowsProject = {
+    ...project,
+    id: ProjectId.make("tools"),
+    title: "Tools",
+    workspaceRoot: "C:\\Users\\me\\code\\Build tools",
+  };
+  const projects = [project, windowsProject];
+  for (const query of ["use", "users", "code", "/me/"]) {
+    expect(matchComposerProjectItems({ projects, environmentId, query })).toEqual([]);
+  }
+  expect(
+    matchComposerProjectItems({ projects, environmentId, query: "web-app" }).map(
+      (item) => item.label,
+    ),
+  ).toEqual(["App"]);
+  expect(
+    matchComposerProjectItems({ projects, environmentId, query: "build" }).map(
+      (item) => item.label,
+    ),
+  ).toEqual(["Tools"]);
+});
+
 function shell(
   id: string,
   title: string,
@@ -162,6 +191,19 @@ describe("matchComposerEnvironmentItems", () => {
     { environmentId: EnvironmentId.make("env-vps"), label: "Hetzner VPS", machine: "cloud" },
     { environmentId: EnvironmentId.make("env-mini"), label: "Mac mini", machine: "mac-mini" },
   ] as const;
+
+  it("matches machine names typed in a different Unicode normalization form", () => {
+    const match = (label: string, query: string) =>
+      matchComposerEnvironmentItems({
+        environments: [{ environmentId: EnvironmentId.make("env-cafe"), label, machine: "server" }],
+        linkedEnvironments: new Map(),
+        environmentId: EnvironmentId.make("env-here"),
+        query,
+      }).map((item) => item.label);
+    expect(match("Caf\u00e9", "cafe\u0301")).toEqual(["Caf\u00e9"]);
+    expect(match("Cafe\u0301", "caf\u00e9")).toEqual(["Cafe\u0301"]);
+    expect(match("J\u030c", "j\u030c")).toEqual(["J\u030c"]);
+  });
 
   it("offers the other machines matching the query, never the composer's own", () => {
     expect(
