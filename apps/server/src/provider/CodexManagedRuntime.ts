@@ -30,6 +30,12 @@ const managedCodexLaunchArgs = (command: string, args: ReadonlyArray<string>) =>
     "features.multi_agent_v2=false",
     // Catalog models declaring multi_agent_version still get agent tools without this.
     "agents.enabled=false",
+    // ChatGPT subscription sharing rejects hosted image generation and non-default service tiers,
+    // even when enabled by Codex CLI defaults or a shared ~/.codex/config.toml.
+    "features.image_generation=false",
+    "features.fast_mode=false",
+    "features.ultrafast_mode=false",
+    'service_tier="default"',
   ]
     .map((value) => `-c ${JSON.stringify(value)}`)
     .join(" ");

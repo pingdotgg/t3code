@@ -200,6 +200,10 @@ it.live.each(
           assert.include(args, "features.multi_agent=false");
           assert.include(args, "features.multi_agent_v2=false");
           assert.include(args, "agents.enabled=false");
+          assert.include(args, "features.image_generation=false");
+          assert.include(args, "features.fast_mode=false");
+          assert.include(args, "features.ultrafast_mode=false");
+          assert.include(args, 'service_tier="default"');
           assert.notInclude(effective.config.launchArgs, "model_catalog_json");
           assert.notInclude(effective.config.launchArgs, "x-openai-chatpass-test");
           assert.include(provider, "supports_websockets=false");

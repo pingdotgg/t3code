@@ -79,6 +79,18 @@ function sharingCode(value: unknown) {
   return isManagedCode(code) ? code : undefined;
 }
 
+function structuredErrorDetail(value: unknown): {
+  readonly param?: string;
+  readonly message?: string;
+} {
+  const error = unwrapError(value);
+  if (typeof error !== "object" || error === null) return {};
+  return {
+    ...("param" in error && typeof error.param === "string" ? { param: error.param } : {}),
+    ...("message" in error && typeof error.message === "string" ? { message: error.message } : {}),
+  };
+}
+
 export function classifyCodexManagedError(value: unknown) {
   const error = unwrapError(value);
   const messages =
@@ -101,7 +113,12 @@ export function classifyCodexManagedError(value: unknown) {
       : undefined);
   if (code === undefined) return undefined;
   const failure = { ...failures[code], code, usageLimit: usageLimitCodes.has(code) };
-  const text = messages.join(" ");
+  const details = [structuredErrorDetail(error), ...messages.map(structuredErrorDetail)];
+  const param = details.find((detail) => detail.param !== undefined)?.param;
+  const text = [
+    ...messages,
+    ...details.flatMap((detail) => (detail.message === undefined ? [] : [detail.message])),
+  ].join(" ");
   if (code === "subscription_sharing_unsupported_capability") {
     if (text.includes("tool 'namespace'"))
       return {
@@ -109,12 +126,34 @@ export function classifyCodexManagedError(value: unknown) {
         message:
           "Codex sent a tool namespace that ChatGPT sharing does not support. Use another provider for this request.",
       };
-    if (text.includes("additional_tools"))
+    if (param === "input" || text.includes("additional_tools") || text.includes("input item"))
       return {
         ...failure,
         message:
-          "Codex sent an input item that ChatGPT sharing does not support. Use another provider for this request.",
+          "Codex sent an input item that ChatGPT sharing does not support. Send another message to continue in a fresh session with the visible conversation history, or use another provider.",
       };
   }
   return failure;
+}
+
+const isToolNamespaceFailure = (message: string | null | undefined) =>
+  typeof message === "string" &&
+  (message.includes("tool namespace") || message.includes("tool 'namespace'"));
+
+// A fresh native session with a visible-history handoff clears these. Persisted failures from
+// before input items were told apart carry only the generic unsupported-capability message.
+export function isCodexRejectedHistoryFailure(failure: {
+  readonly code?: string | null;
+  readonly message?: string | null;
+}): boolean {
+  if (failure.code === "invalid_encrypted_content") return true;
+  const classified = classifyCodexManagedError(failure.message);
+  if (classified?.code === "invalid_encrypted_content") return true;
+  if (
+    failure.code === "subscription_sharing_unsupported_capability" ||
+    classified?.code === "subscription_sharing_unsupported_capability"
+  ) {
+    return !isToolNamespaceFailure(failure.message) && !isToolNamespaceFailure(classified?.message);
+  }
+  return false;
 }
