@@ -3162,8 +3162,9 @@ const ThreadViewBase = Html.component({
                     meta?.providerSubagent != null ? m(msg("Subagent")) : undefined,
                   )
                   .class(
-                    // With the composer's own px-5, apps/web's 3rem lane padding plus the lane's shift.
-                    "pe-(--chat-lane-inset-end) sm:ps-7 sm:pe-[calc(1.75rem+var(--chat-lane-inset-end))]",
+                    // With the composer's own px-5, apps/web's 3rem lane padding plus the lane's shift;
+                    // its bottom spacer clears the home indicator.
+                    "pe-(--chat-lane-inset-end) pb-[env(safe-area-inset-bottom)] sm:ps-7 sm:pe-[calc(1.75rem+var(--chat-lane-inset-end))]",
                   )
                   .children(
                     meta?.providerSubagent != null

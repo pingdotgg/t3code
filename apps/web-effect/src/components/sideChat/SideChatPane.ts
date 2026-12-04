@@ -913,7 +913,7 @@ const SideChatPaneBase = Html.component({
                     }),
                 ),
             ),
-          h.div.class("sm:px-7").children(
+          h.div.class("pb-[env(safe-area-inset-bottom)] sm:px-7").children(
             Composer(h, {
               key: props.threadId,
               props: {
