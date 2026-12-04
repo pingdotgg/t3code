@@ -1157,6 +1157,39 @@ describe("DesktopShellEnvironment", () => {
       }),
   );
 
+  it.effect("asks pwsh again when it timed out and only Windows PowerShell answered", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows" };
+      let pwshProbes = 0;
+      yield* runShellEnvironment({
+        env,
+        platform: "win32",
+        handler: () => "",
+        processSpawner: ChildProcessSpawner.make((command) => {
+          if (command._tag !== "StandardCommand") return Effect.succeed(makeProcess(""));
+          if (command.command === "powershell.exe") {
+            return Effect.succeed(makeProcess(envOutput({ PATH: "C:\\mise\\shims;C:\\Windows" })));
+          }
+          pwshProbes += 1;
+          // Right after sign-in, both startup pwsh probes outlast the 5 s timeout.
+          if (pwshProbes <= 2) return Effect.succeed(makeSlowProcess("", "1 hour"));
+          return Effect.succeed(
+            makeProcess(envOutput({ PATH: "C:\\mise\\installs\\node\\bin;C:\\Windows" })),
+          );
+        }),
+        use: (service) =>
+          Effect.gen(function* () {
+            yield* service.installIntoProcess;
+            yield* TestClock.adjust("10 minutes");
+            return true;
+          }),
+      }).pipe(Effect.provide(Logger.layer([])));
+
+      assert.isAbove(pwshProbes, 2);
+      assert.include(env.PATH, "C:\\mise\\installs\\node\\bin");
+    }),
+  );
+
   it.effect("gives up on a Windows shell that survives the kill", () =>
     Effect.gen(function* () {
       const commands: Array<string> = [];
