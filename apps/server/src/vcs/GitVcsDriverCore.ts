@@ -4550,7 +4550,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 /^\[[^\r\n]*? ([0-9a-f]{40}(?:[0-9a-f]{24})?)\](?: |$)/gmu,
               );
               const created = another ? undefined : summary?.[1];
-              const allIndexSyncFailed = allIndex ? yield* allIndex.publish(created) : false;
+              const allIndexSyncFailed = allIndex ? yield* allIndex.publish : false;
               return { selection, allIndexSyncFailed, created };
             }),
           );

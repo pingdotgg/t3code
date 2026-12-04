@@ -10659,13 +10659,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
     );
 
     it.effect.each([
-      { externalPath: "notes.txt", overlaps: false, splitIndex: false, fromSubdirectory: false },
-      { externalPath: "notes.txt", overlaps: false, splitIndex: true, fromSubdirectory: false },
-      { externalPath: "notes.txt", overlaps: false, splitIndex: false, fromSubdirectory: true },
-      { externalPath: "README.md", overlaps: true, splitIndex: false, fromSubdirectory: false },
+      { externalPath: "notes.txt", splitIndex: false, fromSubdirectory: false },
+      { externalPath: "notes.txt", splitIndex: true, fromSubdirectory: false },
+      { externalPath: "notes.txt", splitIndex: false, fromSubdirectory: true },
+      { externalPath: "README.md", splitIndex: false, fromSubdirectory: false },
     ])(
       "keeps a concurrent add of $externalPath when commit-all succeeds (split index: $splitIndex, subdirectory: $fromSubdirectory)",
-      ({ externalPath, overlaps, splitIndex, fromSubdirectory }) =>
+      ({ externalPath, splitIndex, fromSubdirectory }) =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
           yield* writeTextFile(cwd, "notes.txt", "baseline\n");
@@ -10709,15 +10709,14 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.equal(yield* git(cwd, ["show", "HEAD:notes.txt"]), "baseline");
           assert.equal(yield* git(cwd, ["show", `:${externalPath}`]), "next commit");
           assert.equal(yield* fs.readFileString(path.join(cwd, externalPath)), "more edits\n");
-          assert.equal(result.indexSyncFailed, overlaps);
-          if (!overlaps) {
-            assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "notes.txt");
-          }
+          assert.equal(result.indexSyncFailed, false);
+          // Everything else in the index matches the commit, so nothing reads as a reversal.
+          assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), externalPath);
         }),
     );
 
     it.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
-      "keeps the real index when a concurrent add has a non-UTF-8 path",
+      "publishes the commit-all index without a concurrent non-UTF-8 path",
       () =>
         Effect.gen(function* () {
           const cwd = yield* makeTmpDir();
@@ -10744,7 +10743,8 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const result = yield* driver.commit(cwd, "Commit all", "", { stage: {} });
 
           assert.equal(result.indexSyncFailed, true);
-          assert.equal(yield* git(cwd, ["ls-files", "--cached"]), 'README.md\nnotes.txt\n"n\\377"');
+          assert.equal(yield* git(cwd, ["diff", "--cached", "--name-only"]), "");
+          assert.equal(yield* git(cwd, ["ls-files", "--cached"]), "README.md\nnotes.txt");
         }),
     );
 
