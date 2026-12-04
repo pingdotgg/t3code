@@ -405,8 +405,11 @@ describe("chunked Markdown footnotes", () => {
     const rendered = render(prepareMarkdownChunk(chunks[0]!.text, 0, definitions, footnotes).text);
     expect(rendered).toContain('<a href="/guide">Guide</a>');
     const section = buildMarkdownFootnotesSection(definitions, footnotes)!;
-    const footnotesHtml = (text: string) => /<section data-footnotes[\s\S]*/.exec(render(text))?.[0];
-    expect(footnotesHtml(section.text)).toBe(footnotesHtml(source));
+    const footnotesHtml = (text: string) =>
+      /<section data-footnotes[\s\S]*/.exec(render(text))?.[0];
+    const renderedFootnotes = footnotesHtml(section.text);
+    expect(renderedFootnotes).toContain('<a href="/guide">the guide</a>');
+    expect(renderedFootnotes).toBe(footnotesHtml(source));
     expect(parse.mock.calls).toEqual([[block]]);
   });
 
