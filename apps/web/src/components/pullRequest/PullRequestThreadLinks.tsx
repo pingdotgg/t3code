@@ -4,7 +4,14 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { visibleLinkedThreads } from "@t3tools/client-runtime/state/threads";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, PullRequestRef, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  PullRequestLinkedThreadsResult,
+  PullRequestRef,
+  ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { MessageSquareIcon } from "lucide-react";
 import { Select, msg, T, useGT, select, plural, part } from "gt-react";
 import { useState } from "react";
@@ -19,9 +26,10 @@ import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
   useServerConfigs,
+  useThreadRefs,
   useThreadShell,
 } from "~/state/entities";
-import { pullRequestEnvironment } from "~/state/pullRequests";
+import { pullRequestEnvironment, useLinkedThreadsAcrossEnvironments } from "~/state/pullRequests";
 import { environmentThreadShells } from "~/state/threads";
 import { useEnvironmentQuery } from "~/state/query";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
@@ -41,6 +49,8 @@ interface PullRequestThreadLinksProps {
   url: string;
   threadRef: ScopedThreadRef | null;
   display: "count" | "menu-item" | "picker";
+  /** Every environment holding the repository; the list shows it from only one of them. */
+  repositoryEnvironments?: ReadonlyArray<{ environmentId: EnvironmentId; projectId: ProjectId }>;
   onPickerOpenChange?: (open: boolean) => void;
 }
 
@@ -61,8 +71,10 @@ function EnabledPullRequestThreadLinks({
   url,
   threadRef,
   display,
+  repositoryEnvironments = [],
   onPickerOpenChange,
 }: PullRequestThreadLinksProps) {
+  const configs = useServerConfigs();
   const parsedUrl = sourceControlClients.parseChangeRequestUrl(url);
   const parsed = parsedUrl?.link ?? null;
   const term = changeRequestTermKind(
@@ -86,6 +98,23 @@ function EnabledPullRequestThreadLinks({
         })
       : null,
   );
+  const elsewhere =
+    linking.mode === "multiple" && display === "count" && parsed !== null
+      ? repositoryEnvironments.filter(
+          (entry) => entry.environmentId !== environmentId && configs.has(entry.environmentId),
+        )
+      : [];
+  const elsewhereRelations = useLinkedThreadsAcrossEnvironments(
+    elsewhere.map((entry) => ({
+      environmentId: entry.environmentId,
+      input: {
+        ...reference,
+        projectId: entry.projectId,
+        ...(parsed === null ? {} : normalizeThreadPullRequestKey(parsed)),
+      },
+    })),
+  );
+  const threadRefs = useThreadRefs(elsewhere.length > 0);
   // Retain the last count while refresh temporarily clears query data.
   const gt = useGT();
   const [lastRelations, setLastRelations] = useState(relations.data);
@@ -142,13 +171,33 @@ function EnabledPullRequestThreadLinks({
   };
 
   if (parsed === null || (!linkedHere && !linking.canLink(url))) return null;
-  const linkedThreads = visibleLinkedThreads(
-    linking.mode === "multiple" ? ((relations.data ?? lastRelations)?.threads ?? []) : [],
-    environmentId,
-    loadedThreadRefs,
-    hiddenKeys,
-    hidingAnywhere,
-  );
+  const linkedThreadGroups: Array<{
+    environmentId: EnvironmentId;
+    threads: PullRequestLinkedThreadsResult["threads"];
+  }> = [
+    {
+      environmentId,
+      threads: visibleLinkedThreads(
+        linking.mode === "multiple" ? ((relations.data ?? lastRelations)?.threads ?? []) : [],
+        environmentId,
+        loadedThreadRefs,
+        hiddenKeys,
+        hidingAnywhere,
+      ),
+    },
+    ...elsewhereRelations.values.map(([answerEnvironmentId, answer]) => ({
+      environmentId: answerEnvironmentId,
+      threads: visibleLinkedThreads(
+        answer.threads,
+        answerEnvironmentId,
+        threadRefs.filter((ref) => ref.environmentId === answerEnvironmentId),
+        hiddenKeys,
+        hidingAnywhere,
+      ),
+    })),
+  ];
+  const linkedThreads = linkedThreadGroups.flatMap((group) => group.threads);
+  const readFailed = relations.error !== null || elsewhereRelations.error !== null;
   const linkedThreadsLabel =
     linkedThreads.length > 0
       ? gt`${plural(
@@ -161,7 +210,7 @@ function EnabledPullRequestThreadLinks({
       : gt`Linked threads`;
   return (
     <>
-      {display === "count" && (linkedThreads.length > 0 || relations.error !== null) ? (
+      {display === "count" && (linkedThreads.length > 0 || readFailed) ? (
         <SharedTooltipTrigger
           render={
             <Button
@@ -171,9 +220,7 @@ function EnabledPullRequestThreadLinks({
               onClick={() =>
                 openCommandPalette({
                   query: url,
-                  ...((relations.data ?? lastRelations) === null
-                    ? {}
-                    : { linkedThreads: { environmentId, threads: linkedThreads } }),
+                  ...(linkedThreads.length === 0 ? {} : { linkedThreads: linkedThreadGroups }),
                 })
               }
             >
