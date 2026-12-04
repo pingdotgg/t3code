@@ -77,8 +77,8 @@ export const McpServerOAuth = Schema.Struct({
    */
   issuer: Schema.optionalKey(TrimmedNonEmptyString),
   /**
-   * The token endpoint, when it isn't on the issuer's origin. Codes and secrets go only to the
-   * issuer's origin or to this exact address.
+   * The token endpoint, when it isn't on the issuer's origin. A client secret set here goes only
+   * to the issuer's origin or to this exact address.
    */
   tokenEndpoint: Schema.optionalKey(TrimmedNonEmptyString),
   clientSecret: Schema.optionalKey(

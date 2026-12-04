@@ -165,13 +165,16 @@ const configuredIssuerAllowed = (server: ResolvedMcpServer, issuer: string) => {
 };
 
 /**
- * Codes, verifiers, client secrets and refresh tokens go to the token endpoint, so it must be the
- * trusted issuer's own origin, or the exact endpoint pinned in settings.
+ * A client secret from settings goes only to the issuer's own origin or the exact endpoint pinned
+ * in settings. Without one, everything sent there (codes, verifiers, a secret the issuer itself
+ * issued, refresh tokens) came from that issuer, so the token endpoint its verified metadata
+ * names is trusted: providers such as PlanetScale serve it from another host.
  */
 const tokenEndpointTrusted = (server: ResolvedMcpServer, issuer: string, endpoint: string) => {
   const pinned = configuredOAuth(server)?.tokenEndpoint;
   // Exactly the pinned address: secrets go where the request goes, slash and all.
   if (pinned !== undefined) return URL.canParse(pinned) && new URL(pinned).href === endpoint;
+  if (configuredSecret(server) === undefined) return true;
   return new URL(endpoint).origin === new URL(issuer).origin;
 };
 
@@ -218,13 +221,9 @@ function discoveryFrom(
     issuer,
     authorizationEndpoint,
     tokenEndpoint,
-    // Registration can issue a client secret, so it must be the issuer's own as well.
-    registrationEndpoint: (() => {
-      const registration = endpoint(authServer?.registration_endpoint);
-      return registration !== undefined && new URL(registration).origin === new URL(issuer).origin
-        ? registration
-        : undefined;
-    })(),
+    // Like the token endpoint, wherever the issuer's verified metadata puts it: registration
+    // sends no secret, and any secret it issues is the issuer's own.
+    registrationEndpoint: endpoint(authServer?.registration_endpoint),
     scopes: Array.isArray(scopes)
       ? scopes.filter((scope): scope is string => typeof scope === "string")
       : [],
