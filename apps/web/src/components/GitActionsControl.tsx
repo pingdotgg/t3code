@@ -1129,14 +1129,15 @@ function CheckoutGitActionsControl({
       : null,
   );
   const commitFilesStatus = commitFilesStatusQuery.data ?? gitStatusForActions;
+  const hasFullCommitFiles =
+    commitFilesStatus !== null && commitFilesStatus.workingTree.filesOmitted !== true;
   const isCommitFilesLoading =
-    isCommitDialogOpen &&
-    (commitFilesStatus === null ||
-      (commitFilesStatus.workingTree.filesOmitted === true && commitFilesStatusQuery.isPending));
-  const allFiles =
-    commitFilesStatus?.workingTree.filesOmitted === true
-      ? []
-      : (commitFilesStatus?.workingTree.files ?? []);
+    isCommitDialogOpen && !hasFullCommitFiles && Boolean(commitFilesStatusQuery.isPending);
+  const commitFilesError =
+    isCommitDialogOpen && !hasFullCommitFiles && !isCommitFilesLoading
+      ? (commitFilesStatusQuery.error ?? gitStatusError ?? null)
+      : null;
+  const allFiles = hasFullCommitFiles ? commitFilesStatus.workingTree.files : [];
   // Changed-file paths are repository-relative, so they must resolve against
   // the worktree root from the same status snapshot, not the project cwd.
   const workingTreeRoot = commitFilesStatus?.workingTree.rootPath ?? null;
@@ -1887,7 +1888,24 @@ function CheckoutGitActionsControl({
                   <div className="flex items-center py-2">
                     <Spinner size="sm" />
                   </div>
-                ) : !commitFilesStatus || allFiles.length === 0 ? (
+                ) : commitFilesError !== null ? (
+                  <div
+                    role="alert"
+                    className="flex items-center justify-between gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive"
+                  >
+                    <span className="min-w-0 break-words">{commitFilesError}</span>
+                    <Button
+                      variant="outline"
+                      size="xs"
+                      onClick={() => {
+                        commitFilesStatusQuery.refresh();
+                        if (gitStatusError !== null) gitStatusQuery.refresh();
+                      }}
+                    >
+                      <T>Retry</T>
+                    </Button>
+                  </div>
+                ) : !hasFullCommitFiles || allFiles.length === 0 ? (
                   <p className="font-medium">
                     <T context="no files">none</T>
                   </p>

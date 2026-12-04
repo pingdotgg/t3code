@@ -18,6 +18,14 @@ import { GitActionsControl, PublishRepositoryDialog } from "./GitActionsControl"
 const publish = vi.hoisted(() => ({ run: vi.fn() }));
 const commit = vi.hoisted(() => ({
   status: undefined as VcsStatusResult | undefined,
+  fullStatusQuery: undefined as
+    | {
+        readonly data: VcsStatusResult | null;
+        readonly error: string | null;
+        readonly isPending: boolean;
+        readonly refresh: () => void;
+      }
+    | undefined,
   run: vi.fn(),
 }));
 
@@ -28,29 +36,40 @@ vi.mock("~/state/session", async (importOriginal) => ({
 }));
 
 vi.mock("~/state/query", () => ({
-  useEnvironmentQuery: () => ({
-    data: {
-      ...commit.status,
-      sources: [],
-      versionControlSystems: [],
-      sourceControlProviders: [["github", "GitHub"] as const, ["gitlab", "GitLab"] as const].map(
-        ([kind, label]) => ({
-          kind: SourceControlProviderKind.make(kind),
-          label,
-          status: "available",
-          version: Option.none(),
-          installHint: `Install ${label}`,
-          detail: Option.none(),
-          auth: {
-            status: "authenticated",
-            account: Option.none(),
-            host: Option.none(),
+  useEnvironmentQuery: (atom: { readonly label?: readonly [string, ...unknown[]] } | null) => {
+    if (
+      commit.fullStatusQuery !== undefined &&
+      atom?.label?.[0]?.includes('"omitWorkingTreeFiles":false')
+    ) {
+      return commit.fullStatusQuery;
+    }
+    return {
+      data: {
+        ...commit.status,
+        sources: [],
+        versionControlSystems: [],
+        sourceControlProviders: [["github", "GitHub"] as const, ["gitlab", "GitLab"] as const].map(
+          ([kind, label]) => ({
+            kind: SourceControlProviderKind.make(kind),
+            label,
+            status: "available",
+            version: Option.none(),
+            installHint: `Install ${label}`,
             detail: Option.none(),
-          },
-        }),
-      ),
-    },
-  }),
+            auth: {
+              status: "authenticated",
+              account: Option.none(),
+              host: Option.none(),
+              detail: Option.none(),
+            },
+          }),
+        ),
+      },
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+  },
 }));
 
 vi.mock("~/state/sourceControlActions", () => ({
@@ -67,6 +86,7 @@ vi.mock("~/state/sourceControlActions", () => ({
 
 function setup() {
   commit.status = undefined;
+  commit.fullStatusQuery = undefined;
   publish.run.mockReset();
   publish.run.mockReturnValue(new Promise(() => {}));
 }
@@ -258,4 +278,69 @@ it("keeps edits to a retry selection when branch status arrives after the failur
   await expect
     .element(page.getByRole("checkbox", { name: "Include also-later.txt" }))
     .not.toBeChecked();
+});
+
+it("shows the full-file subscription error with retry instead of an empty tree when slim status omits files", async () => {
+  setup();
+  const refresh = vi.fn();
+  const slimStatus: VcsStatusResult = {
+    isRepo: true,
+    hasPrimaryRemote: false,
+    isDefaultRef: false,
+    refName: "feature/test",
+    hasWorkingTreeChanges: true,
+    workingTree: {
+      files: [],
+      filesOmitted: true,
+      fileCount: 3,
+      insertions: 12,
+      deletions: 2,
+    },
+    hasUpstream: false,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+  };
+  commit.status = slimStatus;
+  commit.fullStatusQuery = {
+    data: null,
+    error: "Failed to read working tree files.",
+    isPending: false,
+    refresh,
+  };
+  const ui = () => (
+    <GitActionsControl
+      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
+      target={{ key: "repo", cwd: "/repo", name: "Repo" }}
+      showChanges={false}
+    />
+  );
+  await using screen = await render(ui());
+  await page.getByRole("button", { name: "Git action options" }).click();
+  await page.getByRole("menuitem", { name: "Commit", exact: true }).click();
+
+  await expect
+    .element(
+      page.getByRole("alert").getByText("Failed to read working tree files.", { exact: true }),
+    )
+    .toBeVisible();
+  expect(page.getByText("none", { exact: true }).query()).toBeNull();
+
+  await page.getByRole("button", { name: "Retry", exact: true }).click();
+  expect(refresh).toHaveBeenCalledOnce();
+
+  commit.fullStatusQuery = {
+    data: {
+      ...slimStatus,
+      hasWorkingTreeChanges: false,
+      workingTree: { files: [], insertions: 0, deletions: 0 },
+    },
+    error: null,
+    isPending: false,
+    refresh,
+  };
+  await screen.rerender(ui());
+
+  expect(page.getByRole("alert").query()).toBeNull();
+  await expect.element(page.getByText("none", { exact: true })).toBeVisible();
 });

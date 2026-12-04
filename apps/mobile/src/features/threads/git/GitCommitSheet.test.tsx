@@ -23,16 +23,34 @@ const state = vi.hoisted(() => ({
     { path: "include.ts", insertions: 1, deletions: 0 },
     { path: "later.ts", insertions: 1, deletions: 0 },
   ],
+  slimStatus: undefined as
+    | {
+        readonly data: unknown;
+        readonly error?: string | null;
+        readonly isPending?: boolean;
+        readonly refresh?: () => void;
+      }
+    | undefined,
+  fullStatus: undefined as
+    | {
+        readonly data: unknown;
+        readonly error?: string | null;
+        readonly isPending?: boolean;
+        readonly refresh?: () => void;
+      }
+    | undefined,
   result: null as object | null,
   pressables: [] as PressProps[],
   buttons: [] as PressProps[],
   inputs: [] as InputProps[],
+  texts: [] as Array<{ readonly accessibilityRole?: string; readonly children?: ReactNode }>,
   ran: [] as object[],
   createdBranch: undefined as string | undefined,
   waitBeforeProgress: null as Promise<void> | null,
 }));
 
 vi.mock("react-native", () => ({
+  ActivityIndicator: () => null,
   View: ({ children }: { children: ReactNode }) => children,
   Pressable: (props: PressProps & { children: ReactNode }) => {
     state.pressables.push(props);
@@ -46,28 +64,54 @@ vi.mock("../../../components/ui/FitSheet", () => ({
 }));
 vi.mock("../../../components/ui/AppSymbol", () => ({ SymbolView: () => null }));
 vi.mock("../../../components/ui/AppText", () => ({
-  AppText: () => null,
+  AppText: (props: { readonly accessibilityRole?: string; readonly children?: ReactNode }) => {
+    state.texts.push(props);
+    return <span role={props.accessibilityRole}>{props.children}</span>;
+  },
   AppTextInput: (props: InputProps) => {
     state.inputs.push(props);
     return null;
   },
 }));
 vi.mock("../../../components/ui/Button", () => ({
-  Button: (props: PressProps) => {
+  Button: (props: PressProps & { readonly disabled?: boolean }) => {
     state.buttons.push(props);
     return null;
   },
 }));
 vi.mock("../../../state/query", () => ({
-  useEnvironmentQuery: () => ({
-    data: {
-      refName: state.refName,
-      isDefaultRef: false,
-      workingTree: {
-        files: [...state.files],
+  useEnvironmentQuery: (target: {
+    readonly input?: { readonly omitWorkingTreeFiles?: boolean };
+  }) => {
+    if (target?.input?.omitWorkingTreeFiles === false && state.fullStatus !== undefined) {
+      return {
+        error: null,
+        isPending: false,
+        refresh: () => {},
+        ...state.fullStatus,
+      };
+    }
+    if (target?.input?.omitWorkingTreeFiles !== false && state.slimStatus !== undefined) {
+      return {
+        error: null,
+        isPending: false,
+        refresh: () => {},
+        ...state.slimStatus,
+      };
+    }
+    return {
+      data: {
+        refName: state.refName,
+        isDefaultRef: false,
+        workingTree: {
+          files: [...state.files],
+        },
       },
-    },
-  }),
+      error: null,
+      isPending: false,
+      refresh: () => {},
+    };
+  },
 }));
 vi.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({ selectedThread: { environmentId: "environment" } }),
@@ -103,17 +147,21 @@ vi.mock("../../../state/use-selected-thread-git-actions", () => ({
     },
   }),
 }));
-vi.mock("../../../state/vcs", () => ({ vcsEnvironment: { status: () => null } }));
+vi.mock("../../../state/vcs", () => ({
+  vcsEnvironment: { status: (target: unknown) => target },
+}));
 
 import { GitCommitSheet } from "./GitCommitSheet";
 
 function openSheet() {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  const root = createRoot(document.createElement("div"));
+  const container = document.createElement("div");
+  const root = createRoot(container);
   const render = () => {
     state.pressables = [];
     state.buttons = [];
     state.inputs = [];
+    state.texts = [];
     root.render(
       <GitCommitSheet route={{ params: { environmentId: "environment", threadId: "thread" } }} />,
     );
@@ -130,6 +178,7 @@ function openSheet() {
     message: () => state.inputs.at(-1)?.value,
     setMessage: (text: string) => act(() => state.inputs.at(-1)?.onChangeText?.(text)),
     refresh: () => act(render),
+    textContent: () => container.textContent ?? "",
     // The sheet closes on submit, so it unmounts once the commit settles.
     commit: async (label = "Commit changes") => {
       await act(async () => state.buttons.findLast((b) => b.label === label)!.onPress());
@@ -322,5 +371,62 @@ it("treats remaining files as all selected when an excluded file disappears", as
     ]);
   } finally {
     state.files = initialFiles;
+  }
+});
+
+it("shows the full-file subscription error with retry instead of an empty tree when slim status omits files", () => {
+  const retry = vi.fn();
+  state.cwd = "/repo/full-file-error";
+  state.slimStatus = {
+    data: {
+      refName: "feature/test",
+      isDefaultRef: false,
+      workingTree: {
+        files: [],
+        filesOmitted: true,
+        fileCount: 3,
+      },
+    },
+    error: null,
+    isPending: false,
+  };
+  state.fullStatus = {
+    data: null,
+    error: "Failed to read working tree files.",
+    isPending: false,
+    refresh: retry,
+  };
+
+  const sheet = openSheet();
+  try {
+    expect(state.texts.find((t) => t.accessibilityRole === "alert")?.children).toBe(
+      "Failed to read working tree files.",
+    );
+    expect(sheet.textContent()).not.toContain("No changed files to commit.");
+    const retryButton = state.buttons.find((b) => b.label === "Try again");
+    expect(retryButton).toBeDefined();
+    act(() => retryButton!.onPress());
+    expect(retry).toHaveBeenCalledOnce();
+
+    state.fullStatus = {
+      data: {
+        refName: "feature/test",
+        isDefaultRef: false,
+        workingTree: {
+          files: [],
+        },
+      },
+      error: null,
+      isPending: false,
+      refresh: retry,
+    };
+    sheet.refresh();
+    expect(state.texts.find((t) => t.accessibilityRole === "alert")).toBeUndefined();
+    expect(state.buttons.find((b) => b.label === "Try again")).toBeUndefined();
+    expect(sheet.textContent()).toContain("No changed files to commit.");
+  } finally {
+    sheet.close();
+    state.slimStatus = undefined;
+    state.fullStatus = undefined;
   }
 });

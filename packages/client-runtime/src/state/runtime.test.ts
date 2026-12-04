@@ -370,6 +370,135 @@ it.effect("does not re-read a file patch read while its preview was revalidating
   }),
 );
 
+it.effect(
+  "refreshes a waiting file patch when an overlapping preview sees a changed fingerprint",
+  () =>
+    Effect.gen(function* () {
+      let now = 0;
+      using _now = vi.spyOn(Date, "now").mockImplementation(() => now);
+      const patch1Started = yield* Deferred.make<void>();
+      const releasePatch1 = yield* Deferred.make<void>();
+      let previewReads = 0;
+      let patchReads = 0;
+      let fileVersion = "v1";
+      const rpcSession = {
+        client: {
+          [WS_METHODS.reviewGetDiffPreview]: (input: ReviewDiffPreviewInput) =>
+            Effect.gen(function* () {
+              if (input.file) {
+                const attempt = ++patchReads;
+                const readVersion = fileVersion;
+                if (attempt === 1) {
+                  yield* Deferred.succeed(patch1Started, undefined);
+                  yield* Deferred.await(releasePatch1);
+                }
+                return {
+                  cwd: input.cwd,
+                  generatedAt: DateTime.makeUnsafe(attempt),
+                  sources: [
+                    {
+                      id: "working-tree",
+                      kind: "working-tree" as const,
+                      title: "Uncommitted",
+                      baseRef: "HEAD",
+                      headRef: null,
+                      diff: `diff-${readVersion}`,
+                      diffHash: readVersion,
+                      truncated: false,
+                      files: [
+                        {
+                          path: "a.ts",
+                          previousPath: null,
+                          additions: 1,
+                          deletions: 0,
+                          fingerprint: readVersion,
+                        },
+                      ],
+                    },
+                  ],
+                };
+              }
+              previewReads += 1;
+              return {
+                cwd: input.cwd,
+                generatedAt: DateTime.makeUnsafe(previewReads),
+                sources: [
+                  {
+                    id: "working-tree",
+                    kind: "working-tree" as const,
+                    title: "Uncommitted",
+                    baseRef: "HEAD",
+                    headRef: null,
+                    diff: "",
+                    diffHash: fileVersion,
+                    truncated: false,
+                    patchesDeferred: true,
+                    files: [
+                      {
+                        path: "a.ts",
+                        previousPath: null,
+                        additions: 1,
+                        deletions: 0,
+                        fingerprint: fileVersion,
+                      },
+                    ],
+                  },
+                ],
+              };
+            }),
+        },
+      } as unknown as RpcSession.RpcSession;
+      const harness = yield* makeEnvironmentQueryHarness(Effect.void, { rpcSession });
+      const review = createReviewEnvironmentAtoms(harness.runtime);
+      const previewInput = {
+        cwd: "/project",
+        sourceKind: "working-tree",
+        metadataOnly: true,
+      } as const;
+      const preview = review.diffPreview({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: previewInput,
+      });
+      const registry = yield* mountEnvironmentQuery(preview);
+      yield* readEnvironmentQuery(registry, preview);
+
+      // Start patch read #1 before the edit so it captures pre-edit content ("v1") while still in-flight.
+      const patch = review.diffFilePatch({
+        environmentId: QUERY_ENVIRONMENT.environmentId,
+        input: {
+          request: {
+            cwd: "/project",
+            sourceKind: "working-tree",
+            file: { sourceKind: "working-tree", path: "a.ts", previousPath: null },
+          },
+          cacheKey: "a.ts",
+          preview: previewInput,
+        },
+      });
+      registry.mount(patch);
+      yield* Deferred.await(patch1Started);
+
+      // File edits to "v2" and preview #2 finishes while patch read #1 is still waiting.
+      now = 1;
+      fileVersion = "v2";
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+
+      // Even if patch read #1 completes afterward, diffFilePatch must settle on the fresh "v2" patch.
+      yield* Deferred.succeed(releasePatch1, undefined);
+      const settled = yield* readEnvironmentQuery(registry, patch);
+      expect(settled.diff).toBe("diff-v2");
+      expect(patchReads).toBe(2);
+
+      // A later unchanged preview with "v2" must keep the refreshed patch cached.
+      now = 2;
+      registry.refresh(preview);
+      yield* readEnvironmentQuery(registry, preview);
+      yield* readEnvironmentQuery(registry, patch);
+      expect(patchReads).toBe(2);
+    }),
+);
+
 it.effect("refreshes only files whose fingerprint changed across diff preview refreshes", () =>
   Effect.gen(function* () {
     let now = 0;

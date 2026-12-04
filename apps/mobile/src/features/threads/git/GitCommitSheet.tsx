@@ -72,12 +72,12 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
   );
 
   const commitStatus = gitStatus.data ?? slimGitStatus.data;
-  const isFilesLoading =
-    gitStatus.isPending &&
-    (commitStatus === null || commitStatus.workingTree.filesOmitted === true);
+  const hasFullFiles = commitStatus !== null && commitStatus.workingTree.filesOmitted !== true;
+  const isFilesLoading = !hasFullFiles && Boolean(gitStatus.isPending);
+  const filesError =
+    !hasFullFiles && !isFilesLoading ? (gitStatus.error ?? slimGitStatus.error ?? null) : null;
   const isDefaultRef = commitStatus?.isDefaultRef ?? false;
-  const allFiles =
-    commitStatus?.workingTree.filesOmitted === true ? [] : (commitStatus?.workingTree.files ?? []);
+  const allFiles = hasFullFiles ? commitStatus.workingTree.files : [];
 
   const selectionKey =
     selectedThread !== null && selectedThreadCwd !== null
@@ -214,7 +214,7 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
             <Text className="text-base font-t3-bold text-foreground">
               <T>Changed files</T>
             </Text>
-            {!isFilesLoading ? (
+            {hasFullFiles ? (
               <Text className="text-xs text-foreground-muted">
                 <T>
                   <Var>{selectedFiles.length}</Var> of <Var>{allFiles.length}</Var> selected · +
@@ -246,7 +246,22 @@ export function GitCommitSheet(props: GitCommitSheetProps) {
           <View className="items-center py-4">
             <ActivityIndicator />
           </View>
-        ) : allFiles.length === 0 ? (
+        ) : filesError !== null ? (
+          <View className="gap-3 py-3">
+            <Text accessibilityRole="alert" className="text-sm text-danger-foreground">
+              {filesError}
+            </Text>
+            <Button
+              label={gt`Try again`}
+              tone="secondary"
+              size="compact"
+              onPress={() => {
+                gitStatus.refresh();
+                if (slimGitStatus.error !== null) slimGitStatus.refresh();
+              }}
+            />
+          </View>
+        ) : !hasFullFiles || allFiles.length === 0 ? (
           <Text className="py-4 text-sm text-foreground-muted">
             <T>No changed files to commit.</T>
           </Text>

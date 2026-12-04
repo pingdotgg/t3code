@@ -105,8 +105,8 @@ const REVIEW_UNTRACKED_MAX_BYTES = 256 * 1024 * 1024;
 const UNTRACKED_TOTALS_RETRY_MIN_MS = 60_000;
 const UNTRACKED_TOTALS_RETRY_MAX_MS = 30 * 60_000;
 const REVIEW_DIFF_FILE_MAX_OUTPUT_BYTES = 1024 * 1024;
-const REVIEW_FILE_FINGERPRINT_MAX_BYTES = 256 * 1024;
-const REVIEW_FILE_FINGERPRINT_TOTAL_BYTES = 4 * 1024 * 1024;
+const REVIEW_FILE_FINGERPRINT_MAX_BYTES = 128 * 1024;
+const REVIEW_FILE_FINGERPRINT_TOTAL_BYTES = 1024 * 1024;
 const ZERO_GIT_OID_PATTERN = /^0+$/;
 // Git's ident clean step (convert.c ident_to_git): `$Id:` up to the next `$` on the same line.
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
@@ -6030,19 +6030,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         if (!input.includeFileFingerprints || input.file !== undefined) {
           return parsed.files;
         }
-        const statFallback = (
-          file: ReviewDiffFileStat,
-          oldTag: string,
-          status: string,
-          size: bigint,
-          mtime: Option.Option<Date>,
-        ): ReviewDiffFileStat => {
-          const mtimeMs = Option.isSome(mtime) ? mtime.value.getTime() : 0;
-          return {
-            ...file,
-            fingerprint: `${oldTag}:stat-${size}-${mtimeMs}:${status}`,
-          };
-        };
         const inspected = yield* Effect.forEach(
           parsed.files,
           (file) =>
@@ -6102,8 +6089,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             }),
           { concurrency: 16 },
         );
-        // Allocate the content-hash byte budget in deterministic file order so concurrent stats
-        // cannot flip files between wt-<hash> and stat-<size>-<mtime> across refreshes.
+        // Allocate the content-hash byte budget in deterministic file order; files above the
+        // budget omit a fingerprint rather than falling back to lossy size+mtime metadata.
         let remainingHashBytes = REVIEW_FILE_FINGERPRINT_TOTAL_BYTES;
         const planned = inspected.map((entry) => {
           if (entry._tag === "done") return entry;
@@ -6119,17 +6106,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           planned,
           (entry) => {
             if (entry._tag === "done") return Effect.succeed(entry.file);
-            if (!entry.shouldHash) {
-              return Effect.succeed(
-                statFallback(
-                  entry.file,
-                  entry.oldTag,
-                  entry.status,
-                  entry.info.size,
-                  entry.info.mtime,
-                ),
-              );
-            }
+            if (!entry.shouldHash) return Effect.succeed(entry.file);
             return fileSystem.readFile(entry.fullPath).pipe(
               Effect.flatMap((bytes) =>
                 digest
@@ -6140,15 +6117,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                 ...entry.file,
                 fingerprint: `${entry.oldTag}:wt-${contentHash}:${entry.status}`,
               })),
-              Effect.orElseSucceed(() =>
-                statFallback(
-                  entry.file,
-                  entry.oldTag,
-                  entry.status,
-                  entry.info.size,
-                  entry.info.mtime,
-                ),
-              ),
+              Effect.orElseSucceed(() => entry.file),
             );
           },
           { concurrency: 16 },

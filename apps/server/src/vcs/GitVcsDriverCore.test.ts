@@ -4474,6 +4474,52 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect(
+      "omits fingerprints instead of using size+mtime when dirty files exceed the hashing budget",
+      () =>
+        Effect.gen(function* () {
+          const cwd = yield* makeTmpDir();
+          yield* initRepoWithCommit(cwd);
+          const files = [
+            "small.txt",
+            "oversized.txt",
+            ...Array.from(
+              { length: 10 },
+              (_, index) => `chunk-${String(index).padStart(2, "0")}.txt`,
+            ),
+          ];
+          for (const file of files) {
+            yield* writeTextFile(cwd, file, "base\n");
+          }
+          yield* git(cwd, ["add", ...files]);
+          yield* git(cwd, ["commit", "-m", "Add budget fixture files"]);
+
+          yield* writeTextFile(cwd, "small.txt", "edited\n");
+          // Exceeds the 128 KiB per-file hash cap.
+          yield* writeTextFile(cwd, "oversized.txt", `${"x".repeat(130 * 1024)}\n`);
+          // Ten 120 KiB dirty files exceed the 1 MiB per-preview total hash budget.
+          const chunkBody = `${"y".repeat(120 * 1024)}\n`;
+          for (let index = 0; index < 10; index += 1) {
+            yield* writeTextFile(cwd, `chunk-${String(index).padStart(2, "0")}.txt`, chunkBody);
+          }
+
+          const driver = yield* GitVcsDriver.GitVcsDriver;
+          const preview = yield* driver.getReviewDiffPreview({
+            cwd,
+            sourceKind: "working-tree",
+            metadataOnly: true,
+            includeFileFingerprints: true,
+          });
+          const fpOf = (filePath: string) =>
+            preview.sources[0]!.files?.find((file) => file.path === filePath)?.fingerprint;
+
+          assert.isUndefined(fpOf("oversized.txt"));
+          assert.include(fpOf("chunk-00.txt") ?? "", ":wt-");
+          assert.isUndefined(fpOf("chunk-09.txt"));
+          assert.include(fpOf("small.txt") ?? "", ":wt-");
+        }),
+    );
+
     it.effect("propagates patch failures instead of reporting an empty complete diff", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();

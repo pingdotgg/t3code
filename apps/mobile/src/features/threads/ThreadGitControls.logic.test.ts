@@ -1,6 +1,27 @@
+import type { VcsStatusResult } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 
-import { compactMenuBranchLabel } from "./ThreadGitControls.logic";
+import { compactMenuBranchLabel, compactMenuStatus } from "./ThreadGitControls.logic";
+
+function makeStatus(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
+  return {
+    isRepo: true,
+    hasPrimaryRemote: true,
+    isDefaultRef: false,
+    refName: "feature/test",
+    hasWorkingTreeChanges: false,
+    workingTree: {
+      files: [],
+      insertions: 0,
+      deletions: 0,
+    },
+    hasUpstream: true,
+    aheadCount: 0,
+    behindCount: 0,
+    pr: null,
+    ...overrides,
+  };
+}
 
 it("keeps emoji whole at both cuts of a long branch name", () => {
   expect(compactMenuBranchLabel("feature/abc😀-long-branch-name-😀-for-menus")).toBe(
@@ -39,4 +60,41 @@ it("keeps combining marks with their letter at both cuts of a long branch name",
   expect(compactMenuBranchLabel("t3/abcdefgha\u0302\u0309\u0301pqrstuvwxy")).toBe(
     "t3/abcdefgh…pqrstuvwxy",
   );
+});
+
+it("uses workingTree.fileCount in compactMenuStatus when files are omitted", () => {
+  expect(
+    compactMenuStatus(
+      makeStatus({
+        hasWorkingTreeChanges: true,
+        aheadCount: 2,
+        workingTree: {
+          files: [],
+          filesOmitted: true,
+          fileCount: 3,
+          insertions: 12,
+          deletions: 4,
+        },
+      }),
+    ),
+  ).toBe("3 changed · 2 ahead");
+});
+
+it("falls back to workingTree.files.length in compactMenuStatus when fileCount is absent", () => {
+  expect(
+    compactMenuStatus(
+      makeStatus({
+        hasWorkingTreeChanges: true,
+        workingTree: {
+          files: [
+            { path: "a.ts", insertions: 1, deletions: 0 },
+            { path: "b.ts", insertions: 2, deletions: 1 },
+          ],
+          insertions: 3,
+          deletions: 1,
+        },
+      }),
+    ),
+  ).toBe("2 changed");
+  expect(compactMenuStatus(makeStatus())).toBe("Clean");
 });

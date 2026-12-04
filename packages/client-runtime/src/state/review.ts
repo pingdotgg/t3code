@@ -192,9 +192,13 @@ export function createReviewEnvironmentAtoms<R, E>(
       if (previous !== undefined && key !== null && key !== previous.key) {
         const since = requestedAt ?? previous.requestedAt;
         const read = get.once(patch);
+        // Only a settled read that completed at/after `since` is known to reflect this preview.
+        // An in-flight read may have read pre-edit content, so it must refresh instead of advancing `key`.
         const fresh =
           since !== undefined &&
-          (read.waiting || (read._tag === "Success" && read.timestamp >= since));
+          !read.waiting &&
+          read._tag === "Success" &&
+          read.timestamp >= since;
         if (!fresh) revision = previous.revision + 1;
       }
       states.set(get.registry, { key: key ?? previous?.key ?? null, requestedAt, revision });
