@@ -545,4 +545,80 @@ describe("GuestPage", () => {
     await expect.element(screen.getByText("Original user request")).toBeInTheDocument();
     expect(cursors).toEqual(["cursor-2", "cursor-1"]);
   });
+
+  it("clears pending history loading when a reconnect snapshot keeps the same cursor", async () => {
+    using _page = visit(`/guest?share=${SHARE_ID}`);
+    const prompt: OrchestrationV2TurnItem = {
+      ...itemBase("prompt-0", 0),
+      type: "user_message",
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("prompt-0"),
+      inputIntent: "turn_start",
+      text: "Recovered earlier prompt",
+      attachments: [],
+    };
+    const row = (item: OrchestrationV2TurnItem) => ({
+      position: 0,
+      visibility: "local" as const,
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    });
+    const staleRequest = Promise.withResolvers<Response>();
+    let requests = 0;
+    using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.startsWith(`${GUEST_HISTORY_ROUTE}?`)) {
+        requests += 1;
+        if (requests === 1) return staleRequest.promise;
+        return new Response(
+          encodeHistoryPage({
+            snapshotSequence: 2,
+            items: [row(prompt)],
+            nextCursor: null,
+            hasMoreHistory: false,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response(null, { status: 204 });
+    });
+    const sources: Array<EventTarget> = [];
+    const snap = opening(
+      [run("run-1", 1, "completed")],
+      [reply("tail", 2, "Latest reply")],
+      "cursor-1",
+    );
+    using _stream = vi
+      .spyOn(window, "EventSource")
+      .mockImplementation(fakeEventSource(snap, sources) as never);
+    await using screen = await render(<GuestPage />);
+    await expect.element(screen.getByText("Latest reply")).toBeInTheDocument();
+
+    const loadButton = screen.getByRole("button", { name: "Load earlier turns" });
+    await userEvent.click(loadButton);
+    await vi.waitFor(() => expect(requests).toBe(1));
+
+    // Reconnect snapshot arrives with the same historyCursor while the first request is in flight.
+    for (const event of snap) {
+      sources.at(-1)!.dispatchEvent(new MessageEvent("message", { data: encodeEvent(event) }));
+    }
+    staleRequest.resolve(
+      new Response(
+        encodeHistoryPage({
+          snapshotSequence: 1,
+          items: [row(reply("stale", 1, "Stale reply"))],
+          nextCursor: null,
+          hasMoreHistory: false,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    );
+    await expect.element(loadButton).toBeEnabled();
+    await userEvent.click(loadButton);
+    await expect.element(screen.getByText("Recovered earlier prompt")).toBeInTheDocument();
+    expect(requests).toBe(2);
+    expect(screen.container.textContent).not.toContain("Stale reply");
+  });
 });

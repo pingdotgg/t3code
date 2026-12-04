@@ -294,6 +294,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
         result.nextCursor === null ||
         result.nextCursor === cursor
       ) {
+        setHistoryLoad(null);
         return;
       }
       cursor = result.nextCursor;
@@ -324,6 +325,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
       if (event === null) return;
       if (event.type === "thread" && event.item.kind === "snapshot") {
         snapshotGenRef.current += 1;
+        setHistoryLoad(null);
       }
       dispatch(event);
       if (event.type === "ended") source.close();
