@@ -453,7 +453,7 @@ const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
   const unmounts = [registry.mount(previewAtom), ...patchAtoms.map((atom) => registry.mount(atom))];
   yield* Effect.addFinalizer(() => Effect.sync(() => unmounts.forEach((unmount) => unmount())));
 
-  yield* readAtomValue(registry, previewAtom);
+  const initialPreview = yield* readAtomValue(registry, previewAtom);
   yield* Effect.forEach(patchAtoms, (atom) => readAtomValue(registry, atom));
   expect(patchReads).toBe(filePaths.length);
 
@@ -461,7 +461,9 @@ const measureDiffPatchRefetchesOnUnchangedPreview = Effect.fn(
   now = 1_000;
   const patchReadsBeforeRefresh = patchReads;
   registry.refresh(previewAtom);
-  yield* readAtomValue(registry, previewAtom);
+  const refreshedPreview = yield* readAtomValue(registry, previewAtom);
+  expect(refreshedPreview.generatedAt).not.toEqual(initialPreview.generatedAt);
+  expect(refreshedPreview.sources[0]?.diffHash).toBe(initialPreview.sources[0]?.diffHash);
   yield* Effect.forEach(patchAtoms, (atom) => readAtomValue(registry, atom));
 
   return patchReads - patchReadsBeforeRefresh;
@@ -819,7 +821,6 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
 
   const received = yield* Queue.unbounded<number>();
   const streamFiber = yield* session.client[WS_METHODS.pullRequestsSubscribeRefreshes]({}).pipe(
-    Stream.take(50),
     Stream.runForEach((value) => Queue.offer(received, value as number)),
     Effect.forkChild,
   );
@@ -840,20 +841,15 @@ const measureClientStreamAcks = Effect.fn("WireEfficiency.measureClientStreamAck
     const value = yield* Queue.take(received);
     expect(value).toBe(index);
   }
+  // End the stream from the server so RpcClient's sequential inbound loop flushes the final Ack before Exit ends the queue.
+  socket.serverMessage(
+    encodeJson({
+      _tag: "Exit",
+      requestId: streamRequest.id,
+      exit: { _tag: "Success", value: null },
+    }),
+  );
   yield* Fiber.join(streamFiber);
-  // Wait for the RPC client's terminal Interrupt frame so every Ack emitted for the 50 chunks has been sent.
-  for (;;) {
-    const hasInterrupt = socket.sent.slice(sentIndexBeforeChunks).some((frame) => {
-      if (typeof frame.raw !== "string") return false;
-      const parsed = decodeJson(frame.raw) as {
-        readonly _tag?: string;
-        readonly requestId?: unknown;
-      };
-      return parsed._tag === "Interrupt" && parsed.requestId === streamRequest.id;
-    });
-    if (hasInterrupt) break;
-    yield* Queue.take(socket.sentChanges);
-  }
 
   let ackFrames = 0;
   let ackPayloadBytes = 0;

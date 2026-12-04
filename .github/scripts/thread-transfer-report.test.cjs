@@ -650,12 +650,15 @@ test("strictly validates wire and client wire benchmark artifacts", () => {
   badAggregate.modes.remote.composite.totalWireBytes += 1;
   assert.throws(() => validateWireBenchmark(badAggregate), /does not match weighted bucket sum/);
 
+  // Keep all required scenarios in both modes and add one extra scenario to uncompressed only so symmetry check runs.
   const mismatchedModes = wireBenchmark();
-  mismatchedModes.modes.uncompressed.buckets[0].scenarios[0].id = "other-scenario";
-  assert.throws(
-    () => validateWireBenchmark(mismatchedModes),
-    /missing required scenario|identical scenario ids/,
-  );
+  const extraOnly = wireBenchmark({
+    extraScenarios: [
+      ["telemetry-diagnostics", "Telemetry and Diagnostics", 2, "uncompressed-only-scenario"],
+    ],
+  });
+  mismatchedModes.modes.uncompressed = extraOnly.modes.uncompressed;
+  assert.throws(() => validateWireBenchmark(mismatchedModes), /identical scenario ids/);
 
   // Removing the same required scenario from BOTH modes with recalculated totals must fail validation.
   const missingBothModes = wireBenchmark({ omitIds: ["command-output-stream"] });
@@ -783,6 +786,37 @@ test("renders wire transfer and client wire sections and handles jitter, regress
   assert.match(clientOnly, /### Client wire efficiency/);
   assert.match(clientOnly, /−2 \(−66\.7%\)/);
   assert.doesNotMatch(clientOnly, /\| Provider \| Metric \|/);
+
+  // Decoded-only ceiling failure names the failed decoded dimension and ceiling in the scenario row.
+  const decodedOnlyFailed = renderComment({
+    currentWire: wireBenchmark({ decodedDelta: 20_000 }),
+    baselineWire: wireBenchmark(),
+    currentRun: run,
+    baselineWireRun: { ...run, matchesBase: true },
+  });
+  assert.match(decodedOnlyFailed, /❌ decoded \(>132\.8 KiB\)/);
+
+  // Missing optional baseline measurement fails as lost coverage rather than a ceiling violation.
+  const baselineWithExtra = wireBenchmark({
+    extraScenarios: [
+      ["telemetry-diagnostics", "Telemetry and Diagnostics", 2, "optional-extra-scenario"],
+    ],
+  });
+  const missingOptional = renderComment({
+    current: result(),
+    baseline: result(),
+    currentWire: wireBenchmark(),
+    baselineWire: baselineWithExtra,
+    currentClientWire: clientWireBenchmark(),
+    baselineClientWire: clientWireBenchmark(),
+    currentRun: run,
+    baselineRun: { ...run, matchesBase: true },
+    baselineWireRun: { ...run, matchesBase: true },
+    baselineClientWireRun: { ...run, matchesBase: true },
+  });
+  assert.match(missingOptional, /❌ Baseline wire transfer measurements are missing\./);
+  assert.doesNotMatch(missingOptional, /ceilings were exceeded/);
+  assert.match(missingOptional, /MISSING.*❌ missing/);
 
   // Partial failed CI run never shows an all-green banner.
   const partialFailure = renderComment({

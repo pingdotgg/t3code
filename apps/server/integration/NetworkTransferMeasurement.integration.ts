@@ -335,6 +335,8 @@ function makeWebSocketTransferRecorder(options?: {
     resolveOpen = resolve;
     rejectOpen = reject;
   });
+  // awaitOpen may never run if layer construction fails first; prevent an unhandled rejection.
+  opened.catch(() => {});
 
   return {
     connect: (url, protocols, cookie) => {
