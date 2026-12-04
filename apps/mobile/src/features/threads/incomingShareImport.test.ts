@@ -135,6 +135,39 @@ describe("transitionShareImport", () => {
 });
 
 describe("incoming share imports", () => {
+  const elsewhere = { environmentId: "env-1", projectId: "project-2" };
+
+  it("takes over a reservation no running import holds, so the share is not stuck", async () => {
+    const { deps, calls, imports, inbox, watch } = setup();
+    inbox.set("share-1", { ...share(), destination: elsewhere });
+    const target = importTarget();
+    const watched = watch(target);
+    await imports.settled(target);
+
+    expect(watched.phase()).toBe("done");
+    expect(calls).toEqual(["release", "reserve", "merge", "consume"]);
+    expect(deps.release).toHaveBeenCalledWith("share-1", elsewhere);
+    expect(deps.onImportFailure).not.toHaveBeenCalled();
+  });
+
+  it("leaves a reservation a running import of another draft holds", async () => {
+    const { deps, calls, imports, inbox, watch } = setup({
+      mergeIntoDraft: vi.fn(async () => {
+        throw new Error("disk full");
+      }),
+    });
+    const first = importTarget({ destination: elsewhere });
+    watch(first);
+    await imports.settled(first);
+    inbox.set("share-1", { ...share(), destination: elsewhere });
+    const second = importTarget({ flowKey: "flow-b", routeKey: "route-b", draftKey: "draft-b" });
+    watch(second);
+    await imports.settled(second);
+
+    expect(calls).not.toContain("release");
+    expect(deps.reserve).toHaveBeenLastCalledWith("share-1", destination);
+  });
+
   it("reserves, attaches and consumes once, releasing files the draft did not keep", async () => {
     const kept = fileAttachment("kept");
     const skipped = fileAttachment("skipped");
