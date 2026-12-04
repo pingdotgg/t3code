@@ -426,8 +426,34 @@ export async function pickComposerImages(input: { readonly existingCount: number
   };
 }
 
+export type ComposerMediaSource = "library" | "camera";
+
+/** A refusal the system will not ask about again can only be undone in Settings. */
+async function requestCameraAccess(
+  imagePicker: Awaited<ReturnType<typeof loadImagePicker>>,
+): Promise<boolean> {
+  const permission = await imagePicker.requestCameraPermissionsAsync();
+  if (permission.granted) return true;
+  if (!permission.canAskAgain) {
+    const [Dialog, { Linking }] = await Promise.all([
+      import("../components/ui/Dialog"),
+      import("react-native"),
+    ]);
+    Dialog.alert(
+      m(msg("Camera access needed")),
+      m(msg("Camera access was denied for this app. Open Settings to enable it.")),
+      [
+        { text: m(msg("Cancel")), style: "cancel" },
+        { text: m(msg("Open Settings")), onPress: () => void Linking.openSettings() },
+      ],
+    );
+  }
+  return false;
+}
+
 export async function pickComposerMedia(input: {
   readonly existingCount: number;
+  readonly source?: ComposerMediaSource;
   readonly maxVideoBytes?: number;
   readonly acceptSelection?: () => boolean;
 }): Promise<{
@@ -456,21 +482,37 @@ export async function pickComposerMedia(input: {
 
   // Android pickers report background state; guard against deferred restarts mid-pick.
   const endHandoff = beginForegroundHandoff();
+  const fromCamera = input.source === "camera";
   let result: Awaited<ReturnType<typeof imagePicker.launchImageLibraryAsync>>;
   try {
-    result = await imagePicker.launchImageLibraryAsync({
-      mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
-      allowsMultipleSelection: true,
-      selectionLimit: remainingSlots,
-      // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
-      base64: false,
-      quality: 1,
-      shouldDownloadFromNetwork: true,
-    });
+    if (fromCamera) {
+      if (!(await requestCameraAccess(imagePicker))) {
+        return { attachments: [], error: null };
+      }
+      result = await imagePicker.launchCameraAsync({
+        mediaTypes: ["images"],
+        base64: false,
+        quality: 1,
+      });
+    } else {
+      result = await imagePicker.launchImageLibraryAsync({
+        mediaTypes: input.maxVideoBytes === undefined ? ["images"] : ["images", "videos"],
+        allowsMultipleSelection: true,
+        selectionLimit: remainingSlots,
+        // Base64 makes iOS decode all full-size photos and stalls JS with large strings; read bytes only as needed.
+        base64: false,
+        quality: 1,
+        shouldDownloadFromNetwork: true,
+      });
+    }
   } catch (error) {
     return {
       attachments: [],
-      error: errorDisplayMessage(error, m) ?? m(msg("Could not open the photo library.")),
+      error:
+        errorDisplayMessage(error, m) ??
+        (fromCamera
+          ? m(msg("Could not open the camera."))
+          : m(msg("Could not open the photo library."))),
     };
   } finally {
     endHandoff();
@@ -523,7 +565,8 @@ export async function pickComposerMedia(input: {
       continue;
     }
 
-    const name = asset.fileName?.trim() || "image";
+    // A capture has no name on iOS and a random one on Android.
+    const name = fromCamera ? "photo.jpg" : asset.fileName?.trim() || "image";
     // Android content streams can exceed their reported size; measure the file before loading bytes into JS.
     let sourceBytes: number | null = null;
     try {
