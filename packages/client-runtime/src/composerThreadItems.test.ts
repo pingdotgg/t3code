@@ -163,24 +163,16 @@ describe("matchComposerEnvironmentItems", () => {
     { environmentId: EnvironmentId.make("env-mini"), label: "Mac mini", machine: "mac-mini" },
   ] as const;
 
-  const cafeId = EnvironmentId.make("other");
-
-  it.each([
-    {
-      source: "paired",
-      environments: [{ environmentId: cafeId, label: "Café", machine: "server" as const }],
-      linkedEnvironments: new Map<EnvironmentId, string>(),
-    },
-    {
-      source: "linked-only",
-      environments: [],
-      linkedEnvironments: new Map([[cafeId, "Café"]]),
-    },
-  ])("matches canonically equivalent queries for $source machine names", (input) => {
-    const fixture = { ...input, environmentId: EnvironmentId.make("home") };
-    const composed = matchComposerEnvironmentItems({ ...fixture, query: "Café" });
-    expect(composed.map(({ label }) => label)).toEqual(["Café"]);
-    expect(matchComposerEnvironmentItems({ ...fixture, query: "Cafe\u0301" })).toEqual(composed);
+  it("matches machine names typed in a different Unicode normalization form", () => {
+    const match = (label: string, query: string) =>
+      matchComposerEnvironmentItems({
+        environments: [{ environmentId: EnvironmentId.make("env-cafe"), label, machine: "server" }],
+        linkedEnvironments: new Map(),
+        environmentId: EnvironmentId.make("env-here"),
+        query,
+      }).map((item) => item.label);
+    expect(match("Caf\u00e9", "cafe\u0301")).toEqual(["Caf\u00e9"]);
+    expect(match("Cafe\u0301", "caf\u00e9")).toEqual(["Cafe\u0301"]);
   });
 
   it("offers the other machines matching the query, never the composer's own", () => {
