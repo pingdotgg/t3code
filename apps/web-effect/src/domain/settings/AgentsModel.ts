@@ -305,6 +305,22 @@ export const AgentsSettingsPatch = Schema.Struct({
 });
 export type AgentsSettingsPatch = typeof AgentsSettingsPatch.Type;
 
+/** Older servers save an instance without the fields their schema lacks (e.g. `usageAccess`). */
+export const providerInstanceFieldsDropped = (
+  sent: ProviderInstanceConfig,
+  saved: ProviderInstanceConfig | undefined,
+): boolean => {
+  if (saved === undefined) return false;
+  const savedKeys = new Set(
+    Object.entries(saved)
+      .filter(([, value]) => value !== undefined)
+      .map(([key]) => key),
+  );
+  return Object.entries(sent).some(
+    ([key, value]) => key !== "config" && value !== undefined && !savedKeys.has(key),
+  );
+};
+
 /**
  * `label: detail` for a failed call. `label` may be a `msg()` string; services have no locale, so
  * it resolves to English.

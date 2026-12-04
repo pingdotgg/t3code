@@ -29,9 +29,11 @@ import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { HttpClientRequest, HttpClientResponse } from "effect/http";
+import { mFallback, msg } from "gt-i18n";
 
 import {
   agentsErrorText,
+  providerInstanceFieldsDropped,
   type AgentsAccess,
   type AgentsAuthState,
   type AgentsCreatedPairing,
@@ -129,6 +131,16 @@ export class SettingsAgentsRequestError extends Schema.TaggedError<SettingsAgent
   }
 }
 
+/** The server saved a provider instance without a field it was sent: it predates that setting. */
+export class AgentsProviderSettingUnsupportedError extends Schema.TaggedError<AgentsProviderSettingUnsupportedError>()(
+  "AgentsProviderSettingUnsupportedError",
+  { instanceId: ProviderInstanceId },
+) {
+  override get message(): string {
+    return "This environment does not support this setting. Update T3 Code on it.";
+  }
+}
+
 /** Every failure a SettingsAgentsApi operation reports. */
 export const SettingsAgentsError = Schema.Union([
   SettingsAgentsRequestError,
@@ -138,6 +150,7 @@ export const SettingsAgentsError = Schema.Union([
   AgentsSourceControlApi.AgentsSourceControlRequestError,
   AgentsConnectionError,
   AgentsSettingsUnavailableError,
+  AgentsProviderSettingUnsupportedError,
 ]);
 export type SettingsAgentsError = typeof SettingsAgentsError.Type;
 
@@ -154,6 +167,10 @@ export const settingsAgentsErrorText = (error: SettingsAgentsError): string => {
       return AgentsSourceControlApi.agentsSourceControlRequestErrorText(error);
     case "AgentsClipboardError":
       return error.message;
+    case "AgentsProviderSettingUnsupportedError":
+      return agentsErrorText(AGENTS_REQUEST_LABELS.mutateProviderInstance)(
+        mFallback(msg("This environment does not support this setting. Update T3 Code on it.")),
+      );
     case "AgentsConnectionError":
     case "AgentsSettingsUnavailableError":
       return agentsConnectionErrorText(error);
@@ -174,7 +191,7 @@ export class SettingsAgentsApi extends Context.Service<
       readonly updateSettings: (patch: AgentsSettingsPatch) => Effect.Effect<void, RequestError>;
       readonly mutateProviderInstance: (
         mutation: ProviderInstanceMutation,
-      ) => Effect.Effect<void, RequestError>;
+      ) => Effect.Effect<void, RequestError | AgentsProviderSettingUnsupportedError>;
       readonly refreshProviders: (
         instanceId: ProviderInstanceId | null,
       ) => Effect.Effect<void, RequestError>;
@@ -541,6 +558,17 @@ const make = Effect.gen(function* () {
       }).pipe(
         Effect.mapError(
           (cause) => new SettingsAgentsRequestError({ operation: "mutateProviderInstance", cause }),
+        ),
+        Effect.tap((settings) =>
+          mutation.operation === "upsert" &&
+          providerInstanceFieldsDropped(
+            mutation.instance,
+            settings.providerInstances?.[mutation.instanceId],
+          )
+            ? Effect.fail(
+                new AgentsProviderSettingUnsupportedError({ instanceId: mutation.instanceId }),
+              )
+            : Effect.void,
         ),
       ),
     );
