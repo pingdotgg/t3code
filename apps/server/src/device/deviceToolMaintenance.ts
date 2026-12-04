@@ -93,21 +93,6 @@ function pruneTools(root, specs, flat) {
     }
   });
 }
-// serve-sim treats an empty launch lock as held and never reclaims it, so an owner that died between
-// creating the file and writing its pid blocks that simulator for good. Owners write the pid at once.
-function reclaimEmptyServeSimLocks() {
-  const dir = process.env.SERVE_SIM_STATE_DIR || maintenancePath.join(require('node:os').tmpdir(), 'serve-sim');
-  let names = [];
-  try { names = maintenanceFs.readdirSync(dir); } catch { return; }
-  for (const name of names) {
-    if (!/^launch-.+\.lock$/.test(name)) continue;
-    const file = maintenancePath.join(dir, name);
-    try {
-      const info = maintenanceFs.lstatSync(file);
-      if (info.isFile() && info.size === 0 && Date.now() - info.mtimeMs > 10000) maintenanceFs.unlinkSync(file);
-    } catch {}
-  }
-}
 `;
 
 class DeviceToolMaintenanceError extends Schema.TaggedError<DeviceToolMaintenanceError>()(
@@ -163,17 +148,3 @@ export const pruneLocalDeviceTools = Effect.fn("DeviceToolchain.prune")(function
     tool,
   );
 });
-
-/** Runs with the hub's environment so it resolves the same serve-sim state folder. */
-export const reclaimLocalServeSimLocks = Effect.fn("DeviceToolchain.reclaimServeSimLocks")(
-  function* (nodePath: string, env: NodeJS.ProcessEnv) {
-    const runner = yield* ProcessRunner.ProcessRunner;
-    yield* runner
-      .run({
-        command: nodePath,
-        args: ["-e", deviceToolMaintenanceScript + "\nreclaimEmptyServeSimLocks();"],
-        env,
-      })
-      .pipe(Effect.ignore);
-  },
-);

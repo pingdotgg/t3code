@@ -447,6 +447,7 @@ export const make = Effect.fn("SshDeviceHost.make")(function* (
         token: remote.hubToken,
         http,
         run,
+        nodePath: remote.nodePath,
         // Keep probing negative reports so tooling installed after connecting is still found.
         platformAvailable: (platform) =>
           Effect.suspend(() =>

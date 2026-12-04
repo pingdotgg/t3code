@@ -1,4 +1,4 @@
-import { pruneLocalDeviceTools, reclaimLocalServeSimLocks } from "./deviceToolMaintenance.ts";
+import { pruneLocalDeviceTools } from "./deviceToolMaintenance.ts";
 import { deviceToolInstallMessage } from "@t3tools/contracts";
 // The hub runs at origin root; T3 strips its prefix and the Device panel derives stream URLs from it.
 import {
@@ -418,11 +418,6 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
     env: NodeJS.ProcessEnv,
   ): Effect.fn.Return<HubProcess, DeviceHost.DeviceHostError> {
     yield* reapStaleHub;
-    if (hostPlatform === "darwin") {
-      yield* reclaimLocalServeSimLocks(nodePath, env).pipe(
-        Effect.provideService(ProcessRunner.ProcessRunner, runner),
-      );
-    }
     const stamp = yield* emulatorStamp;
     yield* fs
       .makeDirectory(agentDeviceStateDir(path, config.stateDir), { recursive: true })
@@ -944,6 +939,7 @@ export const make = Effect.fn("LocalDeviceHost.make")(function* () {
       token: running.hub.token,
       http: httpClient,
       run,
+      nodePath: running.hub.nodePath,
       platformAvailable: (platform) =>
         platformAvailability(platform).pipe(Effect.map((availability) => availability.available)),
       avdsAvailable: currentSdk.pipe(Effect.map((sdk) => sdk.emulator)),
